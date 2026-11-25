@@ -58,6 +58,21 @@ const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 /** `git`'s own options that consume the token after them, so the subcommand is not mistaken for a value. */
 export const GIT_VALUE_OPTIONS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--exec-path', '--namespace']);
 
+/** Wrapper and runner options whose value is the next token, so that value is not taken for the command. */
+const VALUE_OPTIONS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ['stdbuf', new Set(['-o', '--output'])],
+  ['xargs', new Set(['-I', '-L', '-n', '--max-args'])],
+]);
+
+/** Whether an option leaves its value to the next token, as getopt reads `-rn 1` but not `-n1`. */
+function takesValue(options: ReadonlySet<string> | undefined, token: string): boolean {
+  if (options === undefined || !token.startsWith('-')) return false;
+  if (token.startsWith('--')) return options.has(token);
+  const letters = [...token.slice(1)];
+  const at = letters.findIndex((letter) => options.has(`-${letter}`));
+  return at !== -1 && at === letters.length - 1;
+}
+
 export function shellProgramName(program: string, windows = false): string {
   if (windows) return program.replaceAll('\\', '/').split('/').at(-1)!.replace(/\.(?:exe|cmd|bat)$/iu, '').toLowerCase();
   const slash = program.lastIndexOf('/');
@@ -264,7 +279,7 @@ function* invocationsOf(tokens: string[], depth: number, inPlace: boolean, windo
         }
         break;
       }
-      if (inPlace && WRAPPER_VALUE_OPTIONS.has(token)) {
+      if ((inPlace && WRAPPER_VALUE_OPTIONS.has(token)) || takesValue(VALUE_OPTIONS.get(program), token)) {
         i += 2;
         continue;
       }
@@ -333,6 +348,10 @@ function* invocationsOf(tokens: string[], depth: number, inPlace: boolean, windo
       if (windows && WINDOWS_PACKAGE_RUNNERS.has(program) && token.startsWith('-') && token !== '--') {
         yield { program, args: rest.slice(1), resolution: 'unknown' };
         return;
+      }
+      if (takesValue(VALUE_OPTIONS.get(program), token)) {
+        i += 2;
+        continue;
       }
       if (token === '--' || token.startsWith('-') || RUNNER_VERBS.has(token)) {
         i++;
