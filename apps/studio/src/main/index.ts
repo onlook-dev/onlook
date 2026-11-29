@@ -13,6 +13,7 @@ import { off, on } from './ipc/bridge.js';
 import { electronApp, is, optimizer } from '@electron-toolkit/utils';
 import { IPC_EMIT, IPC_SEND } from '@studio/events';
 import { disposeAgentHost, noteClaudeSetupChanged, noteCodexSetupChanged, registerAgentHost } from './agent-host/index.js';
+import { disposeControl, startControl } from './control/index.js';
 import { flushTranscripts, shutdownTranscripts, transcriptPersistenceStatus } from './agent-host/transcript.js';
 import { COMMIT_SHA } from './build-info.js';
 import { buildIdentity, OFFICIAL_BUILD } from './build-kind.js';
@@ -395,6 +396,7 @@ void app.whenReady().then(() => {
   app.on('did-become-active', () => gitStatusCadence()?.focused());
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
   const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
+  startControl();
   // Probed at boot, not at the renderer's first ask, or the agents screen shows not-connected and flips (ONL-1948). The Claude pre-check follows because both spawn the same binary and the probe's grace aborts a cold extract (ONL-2186).
   void agentHost
     .probe()
@@ -442,7 +444,7 @@ const quitTeardown = createQuitTeardown({
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
   // `flushAllDomains` here catches the debounced last window move; the chain's flush can be starved by the cap.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit],
+  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, disposeControl, () => providerIdentity.dispose(), cancelClaudeLoginForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
