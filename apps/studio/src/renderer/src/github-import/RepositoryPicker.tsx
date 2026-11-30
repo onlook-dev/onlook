@@ -81,18 +81,18 @@ const RepositoryRow = memo(function RepositoryRow({ repository, selected, active
       onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
       onPointerDown={(event) => { if (event.button === 0 && event.isPrimary !== false) select(); }} onClick={select}
       data-state={state} data-testid={`github-repo-${String(repository.id)}`}
-      style={{ display: 'flex', alignItems: 'center', gap: 12, width: '100%', height: 38, padding: '0 12px', border: 0, margin: 0,
-        borderRadius: explanation ? '4px 4px 0 0' : 4, textAlign: 'left', appearance: 'none', font: 'inherit', fontSize: 15,
+      style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', height: 30, padding: '0 10px', border: 0, margin: 0,
+        borderRadius: explanation ? '4px 4px 0 0' : 4, textAlign: 'left', appearance: 'none', font: 'inherit', fontSize: 13,
         background: selected ? blocked ? '#262626' : '#3a3a3a' : lifted && !blocked ? '#1f1f1f' : 'transparent', color: ink,
         transition: 'none', cursor: blocked ? 'not-allowed' : 'default' }}>
       <RepositoryAvatar fullName={repository.fullName} dimmed={blocked} />
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{repository.fullName}</span>
-      {label !== undefined && <span data-testid="github-repo-label" style={{ fontSize: 14, whiteSpace: 'nowrap', color: metaInk(state, { selected, lifted }) }}>{t(label)}</span>}
+      {label !== undefined && <span data-testid="github-repo-label" style={{ fontSize: 12, whiteSpace: 'nowrap', color: metaInk(state, { selected, lifted }) }}>{t(label)}</span>}
     </button>
     {explanation && reason !== undefined && <div data-testid="github-repo-explanation" style={{ display: 'flex', alignItems: 'center', gap: 16,
-      padding: '2px 12px 12px 44px', marginBottom: 4, background: blocked ? '#262626' : '#3a3a3a', borderRadius: '0 0 4px 4px', color: '#c8c8c8', fontSize: 14, lineHeight: 1.4 }}>
+      padding: '2px 10px 10px 36px', marginBottom: 4, background: blocked ? '#262626' : '#3a3a3a', borderRadius: '0 0 4px 4px', color: '#c8c8c8', fontSize: 12, lineHeight: 1.4 }}>
       <span style={{ flex: 1 }}>{sentence(reason.body, repositoryName)}</span>
-      <Button label={t(reason.action)} variant="secondary" style={{ height: 36, paddingInline: 14, fontSize: 15, flexShrink: 0, cursor: 'default' }}
+      <Button label={t(reason.action)} variant="secondary" size="sm" style={{ flexShrink: 0 }}
         onClick={() => window.open(reason.url, '_blank', 'noopener,noreferrer')} />
     </div>}
   </div>;
@@ -103,9 +103,9 @@ export function matchRepositories(repositories: GithubRepository[], query: strin
   return needle === '' ? repositories : repositories.filter((repository) => repository.fullName.toLowerCase().includes(needle));
 }
 
-/** The rows line up with the fixed search field above them: a classic scrollbar takes its width out of the list, so the list gives that much of its own padding back (ONL-3182). */
+/** The list's inset inside its bordered box: a classic scrollbar takes its width out of the list, so the list gives that much of its own padding back (ONL-3182). */
 export function listPadding(gutter: number): string {
-  return `8px ${String(Math.max(0, 20 - gutter))}px 8px 20px`;
+  return `4px ${String(Math.max(0, 4 - gutter))}px 4px 4px`;
 }
 
 /** Where an arrow, Home or End press lands, given where it started and how many rows there are. */
@@ -168,15 +168,16 @@ export function RepositoryPicker({ repositories, repositoryId, locked, query, on
     if (active !== undefined) onSelect(active.id);
   };
   return <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0 }}>
-    <div style={{ padding: '12px 20px 4px', flexShrink: 0 }}>
+    <div style={{ padding: '20px 20px 4px', flexShrink: 0 }}>
       <input aria-label={t('github.search')} placeholder={t('github.search')} value={query} maxLength={200} autoFocus data-autofocus
         onChange={(event) => onQuery(event.target.value)} data-testid="github-search"
         onKeyDown={(event) => { if (event.key === 'ArrowDown') { event.preventDefault(); listbox.current?.focus(); } }}
-        style={{ width: '100%', height: 36, boxSizing: 'border-box', padding: '0 12px', background: '#141414', border: '0.5px solid #3a3a3a',
-          borderRadius: 6, color: '#f2f2f2', font: 'inherit', fontSize: 15, userSelect: 'text', WebkitUserSelect: 'text', cursor: 'text' }} />
+        style={{ width: '100%', height: 30, boxSizing: 'border-box', padding: '0 10px', background: '#141414', border: '0.5px solid #3a3a3a',
+          borderRadius: 6, color: '#f2f2f2', font: 'inherit', fontSize: 13, userSelect: 'text', WebkitUserSelect: 'text', cursor: 'text' }} />
     </div>
     <div ref={scroller} data-testid="github-list" className="github-repository-list"
-      style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: listPadding(gutter), scrollbarGutter: 'stable' }}>
+      style={{ flex: '1 1 0', minHeight: 0, overflowY: 'auto', overscrollBehavior: 'contain', padding: listPadding(gutter), scrollbarGutter: 'stable',
+        margin: '8px 20px 0', border: '0.5px solid #3a3a3a', borderRadius: 6 }}>
       {/* One Tab stop for every row, so the controls after the list are one more Tab away. The ground, radius and shadow
           take back `.astryx-dialog [role='listbox']`, a Selector popup's panel, so the rows sit on the modal's black (ONL-3182). */}
       <div ref={listbox} role="listbox" tabIndex={0} aria-label={t('github.repositories')} data-testid="github-repositories"
@@ -186,8 +187,9 @@ export function RepositoryPicker({ repositories, repositoryId, locked, query, on
         {repositories.map((repository) => <RepositoryRow key={repository.id} repository={repository} selected={repository.id === repositoryId}
           active={reading && repository.id === active?.id} locked={locked} onSelect={onSelect} />)}
       </div>
-      {repositories.length === 0 && <div data-testid="github-empty" style={{ padding: '24px 12px', color: '#8a8a8a', fontSize: 14 }}>{empty}</div>}
-      {actions}
+      {repositories.length === 0 && <div data-testid="github-empty" style={{ padding: '24px 10px', color: '#8a8a8a', fontSize: 12 }}>{empty}</div>}
     </div>
+    {/* Outside the scroller, so it shows however far the list is scrolled. */}
+    <div style={{ padding: '0 20px 20px', flexShrink: 0 }}>{actions}</div>
   </div>;
 }

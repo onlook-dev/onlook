@@ -162,7 +162,7 @@ test('the repository list uses flat rows and holds one Clone repository action',
   expect(html).not.toContain('astryx-card');
   expect(html.match(new RegExp(`>${t('github.clone')}<`, 'g'))).toHaveLength(1);
   expect(html).not.toContain('github-clone-options');
-  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+  expect(html.match(new RegExp(`>${t('github.missing.select')}<`, 'g'))).toHaveLength(1);
 });
 
 test('the picker keeps only the repository choice instead of waiting on branch controls', () => {
@@ -179,7 +179,7 @@ test('search is outside the only scrolling list and matches the handoff dimensio
   expect(list.contains(search)).toBe(false);
   expect(list.getAttribute('style')).toContain('overflow-y:auto');
   expect(document.querySelectorAll('[style*="overflow-y:auto"]')).toHaveLength(1);
-  expect(search.getAttribute('style')).toContain('height:36px');
+  expect(search.getAttribute('style')).toContain('height:30px');
   expect(search.getAttribute('style')).toContain('border-radius:6px');
 });
 
@@ -213,11 +213,12 @@ test('credential recovery leaves the repository list and its selection visible',
   expect(html).not.toContain('data-testid="github-import-connect"');
 });
 
-test('every action beside the primary one is a secondary button, never a ghost', () => {
+test('every action beside the primary one is a secondary button; the corner cross is the one ghost', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} onFolder={noop} state={{ ...CONNECTED, repositories: [repository], connectionAttempted: true }} />);
-  expect(html).toContain(t('github.back'));
+  expect(html).not.toContain(t('github.back'));
   expect(html).toContain(t('github.folder'));
-  expect(html).not.toContain('data-variant="ghost"');
+  expect(html.split('data-variant="ghost"').length - 1).toBe(1);
+  expect(html).toContain('data-testid="github-close"');
 });
 
 test('clone progress has one cancel action and no premature clone button', () => {
@@ -237,7 +238,7 @@ test('the progress bar names what it measures, so a screen reader is not read â€
 });
 
 test('one door to GitHub access at a time, wherever the list offers it', () => {
-  const once = (html: string): number => (html.match(new RegExp(`>${t('github.access')}<`, 'g')) ?? []).length;
+  const once = (html: string): number => (html.match(new RegExp(`>(${t('github.access')}|${t('github.missing.select')})<`, 'g')) ?? []).length;
   expect(once(renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository] }} />))).toBe(1);
   expect(once(renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access' }} />))).toBe(1);
   expect(once(renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'network' }} />))).toBe(1);
@@ -291,6 +292,6 @@ test('an organization block stops the clone, never the copy already on this comp
 
 test('an empty repository list offers one refresh action without duplicate access links', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={CONNECTED} />);
-  expect(html.match(new RegExp(`>${t('github.refresh')}<`, 'g'))).toHaveLength(1);
-  expect(html).toContain(t('github.access'));
+  expect(html.match(new RegExp(`>${t('github.missing.refresh')}<`, 'g'))).toHaveLength(1);
+  expect(html).toContain(t('github.missing.select'));
 });

@@ -49,8 +49,8 @@ test('arrows walk the list without running off either end, and Home and End reac
   expect(nextRow('ArrowDown', 0, 0)).toBeUndefined();
 });
 
-test('the list gives back whatever width a classic scrollbar takes, so rows end where the search field does', () => {
-  expect(listPadding(0)).toBe('8px 20px 8px 20px');
-  expect(listPadding(15)).toBe('8px 5px 8px 20px');
-  expect(listPadding(24)).toBe('8px 0px 8px 20px');
+test('the list gives back whatever width a classic scrollbar takes from its inset inside the box', () => {
+  expect(listPadding(0)).toBe('4px 4px 4px 4px');
+  expect(listPadding(2)).toBe('4px 2px 4px 4px');
+  expect(listPadding(15)).toBe('4px 0px 4px 4px');
 });
