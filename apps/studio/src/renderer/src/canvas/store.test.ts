@@ -2852,6 +2852,27 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
     expect(frameNodes()[0]?.data.target?.seq).toBe(1);
   });
 
+  it('refreshes an unreachable custom preview without replacing its path or query', async () => {
+    const previewUrl = 'https://my-app.localhost/dashboard?view=compact';
+    await connect(docOf([browserNode('a', { content: { homeUrl: previewUrl } }), browserNode('b', { order: 1, content: { homeUrl: 'https://elsewhere.test/' } })], 2));
+    const server = serverEntry(3000, { measured: 'live', everLive: true, status: 'running' });
+    useCanvasStore.getState().applyServerBook([{ ...server, ports: [{ ...server.ports[0]!, previewUrl }] }]);
+    useCanvasStore.getState().patchFrame('a', { health: 'unreachable' });
+    useCanvasStore.getState().patchFrame('b', { health: 'unreachable' });
+    useCanvasStore.getState().followServerPort(3000);
+    expect(targets()).toEqual([previewUrl, undefined]);
+  });
+
+  it('reloads a live custom proxy page once its underlying server is ready', async () => {
+    const previewUrl = 'https://my-app.localhost/dashboard?view=compact';
+    await connect(docOf([browserNode('a', { content: { homeUrl: previewUrl } })], 1));
+    const server = serverEntry(3000, { measured: 'live', everLive: true, status: 'running' });
+    useCanvasStore.getState().applyServerBook([{ ...server, ports: [{ ...server.ports[0]!, previewUrl }] }]);
+    useCanvasStore.getState().patchFrame('a', { health: 'live' });
+    useCanvasStore.getState().followServerPort(3000);
+    expect(targets()).toEqual([previewUrl]);
+  });
+
   it('leaves a frame that is LIVE on that port alone', async () => {
     await connect(docOf([browserNode('a')], 1));
     useCanvasStore.getState().patchFrame('a', { health: 'live' });

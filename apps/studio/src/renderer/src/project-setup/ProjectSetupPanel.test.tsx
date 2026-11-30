@@ -5,7 +5,7 @@ import type { ProjectSetupSnapshot } from '@studio/events';
 import { t } from '@studio/i18n';
 import { ProjectSetupBody } from './ProjectSetupPanel.js';
 import { setupSnapshot, twoServerSetup } from './fixtures.test-support.js';
-import type { AskState } from './store.js';
+import type { AskState, PreviewUrlSaveState } from './store.js';
 
 function render(snapshot: ProjectSetupSnapshot | null, ask: AskState = 'idle', isServerLive = false): string {
   return renderToStaticMarkup(<ProjectSetupBody snapshot={snapshot} ask={ask} isServerLive={isServerLive}
@@ -182,5 +182,42 @@ describe('the read-only project setup surface', () => {
     expect(markup).toContain('&lt;script&gt;');
     expect(markup).not.toContain('<script>run()');
     expect(markup).not.toContain('<img src=x');
+  });
+});
+
+describe('per-server preview URLs', () => {
+  function renderPreview(snapshot: ProjectSetupSnapshot, save: PreviewUrlSaveState = { kind: 'idle' }, isServerLive = false): string {
+    return renderToStaticMarkup(<ProjectSetupBody snapshot={snapshot} isServerLive={isServerLive}
+      onRun={() => undefined} onAsk={() => undefined} onSavePreviewUrl={() => undefined} previewUrlSave={save} />);
+  }
+
+  it('shows the saved URL for its own server and leaves an unconfigured server blank', () => {
+    const snapshot = twoServerSetup();
+    snapshot.saved!.definition.servers[0]!.previewUrl = 'https://example.test/dashboard';
+    const markup = renderPreview(snapshot);
+    expect(markup).toContain(t('projectSetup.previewUrl.label', { name: 'web' }));
+    expect(markup).toContain(t('projectSetup.previewUrl.label', { name: 'api' }));
+    expect(markup).toContain('value="https://example.test/dashboard"');
+    expect(markup).toContain('value=""');
+    expect(markup).toContain(t('projectSetup.previewUrl.hint').replaceAll("'", '&#x27;'));
+  });
+
+  it('explains why editing is locked while the project is running or starting', () => {
+    for (const state of ['running', 'starting', 'preparing', 'installing', 'stopping'] as const) {
+      const markup = renderPreview(setupSnapshot(state));
+      expect(markup).toContain(t('projectSetup.previewUrl.stopped'));
+      expect(markup.match(/<input\b[^>]*>/)?.[0]).toContain('disabled');
+    }
+    expect(renderPreview(setupSnapshot(), { kind: 'idle' }, true)).toContain(t('projectSetup.previewUrl.stopped'));
+    expect(renderPreview(setupSnapshot()).match(/<input\b[^>]*>/)?.[0]).not.toContain('disabled');
+  });
+
+  it('shows a save failure beside the affected server and reports pending saves', () => {
+    const failed = renderPreview(twoServerSetup(), { kind: 'failed', serverId: 'api', reason: t('projectSetup.previewUrl.invalid') });
+    const api = failed.indexOf('data-testid="project-setup-preview-api"');
+    expect(api).toBeGreaterThan(-1);
+    expect(failed.slice(0, api)).not.toContain(t('projectSetup.previewUrl.invalid'));
+    expect(failed.slice(api)).toContain(t('projectSetup.previewUrl.invalid'));
+    expect(renderPreview(twoServerSetup(), { kind: 'saving', serverId: 'web' })).toContain(t('projectSetup.previewUrl.saving'));
   });
 });

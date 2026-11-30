@@ -25,7 +25,7 @@ export interface SetupStep {
   kind: 'prepare' | 'install' | 'server';
   script: string;
   tone: SetupTone;
-  server?: { cwd: string; port: number };
+  server?: { cwd: string; port: number; previewUrl?: string };
 }
 
 const TONE: Record<ProjectSetupSnapshot['state'], SetupTone> = {
@@ -77,6 +77,11 @@ export function setupFailure(snapshot: ProjectSetupSnapshot | null): ProjectSetu
   return snapshot.failure;
 }
 
+export function canEditPreviewUrl(snapshot: ProjectSetupSnapshot | null, isServerLive: boolean): boolean {
+  return snapshot !== null && snapshot.saved !== null
+    && !isServerLive && (snapshot.state === 'idle' || snapshot.state === 'failed');
+}
+
 /** A step's tone comes from its position against the one running or failed stage; main sends no per-step status (ONL-2499). */
 export function setupSteps(snapshot: ProjectSetupSnapshot): SetupStep[] {
   const saved = snapshot.saved;
@@ -87,7 +92,7 @@ export function setupSteps(snapshot: ProjectSetupSnapshot): SetupStep[] {
     { id: 'install', kind: 'install', script: saved.definition.install.script },
     ...servers.map((server) => ({
       id: server.id, kind: 'server' as const, script: server.start,
-      server: { cwd: server.cwd, port: server.port },
+      server: { cwd: server.cwd, port: server.port, ...(server.previewUrl === undefined ? {} : { previewUrl: server.previewUrl }) },
     })),
   ];
   const failed = failedPhase(setupFailure(snapshot), servers);

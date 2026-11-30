@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { frameServerFacts, shownOverArtifact, shownOverFrame, type FrameShownFacts } from './frame-shown.js';
+import { matchServerPort, frameServerFacts, shownOverArtifact, shownOverFrame, type FrameShownFacts } from './frame-shown.js';
 import { originForPort, type ServerEntryState } from './server.js';
 
 const healthy: FrameShownFacts = { health: 'live', cover: undefined, serverLive: true, serverStarting: false, loadFailed: false, quote: undefined, turnRunning: false };
@@ -56,6 +56,18 @@ describe('a frame’s server facts (ONL-2960)', () => {
   it('reads the server at the address the frame points to', () => {
     expect(frameServerFacts([entry('dead')], { pointedUrl: 'http://localhost:3000/', pendingHome: false })).toEqual({ cover: 'dead', serverLive: false, serverStarting: false });
     expect(frameServerFacts([entry('live')], { pointedUrl: 'http://localhost:3000/', pendingHome: false })).toEqual({ cover: undefined, serverLive: true, serverStarting: false });
+  });
+
+  it('ties a custom preview origin to the listening server rather than its HTTPS port', () => {
+    const configured = entry('dead');
+    configured.ports[0]!.previewUrl = 'https://my-app.localhost/design?theme=dark';
+    const url = configured.ports[0]!.previewUrl;
+    expect(matchServerPort([configured], url)?.port.port).toBe(3000);
+    expect(frameServerFacts([configured], { pointedUrl: url, pendingHome: false }).cover).toBe('dead');
+    expect(frameServerFacts([configured], { pointedUrl: 'https://my-app.localhost/settings', pendingHome: false }).cover).toBe('dead');
+    expect(frameServerFacts([configured], { pointedUrl: 'https://other.localhost/design', pendingHome: false }).cover).toBeUndefined();
+    configured.ports[0]!.measured = 'live';
+    expect(frameServerFacts([configured], { pointedUrl: url, pendingHome: false }).serverLive).toBe(true);
   });
 
   it('covers a frame waiting on its home as a server not yet started, even with a live server at its address', () => {

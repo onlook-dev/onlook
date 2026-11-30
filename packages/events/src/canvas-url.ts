@@ -19,6 +19,17 @@ export function normalizeDevUrl(input: string): string | null {
   }
 }
 
+export function normalizePreviewUrl(input: string): string | null {
+  const raw = input.trim();
+  if (raw.length > 4096 || !/^https?:\/\//i.test(raw)) return null;
+  try {
+    const url = new URL(raw);
+    return url.hostname && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Display form, scheme stripped; not a navigable URL. */
 export function displayUrl(input: string): string {
   try {

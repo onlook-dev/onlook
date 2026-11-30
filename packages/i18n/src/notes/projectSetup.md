@@ -1,0 +1,1 @@
+`projectSetup.previewUrl.label`: `{name}` is a saved development server's identifier (for example, `web`). The preview URL is the web address shown in a Frame; leaving it empty restores the server's default address.

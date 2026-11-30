@@ -115,7 +115,7 @@ import type {
   ReportSubmitRequest,
 } from './report.js';
 import type { RunIntent, ServerBookState } from './server.js';
-import type { ProjectSetupAskResult, ProjectSetupSnapshot } from './project-setup.js';
+import type { ProjectSetupAskResult, ProjectSetupResult, ProjectSetupSnapshot } from './project-setup.js';
 import type { DevThrowRequest, RendererExceptionReport, RendererTelemetryEvent, ReplaySessionReport, TelemetryConfig } from './telemetry.js';
 import type { RendererLogLine } from './log.js';
 import type { TaskManagerAction, TaskManagerSnapshot } from './task-manager.js';
@@ -157,6 +157,7 @@ import type {
 export const CHANNELS = {
   invoke: {
     projectSetupRead: { name: 'projectSetup:read', from: TAB, scope: 'project', request: none, response: of<ProjectSetupSnapshot>(), tab: 'projectSetupRead' },
+    projectSetupSetPreviewUrl: { name: 'projectSetup:setPreviewUrl', from: TAB, scope: 'project', request: one<{ serverId: string; previewUrl: string }>(), response: of<ProjectSetupResult>(), tab: 'projectSetupSetPreviewUrl' },
     projectSetupAsk: { name: 'projectSetup:ask', from: TAB, scope: 'project', request: none, response: of<ProjectSetupAskResult>(), tab: 'projectSetupAsk' },
     onlookState: { name: 'onlook:state', from: TAB, request: none, response: of<OnlookState>(), tab: 'onlookState' },
     onlookSignOut: { name: 'onlook:sign-out', from: TAB, request: none, response: of<OnlookActionResult>(), tab: 'onlookSignOut' },

@@ -194,6 +194,14 @@ describe('the run control aggregate', () => {
     ).toBe('starting');
   });
 
+  it('selects the configured server when previews share a hostname', () => {
+    const web = entry({ entryId: 'web', status: 'running', ports: [claimed(3000, { measured: 'live', previewUrl: 'https://app.localhost/web?q=1' })] });
+    const api = entry({ entryId: 'api', ports: [claimed(4000, { previewUrl: 'https://app.localhost/api?q=2' })] });
+    expect(deriveRunControl([web, api], false, ['https://app.localhost/web?q=1']).runState).toBe('running');
+    expect(startPromptEntryIds([web, api], ['https://app.localhost/api?q=2'])).toEqual(['api']);
+    expect(startPromptEntryIds([web, api], ['https://app.localhost/unrelated'])).toEqual([]);
+  });
+
   it('a re-verified live claim reads running while its fresh monitor is still starting', () => {
     const reattaching = entry({ status: 'starting', ports: [claimed(3000, { measured: 'live', everLive: true })] });
     expect(deriveRunControl([reattaching], false, frames).runState).toBe('running');

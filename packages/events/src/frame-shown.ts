@@ -1,5 +1,5 @@
 import type { ArtifactReadState } from './artifacts.js';
-import { localPort } from './canvas-url.js';
+import { localPort, urlOrigin } from './canvas-url.js';
 import type { FrameHealth } from './frame-facts.js';
 import type { ServerAttribution, ServerPortState, ServerStatus } from './server.js';
 
@@ -10,7 +10,7 @@ export interface ServerClaims {
   ownership: ServerAttribution;
   /** Main's book holds no run status; only the broadcast entries carry it. */
   status?: ServerStatus;
-  ports: readonly Pick<ServerPortState, 'port' | 'measured' | 'everLive' | 'listener'>[];
+  ports: readonly Pick<ServerPortState, 'port' | 'measured' | 'everLive' | 'listener' | 'previewUrl'>[];
 }
 
 export interface PortMatch<E extends ServerClaims> {
@@ -19,6 +19,20 @@ export interface PortMatch<E extends ServerClaims> {
 }
 
 export function matchServerPort<E extends ServerClaims>(entries: readonly E[], url: string): PortMatch<E> | undefined {
+  const origin = urlOrigin(url);
+  const previews: PortMatch<E>[] = [];
+  if (origin !== null) {
+    for (const entry of entries) {
+      for (const port of entry.ports) {
+        if (port.previewUrl !== undefined && urlOrigin(port.previewUrl) === origin) {
+          const match = { entry, port };
+          if (port.previewUrl === url) return match;
+          previews.push(match);
+        }
+      }
+    }
+  }
+  if (previews.length === 1) return previews[0];
   const port = localPort(url);
   if (port === null) return undefined;
   let first: PortMatch<E> | undefined;

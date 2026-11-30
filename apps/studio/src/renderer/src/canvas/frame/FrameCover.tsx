@@ -101,6 +101,7 @@ export interface FrameCoverProps {
   width: number;
   height: number;
   url: string;
+  port?: number;
   homeUrl: string;
   failure?: FrameLoadFailure | undefined;
   isAsking?: boolean;
@@ -109,11 +110,11 @@ export interface FrameCoverProps {
 }
 
 /** Fills its parent in screen px; the parent counter-scales it out of the canvas zoom. */
-export function FrameCover({ cover, actions, width, height, url, homeUrl, failure, isAsking = false, askFailed = false, onAction }: FrameCoverProps): React.JSX.Element {
+export function FrameCover({ cover, actions, width, height, url, port, homeUrl, failure, isAsking = false, askFailed = false, onAction }: FrameCoverProps): React.JSX.Element {
   const band = coverBand(width, height);
   const grow = coverGrowth(width, height);
   const isFull = band === 'full';
-  const title = t(TITLE[cover], { port: String(localPort(url) ?? '') });
+  const title = t(TITLE[cover], { port: String(port ?? localPort(url) ?? '') });
   const showsBody = isFull || band === 'plain';
   const body = showsBody && !askFailed ? bodyText(cover, url, homeUrl, failure) : undefined;
   const shown = actions.slice(0, band === 'short' ? 1 : undefined);

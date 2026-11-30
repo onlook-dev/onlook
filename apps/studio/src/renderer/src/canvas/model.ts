@@ -1,5 +1,5 @@
 import type { Node } from '@xyflow/react';
-import { localPort, originForPort, type CanvasTextSize, type FrameHealth } from '@studio/events';
+import { localPort, matchServerPort, originForPort, type ServerEntryState, type CanvasTextSize, type FrameHealth } from '@studio/events';
 import type { FrameServerCover, FrameShownFacts } from '@studio/events';
 import type { FrameLoadFailure } from './frame/loadFailure.js';
 
@@ -96,11 +96,11 @@ export const isArtifactFlowNode = (node: CanvasFlowNode): node is ArtifactFlowNo
 export const frameFlowNodes = (nodes: readonly CanvasFlowNode[]): FrameNode[] =>
   nodes.filter(isFrameFlowNode);
 
-export function liveFramePorts(nodes: readonly CanvasFlowNode[]): number[] {
+export function liveFramePorts(nodes: readonly CanvasFlowNode[], entries: readonly ServerEntryState[] = []): number[] {
   const ports = new Set<number>();
   for (const frame of frameFlowNodes(nodes)) {
     if (frame.data.health !== 'live' || frame.data.serverCover !== undefined) continue;
-    const port = localPort(frame.data.currentUrl);
+    const port = matchServerPort(entries, frame.data.currentUrl)?.port.port ?? localPort(frame.data.currentUrl);
     if (port !== null) ports.add(port);
   }
   return [...ports].sort((a, b) => a - b);
@@ -206,9 +206,9 @@ export function frameRecoveryUrl(data: {
   target?: { url: string };
   loadFailure?: { url: string };
   currentUrl: string;
-}): string {
+}, entries: readonly ServerEntryState[] = []): string {
   const failed = data.loadFailure?.url;
-  return data.target?.url ?? (failed !== undefined && localPort(failed) !== null ? failed : data.currentUrl);
+  return data.target?.url ?? (failed !== undefined && (localPort(failed) !== null || matchServerPort(entries, failed) !== undefined) ? failed : data.currentUrl);
 }
 
 export function framePointedUrls(nodes: readonly CanvasFlowNode[]): string[] {

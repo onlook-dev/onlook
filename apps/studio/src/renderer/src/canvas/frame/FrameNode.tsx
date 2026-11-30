@@ -184,7 +184,7 @@ export function FrameNode({
     useCanvasStore.getState().patchFrame(id, { health: 'loading' });
   }, [blockedAttachment, attachmentKey, serverEntries, id]);
   const serverCover = blockedAttachment?.key === attachmentKey && blockedAttachment.entries === serverEntries ? 'occupied' : data.serverCover;
-  const recoveryUrl = frameRecoveryUrl(data);
+  const recoveryUrl = frameRecoveryUrl(data, useCanvasStore.getState().serverEntries);
   const effectiveHealth = serverCover !== undefined ? 'unreachable' : data.health;
   const startUnderWay = useStartUnderWay();
   const shownFacts = { ...frameShownFacts(data), cover: serverCover, serverStarting: data.serverStarting === true || startUnderWay !== null };
@@ -569,6 +569,7 @@ export function FrameNode({
                   width={(width ?? DEFAULT_FRAME_SIZE.width) * zoom}
                   height={(height ?? DEFAULT_FRAME_SIZE.height) * zoom}
                   url={recoveryUrl}
+                  port={matchServerPort(useCanvasStore.getState().serverEntries, recoveryUrl)?.port.port}
                   homeUrl={data.homeUrl}
                   failure={data.loadFailure}
                   isAsking={recoveryAsk.sending}

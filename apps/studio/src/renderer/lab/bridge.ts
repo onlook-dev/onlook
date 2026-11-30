@@ -238,6 +238,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   workspaceCreateBlank: async () => ({ ok: false as const, stage: 'setting-up' as const, canceled: false }),
 
   projectSetupRead: async () => ({ saved: null, verified: null, state: 'idle', failure: null }),
+  projectSetupSetPreviewUrl: async () => ({ ok: false, reason: '', snapshot: { saved: null, verified: null, state: 'idle', failure: null } }),
   projectSetupAsk: async () => ({ ok: false, reason: 'unavailable' }),
 
   notificationAction: async () => ({}),

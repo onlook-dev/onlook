@@ -1,16 +1,18 @@
-import { projectSetupAskKind, type ProjectSetupAskKind, type ProjectSetupFailure, type ProjectSetupSnapshot, type TabStatus } from '@studio/events';
+import { normalizePreviewUrl, projectSetupAskKind, type ProjectSetupAskKind, type ProjectSetupFailure, type ProjectSetupSnapshot, type TabStatus } from '@studio/events';
 import { Button } from '@astryxdesign/core/Button';
 import { CodeBlock } from '@astryxdesign/core/CodeBlock';
 import { Heading } from '@astryxdesign/core/Heading';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
+import { useState } from 'react';
 import { StatusDot } from '../chrome/StatusDot.js';
 import { STATUS_DOT_SIZE } from '../chrome/tabs/geometry.js';
 import { t, type StringKey } from '@studio/i18n';
-import { setupFailure, setupHeader, setupRunAction, setupSteps, type SetupHeader, type SetupStep } from './state.js';
-import type { AskState } from './store.js';
+import { canEditPreviewUrl, setupFailure, setupHeader, setupRunAction, setupSteps, type SetupHeader, type SetupStep } from './state.js';
+import type { AskState, PreviewUrlSaveState } from './store.js';
 
 const ASK: Record<ProjectSetupAskKind, { label: StringKey; status: Record<Exclude<AskState, 'idle'>, StringKey> }> = {
   setup: {
@@ -150,6 +152,40 @@ export interface ProjectSetupPanelProps {
   isServerLive?: boolean;
   onRun: (press: 'start' | 'stop') => void;
   onAsk: () => void;
+  previewUrlSave?: PreviewUrlSaveState;
+  onSavePreviewUrl?: (serverId: string, previewUrl: string) => void;
+  onEditPreviewUrl?: (serverId: string) => void;
+}
+
+function PreviewUrlField({ serverId, savedUrl, editable, save, onSave, onEdit }: {
+  serverId: string;
+  savedUrl: string;
+  editable: boolean;
+  save: PreviewUrlSaveState;
+  onSave: (serverId: string, previewUrl: string) => void;
+  onEdit?: (serverId: string) => void;
+}): React.JSX.Element {
+  const [draft, setDraft] = useState(savedUrl);
+  const unchanged = (draft.trim() === '' ? '' : normalizePreviewUrl(draft)) === savedUrl;
+  const disabled = !editable || save.kind === 'saving';
+  const submit = (): void => {
+    if (!disabled && !unchanged) onSave(serverId, draft.trim());
+  };
+  const saving = save.kind === 'saving' && save.serverId === serverId;
+  return <VStack gap={2} style={{ minWidth: 0 }} data-testid={`project-setup-preview-${serverId}`}>
+    <TextInput label={t('projectSetup.previewUrl.label', { name: serverId })}
+      value={draft} isDisabled={disabled} onChange={(value) => { setDraft(value); onEdit?.(serverId); }}
+      onEnter={submit} data-testid={`project-setup-preview-input-${serverId}`} />
+    <Text size="xsm" color="secondary">{t('projectSetup.previewUrl.hint')}</Text>
+    {!editable ? <Text size="xsm" color="secondary">{t('projectSetup.previewUrl.stopped')}</Text> : null}
+    <HStack hAlign="end" gap={2}>
+      <Button label={t(saving ? 'projectSetup.previewUrl.saving' : 'projectSetup.previewUrl.save')}
+        variant="secondary" isDisabled={disabled || unchanged} onClick={submit}
+        data-testid={`project-setup-preview-save-${serverId}`} />
+    </HStack>
+    {save.kind === 'failed' && save.serverId === serverId ? <Text size="sm" role="alert"
+      style={{ overflowWrap: 'anywhere', color: 'var(--color-text-orange)' }}>{save.reason}</Text> : null}
+  </VStack>;
 }
 
 /** A plain heading, never `DialogHeader`: that one stamps the enclosing modal's title id onto a section (ONL-2499). */
@@ -164,7 +200,8 @@ function SectionHeader({ header }: { header: SetupHeader }): React.JSX.Element {
   </div>;
 }
 
-export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', isServerLive = false, onRun, onAsk }: ProjectSetupPanelProps): React.JSX.Element {
+export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', isServerLive = false, onRun, onAsk,
+  previewUrlSave = { kind: 'idle' }, onSavePreviewUrl, onEditPreviewUrl }: ProjectSetupPanelProps): React.JSX.Element {
   const header = setupHeader(snapshot, readFailed);
   const steps = snapshot === null ? [] : setupSteps(snapshot);
   const install = snapshot?.saved?.definition.install;
@@ -189,6 +226,10 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', i
       {step.server === undefined ? null : <Text size="xsm" color="secondary" style={{ overflowWrap: 'anywhere' }}>
         {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
       </Text>}
+      {step.server === undefined || onSavePreviewUrl === undefined ? null : <PreviewUrlField
+        key={step.server.previewUrl ?? ''} serverId={step.id} savedUrl={step.server.previewUrl ?? ''}
+        editable={canEditPreviewUrl(snapshot, isServerLive)} save={previewUrlSave}
+        onSave={onSavePreviewUrl} {...(onEditPreviewUrl === undefined ? {} : { onEdit: onEditPreviewUrl })} />}
     </StepRow>)}
     {failure === null ? null : <div style={STEP_GRID}>
       <div />
@@ -199,7 +240,7 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', i
       <VStack gap={2}>
         <HStack hAlign="end" gap={2}>
           {run === null ? null : <Button label={t(run.label)} variant={askKind === null ? 'primary' : 'secondary'}
-            isDisabled={run.isDisabled} onClick={() => { onRun(run.press); }} data-testid="project-setup-run" />}
+            isDisabled={run.isDisabled || previewUrlSave.kind === 'saving'} onClick={() => { onRun(run.press); }} data-testid="project-setup-run" />}
           {askKind === null ? null : <Button label={t(ASK[askKind].label)} variant="primary"
             isDisabled={ask === 'sending'} onClick={onAsk} data-testid="project-setup-ask" />}
         </HStack>
