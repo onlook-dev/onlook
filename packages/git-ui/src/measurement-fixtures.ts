@@ -35,6 +35,7 @@ export function measurement(patch: Partial<GitMeasurement> = {}, pr?: Partial<Gi
 }
 
 export const MEASUREMENT_FIXTURES: Record<GitPillStateId, GitMeasurement> = {
+  'no-git': measurement({ history: 'none', gitInstalled: false, origin: 'none', head: 'unborn', branch: undefined, repo: undefined }),
   'no-access': measurement({ access: 'denied' }),
   'connect-github': measurement({ ghAuthed: false }),
   'local-only': measurement({ origin: 'none', repo: undefined }),
@@ -53,6 +54,18 @@ export const MEASUREMENT_FIXTURES: Record<GitPillStateId, GitMeasurement> = {
 };
 
 export const BLOCKED_MEASUREMENT: GitMeasurement = measurement({}, { mergeStateStatus: 'BLOCKED', checks: 'passing' });
+export const ACCOUNT_MEASUREMENTS = {
+  connected: measurement({ connectViaBrowser: true, dirty: true }),
+  disconnected: measurement({ connectViaBrowser: true, ghInstalled: false, ghAuthed: false }),
+  'no-access': measurement({ connectViaBrowser: true, access: 'denied' }),
+  'no-access-unnamed': measurement({ connectViaBrowser: true, access: 'denied', ghAccount: undefined }),
+  'no-access-sso': measurement({ connectViaBrowser: true, access: 'denied', accessReason: 'sso_required' }),
+  'no-access-sso-unnamed': measurement({ connectViaBrowser: true, access: 'denied', accessReason: 'sso_required', ghAccount: undefined }),
+  'no-access-approval': measurement({ connectViaBrowser: true, access: 'denied', accessReason: 'approval_required' }),
+  'no-access-approval-unnamed': measurement({ connectViaBrowser: true, access: 'denied', accessReason: 'approval_required', ghAccount: undefined }),
+  'pull-request-open': measurement({ connectViaBrowser: true, dirty: false, aheadOfUpstream: false }, { checks: 'passing' }),
+  fallback: measurement({ dirty: true }),
+} satisfies Record<string, GitMeasurement>;
 export const READ_ONLY_PARENT_MEASUREMENT: GitMeasurement = measurement(
   {},
   { mergeStateStatus: 'CLEAN', checks: 'passing', viewerCanMerge: false },
