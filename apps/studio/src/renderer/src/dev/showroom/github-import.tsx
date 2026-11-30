@@ -34,7 +34,8 @@ function stateFor(name: typeof STATES[number]): GithubImportState {
   /* No listing answers with an organization-policy block today; the presentation stands ready behind the row state (ONL-3182). */
   if (name === 'blocked-sso' || name === 'blocked-approval') return { ...SELECTED, repositories: CONNECTED.repositories.map((repo) => repo.id === 1 ? { ...repo, access: name === 'blocked-sso' ? 'sso' as const : 'approval' as const } : repo) };
   if (name === 'slow') return { ...SELECTED, phase: 'cloning', cloneStage: 'slow', progress: 12 };
-  if (name === 'credential-failed') return { ...SELECTED, branches: [], phase: 'failed', failure: 'access', connection: { status: 'reconnect', reason: 'expired' } };
+  /* A clone whose token GitHub rejected: the account stays connected and the failure carries the way out (ONL-3389). */
+  if (name === 'credential-failed') return { ...SELECTED, branches: [], phase: 'failed', failure: 'access', recovery: 'reconnect' };
   if (name === 'empty-repo') return { ...SELECTED, branches: [], phase: 'failed', failure: 'empty' };
   if (name === 'existing') return { ...SELECTED, existingPath: '/registered/project' };
   if (name === 'cloning') return { ...SELECTED, phase: 'cloning', cloneStage: 'cloning', progress: 63 };

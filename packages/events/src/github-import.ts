@@ -21,6 +21,8 @@ export interface GithubRepository {
 }
 export type GithubRepositoryPage = GithubFailure | { status: 'connected'; repositories: GithubRepository[]; nextPage: number | null };
 export type GithubCloneFailure = 'network' | 'access' | 'disk' | 'empty' | 'cancelled' | 'destination' | 'existing' | 'cleanup' | 'unknown';
+/** The way out of one repository's `access` failure: the account's grant is gone, or the repository is not shared with Onlook (ONL-3389). */
+export type GithubRecovery = 'reconnect' | 'access';
 export type GithubEntryPoint = 'onboarding' | 'projects' | 'settings' | 'topbar';
 export type GithubImportCommand =
   | { kind: 'begin'; entryPoint: GithubEntryPoint }
@@ -58,5 +60,7 @@ export interface GithubImportState {
   cloneStage?: 'cloning' | 'slow';
   progress: number;
   failure?: GithubCloneFailure;
+  /** Belongs to the failure above, never to the account, so one repository's refusal never asks for the whole connection back. */
+  recovery?: GithubRecovery;
   sourcePath?: string;
 }

@@ -107,15 +107,21 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
   const prompt = connectionPrompt(state, entryPoint);
   const connectionAction = prompt.action;
 
-  const failureMessage = !connected ? prompt.message : state.failure === undefined ? undefined : FAILURE_KEYS[state.failure];
+  /* Belongs to the clone that failed, not to the account: a repository Onlook can't reach never asks for the connection back (ONL-3389). */
+  const recovery = state.failure === 'access' ? state.recovery ?? 'access' : undefined;
+  const recoveryCommand: GithubImportCommand = recovery === 'reconnect' ? { kind: 'start', entryPoint } : { kind: 'access' };
+  const failureMessage = !connected ? prompt.message
+    : state.failure === undefined ? undefined
+    : recovery === 'reconnect' ? 'github.reconnect.body' : FAILURE_KEYS[state.failure];
   /* The failure's own recovery is the nearer door; the list keeps the other one rather than two of the same. */
   const noteRecoversAccess = showRepositories && failureMessage !== undefined
-    && (connected ? state.failure === 'access' : connectionAction?.command.kind === 'access');
+    && (connected ? recovery === 'access' : connectionAction?.command.kind === 'access');
   const failureNote = showRepositories && failureMessage !== undefined
     ? <VStack gap={2} align="start">
       <Text role="alert" type="supporting">{t(failureMessage)}</Text>
       {!connected && connectionAction && <Button label={t(connectionAction.label)} variant="secondary" style={FOOTER_BUTTON} {...buttonProgress(connectionAction.command.kind)} onClick={() => onCommand(connectionAction.command)} />}
-      {connected && state.failure === 'access' && <Button label={t('github.access')} variant="secondary" style={FOOTER_BUTTON} {...buttonProgress('access')} onClick={() => onCommand({ kind: 'access' })} />}
+      {connected && recovery !== undefined && <Button label={t(recovery === 'reconnect' ? 'github.reconnect' : 'github.access')} variant="secondary" style={FOOTER_BUTTON}
+        {...buttonProgress(recoveryCommand.kind)} onClick={() => onCommand(recoveryCommand)} />}
     </VStack> : null;
   /* At the end of the list, where someone who read every row and did not find theirs is already looking. */
   const listOpen = <HStack justify="between" gap={3} style={{ padding: '12px 12px 4px', flexWrap: 'wrap' }} data-testid="github-list-actions">

@@ -1,5 +1,5 @@
 import type { GithubBackend, GithubCredential } from './backend.js';
-import type { GithubCloneFailure, GithubEntryPoint, GithubImportCommand, GithubImportState, GithubRepository } from '@studio/events';
+import type { GithubCloneFailure, GithubEntryPoint, GithubImportCommand, GithubImportState, GithubRecovery, GithubRepository } from '@studio/events';
 import { listRemoteBranches } from './branches.js';
 import { validCredential } from './git.js';
 import { cloneRepository } from './clone.js';
@@ -26,6 +26,9 @@ const githubOff = (): GithubImportState => ({
   enabled: false, connection: { status: 'disconnected' }, repositories: [], branches: [], phase: 'idle', progress: 0,
 });
 
+/** Every way a clone run ends: it finished, it failed, the person stopped it, or the session that owned it was replaced. */
+type CloneOutcome = 'started' | 'done' | 'superseded' | GithubCloneFailure;
+
 export interface GithubImportDeps {
   enabled(): boolean;
   backend(): GithubBackend | undefined;
@@ -34,7 +37,7 @@ export interface GithubImportDeps {
   parent(choice: 'onlook' | 'documents' | 'choose'): Promise<string | undefined>;
   existing(repository: GithubRepository): string | undefined;
   connectEvent(outcome: 'connected' | 'waiting' | 'no_connection', next: 'clone' | 'folder' | 'retry' | 'dismiss' | 'waiting', entryPoint: GithubEntryPoint): void;
-  cloneEvent(outcome: 'started' | 'done' | NonNullable<GithubImportState['failure']>, entryPoint: GithubEntryPoint): void;
+  cloneEvent(outcome: CloneOutcome, entryPoint: GithubEntryPoint): void;
   creationEvent?(step: 'started' | 'abandoned'): void;
   cloned(path: string): void;
   clone?: typeof cloneRepository;
@@ -52,7 +55,7 @@ type SettledPhase =
   | { kind: 'idle' }
   | { kind: 'ready'; selection: Selection }
   | { kind: 'done'; selection: Selection; sourcePath: string; progress: number }
-  | { kind: 'failed'; selection?: Selection; failure: GithubCloneFailure };
+  | { kind: 'failed'; selection?: Selection; failure: GithubCloneFailure; recovery?: GithubRecovery };
 
 type ImportPhase = SettledPhase
   | { kind: 'loading'; previous: SettledPhase }
@@ -61,12 +64,26 @@ type ImportPhase = SettledPhase
 type ConnectionAttempt = { kind: 'none' | 'finished' }
   | { kind: 'active'; entryPoint: GithubEntryPoint; outcome: 'connected' | 'waiting' | 'no_connection' };
 
+/** One clone, from its press to its last line of cleanup: the only owner allowed to write its result. */
+interface CloneRun {
+  id: number;
+  controller: AbortController;
+  /** Settles once the run has stopped writing: its result, its cleanup and its event are all done. */
+  running: Promise<void>;
+}
+
+/** A credential the provider never issued; only a grant that is gone sends the person back to GitHub's connect screen. */
+function credentialRecovery(credential: Exclude<GithubCredential, { status: 'ready' }>): GithubRecovery {
+  return credential.status === 'reconnect' || credential.status === 'disconnected' ? 'reconnect' : 'access';
+}
+
 export function createGithubImport(deps: GithubImportDeps) {
   let context: Pick<GithubImportState, 'enabled' | 'connection' | 'repositories' | 'destination' | 'destinationChoice'> = githubOff();
   let phase: ImportPhase = { kind: 'idle' };
   let account: string | undefined;
   let generation = 0;
-  let work: { controller: AbortController; running: Promise<void> } | undefined;
+  let runs = 0;
+  let run: CloneRun | undefined;
   let attempt: ConnectionAttempt = { kind: 'none' };
   let approval: 'none' | 'waiting' = 'none';
   let creationActive = false;
@@ -86,6 +103,7 @@ export function createGithubImport(deps: GithubImportDeps) {
       progress: 'progress' in settled ? settled.progress : 0,
       sourcePath: settled.kind === 'done' ? settled.sourcePath : undefined,
       failure: settled.kind === 'failed' ? settled.failure : undefined,
+      recovery: settled.kind === 'failed' ? settled.recovery : undefined,
       connectionAttempted: attempt.kind !== 'none',
       waitingForApproval: approval === 'waiting',
     };
@@ -94,7 +112,7 @@ export function createGithubImport(deps: GithubImportDeps) {
   function reset(): void {
     abandonCreation();
     generation += 1;
-    work?.controller.abort();
+    run?.controller.abort();
     context = githubOff();
     phase = { kind: 'idle' };
     account = deps.subject();
@@ -130,16 +148,16 @@ export function createGithubImport(deps: GithubImportDeps) {
         creationActive = true;
         deps.creationEvent?.('started');
       }
-      work?.controller.abort();
-      await work?.running;
+      run?.controller.abort();
+      await run?.running;
       if (owner !== generation) return githubOff();
       if (account !== deps.subject() || !deps.enabled()) { abandonCreation(); return githubOff(); }
       return snapshot();
     }
     if (command.kind === 'cancel') {
       abandonCreation();
-      work?.controller.abort();
-      await work?.running;
+      run?.controller.abort();
+      await run?.running;
       return active() ? snapshot() : githubOff();
     }
     if (command.kind === 'leave') {
@@ -153,8 +171,8 @@ export function createGithubImport(deps: GithubImportDeps) {
       generation += 1;
       const owner = generation;
       phase = { kind: 'idle' };
-      work?.controller.abort();
-      await work?.running;
+      run?.controller.abort();
+      await run?.running;
       return owner === generation && account === deps.subject() && deps.enabled() ? snapshot() : githubOff();
     }
     if (phase.kind === 'cloning') return snapshot();
@@ -203,12 +221,10 @@ export function createGithubImport(deps: GithubImportDeps) {
       } else if (command.kind === 'status') {
         const connection = await backend.status();
         if (!ownsLoading()) return active() ? snapshot() : githubOff();
-        const failedSelection = loading.previous.kind === 'failed' && loading.previous.failure === 'access' && loading.previous.selection !== undefined;
-        const keepRecovery = failedSelection && connection.status === 'connected'
-          && (context.connection.status === 'reconnect' || context.connection.status === 'forbidden');
-        context = { ...context, connection: keepRecovery ? context.connection : connection };
+        context = { ...context, connection };
         if (connection.status === 'connected') approval = 'none';
         if (connection.status === 'connected' && attempt.kind === 'active') attempt.outcome = 'connected';
+        const failedSelection = loading.previous.kind === 'failed' && loading.previous.failure === 'access' && loading.previous.selection !== undefined;
         if (connection.status !== 'connected' && !failedSelection) { context = { ...context, repositories: [] }; phase = { kind: 'idle' }; }
       } else if (command.kind === 'start') {
         finish('retry');
@@ -267,7 +283,11 @@ export function createGithubImport(deps: GithubImportDeps) {
         if (selection === undefined || selection.repository.id !== command.repositoryId) { phase = previous; return snapshot(); }
         const credential = await backend.credential(selection.repository.fullName, 'clone');
         if (!ownsLoading()) return active() ? snapshot() : githubOff();
-        if (credential.status !== 'ready') { context = { ...context, connection: credential }; phase = { kind: 'failed', selection, failure: 'access' }; return snapshot(); }
+        if (credential.status !== 'ready') {
+          log('github-import').warn('branch credential unavailable', { status: credential.status });
+          phase = { kind: 'failed', selection, failure: 'access', recovery: credentialRecovery(credential) };
+          return snapshot();
+        }
         if (!validCredential(credential, selection.repository.fullName)) throw new Error('Invalid credential');
         const branches = await (deps.branches ?? listRemoteBranches)(credential);
         if (!ownsLoading()) return active() ? snapshot() : githubOff();
@@ -279,9 +299,17 @@ export function createGithubImport(deps: GithubImportDeps) {
         const previous = loading.previous;
         const selection = previous.kind === 'ready' || previous.kind === 'failed' ? previous.selection : undefined;
         const listed = selection !== undefined && (command.branch === (selection.repository.defaultBranch ?? '') || selection.branches.includes(command.branch));
-        if (selection === undefined || command.repositoryId !== selection.repository.id || !listed || work !== undefined) {
+        if (selection === undefined || command.repositoryId !== selection.repository.id || !listed) {
           phase = previous;
           return snapshot();
+        }
+        /* A clone pressed while the run before it is still finishing waits for it rather than vanishing (ONL-3389). */
+        if (run !== undefined) {
+          const earlier = run;
+          log('github-import').info('clone waits for the run before it', { run: earlier.id });
+          earlier.controller.abort();
+          await earlier.running;
+          if (!ownsLoading()) return active() ? snapshot() : githubOff();
         }
         const repo = selection.repository;
         const existingPath = deps.existing(repo);
@@ -296,26 +324,29 @@ export function createGithubImport(deps: GithubImportDeps) {
         }
         finish('clone');
         deps.cloneEvent('started', command.entryPoint);
+        runs += 1;
+        const id = runs;
+        const session = account;
         const controller = new AbortController();
         const signal = controller.signal;
         const cloning: Extract<ImportPhase, { kind: 'cloning' }> = { kind: 'cloning', selection, destination, progress: 0, startedAt: now() };
         phase = cloning;
         const ownsClone = (): boolean => active() && phase === cloning;
         const running = (async () => {
-          let outcome: NonNullable<GithubImportState['failure']> | 'done' = 'access';
+          let outcome: GithubCloneFailure | 'done' = 'access';
+          let recovery: GithubRecovery | undefined;
           try {
             const credential = await backend.credential(repo.fullName, 'clone');
             if (!ownsClone() || signal.aborted) outcome = 'cancelled';
             else if (credential.status !== 'ready') {
               log('github-import').warn('clone credential unavailable', { status: credential.status });
-              context = { ...context, connection: credential };
-            }
-            else {
+              recovery = credentialRecovery(credential);
+            } else {
               const result = await (deps.clone ?? cloneRepository)({ credential, repository: repo.fullName, branch: command.branch, parent: cloning.destination, signal,
                 progress: (progress) => { if (ownsClone()) cloning.progress = Math.max(cloning.progress, progress); },
               });
               outcome = result.ok ? 'done' : result.failure;
-              if (!result.ok && result.failure === 'access' && ownsClone()) context = { ...context, connection: { status: 'reconnect', reason: 'revoked' } };
+              if (!result.ok && result.failure === 'access') recovery = result.recovery ?? 'access';
               if (result.ok && ownsClone()) {
                 deps.cloned(result.sourcePath);
                 creationActive = false;
@@ -323,13 +354,17 @@ export function createGithubImport(deps: GithubImportDeps) {
               }
             }
           } catch { outcome = signal.aborted ? 'cancelled' : 'network'; }
-          if (outcome !== 'done') log('github-import').warn('clone failed', { failure: outcome });
-          if (ownsClone() && outcome !== 'done') phase = { kind: 'failed', selection, failure: outcome };
-          deps.cloneEvent(outcome, command.entryPoint);
+          /* The run belongs to the account that pressed Clone, so a sign-in under it ends the run as its own outcome. */
+          const reported: CloneOutcome = session === account && deps.enabled() ? outcome : 'superseded';
+          if (reported === 'superseded') log('github-import').info('clone dropped with its account', { run: id });
+          else if (reported === 'cancelled') log('github-import').info('clone cancelled', { run: id });
+          else if (reported !== 'done') log('github-import').warn('clone failed', { run: id, failure: reported, recovery: recovery ?? 'none' });
+          if (ownsClone() && outcome !== 'done') phase = { kind: 'failed', selection, failure: outcome, recovery };
+          deps.cloneEvent(reported, command.entryPoint);
         })();
-        const currentWork = { controller, running };
-        work = currentWork;
-        void running.finally(() => { if (work === currentWork) work = undefined; });
+        const current: CloneRun = { id, controller, running };
+        run = current;
+        void running.finally(() => { if (run === current) run = undefined; });
       }
     } catch {
       log('github-import').warn('import command failed', { command: command.kind });

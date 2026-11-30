@@ -49,6 +49,26 @@ test('a clone rejected after receiving credentials keeps its repository and offe
   expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(false);
 });
 
+test('a clone whose token GitHub rejected asks to reconnect while the account reads connected', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'reconnect' }} />);
+  expect(html).toContain(t('github.reconnect.body'));
+  expect(html).toContain(`>${t('github.reconnect')}<`);
+  expect(html).not.toContain(t('github.error.access'));
+  expect(html).not.toContain('data-testid="github-import-connect"');
+  /* The list keeps its own door to the repositories GitHub shares, since the note no longer holds it. */
+  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+});
+
+test('a repository the clone cannot reach keeps the access door and never asks to reconnect', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'access' }} />);
+  expect(html).toContain(t('github.error.access'));
+  expect(html).not.toContain(t('github.reconnect.body'));
+  expect(html).not.toContain(`>${t('github.reconnect')}<`);
+  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+});
+
 test('a fresh connection offers one next step without recovery actions', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={EMPTY_GITHUB} onFolder={noop} />);
   expect(html).toContain(t('github.connect'));

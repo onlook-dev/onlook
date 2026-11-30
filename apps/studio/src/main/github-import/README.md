@@ -16,6 +16,10 @@ A clone goes into a directory created exclusively for it. A journal and an owner
 
 The service owns one import phase: idle, loading, ready, cloning, done or failed. `GithubImportState` is the snapshot sent to the renderer, derived from that phase. A newer selection replaces an older one's pending work in both processes. Clone requires the repository id to match main's current selection and asks for a fresh credential only after the press. Open project (`open`) checks only the workspace registry and never clones or asks for a credential.
 
+One clone run lives from its press to its last line of cleanup, and only while it is still the current run does its result reach the phase. A press that arrives while the run before it is still finishing waits for that run rather than being dropped, so the import never answers a press with the state it already had. A run whose signed-in account changed under it ends as `superseded`, which is neither a failure the person can retry nor a cancel they asked for.
+
+A failed phase carries its own way out as `recovery`: `reconnect` only for a credential the provider refuses or a token GitHub itself rejects, and `access` for a repository that is simply not shared with Onlook. One repository's failure never changes the account's connection, so Connections still reads connected while a single clone asks to reconnect.
+
 ## Analytics
 
 Import events carry only bounded source, entry point, outcome, next-action and step values, plus the hashed `project_id`. Repository names, owners, URLs, branch names, paths and credentials never go in them.
