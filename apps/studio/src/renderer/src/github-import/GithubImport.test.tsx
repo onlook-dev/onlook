@@ -12,7 +12,7 @@ const CONNECTED = { ...EMPTY_GITHUB, connection: { status: 'connected' as const,
 const DISCONNECTED = { ...EMPTY_GITHUB, connection: { status: 'disconnected' as const } };
 
 test('the initial import and Settings dialogs show Checking without Connect GitHub', () => {
-  for (const view of [<GithubImportView {...props} state={EMPTY_GITHUB} />, <GithubSettingsView {...props} state={EMPTY_GITHUB} />]) {
+  for (const view of [<GithubImportView key="import" {...props} state={EMPTY_GITHUB} />, <GithubSettingsView key="settings" {...props} state={EMPTY_GITHUB} />]) {
     const html = renderToStaticMarkup(view);
     expect(html).toContain('Checking');
     expect(html).not.toContain(t('github.connect'));

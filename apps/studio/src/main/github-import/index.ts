@@ -94,10 +94,15 @@ export function registerGithubImportHandlers(): void {
     const backend = githubImportBackend();
     if ((command.kind === 'status' || command.kind === 'start') && hasGithubStatusReads(backend)) {
       const subject = verifiedSubject(readIdentity());
-      const identity = state.connection.status === 'connected' ? await readGithubIdentity(backend) : undefined;
-      if (subject === verifiedSubject(readIdentity()) && connectionChanged(subject, state.connection, identity)) {
-        void gitStatusHost()?.refreshForConnection(identity).catch((error: unknown) => log('git-status').error('connection refresh failed', { error }));
-      }
+      setImmediate(() => {
+        const identity = state.connection.status === 'connected' ? readGithubIdentity(backend) : Promise.resolve(undefined);
+        void identity.then((answer) => {
+          if (subject === verifiedSubject(readIdentity()) && connectionChanged(subject, state.connection, answer)) {
+            return gitStatusHost()?.refreshForConnection(answer);
+          }
+          return undefined;
+        }).catch((error: unknown) => log('git-status').error('connection refresh failed', { error }));
+      });
     }
     return state;
   });

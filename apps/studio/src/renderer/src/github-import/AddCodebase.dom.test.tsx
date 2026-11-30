@@ -111,6 +111,36 @@ test('Settings settles to a pressable Connect GitHub when no account is availabl
   expect(row.textContent).not.toContain(t('github.checking'));
 });
 
+test('an immediate connected status keeps Settings and both dialogs available beyond the identity deadline', async () => {
+  const connected: GithubImportState = { ...EMPTY_GITHUB, enabled: true, connection: { status: 'connected', scopes: [], expiresAt: null } };
+  await mount({ githubImport: async () => connected });
+  await act(async () => {
+    root!.render(<>
+      <GithubSettings />
+      <GithubImportFlow entryPoint="projects" onClose={() => {}} onOpen={() => {}} />
+      <GithubImportFlow entryPoint="settings" onClose={() => {}} onOpen={() => {}} />
+    </>);
+    await githubCommand({ kind: 'status' });
+  });
+  const assertConnected = (): void => {
+    expect(useGithubImport.getState().state.connection.status).toBe('connected');
+    expect(document.querySelector('[data-testid="github-settings"]')?.textContent).toContain(t('github.manage'));
+    expect(document.querySelectorAll('[data-testid="github-import-flow"]')).toHaveLength(2);
+    expect(container!.textContent).not.toContain(t('github.unavailable'));
+    expect(container!.textContent).not.toContain(t('github.checking'));
+  };
+  assertConnected();
+  jest.useFakeTimers();
+  try {
+    await act(async () => { jest.advanceTimersByTime(GITHUB_STATUS_TIMEOUT_MS + 1); });
+    assertConnected();
+    await act(async () => { jest.advanceTimersByTime(18_000); });
+    assertConnected();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test('Settings replaces an unanswered initial check with a pressable Try again', async () => {
   const answer = deferred<GithubImportState>();
   await mount({ githubImport: () => answer.promise });
