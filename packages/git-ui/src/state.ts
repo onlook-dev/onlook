@@ -15,11 +15,15 @@ interface Actionable {
   workingAs?: GitPillActionableId;
 }
 
+/** An organisation's own block on this account, which the person can lift themselves. */
+export type GitNoAccessReason = 'sso' | 'approval';
+
 export type NoPrDefault = 'create-pr' | 'push';
 export type ReadyDefault = 'open-in-browser' | 'merge';
 
 export type GitPillState =
-  | ({ id: 'no-access'; repo: string; account: string } & Readout)
+  | ({ id: 'no-git' } & Readout)
+  | ({ id: 'no-access'; repo: string; account?: string; reason?: GitNoAccessReason } & Readout)
   | ({ id: 'connect-github' } & Actionable)
   | ({ id: 'local-only' } & Readout)
   | ({ id: 'first-paint' } & Readout)
@@ -38,6 +42,7 @@ export type GitPillState =
 export type GitPillStateId = GitPillState['id'];
 
 export const GIT_PILL_STATES = [
+  'no-git',
   'no-access',
   'connect-github',
   'local-only',
@@ -106,6 +111,7 @@ export function prOf(state: GitPillState): GitPullRequest | undefined {
 
 export type GitCardStateId =
   | 'none'
+  | 'no-git'
   | 'checks-failed'
   | 'conflicts'
   | 'checks-running'
@@ -116,6 +122,7 @@ export type GitCardStateId =
   | 'local-only';
 
 export const GIT_CARD_STATES = [
+  'no-git',
   'none',
   'checks-failed',
   'conflicts',
