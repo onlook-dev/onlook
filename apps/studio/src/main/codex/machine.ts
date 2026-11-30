@@ -9,6 +9,8 @@ export interface CodexAccount {
   plan?: string;
 }
 
+export type CodexFailureState = Extract<CodexSetupState, { status: 'failed' | 'broken' | 'outdated' | 'unsupported' }>;
+
 export function codexDeviceAuthCommand(bin: string): string {
   const path = /[\s"'\\]/.test(bin) ? `'${bin.replace(/'/g, "'\\''")}'` : bin;
   return `${path} login --device-auth`;
@@ -33,6 +35,11 @@ export class CodexSetupMachine {
 
   installationLost(): void {
     if (!this.isReady()) return;
+    this.command = undefined;
+    this.set({ status: 'idle' });
+  }
+
+  cancelled(): void {
     this.command = undefined;
     this.set({ status: 'idle' });
   }
@@ -74,6 +81,10 @@ export class CodexSetupMachine {
   /** Retryable; `broken` and `outdated` offer reinstall, `unsupported` offers nothing. Four states, not one. */
   failed(message?: string): void {
     this.set({ status: 'failed', ...(message === undefined ? {} : { message }) });
+  }
+
+  failure(state: CodexFailureState): void {
+    this.set(state);
   }
 
   broken(message?: string): void {

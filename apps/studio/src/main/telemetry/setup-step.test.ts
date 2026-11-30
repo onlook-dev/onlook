@@ -3,6 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ClaudeHost } from '../claude/index.js';
+import { registerCodexHost } from '../codex/index.js';
+import { rememberCodexSetupConsent } from '../codex/consent.js';
+import type { AcquireResult } from '../codex/acquire.js';
+import { settle } from '@studio/fixtures';
 import { ClaudeBrowserPreparationError } from '../claude/browsers.js';
 import type { ClaudeLoginHandle } from '../claude/login.js';
 import { resetIdentityCache } from '../identity/store.js';
@@ -118,6 +122,71 @@ afterEach(() => {
 });
 
 describe('Claude browser choice telemetry', () => {
+  it.each(['download', 'validation', 'validation-rejection'] as const)('retains and reports %s restore failure underneath an active login without replacing its UI', async (stage) => {
+    const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = join(root, 'empty-codex-cache');
+    const acquired = Promise.withResolvers<AcquireResult>();
+    const validating = Promise.withResolvers<void>();
+    const validation = Promise.withResolvers<void>();
+    const opened = Promise.withResolvers<void>();
+    const completed = Promise.withResolvers<{ success: boolean }>();
+    let attempts = 0;
+    try {
+      rememberCodexSetupConsent();
+      const host = registerCodexHost({
+        acquire: async () => { attempts += 1; return acquired.promise; },
+        validate: async () => {
+          validating.resolve();
+          await validation.promise;
+          if (stage === 'validation-rejection') throw new Error('synthetic fetch failed');
+          return { outcome: 'failed', failure: 'connection', message: 'synthetic fetch failed' };
+        },
+        startLogin: async () => ({ authUrl: 'https://example.test/auth', loginId: 'fixture', completed: completed.promise, cancel: async () => { completed.resolve({ success: false }); } }),
+        openExternal: async () => { opened.resolve(); },
+      });
+      const restoring = host.preCheck();
+      if (stage !== 'download') {
+        acquired.resolve({ outcome: 'ok', root: join(root, 'restored-codex'), bin: join(root, 'restored-codex', 'codex'), downloaded: true });
+        await validating.promise;
+      }
+      host.signIn();
+      if (stage === 'download') acquired.resolve({ outcome: 'failed', failure: 'download', message: 'synthetic download failure' });
+      else validation.resolve();
+      await restoring;
+      await opened.promise;
+      expect(host.current().status).toBe('signing-in');
+      await host.cancelSignIn();
+      await settle();
+      await host.preCheck();
+      expect(host.current().status).toBe('failed');
+      expect(attempts).toBe(1);
+      const failures = peekQueueForTesting().filter(({ event, properties }) => event === 'agent_setup_step' && properties['step'] === 'fallback' && properties['error_class'] === 'network');
+      expect(failures).toHaveLength(1);
+    } finally {
+      if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;
+    }
+  });
+
+  it('reports silent Codex restoration failures with scalar diagnostics and no raw error', async () => {
+    const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = join(root, 'empty-codex-cache');
+    try {
+      rememberCodexSetupConsent();
+      const host = registerCodexHost({ acquire: async () => ({ outcome: 'failed', failure: 'download', message: '/synthetic/private/location ECONNRESET' }) });
+      await host.preCheck();
+      expect(host.current().status).toBe('failed');
+      const failures = peekQueueForTesting().filter(({ event, properties }) => event === 'agent_setup_step' && properties['step'] === 'fallback');
+      expect(failures).toHaveLength(1);
+      expect(failures[0]?.properties).toMatchObject({ provider: 'codex', outcome: 'failed', error_class: 'network' });
+      expect(JSON.stringify(failures)).not.toContain('/synthetic/private/location');
+      expect(Object.values(failures[0]!.properties).every((value) => value === null || ['string', 'number', 'boolean'].includes(typeof value))).toBe(true);
+    } finally {
+      if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;
+    }
+  });
+
   it('keeps browser choice alongside attempt tracking without leaking it into a skipped attempt', () => {
     recordAgentSetupStep('claude', 'opened', { entryPoint: 'editor' });
     recordAgentSetupStep('claude', 'sign_in_started', { browserChoice: 'other' });

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { createWriteStream, type WriteStream } from 'node:fs';
-import { mkdtemp, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { createWriteStream, renameSync, type WriteStream } from 'node:fs';
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { checkHealth, resolveCodex } from '../agent-host/appserver/resolve.js';
@@ -60,6 +60,7 @@ interface VersionDocument {
 }
 
 export async function acquireCodex(options: AcquireOptions): Promise<AcquireResult> {
+  options.signal?.throwIfAborted();
   const version = options.version ?? CODEX_VERSION;
   const platformTag =
     'platformTag' in options ? options.platformTag : codexPlatformTag();
@@ -134,6 +135,7 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
     const unpacked = join(staging, 'tree');
     await mkdir(unpacked, { recursive: true });
     await untar(archive, unpacked);
+    options.signal?.throwIfAborted();
 
     // The rename is the completion marker: a torn unpack at the versioned path would be cached forever.
     const staged = checkHealth(resolveCodex(unpacked), unpacked);
@@ -145,7 +147,8 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
     }
 
     await rm(root, { recursive: true, force: true });
-    await rename(unpacked, root);
+    options.signal?.throwIfAborted();
+    renameSync(unpacked, root);
 
     const settled = checkHealth(resolveCodex(root), root);
     if (!settled.ok || settled.bin === undefined) {
@@ -252,7 +255,7 @@ async function download(
     throw deadline.translate(error);
   } finally {
     deadline.clear();
-    await reader.cancel().catch(() => undefined);
+    void reader.cancel().catch(() => undefined);
     await closeStream(file);
   }
   if (writeError !== undefined) throw writeError;
@@ -330,7 +333,15 @@ class Deadline {
   private readonly controller = new AbortController();
   private readonly fail: (error: Error) => void;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private tripped = false;
+  private phase: 'active' | 'expired' | 'cancelled' | 'cleared' = 'active';
+  private readonly external: AbortSignal | undefined;
+  private readonly cancel = (): void => {
+    if (this.phase !== 'active') return;
+    this.phase = 'cancelled';
+    const reason: unknown = this.external?.reason ?? new Error('codex acquisition cancelled');
+    this.controller.abort(reason);
+    this.fail(reason instanceof Error ? reason : new Error('codex acquisition cancelled'));
+  };
   readonly expiry: Promise<never>;
   private readonly ms: number;
   private readonly message: string;
@@ -343,14 +354,11 @@ class Deadline {
     // Held so an unconsumed race arm is never an unhandled rejection.
     this.expiry.catch(() => undefined);
     this.fail = fail;
+    this.external = external;
 
     if (external !== undefined) {
-      if (external.aborted) this.controller.abort(external.reason);
-      else {
-        external.addEventListener('abort', () => this.controller.abort(external.reason), {
-          once: true,
-        });
-      }
+      if (external.aborted) this.cancel();
+      else external.addEventListener('abort', this.cancel, { once: true });
     }
     this.extend();
   }
@@ -360,10 +368,11 @@ class Deadline {
   }
 
   extend(): void {
-    if (this.ms <= 0) return;
+    if (this.phase !== 'active' || this.ms <= 0) return;
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      this.tripped = true;
+      if (this.phase !== 'active') return;
+      this.phase = 'expired';
       const error = new Error(this.message);
       this.controller.abort(error);
       this.fail(error);
@@ -374,9 +383,11 @@ class Deadline {
   clear(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    this.external?.removeEventListener('abort', this.cancel);
+    if (this.phase === 'active') this.phase = 'cleared';
   }
 
   translate(error: unknown): unknown {
-    return this.tripped ? new Error(this.message) : error;
+    return this.phase === 'expired' ? new Error(this.message) : error;
   }
 }

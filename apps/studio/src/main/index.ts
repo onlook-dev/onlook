@@ -38,6 +38,7 @@ import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
 import { registerCodexHost, startCodexBootPreCheck } from './codex/index.js';
+import { codexAcquisitionFixture } from './codex/acquisition-fixture.js';
 import { registerOnboardingHandlers } from './onboarding/index.js';
 import { registerAppCommandHandlers } from './app-commands/index.js';
 import { registerTaskManagerHandlers } from './task-manager/window.js';
@@ -368,7 +369,11 @@ void app.whenReady().then(() => {
     open: (workspace) => tabHost()?.revealWorkspace(workspace) ?? false,
   });
   registerUpdaterHandlers();
-  registerCodexHost({ onState: (state) => noteCodexSetupChanged(state.status) });
+  const codexAcquire = codexAcquisitionFixture();
+  registerCodexHost({
+    onState: (state) => noteCodexSetupChanged(state.status),
+    ...(codexAcquire === undefined ? {} : { acquire: codexAcquire }),
+  });
   startCodexBootPreCheck();
   registerClaudeHost({ onState: (state, meta) => noteClaudeSetupChanged(state, meta) });
   registerTelemetryHandlers();

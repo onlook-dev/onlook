@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
@@ -13,6 +13,7 @@ import { resetUserEnvForTests } from '../../env/shell-env.js';
 import { rememberAppServerThread, resetSessionsCache } from '../sessions.js';
 import { prepareCodexForSession, registerCodexHost } from '../../codex/index.js';
 import type { LoginOutcome } from '../../codex/login.js';
+import { codexInstallRoot } from '../../codex/paths.js';
 import { resetTranscriptCache } from '../transcript.js';
 import { QUESTION_TOOL } from '../reduce.js';
 import { TurnNotifications } from '../turn-notifications.js';
@@ -459,6 +460,13 @@ const STOPPED_ELEMENT: ElementEvidence = {
 
 describe('a ChatGPT sign-in that owns setup', () => {
   it('lets a project opened behind it send a prompt instead of waiting the login out (ONL-3107)', async () => {
+    const savedCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = mkdtempSync(join(scratch, 'login-cache-'));
+    cpSync(codexRoot, codexInstallRoot(), { recursive: true });
+    cleanups.push(async () => {
+      if (savedCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = savedCache;
+    });
     const savedCodexRoot = process.env['STUDIO_CODEX_ROOT'];
     delete process.env['STUDIO_CODEX_ROOT'];
     if (savedCodexRoot !== undefined) cleanups.push(async () => { process.env['STUDIO_CODEX_ROOT'] = savedCodexRoot; });
@@ -498,6 +506,81 @@ describe('a ChatGPT sign-in that owns setup', () => {
 });
 
 describe('a runtime upgrade during project startup', () => {
+  it('restores a previously set-up runtime on a new launch before a session sends its queued prompt', async () => {
+    const previousCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    const previousRoot = process.env['STUDIO_CODEX_ROOT'];
+    delete process.env['STUDIO_CODEX_ROOT'];
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = mkdtempSync(join(scratch, 'restore-cache-'));
+    cleanups.push(async () => {
+      if (previousCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = previousCache;
+      if (previousRoot === undefined) delete process.env['STUDIO_CODEX_ROOT'];
+      else process.env['STUDIO_CODEX_ROOT'] = previousRoot;
+    });
+    const managedRoot = codexInstallRoot();
+    cpSync(codexRoot, managedRoot, { recursive: true });
+    await registerCodexHost({ validate: async () => ({ outcome: 'ok', message: 'signed in' }) }).preCheck();
+    rmSync(managedRoot, { recursive: true, force: true });
+    const release = Promise.withResolvers<void>();
+    let acquisitions = 0;
+    const host = registerCodexHost({
+      acquire: async () => {
+        acquisitions += 1;
+        await release.promise;
+        cpSync(codexRoot, managedRoot, { recursive: true });
+        return { outcome: 'ok', root: managedRoot, bin: join(managedRoot, 'codex'), downloaded: true };
+      },
+      validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+    });
+    const boot = host.preCheck();
+    const wire = fakeWire(HANDSHAKE);
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({
+      cwd: mkdtempSync(join(scratch, 'restored-cwd-')),
+      codexRoot: managedRoot,
+      captureRoot: mkdtempSync(join(scratch, 'restored-capture-')),
+      prepare: prepareCodexForSession,
+      connect: wire.connect,
+      onEvent: (event) => emitted.push(event),
+      onState: () => undefined,
+      onConnection: () => undefined,
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    expect(session.prompt('Make the heading larger')).toBe(true);
+    expect(wire.sent).toHaveLength(0);
+    release.resolve();
+    await boot;
+    await until(() => wire.sent.some((request) => request.method === 'turn/start'));
+    expect(acquisitions).toBe(1);
+    expect(host.current().status).toBe('ready');
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+  });
+
+  it('offers setup without a refusal error or a running turn when preparation needs consent or a retry', async () => {
+    const wire = fakeWire(HANDSHAKE);
+    const emitted: StudioEvent[] = [];
+    const connections: AgentConnection[] = [];
+    const preparation = Promise.withResolvers<void | false>();
+    const session = new AppServerSession({
+      cwd: mkdtempSync(join(scratch, 'setup-needed-cwd-')),
+      codexRoot,
+      captureRoot: mkdtempSync(join(scratch, 'setup-needed-capture-')),
+      prepare: () => preparation.promise,
+      connect: wire.connect,
+      onEvent: (event) => emitted.push(event),
+      onState: () => undefined,
+      onConnection: (connection) => connections.push(connection),
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    expect(session.prompt('Make the heading larger')).toBe(true);
+    preparation.resolve(false);
+    await until(() => connections.some((connection) => connection.status === 'cli_missing') && !session.isStreaming);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(wire.sent).toHaveLength(0);
+  });
+
   it('waits for installation before checking health or sending a queued prompt', async () => {
     const root = mkdtempSync(join(scratch, 'upgraded-codex-'));
     const wire = fakeWire(HANDSHAKE);

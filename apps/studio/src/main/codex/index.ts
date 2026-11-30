@@ -18,21 +18,21 @@ import { t, type StringKey } from '@studio/i18n';
 import { acquireCodex, type AcquireFailure } from './acquire.js';
 import { createClaudeBrowsers } from '../claude/browsers.js';
 import { startChatGptLogin, type LoginHandle } from './login.js';
-import { CodexSetupMachine } from './machine.js';
+import { CodexSetupMachine, type CodexFailureState } from './machine.js';
 import { CODEX_VERSION, codexCacheRoot, codexInstallRoot } from './paths.js';
 import { validateCodex, type ValidationFailure } from './validate.js';
 import { log } from '../log/index.js';
 import { hostPlatform } from '../env/platform.js';
 import { devSwitches } from '../env/dev-switches.js';
+import { hasCodexSetupConsent, rememberCodexSetupConsent } from './consent.js';
 
 const logger = log('codex');
 
-/** `undefined`: the card's own title says it, and the raw error would carry a path. */
-const ACQUIRE_DETAIL: Record<AcquireFailure, StringKey | undefined> = {
+const ACQUIRE_DETAIL: Record<AcquireFailure, StringKey> = {
   metadata: 'onboarding.setup.codex.detail.metadata',
   prepare: 'onboarding.setup.codex.detail.prepare',
   integrity: 'onboarding.setup.codex.detail.integrity',
-  download: undefined,
+  download: 'onboarding.setup.codex.detail.download',
 };
 
 const VALIDATION_DETAIL: Record<ValidationFailure, StringKey | undefined> = {
@@ -91,10 +91,19 @@ export interface CodexHostOptions {
 
 interface AcquisitionOwner {
   kind: 'acquisition';
-  phase: 'acquiring' | 'downloading' | 'validating' | 'settled';
+  phase: 'acquiring' | 'downloading' | 'validating' | 'failed' | 'cancelled' | 'settled';
   mode: 'silent' | 'explicit';
   promise: Promise<void>;
+  controller: AbortController;
+  retry: 'reuse' | 'replace';
+  operation: 'install' | 'restore' | 'check';
+  failureState?: CodexFailureState;
 }
+
+type Installation =
+  | { phase: 'not-installed' | 'ready' | 'missing-after-setup' }
+  | { phase: 'installing' | 'restoring'; owner: AcquisitionOwner }
+  | { phase: 'failed'; retry: 'reuse' | 'replace'; operation: AcquisitionOwner['operation']; state?: CodexFailureState };
 
 type LoginPhase =
   | { phase: 'starting' }
@@ -118,17 +127,14 @@ class CodexHost {
   private readonly options: CodexHostOptions;
   private readonly machine: CodexSetupMachine;
   private readonly onState: CodexHostOptions['onState'];
-  private acquisition: AcquisitionOwner | undefined;
+  private installation: Installation = { phase: 'not-installed' };
   private login: LoginOwner | undefined;
-  private reinstallRequired = false;
-  private setupFailure: SetupFailureInput | undefined;
 
   constructor(options: CodexHostOptions = {}) {
     this.options = options;
     this.onState = options.onState;
     this.machine = new CodexSetupMachine({
       emit: (state) => {
-        if (this.acquisition?.mode !== 'silent') recordCodexSetupState(state.status, 'message' in state ? state.message : undefined, this.setupFailure);
         broadcastToRenderers(IPC_EMIT.codexState, state);
         this.onState?.(state);
       },
@@ -139,6 +145,14 @@ class CodexHost {
     const pinned = pinnedSetup();
     if (pinned !== undefined) return pinned;
     return this.machine.current();
+  }
+
+  private get acquisition(): AcquisitionOwner | undefined {
+    return 'owner' in this.installation ? this.installation.owner : undefined;
+  }
+
+  requiresSetup(): boolean {
+    return this.installation.phase === 'failed';
   }
 
   async preCheck(): Promise<void> {
@@ -152,7 +166,17 @@ class CodexHost {
     const root = codexInstallRoot();
     const resolved = resolveCodex(root);
     const installed = resolved !== null && checkHealth(resolved, root).ok;
-    if (!installed && !hasPreviousInstall()) return;
+    if (this.installation.phase === 'failed' && this.installation.operation === 'restore') {
+      const state = this.installation.state;
+      if (state !== undefined && this.machine.current() !== state) this.machine.failure(state);
+      return;
+    }
+    if (installed || hasPreviousInstall()) rememberCodexSetupConsent();
+    if (!installed) {
+      if (!hasCodexSetupConsent()) return;
+      if (this.installation.phase === 'failed') return;
+      this.installation = { phase: 'missing-after-setup' };
+    }
     if (installed) this.machine.binaryResolved(resolved.bin);
 
     await this.startAcquisition('silent', installed ? root : undefined);
@@ -163,6 +187,7 @@ class CodexHost {
     if (this.login !== undefined) return { accepted: true };
     const owner = this.acquisition;
     if (owner !== undefined) {
+      if (owner.phase === 'cancelled') return { accepted: false };
       if (owner.mode === 'silent') {
         owner.mode = 'explicit';
         this.machine.validating();
@@ -172,8 +197,9 @@ class CodexHost {
     if (this.readyStillHolds()) return { accepted: true };
     recordAgentSetupStep('codex', 'install_started');
     const status = this.machine.current().status;
-    this.reinstallRequired ||= status === 'broken' || status === 'outdated';
-    void this.startAcquisition('explicit');
+    const retry = status === 'broken' || status === 'outdated' ||
+      (this.installation.phase === 'failed' && this.installation.retry === 'replace') ? 'replace' : 'reuse';
+    void this.startAcquisition('explicit', undefined, retry);
     return { accepted: true };
   }
 
@@ -199,47 +225,82 @@ class CodexHost {
     const root = codexInstallRoot();
     const resolved = resolveCodex(root);
     if (resolved !== null && checkHealth(resolved, root).ok) return true;
+    this.installation = { phase: 'missing-after-setup' };
     this.machine.installationLost();
     return false;
   }
 
-  private owns(owner: SetupOwner): boolean {
+  private isCurrent(owner: SetupOwner): boolean {
     return owner.kind === 'acquisition'
-      ? this.acquisition === owner && this.login === undefined
+      ? this.acquisition === owner && owner.phase !== 'cancelled'
       : this.login === owner && owner.state.phase !== 'cancelled';
   }
 
-  private startAcquisition(mode: AcquisitionOwner['mode'], installedRoot?: string): Promise<void> {
+  private owns(owner: SetupOwner): boolean {
+    return this.isCurrent(owner) && (owner.kind === 'login' || this.login === undefined);
+  }
+
+  private startAcquisition(mode: AcquisitionOwner['mode'], installedRoot?: string, retry: AcquisitionOwner['retry'] = 'reuse'): Promise<void> {
     const completion = Promise.withResolvers<void>();
+    const root = codexInstallRoot();
+    const operation = installedRoot !== undefined ? 'check' : hasCodexSetupConsent() && !checkHealth(resolveCodex(root), root).ok ? 'restore' : 'install';
     const owner: AcquisitionOwner = {
       kind: 'acquisition',
       phase: installedRoot === undefined ? 'acquiring' : 'validating',
       mode,
       promise: completion.promise,
+      controller: new AbortController(),
+      retry,
+      operation,
     };
-    this.acquisition = owner;
-    // Held intent is spent by the tap that asked for it; a silent launch check never starts a download the user did not ask for this time.
-    const force = mode === 'explicit' && this.reinstallRequired;
-    void (installedRoot === undefined ? this.run(owner, force) : this.validate(installedRoot, owner))
+    this.installation = { phase: operation === 'restore' ? 'restoring' : 'installing', owner };
+    void (installedRoot === undefined ? this.run(owner) : this.validate(installedRoot, owner))
       .catch((error: unknown) => this.failedUnexpectedly(owner, error))
       .finally(() => {
+        if (this.acquisition === owner) {
+          if (owner.phase === 'cancelled' || owner.phase === 'failed') {
+            this.installation = {
+              phase: 'failed', retry: owner.retry,
+              operation: owner.phase === 'cancelled' ? 'restore' : owner.operation,
+              ...(owner.failureState === undefined ? {} : { state: owner.failureState }),
+            };
+          } else {
+            this.installation = { phase: 'ready' };
+          }
+        }
         owner.phase = 'settled';
-        if (this.acquisition === owner) this.acquisition = undefined;
         completion.resolve();
       });
     return owner.promise;
   }
 
   private failedUnexpectedly(owner: AcquisitionOwner, error: unknown): void {
-    if (this.acquisition !== owner) return;
-    owner.phase = 'settled';
+    if (this.acquisition !== owner || owner.phase === 'cancelled') return;
     logger.warn('setup threw', { error });
-    if (this.owns(owner)) this.machine.failed();
+    this.failSetup(owner, { status: 'failed', message: t('onboarding.setup.codex.setupFailed.title') }, { error });
+  }
+
+  private failSetup(owner: SetupOwner, state: CodexFailureState, failure: SetupFailureInput): void {
+    if (!this.isCurrent(owner)) return;
+    if (owner.kind === 'acquisition') {
+      owner.phase = 'failed';
+      owner.failureState = state;
+      if (state.status === 'broken' || state.status === 'outdated') owner.retry = 'replace';
+    }
+    recordCodexSetupState(state.status, state.message, failure);
+    if (this.owns(owner)) this.machine.failure(state);
   }
 
   async cancelSignIn(): Promise<void> {
     const owner = this.login;
     if (owner === undefined) {
+      const acquisition = this.acquisition;
+      if (acquisition !== undefined) {
+        acquisition.phase = 'cancelled';
+        acquisition.controller.abort();
+        this.machine.cancelled();
+        await acquisition.promise;
+      }
       checkSetupAbandoned('codex');
       return;
     }
@@ -251,8 +312,7 @@ class CodexHost {
     await handle?.cancel();
   }
 
-  private async run(owner: AcquisitionOwner, force = false): Promise<void> {
-    this.setupFailure = undefined;
+  private async run(owner: AcquisitionOwner): Promise<void> {
     const cacheRoot = codexCacheRoot();
     const root = codexInstallRoot();
     logger.info('setup', { cache_root: cacheRoot, install_root: root });
@@ -260,7 +320,8 @@ class CodexHost {
     this.machine.checking();
     const acquired = await (this.options.acquire ?? acquireCodex)({
       cacheRoot,
-      force,
+      force: owner.retry === 'replace',
+      signal: owner.controller.signal,
       onProgress: ({ receivedBytes, totalBytes }) => {
         if (!this.owns(owner) || (owner.phase !== 'acquiring' && owner.phase !== 'downloading')) return;
         if (owner.phase === 'acquiring') {
@@ -270,34 +331,26 @@ class CodexHost {
         this.machine.progress(receivedBytes, totalBytes);
       },
     });
-    if (this.acquisition !== owner) return;
-    owner.phase = 'settled';
+    if (this.acquisition !== owner || owner.phase === 'cancelled') return;
 
     if (acquired.outcome === 'unsupported') {
-      this.setupFailure = { detail: 'unsupported' };
       logger.warn('setup unsupported', { message: acquired.message });
-      if (!this.owns(owner)) return;
-      this.machine.unsupported(
-        t('onboarding.setup.codex.detail.unsupported', { platform: hostPlatform(), arch: process.arch }),
-      );
+      this.failSetup(owner, { status: 'unsupported', message: t('onboarding.setup.codex.detail.unsupported', { platform: hostPlatform(), arch: process.arch }) }, { detail: 'unsupported' });
       return;
     }
     if (acquired.outcome === 'failed') {
-      this.setupFailure = { detail: acquired.failure, error: acquired.message };
       logger.warn('setup failed', { failure: acquired.failure, message: acquired.message });
-      if (!this.owns(owner)) return;
-      this.machine.failed(detail(ACQUIRE_DETAIL[acquired.failure]));
+      this.failSetup(owner, { status: 'failed', message: t(ACQUIRE_DETAIL[acquired.failure]) }, { detail: acquired.failure, error: acquired.message });
       return;
     }
     if (acquired.outcome === 'broken') {
-      this.setupFailure = { detail: 'broken', error: acquired.message };
       logger.warn('download unusable', { message: acquired.message });
-      if (!this.owns(owner)) return;
-      this.machine.broken(t('onboarding.setup.codex.detail.unusable'));
+      this.failSetup(owner, { status: 'broken', message: t('onboarding.setup.codex.detail.unusable') }, { detail: 'broken', error: acquired.message });
       return;
     }
     logger.info(acquired.downloaded ? 'binary downloaded' : 'binary reused', { root: acquired.root, bin: acquired.bin });
-    if (acquired.downloaded) this.reinstallRequired = false;
+    owner.retry = 'reuse';
+    rememberCodexSetupConsent();
     this.machine.binaryResolved(acquired.bin);
 
     owner.phase = 'validating';
@@ -306,39 +359,36 @@ class CodexHost {
 
   /** `broken` and `outdated` offer a re-download, so only what a re-download fixes lands there. */
   private async validate(root: string, owner: SetupOwner): Promise<void> {
-    this.setupFailure = undefined;
     if (!this.owns(owner)) return;
     if (owner.kind === 'login' || owner.mode === 'explicit') this.machine.validating();
     try {
       const result = await (this.options.validate ?? validateCodex)({ root });
-      if (!this.owns(owner)) return;
+      if (!this.isCurrent(owner)) return;
       logger.info('validation result', { outcome: result.outcome });
       if (result.outcome === 'ok') {
+        if (!this.owns(owner)) return;
+        if (owner.kind === 'login') this.installation = { phase: 'ready' };
         this.machine.ready({
           ...(result.email === undefined ? {} : { email: result.email }),
           ...(result.plan === undefined ? {} : { plan: result.plan }),
         });
         if (owner.kind === 'login' || owner.mode === 'explicit') recordAgentSetupStep('codex', 'connected');
-      } else if (result.outcome === 'signed-out') this.machine.signedOut(result.message);
+      } else if (result.outcome === 'signed-out') {
+        if (this.owns(owner)) this.machine.signedOut(result.message);
+      }
       else if (result.outcome === 'outdated') {
-        this.setupFailure = { detail: 'outdated' };
-        this.machine.outdated(
-          t('onboarding.setup.codex.detail.outdated', { version: result.version ?? '', floor: CODEX_VERSION }),
-        );
+        this.failSetup(owner, { status: 'outdated', message: t('onboarding.setup.codex.detail.outdated', { version: result.version ?? '', floor: CODEX_VERSION }) }, { detail: 'outdated' });
       } else if (result.outcome === 'failed') {
         logger.warn('validation failed', { failure: result.failure, exitCode: result.exitCode, signal: result.signal, stderr: result.message });
-        this.setupFailure = { detail: result.failure, error: result.message, exitCode: result.exitCode };
-        this.machine.failed(detail(result.failure === undefined ? undefined : VALIDATION_DETAIL[result.failure]));
+        this.failSetup(owner, { status: 'failed', message: detail(result.failure === undefined ? undefined : VALIDATION_DETAIL[result.failure]) }, { detail: result.failure, error: result.message, exitCode: result.exitCode });
       } else {
         logger.warn('validation broken', { failure: result.failure, exitCode: result.exitCode, signal: result.signal, stderr: result.message });
-        this.setupFailure = { detail: result.failure ?? 'broken', error: result.message, exitCode: result.exitCode };
-        this.machine.broken(detail(result.failure === 'exited' ? 'onboarding.setup.codex.detail.crashed' : result.failure === undefined ? undefined : VALIDATION_DETAIL[result.failure]));
+        this.failSetup(owner, { status: 'broken', message: detail(result.failure === 'exited' ? 'onboarding.setup.codex.detail.crashed' : result.failure === undefined ? undefined : VALIDATION_DETAIL[result.failure]) }, { detail: result.failure ?? 'broken', error: result.message, exitCode: result.exitCode });
       }
     } catch (error) {
-      if (!this.owns(owner)) return;
+      if (!this.isCurrent(owner)) return;
       logger.warn('validation failed', { failure: 'connection', stderr: messageOf(error) });
-      this.setupFailure = { error };
-      this.machine.failed(t('onboarding.setup.codex.detail.connection'));
+      this.failSetup(owner, { status: 'failed', message: t('onboarding.setup.codex.detail.connection') }, { error });
     }
   }
 
@@ -413,9 +463,14 @@ function hasPreviousInstall(): boolean {
   }
 }
 
-export async function prepareCodexForSession(): Promise<void> {
+export async function prepareCodexForSession(): Promise<void | false> {
   if (devSwitches.codexRoot !== undefined) return;
   await host?.preCheck();
+  if (host?.requiresSetup()) return false;
+  const status = host?.current().status;
+  if (status === 'failed' || status === 'broken' || status === 'outdated' || status === 'unsupported') return false;
+  const root = codexInstallRoot();
+  if (!checkHealth(resolveCodex(root), root).ok) return false;
 }
 
 export function codexSetupStatus(): CodexSetupStatus | undefined {
