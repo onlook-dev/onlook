@@ -23,7 +23,9 @@
     "src/preload/**/*",
     "src/renderer/src/chat/blankWelcome.ts",
     "src/renderer/src/canvas/ideas/ideas.ts",
-    "src/instructions/**/*"
+    "src/instructions/**/*",
+    "scripts/onlook.ts",
+    "scripts/onlook.test.ts"
   ],
   // The guest preload needs DOM types, so it has its own project, `tsconfig.guest.json`.
   "exclude": ["src/preload/guest.ts", "src/preload/guest-evidence.ts", "src/preload/guest-evidence.test.ts", "src/preload/guest-mutations.ts", "src/preload/guest-mutations.test.ts", "src/preload/guest-scroll.ts", "src/preload/guest-scroll.test.ts"]

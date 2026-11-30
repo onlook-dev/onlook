@@ -1922,8 +1922,13 @@ function steers(target: AgentBackend): boolean {
   return target.isStreaming && target.midTurn === 'steer' && target.questionParkedSince === undefined;
 }
 
-export function agentSnapshotFor(cwd: string): AgentSnapshot | undefined {
-  return host?.snapshot({}, cwd);
+export function agentSnapshotFor(cwd: string, req: AgentSnapshotRequest = {}): AgentSnapshot | undefined {
+  return host?.snapshot(req, cwd);
+}
+
+/** The window's own command path, for the local control channel (`main/control`). */
+export function agentCommandFor(cwd: string, command: ClientCommand): Promise<AgentCommandAcceptance> {
+  return host?.command(command, cwd) ?? Promise.resolve({ accepted: false });
 }
 
 export function startAgentSession(cwd: string): Promise<void> {
