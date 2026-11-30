@@ -3,6 +3,7 @@ import type { GithubCloneFailure, GithubEntryPoint, GithubImportCommand, GithubI
 import { listRemoteBranches } from './branches.js';
 import { validCredential } from './git.js';
 import { cloneRepository } from './clone.js';
+import { log } from '../log/index.js';
 
 /** A clone past this is not stuck, it is big; the view says so rather than leaving the bar to explain itself. */
 export const SLOW_CLONE_MS = 8000;
@@ -202,10 +203,12 @@ export function createGithubImport(deps: GithubImportDeps) {
       } else if (command.kind === 'status') {
         const connection = await backend.status();
         if (!ownsLoading()) return active() ? snapshot() : githubOff();
-        context = { ...context, connection };
+        const failedSelection = loading.previous.kind === 'failed' && loading.previous.failure === 'access' && loading.previous.selection !== undefined;
+        const keepRecovery = failedSelection && connection.status === 'connected'
+          && (context.connection.status === 'reconnect' || context.connection.status === 'forbidden');
+        context = { ...context, connection: keepRecovery ? context.connection : connection };
         if (connection.status === 'connected') approval = 'none';
         if (connection.status === 'connected' && attempt.kind === 'active') attempt.outcome = 'connected';
-        const failedSelection = loading.previous.kind === 'failed' && loading.previous.failure === 'access' && loading.previous.selection !== undefined;
         if (connection.status !== 'connected' && !failedSelection) { context = { ...context, repositories: [] }; phase = { kind: 'idle' }; }
       } else if (command.kind === 'start') {
         finish('retry');
@@ -303,12 +306,16 @@ export function createGithubImport(deps: GithubImportDeps) {
           try {
             const credential = await backend.credential(repo.fullName, 'clone');
             if (!ownsClone() || signal.aborted) outcome = 'cancelled';
-            else if (credential.status !== 'ready') context = { ...context, connection: credential };
+            else if (credential.status !== 'ready') {
+              log('github-import').warn('clone credential unavailable', { status: credential.status });
+              context = { ...context, connection: credential };
+            }
             else {
               const result = await (deps.clone ?? cloneRepository)({ credential, repository: repo.fullName, branch: command.branch, parent: cloning.destination, signal,
                 progress: (progress) => { if (ownsClone()) cloning.progress = Math.max(cloning.progress, progress); },
               });
               outcome = result.ok ? 'done' : result.failure;
+              if (!result.ok && result.failure === 'access' && ownsClone()) context = { ...context, connection: { status: 'reconnect', reason: 'revoked' } };
               if (result.ok && ownsClone()) {
                 deps.cloned(result.sourcePath);
                 creationActive = false;
@@ -316,6 +323,7 @@ export function createGithubImport(deps: GithubImportDeps) {
               }
             }
           } catch { outcome = signal.aborted ? 'cancelled' : 'network'; }
+          if (outcome !== 'done') log('github-import').warn('clone failed', { failure: outcome });
           if (ownsClone() && outcome !== 'done') phase = { kind: 'failed', selection, failure: outcome };
           deps.cloneEvent(outcome, command.entryPoint);
         })();
@@ -324,6 +332,7 @@ export function createGithubImport(deps: GithubImportDeps) {
         void running.finally(() => { if (work === currentWork) work = undefined; });
       }
     } catch {
+      log('github-import').warn('import command failed', { command: command.kind });
       if (ownsLoading()) {
         const previous = loading.previous;
         phase = { kind: 'failed', failure: 'network', selection: 'selection' in previous ? previous.selection : undefined };

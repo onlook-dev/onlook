@@ -36,6 +36,53 @@ function deferred<Value>() {
 }
 
 describe('GitHub import boundary', () => {
+  test('a rejected clone token offers reconnect even when connection status stays connected', async () => {
+    const flow = fixture({ clone: async () => ({ ok: false, failure: 'access' }) });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    const failed = await flow.service.command({ kind: 'status' });
+    expect(failed.failure).toBe('access');
+    expect(failed.connection.status).toBe('reconnect');
+    expect(failed.repositoryId).toBe(REPO.id);
+    expect(failed.repositories).toHaveLength(1);
+    await flow.service.command({ kind: 'start', entryPoint: 'projects' });
+    expect(flow.calls).toContain('browser');
+    expect((await flow.service.command({ kind: 'status' })).connection.status).toBe('connected');
+  });
+
+  test('a rejected credential keeps reconnect visible across a connected status refresh', async () => {
+    const flow = fixture();
+    flow.backend.credential = async () => ({ status: 'reconnect', reason: 'revoked' });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    const failed = await flow.service.command({ kind: 'status' });
+    expect(failed.connection).toEqual({ status: 'reconnect', reason: 'revoked' });
+    expect(failed.failure).toBe('access');
+  });
+
+  test('organization approval remains distinct from reconnect after a connected status refresh', async () => {
+    const flow = fixture();
+    flow.backend.credential = async () => ({ status: 'forbidden' });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    const failed = await flow.service.command({ kind: 'status' });
+    expect(failed.connection.status).toBe('forbidden');
+    expect(failed.failure).toBe('access');
+  });
+
+  test('a network clone failure does not ask to reconnect GitHub', async () => {
+    const flow = fixture({ clone: async () => ({ ok: false, failure: 'network' }) });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    const failed = await flow.service.command({ kind: 'status' });
+    expect(failed.connection.status).toBe('connected');
+    expect(failed.failure).toBe('network');
+  });
+
   for (const ending of ['dismiss', 'cancel', 'dispose'] as const) test(`an active Projects creation is abandoned once on ${ending} without a connection attempt`, async () => {
     const steps: string[] = [];
     const flow = fixture({ creationEvent: (step) => { steps.push(step); } });
