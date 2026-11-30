@@ -18,7 +18,7 @@ The service owns one import phase: idle, loading, ready, cloning, done or failed
 
 One clone run lives from its press to its last line of cleanup, and only while it is still the current run does its result reach the phase. A press that arrives while the run before it is still finishing waits for that run rather than being dropped, so the import never answers a press with the state it already had. A run whose signed-in account changed under it ends as `superseded`, which is neither a failure the person can retry nor a cancel they asked for.
 
-A failed phase carries its own way out as `recovery`: `reconnect` only for a credential the provider refuses or a token GitHub itself rejects, and `access` for a repository that is simply not shared with Onlook. One repository's failure never changes the account's connection, so Connections still reads connected while a single clone asks to reconnect.
+A failed phase carries its own way out as `recovery`: `reconnect` only for a credential the provider refuses or a token GitHub itself rejects, and `access` for a repository that is simply not shared with Onlook. A credential the provider cannot issue at all is a `network` failure with no way out but trying again, never an access one. None of them changes the account's connection, so Connections still reads connected while a single clone asks to reconnect.
 
 ## Analytics
 

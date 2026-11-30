@@ -74,9 +74,11 @@ interface CloneRun {
   running: Promise<void>;
 }
 
-/** A credential the provider never issued; only a grant that is gone sends the person back to GitHub's connect screen. */
-function credentialRecovery(credential: GithubFailure): GithubRecovery {
-  return credential.status === 'reconnect' || credential.status === 'disconnected' ? 'reconnect' : 'access';
+/** What a credential the provider never issued leaves the person: a grant to restore, a repository to share, or only trying again. */
+function credentialFailure(credential: GithubFailure): { failure: GithubCloneFailure; recovery?: GithubRecovery } {
+  /* A credential the provider could not issue at all is nobody's permission to fix, so it opens neither door (ONL-3389). */
+  if (credential.status === 'unavailable' || credential.status === 'invalid_request') return { failure: 'network' };
+  return { failure: 'access', recovery: credential.status === 'reconnect' || credential.status === 'disconnected' ? 'reconnect' : 'access' };
 }
 
 export function createGithubImport(deps: GithubImportDeps) {
@@ -290,7 +292,7 @@ export function createGithubImport(deps: GithubImportDeps) {
         if (!ownsLoading()) return active() ? snapshot() : githubOff();
         if (credential.status !== 'ready') {
           logger.warn('branch credential unavailable', { status: credential.status });
-          phase = { kind: 'failed', selection, failure: 'access', recovery: credentialRecovery(credential) };
+          phase = { kind: 'failed', selection, ...credentialFailure(credential) };
           return snapshot();
         }
         if (!validCredential(credential, selection.repository.fullName)) throw new Error('Invalid credential');
@@ -343,7 +345,9 @@ export function createGithubImport(deps: GithubImportDeps) {
             if (!ownsClone() || signal.aborted) outcome = 'cancelled';
             else if (credential.status !== 'ready') {
               logger.warn('clone credential unavailable', { status: credential.status });
-              recovery = credentialRecovery(credential);
+              const refused = credentialFailure(credential);
+              outcome = refused.failure;
+              recovery = refused.recovery;
             } else {
               const result = await (deps.clone ?? cloneRepository)({ credential, repository: repo.fullName, branch: command.branch, parent: cloning.destination, signal,
                 progress: (progress) => { if (ownsClone()) cloning.progress = Math.max(cloning.progress, progress); },

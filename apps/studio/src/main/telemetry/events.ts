@@ -190,7 +190,7 @@ export interface TelemetryEventMap {
     entry_point: import('@studio/events').GithubEntryPoint;
   };
   github_clone: {
-    /** `superseded` is a clone whose signed-in account changed under it, which no retry and no cancel accounts for (ONL-3389). */
+    /** `superseded` is a clone whose signed-in account changed under it, or whose import was switched off; no retry and no cancel accounts for it (ONL-3389). */
     outcome: 'started' | 'done' | 'superseded' | import('@studio/events').GithubCloneFailure;
     entry_point: import('@studio/events').GithubEntryPoint;
   };

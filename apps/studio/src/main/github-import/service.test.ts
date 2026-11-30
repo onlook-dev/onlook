@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { GithubImportCommand, GithubRecovery, GithubRepository } from '@studio/events';
+import type { GithubCloneFailure, GithubImportCommand, GithubRecovery, GithubRepository } from '@studio/events';
 import type { GithubBackend, GithubCredential } from './backend.js';
 import type { CloneResult } from './clone.js';
 import { createGithubImport, listedRepository, SLOW_CLONE_MS, type GithubImportDeps } from './service.js';
@@ -53,8 +53,44 @@ describe('GitHub import boundary', () => {
     expect(clones).toBe(2);
     expect(cloned.phase).toBe('done');
     expect(cloned.sourcePath).toBe('/second/source');
+    /* The run it waited for ends before the press that waited is counted as started. */
+    expect(flow.events).toEqual([
+      ['clone', 'started', 'projects'],
+      ['clone', 'superseded', 'projects'],
+      ['clone', 'started', 'projects'],
+      ['clone', 'done', 'projects'],
+    ]);
+  });
+
+  test('a clone pressed during the wait is abandoned when the account changes again', async () => {
+    const cleanup = deferred<CloneResult>();
+    let clones = 0;
+    const flow = fixture({ clone: async () => { clones += 1; return clones === 1 ? cleanup.promise : { ok: true, sourcePath: '/second/source' }; } });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    await flow.select();
+    const pressed = flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    flow.signOut();
+    cleanup.resolve({ ok: false, failure: 'cancelled' });
+    const abandoned = await pressed;
+    expect(abandoned.enabled).toBe(false);
+    expect(abandoned.phase).toBe('idle');
+    expect(clones).toBe(1);
+  });
+
+  test('a clone that ends while GitHub import is switched off is superseded, never done', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.disable();
+    answer.resolve({ ok: true, sourcePath: '/chosen/source' });
+    await Bun.sleep(0);
     expect(flow.events).toContainEqual(['clone', 'superseded', 'projects']);
-    expect(flow.events).not.toContainEqual(['clone', 'cancelled', 'projects']);
+    expect(flow.calls).not.toContainEqual(['cloned', '/chosen/source']);
   });
 
   test('a clone the signed-in account leaves behind ends as superseded, not cancelled', async () => {
@@ -90,14 +126,16 @@ describe('GitHub import boundary', () => {
   });
 
   for (const refused of [
-    { credential: { status: 'reconnect', reason: 'revoked' }, recovery: 'reconnect' },
-    { credential: { status: 'disconnected' }, recovery: 'reconnect' },
-    { credential: { status: 'forbidden' }, recovery: 'access' },
-    { credential: { status: 'not_found' }, recovery: 'access' },
-  ] satisfies { credential: GithubCredential; recovery: GithubRecovery }[]) {
-    const { recovery } = refused;
+    { credential: { status: 'reconnect', reason: 'revoked' }, failure: 'access', recovery: 'reconnect' },
+    { credential: { status: 'disconnected' }, failure: 'access', recovery: 'reconnect' },
+    { credential: { status: 'forbidden' }, failure: 'access', recovery: 'access' },
+    { credential: { status: 'not_found' }, failure: 'access', recovery: 'access' },
+    /* A credential the provider cannot issue at all is nobody's permission to fix, so it asks for neither door. */
+    { credential: { status: 'unavailable', reason: 'rate_limited' }, failure: 'network' },
+    { credential: { status: 'invalid_request' }, failure: 'network' },
+  ] satisfies { credential: GithubCredential; failure: GithubCloneFailure; recovery?: GithubRecovery }[]) {
     for (const operation of ['clone', 'branches'] as const) {
-      test(`a ${refused.credential.status} credential for ${operation} recovers through ${recovery} and leaves the account connected`, async () => {
+      test(`a ${refused.credential.status} credential for ${operation} fails as ${refused.failure} and leaves the account connected`, async () => {
         const flow = fixture();
         const selected = await flow.select();
         flow.backend.credential = async () => refused.credential;
@@ -106,8 +144,8 @@ describe('GitHub import boundary', () => {
           : { kind: 'branches', repositoryId: REPO.id });
         await Bun.sleep(0);
         const failed = await flow.service.command({ kind: 'cancel' });
-        expect(failed.failure).toBe('access');
-        expect(failed.recovery).toBe(recovery);
+        expect(failed.failure).toBe(refused.failure);
+        expect(failed.recovery).toBe('recovery' in refused ? refused.recovery : undefined);
         expect(failed.connection).toEqual(selected.connection);
         expect(failed.repositoryId).toBe(REPO.id);
       });
