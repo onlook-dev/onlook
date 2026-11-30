@@ -93,8 +93,8 @@ export function FrameRecoverySurface({ detail, scale = 1, canAsk = true, sending
           <Text type="label" justify="center" className="frame-failure-title">{t('frame.health.failed.title')}</Text>
           <Text type="supporting" color="secondary" justify="center" className="frame-failure-detail">{detail}</Text>
           <VStack gap={2} align="center" className="frame-failure-action nodrag nopan" style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()}>
-            <Button size="sm" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />
-            <Button size="sm" variant="secondary" label={t(restarting ? 'canvas.run.starting' : 'frame.recovery.restart')} isDisabled={restarting} onClick={onRestart} />
+            <Button size="sm" variant="outline" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />
+            <Button size="sm" variant="outline" label={t(restarting ? 'canvas.run.starting' : 'frame.recovery.restart')} isDisabled={restarting} onClick={onRestart} />
           </VStack>
           {(failed || !canAsk) && <Text type="supporting" color="secondary" justify="center" role="alert">{t(failed ? 'frame.recovery.sendFailed' : 'frame.recovery.agentUnavailable')}</Text>}
         </VStack>
