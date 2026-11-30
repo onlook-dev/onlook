@@ -82,20 +82,29 @@ export class TabWindow {
       send(this.chrome.webContents, IPC_EMIT.chromeWindowFocus, { isFocused });
       this.events.focusTold(isFocused);
     };
+    /* The band is transparent under macOS's window buttons, so a button redrawn for focus or size leaves its old pixels unless the band repaints too. */
+    const repaintBand = (): void => {
+      if (isMac() && !this.chrome.webContents.isDestroyed()) this.chrome.webContents.invalidate();
+    };
     this.window.on('focus', () => {
       pushFocus(true);
       this.events.focusChanged(true);
+      repaintBand();
     });
     this.window.on('blur', () => {
       pushFocus(false);
       this.events.focusChanged(false);
+      repaintBand();
     });
+    this.window.on('enter-full-screen', repaintBand);
+    this.window.on('leave-full-screen', repaintBand);
     this.chrome.webContents.on('did-finish-load', () => pushFocus(this.window.isFocused()));
     restOnNewDocument(this.chrome.webContents, () => this.expand({ kind: 'band' }));
 
     this.window.on('resize', () => {
       this.layout();
       this.remember();
+      repaintBand();
     });
     this.window.on('move', () => this.remember());
     this.window.on('maximize', () => this.remember());
