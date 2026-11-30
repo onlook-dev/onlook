@@ -365,6 +365,7 @@ export function TopBarView({
           style={{ height: '100%', minWidth: 0, flex: '0 1 auto' }}
         >
           <TabStrip
+            isWindowFocused={isWindowFocused}
             tabs={tabs}
             activeTabId={activeTabId}
             onSelect={onSelectTab}
