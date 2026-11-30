@@ -8,7 +8,7 @@ const info = (vendorId = 0x1111) => ({ gpuDevice: [
 const settle = async () => { await new Promise<void>((resolve) => setImmediate(resolve)); };
 
 test('GPU telemetry exports only scalar ids, device count and the applied switch', async () => {
-  const probe = createGpuTelemetry();
+  const probe = createGpuTelemetry(5_000, () => 100);
   const reports: GpuProperties[] = [];
   probe.refresh(async () => info(), true, (facts) => reports.push(facts));
   expect(probe.snapshot().gpu_info_phase).toBe('reading');
@@ -16,8 +16,25 @@ test('GPU telemetry exports only scalar ids, device count and the applied switch
   expect(reports).toEqual([{
     gpu_info_phase: 'ready', gpu_high_performance_requested: true,
     gpu_device_count: 2, gpu_active_vendor_id: 0x1111, gpu_active_device_id: 3,
+    gpu_observed_at_ms: 100, gpu_window_attribution: 'point-in-time',
   }]);
   expect(Object.values(probe.snapshot()).every((value) => value === null || ['string', 'number', 'boolean'].includes(typeof value))).toBe(true);
+});
+
+test('GPU changes during an aggregated gesture window are not attributed to the new GPU', async () => {
+  let at = 100;
+  const probe = createGpuTelemetry(5_000, () => at);
+  probe.refresh(async () => info(), false, () => undefined);
+  await settle();
+  at = 500;
+  expect(probe.snapshot(300)).toMatchObject({ gpu_window_attribution: 'stable', gpu_active_vendor_id: 0x1111 });
+  probe.refresh(async () => info(0x3333), false, () => undefined);
+  await settle();
+  at = 600;
+  expect(probe.snapshot(300)).toMatchObject({ gpu_window_attribution: 'changed-or-unobserved', gpu_active_vendor_id: null, gpu_active_device_id: null });
+  expect(probe.snapshot()).toMatchObject({ gpu_window_attribution: 'point-in-time', gpu_active_vendor_id: 0x3333 });
+  at = 900;
+  expect(probe.snapshot(300)).toMatchObject({ gpu_window_attribution: 'stable', gpu_active_vendor_id: 0x3333 });
 });
 
 test.each([
@@ -32,17 +49,37 @@ test.each([
   expect(probe.snapshot()).toMatchObject({ gpu_info_phase: 'ready', gpu_active_vendor_id: null, gpu_active_device_id: null });
 });
 
-test('a superseded GPU read cannot replace the current sample', async () => {
+test.each(['resolve', 'reject'] as const)('a superseded GPU read cannot replace the current sample on %s', async (outcome) => {
   const probe = createGpuTelemetry();
   const stale = Promise.withResolvers<unknown>();
+  const current = Promise.withResolvers<unknown>();
   const reports: GpuProperties[] = [];
-  probe.refresh(() => stale.promise, false, (facts) => reports.push(facts));
-  probe.refresh(async () => info(0x3333), true, (facts) => reports.push(facts));
+  let reads = 0;
+  probe.refresh(() => { reads += 1; return stale.promise; }, false, (facts) => reports.push(facts));
   await settle();
-  stale.resolve(info());
+  expect(reads).toBe(1);
+  probe.refresh(() => { reads += 1; return current.promise; }, true, (facts) => reports.push(facts));
+  await settle();
+  expect(reads).toBe(2);
+  if (outcome === 'resolve') stale.resolve(info());
+  else stale.reject(new Error('untrusted'));
+  await settle();
+  expect(reports).toEqual([]);
+  expect(probe.snapshot()).toMatchObject({ gpu_info_phase: 'reading', gpu_active_vendor_id: null, gpu_high_performance_requested: true });
+  current.resolve(info(0x3333));
   await settle();
   expect(reports).toHaveLength(1);
   expect(probe.snapshot()).toMatchObject({ gpu_active_vendor_id: 0x3333, gpu_high_performance_requested: true });
+});
+
+test.each([null, {}, { gpuDevice: 'untrusted' }])('malformed GPU responses fail without retaining prior ids: %j', async (value) => {
+  const probe = createGpuTelemetry();
+  probe.refresh(async () => info(), false, () => undefined);
+  await settle();
+  probe.refresh(async () => value, false, () => undefined);
+  expect(probe.snapshot().gpu_active_vendor_id).toBeNull();
+  await settle();
+  expect(probe.snapshot()).toMatchObject({ gpu_info_phase: 'failed', gpu_active_vendor_id: null, gpu_device_count: null });
 });
 
 test('stopping a GPU read ignores its late result and refuses new reads', async () => {

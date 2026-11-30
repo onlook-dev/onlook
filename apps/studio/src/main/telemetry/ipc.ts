@@ -827,7 +827,7 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
     }
     case 'canvas_pan_measured': {
       const summary = panSummary(payload.properties);
-      if (summary !== undefined) capture('canvas_pan_measured', { ...summary, ...gpuTelemetry.snapshot() });
+      if (summary !== undefined) capture('canvas_pan_measured', { ...summary, ...gpuTelemetry.snapshot(summary.window_ms) });
       return;
     }
     case 'rate_limit_card_shown': {

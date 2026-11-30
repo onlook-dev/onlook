@@ -18,6 +18,21 @@ function pan(frameTimes: readonly number[], lastMove: number) {
 }
 
 describe('the pan window', () => {
+  it('splits a scroll into a pinch and ignores the old scroll end', () => {
+    const window = createPanWindow();
+    const scroll = window.begin(START, 0);
+    for (const at of [0, 16, 32]) { window.move(at); window.frame(at); }
+    const pinch = window.begin({ ...START, kind: 'pinch' }, 64);
+    for (const at of [64, 114]) { window.move(at); window.frame(at); }
+    window.end(scroll);
+    expect(window.isOpen()).toBe(true);
+    for (const at of [164, 214]) { window.move(at); window.frame(at); }
+    window.end(pinch);
+    expect(window.summarize(CONTEXT)).toMatchObject({
+      gestures: 2, wheel_gestures: 1, pinch_gestures: 1,
+      pan_intervals: 2, pan_p95_interval_ms: 16, zoom_intervals: 3, zoom_p95_interval_ms: 50,
+    });
+  });
   it('reports pan and pinch percentiles separately with sample counts', () => {
     const window = pan([0, 16, 32, 48], 48);
     window.begin({ ...START, kind: 'pinch' }, 100);
@@ -38,6 +53,17 @@ describe('the pan window', () => {
     expect(window.isOpen()).toBe(false);
     expect(window.hasGestures()).toBe(false);
     expect(window.summarize(CONTEXT)).toMatchObject({ pan_intervals: 0, zoom_intervals: 0, zoom_p95_interval_ms: 0 });
+  });
+
+  it('counts modifier-wheel zoom as zoom without counting it as a pinch', () => {
+    const window = pan([0, 16, 32, 48], 48);
+    window.begin({ ...START, kind: 'wheel-zoom' }, 100);
+    for (const at of [100, 133, 166, 199]) { window.move(at); window.frame(at); }
+    window.end();
+    expect(window.summarize(CONTEXT)).toMatchObject({
+      gestures: 2, wheel_gestures: 2, pinch_gestures: 0, zoom_gestures: 1,
+      pan_intervals: 3, pan_p95_interval_ms: 16, zoom_intervals: 3, zoom_p95_interval_ms: 33,
+    });
   });
   it('keeps the whole pinch when React Flow starts it again on every tick', () => {
     const window = createPanWindow();
