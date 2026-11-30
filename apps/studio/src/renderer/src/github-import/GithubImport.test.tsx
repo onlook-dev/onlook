@@ -69,6 +69,31 @@ test('a repository the clone cannot reach keeps the access door and never asks t
   expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
 });
 
+test('a clone the account change stopped says so on the connect screen the picker falls to', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, notice: 'account-changed' }} />);
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
+  expect(document.querySelector('[data-testid="github-notice"]')?.getAttribute('role')).toBe('status');
+  expect(html).toContain(t('github.connect'));
+});
+
+test('the same line follows the picker to the new account list, above the repositories', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], notice: 'account-changed' }} />);
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
+  /* It is news, not a failure: no clone error and no recovery button ride with it. */
+  expect(html).not.toContain(t('github.error.access'));
+  expect(html).not.toContain(`>${t('github.reconnect')}<`);
+  expect(document.querySelector('[data-testid="github-repo-1"]')).not.toBeNull();
+});
+
+test('a picker nobody left a clone behind in says nothing at all', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository] }} />);
+  expect(html).not.toContain('data-testid="github-notice"');
+  expect(html).not.toContain(t('github.accountChanged'));
+});
+
 test('a fresh connection offers one next step without recovery actions', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={EMPTY_GITHUB} onFolder={noop} />);
   expect(html).toContain(t('github.connect'));

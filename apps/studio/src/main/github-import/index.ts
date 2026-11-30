@@ -81,7 +81,7 @@ export function registerGithubImportHandlers(): void {
         existing: (repo) => listWorkspaces().find((workspace) => workspace.repoIdentity === repoIdentityFromRemoteUrl(`https://github.com/${repo.fullName}.git`))
           ?.projects.find((project) => !project.missing && existsSync(project.workspacePath))?.workspacePath,
         connectEvent: (outcome, next_action, entry_point) => capture('github_connect_finished', { outcome, next_action, entry_point }),
-        cloneEvent: (outcome, entry_point) => capture('github_clone', { outcome, entry_point }),
+        cloneEvent: (outcome, entry_point, reason) => capture('github_clone', { outcome, entry_point, ...(reason === undefined ? {} : { reason }) }),
         creationEvent: (step) => { if (step === 'started') creationStarted('github'); else creationAbandoned('github'); },
         cloned: (path) => beginCreation(path, 'github', false),
         ...fixture,

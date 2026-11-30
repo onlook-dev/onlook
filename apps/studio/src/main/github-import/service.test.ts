@@ -23,10 +23,12 @@ function fixture(overrides: Partial<GithubImportDeps> = {}) {
     open: async () => { calls.push('browser'); }, parent: async () => '/chosen/folder', existing: () => undefined,
     clone: async ({ progress }) => { progress(50, '/chosen/source'); return { ok: true, sourcePath: '/chosen/source' }; },
     cloned: (path) => { calls.push(['cloned', path]); },
-    connectEvent: (...args) => { events.push(['connect', ...args]); }, cloneEvent: (...args) => { events.push(['clone', ...args]); }, ...overrides,
+    connectEvent: (...args) => { events.push(['connect', ...args]); },
+    /* Only a superseded clone carries a reason, so the rows without one stay the pair every other test reads. */
+    cloneEvent: (outcome, entryPoint, reason) => { events.push(reason === undefined ? ['clone', outcome, entryPoint] : ['clone', outcome, entryPoint, reason]); }, ...overrides,
   });
   const select = async () => { await service.command({ kind: 'status' }); await service.command({ kind: 'repositories' }); return service.command({ kind: 'select', repositoryId: REPO.id }); };
-  return { service, select, calls, events, backend, disable: () => { enabled = false; }, signOut: () => { subject = undefined; }, replaceAccount: () => { subject = 'replacement'; } };
+  return { service, select, calls, events, backend, disable: () => { enabled = false; }, signOut: () => { subject = undefined; }, signIn: () => { subject = 'designer'; }, replaceAccount: () => { subject = 'replacement'; } };
 }
 
 function deferred<Value>() {
@@ -56,10 +58,45 @@ describe('GitHub import boundary', () => {
     /* The run it waited for ends before the press that waited is counted as started. */
     expect(flow.events).toEqual([
       ['clone', 'started', 'projects'],
-      ['clone', 'superseded', 'projects'],
+      ['clone', 'superseded', 'projects', 'account'],
       ['clone', 'started', 'projects'],
       ['clone', 'done', 'projects'],
     ]);
+  });
+
+  test('the account that replaced the one mid-clone is told once, and the one that pressed Clone never is', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    const cloning = await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    expect(cloning.notice).toBeUndefined();
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    const told = await flow.service.command({ kind: 'status' });
+    expect(told.notice).toBe('account-changed');
+    expect(told.phase).toBe('idle');
+    expect(told.failure).toBeUndefined();
+    /* Said once: the next thing this account does reads a picker with nothing left over from the one before it. */
+    expect((await flow.service.command({ kind: 'repositories' })).notice).toBeUndefined();
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
+  });
+
+  test('the same account signing back in keeps its clone and is told nothing', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.signOut();
+    await flow.service.command({ kind: 'status' });
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    flow.signIn();
+    const back = await flow.service.command({ kind: 'status' });
+    expect(back.notice).toBeUndefined();
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'signed_out']);
   });
 
   test('a clone pressed during the wait is abandoned when the account changes again', async () => {
@@ -89,8 +126,12 @@ describe('GitHub import boundary', () => {
     flow.disable();
     answer.resolve({ ok: true, sourcePath: '/chosen/source' });
     await Bun.sleep(0);
-    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects']);
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'disabled']);
     expect(flow.calls).not.toContainEqual(['cloned', '/chosen/source']);
+    /* Nothing left to say it in: the import is off, so no later account inherits a line about this clone. */
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    flow.replaceAccount();
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
   });
 
   test('a clone the signed-in account leaves behind ends as superseded, not cancelled', async () => {
@@ -107,7 +148,8 @@ describe('GitHub import boundary', () => {
     expect(replaced.connection.status).toBe('connected');
     expect(replaced.failure).toBeUndefined();
     expect(replaced.recovery).toBeUndefined();
-    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects']);
+    expect(replaced.notice).toBe('account-changed');
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
   });
 
   test('a clone whose token GitHub rejects offers reconnect and leaves the account connected', async () => {
@@ -417,7 +459,7 @@ describe('GitHub import boundary', () => {
     expect(flow.calls).not.toContainEqual(['cloned', '/old/account/source']);
     expect(done.phase).toBe('done');
     expect(done.sourcePath).toBe('/replacement/source');
-    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects']);
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
   });
 
   test('reset during load cannot publish old repositories or release the replacement loading owner', async () => {

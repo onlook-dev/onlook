@@ -107,6 +107,10 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
   const prompt = connectionPrompt(state, entryPoint);
   const connectionAction = prompt.action;
 
+  /* The clone the account before this one pressed, said wherever the picker lands after the change (ONL-3389). */
+  const notice = state.notice === undefined ? null
+    : <Text role="status" type="supporting" style={{ textWrap: 'balance', maxWidth: 420 }} data-testid="github-notice">{t('github.accountChanged')}</Text>;
+
   /* Belongs to the clone that failed, not to the account: a repository Onlook can't reach never asks for the connection back (ONL-3389). */
   const recovery = state.failure === 'access' ? state.recovery ?? 'access' : undefined;
   const recoveryCommand: GithubImportCommand = recovery === 'reconnect' ? { kind: 'start', entryPoint } : { kind: 'access' };
@@ -128,7 +132,7 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
     <Button label={t('github.refresh')} variant="secondary" style={LIST_ACTION} {...buttonProgress('repositories')} onClick={() => onCommand({ kind: 'repositories' })} />
     {!noteRecoversAccess && <Button label={t('github.access')} variant="secondary" style={LIST_ACTION} {...buttonProgress('access')} onClick={() => onCommand({ kind: 'access' })} />}
   </HStack>;
-  const body = screen === 'connect' ? <ConnectionBody prompt={prompt} buttonProgress={buttonProgress} isWaiting={pending('begin')} style={{ ...BODY_STATE, ...CENTRED }} onCommand={onCommand} />
+  const body = screen === 'connect' ? <ConnectionBody prompt={prompt} notice={notice} buttonProgress={buttonProgress} isWaiting={pending('begin')} style={{ ...BODY_STATE, ...CENTRED }} onCommand={onCommand} />
   : screen === 'cloning' ? <VStack gap={3} align="center" justify="center" style={{ ...BODY_STATE, ...CENTRED }}>
     <Text type="body">{t('github.cloning')}</Text>
     <Text type="supporting">{repo?.fullName}</Text>
@@ -145,7 +149,7 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
     <Text type="body" style={{ textWrap: 'balance', maxWidth: 420 }}>{t('github.existing', { repository: repo?.fullName ?? '' })}</Text>
     <Text type="supporting" style={{ overflowWrap: 'anywhere' }}>{existing}</Text>
   </VStack> : <>
-    {failureNote && <div style={{ padding: '12px 20px 0', flexShrink: 0 }}>{failureNote}</div>}
+    {(notice ?? failureNote) && <VStack gap={2} align="start" style={{ padding: '12px 20px 0', flexShrink: 0 }}>{notice}{failureNote}</VStack>}
     <RepositoryPicker repositories={visible} repositoryId={target?.id} locked={cloning} query={query} onQuery={setQuery}
       onSelect={selectRepository}
       empty={listed ? t('github.noMatch') : <Text type="supporting">{t('github.empty')}</Text>}
@@ -177,8 +181,9 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
 }
 
 /** The connection screen of the import modal, at the modal's own button size. */
-function ConnectionBody({ prompt, buttonProgress, isWaiting, style, onCommand }: {
+function ConnectionBody({ prompt, notice, buttonProgress, isWaiting, style, onCommand }: {
   prompt: ConnectionPrompt;
+  notice: React.JSX.Element | null;
   buttonProgress(kind: GithubImportCommand['kind']): { isDisabled: boolean; isLoading: boolean };
   isWaiting: boolean;
   style: React.CSSProperties;
@@ -186,6 +191,7 @@ function ConnectionBody({ prompt, buttonProgress, isWaiting, style, onCommand }:
 }): React.JSX.Element {
   const action = prompt.action;
   return <VStack gap={4} align="center" justify="center" style={style} data-testid="github-import-connect">
+    {notice}
     <Text type="supporting" style={{ textWrap: 'balance', maxWidth: 360 }} role={prompt.alert ? 'alert' : 'status'}>{t(prompt.message)}</Text>
     {/* The mark belongs to connecting an account, not to checking again or to asking an organization. */}
     {action && <Button label={t(action.label)} variant="primary" style={FOOTER_BUTTON}

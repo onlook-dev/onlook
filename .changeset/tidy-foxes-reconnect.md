@@ -2,4 +2,4 @@
 "@studio/app": patch
 ---
 
-GitHub imports offer to reconnect when repository access expires.
+GitHub imports offer to reconnect when your GitHub sign-in expires.

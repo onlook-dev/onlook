@@ -45,6 +45,7 @@
   "github.cancel": "取消克隆",
   "github.back": "上一步",
   "github.folder": "从文件夹添加",
+  "github.accountChanged": "你登录了另一个账户，克隆已停止。",
   "github.error.network": "连接已中断，请重新克隆。",
   "github.error.access": "GitHub 访问权限已变更，请检查权限。",
   "github.error.disk": "空间不足，无法克隆此仓库。请释放空间后重试。",

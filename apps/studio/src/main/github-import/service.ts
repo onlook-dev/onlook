@@ -31,6 +31,9 @@ const githubOff = (): GithubImportState => ({
 /** Every way a clone run ends: it finished, it failed, the person stopped it, or the account that owned it was replaced. */
 type CloneOutcome = 'started' | 'done' | 'superseded' | GithubCloneFailure;
 
+/** Why a `superseded` run had nobody left to answer it: a different account, nobody signed in, or GitHub import switched off. */
+type SupersededReason = 'account' | 'signed_out' | 'disabled';
+
 export interface GithubImportDeps {
   enabled(): boolean;
   backend(): GithubBackend | undefined;
@@ -39,7 +42,7 @@ export interface GithubImportDeps {
   parent(choice: 'onlook' | 'documents' | 'choose'): Promise<string | undefined>;
   existing(repository: GithubRepository): string | undefined;
   connectEvent(outcome: 'connected' | 'waiting' | 'no_connection', next: 'clone' | 'folder' | 'retry' | 'dismiss' | 'waiting', entryPoint: GithubEntryPoint): void;
-  cloneEvent(outcome: CloneOutcome, entryPoint: GithubEntryPoint): void;
+  cloneEvent(outcome: CloneOutcome, entryPoint: GithubEntryPoint, reason?: SupersededReason): void;
   creationEvent?(step: 'started' | 'abandoned'): void;
   cloned(path: string): void;
   clone?: typeof cloneRepository;
@@ -88,6 +91,8 @@ export function createGithubImport(deps: GithubImportDeps) {
   let generation = 0;
   let runs = 0;
   let run: CloneRun | undefined;
+  /** The account whose clone stopped with no answer, kept across the reset so the account that replaced it can be told (ONL-3389). */
+  let dropped: string | undefined;
   let attempt: ConnectionAttempt = { kind: 'none' };
   let approval: 'none' | 'waiting' = 'none';
   let creationActive = false;
@@ -108,6 +113,7 @@ export function createGithubImport(deps: GithubImportDeps) {
       sourcePath: settled.kind === 'done' ? settled.sourcePath : undefined,
       failure: settled.kind === 'failed' ? settled.failure : undefined,
       recovery: settled.kind === 'failed' ? settled.recovery : undefined,
+      notice: context.enabled && dropped !== undefined && dropped !== account ? 'account-changed' : undefined,
       connectionAttempted: attempt.kind !== 'none',
       waitingForApproval: approval === 'waiting',
     };
@@ -130,6 +136,13 @@ export function createGithubImport(deps: GithubImportDeps) {
     await run?.running;
   }
 
+  /* The run belongs to the account that pressed Clone, so that account signing back in still owns its answer (ONL-3389). */
+  function supersededBy(signedInAs: string | undefined): SupersededReason | undefined {
+    const subject = deps.subject();
+    if (subject !== signedInAs) return subject === undefined ? 'signed_out' : 'account';
+    return deps.enabled() ? undefined : 'disabled';
+  }
+
   function abandonCreation(): void {
     if (!creationActive) return;
     creationActive = false;
@@ -142,7 +155,7 @@ export function createGithubImport(deps: GithubImportDeps) {
     attempt = { kind: 'finished' };
   }
 
-  async function command(command: GithubImportCommand): Promise<GithubImportState> {
+  async function handle(command: GithubImportCommand): Promise<GithubImportState> {
     if (!deps.enabled() || deps.subject() === undefined) { reset(); return snapshot(); }
     if (account !== deps.subject()) reset();
     context = { ...context, enabled: true };
@@ -361,13 +374,16 @@ export function createGithubImport(deps: GithubImportDeps) {
               }
             }
           } catch { outcome = signal.aborted ? 'cancelled' : 'network'; }
-          /* The run belongs to the account that pressed Clone, so a sign-in under it ends the run as its own outcome. */
-          const reported: CloneOutcome = signedInAs === deps.subject() && deps.enabled() ? outcome : 'superseded';
-          if (reported === 'superseded') logger.info('clone dropped with its account', { run: id });
-          else if (reported === 'cancelled') logger.info('clone cancelled', { run: id });
+          const replaced = supersededBy(signedInAs);
+          const reported: CloneOutcome = replaced === undefined ? outcome : 'superseded';
+          if (replaced !== undefined) {
+            logger.info('clone replaced', { run: id, reason: replaced });
+            /* Switching the import off leaves no picker to say it in, so only a sign-in owes the next account an answer. */
+            if (replaced !== 'disabled') dropped = signedInAs;
+          } else if (reported === 'cancelled') logger.info('clone cancelled', { run: id });
           else if (reported !== 'done') logger.warn('clone failed', { run: id, failure: reported, recovery: recovery ?? 'none' });
           if (ownsClone() && outcome !== 'done') phase = { kind: 'failed', selection, failure: outcome, recovery };
-          deps.cloneEvent(reported, command.entryPoint);
+          deps.cloneEvent(reported, command.entryPoint, replaced);
         })();
         const current: CloneRun = { id, controller, running };
         run = current;
@@ -382,6 +398,13 @@ export function createGithubImport(deps: GithubImportDeps) {
       }
     } finally { if (phase === loading) phase = loading.previous; }
     return active() ? snapshot() : githubOff();
+  }
+
+  /** The notice is the first snapshot's alone, so the account that was told reads a clean picker from then on. */
+  async function command(next: GithubImportCommand): Promise<GithubImportState> {
+    const state = await handle(next);
+    if (state.notice !== undefined) dropped = undefined;
+    return state;
   }
   return { command, dispose() { finish('dismiss'); reset(); } };
 }
