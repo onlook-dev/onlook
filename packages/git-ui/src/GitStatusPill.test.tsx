@@ -9,6 +9,7 @@ import {
   hoverLinesFor,
   labelFor,
   menuFor,
+  noAccessLineFor,
   type GitPillGlyphs,
 } from './GitStatusPill.js';
 import { PILL_FIXTURES, STUB_STRINGS } from './fixtures.js';
@@ -19,6 +20,40 @@ const PR = { number: 313, url: 'https://example.test/pr/313' };
 const FACTS = ['feat/x', '1 ahead, 0 behind', 'as of now'];
 const HINT = 'Wait for the turn';
 const noop = (): void => undefined;
+
+describe('Create PR recovery', () => {
+  for (const label of ['No Changes to Publish', 'Push Refused', 'GitHub Approval Needed', 'GitHub Sign-In Needed', 'PR Not Created']) {
+    test(`shows ${label} in the button`, () => {
+      const markup = renderToStaticMarkup(<GitStatusPill state={PILL_FIXTURES['create-pr']} strings={STUB_STRINGS} glyphs={GLYPHS} failure={{ label, nextStep: 'Check access, then try Create PR again.' }} isTooltipOpen tooltip={FACTS} onAction={noop} />);
+      expect(markup).toContain(`aria-label="${label}"`);
+      expect(markup).toContain('data-failure="true"');
+      expect(markup).toContain('Check access, then try Create PR again.');
+      expect(markup).not.toContain(FACTS[0]!);
+    });
+  }
+  test('uses the current label and tooltip after a failure followed by a state change', () => {
+    const failure = { label: 'Push Refused', nextStep: 'Check access.' };
+    for (const id of GIT_PILL_STATES) {
+      const markup = renderToStaticMarkup(<GitStatusPill state={PILL_FIXTURES[id]} strings={STUB_STRINGS} glyphs={GLYPHS} failure={failure} isTooltipOpen tooltip={FACTS} onAction={noop} />);
+      if (id === 'create-pr' || id === 'push') {
+        expect(markup).toContain('aria-label="Push Refused"');
+        expect(markup).toContain(failure.nextStep);
+      } else {
+        expect(markup).not.toContain('Push Refused');
+        expect(markup).not.toContain(failure.nextStep);
+        expect(markup).not.toContain('data-failure="true"');
+        if (id !== 'first-paint') expect(markup).toContain(STUB_STRINGS.pillLabel[id]);
+      }
+    }
+  });
+  test('keeps working and queued labels ahead of an earlier failure', () => {
+    for (const props of [{ state: { ...PILL_FIXTURES['create-pr'], mode: 'working' } as GitPillState }, { state: PILL_FIXTURES['create-pr'], isQueued: true }]) {
+      const markup = renderToStaticMarkup(<GitStatusPill {...props} strings={STUB_STRINGS} glyphs={GLYPHS} failure={{ label: 'Push Refused', nextStep: 'Check access.' }} onAction={noop} />);
+      expect(markup).not.toContain('data-failure="true"');
+      expect(markup).not.toContain('aria-label="Push Refused"');
+    }
+  });
+});
 
 describe('tab preview pills', () => {
   test.each([...GIT_PILL_STATES])('shows %s without interactive controls', (id) => {
@@ -63,6 +98,42 @@ describe('labelFor', () => {
     }
     const merging = { ...PILL_FIXTURES['ready-to-merge'], mode: 'working' } as GitPillState;
     expect(labelFor(merging, STUB_STRINGS, true, true)).toBe('Merging');
+  });
+});
+
+describe('the no-access line', () => {
+  const denied = (over: Partial<Extract<GitPillState, { id: 'no-access' }>> = {}): GitPillState =>
+    ({ id: 'no-access', repo: 'onlook-dev/studio', ...over });
+
+  test('says what unblocks the person, and names the account when one is known', () => {
+    expect(noAccessLineFor(denied({ account: 'wrenquill' }), STUB_STRINGS))
+      .toBe('onlook-dev/studio · no access for @wrenquill · ask an owner');
+    expect(noAccessLineFor(denied({ account: 'wrenquill', reason: 'sso' }), STUB_STRINGS))
+      .toBe('onlook-dev/studio · no access for @wrenquill · authorize this account for SSO on GitHub');
+    expect(noAccessLineFor(denied({ account: 'wrenquill', reason: 'approval' }), STUB_STRINGS))
+      .toBe('onlook-dev/studio · no access for @wrenquill · ask the organization to approve Onlook on GitHub');
+  });
+
+  test('stands without a name rather than with a bare @', () => {
+    for (const reason of [undefined, 'sso', 'approval'] as const) {
+      const line = noAccessLineFor(denied(reason === undefined ? {} : { reason }), STUB_STRINGS);
+      expect(line, String(reason)).not.toContain('@');
+      expect(line, String(reason)).toContain('onlook-dev/studio · no access · ');
+    }
+  });
+
+  test('no state the pill can show leaves an @ with nothing after it', () => {
+    for (const state of Object.values(PILL_FIXTURES)) {
+      const line = noAccessLineFor(state, STUB_STRINGS) ?? '';
+      expect(line, state.id).not.toMatch(/@(\s|$)/);
+    }
+  });
+
+  test('every other state has no leading line at all', () => {
+    for (const id of GIT_PILL_STATES) {
+      if (id === 'no-access') continue;
+      expect(noAccessLineFor(PILL_FIXTURES[id], STUB_STRINGS), id).toBeUndefined();
+    }
   });
 });
 
@@ -137,6 +208,14 @@ describe('queued (ONL-2379)', () => {
     );
     expect(html).toContain('data-queued="true"');
     expect(html).toContain(STUB_STRINGS.queuedLabel);
+  });
+
+  test('the skeleton carries no queue, so a press waiting through a re-read draws no blank button', () => {
+    const html = renderToStaticMarkup(
+      <GitStatusPill state={PILL_FIXTURES['first-paint']} strings={STUB_STRINGS} glyphs={GLYPHS} isQueued onAction={noop} />,
+    );
+    expect(html).not.toContain('data-queued="true"');
+    expect(html).not.toContain('git-status-body-press');
   });
 
   test('the card scale carries no queue of its own', () => {

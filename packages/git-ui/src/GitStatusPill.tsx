@@ -30,6 +30,7 @@ export interface GitStatusPillProps {
   glyphs: GitPillGlyphs;
   scale?: GitPillScale;
   tooltip?: readonly string[];
+  failure?: { label: string; nextStep: string };
   isTooltipOpen?: boolean;
   onTooltipOpenChange?: (isOpen: boolean) => void;
   /** Awaited before the menu is placed, so a host too short for it can make room first (ONL-2206). */
@@ -230,6 +231,13 @@ const POPOVER_OPTIONS = {
   hasEscapeDismiss: true,
 } as const;
 
+export function noAccessLineFor(state: GitPillState, strings: GitStatusStrings): string | undefined {
+  if (state.id !== 'no-access') return undefined;
+  const line = strings.noAccessLine[state.reason ?? 'plain'];
+  const account = state.account;
+  return account === undefined ? fill(line.nameless, { repo: state.repo }) : fill(line.named, { repo: state.repo, account });
+}
+
 /** The cell's host type never changes: a changed type unmounts the subtree and loses the label's morph; the press is an overlay. */
 export function bodyPropsFor(label: string | undefined, { isWorking }: { isWorking: boolean }) {
   if (isWorking) return { 'aria-disabled': 'true' as const, 'aria-busy': 'true' as const };
@@ -409,6 +417,7 @@ export function GitStatusPill({
   glyphs,
   scale = 'chrome',
   tooltip,
+  failure,
   isTooltipOpen,
   onTooltipOpenChange,
   onMenuOpenChange,
@@ -439,7 +448,8 @@ export function GitStatusPill({
   const isChrome = scale === 'chrome';
   const isWorking = state.mode === 'working';
   /* Chrome-only, like the menu: the card pill carries no queue of its own. */
-  const showsQueued = isQueued && isChrome && !isWorking;
+  // Never on the skeleton: it has no label, so a queued one would read as a tinted blank the pointer can still press.
+  const showsQueued = isQueued && isChrome && !isWorking && state.id !== 'first-paint';
   const look = lookOf(state, showsQueued);
   const pr = prOf(state);
   const dropdown = menuFor(state, scale);
@@ -454,7 +464,8 @@ export function GitStatusPill({
   if (scale === 'card' && !pr) return null;
   /* Queued takes the body whatever the state derives: the word says Take Back, so the press must take back. */
   const action = !isChrome ? undefined : showsQueued ? onAction : bodyAction(state, onAction, onOpenPr);
-  const label = labelFor(state, strings, isBodyHovered, action !== undefined, showsQueued);
+  const shownFailure = !isWorking && !showsQueued && (state.id === 'create-pr' || state.id === 'push') ? failure : undefined;
+  const label = shownFailure?.label ?? labelFor(state, strings, isBodyHovered, action !== undefined, showsQueued);
   const revealDropdown = isChrome ? dropdown ?? lastDropdownRef.current : undefined;
   const current = currentOptionOf(state);
   const hasPrSegment = showsPrSegment(state);
@@ -575,6 +586,7 @@ export function GitStatusPill({
     <HStack
       {...bodyProps}
       className={CELL_CLASS}
+      tabIndex={state.id === 'no-git' && isChrome ? 0 : undefined}
       onClick={action === undefined && isChrome ? onNoActionPress : undefined}
       {...(action === undefined ? {} : { 'data-interactive': 'true' })}
       onMouseEnter={() => setIsBodyHovered(true)}
@@ -618,8 +630,8 @@ export function GitStatusPill({
       </Tooltip>
     );
   };
-  const hoverLines = hoverLinesFor(state, tooltip, showsQueued ? strings.queuedHint : undefined);
-  const noAccessLine = state.id === 'no-access' ? fill(strings.noAccessLine, { repo: state.repo, account: state.account }) : undefined;
+  const hoverLines = hoverLinesFor(state, shownFailure ? [shownFailure.nextStep] : tooltip, showsQueued ? strings.queuedHint : undefined);
+  const noAccessLine = noAccessLineFor(state, strings);
 
   return (
     <HStack
@@ -627,6 +639,7 @@ export function GitStatusPill({
       className={className}
       data-testid={testId ?? 'git-status-pill'}
       data-git-state={state.id}
+      data-failure={shownFailure === undefined ? undefined : 'true'}
       data-git-scale={scale}
       data-stale={state.mode === 'stale' ? 'true' : undefined}
       data-working={isWorking ? 'true' : undefined}

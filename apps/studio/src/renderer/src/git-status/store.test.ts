@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import type {
   AgentCommandAcceptance,
   ClientCommand,
@@ -9,9 +9,10 @@ import type {
   GitStatusList,
   PenView,
   RendererLogLine,
+  StudioEvent,
 } from '@studio/events';
 import { GIT_PILL_SHIPPED_DEFAULTS } from '@studio/events';
-import { MEASUREMENT_FIXTURES, row } from '@studio/git-ui/measurement-fixtures';
+import { MEASUREMENT_FIXTURES, measurement, row } from '@studio/git-ui/measurement-fixtures';
 import type { GitPillState } from '@studio/git-ui/state';
 import { useOnScreenStore } from '../tips/onScreen.js';
 import {
@@ -39,6 +40,7 @@ function fakeBridge(): {
   releaseReads: (list?: GitStatusList, defaults?: GitPillDefaults) => Promise<void>;
   refuseReads: () => Promise<void>;
   broadcast: (change: GitStatusChange) => void;
+  agentEvent: (event: StudioEvent) => void;
   answerCommand: (acceptance: AgentCommandAcceptance | Error, index?: number) => void;
   answerDefault: (index: number, defaults: GitPillDefaults) => void;
   commands: ClientCommand[];
@@ -56,6 +58,7 @@ function fakeBridge(): {
   let releaseDefaults: ((defaults: GitPillDefaults) => void) | undefined;
   const refusals: ((reason: Error) => void)[] = [];
   let changedListener: ((change: GitStatusChange) => void) | undefined;
+  let agentListener: ((event: StudioEvent) => void) | undefined;
   const answers: { resolve: (a: AgentCommandAcceptance) => void; reject: (e: Error) => void }[] = [];
   const defaultAnswers: ((defaults: GitPillDefaults) => void)[] = [];
   const commands: ClientCommand[] = [];
@@ -77,6 +80,7 @@ function fakeBridge(): {
               logged.push(line);
             },
             telemetryException(): void {},
+            onAgentEvent(listener: (event: StudioEvent) => void): () => void { agentListener = listener; return () => {}; },
             listGitStatus(): Promise<GitStatusList> {
               listCalls += 1;
               const p = new Promise<GitStatusList>((resolve, reject) => {
@@ -142,6 +146,7 @@ function fakeBridge(): {
     broadcast(change: GitStatusChange): void {
       changedListener?.(change);
     },
+    agentEvent(event: StudioEvent): void { agentListener?.(event); },
     answerCommand(acceptance: AgentCommandAcceptance | Error, index = answers.length - 1): void {
       const answer = answers[index];
       if (acceptance instanceof Error) answer?.reject(acceptance);
@@ -175,6 +180,16 @@ afterEach(() => {
   resetGitStatusPrimeForTests();
   useOnScreenStore.setState({ isOnScreen: false });
   Reflect.deleteProperty(globalThis, 'window');
+});
+
+it('immediately retires an old account’s visible actions on invalidation', () => {
+  const store = useGitStatusStore.getState();
+  store.apply({ worktreePath: WT, row: row(MEASUREMENT_FIXTURES['ready-to-merge']) });
+  expect(pillStateOf(useGitStatusStore.getState().rows[WT], GIT_PILL_SHIPPED_DEFAULTS, undefined).id).toBe('ready-to-merge');
+  store.apply({ worktreePath: WT, row: row(MEASUREMENT_FIXTURES['first-paint'], { invalidated: true }) });
+  const next = useGitStatusStore.getState();
+  expect(pillStateOf(next.rows[WT], GIT_PILL_SHIPPED_DEFAULTS, undefined).id).toBe('first-paint');
+  expect(next.failures[WT]).toBeUndefined();
 });
 
 it('the inert-press producer records the state without sending an agent prompt', () => {
@@ -649,6 +664,120 @@ describe('apply against a working form', () => {
   });
 });
 
+describe('an account change while a press is in flight', () => {
+  const invalidate = (): void => {
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['first-paint'], { invalidated: true })));
+  };
+  const armed = (): number => {
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['create-pr'], { measuredAt: at(-60_000) })));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'open a pull request');
+    return useGitStatusStore.getState().working[WT]?.clickedAt ?? Number.NaN;
+  };
+  const outcomes = (): Record<string, unknown>[] =>
+    bridge.telemetry.filter((e) => e.event === 'git_pill_outcome').map((e) => e.properties);
+
+  it('keeps tracking the press while the retired account’s action is offered to nobody', () => {
+    armed();
+    invalidate();
+
+    expect(useGitStatusStore.getState().working[WT]?.action).toBe('create-pr');
+    expect(pill()).toEqual({ id: 'first-paint' });
+  });
+
+  it('ends the press on a turn-end row the measurement never answered, so no project is left pressing nothing', () => {
+    const clickedAt = armed();
+    useGitStatusStore.getState().apply(change({
+      ...row(MEASUREMENT_FIXTURES['first-paint'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() }),
+      invalidated: true,
+    }));
+
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+    expect(outcomes()).toMatchObject([{ outcome: 'unchanged', from_state: 'create-pr' }]);
+  });
+
+  it('drops a held press whose turn ended while the facts were retired', async () => {
+    const clicked = useGitStatusStore.getState().click(WT, 'create-pr', PROMPT);
+    bridge.answerCommand({ accepted: true, held: true });
+    await clicked;
+    await settle();
+    const heldAt = useGitStatusStore.getState().held[WT]!.heldAt;
+    useGitStatusStore.getState().apply(change({
+      ...row(MEASUREMENT_FIXTURES['first-paint'], { trigger: 'turn-end', measuredAt: new Date(heldAt + 1_000).toISOString() }),
+      invalidated: true,
+    }));
+
+    expect(useGitStatusStore.getState().held[WT]).toBeUndefined();
+  });
+
+  it('reads as working again once the new account’s facts arrive, so the press cannot be sent twice', () => {
+    const clickedAt = armed();
+    invalidate();
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['create-pr'], { trigger: 'open', measuredAt: new Date(clickedAt + 1_000).toISOString() })));
+
+    expect(pill()).toMatchObject({ id: 'create-pr', mode: 'working' });
+  });
+
+  it('reports the press when the turn that carried it ends', () => {
+    const clickedAt = armed();
+    invalidate();
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['ready-to-merge'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() })));
+
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(outcomes()).toMatchObject([{ outcome: 'advanced', from_state: 'create-pr', to_state: 'ready-to-merge' }]);
+  });
+
+  it('reports a press the agent refused after the facts were retired', async () => {
+    const clicked = useGitStatusStore.getState().click(WT, 'create-pr', 'open a pull request');
+    invalidate();
+    bridge.answerCommand({ accepted: false });
+    await clicked;
+
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(useGitStatusStore.getState().failures[WT]).toBe('unknown');
+    expect(outcomes()).toMatchObject([{ outcome: 'refused' }]);
+  });
+
+  it('keeps a press the pen is still holding', async () => {
+    const clicked = useGitStatusStore.getState().click(WT, 'create-pr', PROMPT);
+    bridge.answerCommand({ accepted: true, held: true });
+    await clicked;
+    await settle();
+    invalidate();
+
+    expect(useGitStatusStore.getState().held[WT]?.action).toBe('create-pr');
+    expect(queuedActionFor(useGitStatusStore.getState().held[WT], penOf())).toBe('create-pr');
+  });
+
+  it('claims no failure when the window runs out with the facts still retired', () => {
+    jest.useFakeTimers();
+    try {
+      const clickedAt = armed();
+      useGitStatusStore.getState().apply(change({ ...row(MEASUREMENT_FIXTURES['create-pr'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() }), stale: true }));
+      invalidate();
+      jest.advanceTimersByTime(20_000);
+
+      expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+      expect(outcomes()).toMatchObject([{ outcome: 'unchanged' }]);
+      expect(outcomes()[0]).not.toHaveProperty('failure_class');
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('gives a settled press a fresh window to find facts, rather than failing it against the skeleton', () => {
+    jest.useFakeTimers();
+    try {
+      const clickedAt = armed();
+      useGitStatusStore.getState().apply(change({ ...row(MEASUREMENT_FIXTURES['create-pr'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() }), stale: true }));
+      jest.advanceTimersByTime(10_000);
+      invalidate();
+      jest.advanceTimersByTime(10_000);
+      expect(outcomes()).toHaveLength(0);
+      useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['ready-to-merge'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 20_000).toISOString() })));
+      expect(outcomes()).toMatchObject([{ outcome: 'advanced' }]);
+    } finally { jest.useRealTimers(); }
+  });
+});
+
 describe('setDefault', () => {
   it('applies optimistically and keeps the answer', async () => {
     useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['create-pr'])));
@@ -701,6 +830,11 @@ describe('telemetry emitters', () => {
     bridge.telemetry.filter((e) => e.event === 'git_pill_shown').map((e) => String(e.properties['state']));
   const outcomes = (): Record<string, unknown>[] =>
     bridge.telemetry.filter((e) => e.event === 'git_pill_outcome').map((e) => e.properties);
+  const toolResult = (result: string, command = 'gh pr create', cwd = WT, ts = Date.now() + 1, status: 'completed' | 'failed' = 'failed'): void => {
+    const base = { cwd, ts, seq: 1, eventId: 'tool-result', sessionId: 'session', toolCallId: 'create-pr' };
+    bridge.agentEvent({ ...base, type: 'tool.start', name: 'Bash', kind: 'execute', title: command, input: { command }, status: 'in_progress' });
+    bridge.agentEvent({ ...base, type: 'tool.end', status, result });
+  };
 
   beforeEach(async () => {
     void primeGitStatus();
@@ -754,6 +888,192 @@ describe('telemetry emitters', () => {
     void useGitStatusStore.getState().click(WT, 'create-pr', 'prompt text');
     bridge.broadcast(change(turnEndRow(afterClick(1_000))));
     expect(outcomes().map((o) => o['outcome'])).toEqual(['unchanged']);
+  });
+
+  for (const [result, failure] of [
+    ['No commits between main and feature', 'no-changes'],
+    ['! [rejected] feature -> feature (non-fast-forward)', 'push-refused'],
+    ['Organization requires SAML SSO authorization', 'org-approval'],
+    ['To get started, run gh auth login', 'sign-in'],
+    ['Connection timed out', 'unknown'],
+  ] as const) {
+    it(`keeps ${failure} on the button and the existing outcome event`, () => {
+      bridge.broadcast(change(openRow(at(0))));
+      void useGitStatusStore.getState().click(WT, 'create-pr', 'Create a pull request');
+      const clickedAt = useGitStatusStore.getState().working[WT]!.clickedAt;
+      toolResult(result, 'gh pr create', WT, clickedAt + 1);
+      bridge.broadcast(change(turnEndRow(afterClick(1_000))));
+      expect(useGitStatusStore.getState().failures[WT]).toBe(failure);
+      expect(outcomes()).toMatchObject([{ outcome: 'unchanged', failure_class: failure }]);
+      expect(JSON.stringify(outcomes())).not.toContain(result);
+      void useGitStatusStore.getState().click(WT, 'create-pr', 'Try again');
+      expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+    });
+  }
+
+  it('takes a reason off the button once the work it asked for arrives', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create a pull request');
+    const clickedAt = useGitStatusStore.getState().working[WT]!.clickedAt;
+    toolResult('No commits between main and feature', 'gh pr create', WT, clickedAt + 1);
+    const settledAt = new Date(clickedAt + 1_000).toISOString();
+    bridge.broadcast(change(row(measurement({ ahead: 0, dirty: false }), { measuredAt: settledAt, trigger: 'turn-end' })));
+    expect(useGitStatusStore.getState().failures[WT]).toBe('no-changes');
+
+    const unchanged = new Date(clickedAt + 2_000).toISOString();
+    bridge.broadcast(change(row(measurement({ ahead: 0, dirty: false }), { measuredAt: unchanged, trigger: 'interval' })));
+    expect(useGitStatusStore.getState().failures[WT]).toBe('no-changes');
+
+    const committed = new Date(clickedAt + 3_000).toISOString();
+    bridge.broadcast(change(row(measurement({ ahead: 1, dirty: false }), { measuredAt: committed, trigger: 'interval' })));
+    expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+    expect(outcomes()).toHaveLength(1);
+  });
+
+  it('keeps a reason a later comparison cannot disprove', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create a pull request');
+    const clickedAt = useGitStatusStore.getState().working[WT]!.clickedAt;
+    toolResult('! [rejected] feature -> feature (non-fast-forward)', 'gh pr create', WT, clickedAt + 1);
+    bridge.broadcast(change(turnEndRow(afterClick(1_000))));
+    expect(useGitStatusStore.getState().failures[WT]).toBe('push-refused');
+    const later = new Date(clickedAt + 2_000).toISOString();
+    bridge.broadcast(change(row(measurement({ ahead: 4, dirty: true }), { measuredAt: later, trigger: 'interval' })));
+    expect(useGitStatusStore.getState().failures[WT]).toBe('push-refused');
+  });
+
+  it('does not turn a recovered tool error into a failed PR', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create a pull request');
+    toolResult('gh auth login');
+    bridge.broadcast(change(turnEndRow(afterClick(1_000), 'checks-running')));
+    expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+    expect(outcomes()).toMatchObject([{ outcome: 'advanced' }]);
+    expect(outcomes()[0]).not.toHaveProperty('failure_class');
+  });
+
+  it('ignores old results and results from another project', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create a pull request');
+    const clickedAt = useGitStatusStore.getState().working[WT]!.clickedAt;
+    for (const [cwd, ts] of [[WT, clickedAt - 1], ['/ws/other', clickedAt + 1]] as const) {
+      toolResult('gh auth login', 'gh pr create', cwd, ts);
+    }
+    bridge.broadcast(change(turnEndRow(afterClick(1_000))));
+    expect(useGitStatusStore.getState().failures[WT]).toBe('unknown');
+  });
+
+  it('tracks a held press only after its own prompt is dispatched', async () => {
+    bridge.broadcast(change(openRow(at(0))));
+    const text = 'Create a pull request';
+    void useGitStatusStore.getState().click(WT, 'create-pr', text);
+    const clickedAt = useGitStatusStore.getState().working[WT]!.clickedAt;
+    bridge.answerCommand({ accepted: true, held: true });
+    await settle();
+    toolResult('gh auth login');
+    bridge.broadcast(change(turnEndRow(new Date(clickedAt + 10).toISOString())));
+    expect(outcomes()).toHaveLength(0);
+    bridge.agentEvent({ type: 'message.user', cwd: WT, ts: clickedAt + 20, seq: 2, eventId: 'queued-prompt', sessionId: 'session', turnId: 'queued-turn', text });
+    toolResult('Organization requires SAML SSO', 'gh pr create', WT, clickedAt + 30);
+    bridge.broadcast(change(turnEndRow(new Date(clickedAt + 40).toISOString())));
+    expect(useGitStatusStore.getState().failures[WT]).toBe('org-approval');
+    expect(outcomes()).toMatchObject([{ failure_class: 'org-approval' }]);
+  });
+
+  it('waits for a complete late measurement before emitting an outcome', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    const measuredAt = afterClick(1000);
+    bridge.broadcast(change({ ...turnEndRow(measuredAt), stale: true }));
+    expect(outcomes()).toHaveLength(0);
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    bridge.broadcast(change(turnEndRow(measuredAt, 'checks-running')));
+    expect(outcomes()).toMatchObject([{ outcome: 'advanced' }]);
+    expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+  });
+
+  it('does not keep a recovered sign-in failure after a later unknown PR error', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    toolResult('gh auth login');
+    toolResult('Logged in', 'gh auth login', WT, Date.now() + 2, 'completed');
+    toolResult('Connection timed out', 'gh pr create', WT, Date.now() + 3);
+    bridge.broadcast(change(turnEndRow(afterClick(1000))));
+    expect(outcomes()).toMatchObject([{ failure_class: 'unknown' }]);
+  });
+
+  it('bounds an inconclusive PR lookup and emits its outcome exactly once', () => {
+    jest.useFakeTimers();
+    try {
+      bridge.broadcast(change(openRow(at(0))));
+      void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+      bridge.broadcast(change({ ...turnEndRow(afterClick(1_000)), stale: true }));
+      jest.advanceTimersByTime(15_000);
+      expect(outcomes()).toMatchObject([{ failure_class: 'unknown' }]);
+      expect(useGitStatusStore.getState().failures[WT]).toBe('unknown');
+      jest.advanceTimersByTime(15_000);
+      expect(outcomes()).toHaveLength(1);
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('reports an inconclusive attempt before a retry retires it', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    bridge.broadcast(change({ ...turnEndRow(afterClick(1_000)), stale: true }));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Try again');
+    expect(outcomes()).toMatchObject([{ failure_class: 'unknown' }]);
+    expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+  });
+
+  it('clears a recovered push failure with Git global options', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    toolResult('! [rejected] feature -> feature', 'git -C /worktree push');
+    toolResult('Everything up-to-date', 'git -C /worktree push', WT, Date.now() + 2, 'completed');
+    bridge.broadcast(change(turnEndRow(afterClick(1000))));
+    expect(outcomes()).toMatchObject([{ failure_class: 'unknown' }]);
+  });
+
+  it('ignores unrelated failures and successful output containing error phrases', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    toolResult('gh auth login', 'cat notes.txt');
+    toolResult('gh auth login', 'git status', WT, Date.now() + 2, 'completed');
+    bridge.broadcast(change(turnEndRow(afterClick(1000))));
+    expect(outcomes()).toMatchObject([{ failure_class: 'unknown' }]);
+  });
+
+  it('keeps an SSO PR failure when a later git diagnostic exits nonzero', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    toolResult('Organization requires SAML SSO');
+    toolResult('Files differ', 'git diff --exit-code');
+    bridge.broadcast(change(turnEndRow(afterClick(1000))));
+    expect(outcomes()).toMatchObject([{ failure_class: 'org-approval' }]);
+  });
+
+  it('reads command input that arrives after the tool starts', () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    const base = { cwd: WT, ts: Date.now() + 1, seq: 1, eventId: 'tool', sessionId: 'session', toolCallId: 'command' };
+    bridge.agentEvent({ ...base, type: 'tool.start', name: 'Bash', kind: 'execute', title: 'Bash', status: 'in_progress' });
+    bridge.agentEvent({ ...base, type: 'tool.update', input: { command: 'gh pr create' } });
+    bridge.agentEvent({ ...base, type: 'tool.end', status: 'completed', isError: true, errorMessage: 'gh auth login' });
+    bridge.broadcast(change(turnEndRow(afterClick(1000))));
+    expect(outcomes()).toMatchObject([{ failure_class: 'sign-in' }]);
+  });
+
+  it('does not leave a dispatched queued prompt held when acceptance arrives late', async () => {
+    bridge.broadcast(change(openRow(at(0))));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'Create PR');
+    const clickedAt = useGitStatusStore.getState().working[WT]!.clickedAt;
+    bridge.agentEvent({ type: 'message.user', cwd: WT, ts: clickedAt + 1, seq: 1, eventId: 'prompt', sessionId: 'session', turnId: 'turn', text: 'Create PR' });
+    bridge.answerCommand({ accepted: true, held: true });
+    await settle();
+    expect(useGitStatusStore.getState().held[WT]).toBeUndefined();
+    toolResult('gh auth login', 'gh pr create', WT, clickedAt + 2);
+    bridge.broadcast(change(turnEndRow(new Date(clickedAt + 10).toISOString())));
+    expect(outcomes()).toMatchObject([{ failure_class: 'sign-in' }]);
   });
 
   it('a refused command is a refused outcome, not a duplicate click', async () => {
