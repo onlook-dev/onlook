@@ -85,6 +85,7 @@ const notaryProfile =
 
 const isSet = (key: string): boolean => (process.env[key] ?? '').length > 0;
 
+// ~/.config/apple-notary.env ships every slot as FILL_ME, so set-ness alone reports absent credentials.
 const isUsable = (key: string): boolean => {
   const value = process.env[key] ?? '';
   return value.length > 0 && !value.startsWith('FILL_ME');
@@ -186,7 +187,13 @@ if (notaryEnv.env !== undefined) {
 }
 console.log(`  Notary credentials ...... ${notaryStatus}`);
 if (officialBuild && notaryEnv.env === undefined && !notaryProfile) {
-  console.log(dim('    To notarize, supply Apple notary credentials or use --notary-profile.'));
+  console.log(
+    dim('    Fill either ONLOOK_APPLE_API_KEY_CONTENT / _API_KEY_ID / _API_ISSUER (ASC key)'),
+  );
+  console.log(
+    dim('    or ONLOOK_APPLE_ID / ONLOOK_APPLE_NOTARY_PASSWORD / ONLOOK_APPLE_TEAM_ID'),
+  );
+  console.log(dim('    in ~/.config/apple-notary.env and open a new shell.'));
 }
 console.log(`  Intended tier ........... ${bold(intendedTier)}`);
 if (officialBuild) {
@@ -205,19 +212,28 @@ if (officialBuild) {
 } else {
   console.log(dim('  Local source build ...... no signing credentials or update feed required'));
 }
-console.log(
-  `  Version ................. ${bold(stampedVersion ?? appManifest.version)} ${dim(
-    stampedVersion ? '(stamped; the tree is untouched)' : '(from apps/studio/package.json)',
-  )}`,
-);
+if (officialBuild) {
+  console.log(
+    `  Version ................. ${bold(stampedVersion ?? '(from package.json)')} ${dim(
+      stampedVersion ? '(stamped; the tree is untouched)' : '(local cut — the base, unstamped)',
+    )}`,
+  );
+} else {
+  console.log(
+    `  Version ................. ${bold(stampedVersion ?? appManifest.version)} ${dim(
+      stampedVersion ? '(stamped; the tree is untouched)' : '(from apps/studio/package.json)',
+    )}`,
+  );
+}
 
 if (officialBuild && intendedTier === 'unsigned') {
   banner(
     [
       red(bold('No Developer ID identity found.')),
       '',
-      'This build will be ad-hoc signed for local use.',
-      'Distribution requires a Developer ID and notarization.',
+      'This cut will be ad-hoc signed. On macOS Sequoia and later that',
+      'reads to the recipient as "damaged, move to Trash" with no bypass.',
+      'Usable for local testing. NOT shippable to a friendly.',
     ],
     red,
   );
@@ -559,7 +575,7 @@ if (assessesGatekeeper(intendedTier, officialBuild)) {
 
 const stapled = observedTier !== 'unsigned' && await validateStapledTicket(packagedApp).then(() => true, () => false);
 if (observedTier === 'notarized' && !stapled) observedTier = 'signed-unnotarized';
-console.log(`  stapled ticket .......... ${stapled ? green('present (validates offline)') : observedTier === 'unsigned' ? dim('not applicable (ad-hoc signed)') : yellow('none')}`);
+console.log(`  stapled ticket .......... ${stapled ? green('present (validates offline)') : !officialBuild && observedTier === 'unsigned' ? dim('not applicable (ad-hoc signed)') : yellow('none')}`);
 
 if (dmg) {
   const dmgSigned = capture('codesign', ['-dv', dmg]).status === 0;
@@ -605,7 +621,7 @@ if (dmg && !dirOnly && !windowTidied) {
 }
 
 verdict.push('', bold('Artifacts'));
-if (dirOnly) verdict.push(`  ${packagedApp.replace(repoRoot + '/', '')}`);
+if (!officialBuild && dirOnly) verdict.push(`  ${packagedApp.replace(repoRoot + '/', '')}`);
 if (dmg) verdict.push(`  ${dmg.replace(repoRoot + '/', '')}  ${dim(mb(dmg))}   ${dim('← install')}`);
 if (zip) verdict.push(`  ${zip.replace(repoRoot + '/', '')}  ${dim(mb(zip))}   ${dim(officialBuild ? '← updater' : '← app archive')}`);
 if (feed) verdict.push(`  ${feed.replace(repoRoot + '/', '')}          ${dim('← updater feed')}`);

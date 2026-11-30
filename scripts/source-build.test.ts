@@ -2,6 +2,9 @@ import { expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { bold, dim, green, red, stripAnsi, yellow } from './ansi.js';
+import { minimumTier } from './tier.js';
 
 const root = join(import.meta.dirname, '..');
 const appRequire = createRequire(join(root, 'apps/studio/package.json'));
@@ -10,6 +13,36 @@ const { load } = builderRequire('js-yaml') as { load(source: string): Record<str
 const read = (path: string): string => readFileSync(join(root, path), 'utf8');
 const source = load(read('apps/studio/electron-builder.yml'));
 const official = load(read('apps/studio/electron-builder.official.yml'));
+
+function macOutput(start: string, end: string, values: Record<string, unknown> = {}): string[] {
+  const script = read('scripts/cut-dmg.ts');
+  const from = script.indexOf(start);
+  const to = script.indexOf(end, from);
+  expect(from).toBeGreaterThanOrEqual(0);
+  expect(to).toBeGreaterThan(from);
+  const output: string[] = [];
+  runInNewContext(new Bun.Transpiler({ loader: 'ts' }).transformSync(script.slice(from, to)), {
+    bold, dim, green, red, yellow, minimumTier,
+    console: { log: (...messages: string[]) => output.push(...messages.map(stripAnsi)) },
+    banner: (lines: string[]) => output.push(...lines.map(stripAnsi)),
+    step: () => {},
+    officialBuild: false,
+    identity: undefined,
+    notaryEnv: { env: undefined, reason: 'missing credentials' },
+    notaryProfile: undefined,
+    intendedTier: 'unsigned',
+    requireNotarized: false,
+    channel: 'latest',
+    stampedVersion: undefined,
+    appManifest: { version: '1.2.3' },
+    ...values,
+  }, { timeout: 1000 });
+  return output;
+}
+
+function macPreflight(values: Record<string, unknown> = {}): string[] {
+  return macOutput("step('Signing preflight');", "step('Building renderer / preload / main (electron-vite)');", values);
+}
 
 test('default source packaging has no official identity, protocol or update feed', () => {
   expect(source.appId).toBe('com.onlook.studio.source');
@@ -50,11 +83,12 @@ test('local Mac cuts sign without a key and never require or rewrite an official
 
 test('local Mac cuts explain expected unsigned output without release credential instructions', () => {
   const script = read('scripts/cut-dmg.ts');
-  expect(script).toContain("officialBuild ? red('none in keychain') : dim('not needed for a local build')");
-  expect(script).toContain('if (officialBuild && notaryEnv.env === undefined && !notaryProfile)');
-  expect(script).not.toContain('~/.config/apple-notary.env');
-  expect(script).not.toContain('There is no bypass');
-  expect(script).not.toContain('Do not send this');
+  const output = macPreflight().join('\n');
+  expect(output).toContain('not needed for a local build');
+  expect(output).not.toContain('ONLOOK_APPLE_');
+  expect(output).not.toContain('~/.config/apple-notary.env');
+  expect(output).not.toContain('There is no bypass');
+  expect(output).not.toContain('Do not send this');
   expect(script).toContain("observedTier !== 'unsigned' && await validateStapledTicket(packagedApp)");
   expect(script).toContain('stampedVersion ?? appManifest.version');
   expect(script).toContain('signingGuidance(observedTier, officialBuild)');
@@ -64,6 +98,57 @@ test('local ad-hoc builds skip inapplicable Gatekeeper checks and list their app
   const script = read('scripts/cut-dmg.ts');
   expect(script).toContain('if (assessesGatekeeper(intendedTier, officialBuild))');
   expect(script).toContain('not applicable (ad-hoc signed local build)');
-  expect(script).toContain("if (dirOnly) verdict.push(`  ${packagedApp.replace(repoRoot + '/', '')}`)");
   expect(script).toContain("if (!ok && (!dirOnly || !officialBuild)) throw new Error");
+});
+
+test('official Mac output retains the unsigned Developer ID banner', () => {
+  expect(macPreflight({ officialBuild: true }).slice(-5)).toEqual([
+    'No Developer ID identity found.',
+    '',
+    'This cut will be ad-hoc signed. On macOS Sequoia and later that',
+    'reads to the recipient as "damaged, move to Trash" with no bypass.',
+    'Usable for local testing. NOT shippable to a friendly.',
+  ]);
+});
+
+test('official Mac output retains the missing-notary credential and env-file hint', () => {
+  expect(macPreflight({ officialBuild: true }).filter((line) => line.startsWith('    '))).toEqual([
+    '    Fill either ONLOOK_APPLE_API_KEY_CONTENT / _API_KEY_ID / _API_ISSUER (ASC key)',
+    '    or ONLOOK_APPLE_ID / ONLOOK_APPLE_NOTARY_PASSWORD / ONLOOK_APPLE_TEAM_ID',
+    '    in ~/.config/apple-notary.env and open a new shell.',
+  ]);
+});
+
+test('official Mac output retains stamped and unstamped version lines', () => {
+  const versionLine = (values: Record<string, unknown>) => macPreflight(values).find((line) => line.startsWith('  Version'));
+  expect(versionLine({ officialBuild: true })).toBe('  Version ................. (from package.json) (local cut — the base, unstamped)');
+  expect(versionLine({ officialBuild: true, stampedVersion: '1.2.3-beta.4' })).toBe('  Version ................. 1.2.3-beta.4 (stamped; the tree is untouched)');
+  expect(versionLine({ officialBuild: false })).toBe('  Version ................. 1.2.3 (from apps/studio/package.json)');
+});
+
+test('official Mac output retains the missing stapled-ticket line for an unsigned app', () => {
+  const start = 'console.log(`  stapled ticket';
+  const values = { stapled: false, observedTier: 'unsigned' };
+  expect(macOutput(start, '\nif (dmg)', { ...values, officialBuild: true })).toEqual(['  stapled ticket .......... none']);
+  expect(macOutput(start, '\nif (dmg)', values)).toEqual(['  stapled ticket .......... not applicable (ad-hoc signed)']);
+});
+
+test('official Mac output retains the empty Artifacts list for --dir', () => {
+  const artifacts = (officialBuild: boolean) => {
+    const verdict: string[] = [];
+    macOutput("verdict.push('', bold('Artifacts'));", '\nif (!shippable)', {
+      officialBuild, verdict, dirOnly: true, dmg: undefined, zip: undefined, feed: undefined,
+      packagedApp: '/fixture/release/mac/Onlook.app', repoRoot: '/fixture',
+    });
+    return verdict.map(stripAnsi);
+  };
+  expect(artifacts(true)).toEqual(['', 'Artifacts']);
+  expect(artifacts(false)).toEqual(['', 'Artifacts', '  release/mac/Onlook.app']);
+});
+
+test('the source install guide explains that live progress needs verbose output', () => {
+  const guide = read('SOURCE_BUILD.md');
+  expect(guide).toContain("bun install --frozen-lockfile --cpu='*'\nbun run build");
+  expect(guide).toContain('Add `--verbose` to see their progress or to troubleshoot.');
+  expect(guide).not.toContain('The install reports progress for those steps.');
 });

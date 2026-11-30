@@ -31,7 +31,7 @@ bun dev
 
 The install includes both Mac architectures for packaging. The build needs no keys; leave `STUDIO_CLOUD_BUILD` unset. Every checkout, including a Git worktree, needs its own dependency install.
 
-Installing Electron and rebuilding native dependencies can take several minutes, especially on a slow connection. The install reports progress for those steps. For troubleshooting, add `--verbose` to the install command for detailed output.
+Installing Electron and rebuilding native dependencies can take several minutes. Add `--verbose` to see their progress or to troubleshoot.
 
 On first launch, choose whether to share usage data. Either choice continues to setup, where you connect Claude Code or Codex and create a Project. You can change the choice later in Settings.
 

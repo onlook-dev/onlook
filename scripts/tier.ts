@@ -27,6 +27,8 @@ export function signingGuidance(tier: Tier, officialBuild: boolean): string {
   }
 }
 
+// The degrade to signed-unnotarized needs a person reading the banner; an unwatched release passes --require-notarized.
+// Unsigned reads to the recipient as "damaged, move to Trash" with no bypass, while every command exits 0.
 export function minimumTier(requireNotarized: boolean): Tier {
   return requireNotarized ? 'notarized' : 'signed-unnotarized';
 }
