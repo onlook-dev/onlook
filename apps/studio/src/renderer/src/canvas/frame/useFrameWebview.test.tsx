@@ -3,6 +3,7 @@ import { act, type RefObject } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { WebviewTag } from 'electron';
 import type { FrameDestinationReadiness, StudioBridge } from '@studio/events';
+import type { FrameNodeData } from '../model.js';
 import { takeComplaints } from '../../testing/dom.js';
 import { forgetFrameFacts } from '../frameFacts.js';
 import { useCanvasStore } from '../store.js';
@@ -46,16 +47,18 @@ function guest(webContentsId: number, initiallyAttached = true) {
     urls,
     cacheReloads,
     attach: () => { attached = true; },
-    emit(type: string, destination?: string): void {
+    emit(type: string, destination?: string, details: Record<string, unknown> = {}): void {
       if (destination !== undefined) url = destination;
       const event = new Event(type);
       if (type === 'did-start-navigation') Object.assign(event, { isMainFrame: true, isInPlace: false });
+      Object.assign(event, details);
       element.dispatchEvent(event);
     },
   };
 }
 
 async function mountWebview(bypassCache = false, { deferWake = false, mainApi = true, initiallyAttached = true } = {}) {
+  const patches: Partial<FrameNodeData>[] = [];
   const replies: ReadyReply[] = [];
   const reached: { nodeId: string; target: FrameTarget }[] = [];
   const wakes: { webContentsId: number; idle: boolean }[] = [];
@@ -71,7 +74,7 @@ async function mountWebview(bypassCache = false, { deferWake = false, mainApi = 
     },
   } as StudioBridge;
   useCanvasStore.setState({
-    patchFrame: () => {},
+    patchFrame: (_nodeId, patch) => { patches.push(patch); },
     noteTargetReached: (nodeId, settled) => { reached.push({ nodeId, target: settled }); },
   });
   const initialGuest = guest(17, initiallyAttached);
@@ -102,8 +105,53 @@ async function mountWebview(bypassCache = false, { deferWake = false, mainApi = 
     expect(pendingWakes.length).toBeGreaterThan(0);
     await act(async () => { for (const resolve of pendingWakes.splice(0)) resolve(); });
   };
-  return { initialGuest, ref, replies, reached, wakes, answer, render, wake };
+  return { initialGuest, ref, replies, reached, wakes, answer, render, wake, patches };
 }
+
+it('keeps a live page visible while embedded pages repeatedly load', async () => {
+  const surface = await mountWebview();
+  await act(async () => { surface.initialGuest.emit('did-stop-loading', canonicalUrl); });
+  surface.patches.length = 0;
+  for (let cycle = 0; cycle < 3; cycle += 1) {
+    await act(async () => {
+      surface.initialGuest.emit('did-start-loading');
+      surface.initialGuest.emit('did-start-navigation', undefined, { isMainFrame: false });
+      surface.initialGuest.emit('did-stop-loading');
+    });
+  }
+  expect(surface.patches.filter((patch) => patch.health === 'loading')).toEqual([]);
+  expect(surface.patches.filter((patch) => patch.health === 'live')).toHaveLength(3);
+});
+
+it('loads only for a new main document, not an in-page navigation', async () => {
+  const surface = await mountWebview();
+  surface.patches.length = 0;
+  await act(async () => {
+    surface.initialGuest.emit('did-start-navigation', canonicalUrl, { isInPlace: true });
+  });
+  expect(surface.patches.filter((patch) => patch.health === 'loading')).toEqual([]);
+  await act(async () => { surface.initialGuest.emit('did-start-navigation', canonicalUrl); });
+  expect(surface.patches.filter((patch) => patch.health === 'loading')).toEqual([{ health: 'loading' }]);
+});
+
+it('retains a main-document failure through embedded loading and clears it on retry', async () => {
+  const surface = await mountWebview();
+  await act(async () => {
+    surface.initialGuest.emit('did-start-navigation', canonicalUrl);
+    surface.initialGuest.emit('did-fail-load', undefined, {
+      isMainFrame: true, errorCode: -102, errorDescription: 'Connection refused', validatedURL: canonicalUrl,
+    });
+    surface.initialGuest.emit('did-start-loading');
+    surface.initialGuest.emit('did-start-navigation', undefined, { isMainFrame: false });
+    surface.initialGuest.emit('did-stop-loading');
+  });
+  expect(surface.patches.at(-2)?.health).toBe('unreachable');
+  await act(async () => {
+    surface.initialGuest.emit('did-start-navigation', canonicalUrl);
+    surface.initialGuest.emit('did-stop-loading');
+  });
+  expect(surface.patches.at(-2)?.health).toBe('live');
+});
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });

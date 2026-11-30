@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import type {
   ConsoleMessageEvent,
   DidFailLoadEvent,
+  DidStartNavigationEvent,
   PageTitleUpdatedEvent,
   WebviewTag,
 } from 'electron';
@@ -212,7 +213,8 @@ export function useFrameWebview(
       }
     }
 
-    const onStartLoading = (): void => {
+    const onStartNavigation = (event: DidStartNavigationEvent): void => {
+      if (!event.isMainFrame || event.isInPlace) return;
       mainFrameFailed = false;
       patchFrame(frameId, { health: 'loading' });
     };
@@ -255,7 +257,7 @@ export function useFrameWebview(
     };
 
     element.addEventListener('console-message', onConsole);
-    element.addEventListener('did-start-loading', onStartLoading);
+    element.addEventListener('did-start-navigation', onStartNavigation);
     element.addEventListener('did-fail-load', onFailLoad);
     element.addEventListener('did-stop-loading', onStopLoading);
     element.addEventListener('did-navigate', onNavigate);
@@ -266,7 +268,7 @@ export function useFrameWebview(
 
     return () => {
       element.removeEventListener('console-message', onConsole);
-      element.removeEventListener('did-start-loading', onStartLoading);
+      element.removeEventListener('did-start-navigation', onStartNavigation);
       element.removeEventListener('did-fail-load', onFailLoad);
       element.removeEventListener('did-stop-loading', onStopLoading);
       element.removeEventListener('did-navigate', onNavigate);
