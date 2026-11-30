@@ -64,8 +64,7 @@ export function createGithubImport(deps: GithubImportDeps) {
   let context: Pick<GithubImportState, 'enabled' | 'connection' | 'repositories' | 'destination' | 'destinationChoice'> = githubOff();
   let phase: ImportPhase = { kind: 'idle' };
   let account: string | undefined;
-  let session: unknown;
-  let statusRequest: Promise<GithubImportState> | undefined;
+  let statusCheck: { kind: 'idle' } | { kind: 'pending'; owner: number; running: Promise<GithubImportState> } = { kind: 'idle' };
   let accountGeneration = 0;
   let generation = 0;
   let work: { controller: AbortController; running: Promise<void> } | undefined;
@@ -97,10 +96,9 @@ export function createGithubImport(deps: GithubImportDeps) {
     abandonCreation();
     generation += 1;
     accountGeneration += 1;
-    statusRequest = undefined;
+    statusCheck = { kind: 'idle' };
     work?.controller.abort();
     account = deps.subject();
-    session = deps.session?.();
     context = githubOff();
     phase = { kind: 'idle' };
     attempt = { kind: 'none' };
@@ -113,6 +111,10 @@ export function createGithubImport(deps: GithubImportDeps) {
     deps.creationEvent?.('abandoned');
   }
 
+  function settleStatusCheck(owner: number): void {
+    if (statusCheck.kind === 'pending' && statusCheck.owner === owner) statusCheck = { kind: 'idle' };
+  }
+
   function finish(next: 'clone' | 'folder' | 'retry' | 'dismiss' | 'waiting'): void {
     if (attempt.kind !== 'active') return;
     deps.connectEvent(attempt.outcome, next, attempt.entryPoint);
@@ -121,15 +123,15 @@ export function createGithubImport(deps: GithubImportDeps) {
 
   async function command(command: GithubImportCommand): Promise<GithubImportState> {
     if (!deps.enabled() || deps.subject() === undefined) { reset(); return snapshot(); }
-    if (account !== deps.subject() || session !== deps.session?.()) reset();
+    if (account !== deps.subject()) reset();
     context = { ...context, enabled: true };
     const epoch = generation;
     const active = (): boolean => generation === epoch && account === deps.subject() && deps.enabled();
-    if (command.kind === 'status' && (phase.kind === 'cloning' || (statusRequest !== undefined && (phase.kind === 'done' || phase.kind === 'failed')))) return snapshot();
+    if (command.kind === 'status' && (phase.kind === 'cloning' || (statusCheck.kind === 'pending' && (phase.kind === 'done' || phase.kind === 'failed')))) return snapshot();
     if (command.kind === 'status') {
-      if (statusRequest !== undefined) return statusRequest;
+      if (statusCheck.kind === 'pending') return statusCheck.running;
       const owner = accountGeneration;
-      const current = (): boolean => owner === accountGeneration && account === deps.subject() && session === deps.session?.() && deps.enabled();
+      const current = (): boolean => owner === accountGeneration && account === deps.subject() && deps.enabled();
       const request = (async (): Promise<GithubImportState> => {
         try {
           const backend = deps.backend();
@@ -152,8 +154,8 @@ export function createGithubImport(deps: GithubImportDeps) {
         }
         return current() ? snapshot() : githubOff();
       })();
-      statusRequest = request;
-      void request.finally(() => { if (statusRequest === request) statusRequest = undefined; });
+      statusCheck = { kind: 'pending', owner, running: request };
+      void request.finally(() => settleStatusCheck(owner));
       return request;
     }
     if (command.kind === 'begin') {

@@ -12,6 +12,12 @@ import { registerGithubImportHandlers } from './index.js';
 const noop = (): void => {};
 const flush = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
 
+function deferred<Value>() {
+  let resolve!: (value: Value) => void;
+  const promise = new Promise<Value>((settle) => { resolve = settle; });
+  return { promise, resolve };
+}
+
 function fixture() {
   let identity: StudioIdentity | null = { source: 'provider', subject: 'account', email: '' };
   let settle!: (answer: GithubIdentity) => void;
@@ -35,18 +41,129 @@ function fixture() {
   spyOn(flags, 'flagOn').mockReturnValue(false);
   spyOn(importService, 'createGithubImport').mockReturnValue(service);
   spyOn(cloud, 'githubBackend').mockReturnValue(backend);
+  let accountChanged = noop;
+  spyOn(cloud, 'onAccountSessionChanged').mockImplementation((listener) => { accountChanged = listener; return noop; });
   spyOn(identityStore, 'readIdentity').mockImplementation(() => identity);
   const refresh = jest.fn(async () => {});
   spyOn(gitStatus, 'gitStatusHost').mockReturnValue({ refreshForConnection: refresh } as unknown as NonNullable<ReturnType<typeof gitStatus.gitStatusHost>>);
   registerGithubImportHandlers();
-  const event = { sender: { id: 1, once: noop } } as unknown as Electron.IpcMainInvokeEvent;
+  let destroy = noop;
+  const event = { sender: { id: 1, once: (_event: string, listener: () => void) => { destroy = listener; } } } as unknown as Electron.IpcMainInvokeEvent;
   return { backend, settle, refresh, service, invoke: (command: GithubImportCommand) => invoke(event, command),
+    destroy: () => destroy(),
+    accountChanged: () => accountChanged(),
+    signIn: () => { identity = { source: 'provider', subject: 'account', email: '' }; },
     signOut: () => { identity = null; }, switchAccount: () => { identity = { source: 'provider', subject: 'other-account', email: '' }; } };
 }
 
 afterEach(() => {
   jest.restoreAllMocks();
   jest.useRealTimers();
+});
+
+for (const order of ['older-first', 'newer-first'] as const) {
+  test(`overlapping identity reads apply only the newest status request with ${order} completion`, async () => {
+    const flow = fixture();
+    const older = deferred<GithubIdentity>();
+    const newer = deferred<GithubIdentity>();
+    try {
+      await flow.invoke({ kind: 'start', entryPoint: 'settings' });
+      await flush();
+      flow.backend.identity = jest.fn().mockImplementationOnce(() => older.promise).mockImplementationOnce(() => newer.promise);
+      await flow.invoke({ kind: 'status' });
+      await flush();
+      await flow.invoke({ kind: 'status' });
+      await flush();
+      expect(flow.backend.identity).toHaveBeenCalledTimes(2);
+      if (order === 'older-first') {
+        older.resolve({ status: 'connected', account: 'older-account' });
+        await flush();
+        expect(flow.refresh).not.toHaveBeenCalled();
+      }
+      newer.resolve({ status: 'connected', account: 'newer-account' });
+      await flush();
+      older.resolve({ status: 'connected', account: 'older-account' });
+      await flush();
+      expect(flow.refresh).toHaveBeenCalledTimes(1);
+      expect(flow.refresh).toHaveBeenCalledWith({ status: 'connected', account: 'newer-account' });
+    } finally {
+      flow.service.dispose();
+    }
+  });
+}
+
+test('a status superseded before its answer cannot start an identity read', async () => {
+  const flow = fixture();
+  const answer = deferred<Awaited<ReturnType<GithubBackend['status']>>>();
+  try {
+    flow.backend.status = () => answer.promise;
+    const pending = flow.invoke({ kind: 'status' });
+    await flush();
+    await flow.invoke({ kind: 'start', entryPoint: 'settings' });
+    await flush();
+    answer.resolve({ status: 'connected', scopes: [], expiresAt: null });
+    await pending;
+    await flush();
+    expect(flow.backend.identity).not.toHaveBeenCalled();
+  } finally {
+    flow.service.dispose();
+  }
+});
+
+test('destroying a sender cancels its deferred identity result', async () => {
+  const flow = fixture();
+  await flow.invoke({ kind: 'start', entryPoint: 'settings' });
+  await flush();
+  await flow.invoke({ kind: 'status' });
+  await flush();
+  flow.destroy();
+  flow.settle({ status: 'connected', account: 'example' });
+  await flush();
+  expect(flow.refresh).not.toHaveBeenCalled();
+});
+
+test('signing out and back into the same account invalidates a previous status request', async () => {
+  const flow = fixture();
+  const older = deferred<Awaited<ReturnType<GithubBackend['status']>>>();
+  try {
+    flow.backend.status = jest.fn().mockImplementationOnce(() => older.promise).mockResolvedValue({ status: 'disconnected' });
+    const pending = flow.invoke({ kind: 'status' });
+    await flush();
+    flow.signOut();
+    flow.accountChanged();
+    flow.signIn();
+    flow.accountChanged();
+    expect((await flow.invoke({ kind: 'status' })).connection.status).toBe('disconnected');
+    expect(flow.backend.status).toHaveBeenCalledTimes(2);
+    older.resolve({ status: 'connected', scopes: [], expiresAt: null });
+    const stale = await pending;
+    expect(stale.enabled).toBe(false);
+    expect(stale.connection.status).toBe('checking');
+    expect((await flow.invoke({ kind: 'cancel' })).connection.status).toBe('disconnected');
+    await flush();
+    expect(flow.backend.identity).not.toHaveBeenCalled();
+  } finally {
+    flow.service.dispose();
+  }
+});
+
+test('signing out and back into the same account cancels a previous identity result', async () => {
+  const flow = fixture();
+  try {
+    await flow.invoke({ kind: 'start', entryPoint: 'settings' });
+    await flush();
+    await flow.invoke({ kind: 'status' });
+    await flush();
+    flow.signOut();
+    flow.accountChanged();
+    flow.signIn();
+    flow.accountChanged();
+    flow.settle({ status: 'connected', account: 'example' });
+    await flush();
+    expect(flow.refresh).not.toHaveBeenCalled();
+  } finally {
+    flow.service.dispose();
+  }
 });
 
 test('a connected status replies immediately even when identity never resolves', async () => {

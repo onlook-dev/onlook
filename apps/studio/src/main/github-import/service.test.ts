@@ -71,15 +71,13 @@ describe('GitHub import boundary', () => {
     } finally { jest.useRealTimers(); }
   });
 
-  for (const change of ['sign-out', 'switch', 'sign-in'] as const) test(`a late status from an older ${change} session is ignored`, async () => {
-    let session = {};
-    const flow = fixture({ session: () => session });
+  for (const change of ['sign-out', 'switch'] as const) test(`a late status from an older ${change} account is ignored`, async () => {
+    const flow = fixture();
     const answer = deferred<Awaited<ReturnType<GithubBackend['status']>>>();
     flow.backend.status = () => answer.promise;
     const pending = flow.service.command({ kind: 'status' });
     if (change === 'sign-out') flow.signOut();
-    else if (change === 'switch') flow.replaceAccount();
-    else session = {};
+    else flow.replaceAccount();
     flow.backend.status = async () => ({ status: 'disconnected' });
     await flow.service.command({ kind: 'status' });
     answer.resolve({ status: 'connected', scopes: [], expiresAt: null });
@@ -162,16 +160,37 @@ describe('GitHub import boundary', () => {
     expect(checked.sourcePath).toBe('/chosen/source');
   });
 
-  test('a new sign-in invalidates the previous answer even before another command arrives', async () => {
+  test('a same-account sign-in preserves and reuses its pending status check', async () => {
     let session = {};
     const flow = fixture({ session: () => session });
     const answer = deferred<Awaited<ReturnType<GithubBackend['status']>>>();
-    flow.backend.status = () => answer.promise;
+    flow.backend.status = jest.fn(() => answer.promise);
     const pending = flow.service.command({ kind: 'status' });
     session = {};
+    const retry = flow.service.command({ kind: 'status' });
+    expect(flow.backend.status).toHaveBeenCalledTimes(1);
     answer.resolve({ status: 'connected', scopes: [], expiresAt: null });
-    expect((await pending).connection.status).toBe('checking');
-    expect((await flow.service.command({ kind: 'cancel' })).connection.status).toBe('checking');
+    expect((await pending).connection.status).toBe('connected');
+    expect((await retry).connection.status).toBe('connected');
+    expect((await flow.service.command({ kind: 'cancel' })).connection.status).toBe('connected');
+  });
+
+  test('a same-account sign-in leaves an in-flight clone running to completion', async () => {
+    let session = {};
+    const result = deferred<Awaited<ReturnType<NonNullable<GithubImportDeps['clone']>>>>();
+    let signal!: AbortSignal;
+    const flow = fixture({ session: () => session, clone: (options) => { signal = options.signal; return result.promise; } });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    session = {};
+    expect((await flow.service.command({ kind: 'status' })).phase).toBe('cloning');
+    expect(signal.aborted).toBe(false);
+    result.resolve({ ok: true, sourcePath: '/chosen/source' });
+    const completed = await flow.service.command({ kind: 'cancel' });
+    expect(completed.phase).toBe('done');
+    expect(completed.sourcePath).toBe('/chosen/source');
+    expect(flow.calls.filter((call) => Array.isArray(call) && call[0] === 'cloned')).toEqual([['cloned', '/chosen/source']]);
   });
 
   test('without a verified subject begin and status are disconnected without backend effects', async () => {
