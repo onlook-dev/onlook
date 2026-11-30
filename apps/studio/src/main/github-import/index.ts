@@ -66,8 +66,9 @@ export function registerGithubImportHandlers(): void {
     if (connectionRequest?.service === service) connectionRequest.phase = 'cancelled';
   }
   onAccountSessionChanged(() => {
-    for (const service of services.values()) { cancelConnectionRequest(service); service.dispose(); }
-    services.clear();
+    for (const service of services.values()) {
+      if (service.accountChanged()) cancelConnectionRequest(service);
+    }
   });
   if (proofSwitchOn('STUDIO_GITHUB_PROOF')) {
     const observations: GithubObservation[] = [];
@@ -93,7 +94,6 @@ export function registerGithubImportHandlers(): void {
         enabled: () => flagOn('github-import'),
         backend: githubImportBackend,
         subject: () => verifiedSubject(readIdentity()),
-        session: readIdentity,
         open: (url) => shell.openExternal(url),
         parent: async (choice) => {
           if (choice === 'onlook') return join(stateRoot(), 'github-sources');

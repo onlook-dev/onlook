@@ -25,7 +25,6 @@ export interface GithubImportDeps {
   enabled(): boolean;
   backend(): GithubBackend | undefined;
   subject(): string | undefined;
-  session?(): unknown;
   open(url: string): Promise<void>;
   parent(choice: 'onlook' | 'documents' | 'choose'): Promise<string | undefined>;
   existing(repository: GithubRepository): string | undefined;
@@ -105,6 +104,12 @@ export function createGithubImport(deps: GithubImportDeps) {
     approval = 'none';
   }
 
+  function accountChanged(): boolean {
+    if (account === deps.subject()) return false;
+    reset();
+    return true;
+  }
+
   function abandonCreation(): void {
     if (!creationActive) return;
     creationActive = false;
@@ -123,7 +128,7 @@ export function createGithubImport(deps: GithubImportDeps) {
 
   async function command(command: GithubImportCommand): Promise<GithubImportState> {
     if (!deps.enabled() || deps.subject() === undefined) { reset(); return snapshot(); }
-    if (account !== deps.subject()) reset();
+    accountChanged();
     context = { ...context, enabled: true };
     const epoch = generation;
     const active = (): boolean => generation === epoch && account === deps.subject() && deps.enabled();
@@ -364,5 +369,5 @@ export function createGithubImport(deps: GithubImportDeps) {
     }
     return active() ? snapshot() : githubOff();
   }
-  return { command, dispose() { finish('dismiss'); reset(); } };
+  return { command, accountChanged, dispose() { finish('dismiss'); reset(); } };
 }

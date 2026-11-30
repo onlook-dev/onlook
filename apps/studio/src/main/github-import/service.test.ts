@@ -161,12 +161,13 @@ describe('GitHub import boundary', () => {
   });
 
   test('a same-account sign-in preserves and reuses its pending status check', async () => {
-    let session = {};
-    const flow = fixture({ session: () => session });
+    let account = { subject: 'designer' };
+    const flow = fixture({ subject: () => account.subject });
     const answer = deferred<Awaited<ReturnType<GithubBackend['status']>>>();
     flow.backend.status = jest.fn(() => answer.promise);
     const pending = flow.service.command({ kind: 'status' });
-    session = {};
+    account = { subject: 'designer' };
+    expect(flow.service.accountChanged()).toBe(false);
     const retry = flow.service.command({ kind: 'status' });
     expect(flow.backend.status).toHaveBeenCalledTimes(1);
     answer.resolve({ status: 'connected', scopes: [], expiresAt: null });
@@ -176,14 +177,15 @@ describe('GitHub import boundary', () => {
   });
 
   test('a same-account sign-in leaves an in-flight clone running to completion', async () => {
-    let session = {};
+    let account = { subject: 'designer' };
     const result = deferred<Awaited<ReturnType<NonNullable<GithubImportDeps['clone']>>>>();
     let signal!: AbortSignal;
-    const flow = fixture({ session: () => session, clone: (options) => { signal = options.signal; return result.promise; } });
+    const flow = fixture({ subject: () => account.subject, clone: (options) => { signal = options.signal; return result.promise; } });
     await flow.select();
     await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
     await Bun.sleep(0);
-    session = {};
+    account = { subject: 'designer' };
+    expect(flow.service.accountChanged()).toBe(false);
     expect((await flow.service.command({ kind: 'status' })).phase).toBe('cloning');
     expect(signal.aborted).toBe(false);
     result.resolve({ ok: true, sourcePath: '/chosen/source' });
