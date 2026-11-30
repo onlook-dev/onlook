@@ -250,12 +250,12 @@ export function FrameToolPreview() {
 /* 22, not BOX's 12: the name hangs above the box, and the tooltip clips what leaves the 80px stage (ONL-2661). */
 export function SectionToolPreview() {
   return <ToolPreview kind="section">
-    <div style={{ ...BOX, top: 22, borderRadius: 5, background: SECTION_FILL }}>
+    <div style={{ ...BOX, top: 22, borderRadius: 2, background: SECTION_FILL }}>
       <span style={{ position: 'absolute', bottom: 'calc(100% + 4px)', left: 0, fontSize: 9, lineHeight: '11px', color: 'var(--studio-illo-ink-label)' }}>{t('canvas.section.defaultName')}</span>
-      <div style={{ ...PAGE, display: 'flex', gap: 8, padding: 10, boxSizing: 'border-box' }}>
-        {[0, 1].map((index) => <div key={index} style={{ position: 'relative', flex: 1, borderRadius: 3, background: 'var(--studio-illo-ink-soft)' }}><MiniLanding /></div>)}
-      </div>
       {(['-3px auto auto -3px', '-3px -3px auto auto', 'auto auto -3px -3px', 'auto -3px -3px auto'] as const).map((inset) => <span key={inset} style={{ ...HANDLE, inset }} />)}
+    </div>
+    <div style={{ position: 'absolute', left: 8, top: 22, width: 96, height: 50, display: 'flex', gap: 8, padding: 10, boxSizing: 'border-box' }}>
+      {[0, 1].map((index) => <div key={index} style={{ flex: 1, borderRadius: 3, background: 'var(--studio-illo-ink-soft)' }} />)}
     </div>
   </ToolPreview>;
 }
