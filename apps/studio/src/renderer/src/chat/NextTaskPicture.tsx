@@ -9,12 +9,12 @@ const TILE_WIDTH = 72;
 const TILE_HEIGHT = 56;
 const TILE: CSSProperties = {
   width: TILE_WIDTH,
-  height: TILE_HEIGHT,
+  height: '100%',
+  minHeight: TILE_HEIGHT,
   flexShrink: 0,
   position: 'relative',
   overflow: 'hidden',
-  borderRadius: 'var(--radius-element)',
-  border: 'var(--border-width) solid var(--color-border)',
+  borderInlineStart: 'var(--border-width) solid var(--color-border)',
   background: 'var(--studio-illo-surface-sunken)',
 };
 const CLIP: CSSProperties = { display: 'block', width: '100%', height: '100%', objectFit: 'cover' };
