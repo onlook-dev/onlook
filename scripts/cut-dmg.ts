@@ -573,7 +573,7 @@ if (assessesGatekeeper(intendedTier, officialBuild)) {
   console.log(`  gatekeeper (the app) .... ${dim('not applicable (ad-hoc signed local build)')}`);
 }
 
-const stapled = observedTier !== 'unsigned' && await validateStapledTicket(packagedApp).then(() => true, () => false);
+const stapled = (officialBuild || observedTier !== 'unsigned') && await validateStapledTicket(packagedApp).then(() => true, () => false);
 if (observedTier === 'notarized' && !stapled) observedTier = 'signed-unnotarized';
 console.log(`  stapled ticket .......... ${stapled ? green('present (validates offline)') : !officialBuild && observedTier === 'unsigned' ? dim('not applicable (ad-hoc signed)') : yellow('none')}`);
 

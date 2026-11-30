@@ -89,7 +89,6 @@ test('local Mac cuts explain expected unsigned output without release credential
   expect(output).not.toContain('~/.config/apple-notary.env');
   expect(output).not.toContain('There is no bypass');
   expect(output).not.toContain('Do not send this');
-  expect(script).toContain("observedTier !== 'unsigned' && await validateStapledTicket(packagedApp)");
   expect(script).toContain('stampedVersion ?? appManifest.version');
   expect(script).toContain('signingGuidance(observedTier, officialBuild)');
 });
@@ -126,11 +125,48 @@ test('official Mac output retains stamped and unstamped version lines', () => {
   expect(versionLine({ officialBuild: false })).toBe('  Version ................. 1.2.3 (from apps/studio/package.json)');
 });
 
-test('official Mac output retains the missing stapled-ticket line for an unsigned app', () => {
-  const start = 'console.log(`  stapled ticket';
-  const values = { stapled: false, observedTier: 'unsigned' };
-  expect(macOutput(start, '\nif (dmg)', { ...values, officialBuild: true })).toEqual(['  stapled ticket .......... none']);
-  expect(macOutput(start, '\nif (dmg)', values)).toEqual(['  stapled ticket .......... not applicable (ad-hoc signed)']);
+test.each([
+  { officialBuild: true, ticketPresent: false, expected: [
+    'Stapler validate attempt 1/5',
+    'Stapler validate failed at attempt 1/5: non-transient error (exit 65)',
+    '  stapled ticket .......... none',
+  ] },
+  { officialBuild: true, ticketPresent: true, expected: [
+    'Stapler validate attempt 1/5',
+    'Stapler validate succeeded',
+    '  stapled ticket .......... present (validates offline)',
+  ] },
+  { officialBuild: false, ticketPresent: false, expected: [
+    '  stapled ticket .......... not applicable (ad-hoc signed)',
+  ] },
+])('official Mac output retains unsigned stapler validation: %j', async ({ officialBuild, ticketPresent, expected }) => {
+  const script = read('scripts/cut-dmg.ts');
+  const from = script.indexOf('const stapled =');
+  const to = script.indexOf('\nif (dmg)', from);
+  expect(from).toBeGreaterThanOrEqual(0);
+  expect(to).toBeGreaterThan(from);
+  const output: string[] = [];
+  const validatedApps: string[] = [];
+  const packagedApp = '/fixture/release/mac/Onlook.app';
+  const log = (message: string) => output.push(stripAnsi(message));
+  const statements = new Bun.Transpiler({ loader: 'ts' }).transformSync(script.slice(from, to));
+  await runInNewContext(`(async () => { ${statements} })()`, {
+    officialBuild, observedTier: 'unsigned', packagedApp, green, dim, yellow,
+    console: { log },
+    validateStapledTicket: async (path: string) => {
+      validatedApps.push(path);
+      log('Stapler validate attempt 1/5');
+      if (ticketPresent) {
+        log('Stapler validate succeeded');
+        return;
+      }
+      const failure = 'Stapler validate failed at attempt 1/5: non-transient error (exit 65)';
+      log(failure);
+      throw new Error(failure);
+    },
+  }, { timeout: 1000 });
+  expect(validatedApps).toEqual(officialBuild ? [packagedApp] : []);
+  expect(output).toEqual([...expected]);
 });
 
 test('official Mac output retains the empty Artifacts list for --dir', () => {
