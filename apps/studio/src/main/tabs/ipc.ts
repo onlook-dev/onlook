@@ -33,6 +33,18 @@ export function registerTabIpc(host: TabHost): void {
   on(IPC_SEND.tabsSelect, (_event, req: { tabId: string }) => {
     host.activate(req.tabId);
   });
+  on(IPC_SEND.navBack, () => {
+    host.navigate(-1);
+  });
+  on(IPC_SEND.navForward, () => {
+    host.navigate(1);
+  });
+  on(IPC_SEND.navPageVisited, (event, req: { pageId: string }) => {
+    host.pageVisited(event.sender, req.pageId);
+  });
+  on(IPC_SEND.navPagesGone, (event, req: { pageIds: string[] }) => {
+    host.pagesGone(event.sender, req.pageIds);
+  });
   on(IPC_SEND.tabsClose, (_event, req: { tabId: string }) => {
     void host.requestClose(req.tabId);
   });

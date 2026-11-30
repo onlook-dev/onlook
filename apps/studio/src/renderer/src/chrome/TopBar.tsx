@@ -7,6 +7,8 @@ import { GitStatusPill, type GitDropdownOption } from '@studio/git-ui';
 import { pillStateOf } from '@studio/git-ui/derive';
 
 import {
+  NavBackIcon,
+  NavForwardIcon,
   ProjectsIcon,
   RailLeftClosedIcon,
   RailLeftOpenIcon,
@@ -104,15 +106,20 @@ export interface TopBarProps {
   onToggleRail: (side: 'left' | 'right') => void;
   onGitAction: () => void;
   onGitPick: (option: GitDropdownOption) => void;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  onBack?: () => void;
+  onForward?: () => void;
 }
 
 export function BandIconButton({
-  icon, label, testId, isInert = false, isSelected = false, swapsView = false, status, onPress,
+  icon, label, testId, isInert = false, dimsWhenInert = false, isSelected = false, swapsView = false, status, onPress,
 }: {
   icon: IconType;
   label: string;
   testId: string;
   isInert?: boolean;
+  dimsWhenInert?: boolean;
   isSelected?: boolean;
   swapsView?: boolean;
   status?: TabStatus;
@@ -163,7 +170,7 @@ export function BandIconButton({
         background: isLit || isSelected ? 'var(--color-overlay-pressed)' : 'transparent',
       }}
     >
-      <Icon icon={icon} size="md" color={isSelected || isLit ? 'primary' : isInert ? 'tertiary' : 'secondary'} />
+      <Icon icon={icon} size="md" color={isSelected || isLit ? 'primary' : isInert ? (dimsWhenInert ? 'disabled' : 'tertiary') : 'secondary'} />
       {status === undefined ? null : (
         <Stack style={{ position: 'absolute', top: 0, insetInlineEnd: 0 }}>
           <StatusDot testId={`${testId}-status`} gap={0} status={status} />
@@ -212,6 +219,7 @@ function RailToggle({
       label={t(key)}
       testId={`topbar-rail-${side}`}
       isInert={isInert}
+      dimsWhenInert
       {...(status === undefined ? {} : { status })}
       onPress={onPress}
     />
@@ -301,7 +309,7 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 
 export function TopBarView({
   tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab,
-  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
+  onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
   appMenu = null,
 }: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
   const [isTabDragging, setIsTabDragging] = useState(false);
@@ -346,6 +354,8 @@ export function TopBarView({
             />
             {/* Always mounted, inert until the tab reports its rails, so a reload never shifts the band (ONL-2744). */}
             <RailToggle side="left" isHidden={slots.rails?.left ?? false} isInert={isHome || slots.rails === undefined} onPress={() => onToggleRail('left')} />
+            <BandIconButton icon={NavBackIcon} label={t('topbar.back')} testId="topbar-back" isInert={!canGoBack} dimsWhenInert swapsView onPress={onBack} />
+            <BandIconButton icon={NavForwardIcon} label={t('topbar.forward')} testId="topbar-forward" isInert={!canGoForward} dimsWhenInert swapsView onPress={onForward} />
           </HStack>}
           {/* A window fact, not the active tab's, so not a slot (ONL-1935). */}
           {update}

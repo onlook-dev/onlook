@@ -30,6 +30,8 @@ export interface TabStripFacts {
   isCreatingDraft(): boolean;
   reservedOpenCount(): number;
   canReopen(): boolean;
+  canGoBack(): boolean;
+  canGoForward(): boolean;
 }
 
 /** What the strip shows: one chip per Tab, what each says, and the telling of every renderer when any of it moves. */
@@ -64,6 +66,8 @@ export class TabStrip {
       isCreatingDraft,
       isHome: active === undefined || this.book.purposeOf(active) === 'projects',
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
+      ...(this.facts.canGoBack() ? { canGoBack: true as const } : {}),
+      ...(this.facts.canGoForward() ? { canGoForward: true as const } : {}),
     };
     return selectedId === undefined ? base : { ...base, activeId: selectedId };
   }

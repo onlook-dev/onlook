@@ -18,7 +18,7 @@ function rig(facts: Partial<TabStripFacts> = {}) {
     noteActivity: (id: string) => { log.push(`activity:${id}`); },
     resume: async (tab: Tab) => { log.push(`resume:${tab.id}`); },
   } as unknown as TabViewPool;
-  const strip = new TabStrip(book, views, { isCreatingDraft: () => false, reservedOpenCount: () => 0, canReopen: () => false, ...facts });
+  const strip = new TabStrip(book, views, { isCreatingDraft: () => false, reservedOpenCount: () => 0, canReopen: () => false, canGoBack: () => false, canGoForward: () => false, ...facts } as TabStripFacts);
   const enter = (tab: Tab): Tab => { book.enter(tab); return tab; };
   return { book, strip, log, sent, enter };
 }

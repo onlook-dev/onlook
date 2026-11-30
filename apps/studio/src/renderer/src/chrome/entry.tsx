@@ -89,6 +89,10 @@ function Chrome(): React.JSX.Element {
       onReloadTab={(id) => window.studioChrome.reloadTab(id)}
       onPreviewTab={previewTab}
       slots={slots}
+      canGoBack={state.canGoBack === true}
+      canGoForward={state.canGoForward === true}
+      onBack={() => window.studioChrome.navBack()}
+      onForward={() => window.studioChrome.navForward()}
       onFolder={() => act({ tabId: activeId, slot: 'folder' })}
       onToggleRail={(side) => act({ tabId: activeId, slot: 'rail', side })}
       onGitAction={() => act({ tabId: activeId, slot: 'git', kind: 'action' })}

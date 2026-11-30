@@ -5,6 +5,7 @@ import { ChordHint } from './chord-hint.js';
 import type { CloseLoss } from './close-confirm.js';
 import { TabCloser } from './closer.js';
 import { TabOpener } from './opener.js';
+import { TabNavigation } from './navigation.js';
 import { TabPresence } from './presence.js';
 import { TabPresentation } from './presentation.js';
 import { ProjectOpens } from './project-opens.js';
@@ -28,6 +29,7 @@ export interface TabPieces {
   readonly strip: TabStrip;
   readonly settingsRequest: SettingsRequest;
   readonly chordHint: ChordHint;
+  readonly navigation: TabNavigation;
 }
 
 /** What the composition is handed from outside the folder. */
@@ -45,7 +47,11 @@ export interface TabSeams {
  * port is filled, so the whole of who-calls-whom upward is the closures in this function.
  */
 export function composeTabs(seams: TabSeams): TabPieces {
-  const tabsChanged = (): void => pieces.strip.broadcast();
+  const navigation = new TabNavigation();
+  const tabsChanged = (): void => {
+    navigation.tabShown(pieces.book.selectedId, pieces.book.tabIds);
+    pieces.strip.broadcast();
+  };
   const activate = (id: string, method: TabSelectMethod, tookSpare?: boolean): void => pieces.activation.activate(id, method, tookSpare);
 
   const book = new TabBook(seams.saved);
@@ -103,6 +109,8 @@ export function composeTabs(seams: TabSeams): TabPieces {
     isCreatingDraft: () => pieces.opens.draftCreating,
     reservedOpenCount: () => pieces.opens.reservedOpenCount,
     canReopen: () => pieces.closer.canReopen,
+    canGoBack: () => navigation.canGoBack,
+    canGoForward: () => navigation.canGoForward,
   });
   const settingsRequest = new SettingsRequest({
     selectedId: () => book.selectedId,
@@ -110,6 +118,6 @@ export function composeTabs(seams: TabSeams): TabPieces {
   });
   const chordHint = new ChordHint((isHeld) => send(window.chromeContents, IPC_EMIT.chromeChordHint, { isHeld }));
 
-  const pieces: TabPieces = { book, window, views, presentation, presence, activation, opens, closer, opener, strip, settingsRequest, chordHint };
+  const pieces: TabPieces = { book, window, views, presentation, presence, activation, opens, closer, opener, strip, settingsRequest, chordHint, navigation };
   return pieces;
 }

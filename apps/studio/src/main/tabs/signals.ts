@@ -12,6 +12,7 @@ type CloseActiveSignal = () => void;
 type LabelsSignal = () => void;
 type BackgroundTabSignal = (sourcePath: string) => Promise<WorkspaceCreated | null> | 'at-limit' | undefined;
 type SettingsSignal = () => void;
+type NavigateSignal = (delta: -1 | 1) => void;
 
 let onWorkspace: WorkspaceSignal | undefined;
 let onWorking: WorkingSignal | undefined;
@@ -21,6 +22,7 @@ let onLabels: LabelsSignal | undefined;
 let onCommand: CommandSignal | undefined;
 let onBackgroundTab: BackgroundTabSignal | undefined;
 let onSettings: SettingsSignal | undefined;
+let onNavigate: NavigateSignal | undefined;
 
 export function observeTabSignals(observer: {
   workspace: WorkspaceSignal;
@@ -31,6 +33,7 @@ export function observeTabSignals(observer: {
   command: CommandSignal;
   backgroundTab: BackgroundTabSignal;
   settings: SettingsSignal;
+  navigate?: NavigateSignal;
 }): void {
   onWorkspace = observer.workspace;
   onWorking = observer.working;
@@ -40,6 +43,11 @@ export function observeTabSignals(observer: {
   onCommand = observer.command;
   onBackgroundTab = observer.backgroundTab;
   onSettings = observer.settings;
+  onNavigate = observer.navigate;
+}
+
+export function requestNavigate(delta: -1 | 1): void {
+  onNavigate?.(delta);
 }
 
 /** Settings is a modal over the Tab that asked, so no Tab is revealed (ONL-2499). */

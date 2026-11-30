@@ -26,6 +26,8 @@ export interface TabsState {
   isHome: boolean;
   canReopen?: true;
   isCreatingDraft?: boolean;
+  canGoBack?: true;
+  canGoForward?: true;
 }
 
 export type TabAssignment =

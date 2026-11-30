@@ -1,10 +1,11 @@
 import { app, BaseWindow, BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron';
 import { APP_COMMANDS, IPC_EMIT, MENU_ACCELERATORS, TAB_SHORTCUTS, type AppCommand, type TabShortcut, type CanvasZoomCommand, type ReportOpen, type UpdateState } from '@studio/events';
-import { requestTabCommand } from '../tabs/signals.js';
+import { requestNavigate, requestTabCommand } from '../tabs/signals.js';
 import { workspaceOf } from '../tabs/views.js';
 import { commandView, NO_VIEW, recordAppCommand, runAppCommand } from '../app-commands/index.js';
 import { tabCommandForInput } from '../tabs/shortcuts.js';
 import { isSaveChord } from './save-chord.js';
+import { navDeltaForInput } from './nav-chord.js';
 import { isChatFocusChord } from './chat-focus-chord.js';
 import { zoomActionForInput } from './zoom-chords.js';
 import { HELP_ITEMS, type HelpItem } from './help.js';
@@ -168,6 +169,12 @@ function installMainChords(): void {
       }
       if (command && requestTabCommand(command, { viewId: sender.id })) {
         event.preventDefault();
+        return;
+      }
+      const navDelta = navDeltaForInput(input);
+      if (navDelta !== undefined) {
+        event.preventDefault();
+        if (!input.isAutoRepeat) requestNavigate(navDelta);
         return;
       }
       if (contents.getType() !== 'window' && contents.getType() !== 'webview') return;
