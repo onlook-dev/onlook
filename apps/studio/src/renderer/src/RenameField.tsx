@@ -1,4 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+
+export const PENDING_NAME_MS = 3000;
+
+/** Shows a committed name at once and hands back to `saved` when it catches up, or after a beat if the rename never lands. */
+export function usePendingName(saved: string): [shown: string, hold: (name: string) => void] {
+  const [pending, setPending] = useState<string>();
+  useEffect(() => {
+    if (pending === undefined) return;
+    if (pending.trim() === saved.trim()) {
+      setPending(undefined);
+      return;
+    }
+    const timer = setTimeout(() => setPending(undefined), PENDING_NAME_MS);
+    return () => clearTimeout(timer);
+  }, [pending, saved]);
+  return [pending ?? saved, setPending];
+}
 
 /* A native input, not Astryx `TextInput`: the surrounding name slot IS the field
    container, and the library control paints a second bordered field inside it. */
