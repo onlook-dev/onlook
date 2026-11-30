@@ -1,9 +1,11 @@
 import type { GithubBackend, GithubCredential } from './backend.js';
-import type { GithubCloneFailure, GithubEntryPoint, GithubImportCommand, GithubImportState, GithubRecovery, GithubRepository } from '@studio/events';
+import type { GithubCloneFailure, GithubEntryPoint, GithubFailure, GithubImportCommand, GithubImportState, GithubRecovery, GithubRepository } from '@studio/events';
 import { listRemoteBranches } from './branches.js';
 import { validCredential } from './git.js';
 import { cloneRepository } from './clone.js';
 import { log } from '../log/index.js';
+
+const logger = log('github-import');
 
 /** A clone past this is not stuck, it is big; the view says so rather than leaving the bar to explain itself. */
 export const SLOW_CLONE_MS = 8000;
@@ -26,7 +28,7 @@ const githubOff = (): GithubImportState => ({
   enabled: false, connection: { status: 'disconnected' }, repositories: [], branches: [], phase: 'idle', progress: 0,
 });
 
-/** Every way a clone run ends: it finished, it failed, the person stopped it, or the session that owned it was replaced. */
+/** Every way a clone run ends: it finished, it failed, the person stopped it, or the account that owned it was replaced. */
 type CloneOutcome = 'started' | 'done' | 'superseded' | GithubCloneFailure;
 
 export interface GithubImportDeps {
@@ -73,7 +75,7 @@ interface CloneRun {
 }
 
 /** A credential the provider never issued; only a grant that is gone sends the person back to GitHub's connect screen. */
-function credentialRecovery(credential: Exclude<GithubCredential, { status: 'ready' }>): GithubRecovery {
+function credentialRecovery(credential: GithubFailure): GithubRecovery {
   return credential.status === 'reconnect' || credential.status === 'disconnected' ? 'reconnect' : 'access';
 }
 
@@ -120,6 +122,12 @@ export function createGithubImport(deps: GithubImportDeps) {
     approval = 'none';
   }
 
+  /** Stops the clone that is running and waits for it to finish writing, so the next command starts from a settled phase. */
+  async function stopRun(): Promise<void> {
+    run?.controller.abort();
+    await run?.running;
+  }
+
   function abandonCreation(): void {
     if (!creationActive) return;
     creationActive = false;
@@ -148,16 +156,14 @@ export function createGithubImport(deps: GithubImportDeps) {
         creationActive = true;
         deps.creationEvent?.('started');
       }
-      run?.controller.abort();
-      await run?.running;
+      await stopRun();
       if (owner !== generation) return githubOff();
       if (account !== deps.subject() || !deps.enabled()) { abandonCreation(); return githubOff(); }
       return snapshot();
     }
     if (command.kind === 'cancel') {
       abandonCreation();
-      run?.controller.abort();
-      await run?.running;
+      await stopRun();
       return active() ? snapshot() : githubOff();
     }
     if (command.kind === 'leave') {
@@ -171,8 +177,7 @@ export function createGithubImport(deps: GithubImportDeps) {
       generation += 1;
       const owner = generation;
       phase = { kind: 'idle' };
-      run?.controller.abort();
-      await run?.running;
+      await stopRun();
       return owner === generation && account === deps.subject() && deps.enabled() ? snapshot() : githubOff();
     }
     if (phase.kind === 'cloning') return snapshot();
@@ -284,7 +289,7 @@ export function createGithubImport(deps: GithubImportDeps) {
         const credential = await backend.credential(selection.repository.fullName, 'clone');
         if (!ownsLoading()) return active() ? snapshot() : githubOff();
         if (credential.status !== 'ready') {
-          log('github-import').warn('branch credential unavailable', { status: credential.status });
+          logger.warn('branch credential unavailable', { status: credential.status });
           phase = { kind: 'failed', selection, failure: 'access', recovery: credentialRecovery(credential) };
           return snapshot();
         }
@@ -305,10 +310,8 @@ export function createGithubImport(deps: GithubImportDeps) {
         }
         /* A clone pressed while the run before it is still finishing waits for it rather than vanishing (ONL-3389). */
         if (run !== undefined) {
-          const earlier = run;
-          log('github-import').info('clone waits for the run before it', { run: earlier.id });
-          earlier.controller.abort();
-          await earlier.running;
+          logger.info('clone waits for the run before it', { run: run.id });
+          await stopRun();
           if (!ownsLoading()) return active() ? snapshot() : githubOff();
         }
         const repo = selection.repository;
@@ -326,7 +329,7 @@ export function createGithubImport(deps: GithubImportDeps) {
         deps.cloneEvent('started', command.entryPoint);
         runs += 1;
         const id = runs;
-        const session = account;
+        const signedInAs = account;
         const controller = new AbortController();
         const signal = controller.signal;
         const cloning: Extract<ImportPhase, { kind: 'cloning' }> = { kind: 'cloning', selection, destination, progress: 0, startedAt: now() };
@@ -339,7 +342,7 @@ export function createGithubImport(deps: GithubImportDeps) {
             const credential = await backend.credential(repo.fullName, 'clone');
             if (!ownsClone() || signal.aborted) outcome = 'cancelled';
             else if (credential.status !== 'ready') {
-              log('github-import').warn('clone credential unavailable', { status: credential.status });
+              logger.warn('clone credential unavailable', { status: credential.status });
               recovery = credentialRecovery(credential);
             } else {
               const result = await (deps.clone ?? cloneRepository)({ credential, repository: repo.fullName, branch: command.branch, parent: cloning.destination, signal,
@@ -355,10 +358,10 @@ export function createGithubImport(deps: GithubImportDeps) {
             }
           } catch { outcome = signal.aborted ? 'cancelled' : 'network'; }
           /* The run belongs to the account that pressed Clone, so a sign-in under it ends the run as its own outcome. */
-          const reported: CloneOutcome = session === account && deps.enabled() ? outcome : 'superseded';
-          if (reported === 'superseded') log('github-import').info('clone dropped with its account', { run: id });
-          else if (reported === 'cancelled') log('github-import').info('clone cancelled', { run: id });
-          else if (reported !== 'done') log('github-import').warn('clone failed', { run: id, failure: reported, recovery: recovery ?? 'none' });
+          const reported: CloneOutcome = signedInAs === deps.subject() && deps.enabled() ? outcome : 'superseded';
+          if (reported === 'superseded') logger.info('clone dropped with its account', { run: id });
+          else if (reported === 'cancelled') logger.info('clone cancelled', { run: id });
+          else if (reported !== 'done') logger.warn('clone failed', { run: id, failure: reported, recovery: recovery ?? 'none' });
           if (ownsClone() && outcome !== 'done') phase = { kind: 'failed', selection, failure: outcome, recovery };
           deps.cloneEvent(reported, command.entryPoint);
         })();
@@ -367,7 +370,7 @@ export function createGithubImport(deps: GithubImportDeps) {
         void running.finally(() => { if (run === current) run = undefined; });
       }
     } catch {
-      log('github-import').warn('import command failed', { command: command.kind });
+      logger.warn('import command failed', { command: command.kind });
       if (ownsLoading()) {
         const previous = loading.previous;
         phase = { kind: 'failed', failure: 'network', selection: 'selection' in previous ? previous.selection : undefined };
