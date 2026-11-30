@@ -514,7 +514,7 @@ export function Canvas({
 
   const onMoveStart = (event: { type: string; ctrlKey?: boolean } | null): void => {
     beginCameraMotion(event);
-    const kind = panKindOf(event);
+    const kind = panKindOf(event, isZoomHeld);
     if (kind === undefined) return;
     const frames = frameFlowNodes(useCanvasStore.getState().nodes);
     notePanStart(kind, framesVisible(frames, windowViewRect(screenToFlowPosition, window)));

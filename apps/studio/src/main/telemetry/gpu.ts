@@ -1,0 +1,70 @@
+import { isRecord } from '@studio/events';
+
+export interface GpuProperties {
+  gpu_info_phase: 'idle' | 'reading' | 'ready' | 'failed' | 'stopped';
+  gpu_high_performance_requested: boolean;
+  gpu_device_count: number | null;
+  gpu_active_vendor_id: number | null;
+  gpu_active_device_id: number | null;
+}
+
+type GpuPhase =
+  | { phase: 'idle' | 'failed' | 'stopped'; owner: number }
+  | { phase: 'reading'; owner: number; timer: ReturnType<typeof setTimeout> }
+  | { phase: 'ready'; owner: number; facts: Pick<GpuProperties, 'gpu_device_count' | 'gpu_active_vendor_id' | 'gpu_active_device_id'> };
+
+function deviceId(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 0xffffffff ? value : null;
+}
+
+export function createGpuTelemetry(timeoutMs = 5_000) {
+  let state: GpuPhase = { phase: 'idle', owner: 0 };
+  let highPerformance = false;
+  const snapshot = (): GpuProperties => ({
+    gpu_info_phase: state.phase,
+    gpu_high_performance_requested: highPerformance,
+    gpu_device_count: state.phase === 'ready' ? state.facts.gpu_device_count : null,
+    gpu_active_vendor_id: state.phase === 'ready' ? state.facts.gpu_active_vendor_id : null,
+    gpu_active_device_id: state.phase === 'ready' ? state.facts.gpu_active_device_id : null,
+  });
+  const cancelRead = (): void => {
+    if (state.phase === 'reading') clearTimeout(state.timer);
+  };
+  return {
+    snapshot,
+    refresh(read: () => Promise<unknown>, requested: boolean, report: (facts: GpuProperties) => void): void {
+      if (state.phase === 'stopped') return;
+      cancelRead();
+      highPerformance = requested;
+      const owner = state.owner + 1;
+      const current = (): boolean => state.phase === 'reading' && state.owner === owner;
+      const fail = (): void => {
+        if (!current()) return;
+        cancelRead();
+        state = { phase: 'failed', owner };
+        report(snapshot());
+      };
+      state = { phase: 'reading', owner, timer: setTimeout(fail, timeoutMs) };
+      void Promise.resolve().then(() => current() ? read() : undefined).then((info) => {
+        if (!current()) return;
+        if (!isRecord(info) || !Array.isArray(info['gpuDevice'])) { fail(); return; }
+        const devices = info['gpuDevice'].filter(isRecord);
+        const active = devices.filter((device) => device['active'] === true);
+        const device = active.length === 1 ? active[0] : undefined;
+        cancelRead();
+        state = { phase: 'ready', owner, facts: {
+          gpu_device_count: devices.length,
+          gpu_active_vendor_id: deviceId(device?.['vendorId']),
+          gpu_active_device_id: deviceId(device?.['deviceId']),
+        } };
+        report(snapshot());
+      }, fail);
+    },
+    stop(): void {
+      cancelRead();
+      state = { phase: 'stopped', owner: state.owner + 1 };
+    },
+  };
+}
+
+export const gpuTelemetry = createGpuTelemetry();

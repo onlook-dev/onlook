@@ -64,9 +64,8 @@ export class TabWindow {
       show: false,
       titleBarStyle: isMac() ? 'hiddenInset' : DRAWS_CAPTION_BUTTONS ? 'hidden' : 'default',
       ...(DRAWS_CAPTION_BUTTONS ? { titleBarOverlay: captionButtonsFor({}) } : {}),
-      backgroundColor: '#0a0a0a',
-      // Only a non-opaque window drops the hairline macOS draws over an opaque titled window's top edge.
-      transparent: isMac(),
+      backgroundColor: isMac() ? '#060606' : '#0a0a0a',
+      transparent: false,
     });
 
     trackWorkActivity(this.window, electron.powerMonitor);

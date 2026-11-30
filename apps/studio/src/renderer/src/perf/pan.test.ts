@@ -18,6 +18,27 @@ function pan(frameTimes: readonly number[], lastMove: number) {
 }
 
 describe('the pan window', () => {
+  it('reports pan and pinch percentiles separately with sample counts', () => {
+    const window = pan([0, 16, 32, 48], 48);
+    window.begin({ ...START, kind: 'pinch' }, 100);
+    for (const at of [100, 150, 200, 250]) { window.move(at); window.frame(at); }
+    window.end();
+    expect(window.summarize(CONTEXT)).toMatchObject({
+      pan_intervals: 3, pan_p50_interval_ms: 16, pan_p95_interval_ms: 16, pan_p99_interval_ms: 16,
+      zoom_intervals: 3, zoom_p50_interval_ms: 50, zoom_p95_interval_ms: 50, zoom_p99_interval_ms: 50,
+      p50_interval_ms: 16, p95_interval_ms: 50, p99_interval_ms: 50,
+    });
+  });
+
+  it('ignores frames and moves outside a gesture and tolerates duplicate end', () => {
+    const window = createPanWindow();
+    window.frame(0);
+    window.move(1);
+    window.end();
+    expect(window.isOpen()).toBe(false);
+    expect(window.hasGestures()).toBe(false);
+    expect(window.summarize(CONTEXT)).toMatchObject({ pan_intervals: 0, zoom_intervals: 0, zoom_p95_interval_ms: 0 });
+  });
   it('keeps the whole pinch when React Flow starts it again on every tick', () => {
     const window = createPanWindow();
     window.begin({ ...START, kind: 'pinch' }, 0);
@@ -62,6 +83,8 @@ describe('the pan window', () => {
   it('tells a pinch from a scroll and a drag, and ignores a move nobody made', () => {
     expect(panKindOf({ type: 'wheel', ctrlKey: true })).toBe('pinch');
     expect(panKindOf({ type: 'wheel' })).toBe('wheel');
+    expect(panKindOf({ type: 'wheel' }, true)).toBe('wheel-zoom');
+    expect(panKindOf({ type: 'wheel', ctrlKey: true }, true)).toBe('pinch');
     expect(panKindOf({ type: 'mousedown' })).toBe('drag');
     expect(panKindOf(null)).toBeUndefined();
   });

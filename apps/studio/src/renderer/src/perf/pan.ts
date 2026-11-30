@@ -8,9 +8,12 @@ export interface GestureStart {
   framesVisible: number;
 }
 
-export function panKindOf(event: { type: string; ctrlKey?: boolean } | null | undefined): PanKind | undefined {
+export function panKindOf(event: { type: string; ctrlKey?: boolean } | null | undefined, zoomHeld = false): PanKind | undefined {
   if (event === null || event === undefined) return undefined;
-  if (event.type === 'wheel') return event.ctrlKey === true ? 'pinch' : 'wheel';
+  if (event.type === 'wheel') {
+    if (event.ctrlKey === true) return 'pinch';
+    return zoomHeld ? 'wheel-zoom' : 'wheel';
+  }
   return 'drag';
 }
 
@@ -40,6 +43,8 @@ interface Gesture extends GestureStart {
   frameTimes: number[];
 }
 
+type GesturePhase = { phase: 'idle' } | { phase: 'active'; gesture: Gesture };
+
 /** A wheel gesture ends some time after its last move (React Flow waits for the wheel to go quiet); frames after the last move are not the pan's. */
 const TAIL_ALLOWANCE_MS = 20;
 
@@ -57,34 +62,38 @@ export function createPanWindow(): PanWindow {
   const gestures: Gesture[] = [];
   const intervals: number[] = [];
   const longFrames = new Set<LongFrame>();
-  let open: Gesture | undefined;
+  let state: GesturePhase = { phase: 'idle' };
+  const panIntervals: number[] = [];
+  const zoomIntervals: number[] = [];
 
   return {
     begin(start, at) {
-      if (open !== undefined) return;
-      open = { ...start, start: at, end: at, frameTimes: [] };
+      if (state.phase === 'active') return;
+      state = { phase: 'active', gesture: { ...start, start: at, end: at, frameTimes: [] } };
     },
     move(at) {
-      if (open !== undefined) open.end = at;
+      if (state.phase === 'active') state.gesture.end = at;
     },
     frame(at) {
-      open?.frameTimes.push(at);
+      if (state.phase === 'active') state.gesture.frameTimes.push(at);
     },
     end() {
-      const closing = open;
-      open = undefined;
+      const closing = state.phase === 'active' ? state.gesture : undefined;
+      state = { phase: 'idle' };
       if (closing === undefined || closing.end <= closing.start) return;
       closing.frameTimes = closing.frameTimes.filter((at) => at <= closing.end + TAIL_ALLOWANCE_MS);
       for (let i = 1; i < closing.frameTimes.length; i += 1) {
-        intervals.push(closing.frameTimes[i]! - closing.frameTimes[i - 1]!);
+        const interval = closing.frameTimes[i]! - closing.frameTimes[i - 1]!;
+        intervals.push(interval);
+        (closing.kind === 'pinch' || closing.kind === 'wheel-zoom' ? zoomIntervals : panIntervals).push(interval);
       }
       gestures.push(closing);
     },
     noteLongFrame(frame) {
-      const spans = open === undefined ? gestures : [...gestures, { ...open, end: Infinity }];
+      const spans = state.phase === 'idle' ? gestures : [...gestures, { ...state.gesture, end: Infinity }];
       if (spans.some((gesture) => overlapping([frame], gesture.start, gesture.end).length > 0)) longFrames.add(frame);
     },
-    isOpen: () => open !== undefined,
+    isOpen: () => state.phase === 'active',
     fastestInterval: () =>
       intervals.length >= MIN_INTERVALS_FOR_REFRESH ? percentile(intervals, 0.1) : Number.POSITIVE_INFINITY,
     hasGestures: () => gestures.length > 0,
@@ -101,8 +110,9 @@ export function createPanWindow(): PanWindow {
       return {
         replay_recording: context.replayRecording,
         gestures: gestures.length,
-        wheel_gestures: count((gesture) => gesture.kind === 'wheel'),
+        wheel_gestures: count((gesture) => gesture.kind === 'wheel' || gesture.kind === 'wheel-zoom'),
         pinch_gestures: count((gesture) => gesture.kind === 'pinch'),
+        zoom_gestures: count((gesture) => gesture.kind === 'pinch' || gesture.kind === 'wheel-zoom'),
         drag_gestures: count((gesture) => gesture.kind === 'drag'),
         busy_gestures: count((gesture) => gesture.agentBusy),
         gesture_ms: Math.round(gestureMs),
@@ -115,6 +125,16 @@ export function createPanWindow(): PanWindow {
         from_50_to_100: within(50, 100),
         gte_100: within(100, Infinity),
         p95_interval_ms: Math.round(percentile(intervals, 0.95)),
+        p50_interval_ms: Math.round(percentile(intervals, 0.5)),
+        p99_interval_ms: Math.round(percentile(intervals, 0.99)),
+        pan_intervals: panIntervals.length,
+        pan_p50_interval_ms: Math.round(percentile(panIntervals, 0.5)),
+        pan_p95_interval_ms: Math.round(percentile(panIntervals, 0.95)),
+        pan_p99_interval_ms: Math.round(percentile(panIntervals, 0.99)),
+        zoom_intervals: zoomIntervals.length,
+        zoom_p50_interval_ms: Math.round(percentile(zoomIntervals, 0.5)),
+        zoom_p95_interval_ms: Math.round(percentile(zoomIntervals, 0.95)),
+        zoom_p99_interval_ms: Math.round(percentile(zoomIntervals, 0.99)),
         max_interval_ms: Math.round(Math.max(0, ...intervals)),
         loaf_count: loafs.count,
         loaf_blocking_ms: Math.round(loafs.blockingMs),
