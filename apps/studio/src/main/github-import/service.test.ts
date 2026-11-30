@@ -78,8 +78,11 @@ describe('GitHub import boundary', () => {
     expect(told.notice).toBe('account-changed');
     expect(told.phase).toBe('idle');
     expect(told.failure).toBeUndefined();
-    /* Said once: the next thing this account does reads a picker with nothing left over from the one before it. */
+    /* A refresh only looks, so the line is still there when the picker reads it again. */
+    expect((await flow.service.command({ kind: 'status' })).notice).toBe('account-changed');
+    /* The first thing this account does answers it, and nothing is left over from the account before. */
     expect((await flow.service.command({ kind: 'repositories' })).notice).toBeUndefined();
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
     expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
   });
 

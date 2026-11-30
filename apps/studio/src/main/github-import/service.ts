@@ -363,6 +363,8 @@ export function createGithubImport(deps: GithubImportDeps) {
         if (run !== undefined) {
           logger.info('clone waits for the run before it', { run: run.id });
           await stopRun();
+          /* The press is its own answer about the run it waited for, whatever that run reported. */
+          dropped = undefined;
           if (!ownsLoading()) return active() ? snapshot() : githubOff();
         }
         const repo = selection.repository;
@@ -377,8 +379,6 @@ export function createGithubImport(deps: GithubImportDeps) {
           deps.creationEvent?.('started');
         }
         finish('clone');
-        /* Pressing Clone is its own answer about the clone before it, so no notice survives into the run that replaces it. */
-        dropped = undefined;
         deps.cloneEvent('started', command.entryPoint);
         runs += 1;
         const id = runs;
@@ -440,11 +440,10 @@ export function createGithubImport(deps: GithubImportDeps) {
     return active() ? snapshot() : githubOff();
   }
 
-  /** The notice is the first snapshot's alone, so the account that was told reads a clean picker from then on. */
+  /** A status refresh only looks, so the notice stands through one; the first thing the person does with the picker answers it. */
   async function command(next: GithubImportCommand): Promise<GithubImportState> {
-    const state = await handle(next);
-    if (state.notice !== undefined) dropped = undefined;
-    return state;
+    if (next.kind !== 'status') dropped = undefined;
+    return handle(next);
   }
   return { command, accountChanged, dispose() { finish('dismiss'); reset(); } };
 }
