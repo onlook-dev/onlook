@@ -109,7 +109,7 @@ test('watch rebuilds replace the dependency inventory instead of accumulating ol
         inventories.push(JSON.parse(String(inventory.source)).map((entry: { name: string }) => entry.name));
       },
     }],
-    build: { ssr: true, write: false, minify: false, watch: {}, rollupOptions: { input: join(root, 'first.js') } },
+    build: { ssr: true, write: false, minify: false, watch: { chokidar: { usePolling: true, interval: 20 } }, rollupOptions: { input: join(root, 'first.js') } },
   }) as Rollup.RollupWatcher;
   watcher.on('event', (event) => { if (event.code === 'ERROR') errors.push(event.error); });
   const waitForInventory = async (count: number) => {
