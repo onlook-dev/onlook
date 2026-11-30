@@ -29,7 +29,7 @@ function fixture(options: {
 
 test('ordinary project picking stays unchanged on macOS, Windows without WSL, and with the flag off', async () => {
   for (const options of [
-    { platform: 'darwin' as const, path: '/home/me/app' },
+    { platform: 'darwin' as const, path: '/projects/example/app' },
     { distros: [], path: 'C:\\projects\\app' },
     { enabled: false, path: 'C:\\projects\\app' },
   ]) {
