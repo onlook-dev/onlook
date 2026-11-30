@@ -1,4 +1,6 @@
 {
+  "projects.open.wslUnavailable": "The WSL project is unavailable. Check that its distribution is installed, WSL project support is enabled, and the folder still exists, then try again.",
+  "projects.card.wslRetry": "WSL unavailable · Click to retry",
   "projects.open.title": "Could not open project",
   "projects.open.unknown": "This project is no longer available in Projects. Open another project instead.",
   "projects.open.missing": "This project’s folder could not be found. Check that its drive is connected, then try again.",

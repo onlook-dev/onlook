@@ -1,12 +1,16 @@
 export interface PickedFolder {
   path: string;
   name: string;
+  /** Selected through the Windows WSL share, verified by main. */
+  runtime?: 'wsl';
 }
 
 export interface PickFolderRequest {
   title: string;
   buttonLabel: string;
   creationSource?: 'folder';
+  /** The onboarding recovery action may only choose a WSL folder. */
+  location?: 'wsl';
 }
 
 export interface PickFolderResult {

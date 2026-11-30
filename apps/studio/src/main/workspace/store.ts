@@ -18,7 +18,8 @@ import { heldBy } from './candidate.js';
 import { chosenProjectsFolder } from './root.js';
 import { reopenRemovedState } from './removed-state.js';
 import { devSwitches } from '../env/dev-switches.js';
-import { wslProject, wslWorktreePath, wslWorktreeRoot } from '../env/wsl.js';
+import { flagOn } from '../flags/index.js';
+import { canonicalWslPath, isWslPath, wslProject, wslWorktreePath, wslWorktreeRoot } from '../env/wsl.js';
 
 // Without this door an e2e run cuts real worktrees in the real user-data directory and leaves them there.
 // Not behind `machine-check`: only that screen can choose a folder, and a build with it off must still find the projects a build with it on saved there (ONL-3111).
@@ -154,8 +155,13 @@ export function workspaceOrigin(record: Pick<WorkspaceCreated, 'origin'>): Works
 
 // The session guard's oracle.
 export function knownProject(path: string): ProjectRecord | undefined {
+  if (!runtimeAvailable(path)) return undefined;
   const workspaces = domain.read().workspaces;
-  return workspaces[normalizePath(path)] ?? (wslProject(path) === undefined ? undefined : locate(workspaces, path)?.record);
+  return workspaces[normalizePath(path)] ?? (canonicalWslPath(path) === undefined ? undefined : locate(workspaces, path)?.record);
+}
+
+function runtimeAvailable(path: string): boolean {
+  return !isWslPath(path) || (flagOn('wsl-projects') && canonicalWslPath(path) !== undefined);
 }
 
 export function projectHasNoHistory(path: string): boolean {
@@ -173,7 +179,7 @@ function locate(
   if (direct) return { key, record: direct };
   const target = resolve(workspacePath);
   for (const [held, record] of Object.entries(workspaces)) {
-    if (wslProject(workspacePath) !== undefined && normalizePath(record.workspacePath) === key) return { key: held, record };
+    if (canonicalWslPath(workspacePath) !== undefined && normalizePath(record.workspacePath) === key) return { key: held, record };
     if (resolve(record.workspacePath) === target) return { key: held, record };
   }
   return undefined;
@@ -350,6 +356,7 @@ function toProjectSummary(record: ProjectRecord, groupName: string): ProjectSumm
     createdAt: record.createdAt,
     // A gone directory stays listed.
     missing: !existsSync(record.workspacePath),
+    ...(canonicalWslPath(record.workspacePath) === undefined ? {} : { runtime: 'wsl' as const }),
     archived: record.archivedAt !== undefined,
   };
 }
@@ -408,7 +415,7 @@ export function projectAt(
   | { ok: false; reason: 'unknown-project' | 'workspace-missing' } {
   const record = locate(domain.read().workspaces, workspacePath)?.record;
   if (!record || record.internal === 'artifacts') return { ok: false, reason: 'unknown-project' };
-  if (!existsSync(record.workspacePath)) return { ok: false, reason: 'workspace-missing' };
+  if (!runtimeAvailable(record.workspacePath) || !existsSync(record.workspacePath)) return { ok: false, reason: 'workspace-missing' };
   return { ok: true, workspace: record };
 }
 
@@ -421,7 +428,7 @@ export function resolveProject(
   const records = forRepo(repoIdentity).filter((record) => record.internal !== 'artifacts');
   if (records.length === 0) return { ok: false, reason: 'unknown-project' };
 
-  const live = byRecency(records).find((r) => existsSync(r.workspacePath));
+  const live = byRecency(records).find((r) => runtimeAvailable(r.workspacePath) && existsSync(r.workspacePath));
   if (!live) return { ok: false, reason: 'workspace-missing' };
   return { ok: true, workspace: live };
 }

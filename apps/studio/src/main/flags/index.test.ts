@@ -49,6 +49,17 @@ test('touched files defaults off and opts in through the renderer payload', asyn
   expect(rendererFlags().touchedFiles).toBe(true);
 });
 
+test('WSL project support is available by default but keeps its rollout kill switch', async () => {
+  expect(flagOn('wsl-projects')).toBe(true);
+  const flags = await builtFlags([]);
+  expect(flags.flagOn('wsl-projects')).toBe(true);
+  flags.primeFlags((key) => key === 'wsl-projects' ? false : undefined);
+  expect(flags.flagOn('wsl-projects')).toBe(false);
+  process.env['STUDIO_FLAGS'] = '-wsl-projects';
+  expect(flagOn('wsl-projects')).toBe(false);
+  expect(flags.flagOn('wsl-projects')).toBe(false);
+});
+
 async function builtFlags(defaults: string[]): Promise<{ flagOn: (key: FlagKey) => boolean; primeFlags: (resolver: FlagResolver | undefined) => void }> {
   const output = await build({
     configFile: false,

@@ -13,6 +13,8 @@ export interface MachineSnapshot {
   checks: MachineCheck[];
   platform: 'mac' | 'windows' | 'linux';
   canChooseFolder: boolean;
+  /** Windows can choose a WSL project even when the host Git check failed. */
+  canChooseWslFolder?: boolean;
 }
 
 /** What `machineInstallTools` watched happen, not what it managed to start (ONL-3111). */

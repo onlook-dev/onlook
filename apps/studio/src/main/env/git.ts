@@ -1,6 +1,6 @@
 import { type CliResult, type RunCliOptions, runCli } from './cli.js';
 import { hostSshPath, isWindows, nullDevice } from './platform.js';
-import { wslHostPath, wslProject } from './wsl.js';
+import { wslExecutionProject, wslHostPath, wslProject } from './wsl.js';
 import { gitExecutable } from './git-available.js';
 import { userEnv } from './shell-env.js';
 
@@ -20,7 +20,7 @@ export async function runGit(cwd: string, args: readonly string[], options: RunG
   runCli: typeof runCli;
 } = { gitExecutable, userEnv, runCli }): Promise<GitResult> {
   const { config, ...rest } = options;
-  const project = wslProject(cwd);
+  const project = wslExecutionProject(cwd);
   const executable = project === undefined ? await dependencies.gitExecutable(await dependencies.userEnv(), undefined, cwd) : 'git';
   if (executable === undefined) {
     return { ok: false, out: '', err: 'Git is unavailable without developer tools.', timedOut: false, missing: true, exitCode: null };

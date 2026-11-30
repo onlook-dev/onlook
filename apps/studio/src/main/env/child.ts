@@ -4,7 +4,7 @@ import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import { isWindows } from './platform.js';
 import { terminateWindowsTree } from './windows.js';
-import { type WslProject, wslEnvironment, wslLaunch, wslProject, wslStop } from './wsl.js';
+import { type WslProject, wslEnvironment, wslExecutionProject, wslLaunch, wslStop } from './wsl.js';
 import { log } from '../log/index.js';
 
 /** The app's own environment, by name. For a fixed system tool that is handed no project input; anything else gets a built one. */
@@ -29,7 +29,7 @@ function nodeOptions<Options extends { env: ChildEnv; unset?: readonly string[] 
 }
 
 export function startChild(bin: string, args: readonly string[], options: ChildOptions, launchWsl: typeof spawn = spawn): ChildProcess {
-  const project = wslProject(typeof options.cwd === 'string' ? options.cwd : undefined);
+  const project = wslExecutionProject(typeof options.cwd === 'string' ? options.cwd : undefined);
   if (project !== undefined) return startWslChild(project, bin, args, options, launchWsl);
   return spawn(bin, args, { ...nodeOptions(options), shell: false });
 }
@@ -51,7 +51,7 @@ export function runChild(
   options: RunChildOptions,
   done: (error: ExecFileException | null, stdout: string, stderr: string) => void,
 ): ChildProcess {
-  const project = wslProject(typeof options.cwd === 'string' ? options.cwd : undefined);
+  const project = wslExecutionProject(typeof options.cwd === 'string' ? options.cwd : undefined);
   if (project !== undefined) {
     const marker = `ONLOOK_WSL_${randomUUID()}:`;
     const command = wslLaunch(project, bin, args, marker);

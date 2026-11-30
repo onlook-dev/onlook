@@ -149,3 +149,8 @@ describe('the card\'s thumbnail slot (ONL-2471)', () => {
     expect(markup.indexOf('project-card-git-pill')).toBeGreaterThan(overlayAt);
   });
 });
+
+it('allows retrying an unavailable WSL project without unlocking ordinary missing folders', () => {
+  expect(card({ isMissing: true, onOpen: () => {} })).toContain('aria-disabled="true"');
+  expect(card({ isMissing: true, canRetryMissing: true, onOpen: () => {} })).not.toContain('aria-disabled="true"');
+});

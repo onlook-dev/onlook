@@ -93,3 +93,44 @@ test('New Draft is disabled while a blank project is already being created', asy
   await act(async () => { button?.click(); });
   expect(drafts).toBe(0);
 });
+
+test('Windows onboarding can select WSL when only host Git is missing, and shows a refused plan', async () => {
+  const path = '\\\\wsl.localhost\\ubuntu\\home\\me\\app';
+  const requests: unknown[] = [];
+  const planned: string[] = [];
+  seedFlags({ 'machine-check': true });
+  installBridge({
+    telemetryEvent: () => {},
+    machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause: 'git_not_found' }], platform: 'windows', canChooseFolder: false, canChooseWslFolder: true }),
+    pickFolder: async request => {
+      requests.push(request);
+      return { canceled: false, folder: { path, name: 'app', runtime: 'wsl' } };
+    },
+    workspacePlan: async request => {
+      planned.push(request.sourcePath);
+      return { kind: 'refused', reason: 'runtime-unavailable' };
+    },
+  });
+  const view = await renderFirstProject();
+  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
+  const wsl = view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-wsl"]');
+  expect(wsl?.disabled).toBe(false);
+  await act(async () => { wsl?.click(); });
+  expect(requests).toEqual([expect.objectContaining({ location: 'wsl', creationSource: 'folder' })]);
+  expect(planned).toEqual([path]);
+  expect(document.querySelector('[data-testid="workspace-refused"]')).not.toBeNull();
+});
+
+test('WSL onboarding does not bypass other machine failures or disabled WSL support', async () => {
+  seedFlags({ 'machine-check': true });
+  installBridge({
+    telemetryEvent: () => {},
+    machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause: 'git_not_found' }, { id: 'workspace', status: 'failed', cause: 'permission_denied' }], platform: 'windows', canChooseFolder: false, canChooseWslFolder: true }),
+  });
+  const view = await renderFirstProject();
+  expect(view.querySelector('[data-testid="onboarding-import-wsl"]')).toBeNull();
+  await act(async () => {
+    useMachineStore.setState({ snapshot: { checks: [{ id: 'git', status: 'failed', cause: 'git_not_found' }], platform: 'windows', canChooseFolder: false } });
+  });
+  expect(view.querySelector('[data-testid="onboarding-import-wsl"]')).toBeNull();
+});

@@ -1,4 +1,5 @@
 {
+  "machine.wsl.choose": "Add from WSL",
   "machine.wsl.unavailable.title": "Couldn’t open the WSL project",
   "machine.wsl.unavailable.body": "Check that your WSL distribution is running and that Git and Node.js work in a new WSL terminal, then try again.",
   "machine.wsl.toolsUnavailable": "Onlook couldn’t run {tools} in the WSL distribution {distro}. Install these tools there, check that they run in a new WSL terminal, then try again.",

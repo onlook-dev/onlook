@@ -11,6 +11,7 @@ const BODY: Record<OpenFailure, StringKey> = {
   'at-limit': 'tabs.newAtLimit',
   'unknown-project': 'projects.open.unknown',
   'workspace-missing': 'projects.open.missing',
+  'wsl-unavailable': 'projects.open.wslUnavailable',
   removing: 'projects.open.removing',
   failed: 'projects.open.failed',
 };

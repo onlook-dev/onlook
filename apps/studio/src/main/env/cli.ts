@@ -6,7 +6,7 @@ import { windowsJobCommand } from './windows-job.js';
 import { hostExecutable, hostSearchPath } from './executable.js';
 import { type DeadlineClock, systemClock } from './deadline.js';
 import { isWindows } from './platform.js';
-import { wslProject } from './wsl.js';
+import { wslExecutionProject } from './wsl.js';
 import { ensureWslEnvironment } from './wsl-env.js';
 
 export const KILL_GRACE_MS = 2_000;
@@ -46,9 +46,9 @@ export async function runCli(
     signalGroup: typeof signalGroup;
   } = { spawn: startChild, signalGroup },
 ): Promise<CliResult> {
+  const wsl = wslExecutionProject(cwd);
   await ensureWslEnvironment(cwd);
   const env = envWithout(mergeEnv(await userEnv(), options.env), options.unset ?? []);
-  const wsl = wslProject(cwd);
   if (wsl === undefined) env['PATH'] = hostSearchPath(cwd, env);
   const executable = wsl === undefined ? hostExecutable(bin, cwd, env) : bin;
   if (executable === undefined) {
