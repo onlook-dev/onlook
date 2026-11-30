@@ -9,6 +9,15 @@ const noop = (): void => {};
 const props = { onCommand: noop, onClose: noop, onOpen: noop, entryPoint: 'projects' as const };
 const repository = { id: 1, fullName: 'team/repo', private: true, defaultBranch: 'main', canPull: true, canPush: true, archived: false };
 const CONNECTED = { ...EMPTY_GITHUB, connection: { status: 'connected' as const, scopes: [], expiresAt: null } };
+const DISCONNECTED = { ...EMPTY_GITHUB, connection: { status: 'disconnected' as const } };
+
+test('the initial import and Settings dialogs show Checking without Connect GitHub', () => {
+  for (const view of [<GithubImportView key="import" {...props} state={EMPTY_GITHUB} />, <GithubSettingsView key="settings" {...props} state={EMPTY_GITHUB} />]) {
+    const html = renderToStaticMarkup(view);
+    expect(html).toContain('Checking');
+    expect(html).not.toContain(t('github.connect'));
+  }
+});
 
 test('a listed repository lights Clone immediately, before selection IPC or destination checks finish', () => {
   const command = { kind: 'select' as const, repositoryId: 1 };
@@ -70,7 +79,7 @@ test('a repository the clone cannot reach keeps the access door and never asks t
 });
 
 test('a clone the account change stopped says so on the connect screen the picker falls to', () => {
-  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, notice: 'account-changed' }} />);
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connection: { status: 'disconnected' }, notice: 'account-changed' }} />);
   const document = new DOMParser().parseFromString(html, 'text/html');
   expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
   expect(document.querySelector('[data-testid="github-notice"]')?.getAttribute('role')).toBe('status');
@@ -95,7 +104,7 @@ test('a picker nobody left a clone behind in says nothing at all', () => {
 });
 
 test('a fresh connection offers one next step without recovery actions', () => {
-  const html = renderToStaticMarkup(<GithubImportView {...props} state={EMPTY_GITHUB} onFolder={noop} />);
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={DISCONNECTED} onFolder={noop} />);
   expect(html).toContain(t('github.connect'));
   expect(html).toContain(t('github.connect.body'));
   expect(html).toContain(t('github.folder'));
@@ -113,7 +122,7 @@ test('connecting replaces Connect GitHub with Check again', () => {
 });
 
 test('returning without a connection offers retry and contextual access review', () => {
-  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connectionAttempted: true }} />);
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...DISCONNECTED, connectionAttempted: true }} />);
   expect(html).toContain(t('github.noConnection'));
   expect(html).toContain(t('github.connect'));
   expect(html).toContain(t('github.check'));
@@ -126,7 +135,7 @@ test('unavailable explains the problem once and preserves the folder exit', () =
     const html = renderToStaticMarkup(<GithubImportView {...props} onFolder={noop} state={{ ...EMPTY_GITHUB, connectionAttempted, connection: { status: 'unavailable', reason: 'provider_unavailable' } }} />);
     expect(html).toContain(t('github.unavailable'));
     expect(html).toContain(t('github.folder'));
-    expect(html.includes(t('github.check'))).toBe(connectionAttempted);
+    expect(html).toContain(t('github.tryAgain'));
     expect(html).not.toContain(t('github.connect'));
     expect(html).not.toContain(t('github.access'));
   }
@@ -142,7 +151,7 @@ test('approval recovery only appears when access is denied', () => {
 });
 
 test('waiting shows one explanation and does not ask for acknowledgement again', () => {
-  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connectionAttempted: true, waitingForApproval: true }} />);
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...DISCONNECTED, connectionAttempted: true, waitingForApproval: true }} />);
   expect(html).toContain(t('github.waiting.body'));
   expect(html).toContain(t('github.check'));
   expect(html).not.toContain(t('github.waiting'));
@@ -159,7 +168,7 @@ test('other connection failures do not look like a fresh connection', () => {
   for (const status of ['not_found', 'invalid_request'] as const) {
     const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connectionAttempted: true, connection: { status } }} />);
     expect(html).toContain(t('github.connectionFailed'));
-    expect(html).toContain(t('github.check'));
+    expect(html).toContain(t('github.tryAgain'));
     expect(html).not.toContain(t('github.connect'));
     expect(html).not.toContain(t('github.access'));
   }

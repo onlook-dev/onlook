@@ -24,10 +24,6 @@ export function listedRepository(listing: GithubRepository): GithubRepository | 
   };
 }
 
-const githubOff = (): GithubImportState => ({
-  enabled: false, connection: { status: 'disconnected' }, repositories: [], branches: [], phase: 'idle', progress: 0,
-});
-
 /** Every way a clone run ends: it finished, it failed, the person stopped it, or the account that owned it was replaced. */
 type CloneOutcome = 'started' | 'done' | 'superseded' | GithubCloneFailure;
 
@@ -85,9 +81,14 @@ function credentialFailure(credential: GithubFailure): { failure: GithubCloneFai
 }
 
 export function createGithubImport(deps: GithubImportDeps) {
+  const githubOff = (): GithubImportState => ({
+    enabled: false, connection: { status: deps.subject() === undefined ? 'disconnected' : 'checking' }, repositories: [], branches: [], phase: 'idle', progress: 0,
+  });
   let context: Pick<GithubImportState, 'enabled' | 'connection' | 'repositories' | 'destination' | 'destinationChoice'> = githubOff();
   let phase: ImportPhase = { kind: 'idle' };
   let account: string | undefined;
+  let statusCheck: { kind: 'idle' } | { kind: 'pending'; owner: number; running: Promise<GithubImportState> } = { kind: 'idle' };
+  let accountGeneration = 0;
   let generation = 0;
   let runs = 0;
   let run: CloneRun | undefined;
@@ -122,12 +123,20 @@ export function createGithubImport(deps: GithubImportDeps) {
   function reset(): void {
     abandonCreation();
     generation += 1;
+    accountGeneration += 1;
+    statusCheck = { kind: 'idle' };
     run?.controller.abort();
+    account = deps.subject();
     context = githubOff();
     phase = { kind: 'idle' };
-    account = deps.subject();
     attempt = { kind: 'none' };
     approval = 'none';
+  }
+
+  function accountChanged(): boolean {
+    if (account === deps.subject()) return false;
+    reset();
+    return true;
   }
 
   /** Stops the clone that is running and waits for it to finish writing, so the next command starts from a settled phase. */
@@ -149,6 +158,10 @@ export function createGithubImport(deps: GithubImportDeps) {
     deps.creationEvent?.('abandoned');
   }
 
+  function settleStatusCheck(owner: number): void {
+    if (statusCheck.kind === 'pending' && statusCheck.owner === owner) statusCheck = { kind: 'idle' };
+  }
+
   function finish(next: 'clone' | 'folder' | 'retry' | 'dismiss' | 'waiting'): void {
     if (attempt.kind !== 'active') return;
     deps.connectEvent(attempt.outcome, next, attempt.entryPoint);
@@ -157,10 +170,41 @@ export function createGithubImport(deps: GithubImportDeps) {
 
   async function handle(command: GithubImportCommand): Promise<GithubImportState> {
     if (!deps.enabled() || deps.subject() === undefined) { reset(); return snapshot(); }
-    if (account !== deps.subject()) reset();
+    accountChanged();
     context = { ...context, enabled: true };
     const epoch = generation;
     const active = (): boolean => generation === epoch && account === deps.subject() && deps.enabled();
+    if (command.kind === 'status' && (phase.kind === 'cloning' || (statusCheck.kind === 'pending' && (phase.kind === 'done' || phase.kind === 'failed')))) return snapshot();
+    if (command.kind === 'status') {
+      if (statusCheck.kind === 'pending') return statusCheck.running;
+      const owner = accountGeneration;
+      const current = (): boolean => owner === accountGeneration && account === deps.subject() && deps.enabled();
+      const request = (async (): Promise<GithubImportState> => {
+        try {
+          const backend = deps.backend();
+          const connection = backend === undefined ? { status: 'unavailable' as const, reason: 'not_configured' as const } : await backend.status();
+          if (!current()) return githubOff();
+          context = { ...context, connection };
+          if (connection.status === 'connected') {
+            approval = 'none';
+            if (attempt.kind === 'active') attempt.outcome = 'connected';
+          } else {
+            const settled = phase.kind === 'loading' ? phase.previous : phase;
+            const failedSelection = settled.kind === 'failed' && settled.failure === 'access' && settled.selection !== undefined;
+            if (!failedSelection) {
+              context = { ...context, repositories: [] };
+              if (phase.kind === 'ready') phase = { kind: 'idle' };
+            }
+          }
+        } catch {
+          if (current() && context.connection.status === 'checking') context = { ...context, connection: { status: 'unavailable', reason: 'provider_unavailable' } };
+        }
+        return current() ? snapshot() : githubOff();
+      })();
+      statusCheck = { kind: 'pending', owner, running: request };
+      void request.finally(() => settleStatusCheck(owner));
+      return request;
+    }
     if (command.kind === 'begin') {
       finish('dismiss');
       abandonCreation();
@@ -238,14 +282,6 @@ export function createGithubImport(deps: GithubImportDeps) {
     try {
       if (command.kind === 'access') {
         await deps.open('https://github.com/settings/connections/applications');
-      } else if (command.kind === 'status') {
-        const connection = await backend.status();
-        if (!ownsLoading()) return active() ? snapshot() : githubOff();
-        context = { ...context, connection };
-        if (connection.status === 'connected') approval = 'none';
-        if (connection.status === 'connected' && attempt.kind === 'active') attempt.outcome = 'connected';
-        const failedSelection = loading.previous.kind === 'failed' && loading.previous.failure === 'access' && loading.previous.selection !== undefined;
-        if (connection.status !== 'connected' && !failedSelection) { context = { ...context, repositories: [] }; phase = { kind: 'idle' }; }
       } else if (command.kind === 'start') {
         finish('retry');
         attempt = { kind: 'active', entryPoint: command.entryPoint, outcome: 'no_connection' };
@@ -396,7 +432,9 @@ export function createGithubImport(deps: GithubImportDeps) {
         phase = { kind: 'failed', failure: 'network', selection: 'selection' in previous ? previous.selection : undefined };
         context = { ...context, connection: context.connection.status === 'connecting' ? { status: 'unavailable', reason: 'provider_unavailable' } : context.connection };
       }
-    } finally { if (phase === loading) phase = loading.previous; }
+    } finally {
+      if (phase === loading) phase = loading.previous;
+    }
     return active() ? snapshot() : githubOff();
   }
 
@@ -406,5 +444,5 @@ export function createGithubImport(deps: GithubImportDeps) {
     if (state.notice !== undefined) dropped = undefined;
     return state;
   }
-  return { command, dispose() { finish('dismiss'); reset(); } };
+  return { command, accountChanged, dispose() { finish('dismiss'); reset(); } };
 }
