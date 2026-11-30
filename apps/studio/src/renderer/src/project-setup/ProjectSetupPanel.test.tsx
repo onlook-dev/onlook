@@ -7,9 +7,9 @@ import { ProjectSetupBody } from './ProjectSetupPanel.js';
 import { setupSnapshot, twoServerSetup } from './fixtures.test-support.js';
 import type { AskState } from './store.js';
 
-function render(snapshot: ProjectSetupSnapshot | null, ask: AskState = 'idle', isServerLive = false): string {
-  return renderToStaticMarkup(<ProjectSetupBody snapshot={snapshot} ask={ask} isServerLive={isServerLive}
-    onRun={() => undefined} onAsk={() => undefined} />);
+function render(snapshot: ProjectSetupSnapshot | null, ask: AskState = 'idle'): string {
+  return renderToStaticMarkup(<ProjectSetupBody snapshot={snapshot} ask={ask}
+    onAsk={() => undefined} />);
 }
 
 describe('the read-only project setup surface', () => {
@@ -75,26 +75,27 @@ describe('the read-only project setup surface', () => {
     expect(render(snapshot)).toContain(t('projectSetup.unverified'));
     expect(render(snapshot)).toContain(t('projectSetup.state.unverified'));
     snapshot.verified = snapshot.saved;
-    expect(render(snapshot)).toContain(t('projectSetup.state.idle'));
+    expect(render(snapshot)).toContain(t('projectSetup.state.verified'));
     snapshot.verified = { ...snapshot.saved!, revision: 'older' };
     expect(render(snapshot)).toContain(t('projectSetup.previousVerified'));
   });
 
-  it('leads with the execution state and publishes it for a walk to read', () => {
+  it('leads with what the script is doing, never whether the project runs, and publishes the state for a walk to read', () => {
     for (const state of ['idle', 'preparing', 'installing', 'starting', 'running', 'stopping', 'failed'] as const) {
       const snapshot = setupSnapshot(state);
       snapshot.verified = snapshot.saved;
       const markup = render(snapshot);
-      expect(markup).toContain(t(`projectSetup.state.${state}`));
+      const shown = state === 'idle' || state === 'running' || state === 'stopping' ? 'verified' : state;
+      expect(markup).toContain(t(`projectSetup.state.${shown}`));
       expect(markup).toContain(`data-setup-state="${state}"`);
     }
   });
 
   it('announces the state politely, because the dialog title is read only on open', () => {
-    const markup = render(setupSnapshot('running'));
+    const markup = render(setupSnapshot('installing'));
     const at = markup.indexOf('data-testid="project-setup-status-text"');
     expect(at).toBeGreaterThan(-1);
-    expect(markup.slice(at, at + 200)).toContain(t('projectSetup.state.running'));
+    expect(markup.slice(at, at + 200)).toContain(t('projectSetup.state.installing'));
     expect(markup.slice(0, at)).toContain('role="status"');
   });
 
@@ -115,20 +116,10 @@ describe('the read-only project setup surface', () => {
     expect(markup).not.toContain('project-setup-ask');
   });
 
-  it('stops a running project, starts a settled one, and waits out a run in flight', () => {
-    expect(render(setupSnapshot('running'))).toContain(t('projectSetup.stop'));
-    expect(render(setupSnapshot())).toContain(t('projectSetup.run'));
-    expect(render(setupSnapshot('failed'))).toContain(t('projectSetup.run'));
-    for (const state of ['preparing', 'installing', 'starting', 'stopping'] as const) {
-      const at = render(setupSnapshot(state)).indexOf('data-testid="project-setup-run"');
-      expect(at, state).toBeGreaterThan(-1);
-      expect(render(setupSnapshot(state)).slice(0, at)).toContain('disabled');
+  it('offers no run control: starting and stopping belong to the canvas', () => {
+    for (const state of ['running', 'idle', 'failed', 'starting'] as const) {
+      expect(render(setupSnapshot(state === 'idle' ? undefined : state))).not.toContain('project-setup-run');
     }
-  });
-
-  it('offers Stop, not Start, beside a server the canvas already reports live', () => {
-    expect(render(setupSnapshot(), 'idle', true)).toContain(t('projectSetup.stop'));
-    expect(render(setupSnapshot(), 'idle', true)).not.toContain(t('projectSetup.run'));
   });
 
   it('offers only the agent request when there is no script to run, and never a Close of its own', () => {
@@ -156,7 +147,7 @@ describe('the read-only project setup surface', () => {
   it('renders no dialog heading, so the modal around it keeps its own name', () => {
     const markup = renderToStaticMarkup(
       <Dialog isOpen isInline aria-label="Settings" onOpenChange={() => undefined}>
-        <ProjectSetupBody snapshot={setupSnapshot()} onRun={() => undefined} onAsk={() => undefined} />
+        <ProjectSetupBody snapshot={setupSnapshot()} onAsk={() => undefined} />
       </Dialog>,
     );
     expect(markup).toContain(t('projectSetup.state.unverified'));

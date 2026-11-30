@@ -108,6 +108,11 @@ const IN_FLIGHT = new Set<ProjectSetupSnapshot['state']>(['preparing', 'installi
  * one left. A failure from another revision, or one a run in flight has not replaced yet, says
  * nothing about the saved script, so there is nothing to ask (ONL-2499).
  */
+/** @prototype A saved script with nothing in flight can be rebuilt from scratch; main sends it as a fresh setup ask. */
+export function canRedoProjectSetup(snapshot: ProjectSetupSnapshot): boolean {
+  return snapshot.saved !== null && !IN_FLIGHT.has(snapshot.state) && projectSetupAskKind(snapshot) === null;
+}
+
 export function projectSetupAskKind(snapshot: ProjectSetupSnapshot): ProjectSetupAskKind | null {
   const saved = snapshot.saved;
   if (saved === null) return 'setup';
