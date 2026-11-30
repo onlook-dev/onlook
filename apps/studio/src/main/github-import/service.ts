@@ -377,6 +377,8 @@ export function createGithubImport(deps: GithubImportDeps) {
           deps.creationEvent?.('started');
         }
         finish('clone');
+        /* Pressing Clone is its own answer about the clone before it, so no notice survives into the run that replaces it. */
+        dropped = undefined;
         deps.cloneEvent('started', command.entryPoint);
         runs += 1;
         const id = runs;

@@ -83,6 +83,21 @@ describe('GitHub import boundary', () => {
     expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
   });
 
+  test('a clone pressed after the account changed answers for the one it replaced, so no notice outlives it', async () => {
+    const cleanup = deferred<CloneResult>();
+    let clones = 0;
+    const flow = fixture({ clone: async () => { clones += 1; return clones === 1 ? cleanup.promise : { ok: true, sourcePath: '/second/source' }; } });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    await flow.select();
+    const pressed = flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    cleanup.resolve({ ok: false, failure: 'cancelled' });
+    expect((await pressed).notice).toBeUndefined();
+    expect((await flow.service.command({ kind: 'cancel' })).notice).toBeUndefined();
+  });
+
   test('the same account signing back in keeps its clone and is told nothing', async () => {
     const answer = deferred<CloneResult>();
     const flow = fixture({ clone: () => answer.promise });
