@@ -20,7 +20,7 @@ import { flushCanvas, registerCanvasHandlers } from './canvas/index.js';
 import { installArtifacts } from './artifacts/index.js';
 import { artifactSchemeRegistration } from './artifacts/protocol.js';
 import { installThumbnailProtocol, registerThumbnailScheme } from './canvas/thumbnail/protocol.js';
-import { cancelClaudeLoginForQuit, recheckClaudeAfterUnauthenticated, registerClaudeHost, startClaudeBootPreCheck } from './claude/index.js';
+import { cancelClaudeLoginForQuit, recheckClaudeAfterUnauthenticated, registerClaudeHost } from './claude/index.js';
 import { primeUserEnv, userEnv } from './env/shell-env.js';
 import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
@@ -37,7 +37,7 @@ import { startResourceSampling } from './perf/sampler.js';
 import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
-import { cancelCodexSetupForQuit, registerCodexHost, startCodexBootPreCheck } from './codex/index.js';
+import { cancelCodexSetupForQuit, registerCodexHost } from './codex/index.js';
 import { codexAcquisitionFixture } from './codex/acquisition-fixture.js';
 import { registerOnboardingHandlers } from './onboarding/index.js';
 import { registerAppCommandHandlers } from './app-commands/index.js';
@@ -390,7 +390,6 @@ void app.whenReady().then(() => {
     onState: (state) => noteCodexSetupChanged(state.status),
     ...(codexAcquire === undefined ? {} : { acquire: codexAcquire }),
   });
-  startCodexBootPreCheck();
   registerClaudeHost({ onState: (state, meta) => noteClaudeSetupChanged(state, meta) });
   registerTelemetryHandlers();
   registerDevErrorHook();
@@ -415,12 +414,7 @@ void app.whenReady().then(() => {
   });
   app.on('did-become-active', () => gitStatusCadence()?.focused());
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
-  const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
-  // Probed at boot, not at the renderer's first ask, or the agents screen shows not-connected and flips (ONL-1948). The Claude pre-check follows because both spawn the same binary and the probe's grace aborts a cold extract (ONL-2186).
-  void agentHost
-    .probe()
-    .catch(() => undefined)
-    .then(() => startClaudeBootPreCheck());
+  registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
   installFramePolicies();
   registerFrameHandlers();
   // Before the menu, which reads its state synchronously; the other order leaves Check for Updates enabled and doing nothing.

@@ -465,8 +465,8 @@ function isSpawnFailure(error: unknown): boolean {
 
 let host: ClaudeHost | undefined;
 
-export function startClaudeBootPreCheck(): void {
-  void host?.detect({ fresh: true, cause: 'boot' });
+export function checkClaudeSetup(req: DetectRequest = {}): Promise<ClaudeSetupState> {
+  return host?.detect(req) ?? Promise.resolve(IDLE_CLAUDE_SETUP_STATE);
 }
 
 export function recheckClaudeAfterUnauthenticated(cause: 'signed-out' | 'rejected'): void {
@@ -498,7 +498,7 @@ export function registerClaudeHost(options: ClaudeHostOptions = {}): ClaudeHost 
   }
   // It answers `undefined` when no host is up, which the channel does not declare.
   handle(IPC_INVOKE.claudeStatus, (_event, req) =>
-    host?.detect({ fresh: req?.fresh ?? false, cause: 'recheck', entryPoint: req?.entryPoint }) as Promise<ClaudeSetupState>,
+    checkClaudeSetup({ fresh: req?.fresh ?? false, cause: 'recheck', entryPoint: req?.entryPoint }),
   );
   handle(
     IPC_INVOKE.claudeSignIn,

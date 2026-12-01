@@ -130,7 +130,6 @@ import { holdStartForProof, installLandingProofHook } from './landing-proof.js';
 import { deriveClaudeConnection, marksSessionsStale, sameConnection } from './claude-connection.js';
 import { overlayMove, WorkingFrames, type FrameChangeWords } from './working-frames.js';
 import { probeCodexConnection } from './codex-connection.js';
-import { shareInFlight, type InFlight } from './single-flight.js';
 import { recordProjectOpened } from './project-opened.js';
 import {
   recordAgentError,
@@ -282,7 +281,11 @@ export class AgentHost {
   private machine: AgentConnection = { status: 'unknown' };
   private readonly machineByHarness = new Map<SessionHarness, AgentConnection>();
   private readonly own = projectMap<{ cwd: string; harness: SessionHarness; connection: AgentConnection }>('agent.connection');
-  private readonly probing: InFlight<AgentConnection> = {};
+  private probeRun:
+    | { phase: 'idle' }
+    | { phase: 'running'; id: number; abort: AbortController; promise: Promise<AgentConnection> }
+    | { phase: 'stopped' } = { phase: 'idle' };
+  private probeId = 0;
   /** Kept apart from `machine`, which sessions and the setup machines overwrite. */
   private probed: AgentConnection | undefined;
   private claudeSetup: ClaudeSetupStatus = 'idle';
@@ -315,6 +318,7 @@ export class AgentHost {
       onState: (state: BackendState) => void,
     ) => AgentBackend,
     private readonly onClaudeUnauthenticated: (cause: 'signed-out' | 'rejected') => void = () => undefined,
+    private readonly checkClaudeConnection: (signal: AbortSignal) => Promise<AgentConnection> = (signal) => probeConnection(2_500, signal),
   ) {
     for (const session of this.sessions.values()) {
       if (session.isStreaming) this.busySessions.add(projectKey(session.cwd));
@@ -835,6 +839,8 @@ export class AgentHost {
   }
 
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
+    if (this.probeRun.phase === 'stopped') return this.machine;
+    if (cwd === undefined && !req.fresh && !readOnboardingState().hasOnboarded) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
       const harness = projectHarness(cwd);
       let connection: AgentConnection;
@@ -856,15 +862,25 @@ export class AgentHost {
   private async probeMachine(req: AgentProbeRequest, runtimeOfAsker?: SessionHarness): Promise<AgentConnection> {
     this.machine = probeMemo(this.machine, req);
     if (this.machine.status !== 'unknown') return this.machine;
-    return shareInFlight(this.probing, async () => {
+    if (this.probeRun.phase === 'running') return this.probeRun.promise;
+    if (this.probeRun.phase === 'stopped') return this.machine;
+    const id = ++this.probeId;
+    const abort = new AbortController();
+    const promise = Promise.resolve().then(async () => {
+      if (abort.signal.aborted) return this.machine;
       const runtime = runtimeOfAsker ?? this.defaultHarness();
       const result = await (runtime === 'appserver'
         ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
-        : probeConnection());
+        : this.checkClaudeConnection(abort.signal));
+      if (this.probeRun.phase !== 'running' || this.probeRun.id !== id) return this.machine;
       this.probed = result;
       this.emitMachine(result, runtime);
       return result;
+    }).finally(() => {
+      if (this.probeRun.phase === 'running' && this.probeRun.id === id) this.probeRun = { phase: 'idle' };
     });
+    this.probeRun = { phase: 'running', id, abort, promise };
+    return promise;
   }
 
   // Unlike codex, a live Claude session never reports its own `ok`, so no verdict here yields to one.
@@ -886,12 +902,17 @@ export class AgentHost {
   }
 
   async noteHarnessDefaultChanged(): Promise<void> {
-    if (this.sessions.size > 0) return;
+    if (this.probeRun.phase === 'stopped' || this.sessions.size > 0) return;
     this.probed = undefined;
     this.machine = { status: 'unknown' };
-    // Cleared with the memo, or `shareInFlight` hands back the previous default's probe.
-    this.probing.current = undefined;
+    this.stopProbe('idle');
     await this.probe();
+  }
+
+  private stopProbe(phase: 'idle' | 'stopped'): void {
+    const previous = this.probeRun;
+    this.probeRun = { phase };
+    if (previous.phase === 'running') previous.abort.abort();
   }
 
   private intend(cwd: string, wanted: boolean): { key: ProjectKey; generation: number } {
@@ -1828,6 +1849,7 @@ export class AgentHost {
   }
 
   async dispose(): Promise<void> {
+    this.stopProbe('stopped');
     const cwds = new Set([
       ...this.sessions.values().map((session) => projectKey(session.cwd)),
       ...this.lifecycle.keys(),

@@ -4,6 +4,8 @@ import { log } from '../log/index.js';
 import { envWithout } from '../env/child.js';
 import { readSwitch } from '../env/dev-switches.js';
 import { readEnvSwitch } from '../env/switch.js';
+import { join } from 'node:path';
+import { stateRoot } from '../state/root.js';
 
 const logger = log('claude');
 
@@ -19,10 +21,9 @@ export function scrubStudioSession(env: Env): Env {
   return envWithout(env, STUDIO_SESSION_VARS);
 }
 
-/** Studio's process value beats the login shell's, so a driven run's store stays scratch; the login is the keychain item `CLAUDE_SECURESTORAGE_CONFIG_DIR` names, else one keyed by this dir. */
 export function pinClaudeConfigDir(env: Env, processEnv?: NodeJS.ProcessEnv): Env {
   const dir = readEnvSwitch('CLAUDE_CONFIG_DIR', processEnv);
-  return dir === undefined ? env : { ...env, CLAUDE_CONFIG_DIR: dir };
+  return { ...env, CLAUDE_CONFIG_DIR: dir || join(stateRoot(), 'claude') };
 }
 
 export async function claudeChildEnv(): Promise<Env> {

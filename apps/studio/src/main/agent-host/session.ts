@@ -45,7 +45,7 @@ import { claudeSkills, selectedSkillsAvailable } from './skills.js';
 import { publishChangedSkills, recordQuestionReply, settleQuestionPark, type PublishedSkills } from './session-core.js';
 import { projectSkillBody, readProjectContext, type ProjectSkill } from './project-context.js';
 import type { AgentSkill } from '@studio/events';
-import { userEnvSync, type Env } from '../env/shell-env.js';
+import { mergeEnv, userEnvSync, type Env } from '../env/shell-env.js';
 import { pinClaudeConfigDir } from '../claude/env.js';
 import { log } from '../log/index.js';
 import { claudeExecutablePath } from './cli-path.js';
@@ -144,9 +144,8 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
 }
 
 /** `undefined` before the capture settles: the child then inherits `process.env`, which already carries the pin. */
-function claudeChildSdkEnv(): Env | undefined {
-  const env = userEnvSync();
-  return env === undefined ? undefined : pinClaudeConfigDir(env);
+function claudeChildSdkEnv(): Env {
+  return pinClaudeConfigDir(userEnvSync() ?? mergeEnv(process.env));
 }
 
 /** The SDK's own, narrowed to what a host may read; set only when an `ask` rule forced the prompt. */

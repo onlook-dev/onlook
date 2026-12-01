@@ -404,10 +404,6 @@ export function codexSetupStatus(): CodexSetupStatus | undefined {
   return host?.current().status;
 }
 
-export function startCodexBootPreCheck(): void {
-  void host?.preCheck();
-}
-
 export function cancelCodexSetupForQuit(): void {
   host?.cancelForQuit();
 }

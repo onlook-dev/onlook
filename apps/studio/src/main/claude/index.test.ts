@@ -19,7 +19,7 @@ import {
   cancelClaudeLoginForQuit,
   ClaudeHost,
   registerClaudeHost,
-  startClaudeBootPreCheck,
+  checkClaudeSetup,
   type ClaudeHostOptions,
   type ClaudeProofHook,
   type ClaudeStateMeta,
@@ -279,7 +279,7 @@ describe('the registered Claude proof host', () => {
       onState: () => { hijacked = true; },
     } as ClaudeHostOptions);
     expect(proof().current()).toMatchObject({ status: 'idle', browsers: BROWSERS });
-    startClaudeBootPreCheck();
+    await checkClaudeSetup({ fresh: true });
     await settle();
     expect(proof().current()?.status).toBe('signed-out');
     expect(statuses(fixture)).toEqual(['checking', 'signed-out']);
@@ -1093,10 +1093,10 @@ describe('the Claude child environment', () => {
     });
   });
 
-  it('with no process value the shell’s CLAUDE_CONFIG_DIR is left alone', () => {
+  it('keeps bundled Claude state in Onlook instead of a shell-selected personal profile', () => {
     const captured = { PATH: '/usr/bin', CLAUDE_CONFIG_DIR: '/Users/someone/.claude' };
-    expect(pinClaudeConfigDir(captured, {})).toEqual(captured);
-    expect(pinClaudeConfigDir({ PATH: '/usr/bin' }, {})).toEqual({ PATH: '/usr/bin' });
+    expect(pinClaudeConfigDir(captured, {})).toEqual({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: join(stateRoot, 'claude') });
+    expect(pinClaudeConfigDir({ PATH: '/usr/bin' }, {})).toEqual({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: join(stateRoot, 'claude') });
   });
 
   it('STUDIO_CLAUDE_BIN replaces the binary path and warns once', () => {
