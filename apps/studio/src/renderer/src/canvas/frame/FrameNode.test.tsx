@@ -1,4 +1,5 @@
 import { takeComplaints } from '../../testing/dom.js';
+import { useInlineElementChat } from '../useInlineElementChat.js';
 import { afterEach, beforeEach, expect, it, mock, spyOn } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -29,10 +30,10 @@ let resizeScale: number | undefined;
 mock.module('../NodeResizeHandles.jsx', () => ({ NodeResizeHandles: ({ scale }: { scale: number }) => { resizeScale = scale; return null; } }));
 mock.module('../InlineElementChat.jsx', () => ({ InlineElementChat: () => null }));
 let toolbarRenders = 0;
-mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data }: { onRefresh: (bypassCache: boolean) => void; onAddressEditChange: (isEditing: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean } }) => {
+mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data, needsRecovery }: { onRefresh: (bypassCache: boolean) => void; onAddressEditChange: (isEditing: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean }; needsRecovery: boolean }) => {
   toolbarRenders += 1;
   return <>
-    <button onClick={() => onRefresh(false)}>Refresh fixture</button>
+    <button data-needs-recovery={String(needsRecovery)} onClick={() => onRefresh(false)}>Refresh fixture</button>
     <button data-testid="frame-edit-fixture" onClick={() => onAddressEditChange(true)}>Edit fixture</button>
     {data.canGoBack && <button data-testid="frame-back-fixture">Back fixture</button>}
     {data.canGoForward && <button data-testid="frame-forward-fixture">Forward fixture</button>}
@@ -152,6 +153,7 @@ afterEach(async () => {
 });
 
 function Surface({ width = 640, height = 480, withRunControl = true }: { width?: number; height?: number; withRunControl?: boolean }) {
+  useInlineElementChat({ entry: 'orb' });
   flowStore = useStoreApi();
   const frame = useCanvasStore((state) => state.nodes.find((node) => node.id === FRAME_ID));
   // React Flow puts both flags on the wrapper it renders around a node, and this surface stands in for it.
@@ -1411,6 +1413,142 @@ for (const coversOn of [false, true]) it(`names a crashed page without blaming i
   } finally {
     await act(async () => seedFlags());
   }
+});
+
+for (const coversOn of [false, true]) it(`Enter restarts the selected crashed Frame without opening chat (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const pressed: unknown[] = [];
+  window.studio = { ...window.studio, telemetryEvent: (event) => { pressed.push(event); } };
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => {
+    guest.element.dispatchEvent(new Event('render-process-gone'));
+    useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] });
+  });
+  for (const modifiers of [{ shiftKey: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true }, { isComposing: true }]) {
+    const ignored = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...modifiers });
+    await act(async () => window.dispatchEvent(ignored));
+    expect(ignored.defaultPrevented).toBe(false);
+    expect(guests.at(-1)).toBe(guest);
+  }
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => window.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(true);
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+  expect(pressed.filter((event) => (event as { event: string }).event === 'preview_recovery_pressed')).toEqual([{ event: 'preview_recovery_pressed', properties: { action: 'restart' } }]);
+  const replacement = guests.at(-1)!;
+  expect(replacement.element).not.toBe(guest.element);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+  await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+  await loaded(replacement);
+  expect(container.querySelector('[data-frame-health="live"]')).not.toBeNull();
+});
+
+const needsRecovery = () => container.querySelector('[data-needs-recovery]')?.getAttribute('data-needs-recovery');
+
+/** The book the canvas seeds, with its port measured dead: a Frame on a server Studio could start. */
+async function stopTheServer() {
+  const entries = useCanvasStore.getState().serverEntries.map((entry) => ({ ...entry, status: 'stopped' as const, ports: entry.ports.map((port) => ({ ...port, measured: 'dead' as const })) }));
+  useServerStore.setState({ entries, pending: false });
+  await act(async () => useCanvasStore.getState().applyServerBook(entries));
+}
+
+for (const coversOn of [false, true]) it(`tells the toolbar only a Frame that needs recovery (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  expect(needsRecovery()).toBe('false');
+  await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+  expect(needsRecovery()).toBe('true');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  await loaded(guests.at(-1)!);
+  expect(needsRecovery()).toBe('false');
+});
+
+for (const coversOn of [false, true]) it(`keeps Reload out of the toolbar of a Frame whose server is down, which it cannot reload (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  await stopTheServer();
+  expect(container.querySelector('[data-testid="frame-server-cover"]')).not.toBeNull();
+  expect(needsRecovery()).toBe('false');
+});
+
+for (const coversOn of [false, true]) it(`leaves Enter on a Frame whose server is down to open chat, as its cover starts the server (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const pressed: unknown[] = [];
+  window.studio = { ...window.studio, telemetryEvent: (event) => { pressed.push(event); }, serverIntent: () => {} };
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => {
+    guest.element.dispatchEvent(new Event('render-process-gone'));
+    useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] });
+  });
+  await stopTheServer();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+  expect(pressed.filter((event) => (event as { event: string }).event === 'preview_recovery_pressed')).toEqual([]);
+  expect(guests.at(-1)).toBe(guest);
+});
+
+it('leaves Enter on a focused Frame toolbar button to its native activation', async () => {
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  const reload = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh fixture')!;
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => reload.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(false);
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+});
+
+it('keeps Enter opening chat on a selected live Frame', async () => {
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+});
+
+function NodeChatKeys() {
+  useInlineElementChat({ entry: 'orb' });
+  return null;
+}
+
+it('keeps Enter opening chat on a selected Artifact without a Frame navigation', async () => {
+  const doc = useCanvasStore.getState().doc!;
+  const browser = doc.nodes[FRAME_ID]!;
+  useCanvasStore.setState({
+    doc: { ...doc, nodes: { [FRAME_ID]: { ...browser, kind: 'artifact', content: { artifactId: 'artifact-study', title: 'Study', pagePath: 'pages/index.html' } } } },
+    overlay: {},
+    selectedNodeIds: [FRAME_ID],
+  });
+  root = createRoot(container);
+  await act(async () => root!.render(<NodeChatKeys />));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+  expect(useCanvasStore.getState().overlay).toEqual({});
+});
+
+for (const coversOn of [false, true]) it(`Enter keeps the pending destination when a Frame crashes during navigation (covers: ${String(coversOn)})`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const guest = await mount();
+  await loaded(guest);
+  let finish!: () => void;
+  Object.assign(guest.element, { loadURL: () => new Promise<void>((resolve) => { finish = resolve; }) });
+  await act(async () => useCanvasStore.getState().retargetFrame(URL_B, FRAME_ID));
+  await act(async () => {
+    guest.element.dispatchEvent(new Event('render-process-gone'));
+    useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] });
+  });
+  expect(useCanvasStore.getState().overlay[FRAME_ID]?.currentUrl).toBe(URL_A);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+  expect(useCanvasStore.getState().overlay[FRAME_ID]?.target?.url).toBe(URL_B);
+  expect(guests.at(-1)!.element).not.toBe(guest.element);
+  await loaded(guests.at(-1)!, URL_B);
+  await act(async () => finish());
+  expect(useCanvasStore.getState().overlay[FRAME_ID]?.currentUrl).toBe(URL_B);
 });
 
 for (const coversOn of [false, true]) it(`keeps a crashed Frame's recovery keys out of Canvas shortcuts (covers: ${String(coversOn)}, ONL-3412)`, async () => {

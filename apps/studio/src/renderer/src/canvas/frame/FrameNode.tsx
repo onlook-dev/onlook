@@ -33,7 +33,7 @@ import { focusedFrameId } from '../elementPicking.js';
 import { armedNodeId, isFrameShielded, useCanvasStore, type CanvasMode } from '../store.js';
 import { NodeResizeHandles } from '../NodeResizeHandles.jsx';
 import { FrameQuote } from './FrameQuote.js';
-import { frameCover, isAskableCover, olderCover, type CoverAction } from './coverState.js';
+import { frameCover, isAskableCover, olderCover, recoveryAction, type CoverAction } from './coverState.js';
 import { coverAsk } from './coverAsk.js';
 import { FrameCover } from './FrameCover.js';
 import { useHeldCover } from './useHeldCover.js';
@@ -264,6 +264,8 @@ export function FrameNode({
   const quote = coversOn && shown.kind === 'quote' ? shown.quote : undefined;
   const quoteZoom = useFlowStore((state) => (quote === undefined ? 1 : state.transform[2]));
   const shows = useHeldCover(frameCover(shown, { hasLoaded: hasSettled, canAsk, startedBy: startUnderWay ?? 'agent' }));
+  // Reload remounts the guest, which a server cover refuses, so the toolbar offers it only where it acts (ONL-3415).
+  const needsRecovery = canMountGuest && (coversOn ? shows.kind === 'cover' && recoveryAction(shows.actions) !== undefined : older.recoverable);
   const pickerLive = isPickerLive({ tool, mode, isExportMode }) && (selected || isFocused) && quote === undefined;
   const isScrollKeyOn = useScrollKeyStore((state) => scrollKeyOnFrame(state, id));
   const scroll = useFrameScroll(webviewRef, guestInstance,
@@ -448,6 +450,7 @@ export function FrameNode({
             compact={isChromeCompactNow}
             isAccented={selected || isHovered || isFocused}
             hasControls={isArmed}
+            needsRecovery={needsRecovery}
             onRefresh={refreshGuest}
             onAddressEditChange={setIsAddressEditing}
             refreshNonce={mountNonce}

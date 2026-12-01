@@ -36,6 +36,8 @@ interface FrameToolbarProps {
   isAccented: boolean;
   /** Only the one selected frame carries controls; the rest show their name. */
   hasControls: boolean;
+  /** A frame showing a recovery cover keeps Reload at every zoom: its cover runs out of room for a button of its own (ONL-3415). */
+  needsRecovery: boolean;
   onRefresh: (bypassCache: boolean) => void;
   /** Stable, or the memo below stops holding: the node keeps the bar while the address is open (ONL-3413). */
   onAddressEditChange: (isEditing: boolean) => void;
@@ -80,6 +82,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   compact,
   isAccented,
   hasControls,
+  needsRecovery,
   onRefresh,
   onAddressEditChange,
   refreshNonce,
@@ -157,10 +160,10 @@ export const FrameToolbar = memo(function FrameToolbar({
       aria-label={t('frame.label', { url: data.currentUrl })}
       data-testid="frame-toolbar"
     >
-      {!compact && (
-        <HStack vAlign="center" gap={0} className="nodrag" style={{ flex: '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
+      {(!compact || (hasControls && needsRecovery)) && (
+        <HStack vAlign="center" gap={0} className="nodrag" style={{ flex: compact ? '0 0 auto' : '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
           {/* Back/forward render only with history; a disabled ghost was noise. */}
-          {data.canGoBack && (
+          {!compact && data.canGoBack && (
             <IconButton
               label={t('frame.nav.back')}
               tooltip={t('frame.nav.back')}
@@ -177,7 +180,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             />
           )}
-          {data.canGoForward && (
+          {!compact && data.canGoForward && (
             <IconButton
               label={t('frame.nav.forward')}
               tooltip={t('frame.nav.forward')}

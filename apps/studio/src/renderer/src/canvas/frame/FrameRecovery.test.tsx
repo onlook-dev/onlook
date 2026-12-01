@@ -43,6 +43,11 @@ it('names a crashed page while keeping Restart usable (ONL-3412)', async () => {
   expect(restarts).toBe(1);
 });
 
+it('marks itself as the cover that keeps its action on a small Frame (ONL-3415)', async () => {
+  await mount();
+  expect(container!.querySelector('.frame-failure')?.classList.contains('frame-failure-recovery')).toBe(true);
+});
+
 it('offers both recovery actions and restarts only on a press', async () => {
   let restarts = 0;
   const buttons = await mount(() => { restarts += 1; });
