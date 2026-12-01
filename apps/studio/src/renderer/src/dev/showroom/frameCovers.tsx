@@ -179,15 +179,20 @@ export const FRAME_COVERS: Category = {
       title: 'Crashed page',
       render: () => <Cover state="page-crashed" {...BAND_SIZE.full} />,
     },
-    {
-      id: 'canvas-frame-crash-legacy',
-      title: 'Crashed page recovery',
+    ...[
+      { id: 'legacy', props: {} },
+      { id: 'unavailable', props: { canAsk: false } },
+      { id: 'ask-failed', props: { failed: true } },
+      { id: 'restarting', props: { restarting: true } },
+    ].map(({ id, props }) => ({
+      id: `canvas-frame-crash-${id}`,
+      title: `Crashed page recovery, ${id}`,
       render: () => (
         <div style={{ position: 'relative', width: 640, height: 400 }}>
-          <FrameRecoverySurface title={t('frame.covers.pageCrashed.title')} detail={t('frame.covers.pageCrashed.body')} onAsk={noop} onRestart={noop} />
+          <FrameRecoverySurface {...props} title={t('frame.covers.pageCrashed.title')} detail={t('frame.covers.pageCrashed.body')} onAsk={noop} onRestart={noop} />
         </div>
       ),
-    },
+    })),
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
     smallBandsStory,
     setupFailureCardStory,
