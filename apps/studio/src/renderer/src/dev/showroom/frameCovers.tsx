@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
+import { ReactFlow, ReactFlowProvider, useNodesState } from '@xyflow/react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { FrameNode } from '../../canvas/frame/FrameNode.js';
@@ -11,6 +11,7 @@ import { frameCover, type CoverState } from '../../canvas/frame/coverState.js';
 import { seedFlags } from '../../flags/store.js';
 import { useAgentStore } from '../../agent/store.js';
 import { useFrameZoomStyle } from '../../canvas/frame/useFrameZoomStyle.js';
+import { useCanvasStore } from '../../canvas/store.js';
 import { noop, type Category } from './Showroom.js';
 
 const HOME = 'http://localhost:4700/';
@@ -106,6 +107,8 @@ function frameNode(id: string, name: string, path: string, x: number, y: number,
     id,
     type: 'frame',
     position: { x, y },
+    // Both, as the canvas composes them: the bar's clearance is measured from the node's own size.
+    ...size,
     style: size,
     data: { name, homeUrl: url, currentUrl: url, health: 'unreachable' as const, serverCover: 'dead' as const, title: name, canGoBack: false, canGoForward: false },
   };
@@ -118,12 +121,28 @@ const SEVEN = PAGES.flatMap((row, r) =>
   }),
 );
 
-function Canvas({ id, nodes, zoom, at, box = CANVAS }: { id: string; nodes: ReturnType<typeof frameNode>[]; zoom: number; at: { x: number; y: number }; box?: { width: number; height: number } }): React.JSX.Element {
+type StoryNode = ReturnType<typeof frameNode> & { selected?: boolean };
+
+function Canvas({ id, nodes, zoom, at, box = CANVAS }: { id: string; nodes: StoryNode[]; zoom: number; at: { x: number; y: number }; box?: { width: number; height: number } }): React.JSX.Element {
+  // Held, as the canvas holds them: a Frame dragged here moves, so a story can be dragged in.
+  const [held, , onNodesChange] = useNodesState(nodes);
   return (
     <CoversOn>
       <div data-testid={id} style={{ ...box, flex: '0 0 auto', overflow: 'hidden', background: 'var(--studio-ground)' }}>
         <ReactFlowProvider>
-          <ReactFlow nodes={nodes} nodeTypes={{ frame: FrameNode }} defaultViewport={{ ...at, zoom }} minZoom={0.02} maxZoom={4} proOptions={{ hideAttribution: true }}><FrameZoom /></ReactFlow>
+          <ReactFlow
+            nodes={held}
+            onNodesChange={onNodesChange}
+            nodeTypes={{ frame: FrameNode }}
+            defaultViewport={{ ...at, zoom }}
+            minZoom={0.02}
+            maxZoom={4}
+            proOptions={{ hideAttribution: true }}
+            onNodeMouseEnter={(_event, node) => { useCanvasStore.getState().hoverNode(node.id); }}
+            onNodeMouseLeave={() => { useCanvasStore.getState().hoverNode(null); }}
+          >
+            <FrameZoom />
+          </ReactFlow>
         </ReactFlowProvider>
       </div>
     </CoversOn>
@@ -171,6 +190,50 @@ export const FRAME_COVERS: Category = {
   id: 'covers',
   title: 'Frame covers',
   stories: [
+    ...[
+      { state: 'fit', zoom: 0.46 },
+      { state: 'quarter', zoom: 0.25 },
+      { state: 'half', zoom: 0.5 },
+      { state: 'actual', zoom: 1 },
+      { state: 'double', zoom: 2 },
+      { state: 'spaced', zoom: 0.5 },
+      { state: 'selected', zoom: 0.5 },
+      // Their own copies of `half`: a story that is typed in or dragged keeps what that left behind.
+      { state: 'edit', zoom: 0.5 },
+      { state: 'grip', zoom: 0.5 },
+    ].map(({ state, zoom }) => {
+      const gap = state === 'spaced' ? 200 : 40;
+      const nodes = [0, 1].flatMap((row) => [0, 1, 2].map((column) => ({
+        ...frameNode(`labels-${String(row)}-${String(column)}`, ['Home', 'Gallery', 'Journal'][column]!, '', column * 520, row * (360 + gap), { width: 480, height: 360 }),
+        selected: state === 'selected' && row === 1 && column === 0,
+      })));
+      return {
+        id: `canvas-frame-labels-${state}`,
+        title: `Frame labels: ${state}`,
+        wide: true,
+        render: () => <Canvas id={`labels-${state}`} nodes={nodes} zoom={zoom} at={{ x: 40, y: state === 'fit' || state === 'quarter' || state === 'spaced' ? 55 : 250 - (360 + gap / 2) * zoom }} box={{ width: 850, height: 510 }} />,
+      };
+    }),
+    ...[
+      { state: 'overlap', selected: false },
+      { state: 'overlap-selected', selected: true },
+    ].map(({ state, selected }) => ({
+      id: `canvas-frame-labels-${state}`,
+      title: `Frame labels: ${state}`,
+      wide: true,
+      render: () => (
+        <Canvas
+          id={`labels-${state}`}
+          nodes={[
+            frameNode('labels-under', 'Home', '', 0, 0, { width: 420, height: 300 }),
+            { ...frameNode('labels-over', 'Gallery', '', 230, 150, { width: 420, height: 280 }), selected },
+          ]}
+          zoom={1}
+          at={{ x: 40, y: 40 }}
+          box={{ width: 850, height: 510 }}
+        />
+      ),
+    })),
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
     smallBandsStory,
     setupFailureCardStory,
