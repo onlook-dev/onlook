@@ -41,7 +41,7 @@ const RENDERER_GONE: FrameLoadEvent = { kind: 'render-process-gone' };
 /** One row per event case, one cell per phase in `COLUMNS` order, with what the row does to the navigation. */
 const TABLE: readonly (readonly [string, FrameLoadEvent, 0 | 1, readonly Outcome[]])[] = [
   ['restart', RESTART, 1, ['starting', 'starting', 'starting', 'starting', 'starting']],
-  ['attachment refused', ATTACHMENT_REFUSED, 0, ['failed', 'failed', 'failed', 'failed', 'unchanged']],
+  ['attachment refused', ATTACHMENT_REFUSED, 0, ['failed', 'failed', 'failed', 'unchanged', 'unchanged']],
   ['main navigation', MAIN_NAVIGATION, 1, ['loading', 'loading', 'loading', 'loading', 'loading']],
   ['navigation in place', IN_PLACE_NAVIGATION, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
   ['subframe navigation', SUBFRAME_NAVIGATION, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
@@ -49,11 +49,11 @@ const TABLE: readonly (readonly [string, FrameLoadEvent, 0 | 1, readonly Outcome
   ['aborted main failure', ABORTED_FAILURE, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
   ['subframe failure', SUBFRAME_FAILURE, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
   ['main failure', MAIN_FAILURE, 0, ['failed', 'failed', 'failed', 'failed', 'unchanged']],
-  ['crashed stop', CRASHED_STOP, 0, ['gone', 'gone', 'gone', 'gone', 'unchanged']],
+  ['crashed stop', CRASHED_STOP, 0, ['gone', 'gone', 'gone', 'unchanged', 'unchanged']],
   ['mount-address stop', MOUNT_STOP, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
   ['still-loading stop', LOADING_STOP, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
   ['settled stop', SETTLED_STOP, 0, ['ready', 'ready', 'unchanged', 'unchanged', 'unchanged']],
-  ['render-process-gone', RENDERER_GONE, 0, ['gone', 'gone', 'gone', 'gone', 'unchanged']],
+  ['render-process-gone', RENDERER_GONE, 0, ['gone', 'gone', 'gone', 'unchanged', 'unchanged']],
 ];
 
 const EVENTS: readonly (readonly [string, FrameLoadEvent])[] = TABLE.map(([name, event]) => [name, event] as const);
@@ -128,11 +128,19 @@ describe('the Frame load failure', () => {
   });
 
   it('is absent when an attachment refusal fails the Frame', () => {
-    for (const from of ['starting', 'loading', 'ready', 'failed'] as const) {
+    for (const from of ['starting', 'loading', 'ready'] as const) {
       const next = frameLoadAfter(PHASES[from], ATTACHMENT_REFUSED);
       expect(next.phase).toBe('failed');
       expect('failure' in next).toBe(false);
     }
+  });
+
+  it('outlives every ending but a new load, so the page that failed is still named', () => {
+    for (const ending of [ATTACHMENT_REFUSED, CRASHED_STOP, RENDERER_GONE, SETTLED_STOP, MOUNT_STOP, LOADING_STOP]) {
+      expect(frameLoadAfter(PHASES.failed, ending)).toBe(PHASES.failed);
+    }
+    expect(frameLoadFailureOf(frameLoadAfter(PHASES.failed, MAIN_NAVIGATION))).toBeUndefined();
+    expect(frameLoadFailureOf(frameLoadAfter(PHASES.failed, RESTART))).toBeUndefined();
   });
 
   it('is built from the failing event, and a second failure replaces it', () => {
@@ -172,8 +180,8 @@ describe('a refusal that repeats', () => {
     expect(frameLoadAfter(refused, ATTACHMENT_REFUSED)).toBe(refused);
   });
 
-  it('still retires the failure of a Frame that failed with one', () => {
-    expect(frameLoadAfter(PHASES.failed, ATTACHMENT_REFUSED)).toEqual({ phase: 'failed', navigation: NAV });
+  it('leaves a Frame that already failed with a named page alone', () => {
+    expect(frameLoadAfter(PHASES.failed, ATTACHMENT_REFUSED)).toBe(PHASES.failed);
   });
 });
 
@@ -214,7 +222,8 @@ describe('every Frame load phase has a way out', () => {
     starting: CRASHES,
     loading: CRASHES,
     ready: CRASHES,
-    failed: CRASHES,
+    // A crash leaves a failed Frame alone, so the page it named survives; only a new load reopens it.
+    failed: RESTARTS,
     gone: ['nothing'],
   } satisfies Record<Name, readonly string[]>;
 

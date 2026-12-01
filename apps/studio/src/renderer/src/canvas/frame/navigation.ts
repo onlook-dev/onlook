@@ -9,7 +9,7 @@ import {
 } from '../model.js';
 import type { InlineChatRecord } from '../inlinePlacement.js';
 import type { FrameOverlay } from '../readModel.js';
-import { frameLoadAfter, frameLoadReseated, type FrameLoad, type FrameLoadEvent } from './frameLoad.js';
+import { frameLoadAfter, frameLoadIsTerminal, frameLoadReseated, type FrameLoad, type FrameLoadEvent } from './frameLoad.js';
 import {
   dropFrameSelections,
   isOriginChange,
@@ -260,7 +260,7 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
       }
       // A terminal load reaches no `dom-ready`, so nothing re-resolves these and the guest — the only
       // other writer of `stale` — can never report on them again (ONL-2518).
-      const terminal = patch.load?.phase === 'failed' || patch.load?.phase === 'gone';
+      const terminal = patch.load !== undefined && frameLoadIsTerminal(patch.load);
       if (terminal && state.inlineChat !== null) {
         elementSelections = staleFrameSelections(elementSelections, id);
       }

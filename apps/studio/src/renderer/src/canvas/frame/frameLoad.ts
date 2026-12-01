@@ -23,14 +23,18 @@ export const FRAME_LOAD_SEED: FrameLoad = { phase: 'starting', navigation: 0 };
 /** `did-fail-load` fires with this for a redirect, a download or a superseded load, which is not a failure (ONL-2352). */
 const ERR_ABORTED = -3;
 
-/** `gone` is a latch: a dead renderer emits nothing, so a later event belongs to the document that died (ONL-3407). */
+/** A load that ended is a latch: its failure names the page a person is looking at, and only a new load retires it (ONL-3407). */
+export function frameLoadIsTerminal(load: FrameLoad): boolean {
+  return load.phase === 'failed' || load.phase === 'gone';
+}
+
+/** An ending the Frame has already reached adds nothing, so only an event naming a new failure moves it (ONL-3407). */
 export function frameLoadAfter(load: FrameLoad, event: FrameLoadEvent): FrameLoad {
   switch (event.kind) {
     case 'restart':
       return { phase: 'starting', navigation: load.navigation + 1 };
     case 'attachment-refused':
-      if (load.phase === 'gone' || (load.phase === 'failed' && load.failure === undefined)) return load;
-      return { phase: 'failed', navigation: load.navigation };
+      return frameLoadIsTerminal(load) ? load : { phase: 'failed', navigation: load.navigation };
     case 'did-start-navigation':
       if (!event.isMainFrame || event.isInPlace) return load;
       return { phase: 'loading', navigation: load.navigation + 1 };
@@ -44,12 +48,12 @@ export function frameLoadAfter(load: FrameLoad, event: FrameLoadEvent): FrameLoa
         failure: { url: event.validatedURL, code: event.errorCode, description: event.errorDescription },
       };
     case 'did-stop-loading':
-      if (event.crashed) return load.phase === 'gone' ? load : { phase: 'gone', navigation: load.navigation };
+      if (event.crashed) return frameLoadIsTerminal(load) ? load : { phase: 'gone', navigation: load.navigation };
       if (event.onMountUrl || event.mainFrameLoading) return load;
       if (load.phase !== 'starting' && load.phase !== 'loading') return load;
       return { phase: 'ready', navigation: load.navigation };
     case 'render-process-gone':
-      return load.phase === 'gone' ? load : { phase: 'gone', navigation: load.navigation };
+      return frameLoadIsTerminal(load) ? load : { phase: 'gone', navigation: load.navigation };
     default: {
       const unreached: never = event;
       throw new Error(`unhandled frame load event ${(unreached as { kind: string }).kind}`);

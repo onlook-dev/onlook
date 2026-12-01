@@ -8,7 +8,7 @@ import { resetCanvasStoreForTests, useCanvasStore } from '../store.js';
 import { connectCanvas } from '../connect.js';
 import type { FrameHealth } from '../model.js';
 import { defaultOverlay } from '../readModel.js';
-import { frameHealthOf, frameLoadFailureOf, type FrameLoad } from './frameLoad.js';
+import { frameHealthOf, frameLoadFailureOf, type FrameLoad, type FrameLoadEvent } from './frameLoad.js';
 import type { FrameLoadFailure } from './loadFailure.js';
 import { forgetFrameFacts } from '../frameFacts.js';
 import * as frameFacts from '../frameFacts.js';
@@ -54,16 +54,12 @@ const frameLoadFailure = (): FrameLoadFailure | undefined => {
   const load = useCanvasStore.getState().overlay[FRAME_ID]?.load;
   return load === undefined ? undefined : frameLoadFailureOf(load);
 };
+/** Through the reducer, never built by hand: a fixture that names its own phases drifts from the machine silently. */
+const noteLoad = (event: FrameLoadEvent): void => { useCanvasStore.getState().noteFrameLoad(FRAME_ID, event); };
 /** A new main document: the navigation advances, which is what retires the previous one's failure. */
-const startFrameLoad = (): void => {
-  useCanvasStore.getState().patchFrame(FRAME_ID, { load: { phase: 'loading', navigation: frameLoad().navigation + 1 } });
-};
-const settleFrameLoad = (): void => {
-  useCanvasStore.getState().patchFrame(FRAME_ID, { load: { phase: 'ready', navigation: frameLoad().navigation } });
-};
-const failFrameLoad = (): void => {
-  useCanvasStore.getState().patchFrame(FRAME_ID, { load: { phase: 'failed', navigation: frameLoad().navigation } });
-};
+const startFrameLoad = (): void => { noteLoad({ kind: 'did-start-navigation', isMainFrame: true, isInPlace: false }); };
+const settleFrameLoad = (): void => { noteLoad({ kind: 'did-stop-loading', crashed: false, onMountUrl: false, mainFrameLoading: false }); };
+const failFrameLoad = (): void => { noteLoad({ kind: 'attachment-refused' }); };
 const URL_A = 'http://localhost:3000/a';
 const URL_B = 'http://localhost:3000/b';
 const originalBridge = window.studio;
@@ -104,6 +100,8 @@ beforeEach(() => {
       loadURL: async (url: string) => {
         guest.navigations.push(url);
         guest.url = url;
+        // A real guest starts the navigation before it commits; the hook reads the load from this event alone.
+        element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: true, isInPlace: false }));
         element.dispatchEvent(new Event('did-navigate'));
         element.dispatchEvent(new Event('did-stop-loading'));
       },
@@ -566,6 +564,36 @@ it('fails the Frame when its attachment is refused and restarts it when the bloc
   });
   expect(frameLoad().phase).toBe('starting');
   expect(frameLoad().navigation).toBeGreaterThan(refused);
+});
+
+it('draws the loading surface for a new main document and never for an embedded one (ONL-3407)', async () => {
+  const guest = await mount();
+  await loaded(guest, URL_A);
+  const cover = (): HTMLElement | null => container.querySelector('[data-testid="frame-loading"]');
+  expect(cover()).toBeNull();
+
+  await act(async () => {
+    guest.element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: true, isInPlace: false }));
+  });
+  expect(cover()?.textContent).toBe('Starting your app');
+
+  await act(async () => { guest.element.dispatchEvent(new Event('did-stop-loading')); });
+  expect(cover()).toBeNull();
+
+  // One act per event: the placeholder this ticket is about flashed between paints, so a batched cycle cannot see it.
+  for (let cycle = 0; cycle < 40; cycle += 1) {
+    await act(async () => {
+      guest.element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: false, isInPlace: false }));
+    });
+    expect(cover()).toBeNull();
+    await act(async () => {
+      guest.element.dispatchEvent(Object.assign(new Event('did-fail-load'), { errorCode: -105, isMainFrame: false, validatedURL: URL_B, errorDescription: 'not resolved' }));
+    });
+    expect(cover()).toBeNull();
+    await act(async () => { guest.element.dispatchEvent(new Event('did-stop-loading')); });
+    expect(cover()).toBeNull();
+  }
+  expect(frameHealth()).toBe('live');
 });
 
 it('restarts every browser node’s load when the Tab discards its frames (ONL-3407)', async () => {
@@ -1463,7 +1491,7 @@ it('ignores a deferred navigation rejection after the failed guest is unloaded',
     let rejectNavigation!: (error: Error) => void;
     Object.assign(original.element, { loadURL: (url: string) => {
       original.navigations.push(url);
-      original.element.dispatchEvent(new Event('did-start-loading'));
+      original.element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: true, isInPlace: false }));
       return new Promise<void>((_resolve, reject) => { rejectNavigation = reject; });
     } });
     await act(async () => useCanvasStore.getState().retargetFrame(URL_B, FRAME_ID));

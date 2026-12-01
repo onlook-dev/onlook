@@ -59,7 +59,7 @@ import {
 } from './model.js';
 import type { PlacedImage } from './image/ingest.js';
 import type { InlineChatRecord } from './inlinePlacement.js';
-import type { FrameLoad } from './frame/frameLoad.js';
+import { frameLoadAfter, type FrameLoad, type FrameLoadEvent } from './frame/frameLoad.js';
 import type { FrameLoadFailure } from './frame/loadFailure.js';
 import type { FramePatch } from './frame/navigation.js';
 import { applyEntryToMirror } from './readModel.js';
@@ -188,17 +188,25 @@ function frameLoadOf(id: string): FrameLoad {
   return load;
 }
 
+/** Through the reducer, never built by hand: a fixture that names its own phases drifts from the machine silently. */
+function loadAfter(id: string, event: FrameLoadEvent): FrameLoad {
+  return frameLoadAfter(frameLoadOf(id), event);
+}
+
 /** A new main document: the navigation advances, which is what retires the previous one's failure and mappings. */
 function startFrameLoad(id: string, patch: FramePatch = {}): void {
-  useCanvasStore.getState().patchFrame(id, { ...patch, load: { phase: 'loading', navigation: frameLoadOf(id).navigation + 1 } });
+  useCanvasStore.getState().patchFrame(id, { ...patch, load: loadAfter(id, { kind: 'did-start-navigation', isMainFrame: true, isInPlace: false }) });
 }
 
 function settleFrameLoad(id: string, patch: FramePatch = {}): void {
-  useCanvasStore.getState().patchFrame(id, { ...patch, load: { phase: 'ready', navigation: frameLoadOf(id).navigation } });
+  useCanvasStore.getState().patchFrame(id, { ...patch, load: loadAfter(id, { kind: 'did-stop-loading', crashed: false, onMountUrl: false, mainFrameLoading: false }) });
 }
 
 function failFrameLoad(id: string, patch: FramePatch = {}, failure?: FrameLoadFailure): void {
-  useCanvasStore.getState().patchFrame(id, { ...patch, load: { phase: 'failed', navigation: frameLoadOf(id).navigation, ...(failure === undefined ? {} : { failure }) } });
+  const event: FrameLoadEvent = failure === undefined
+    ? { kind: 'attachment-refused' }
+    : { kind: 'did-fail-load', errorCode: failure.code, isMainFrame: true, validatedURL: failure.url, errorDescription: failure.description };
+  useCanvasStore.getState().patchFrame(id, { ...patch, load: loadAfter(id, event) });
 }
 
 interface FakeWire {
