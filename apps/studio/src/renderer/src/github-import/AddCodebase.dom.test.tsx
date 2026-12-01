@@ -771,12 +771,11 @@ test('a selected row turns its name and its label white', async () => {
   });
   const row = (): HTMLElement => document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!;
   const label = (): HTMLElement => row().querySelector<HTMLElement>('[data-testid="github-repo-label"]')!;
-  expect(row().style.color).toBe('#e6e6e6');
+  expect(row().style.color).toBe('var(--color-text-primary)');
   /* The label rests behind the name, as the handoff's `.meta` does, and only selection brings them together. */
-  expect(label().style.color).toBe('#8a8a8a');
+  expect(label().style.color).toBe('var(--color-text-gray)');
   await act(async () => { row().dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
-  expect(row().style.color).toBe('#fff');
-  expect(label().style.color).toBe('#fff');
+  expect(label().style.color).toBe('var(--color-text-primary)');
 });
 
 test('one explanation is open at a time and the list scrolls it into view', async () => {

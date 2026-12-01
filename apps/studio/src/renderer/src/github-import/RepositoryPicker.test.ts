@@ -13,30 +13,29 @@ test('a row carries one state, and a block outranks every other thing it could s
   expect(repositoryState({ ...repository, access: 'approval' })).toBe('approval');
 });
 
-test('a lifted or selected row turns white, and a blocked one never lights up', () => {
+test('a name reads in the primary ink, and a blocked one stays dimmed', () => {
   for (const state of ['normal', 'local', 'archived'] as const) {
-    expect(rowInk(state, { selected: false, lifted: false })).toBe('#e6e6e6');
-    expect(rowInk(state, { selected: false, lifted: true })).toBe('#fff');
-    expect(rowInk(state, { selected: true, lifted: false })).toBe('#fff');
+    expect(rowInk(state, { selected: false })).toBe('var(--color-text-primary)');
+    expect(rowInk(state, { selected: true })).toBe('var(--color-text-primary)');
   }
   for (const state of ['sso', 'approval'] as const) {
-    expect(rowInk(state, { selected: false, lifted: true })).toBe('#7a7a7a');
-    expect(rowInk(state, { selected: true, lifted: true })).toBe('#9a9a9a');
+    expect(rowInk(state, { selected: false })).toBe('var(--color-text-disabled)');
+    expect(rowInk(state, { selected: true })).toBe('var(--color-text-gray)');
   }
 });
 
-/* The handoff rests the right-hand label a step behind the name and brings the two together only when the row lifts. */
-test('a row label rests grey and joins the name in white on hover or selection', () => {
+test('a row label rests grey and joins the name on hover or selection', () => {
   for (const state of ['local', 'archived'] as const) {
-    expect(metaInk(state, { selected: false, lifted: false })).toBe('#8a8a8a');
-    expect(metaInk(state, { selected: false, lifted: true })).toBe('#fff');
-    expect(metaInk(state, { selected: true, lifted: false })).toBe('#fff');
+    expect(metaInk(state, { selected: false, lifted: false })).toBe('var(--color-text-gray)');
+    expect(metaInk(state, { selected: false, lifted: true })).toBe('var(--color-text-primary)');
+    expect(metaInk(state, { selected: true, lifted: false })).toBe('var(--color-text-primary)');
   }
   for (const state of ['sso', 'approval'] as const) {
-    expect(metaInk(state, { selected: false, lifted: true })).toBe('#8a8a8a');
-    expect(metaInk(state, { selected: true, lifted: true })).toBe('#9a9a9a');
+    expect(metaInk(state, { selected: false, lifted: true })).toBe('var(--color-text-gray)');
+    expect(metaInk(state, { selected: true, lifted: true })).toBe('var(--color-text-gray)');
   }
 });
+
 
 test('arrows walk the list without running off either end, and Home and End reach both', () => {
   expect(nextRow('ArrowDown', 0, 3)).toBe(1);

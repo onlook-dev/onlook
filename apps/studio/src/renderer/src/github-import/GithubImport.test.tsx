@@ -33,8 +33,8 @@ test('the unselected Clone action uses the handoff disabled colors without opaci
   const document = new DOMParser().parseFromString(html, 'text/html');
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
   expect(clone.disabled).toBe(true);
-  expect(clone.style.backgroundColor).toBe('#2a2a2a');
-  expect(clone.style.color).toBe('#6a6a6a');
+  expect(clone.style.backgroundColor).toBe('var(--color-background-gray)');
+  expect(clone.style.color).toBe('var(--color-text-disabled)');
   expect(clone.style.opacity).toBe('1');
   expect(clone.style.transition).toBe('none');
 });
@@ -226,8 +226,8 @@ test('search is outside the only scrolling list and matches the handoff dimensio
   expect(list.contains(search)).toBe(false);
   expect(list.getAttribute('style')).toContain('overflow-y:auto');
   expect(document.querySelectorAll('[style*="overflow-y:auto"]')).toHaveLength(1);
-  expect(search.getAttribute('style')).toContain('height:30px');
-  expect(search.getAttribute('style')).toContain('border-radius:6px');
+  expect(search.getAttribute('style')).toContain('height:var(--spacing-7)');
+  expect(search.getAttribute('style')).toContain('border-radius:var(--radius-element)');
 });
 
 test('a known local repository stays in the list with an immediately enabled Open project action', () => {
@@ -320,8 +320,8 @@ test('a repository an organization blocks is greyed, explains itself and leaves 
     const row = document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!;
     expect(row.getAttribute('data-state')).toBe(access);
     expect(row.style.cursor).toBe('not-allowed');
-    expect(row.style.background).toBe('#262626');
-    expect(row.style.color).toBe('#9a9a9a');
+    expect(row.style.backgroundColor).toBe('var(--color-overlay-hover)');
+    expect(row.style.color).toBe('var(--color-text-gray)');
     expect(html).toContain(t(access === 'sso' ? 'github.blocked.sso' : 'github.blocked.approval'));
     expect(document.querySelector('[data-testid="github-repo-explanation"]')?.textContent).toContain(t(access === 'sso' ? 'github.blocked.sso.action' : 'github.blocked.approval.action'));
     expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(true);

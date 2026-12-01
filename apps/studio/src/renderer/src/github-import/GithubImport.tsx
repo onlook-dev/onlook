@@ -35,14 +35,14 @@ export const SETTINGS_FLOW_HEIGHT = 'min(280px, calc(100vh - 120px))';
 export const FLOW_BOX: React.CSSProperties = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 };
 const CENTRED: React.CSSProperties = { textAlign: 'center' };
 const BODY_BOX: React.CSSProperties = { display: 'flex', flexDirection: 'column', minHeight: '100%' };
-const BODY_STATE: React.CSSProperties = { flex: '1 1 0', minHeight: 0, padding: 20, overflowY: 'auto' };
+const BODY_STATE: React.CSSProperties = { flex: '1 1 0', minHeight: 0, padding: 'var(--spacing-5)', overflowY: 'auto' };
 /** The header's own box, so the corner cross centres on the title's line rather than on a guessed offset. */
 const HEADER_PAD = 16;
 const HEADER_TYPE = 16;
 const HEADER_LINE = 20;
 const HEADER_HEIGHT = HEADER_PAD * 2 + HEADER_LINE;
 const FOOTER_BUTTON: React.CSSProperties = { transition: 'none' };
-const DISABLED_COMMIT: React.CSSProperties = { ...FOOTER_BUTTON, backgroundColor: '#2a2a2a', color: '#6a6a6a', opacity: 1 };
+const DISABLED_COMMIT: React.CSSProperties = { ...FOOTER_BUTTON, backgroundColor: 'var(--color-background-gray)', color: 'var(--color-text-disabled)', opacity: 1 };
 
 export interface GithubImportViewProps {
   state: GithubImportState;
@@ -163,7 +163,7 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
     <Text type="body" style={{ textWrap: 'balance', maxWidth: 420 }}>{t('github.existing', { repository: repo?.fullName ?? '' })}</Text>
     <Text type="supporting" style={{ overflowWrap: 'anywhere' }}>{existing}</Text>
   </VStack> : <>
-    {(notice ?? failureNote) && <VStack gap={2} align="start" style={{ padding: '12px 20px 0', flexShrink: 0 }}>{notice}{failureNote}</VStack>}
+    {(notice ?? failureNote) && <VStack gap={2} align="start" style={{ padding: 'var(--spacing-3) var(--spacing-5) 0', flexShrink: 0 }}>{notice}{failureNote}</VStack>}
     <RepositoryPicker repositories={visible} repositoryId={target?.id} locked={cloning} query={query} onQuery={setQuery}
       onSelect={selectRepository}
       empty={listed ? t('github.noMatch') : <Text type="supporting">{t('github.empty')}</Text>}
@@ -178,12 +178,12 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
 
   /* Every control in the flow carries its own arrow: a button's own `cursor` outranks the one the flow sets around it. */
   return <div style={{ ...FLOW_BOX, position: 'relative', overflow: 'hidden', userSelect: 'none', WebkitUserSelect: 'none', cursor: 'default' }} data-testid="github-import-flow">
-    <h2 style={{ margin: 0, padding: `${String(HEADER_PAD)}px 56px ${String(HEADER_PAD)}px 20px`, fontSize: HEADER_TYPE, fontWeight: 400, lineHeight: `${String(HEADER_LINE)}px`, color: '#f2f2f2', borderBottom: '0.5px solid #2c2c2c', flexShrink: 0 }}>
+    <h2 style={{ margin: 0, padding: `${String(HEADER_PAD)}px 56px ${String(HEADER_PAD)}px 20px`, fontSize: HEADER_TYPE, fontWeight: 400, lineHeight: `${String(HEADER_LINE)}px`, color: 'var(--color-text-primary)', borderBottom: '0.5px solid var(--color-border)', flexShrink: 0 }}>
       {t('github.import')}
     </h2>
     <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0 }} data-testid="github-import-body">{body}</div>
     <HStack justify="between" align="center" gap={3} width="100%" data-testid="github-import-actions"
-      style={{ padding: 20, borderTop: '0.5px solid #2c2c2c', flexShrink: 0, boxSizing: 'border-box', flexWrap: 'wrap' }}>
+      style={{ padding: 'var(--spacing-5)', borderTop: '0.5px solid var(--color-border)', flexShrink: 0, boxSizing: 'border-box', flexWrap: 'wrap' }}>
           <HStack gap={2} style={{ flexWrap: 'wrap' }}>
             {duplicate && <Button label={t('github.back')} variant="secondary" style={FOOTER_BUTTON} isDisabled={cloning}
               onClick={() => onCommand({ kind: 'list' })} data-testid="github-back" />}
