@@ -80,7 +80,8 @@ import { registerLogHandlers } from './log/ipc.js';
 import { flushAllDomains, reportStateFaultsTo } from './state/store.js';
 import { createQuitTeardown } from './quit-teardown.js';
 import { rememberWindow, restoreWindowOptions, wasMaximized } from './window/bounds.js';
-import { waitForFilledScreen, type FilledScreenOutcome } from './window/show-gate.js';
+import { createBootRun, type BootRun, type FilledScreenOutcome } from './window/show-gate.js';
+import { watchWindowBoot, type BootStep } from './window/boot.js';
 import { protectAppContents, everyRenderer, isAuxiliaryWindow, presentPrimaryWindow } from './window/host.js';
 import { appViewPreferences } from './window/preferences.js';
 import { registerTelemetryHandlers } from './telemetry/ipc.js';
@@ -93,10 +94,16 @@ import { gpuTelemetry } from './telemetry/gpu.js';
 import { devSwitches, rendererDevServerUrl } from './env/dev-switches.js';
 
 // Read before anything async, so `startup_ms` is what a user waits for.
-const processStartedAt = Date.now();
+const processStartedAt = performance.timeOrigin;
 // The leaves take what they need from above here, lowest first, before anything below runs.
 reportStateFaultsTo(log('state'));
 const bootLog = log('boot');
+const launchBoot = createBootRun();
+
+function bootStep(step: BootStep, run: BootRun = launchBoot): void {
+  const elapsedMs = Date.now() - processStartedAt;
+  bootLog.info('step completed', { boot_id: run.id, step, elapsed_ms: elapsedMs });
+}
 let runningLaunch: ReturnType<typeof trackRunningLaunch>;
 const identity = buildIdentity(OFFICIAL_BUILD);
 app.setName(OFFICIAL_BUILD ? (app.isPackaged ? identity.appId : 'Onlook Development') : identity.productName);
@@ -149,27 +156,40 @@ registerThumbnailScheme((schemes) =>
 const SHOW_WITHOUT_REPORT_MS = 4_000;
 
 // Every source, not the first: showing on whichever painted first is the half-filled window (ONL-2206).
-function showWhenFilled(sources: readonly Electron.WebContents[]): Promise<FilledScreenOutcome> {
-  const pending = new Set(sources);
-  return waitForFilledScreen(
-    {
-      onReport: (listener) => {
-        const handler = (event: Electron.IpcMainEvent): void => {
-          listener(event.sender);
-        };
-        on(IPC_SEND.uiReady, handler);
-        return () => off(IPC_SEND.uiReady, handler);
+function showWhenFilled(sources: readonly Electron.WebContents[], window: Electron.BaseWindow, show: () => void): void {
+  const lifetime = new AbortController();
+  window.once('closed', () => lifetime.abort());
+  const paintSource = window instanceof BrowserWindow ? window : undefined;
+  void watchWindowBoot(launchBoot, {
+    sources,
+    startedAt: processStartedAt,
+    timeoutMs: SHOW_WITHOUT_REPORT_MS,
+    signal: lifetime.signal,
+    step: bootStep,
+    phase: (phase, run) => bootLog.info('phase changed', { boot_id: run.id, phase, elapsed_ms: Date.now() - processStartedAt }),
+    show: (outcome) => finishBoot(outcome, show),
+    afterShow: (run) => finishBootBackground(run === launchBoot),
+    completed: (timing) => capture('app_boot_completed', timing),
+    ...(paintSource === undefined ? {} : {
+      onPaint: (listener: () => void) => {
+        paintSource.once('ready-to-show', listener);
+        return () => { paintSource.removeListener('ready-to-show', listener); };
       },
-      isExpectedSource: (source) => {
-        pending.delete(source as Electron.WebContents);
-        return pending.size === 0;
-      },
-      onRendererGone: (listener) => {
-        for (const source of sources) source.once('render-process-gone', listener);
-      },
+    }),
+    onReport: (listener) => {
+      const handler = (event: Electron.IpcMainEvent): void => {
+        listener(event.sender);
+      };
+      on(IPC_SEND.uiReady, handler);
+      return () => off(IPC_SEND.uiReady, handler);
     },
-    SHOW_WITHOUT_REPORT_MS,
-  );
+    onRendererGone: (listener) => {
+      for (const source of sources) source.once('render-process-gone', listener);
+      return () => {
+        for (const source of sources) source.removeListener('render-process-gone', listener);
+      };
+    },
+  });
 }
 
 // No session refresh under an agent run: the token read's Keychain prompt would hang it. Headless is decided here because no launcher can suppress `show()` from outside.
@@ -177,10 +197,34 @@ function finishBoot(bootOutcome: FilledScreenOutcome, show: () => void): void {
   const headless = devSwitches.agentHeadless !== undefined;
   if (!headless) show();
   noteAppShown({ startupMs: Date.now() - processStartedAt, bootOutcome });
+}
+
+function finishBootBackground(firstLaunch: boolean): void {
   startResourceSampling();
   void initializeOnlook();
-  if (headless) return;
-  void providerIdentity.refreshSession();
+  if (firstLaunch) {
+    measureLaunchEnvironment();
+  }
+  if (devSwitches.agentHeadless === undefined) void providerIdentity.refreshSession();
+}
+
+function measureGpu(): void {
+  gpuTelemetry.refresh(
+    () => app.getGPUInfo('basic'),
+    app.commandLine.hasSwitch('force_high_performance_gpu'),
+    (properties) => capture('gpu_measured', properties),
+  );
+}
+
+function measureLaunchEnvironment(): void {
+  app.on('gpu-info-update', measureGpu);
+  measureGpu();
+  void checkLaunchEnvironment({
+    platform: hostPlatform(), release: release(), arch: process.arch,
+    env: userEnv,
+    resolves: (bin, env) => hostExecutable(bin, tmpdir(), env) !== undefined,
+    run: (bin, args, env, signal) => runCli(bin, tmpdir(), args, { env, signal, timeoutMs: 5_000, maxBuffer: 16_384 }),
+  }).catch((error: unknown) => bootLog.warn('environment checks failed', { error }));
 }
 
 // `is.dev` is `!app.isPackaged`, so a shipped build cannot produce these hashes. `STUDIO_DIAGNOSTICS` is not gated on it: the node-pty check only fails packaged.
@@ -209,11 +253,11 @@ function createTabbedWindow(): TabHost {
   host.restoreSaved();
 
   // No `ready-to-show` here: a `BaseWindow` has no page and never emits it, so a show hung on it never happens.
-  void (async () => {
-    finishBoot(await showWhenFilled(host.firstPaintSources()), () => host.show());
+  showWhenFilled(host.firstPaintSources(), host.window, () => {
+    host.show();
     // Only once the window is up: a mint during boot competes with the surface the user is waiting for (ONL-2318).
     host.armSpare();
-  })();
+  });
 
   return host;
 }
@@ -232,14 +276,10 @@ function createWindow(): BrowserWindow {
       webviewTag: true,
     }),
   });
-  // `once`: the event fires again on every canvas guest paint, and `show()` on a visible window yanks the desktop back to Studio (ONL-1992).
-  window.once('ready-to-show', async () => {
-    const bootOutcome = await showWhenFilled([window.webContents]);
-    finishBoot(bootOutcome, () => {
+  showWhenFilled([window.webContents], window, () => {
       // Before `show()`, or the window appears at its restored rectangle and snaps.
       if (wasMaximized()) window.maximize();
       window.show();
-    });
   });
 
   // `getBounds()` reports the screen while maximized; persisting it makes un-maximizing restore fullscreen-sized forever.
@@ -268,6 +308,7 @@ function createWindow(): BrowserWindow {
 }
 
 void app.whenReady().then(() => {
+  bootStep('ready');
   // The second instance already called `app.quit()`; opening a window on the way out races the teardown.
   if (!hasSingleInstanceLock) return;
 
@@ -300,23 +341,11 @@ void app.whenReady().then(() => {
   setPreviewDiagnosticsRestorer(restoreProjectPreviewDiagnostics);
   setCrashContextRecorder(updateRunningContext);
   prepareTelemetry();
-  const measureGpu = (): void => gpuTelemetry.refresh(
-    () => app.getGPUInfo('basic'),
-    app.commandLine.hasSwitch('force_high_performance_gpu'),
-    (properties) => capture('gpu_measured', properties),
-  );
-  app.on('gpu-info-update', measureGpu);
+  bootStep('identity');
   app.once('will-quit', () => {
     app.removeListener('gpu-info-update', measureGpu);
     gpuTelemetry.stop();
   });
-  measureGpu();
-  void checkLaunchEnvironment({
-    platform: hostPlatform(), release: release(), arch: process.arch,
-    env: userEnv,
-    resolves: (bin, env) => hostExecutable(bin, tmpdir(), env) !== undefined,
-    run: (bin, args, env, signal) => runCli(bin, tmpdir(), args, { env, signal, timeoutMs: 5_000, maxBuffer: 16_384 }),
-  }).catch((error: unknown) => bootLog.warn('environment checks failed', { error }));
   registerLogHandlers((receive) => on(IPC_SEND.logLine, (_event, payload) => receive(payload)));
   installProcessHooks();
   setProcessCrashContextReader(readRunningContext);
@@ -345,6 +374,7 @@ void app.whenReady().then(() => {
   }
   // Before any host or window: a move quits this copy, and nothing it started should outlive it (ONL-2641).
   if (offerMoveToApplications()) return;
+  bootStep('recovery');
   registerIpcHandlers();
   registerDiagnosticsHandlers();
   installPerfProbe();
@@ -427,6 +457,7 @@ void app.whenReady().then(() => {
   initAutoUpdater();
   // Before the window: replacing Electron's stock menu is what restores ⌘C/⌘V (`menu/index.ts`).
   installApplicationMenu();
+  bootStep('handlers');
   if (instrumentHash() !== undefined) createWindow();
   else createTabbedWindow();
   // After the window: a marked bucket is never in the registry, so nothing can open it first (ONL-2152, ONL-2177).
