@@ -51,6 +51,7 @@
   "github.missing.refresh": "再読み込み",
   "github.missing.select": "アクセスを変更",
   "github.folder": "フォルダーから追加",
+  "github.accountChanged": "別のアカウントでサインインしたため、クローンを中止しました。",
   "github.error.network": "接続が切れました。もう一度お試しください。",
   "github.error.access": "GitHub のアクセス権が変更されました。アクセス権を確認してください。",
   "github.error.disk": "このリポジトリをクローンするための空き容量が足りません。空き容量を増やしてから、もう一度お試しください。",

@@ -14,7 +14,7 @@ import { Focused, noop, type Gallery } from './Showroom.js';
 const repository = { id: 1, fullName: 'github/docs', private: true, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
 const CONNECTED: GithubImportState = { ...EMPTY_GITHUB, enabled: true, connection: { status: 'connected', scopes: ['repo'], expiresAt: null }, repositories: [repository, ...['octocat/Hello-World', 'acme-design/checkout-flow', 'acme-design/design-system', 'yuki-tanaka/portfolio', 'acme-design/mobile-app'].map((fullName, index) => ({ ...repository, id: index + 2, fullName }))] };
 const SELECTED: GithubImportState = { ...CONNECTED, repositoryId: 1, branches: ['main', 'design-refresh'], destination: '/Documents', destinationChoice: 'documents' };
-const STATES = ['checking', 'connect', 'connecting', 'no-connection', 'waiting', 'reconnect', 'missing-scopes', 'forbidden', 'unavailable', 'unavailable-hover', 'unavailable-focus', 'unavailable-after-connect', 'rate-limited', 'token-lifetime', 'not-found', 'invalid-request', 'disabled', 'list', 'selected', 'archived', 'local', 'blocked-sso', 'blocked-approval', 'slow', 'empty', 'refreshing', 'connect-pending', 'clone-pending', 'list-hover', 'list-focus', 'existing', 'cloning', 'network', 'access', 'credential-failed', 'disk', 'empty-repo', 'cancelled', 'destination', 'existing-failed', 'cleanup', 'unknown', 'hover', 'focus'] as const;
+const STATES = ['checking', 'connect', 'connecting', 'no-connection', 'waiting', 'reconnect', 'missing-scopes', 'forbidden', 'unavailable', 'unavailable-hover', 'unavailable-focus', 'unavailable-after-connect', 'rate-limited', 'token-lifetime', 'not-found', 'invalid-request', 'disabled', 'list', 'selected', 'archived', 'local', 'blocked-sso', 'blocked-approval', 'slow', 'empty', 'refreshing', 'connect-pending', 'clone-pending', 'list-hover', 'list-focus', 'existing', 'cloning', 'network', 'access', 'credential-failed', 'disk', 'empty-repo', 'cancelled', 'destination', 'existing-failed', 'cleanup', 'unknown', 'account-changed', 'account-changed-list', 'hover', 'focus'] as const;
 const SURFACES = ['sources', 'sources-off', 'card', 'card-busy', 'onboarding', 'projects', 'projects-hover', 'projects-focus', 'settings', 'settings-checking', 'settings-unavailable', 'settings-unavailable-hover', 'settings-unavailable-focus', 'settings-dialog-checking', 'settings-lapsed', 'settings-connected', 'settings-disconnected', 'settings-connecting', 'settings-error', 'settings-error-hover', 'settings-error-focus'] as const;
 
 function stateFor(name: typeof STATES[number]): GithubImportState {
@@ -29,13 +29,17 @@ function stateFor(name: typeof STATES[number]): GithubImportState {
   if (name === 'unavailable-after-connect') return { ...EMPTY_GITHUB, enabled: true, connectionAttempted: true, connection: { status: 'unavailable', reason: 'provider_unavailable' } };
   if (name === 'disabled') return { ...EMPTY_GITHUB, enabled: true, connection: { status: 'disconnected' } };
   if (name === 'not-found' || name === 'invalid-request') return { ...EMPTY_GITHUB, enabled: true, connectionAttempted: true, connection: { status: name === 'not-found' ? 'not_found' : 'invalid_request' } };
+  /* The clone the previous account pressed, told where the picker lands after the reset: the connect screen, then the new list (ONL-3389). */
+  if (name === 'account-changed') return { ...EMPTY_GITHUB, enabled: true, connection: { status: 'disconnected' }, notice: 'account-changed' };
+  if (name === 'account-changed-list') return { ...CONNECTED, notice: 'account-changed' };
   if (name === 'list' || name === 'refreshing' || name === 'list-hover' || name === 'list-focus') return CONNECTED;
   if (name === 'empty') return { ...CONNECTED, repositories: [] };
   if (name === 'archived' || name === 'local') return { ...SELECTED, repositories: CONNECTED.repositories.map((repo) => repo.id === 1 ? { ...repo, archived: name === 'archived', onThisComputer: name === 'local' } : repo) };
   /* No listing answers with an organization-policy block today; the presentation stands ready behind the row state (ONL-3182). */
   if (name === 'blocked-sso' || name === 'blocked-approval') return { ...SELECTED, repositories: CONNECTED.repositories.map((repo) => repo.id === 1 ? { ...repo, access: name === 'blocked-sso' ? 'sso' as const : 'approval' as const } : repo) };
   if (name === 'slow') return { ...SELECTED, phase: 'cloning', cloneStage: 'slow', progress: 12 };
-  if (name === 'credential-failed') return { ...SELECTED, branches: [], phase: 'failed', failure: 'access', connection: { status: 'reconnect', reason: 'expired' } };
+  /* A clone whose token GitHub rejected: the account stays connected and the failure carries the way out (ONL-3389). */
+  if (name === 'credential-failed') return { ...SELECTED, branches: [], phase: 'failed', failure: 'access', recovery: 'reconnect' };
   if (name === 'empty-repo') return { ...SELECTED, branches: [], phase: 'failed', failure: 'empty' };
   if (name === 'existing') return { ...SELECTED, existingPath: '/registered/project' };
   if (name === 'cloning') return { ...SELECTED, phase: 'cloning', cloneStage: 'cloning', progress: 63 };

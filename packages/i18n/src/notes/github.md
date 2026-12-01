@@ -12,6 +12,7 @@
 - From `github.access`: The button opens GitHub in the browser, where the person chooses which repositories Onlook can see. The same button appears on the connection screen, after a failed clone and at the end of the list.
 - From `github.connect.body` and `github.noConnection`: Someone may read these after leaving the import half-finished, so they say where the person stands and what pressing the button does.
 - From `github.slow`: The clone is healthy, only big. It appears after a few seconds and never replaces a failure message.
+- From `github.accountChanged`: The account signed in to Onlook changed while a clone was running, so that clone is gone and its repository is not this account's to list. It is shown only to the account that replaced the one whose clone stopped, over whatever the picker shows them, and stays there until they press something; what to do next is already on that screen, so the line only says what happened.
 - From `github.blocked.sso` and `github.blocked.approval`: Organization policy blocks the clone itself, unlike `github.archived`, which only warns. The labels sit at a row's right edge and stay short.
 - From `github.import`: The dialog's title.
 - From `github.archived.body`: Archived repositories remain cloneable. GitHub prevents pushing changes; this is not an import failure.

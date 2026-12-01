@@ -67,6 +67,8 @@ import { createPictureLoads } from '../../chat/nextTaskPictures.js';
 import { attachFailureStatus } from '../../chat/composerStatus.js';
 import { composerControls, permissionModeControls } from '../../chat/composerControls.js';
 import { providerNotice } from '../../chat/providerNotice.js';
+import { connectionForChat } from '../../chat/connectionForChat.js';
+import { chatStrings } from '../../chat/chatStrings.js';
 import type { ProviderNotice } from '@studio/events';
 import { chatPanelProps, modelMenuFooter, type ComposerInput, type TranscriptInput } from '../../chat/panelProps.js';
 import { penRowStrings } from '../../chat/penRow.js';
@@ -619,7 +621,25 @@ const noConnection: Category = {
         <NoConnection connection={c.connection} strings={STRINGS} onRemedy={noop} onDismiss={noop} />
       </Panel>
     ),
-  })), ...(['setUpCodex', 'signInCodex'] as const).map((remedy) => ({
+  })), ...(['first-install', 'restore-failed'] as const).flatMap((scenario) => (['default', 'hover', 'focus'] as const).map((mode) => ({
+    id: `chat-connection-codex-${scenario}-${mode}`,
+    title: `ChatGPT · ${scenario} · ${mode}`,
+    render: () => (
+      <Panel>
+        <Focused selector={mode === 'default' ? undefined : '[data-testid="chat-connection-remedy"]'} hover={mode === 'hover'}>
+          <NoConnection
+            connection={connectionForChat(
+              { status: 'cli_missing', harness: 'codex' },
+              scenario === 'first-install' ? { status: 'idle' } : { status: 'failed', message: t('onboarding.setup.codex.detail.download') },
+            )}
+            strings={chatStrings(t('agent.name.codex'), 'codex', false)}
+            onRemedy={noop}
+            onDismiss={noop}
+          />
+        </Focused>
+      </Panel>
+    ),
+  }))), ...(['setUpCodex', 'signInCodex'] as const).map((remedy) => ({
     id: `chat-connection-busy-${remedy === 'setUpCodex' ? 'setup' : 'sign-in'}`,
     title: `ChatGPT · ${remedy} in progress`,
     render: () => (

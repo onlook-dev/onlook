@@ -51,6 +51,7 @@
   "github.missing.refresh": "Refresh",
   "github.missing.select": "Change access",
   "github.folder": "Use a folder instead",
+  "github.accountChanged": "You signed in to a different account, so the clone stopped.",
   "github.error.network": "The connection dropped. Try cloning again.",
   "github.error.access": "GitHub access changed. Review your permissions.",
   "github.error.disk": "Not enough space to clone this repository. Free up space and try again.",
