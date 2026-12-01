@@ -1417,6 +1417,8 @@ for (const coversOn of [false, true]) it(`names a crashed page without blaming i
 
 for (const coversOn of [false, true]) it(`Enter restarts the selected crashed Frame without opening chat (covers: ${String(coversOn)}, ONL-3415)`, async () => {
   seedFlags({ 'frame-covers': coversOn });
+  const pressed: unknown[] = [];
+  window.studio = { ...window.studio, telemetryEvent: (event) => { pressed.push(event); } };
   const guest = await mount();
   await loaded(guest);
   await act(async () => {
@@ -1433,11 +1435,51 @@ for (const coversOn of [false, true]) it(`Enter restarts the selected crashed Fr
   await act(async () => window.dispatchEvent(event));
   expect(event.defaultPrevented).toBe(true);
   expect(useCanvasStore.getState().inlineChat).toBeNull();
+  expect(pressed.filter((event) => (event as { event: string }).event === 'preview_recovery_pressed')).toEqual([{ event: 'preview_recovery_pressed', properties: { action: 'restart' } }]);
   const replacement = guests.at(-1)!;
   expect(replacement.element).not.toBe(guest.element);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
   await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
   await loaded(replacement);
   expect(container.querySelector('[data-frame-health="live"]')).not.toBeNull();
+});
+
+it('leaves Enter on a focused Frame toolbar button to its native activation', async () => {
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  const reload = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh fixture')!;
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => reload.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(false);
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+});
+
+it('keeps Enter opening chat on a selected live Frame', async () => {
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+});
+
+function NodeChatKeys() {
+  useInlineElementChat({ entry: 'orb' });
+  return null;
+}
+
+it('keeps Enter opening chat on a selected Artifact without a Frame navigation', async () => {
+  const doc = useCanvasStore.getState().doc!;
+  const browser = doc.nodes[FRAME_ID]!;
+  useCanvasStore.setState({
+    doc: { ...doc, nodes: { [FRAME_ID]: { ...browser, kind: 'artifact', content: { artifactId: 'artifact-study', title: 'Study', pagePath: 'pages/index.html' } } } },
+    overlay: {},
+    selectedNodeIds: [FRAME_ID],
+  });
+  root = createRoot(container);
+  await act(async () => root!.render(<NodeChatKeys />));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+  expect(useCanvasStore.getState().overlay).toEqual({});
 });
 
 for (const coversOn of [false, true]) it(`Enter keeps the pending destination when a Frame crashes during navigation (covers: ${String(coversOn)})`, async () => {

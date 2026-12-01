@@ -63,7 +63,9 @@ for (const { cover, actions, action, label } of RECOVERY) {
       let bubbledClicks = 0;
       await mount({ cover, actions, onAction: (pressedAction) => pressed.push(pressedAction) }, bubbledKeys, () => { bubbledClicks += 1; });
       const button = container!.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`)!;
-      await act(async () => button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      await act(async () => button.dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(false);
       expect(bubbledKeys).toEqual([]);
       expect(pressed).toEqual([]);
       await act(async () => button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));

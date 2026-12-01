@@ -17,8 +17,8 @@ const DATA: FrameNodeData = {
   currentUrl: URL,
   health: 'live',
   title: 'Home',
-  canGoBack: false,
-  canGoForward: false,
+  canGoBack: true,
+  canGoForward: true,
 };
 
 afterEach(async () => {
@@ -29,7 +29,7 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount(compact = false, onRefresh = () => {}) {
+async function mount(compact = false, onRefresh = () => {}, hasControls = true) {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -42,7 +42,7 @@ async function mount(compact = false, onRefresh = () => {}) {
         isAddressOccluded={false}
         compact={compact}
         isAccented={false}
-        hasControls
+        hasControls={hasControls}
         onRefresh={onRefresh}
         onAddressEditChange={(isEditing) => phases.push(isEditing)}
         refreshNonce={0}
@@ -62,8 +62,15 @@ it('keeps Reload reachable in a selected compact Frame toolbar', async () => {
   await mount(true, () => { reloads += 1; });
   const reload = container!.querySelector<HTMLButtonElement>('[data-testid="frame-reload"]');
   expect(reload).not.toBeNull();
+  expect(container!.querySelector('[data-testid="frame-back"]')).toBeNull();
+  expect(container!.querySelector('[data-testid="frame-forward"]')).toBeNull();
   await act(async () => reload!.click());
   expect(reloads).toBe(1);
+});
+
+it('does not add Reload to an unselected compact Frame toolbar', async () => {
+  await mount(true, () => {}, false);
+  expect(container!.querySelector('[data-testid="frame-reload"]')).toBeNull();
 });
 
 /** This DOM reports a typed value to React on the key events around it, so a keystroke carries all three. */

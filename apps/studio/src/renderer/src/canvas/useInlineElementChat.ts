@@ -445,6 +445,8 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.repeat) return;
+      if (event.target instanceof Element && event.target.closest('button, [role="button"], a[href]') !== null) return;
       const key = {
         key: event.key,
         shiftKey: event.shiftKey,
@@ -463,8 +465,10 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
       if (opensNodeChatOnKey(key, target)) {
         event.preventDefault();
         const frame = state.overlay[target];
-        if (frame?.load.phase === 'gone') state.retargetFrame(frameRecoveryUrl(frame), target);
-        else openNodeChat(target);
+        if (frame?.load.phase === 'gone') {
+          studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
+          state.retargetFrame(frameRecoveryUrl(frame), target);
+        } else openNodeChat(target);
         return;
       }
       if (!expandsOnKey({ ...key, record: shownRecord(state) })) return;
