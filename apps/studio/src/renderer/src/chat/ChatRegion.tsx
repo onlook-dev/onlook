@@ -50,6 +50,7 @@ import { chatStrings } from './chatStrings.js';
 import { createChatSession, INITIAL_CHAT_SESSION } from './chatSession.js';
 import { chatPanelProps, modelMenuFooter, PANEL_ICONS, setupNarration } from './panelProps.js';
 import { composerStatusFor } from './composerStatus.js';
+import { connectionForChat } from './connectionForChat.js';
 import { useAttachments } from './useAttachments.js';
 import { pickNextTask, releaseNextTask, sendTappedTask, useNextTaskPicks } from './nextTaskPick.js';
 import { BlankChatWelcome } from './BlankChatWelcome.js';
@@ -476,6 +477,7 @@ export function ChatRegion(): React.JSX.Element {
   const harnessId = session.state.harnessId ?? session.connection.harness;
   const setupClaude = useAgentSetupStore((state) => state.claude);
   const setupCodex = useAgentSetupStore((state) => state.codex);
+  const connection = connectionForChat(session.connection, setupCodex);
   const [setupOpen, setSetupOpen] = useState<HarnessId | null>(null);
   const otherHarness = harnessId === 'codex' ? 'claude' : 'codex';
   const otherReady = otherHarness === 'codex' ? isCodexConnected(setupCodex) : isClaudeConnected(setupClaude);
@@ -1269,7 +1271,7 @@ export function ChatRegion(): React.JSX.Element {
           state: session.state,
           workingRow,
           penActions,
-          connection: session.connection,
+          connection,
           strings,
           onMessageAction: messageAction,
           resolveImage,

@@ -79,7 +79,7 @@ function copyFor(connection: AgentConnection, strings: ChatStrings): ConnectionC
       case 'cli_missing':
         return {
           title: strings.connectionCodexMissingTitle,
-          body: strings.connectionCodexMissingBody,
+          body: connection.detail || strings.connectionCodexMissingBody,
           remedy: 'setUpCodex',
           remedyLabel: strings.connectionCodexMissingAction,
         };
