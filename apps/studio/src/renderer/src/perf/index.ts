@@ -228,7 +228,7 @@ export async function initPerfTelemetry(): Promise<void> {
     }, SLOW_REPORT_DELAY_MS);
   };
 
-  const recordInteractions = timed(chargeTyping, (entries: readonly ObservedEntry[]) => {
+  const recordInteractions = (entries: readonly ObservedEntry[]): void => {
     for (const raw of entries) {
       const { interactionId, startTime, duration, processingStart, processingEnd } = raw;
       if (!interactionId || startTime === undefined || duration === undefined) continue;
@@ -243,8 +243,8 @@ export async function initPerfTelemetry(): Promise<void> {
       const cell = raw.name?.startsWith('key') === true ? keystrokeCells.get(startTime) ?? typing.cellOf(interactionId) : undefined;
       if (cell !== undefined) typing.noteInteraction(cell, entry);
     }
-  });
-  const interactionObserver = new PerformanceObserver((list) => recordInteractions(list.getEntries() as ObservedEntry[]));
+  };
+  const interactionObserver = new PerformanceObserver(timed(chargeTyping, (list: PerformanceObserverEntryList) => recordInteractions(list.getEntries() as ObservedEntry[])));
   interactionObserver.observe({ type: 'event', durationThreshold: EVENT_TIMING_FLOOR_MS, buffered: true } as PerformanceObserverInit);
   observers.push(interactionObserver);
 
@@ -305,8 +305,8 @@ export async function initPerfTelemetry(): Promise<void> {
   };
 
   const flush = (): void => {
-    recordInteractions(interactionObserver.takeRecords() as ObservedEntry[]);
     const began = performance.now();
+    recordInteractions(interactionObserver.takeRecords() as ObservedEntry[]);
     const elapsed = began - openedAt;
     const replayRecording = isReplayRecording();
     if (typing.hasKeystrokes()) {

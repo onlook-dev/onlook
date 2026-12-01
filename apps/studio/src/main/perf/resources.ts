@@ -62,28 +62,40 @@ export function parsePs(output: string): PsRow[] {
   return rows;
 }
 
-export function parseWindowsResources(output: string): PsRow[] {
+export function parseWindowsResources(output: string, mainPid?: number): PsRow[] {
   const parsed: unknown = JSON.parse(output.replace(/^\uFEFF/, ''));
   if (parsed === null) return [];
   const rows = Array.isArray(parsed) ? parsed : [parsed];
-  return rows.map((value: unknown) => {
+  const number = (row: Record<string, unknown>, key: string): number => {
+    const value = row[key];
+    if ((typeof value !== 'number' && typeof value !== 'string') || value === '') throw new Error('Invalid resource process count');
+    const count = Number(value);
+    if (!Number.isFinite(count) || count < 0) throw new Error('Invalid resource process count');
+    return count;
+  };
+  const candidates = rows.map((value: unknown) => {
     if (value === null || typeof value !== 'object') throw new Error('Invalid resource process row');
     const row = value as Record<string, unknown>;
-    const number = (key: string): number => {
-      const value = row[key];
-      if ((typeof value !== 'number' && typeof value !== 'string') || value === '') throw new Error('Invalid resource process count');
-      const count = Number(value);
-      if (!Number.isFinite(count) || count < 0) throw new Error('Invalid resource process count');
-      return count;
-    };
-    if (typeof row['Name'] !== 'string') throw new Error('Invalid resource process label');
-    const pid = number('ProcessId');
-    const ppid = number('ParentProcessId');
+    const pid = number(row, 'ProcessId');
+    const ppid = number(row, 'ParentProcessId');
     if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) throw new Error('Invalid resource process id');
+    return { row, pid, ppid };
+  });
+  const byPid = new Map(candidates.map((candidate) => [candidate.pid, candidate]));
+  return candidates.filter((candidate) => {
+    if (mainPid === undefined) return true;
+    let cursor: typeof candidate | undefined = candidate;
+    for (let depth = 0; cursor !== undefined && depth < 64; depth += 1) {
+      if (cursor.pid === mainPid || cursor.ppid === mainPid) return true;
+      cursor = byPid.get(cursor.ppid);
+    }
+    return false;
+  }).map(({ row, pid, ppid }) => {
+    if (typeof row['Name'] !== 'string') throw new Error('Invalid resource process label');
     return {
       pid, ppid,
-      residentKb: number('WorkingSetSize') / 1024,
-      cpuSeconds: (number('KernelModeTime') + number('UserModeTime')) / 10_000_000,
+      residentKb: number(row, 'WorkingSetSize') / 1024,
+      cpuSeconds: (number(row, 'KernelModeTime') + number(row, 'UserModeTime')) / 10_000_000,
       exe: row['Name'].split(/[\\/]/).pop()!.replace(/\.exe$/i, '').toLowerCase(),
     };
   });

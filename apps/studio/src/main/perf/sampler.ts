@@ -69,7 +69,7 @@ export function readPs(execute = execFile, platform: NodeJS.Platform = hostPlatf
       if (error !== null) reject(Object.assign(error, { stderr }));
       else {
         try {
-          resolve((windows ? parseWindowsResources(stdout) : parsePs(stdout)).filter((row) => row.pid !== child.pid));
+          resolve((windows ? parseWindowsResources(stdout, process.pid) : parsePs(stdout)).filter((row) => row.pid !== child.pid));
         } catch (cause) {
           reject(cause);
         }
@@ -155,6 +155,15 @@ export function reportResourceSampleFailure(error: unknown): void {
   });
 }
 
+export function stopResourceSampling(): void {
+  if (samplingState.phase === 'reading' || samplingState.phase === 'waiting') samplingState.stop();
+}
+
+export function refreshResourceSampling(readers?: Parameters<typeof readResourceProcesses>[0]): void {
+  if (currentTelemetryConfig().enabled) startResourceSampling(readers);
+  else stopResourceSampling();
+}
+
 /** Telemetry on only: off, nothing is sampled. */
 export function startResourceSampling(readers?: Parameters<typeof readResourceProcesses>[0]): () => void {
   if (samplingState.phase === 'reading' || samplingState.phase === 'waiting') return samplingState.stop;
@@ -215,7 +224,6 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
   };
 
   samplingState = { phase: 'waiting', owner, baseline: undefined, stop };
-  electron.app.on('before-quit', stop);
   void sample(true);
   const first = setTimeout(() => {
     if (!isCurrent()) return;

@@ -37,6 +37,16 @@ describe('reading ps', () => {
     }
     expect(() => parseWindowsResources('not json')).toThrow();
   });
+  it('ignores unavailable Windows counters outside the app process tree', () => {
+    const rows = [
+      { ProcessId: 10, ParentProcessId: 1, Name: 'Onlook.exe', WorkingSetSize: '104857600', KernelModeTime: '0', UserModeTime: '0' },
+      { ProcessId: 11, ParentProcessId: 10, Name: 'cmd.exe', WorkingSetSize: '1048576', KernelModeTime: '0', UserModeTime: '0' },
+      { ProcessId: 12, ParentProcessId: 11, Name: 'claude.exe', WorkingSetSize: '52428800', KernelModeTime: '0', UserModeTime: '10000000' },
+      { ProcessId: 99, ParentProcessId: 1, Name: 'other.exe', WorkingSetSize: null, KernelModeTime: null, UserModeTime: null },
+    ];
+    expect(parseWindowsResources(JSON.stringify(rows), 10).map((row) => row.pid)).toEqual([10, 11, 12]);
+    expect(() => parseWindowsResources(JSON.stringify(rows), 99)).toThrow();
+  });
   it('parses each column and keeps only the executable’s basename', () => {
     const rows = parsePs(PS);
     expect(rows).toHaveLength(12);

@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import electron from 'electron';
+import { EventEmitter } from 'node:events';
 import type { execFile } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { makeStateRoot } from '@studio/fixtures';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
-import { readPs, readResourceProcesses, reportResourceSampleFailure, startResourceSampling } from './sampler.js';
+import { initTelemetry, onTelemetryIdentityChanged, peekQueueForTesting, refreshTelemetryConsent, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
+import { resetSettingsCache, setAnalyticsEnabled } from '../settings/state.js';
+import { readPs, readResourceProcesses, refreshResourceSampling, reportResourceSampleFailure, startResourceSampling, stopResourceSampling } from './sampler.js';
+import type { PsRow } from './resources.js';
+import { createQuitTeardown } from '../quit-teardown.js';
 
 function psCommand(error: Error | null, stdout = '', stderr = ''): typeof execFile {
   return ((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
@@ -66,6 +70,7 @@ describe('resource sample failures', () => {
       { ProcessId: 900001, ParentProcessId: process.pid, Name: 'CLAUDE.EXE', WorkingSetSize: '52428800', KernelModeTime: '10000000', UserModeTime: '40000000' },
       { ProcessId: 900002, ParentProcessId: process.pid, Name: 'Onlook.exe', WorkingSetSize: '26214400', KernelModeTime: '0', UserModeTime: '20000000' },
       { ProcessId: 900000, ParentProcessId: process.pid, Name: 'powershell.exe', WorkingSetSize: '10485760', KernelModeTime: '0', UserModeTime: '0' },
+      { ProcessId: 900003, ParentProcessId: 1, Name: 'other.exe', WorkingSetSize: null, KernelModeTime: null, UserModeTime: null },
     ];
     const calls: string[][] = [];
     const execute = ((file: string, args: string[], options: { windowsHide?: boolean }, callback: (error: null, stdout: string) => void) => {
@@ -127,14 +132,34 @@ describe('resource sample failures', () => {
     expect(sample.syncMs).toBeGreaterThanOrEqual(0);
   });
 
-  it('samples without a low-power API and recovers without publishing lifetime CPU as one sampling window', async () => {
+});
+
+describe('resource sampling lifecycle', () => {
+  let originalRoot: string | undefined;
+  let originalKey: string | undefined;
+  beforeEach(() => {
+    recordLinesForTesting();
     const stateRoot = makeStateRoot({ name: 'sampling-recovery' });
-    const originalRoot = process.env['STUDIO_STATE_ROOT'];
-    const originalKey = process.env['STUDIO_POSTHOG_KEY'];
+    originalRoot = process.env['STUDIO_STATE_ROOT'];
+    originalKey = process.env['STUDIO_POSTHOG_KEY'];
     process.env['STUDIO_STATE_ROOT'] = stateRoot;
     process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
+    resetSettingsCache();
     setAppForTesting({ getPath: () => stateRoot, getVersion: () => '0.0.0-test', getLocale: () => 'en-US', isPackaged: false });
     initTelemetry();
+  });
+  afterEach(() => {
+    resetLogForTesting();
+    resetTelemetryForTesting();
+    resetSettingsCache();
+    setAppForTesting(undefined);
+    if (originalRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
+    else process.env['STUDIO_STATE_ROOT'] = originalRoot;
+    if (originalKey === undefined) delete process.env['STUDIO_POSTHOG_KEY'];
+    else process.env['STUDIO_POSTHOG_KEY'] = originalKey;
+  });
+
+  it('samples without a low-power API and recovers without publishing lifetime CPU as one sampling window', async () => {
     const starts: (() => void)[] = [];
     const repeats: (() => void)[] = [];
     const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
@@ -146,13 +171,14 @@ describe('resource sample failures', () => {
       return { unref: () => undefined };
     }) as unknown as typeof setInterval);
     const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
-    Object.assign(electron.app, { on: () => electron.app });
+    Object.assign(electron.app, { on: () => electron.app, removeListener: () => electron.app });
     let clockMs = 0;
     const clock = spyOn(performance, 'now').mockImplementation(() => clockMs);
     let reads = 0;
     const settle = async (): Promise<void> => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); };
+    let stop: () => void = () => undefined;
     try {
-      startResourceSampling({
+      stop = startResourceSampling({
         readPs: async () => {
           reads += 1;
           if (reads === 1) throw new Error('startup probe failed');
@@ -194,17 +220,163 @@ describe('resource sample failures', () => {
       expect(recovered).toHaveLength(2);
       expect(recovered[1]?.properties).toMatchObject({ sample_count: 2, window_ms: 3_601_000, total_cpu_pct_min: 0, total_cpu_pct_max: 100 });
     } finally {
+      stop();
       timeout.mockRestore();
       interval.mockRestore();
       display.mockRestore();
       clock.mockRestore();
       Reflect.deleteProperty(electron.app, 'on');
-      resetTelemetryForTesting();
-      setAppForTesting(undefined);
-      if (originalRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
-      else process.env['STUDIO_STATE_ROOT'] = originalRoot;
-      if (originalKey === undefined) delete process.env['STUDIO_POSTHOG_KEY'];
-      else process.env['STUDIO_POSTHOG_KEY'] = originalKey;
+      Reflect.deleteProperty(electron.app, 'removeListener');
+    }
+  });
+
+  it('resource sampling owns one read, discards stopped results and cannot revive a superseded run', async () => {
+    const timers: (() => void)[] = [];
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+      timers.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setTimeout);
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void) => {
+      timers.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setInterval);
+    const clear = spyOn(globalThis, 'clearTimeout').mockImplementation(() => undefined);
+    const originalOn = Object.getOwnPropertyDescriptor(electron.app, 'on');
+    const originalRemove = Object.getOwnPropertyDescriptor(electron.app, 'removeListener');
+    const events = new EventEmitter();
+    Object.assign(electron.app, { on: events.on.bind(events), removeListener: events.removeListener.bind(events) });
+    const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => now);
+    const pending: ReturnType<typeof Promise.withResolvers<PsRow[]>>[] = [];
+    const readers = {
+      readPs: () => { const read = Promise.withResolvers<PsRow[]>(); pending.push(read); return read.promise; },
+      viewProcesses: () => [],
+      electronProcesses: () => [{ pid: process.pid, type: 'Browser', residentKb: 1024, cpuSeconds: 0 }],
+    };
+    const settle = async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); };
+    const reports = () => peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled');
+    let stop: () => void = () => undefined;
+    try {
+      stop = startResourceSampling(readers);
+      expect(startResourceSampling(readers)).toBe(stop);
+      events.emit('before-quit');
+      expect(clear).not.toHaveBeenCalled();
+      expect(events.listenerCount('before-quit')).toBe(0);
+      expect(pending).toHaveLength(1);
+      timers[0]!();
+      timers[1]!();
+      expect(pending).toHaveLength(1);
+      pending[0]!.resolve([]);
+      await settle();
+      now = 300_000;
+      timers[1]!();
+      timers[1]!();
+      expect(pending).toHaveLength(2);
+      pending[1]!.resolve([]);
+      await settle();
+      expect(reports()).toHaveLength(1);
+      now = 600_000;
+      timers[1]!();
+      pending[2]!.resolve([]);
+      await settle();
+      expect(reports()).toHaveLength(1);
+      now = 900_000;
+      timers[1]!();
+      const teardown = createQuitTeardown({ synchronous: [stopResourceSampling], drainChain: [], capMs: 800, onDone: () => undefined });
+      teardown.run();
+      teardown.run();
+      expect(events.listenerCount('before-quit')).toBe(0);
+      expect(reports()).toHaveLength(2);
+      expect(reports()[1]?.properties).toMatchObject({ sample_count: 1, window_ms: 300_000 });
+      expect(clear).toHaveBeenCalledTimes(2);
+      stop = startResourceSampling(readers);
+      expect(events.listenerCount('before-quit')).toBe(0);
+      pending[3]!.resolve([]);
+      await settle();
+      expect(reports()).toHaveLength(2);
+      timers[1]!();
+      expect(pending).toHaveLength(5);
+      stop();
+      expect(events.listenerCount('before-quit')).toBe(0);
+      pending[4]!.reject(new Error('cancelled baseline'));
+      await settle();
+      expect(reports()).toHaveLength(2);
+    } finally {
+      stop();
+      timeout.mockRestore(); interval.mockRestore(); clear.mockRestore(); clock.mockRestore(); display.mockRestore();
+      if (originalOn) Object.defineProperty(electron.app, 'on', originalOn);
+      else Reflect.deleteProperty(electron.app, 'on');
+      if (originalRemove) Object.defineProperty(electron.app, 'removeListener', originalRemove);
+      else Reflect.deleteProperty(electron.app, 'removeListener');
+    }
+  });
+
+  it('restarts resource reports with a fresh baseline after analytics consent is renewed', async () => {
+    const starts: (() => void)[] = [];
+    const repeats: (() => void)[] = [];
+    const timeout = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+      starts.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setTimeout);
+    const interval = spyOn(globalThis, 'setInterval').mockImplementation(((callback: () => void, milliseconds: number) => {
+      if (milliseconds === 300_000) repeats.push(callback);
+      return { unref() {} };
+    }) as unknown as typeof setInterval);
+    const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
+    let now = 0;
+    const clock = spyOn(performance, 'now').mockImplementation(() => now);
+    let reads = 0;
+    let cpuSeconds = 100;
+    let memory = 10;
+    const readers = {
+      readPs: async () => { reads += 1; return []; },
+      viewProcesses: () => [],
+      electronProcesses: () => [{ pid: process.pid, type: 'Browser', residentKb: memory * 1024, cpuSeconds }],
+    };
+    const settle = async () => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); };
+    const unsubscribe = onTelemetryIdentityChanged(() => refreshResourceSampling(readers));
+    try {
+      refreshResourceSampling(readers);
+      await settle();
+      now = 60_000;
+      cpuSeconds = 101;
+      starts.at(-1)!();
+      await settle();
+      now = 360_000;
+      cpuSeconds = 102;
+      memory = 999;
+      const oldTick = repeats.at(-1)!;
+      oldTick();
+      await settle();
+      expect(reads).toBe(3);
+      setAnalyticsEnabled(false);
+      refreshTelemetryConsent();
+      oldTick();
+      await settle();
+      expect(reads).toBe(3);
+      expect(peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled')).toHaveLength(0);
+      now = 400_000;
+      cpuSeconds = 900;
+      memory = 30;
+      setAnalyticsEnabled(true);
+      refreshTelemetryConsent();
+      await settle();
+      oldTick();
+      await settle();
+      expect(reads).toBe(4);
+      now = 460_000;
+      cpuSeconds = 901;
+      starts.at(-1)!();
+      await settle();
+      const reports = peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled');
+      expect(reads).toBe(5);
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.properties).toMatchObject({ sample_count: 1, window_ms: 60_000, browser_mb: 30, browser_mb_min: 30, browser_mb_max: 30, total_cpu_pct: 2 });
+    } finally {
+      unsubscribe();
+      stopResourceSampling();
+      timeout.mockRestore(); interval.mockRestore(); display.mockRestore(); clock.mockRestore();
     }
   });
 });

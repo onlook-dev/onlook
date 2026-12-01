@@ -50,4 +50,18 @@ describe('hourly resource reports', () => {
     reporter.sample(reading(10), 0);
     expect(reports).toEqual([]);
   });
+
+  it('bounds a report to twelve readings before an hour elapses', () => {
+    const reports: AppResourcesSample[] = [];
+    const reporter = createResourceReports((report) => reports.push(report));
+    reporter.sample(reading(999), 0);
+    for (let index = 1; index <= 11; index += 1) reporter.sample(reading(index), index * 1000);
+    expect(reports).toHaveLength(1);
+    reporter.sample(reading(12), 12_000);
+    expect(reports).toHaveLength(2);
+    expect(reports[1]).toMatchObject({ sample_count: 12, frame_mb_min: 1, frame_mb_max: 12 });
+    reporter.sample(reading(30), 13_000);
+    reporter.stop();
+    expect(reports[2]).toMatchObject({ sample_count: 1, frame_mb: 30, frame_mb_min: 30, frame_mb_max: 30 });
+  });
 });

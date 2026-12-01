@@ -9,20 +9,6 @@ export type InteractionSurface = (typeof INTERACTION_SURFACES)[number];
 export const INTERACTION_INPUTS = ['key', 'pointer'] as const;
 export type InteractionInput = (typeof INTERACTION_INPUTS)[number];
 
-/** What ran inside a long animation frame, folded from `invokerType` and `invoker`; the script's URL and function name never leave the page. */
-export const SCRIPT_CATEGORIES = [
-  'event_listener',
-  'message',
-  'animation_frame',
-  'timer',
-  'observer',
-  'promise',
-  'script_load',
-  'other',
-  'none',
-] as const;
-export type ScriptCategory = (typeof SCRIPT_CATEGORIES)[number];
-
 const SURFACE_TYPING_FIELDS = [
   'keystrokes',
   'from_50_to_100',

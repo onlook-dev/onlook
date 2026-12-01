@@ -6,6 +6,8 @@ Typing summaries attribute Event Timing entries only to captured, non-composing 
 
 Resource readings run every five minutes. The first reading is sent immediately; subsequent reports summarize up to twelve readings or one hour, with a partial report on shutdown. Existing memory, CPU, process-count, tab-count and webview-count fields hold medians; their `_min` and `_max` companions hold extrema. `sample_count` counts successful readings and `window_ms` sums their measured durations. Machine-state labels describe the latest reading. Windows reads process ids, parent ids, resident memory, cumulative CPU and executable basenames, never command lines or paths; only fixed process classes reach telemetry.
 
+Canceling quit leaves sampling active. Accepted quit flushes the partial report before telemetry shuts down. Turning analytics off stops sampling and discards unreported readings; turning it back on starts a fresh CPU baseline and report window.
+
 Utility exits carry an allowlisted `utility_service`, never the raw service name. Canvas reports retain per-window p50, p95 and p99 frame intervals. Per-window percentiles do not reconstruct exact pooled percentiles across windows.
 
 ## Workspace properties
