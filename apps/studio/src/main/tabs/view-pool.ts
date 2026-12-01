@@ -3,7 +3,7 @@ import { WebContentsView, type WebContents } from 'electron';
 import { IPC_SEND } from '@studio/events';
 import { setPageLifecycleState } from '../canvas/cdp.js';
 import { forgetCodeDirty, hasUnsavedCode } from '../code/dirty.js';
-import { captureError } from '../errors/index.js';
+import { captureError, recordNativeProcessCrash } from '../errors/index.js';
 import { onceView } from '../ipc/bridge.js';
 import { forgetTelemetryRenderer, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { abandonSetupForRenderer } from '../telemetry/setup-step.js';
@@ -169,10 +169,14 @@ export class TabViewPool {
         this.port.healthReported(tab);
         this.port.tabsChanged();
       },
-      report: (failure, reason, attempts) => captureError(new Error(`tab view renderer gone: ${failure.reason}`), {
-        owner: 'ours', subsystem: 'tabs', exit_reason: failure.reason, exit_code: failure.exitCode,
-        retry_reason: reason, retry_attempts: attempts,
-      }),
+      report: (failure, reason, attempts) => {
+        const outcome = { retry_reason: reason, retry_attempts: attempts };
+        if (failure.reason === 'crashed') {
+          void recordNativeProcessCrash({ process_class: 'tab', reason: 'crashed', exit_code: failure.exitCode }, outcome);
+        } else captureError(new Error(`tab view renderer gone: ${failure.reason}`), {
+          owner: 'ours', subsystem: 'tabs', exit_reason: failure.reason, exit_code: failure.exitCode, ...outcome,
+        });
+      },
     }, ready);
     held(tab).lifecycle = lifecycle;
     this.bind(tab, view, lifecycle);
@@ -189,6 +193,7 @@ export class TabViewPool {
     this.port.viewDiscarded(tab);
     const view = this.newView(false);
     view.setVisible(false);
+    this.window.attach(view);
     this.bind(tab, view, lifecycle);
     if (previous !== undefined) this.destroyView(previous);
     this.port.viewReplaced(tab);

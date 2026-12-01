@@ -3,7 +3,7 @@ import { TAB_FIRST_PAINT_TIMEOUT_MS } from './paint.js';
 import { unrefTimer } from './timers.js';
 
 interface Failure { reason: RendererGoneReason; exitCode: number }
-interface Attempt { owner: number; attempts: number; failure?: Failure }
+interface Attempt { owner: number; attempts: number; failure?: Failure; pendingFailure?: Failure }
 
 export type ViewLifecycleState =
   | (Attempt & { phase: 'creating'; timer?: ReturnType<typeof setTimeout> })
@@ -22,7 +22,13 @@ export class TabViewLifecycle {
     this.current = { phase: ready ? 'live' : 'creating', owner, attempts: 0 };
   }
 
-  get state(): ViewLifecycleState { return this.current; }
+  get state(): Readonly<ViewLifecycleState> { return this.current; }
+
+  defersStartupCrash(owner: number): boolean {
+    const state = this.current;
+    return state.owner === owner && (state.phase === 'creating' || state.phase === 'retrying' ||
+      (state.phase === 'failed' && state.attempts > 0));
+  }
 
   get recovery(): 'retrying' | 'failed' | undefined {
     if (this.current.phase === 'failed') return 'failed';
@@ -40,7 +46,7 @@ export class TabViewLifecycle {
     clearTimeout(previous.timer);
     this.current = { phase: 'live', owner, attempts: 0 };
     if (previous.failure === undefined) return;
-    this.port.report(previous.failure, 'recovered', previous.attempts);
+    if (previous.pendingFailure !== undefined) this.port.report(previous.pendingFailure, 'recovered', previous.attempts);
     this.port.changed();
   }
 
@@ -50,14 +56,15 @@ export class TabViewLifecycle {
     if (previous.phase === 'creating') clearTimeout(previous.timer);
     const failure = previous.failure ?? { reason, exitCode };
     const retries = reason === 'launch-failed' || (reason === 'crashed' && previous.phase === 'creating');
+    const pendingFailure = retries ? (reason === 'crashed' ? { reason, exitCode } : previous.pendingFailure ?? { reason, exitCode }) : previous.pendingFailure;
     if (!retries || previous.attempts >= 2) {
       this.current = { phase: 'failed', owner, attempts: previous.attempts, failure };
-      if (previous.failure !== undefined) this.port.report(failure, 'exhausted', previous.attempts);
+      if (pendingFailure !== undefined) this.port.report(pendingFailure, 'exhausted', previous.attempts);
       this.port.changed();
       return previous.failure !== undefined;
     }
     const retrying: Extract<ViewLifecycleState, { phase: 'retrying' }> = {
-      phase: 'retrying', owner, attempts: previous.attempts, failure,
+      phase: 'retrying', owner, attempts: previous.attempts, failure, pendingFailure,
       timer: unrefTimer(() => this.retry(retrying), previous.attempts === 0 ? 500 : 1500),
     };
     this.current = retrying;
@@ -68,7 +75,7 @@ export class TabViewLifecycle {
   private retry(previous: Extract<ViewLifecycleState, { phase: 'retrying' }>): void {
     if (this.current !== previous) return;
     if (!this.port.isCurrent(previous.owner)) { this.close(); return; }
-    this.createAttempt(previous.owner, previous.attempts + 1, previous.failure);
+    this.createAttempt(previous.owner, previous.attempts + 1, previous.failure, previous.pendingFailure);
   }
 
   reload(): void {
@@ -77,8 +84,8 @@ export class TabViewLifecycle {
     this.createAttempt(previous.owner, 0, previous.failure);
   }
 
-  private createAttempt(previousOwner: number, attempts: number, failure: Failure | undefined): void {
-    const creating: ViewLifecycleState = { phase: 'creating', owner: previousOwner, attempts, failure };
+  private createAttempt(previousOwner: number, attempts: number, failure: Failure | undefined, pendingFailure?: Failure): void {
+    const creating: ViewLifecycleState = { phase: 'creating', owner: previousOwner, attempts, failure, pendingFailure };
     this.current = creating;
     try {
       const owner = this.port.recreate();
@@ -86,7 +93,7 @@ export class TabViewLifecycle {
       this.current = { ...creating, owner, timer: unrefTimer(() => this.timedOut(owner), TAB_FIRST_PAINT_TIMEOUT_MS) };
     } catch {
       this.current = { phase: 'failed', owner: previousOwner, attempts, failure };
-      if (failure !== undefined) this.port.report(failure, 'exhausted', attempts);
+      if (pendingFailure !== undefined) this.port.report(pendingFailure, 'exhausted', attempts);
     }
     this.port.changed();
   }
@@ -95,7 +102,7 @@ export class TabViewLifecycle {
     const previous = this.current;
     if (!this.accepts(owner) || previous.phase !== 'creating') return;
     this.current = { phase: 'failed', owner, attempts: previous.attempts, failure: previous.failure };
-    if (previous.failure !== undefined) this.port.report(previous.failure, 'exhausted', previous.attempts);
+    if (previous.pendingFailure !== undefined) this.port.report(previous.pendingFailure, 'exhausted', previous.attempts);
     this.port.changed();
   }
 
@@ -104,6 +111,6 @@ export class TabViewLifecycle {
     if (previous.phase === 'gone') return;
     if (previous.phase === 'retrying' || previous.phase === 'creating') clearTimeout(previous.timer);
     this.current = { phase: 'gone', owner: previous.owner, attempts: previous.attempts };
-    if (previous.failure !== undefined && previous.phase !== 'failed') this.port.report(previous.failure, 'cancelled', previous.attempts);
+    if (previous.pendingFailure !== undefined) this.port.report(previous.pendingFailure, 'cancelled', previous.attempts);
   }
 }

@@ -31,6 +31,7 @@ function fakeView(id: number, log: string[] = []) {
 function rig(onPhase?: ViewPoolPort['viewPhase']) {
   const log: string[] = [];
   const phases: Parameters<ViewPoolPort['viewPhase']>[] = [];
+  const attached: WebContentsView[] = [];
   let shownId: string | undefined;
   let wakingId: string | undefined;
   const book = new TabBook(undefined);
@@ -39,7 +40,7 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
     body: { x: 0, y: 40, width: 800, height: 560 },
     quitting: false,
     chromeContents: { id: 1, isDestroyed: () => false },
-    attach: () => { log.push('attach'); },
+    attach: (view: WebContentsView) => { attached.push(view); log.push('attach'); },
     detach: () => { log.push('detach'); },
   };
   const port: ViewPoolPort = {
@@ -62,7 +63,7 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
     pool.adopt(tab, made.view);
     return { tab, contents: made.contents };
   };
-  return { book, pool, log, phases, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
+  return { book, pool, log, phases, attached, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
 }
 
 afterEach(() => { jest.useRealTimers(); });
@@ -165,14 +166,15 @@ describe('recovering a tab renderer', () => {
     let next = 0;
     const create = spyOn(subject.pool, 'newView').mockImplementation(() => replacements[next++]!.view);
     const report = spyOn(errors, 'captureError').mockImplementation(() => undefined);
-    spies.push(create, report);
+    const nativeReport = spyOn(errors, 'recordNativeProcessCrash').mockImplementation(() => undefined);
+    spies.push(create, report, nativeReport);
     const fail = (contents = initial.contents!, reason = 'launch-failed'): void => {
       contents.emit('render-process-gone', {}, { reason, exitCode: 18 });
     };
     const ready = (contents: ReturnType<typeof fakeView>['contents']): void => {
       contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
     };
-    return { ...subject, ...initial, replacements, create, report, fail, ready };
+    return { ...subject, ...initial, replacements, create, report, nativeReport, fail, ready };
   }
 
   it('recreates a launch-failed renderer after backoff and accepts only its current ready acknowledgement', () => {
@@ -220,6 +222,40 @@ describe('recovering a tab renderer', () => {
     ready(replacements[2]!.contents);
     expect(tab.lifecycle?.state.phase).toBe('live');
     expect(tab.health).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['recovered', 'exhausted', 'cancelled'] as const)('reports a crashed retry after a launch failure once when %s', (outcome) => {
+    const { pool, tab, replacements, report, nativeReport, fail, ready } = recoveryRig();
+    fail();
+    jest.advanceTimersByTime(500);
+    fail(replacements[0]!.contents, 'crashed');
+    if (outcome === 'cancelled') pool.release(tab);
+    else {
+      jest.advanceTimersByTime(1500);
+      if (outcome === 'recovered') ready(replacements[1]!.contents);
+      else fail(replacements[1]!.contents);
+    }
+    expect(report).not.toHaveBeenCalled();
+    expect(nativeReport).toHaveBeenCalledTimes(1);
+    expect(nativeReport.mock.calls[0]).toEqual([
+      { process_class: 'tab', reason: 'crashed', exit_code: 18 },
+      { retry_reason: outcome, retry_attempts: outcome === 'cancelled' ? 1 : 2 },
+    ]);
+    if (outcome === 'exhausted') {
+      pool.reload('a');
+      ready(replacements[2]!.contents);
+      expect(nativeReport).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('does not report an already-recorded live crash again after successful Reload', () => {
+    const { pool, contents, replacements, nativeReport, fail, ready } = recoveryRig();
+    ready(contents!);
+    fail(contents!, 'crashed');
+    pool.reload('a');
+    ready(replacements[0]!.contents);
+    expect(nativeReport).not.toHaveBeenCalled();
   });
 
   it('closing the tab during backoff cancels recreation and ignores late results', () => {
@@ -290,6 +326,23 @@ describe('recovering a tab renderer', () => {
     jest.advanceTimersByTime(30_000);
     expect(tab.lifecycle?.state.phase).toBe('gone');
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('attaches a replacement that recovers in the background without replacing the selected tab', () => {
+    const { book, enter, tab, replacements, attached, fail, ready } = recoveryRig();
+    const other = enter('b', 50);
+    const healthyView = other.tab.view;
+    fail();
+    book.select('b');
+    jest.advanceTimersByTime(500);
+    ready(replacements[0]!.contents);
+    expect(attached).toContain(replacements[0]!.view);
+    expect(book.selectedId).toBe('b');
+    expect(other.tab.view).toBe(healthyView);
+    expect(other.tab.health).toBeUndefined();
+    book.select('a');
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.view).toBe(replacements[0]!.view);
   });
 });
 
