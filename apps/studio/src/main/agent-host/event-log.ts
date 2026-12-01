@@ -6,6 +6,7 @@ import type {
   ToolStatus,
   ToolFileChange,
 } from '@studio/events';
+import { isRecord } from '@studio/events';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
 import { reportWrittenPaths } from './written-paths.js';
@@ -49,6 +50,24 @@ type ToolCall = {
   | { phase: 'provisional' | 'active' | 'ending'; input: unknown; presentation: ReturnType<EventPresentation['present']>; startedAt?: number; waitedMs: number }
   | { phase: 'ended'; outcome: ToolStatus | 'sign-in' }
 );
+
+function replayToolInput(name: string | undefined, input: unknown): unknown {
+  if (!['Write', 'Edit', 'MultiEdit', 'Delete', 'fileChange'].includes(name ?? '') || !isRecord(input)) return input;
+  const retained = { ...input };
+  delete retained['content'];
+  delete retained['old_string'];
+  delete retained['new_string'];
+  delete retained['edits'];
+  if (Array.isArray(retained['changes'])) {
+    retained['changes'] = retained['changes'].map((change: unknown) => {
+      if (!isRecord(change)) return change;
+      const metadata = { ...change };
+      delete metadata['diff'];
+      return metadata;
+    });
+  }
+  return retained;
+}
 
 function completeStringFields(partialJson: string): Record<string, string> {
   const fields: Record<string, string> = {};
@@ -246,6 +265,7 @@ export class EventLog {
 
   private restoreRows(rows: readonly StudioEvent[]): void {
     const open = new Map<string, { name: string; kind: ToolKind }>();
+    const toolNames = new Map<string, string>();
     const blocks = new Map<string, { kind: BlockKind; text: string }>();
     const unsettled = new Set<string>();
     for (const row of rows) {
@@ -264,6 +284,8 @@ export class EventLog {
         eventId: `e${++this.eventCounter}`,
         seq: ++this.seq,
       } as StudioEvent;
+      if (full.type === 'tool.start') toolNames.set(full.toolCallId, full.name);
+      if (full.type === 'tool.start' || full.type === 'tool.update') full.input = replayToolInput(toolNames.get(full.toolCallId), full.input);
       this.events.push(full);
       this.emit(full);
       if (full.type === 'text.start' || full.type === 'thinking.start') blocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', text: '' });
@@ -324,6 +346,8 @@ export class EventLog {
         for (const other of this.streamedBlocks.values()) other.firstDelta = Math.min(other.firstDelta, block.firstDelta);
       }
     }
+    if (event.type === 'tool.start') event = { ...event, input: replayToolInput(event.name, event.input) };
+    if (event.type === 'tool.update' && event.input !== undefined) event = { ...event, input: replayToolInput(this.toolName(event.toolCallId), event.input) };
     const full = {
       ...event,
       sessionId: this.sessionId,

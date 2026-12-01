@@ -64,15 +64,53 @@ it('releases terminal tool inputs even when the provider announces late', () => 
   log.beginTurn();
   log.ensureToolStart('write', 'Write', { file_path: '/tmp/example.txt', content: 'body'.repeat(10_000) }, 'in_progress', { source: 'assistant' });
   log.endTool('write', 'completed');
+  expect(JSON.stringify(log.events)).not.toContain('bodybody');
+  expect(log.events.find(event => event.type === 'tool.start')).toMatchObject({ input: { file_path: '/tmp/example.txt' } });
+  expect(log.events.find(event => event.type === 'tool.end')).toMatchObject({ additions: 1 });
   const calls = Reflect.get(log, 'toolCalls') as Map<string, { phase: string; input?: unknown }>;
   expect(calls.get('write')?.phase).toBe('ended');
   expect(calls.get('write')?.input).toBeUndefined();
   log.ensureToolStart('write', 'Write', { content: 'late body' }, 'in_progress', { source: 'assistant' });
   expect(calls.get('write')?.input).toBeUndefined();
+  expect(JSON.stringify(log.events)).not.toContain('late body');
   log.beginTurn();
   expect(calls.size).toBe(0);
   log.ensureToolStart('write', 'Write', { content: 'late body' }, 'in_progress', { source: 'assistant' });
   expect(calls.size).toBe(0);
+});
+
+it.each([
+  ['Write', { file_path: 'file.txt', content: 'discarded file body' }],
+  ['Edit', { file_path: 'file.txt', old_string: 'discarded file body', new_string: 'replacement file body' }],
+  ['MultiEdit', { file_path: 'file.txt', edits: [{ old_string: 'discarded file body', new_string: 'replacement file body' }] }],
+  ['fileChange', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-discarded file body\n+replacement file body' }] }],
+  ['fileChange', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'add' }, diff: '@@ -0,0 +1 @@\n+discarded file body' }] }],
+  ['fileChange', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'delete' }, diff: '@@ -1 +0,0 @@\n-discarded file body' }] }],
+] as const)('does not publish or restore file bodies from %s inputs', (name, input) => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'file-input', cwd: CWD, presentation: APPSERVER_PRESENTATION, emit: event => emitted.push(event) });
+  const originalInput = JSON.stringify(input);
+  log.ensureToolStart('file', name, input, 'in_progress', { source: 'assistant' });
+  log.push({ type: 'tool.update', toolCallId: 'file', input });
+  log.endTool('file', 'completed');
+  expect(JSON.stringify(emitted)).not.toContain('file body');
+  expect(JSON.stringify(input)).toBe(originalInput);
+  const start = emitted.find(event => event.type === 'tool.start');
+  expect(start?.type === 'tool.start' ? start.fileChanges : []).toHaveLength(1);
+  const legacy = emitted.map(event => event.type === 'tool.start' || event.type === 'tool.update' ? { ...event, input } : event);
+  const restored = new EventLog({ sessionId: 'restored-file', cwd: CWD, emit: () => {} });
+  restored.restore(legacy);
+  expect(JSON.stringify(input)).toBe(originalInput);
+  expect(JSON.stringify(restored.events)).not.toContain('file body');
+  expect(foldSessionState(restored.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('keeps approval arguments and completed activity inputs for non-file tools', () => {
+  const log = new EventLog({ sessionId: 'other-input', cwd: CWD, emit: () => {} });
+  const input = { arguments: { content: 'approval detail' }, content: 'activity detail' };
+  log.ensureToolStart('other', 'mcp__example__action', input, 'pending', { source: 'permission' });
+  log.endTool('other', 'completed');
+  expect(log.events.find(event => event.type === 'tool.start')).toMatchObject({ input });
 });
 
 it('owns a tool ending through synchronous reentry and releases its input', () => {
@@ -374,7 +412,7 @@ describe('announce-once', () => {
     }
 
     expect(starts[0]?.input).toEqual({ file_path: path });
-    expect(updates[0]?.input).toEqual({ file_path: path, old_string: 'a', new_string: 'b\nc' });
+    expect(updates[0]?.input).toEqual({ file_path: path });
     expect(updates[0]?.title).toBe('Edit');
     expect(updates[0]?.target).toBe('src/app.ts');
 
