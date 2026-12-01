@@ -97,6 +97,12 @@
     }
   }
 
+  @container (width < 88px) or (height < 36px) {
+    .frame-failure-action {
+      display: none;
+    }
+  }
+
   .frame-scrollbar {
     width: 16px;
     z-index: var(--studio-layer-base);

@@ -177,6 +177,7 @@ const RECOVERY_SIZES = [
   { id: 'desktop-quarter', title: 'Desktop, 25%', width: 360, height: 225 },
   { id: 'desktop-half', title: 'Desktop, 50%', width: 720, height: 450 },
   { id: 'tiny', title: 'Tiny, toolbar fallback', width: 48, height: 60 },
+  { id: 'tiny-short', title: 'Short, toolbar fallback', width: 98, height: 40 },
 ] as const;
 
 type RecoverySurface = 'cover-crash' | 'cover-nothing' | 'legacy';
@@ -201,13 +202,14 @@ function RecoverySample({ surface, still, width, height }: { surface: RecoverySu
 
 const recoveryStories = (['cover-crash', 'cover-nothing', 'legacy'] as const).flatMap((surface) => RECOVERY_SIZES.map(({ id, title, width, height }) => {
   const storyId = `canvas-frame-recovery-${surface}-${id}`;
-  const stills: RecoveryStill[] = id === 'tiny' ? ['default'] : ['default', 'hover', 'focus'];
+  const tiny = width < 96 || height < 44;
+  const stills: RecoveryStill[] = tiny ? ['default'] : ['default', 'hover', 'focus'];
   if (surface === 'legacy') stills.push('unavailable', 'failed', 'pending');
   if (surface === 'cover-nothing' && width >= 360) stills.push('disabled', 'error');
   return {
     id: storyId,
     title: `${surface}: ${title} (${String(width)}×${String(height)})`,
-    note: id === 'tiny' ? 'The selected Frame toolbar owns recovery when the cover is too small; see the compact toolbar stories.' : 'Default, hover and keyboard focus; unavailable, request failure and pending states where supported.',
+    note: tiny ? 'The selected Frame toolbar owns recovery when the cover is too small; see the compact toolbar stories.' : 'Default, hover and keyboard focus; unavailable, request failure and pending states where supported.',
     wide: true,
     render: () => (
       <div data-testid={`${storyId}-matrix`} style={{ display: 'flex', flexWrap: 'wrap', gap: 24, maxWidth: 1504, padding: 24, background: 'var(--studio-ground)' }}>
