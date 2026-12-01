@@ -169,7 +169,7 @@ export function FrameNode({
     }),
   );
   const isChromeCompactNow = useFlowStore((state) =>
-    isChromeCompact((width ?? 0) * state.transform[2]),
+    isChromeCompact((width ?? 0) * state.transform[2], selected),
   );
   const discarded = useTabFrames((state) => state.discarded);
   const discardEpoch = useTabFrames((state) => state.epoch);
