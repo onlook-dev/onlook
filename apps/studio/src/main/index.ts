@@ -88,6 +88,8 @@ import { broadcastToRenderers } from './tabs/broadcast.js';
 import { createTabHost, tabHost, type TabHost } from './tabs/host.js';
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
+import { gpuSwitch } from './env/gpu.js';
+import { gpuTelemetry } from './telemetry/gpu.js';
 import { devSwitches, rendererDevServerUrl } from './env/dev-switches.js';
 
 // Read before anything async, so `startup_ms` is what a user waits for.
@@ -103,6 +105,8 @@ app.setName(OFFICIAL_BUILD ? (app.isPackaged ? identity.appId : 'Onlook Developm
 const cdpPort = diagnosticsPort();
 if (cdpPort) app.commandLine.appendSwitch('remote-debugging-port', cdpPort);
 applyChromiumLanguage();
+const requestedGpuSwitch = gpuSwitch(process.platform, process.arch, app.runningUnderARM64Translation);
+if (requestedGpuSwitch !== undefined) app.commandLine.appendSwitch(requestedGpuSwitch);
 
 // Chromium throttles a never-shown window's renderers until `executeJavaScript` stops answering and a frame capture never settles; Playwright's launcher passes these, a hand-run one does not (ONL-2374, ONL-2311).
 if (devSwitches.agentHeadless !== undefined) {
@@ -296,6 +300,17 @@ void app.whenReady().then(() => {
   setPreviewDiagnosticsRestorer(restoreProjectPreviewDiagnostics);
   setCrashContextRecorder(updateRunningContext);
   prepareTelemetry();
+  const measureGpu = (): void => gpuTelemetry.refresh(
+    () => app.getGPUInfo('basic'),
+    app.commandLine.hasSwitch('force_high_performance_gpu'),
+    (properties) => capture('gpu_measured', properties),
+  );
+  app.on('gpu-info-update', measureGpu);
+  app.once('will-quit', () => {
+    app.removeListener('gpu-info-update', measureGpu);
+    gpuTelemetry.stop();
+  });
+  measureGpu();
   void checkLaunchEnvironment({
     platform: hostPlatform(), release: release(), arch: process.arch,
     env: userEnv,
@@ -335,6 +350,7 @@ void app.whenReady().then(() => {
   installPerfProbe();
   // Before the agent host, which consults the workspace registry on every `session.start` (ONL-1829).
   registerWorkspaceHandlers({
+    focusOpen: (viewId, workspacePath) => tabHost()?.focusProjectOpen(viewId, workspacePath) ?? false,
     reserveOpen: (viewId, workspacePath) => tabHost()?.reserveProjectOpen(viewId, workspacePath) ?? false,
     releaseOpen: (viewId, workspacePath) => tabHost()?.releaseProjectOpen(viewId, workspacePath),
   });

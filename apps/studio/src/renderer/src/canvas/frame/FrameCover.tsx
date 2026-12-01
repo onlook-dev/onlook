@@ -47,6 +47,7 @@ const TITLE: Record<CoverState, StringKey> = {
   stopped: 'frame.covers.stopped.title',
   nothing: 'frame.covers.nothing.title',
   'page-failed': 'frame.covers.pageFailed.title',
+  'page-crashed': 'frame.covers.pageCrashed.title',
   'own-server': 'frame.covers.ownServer.title',
   'port-taken': 'frame.covers.portTaken.title',
   container: 'frame.covers.container.title',
@@ -55,6 +56,7 @@ const TITLE: Record<CoverState, StringKey> = {
 const BODY: Partial<Record<CoverState, StringKey>> = {
   stopped: 'frame.covers.stopped.body',
   nothing: 'frame.covers.nothing.body',
+  'page-crashed': 'frame.covers.pageCrashed.body',
   'own-server': 'frame.covers.ownServer.body',
   'port-taken': 'frame.covers.portTaken.body',
   container: 'frame.covers.container.body',
@@ -161,6 +163,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
                 className="nodrag nopan"
                 style={{ maxWidth: COLUMN, pointerEvents: 'auto' }}
                 onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
               >
                 {shown.map((action) =>
                   action === 'ask-agent' ? (

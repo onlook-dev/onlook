@@ -79,11 +79,11 @@ function pushFrameFacts(): void {
   const frames: FrameFacts[] = [];
   for (const node of Object.values(doc.nodes)) {
     const overlay = node.kind === 'artifact' ? undefined : state.overlay[node.id];
-    const facts: Pick<FrameFacts, 'currentUrl' | 'health' | 'title'> & { loadFailed: boolean } | undefined = node.kind === 'artifact'
-      ? { currentUrl: artifactPageUrl(node.content.artifactId, node.content.pagePath ?? ARTIFACT_FIRST_PAGE_PATH), health: guestIds.has(node.id) ? 'live' as const : 'loading' as const, title: node.content.title, loadFailed: false }
+    const facts: Pick<FrameFacts, 'currentUrl' | 'health' | 'title'> & { loadFailed: boolean; crashed: boolean } | undefined = node.kind === 'artifact'
+      ? { currentUrl: artifactPageUrl(node.content.artifactId, node.content.pagePath ?? ARTIFACT_FIRST_PAGE_PATH), health: guestIds.has(node.id) ? 'live' as const : 'loading' as const, title: node.content.title, loadFailed: false, crashed: false }
       : overlay === undefined
         ? undefined
-        : { currentUrl: overlay.currentUrl, health: frameHealthOf(overlay.load), title: overlay.title, loadFailed: frameLoadFailureOf(overlay.load) !== undefined };
+        : { currentUrl: overlay.currentUrl, health: frameHealthOf(overlay.load), title: overlay.title, loadFailed: frameLoadFailureOf(overlay.load) !== undefined, crashed: overlay.load.phase === 'gone' };
     if (!facts) continue;
     const webContentsId = guestIds.get(node.id);
     frames.push({
@@ -95,6 +95,7 @@ function pushFrameFacts(): void {
       ...(webContentsId !== undefined ? { webContentsId } : {}),
       ...(overlay?.target === undefined ? {} : { targetUrl: overlay.target.url }),
       ...(facts.loadFailed ? { loadFailed: true as const } : {}),
+      ...(facts.crashed ? { crashed: true as const } : {}),
     });
   }
 

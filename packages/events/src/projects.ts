@@ -71,9 +71,11 @@ export type ProjectImportOutcome =
 
 export interface OpenProjectRequest {
   workspacePath: string;
+  background?: boolean;
 }
 
 export type OpenProjectResult =
+  | { ok: true; focused: true }
   | {
       ok: true;
       workspace: WorkspaceCreated;

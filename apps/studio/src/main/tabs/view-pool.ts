@@ -36,6 +36,7 @@ const held = (tab: Tab): Held => tab as Held;
 
 /** What the pool asks of, and tells, the pieces that decide what is on screen and which Projects are opening. */
 export interface ViewPoolPort {
+  viewPhase(tab: Tab, owner: number, phase: 'frozen' | 'thawing' | 'live'): void;
   /** The Tab on screen, which is never put to sleep or discarded. */
   shownId(): string | undefined;
   /** The Tab a press is waking, which is not put back to sleep. */
@@ -156,11 +157,13 @@ export class TabViewPool {
   /** The Tab's renderer from here on, watched for the ways a renderer fails. */
   adopt(tab: Tab, view: WebContentsView): void {
     held(tab).view = view;
+    this.port.viewPhase(tab, view.webContents.id, 'thawing');
     this.observeHealth(tab, view);
   }
 
   /** The Tab's renderer is gone or dead; the Tab is cold until the next `adopt`. */
   release(tab: Tab): void {
+    if (tab.view !== undefined) this.port.viewPhase(tab, tab.view.webContents.id, 'frozen');
     delete held(tab).view;
     delete held(tab).health;
   }
@@ -185,6 +188,7 @@ export class TabViewPool {
     observeTabHealth(contents, { isLive: () => this.book.tabById(tab.id) === tab && tab.view === view, health: () => tab.health, setHealth, projectFields: workspaceProperties });
     contents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
       if (isMainFrame) {
+        if (this.book.tabById(tab.id) === tab && tab.view === view) this.port.viewPhase(tab, contents.id, 'thawing');
         this.port.viewReleased(contents.id);
         forgetCodeDirty(contents.id);
       }
@@ -200,7 +204,10 @@ export class TabViewPool {
 
   async resume(tab: Tab): Promise<void> {
     const idle = tab.idle;
+    const view = tab.view;
+    if (idle !== undefined && view !== undefined) this.port.viewPhase(tab, view.webContents.id, 'thawing');
     await idle?.wake();
+    if (this.book.tabById(tab.id) === tab && tab.view === view && view !== undefined) this.port.viewPhase(tab, view.webContents.id, 'live');
     if (tab.idle === idle) delete held(tab).idle;
   }
 
@@ -215,7 +222,11 @@ export class TabViewPool {
     const idle = createTabIdle({
       canSleep,
       frames: (discarded) => setTabFramesDiscarded(view.webContents, discarded),
-      lifecycle: (state) => setPageLifecycleState(view.webContents, state),
+      lifecycle: async (state) => {
+        if (state === 'active' && this.book.tabById(id) === tab && tab.view === view) this.port.viewPhase(tab, view.webContents.id, 'thawing');
+        await setPageLifecycleState(view.webContents, state);
+        if (state === 'frozen' && this.book.tabById(id) === tab && tab.view === view) this.port.viewPhase(tab, view.webContents.id, 'frozen');
+      },
       fallback: (error) => {
         logger.warn('freezing an idle tab failed; cooling its view', { tab_id: id, error });
         this.teardown(id);

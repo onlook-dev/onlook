@@ -1,0 +1,117 @@
+import { takeComplaints } from '../../testing/dom.js';
+import { afterEach, expect, it } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { FrameToolbar } from './FrameToolbar.js';
+import { useCanvasStore } from '../store.js';
+import type { FrameNodeData } from '../model.js';
+
+const URL = 'http://localhost:3000/';
+let root: Root | undefined;
+let container: HTMLDivElement | undefined;
+const phases: boolean[] = [];
+
+const DATA: FrameNodeData = {
+  name: 'Home',
+  homeUrl: URL,
+  currentUrl: URL,
+  health: 'live',
+  title: 'Home',
+  canGoBack: false,
+  canGoForward: false,
+};
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  container?.remove();
+  root = undefined;
+  phases.length = 0;
+  expect(takeComplaints()).toEqual([]);
+});
+
+async function mount() {
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(
+      <FrameToolbar
+        frameId="frame-a"
+        data={DATA}
+        webviewRef={{ current: null }}
+        isAddressOccluded={false}
+        compact={false}
+        isAccented={false}
+        hasControls
+        onRefresh={() => {}}
+        onAddressEditChange={(isEditing) => phases.push(isEditing)}
+        refreshNonce={0}
+      />,
+    );
+  });
+  const pill = container.querySelector<HTMLElement>('[data-testid="frame-url"]');
+  // A `mock.module` replaces a module for the whole process, so a run that loads FrameNode's tests first renders their stand-in here.
+  if (pill === null) throw new Error('FrameToolbar was replaced by another file’s mock: run this file on its own, as the unit runner does');
+  return pill;
+}
+
+const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
+
+/** This DOM reports a typed value to React on the key events around it, so a keystroke carries all three. */
+async function type(text: string) {
+  const input = field()!;
+  await act(async () => {
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: text.at(-1)!, bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: text.at(-1)!, bubbles: true }));
+  });
+}
+
+async function openField() {
+  const pill = await mount();
+  await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(field() === null).toBe(false);
+  expect(phases).toEqual([true]);
+}
+
+it('tells the node the address is open, and that it has closed again on Escape', async () => {
+  await openField();
+  await type('http://localhost:3000/next');
+  expect(phases).toEqual([true]);
+  await act(async () => { field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+  expect(field() === null).toBe(true);
+  expect(phases).toEqual([true, false]);
+});
+
+it('closes the address on a commit and on a blur, and abandons what blur left', async () => {
+  const committed: string[] = [];
+  useCanvasStore.setState({ commitAddress: (_id, url) => { committed.push(url); } });
+  await openField();
+  await type('localhost:4000/shop');
+  await act(async () => { field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  expect(committed).toEqual(['http://localhost:4000/shop']);
+  expect(phases).toEqual([true, false]);
+
+  await act(async () => { container!.querySelector<HTMLElement>('[data-testid="frame-url"]')!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  await act(async () => { field()!.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
+  expect(field() === null).toBe(true);
+  expect(committed).toEqual(['http://localhost:4000/shop']);
+  expect(phases).toEqual([true, false, true, false]);
+});
+
+it('keeps an unparseable address open, with what was typed', async () => {
+  await openField();
+  await type('   ');
+  await act(async () => { field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
+  expect(field()?.value).toBe('   ');
+  expect(phases).toEqual([true]);
+});
+
+it('reports the address closed when the bar leaves with it open', async () => {
+  await openField();
+  await act(async () => { root?.unmount(); });
+  root = undefined;
+  expect(phases).toEqual([true, false]);
+});

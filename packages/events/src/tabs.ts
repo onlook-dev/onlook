@@ -21,6 +21,7 @@ export const MAX_PROJECT_TABS = 9;
 
 export interface TabsState {
   tabs: TabSummary[];
+  chrome?: ChromeSlotsPush;
   activeId?: string;
   canCreate: boolean;
   isHome: boolean;
@@ -58,6 +59,7 @@ export interface ChromeSlots {
 export interface ChromeSlotsPush {
   tabId: string;
   slots: ChromeSlots;
+  phase?: 'thawing' | 'live';
 }
 
 export type ChromeSlotAction =
