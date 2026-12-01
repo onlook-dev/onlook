@@ -11,7 +11,7 @@ import { t } from '@studio/i18n';
 import { notificationAction, notificationLine, noticeName } from '@studio/i18n/notifications';
 import { RepositoryAvatar } from '../github-import/RepositoryAvatar.js';
 import { studio } from '../bridge.js';
-import { hasNoticeStage, showStageNotice } from './stageNotice.js';
+import { canTakeActionNotice, showStageNotice } from './stageNotice.js';
 
 export interface NotificationControls {
   preference: NotificationPreference;
@@ -75,12 +75,10 @@ export function useTabNotices(): void {
   const showToast = useToast();
   useEffect(() => studio().onTabNotice((notice) => {
     const open = (): void => { void studio().notificationAction({ kind: 'open', id: notice.id }).catch(() => showToast({ body: t('notifications.saveFailed'), type: 'error' })); };
-    if (hasNoticeStage('mode-band')) {
+    if (canTakeActionNotice('mode-band')) {
       showStageNotice('mode-band', noticeBody(notice), { label: notificationAction(notice.kind), onPress: open });
       return;
     }
-    showToast({ body: noticeBody(notice), type: 'info', uniqueID: notice.id, collisionBehavior: 'ignore', endContent: <Button label={notificationAction(notice.kind)} variant="ghost" size="sm" data-testid="notification-toast-open" onClick={() => {
-      void studio().notificationAction({ kind: 'open', id: notice.id }).catch(() => showToast({ body: t('notifications.saveFailed'), type: 'error' }));
-    }} /> });
+    showToast({ body: noticeBody(notice), type: 'info', uniqueID: notice.id, collisionBehavior: 'ignore', endContent: <Button label={notificationAction(notice.kind)} variant="ghost" size="sm" data-testid="notification-toast-open" onClick={open} /> });
   }), [showToast]);
 }

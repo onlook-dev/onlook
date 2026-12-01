@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from 'react';
-import { requestFrameReload } from './frame/reloadRequests.js';
+import { scheduleFrameReload } from './frame/reloadRequests.js';
 import { CanvasNotice } from './CanvasNotice.js';
 import { NOTICE_RISE_MS, showStageNotice } from '../notifications/stageNotice.js';
 import type { RunIntent } from '@studio/events';
@@ -576,7 +576,7 @@ export function Canvas({
     const selected = new Set(selectedNodeIds);
     const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
     if (frameIds.length === 0) return;
-    setTimeout(() => requestFrameReload(frameIds), NOTICE_RISE_MS);
+    scheduleFrameReload(frameIds, NOTICE_RISE_MS);
     showStageNotice('toolbar', frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
   });
 

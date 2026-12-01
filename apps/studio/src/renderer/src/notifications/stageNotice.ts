@@ -29,6 +29,7 @@ let nextId = 0;
 const clearTimers: Partial<Record<NoticePlace, ReturnType<typeof setTimeout>>> = {};
 
 export function resetStageNotices(): void {
+  for (const place of Object.keys(clearTimers) as NoticePlace[]) clearTimeout(clearTimers[place]);
   useStageNotice.setState(EMPTY);
 }
 
@@ -39,7 +40,17 @@ export function hasNoticeStage(place: NoticePlace): boolean {
 export function claimNoticeStage(place: NoticePlace): () => void {
   const shift = (by: number) => useStageNotice.setState((state) => ({ stages: { ...state.stages, [place]: state.stages[place] + by } }));
   shift(1);
-  return () => shift(-1);
+  return () => {
+    shift(-1);
+    if (useStageNotice.getState().stages[place] > 0) return;
+    clearTimeout(clearTimers[place]);
+    useStageNotice.setState((state) => ({ notices: { ...state.notices, [place]: null } }));
+  };
+}
+
+/** A place takes a notice with an action only while it is drawn and not already holding one, so no such notice is lost or overwritten. */
+export function canTakeActionNotice(place: NoticePlace): boolean {
+  return hasNoticeStage(place) && useStageNotice.getState().notices[place]?.action === undefined;
 }
 
 export function showStageNotice(place: NoticePlace, body: ReactNode, action?: StageNoticeAction): void {

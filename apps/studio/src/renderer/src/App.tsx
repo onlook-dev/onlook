@@ -269,7 +269,7 @@ export function App({
           align="center"
           style={{ position: 'absolute', top: REGION.modeBand, insetInline: 0, pointerEvents: 'none', zIndex: LAYER.over, ...(chromeHidden && !isInteract ? { display: 'none' } : {}) }}
         >
-          <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>
+          {!(chromeHidden && !isInteract) && <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>}
         </Stack>
       </Stack>
     </ConnectFlowProvider>
