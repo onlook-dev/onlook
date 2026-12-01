@@ -118,6 +118,16 @@ export interface WorkspaceTelemetryProperties {
   workspace_instance_id: string;
 }
 
+export type CommitReadFailure = 'command-failed' | 'timed-out' | 'not-a-repository' | 'missing-ref';
+
+export type HeadJudgement = {
+  base_kind: 'remote' | 'local-main';
+} & (
+  | { head_check: 'match'; head_matches: true }
+  | { head_check: 'mismatch'; head_matches: false }
+  | { head_check: 'read-failed'; head_matches: null; base_read_failure: CommitReadFailure | null; head_read_failure: CommitReadFailure | null }
+);
+
 export interface TelemetrySuperProperties {
   build_kind: 'official' | 'source';
   app_version: string;
@@ -381,10 +391,8 @@ export interface TelemetryEventMap {
     error_code?: number;
   };
 
-  workspace_created: {
+  workspace_created: HeadJudgement & {
     project_id: string;
-    head_matches: boolean;
-    base_kind: 'remote' | 'local-main';
   };
 
   /** Setup details stay local: tool output can contain arbitrary repo names and contents. */
