@@ -1,6 +1,43 @@
 import { closeSync, constants, fchmodSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { isWindows } from './env/platform.js';
+import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+
+export async function writeAtomicFileAsync(
+  path: string,
+  data: string | Buffer,
+  options: { mode?: number; durable?: boolean; signal?: AbortSignal } = {},
+): Promise<void> {
+  options.signal?.throwIfAborted();
+  const directory = dirname(path);
+  const created = await mkdir(directory, { recursive: true });
+  const temp = `${path}.${String(process.pid)}.${randomUUID()}.tmp`;
+  try {
+    const file = await open(temp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, options.mode ?? 0o600);
+    try {
+      await file.writeFile(data, { signal: options.signal });
+      if (options.durable !== false) await file.sync();
+    } finally {
+      await file.close();
+    }
+    options.signal?.throwIfAborted();
+    await rename(temp, path);
+    if (options.durable !== false && !isWindows()) {
+      const stop = created === undefined ? directory : dirname(created);
+      let parent = directory;
+      while (true) {
+        const folder = await open(parent, 'r');
+        try { await folder.sync(); } finally { await folder.close(); }
+        if (parent === stop || parent === dirname(parent)) break;
+        parent = dirname(parent);
+      }
+    }
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
 
 function syncDirectory(path: string): void {
   if (isWindows()) return;
@@ -15,7 +52,7 @@ function syncDirectory(path: string): void {
 export function writeAtomicFile(
   path: string,
   data: string | Buffer,
-  options?: { mode?: number },
+  options?: { mode?: number; durable?: boolean },
 ): void {
   const directory = dirname(path);
   const created = mkdirSync(directory, { recursive: true });
@@ -25,13 +62,13 @@ export function writeAtomicFile(
     try {
       if (options?.mode !== undefined) fchmodSync(descriptor, options.mode);
       writeFileSync(descriptor, data);
-      fsyncSync(descriptor);
+      if (options?.durable !== false) fsyncSync(descriptor);
     } finally {
       closeSync(descriptor);
     }
     renameSync(temp, path);
-    syncDirectory(directory);
-    if (created !== undefined) {
+    if (options?.durable !== false) syncDirectory(directory);
+    if (created !== undefined && options?.durable !== false) {
       const stop = dirname(created);
       let parent = dirname(directory);
       while (parent !== directory) {
@@ -58,7 +95,7 @@ export function removeAtomicFile(path: string): void {
   }
   rmSync(path, { force: true });
   for (const name of names) {
-    if (name.startsWith(prefix) && name.endsWith('.tmp') && /^\d+$/.test(name.slice(prefix.length, -4))) {
+    if (name.startsWith(prefix) && name.endsWith('.tmp') && /^\d+(?:\.[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})?$/.test(name.slice(prefix.length, -4))) {
       rmSync(join(directory, name), { force: true });
     }
   }

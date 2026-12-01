@@ -461,13 +461,12 @@ autoUpdater.on('before-quit-for-update', () => tabHost()?.beginQuit());
 const quitTeardown = createQuitTeardown({
   // Cadence before the hosts: a timer firing mid-teardown measures against hosts being torn down.
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
-  // `flushAllDomains` here catches the debounced last window move; the chain's flush can be starved by the cap.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
   synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
-  drainChain: [flushCanvas, () => Promise.all([disposeOnlook(), disposeAgentHost()]), flushTranscripts, disposeProjectSetup, async () => flushAllDomains(), () => Promise.all([shutdownTelemetry(), flushLog()])],
+  drainChain: [() => Promise.all([flushCanvas(), flushAllDomains()]), () => Promise.all([disposeOnlook(), disposeAgentHost()]), flushTranscripts, disposeProjectSetup, flushAllDomains, () => Promise.all([shutdownTelemetry(), flushLog()])],
   capMs: 800,
   onDone: () => {
     void shutdownTranscripts().catch((error: unknown) => {

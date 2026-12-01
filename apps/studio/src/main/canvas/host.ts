@@ -1,6 +1,7 @@
 /** `canvas:op` carries no author; this boundary stamps `user`, so the renderer cannot impersonate the agent (ONL-1993). */
 
 import { randomUUID } from 'node:crypto';
+import { createLatestWriter } from '../state/latest-writer.js';
 import { webContents } from 'electron';
 import { artifactStore } from '../artifacts/instance.js';
 import { prepareArtifactPlacements } from '../artifacts/copy.js';
@@ -245,7 +246,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
   /** One FIFO chain per project; a global chain stalls every background project on the forward one's disk. */
   const lifecycles = createKeyedQueue<string | undefined>();
   /** Separate from the op chain, so ops never wait on the disk. */
-  const persists = new Map<string, Promise<void>>();
+  const persists = new Map<string, ReturnType<typeof createLatestWriter<CanvasDoc>>>();
   /** Held for the process: a refused revision is named by no file, and its slot goes on the next close (ONL-2486). */
   const unflushed = new Set<string>();
   let epoch = 0;
@@ -255,14 +256,19 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
   const chain = <T>(key: string | undefined, step: () => Promise<T>): Promise<T> => lifecycles.run(key, step);
 
   function queuePersist(key: string, doc: CanvasDoc): void {
-    const at = epoch;
-    const tail = (persists.get(key) ?? Promise.resolve())
-      .then(() => (at === epoch ? deps.store.persist(doc) : undefined))
-      .catch((err) => {
-        for (const id of imageIdsInCanvasDocument(doc)) unflushed.add(id);
-        logger.error('revision could not be persisted; the in-memory document remains the truth', { doc_id: doc.docId, revision: doc.revision, error: err });
+    let writer = persists.get(key);
+    if (writer === undefined) {
+      writer = createLatestWriter<CanvasDoc>(async (latest, signal) => {
+        try {
+          await deps.store.persist(latest, signal);
+        } catch (err) {
+          for (const id of imageIdsInCanvasDocument(latest)) unflushed.add(id);
+          logger.error('revision could not be persisted; the in-memory document remains the truth', { doc_id: latest.docId, revision: latest.revision, error: err });
+        }
       });
-    persists.set(key, tail);
+      persists.set(key, writer);
+    }
+    void writer.enqueue(doc).catch(() => undefined);
   }
 
   function commitApplied(
@@ -313,7 +319,6 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
     if (!final) return;
     trimCanvasHistory(slot.undoStack, CANVAS_UNDO_MAX_ENTRIES);
     trimCanvasHistory(slot.redoStack, CANVAS_UNDO_MAX_ENTRIES);
-    // One append for the batch: the log rewrites its file per call (ONL-2026).
     if (options.logged !== true) {
       void deps.store.appendHistory(final.doc.docId, results.map((result) => result.entry));
     }
@@ -492,7 +497,9 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
       const key = keyFor(worktreePath);
       if (activeKey === key) activeKey = undefined;
       return chain(key, async () => {
-        await persists.get(key);
+        await persists.get(key)?.flush();
+        const docId = documents.get(key)?.doc.docId;
+        if (docId !== undefined) await deps.store.flushHistory?.(docId);
         documents.delete(key);
         persists.delete(key);
       });
@@ -506,7 +513,9 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
       await Promise.all(
         [...documents.keys()].map((key) =>
           chain(key, async () => {
-            await persists.get(key);
+            await persists.get(key)?.flush();
+            const docId = documents.get(key)?.doc.docId;
+            if (docId !== undefined) await deps.store.flushHistory?.(docId);
           }),
         ),
       );
@@ -675,6 +684,8 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
 
     discard: () => {
       epoch += 1;
+      for (const writer of persists.values()) writer.cancel();
+      deps.store.discard?.();
       documents.clear();
       persists.clear();
       activeKey = undefined;

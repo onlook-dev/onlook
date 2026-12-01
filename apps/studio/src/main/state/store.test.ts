@@ -116,7 +116,7 @@ describe('state store', () => {
     expect(readdirSync(root).filter((f) => f.includes('.corrupt-'))).toHaveLength(1);
   });
 
-  it('leaves a newer version unchanged across reads, migration, writes, flush and erase', () => {
+  it('leaves a newer version unchanged across reads, migration, writes, flush and erase', async () => {
     let migrations = 0;
     const { domain, path, root } = makeDomain('future', {
       debounceMs: 50,
@@ -129,9 +129,9 @@ describe('state store', () => {
     writeFileSync(path, bytes);
     expect(domain.read()).toEqual({ label: 'fallback', count: 0 });
     domain.write({ label: 'local', count: 1 });
-    domain.flush();
-    domain.erase();
-    domain.reset();
+    await domain.flush();
+    await domain.erase();
+    await domain.reset();
     expect(migrations).toBe(0);
     expect(readFileSync(path, 'utf8')).toBe(bytes);
     expect(readdirSync(root)).toEqual(['future.json']);
@@ -181,7 +181,7 @@ describe('state store', () => {
     expect(existsSync(path)).toBe(false);
   });
 
-  it('lands a debounced write on disk once its window passes, and not before', () => {
+  it('lands a debounced write on disk once its window passes, and not before', async () => {
     jest.useFakeTimers();
     const { domain, path } = makeDomain('debounce-lands', { debounceMs: 50 });
     domain.write({ label: 'pending', count: 3 });
@@ -189,24 +189,25 @@ describe('state store', () => {
     jest.advanceTimersByTime(49);
     expect(existsSync(path)).toBe(false);
     jest.advanceTimersByTime(1);
+    await domain.flush();
     expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'pending', count: 3 });
   });
 
-  it('flushAllDomains writes a value still inside its debounce window', () => {
+  it('flushAllDomains writes a value still inside its debounce window', async () => {
     const { domain, path } = makeDomain('flush', { debounceMs: 5_000 });
     domain.write({ label: 'quitting', count: 4 });
     expect(existsSync(path)).toBe(false);
 
-    flushAllDomains();
+    await flushAllDomains();
     expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'quitting', count: 4 });
   });
 
-  it('reset flushes a pending write rather than discarding it', () => {
+  it('reset flushes a pending write rather than discarding it', async () => {
     const { domain, path } = makeDomain('reset-flush', { debounceMs: 5_000 });
     domain.write({ label: 'must-survive', count: 7 });
     expect(existsSync(path)).toBe(false);
 
-    domain.reset();
+    await domain.reset();
     expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({
       label: 'must-survive',
       count: 7,
@@ -214,12 +215,45 @@ describe('state store', () => {
     expect(domain.read()).toEqual({ label: 'must-survive', count: 7 });
   });
 
-  it('erase leaves nothing for flushAllDomains to write back', () => {
+  it('keeps a newer write when an earlier asynchronous reset completes', async () => {
+    const { domain, path } = makeDomain('reset-stale', { debounceMs: 50 });
+    domain.write({ label: 'old', count: 1 });
+    const resetting = domain.reset();
+    domain.write({ label: 'new', count: 2 });
+    await resetting;
+    expect(domain.read()).toEqual({ label: 'new', count: 2 });
+    await domain.flush();
+    expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'new', count: 2 });
+  });
+
+  it('cancels an asynchronous save before erase and never resurrects the file', async () => {
+    const { domain, path } = makeDomain('erase-in-flight', { debounceMs: 50 });
+    domain.write({ label: 'pending', count: 1 });
+    const saving = domain.flush();
+    await domain.erase();
+    await saving;
+    await domain.flush();
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('saves a queued value to its original path when the state root changes', async () => {
+    const first = makeStateRoot({ name: 'domain-owner-first' });
+    const second = makeStateRoot({ name: 'domain-owner-second' });
+    let root = first;
+    const domain = defineDomain({ name: 'owned', version: 1, root: () => root, fallback: () => 0, debounceMs: 50 });
+    domain.write(1);
+    root = second;
+    await domain.reset();
+    expect(JSON.parse(readFileSync(join(first, 'owned.json'), 'utf8')).data).toBe(1);
+    expect(existsSync(join(second, 'owned.json'))).toBe(false);
+  });
+
+  it('erase leaves nothing for flushAllDomains to write back', async () => {
     const { domain, path } = makeDomain('erase-flush', { debounceMs: 5_000 });
     domain.write({ label: 'pending-at-reset', count: 2 });
 
-    domain.erase();
-    flushAllDomains();
+    await domain.erase();
+    await flushAllDomains();
     expect(existsSync(path)).toBe(false);
   });
 

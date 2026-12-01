@@ -36,6 +36,6 @@ export function writePanels(next: Partial<PanelsState>): void {
   domain.update((current) => sanitize({ ...sanitize(current), ...next }));
 }
 
-export function resetPanelsCache(): void {
-  domain.reset();
+export function resetPanelsCache(): Promise<void> {
+  return domain.reset();
 }

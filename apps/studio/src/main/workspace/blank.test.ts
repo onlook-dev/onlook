@@ -385,7 +385,7 @@ describe('rollback — every residue, in order', () => {
 });
 
 describe('the boot sweep — marked buckets only', () => {
-  it('cleans both archived chats and drafts after a successful erase and seals late draft writes', () => {
+  it('cleans both archived chats and drafts after a successful erase and seals late draft writes', async () => {
     useOwnWorkspaceRoot('sweep-chats-drafts');
     const crashed = claimOnDisk();
     const sibling = claimOnDisk();
@@ -398,17 +398,17 @@ describe('the boot sweep — marked buckets only', () => {
         archiveChat(cwd, harness, { sessionId: `archived-${harness}`, events: [] });
       }
     }
-    flushAllDomains();
+    await flushAllDomains();
     expect(sweepBlankBuckets()).toEqual([crashed.bucket.identityDir]);
     writeComposerDraft(crashedKey, { text: 'late write', images: [] });
-    flushAllDomains();
+    await flushAllDomains();
     expect(readComposerDraft(crashedKey).text).toBe('');
     expect(readComposerDraft(siblingKey).text).toBe('unsent');
     for (const harness of ['claude', 'appserver'] as const) {
       expect(readArchivedChats(crashedKey, harness)).toEqual([]);
       expect(readArchivedChats(siblingKey, harness)).toHaveLength(1);
     }
-    resetComposerDraftsCache();
+    await resetComposerDraftsCache();
     resetChatHistoryCache();
     expect(readComposerDraft(crashedKey).text).toBe('');
     expect(readComposerDraft(siblingKey).text).toBe('unsent');
@@ -416,20 +416,20 @@ describe('the boot sweep — marked buckets only', () => {
     expect(readArchivedChats(siblingKey, 'claude')).toHaveLength(1);
   });
 
-  it('keeps chats and drafts when erase fails, without sealing a project that still exists', () => {
+  it('keeps chats and drafts when erase fails, without sealing a project that still exists', async () => {
     useOwnWorkspaceRoot('sweep-state-rm-fails');
     const crashed = claimOnDisk();
     const cwd = canonicalPath(crashed.bucket.worktree);
     writeComposerDraft(cwd, { text: 'unsent', images: [] });
     archiveChat(cwd, 'claude', { sessionId: 'kept', events: [] });
-    flushAllDomains();
+    await flushAllDomains();
     expect(sweepBlankBuckets({ rm: () => { throw new Error('refused'); } })).toEqual([]);
     expect(existsSync(crashed.bucket.identityDir)).toBe(true);
     expect(readArchivedChats(cwd, 'claude')).toHaveLength(1);
     expect(readComposerDraft(cwd).text).toBe('unsent');
     writeComposerDraft(cwd, { text: 'still editable', images: [] });
-    flushAllDomains();
-    resetComposerDraftsCache();
+    await flushAllDomains();
+    await resetComposerDraftsCache();
     resetChatHistoryCache();
     expect(readComposerDraft(cwd).text).toBe('still editable');
     expect(readArchivedChats(cwd, 'claude')).toHaveLength(1);
@@ -441,7 +441,7 @@ describe('the boot sweep — marked buckets only', () => {
     const cwd = canonicalPath(crashed.bucket.worktree);
     writeComposerDraft(cwd, { text: 'unsent', images: [] });
     archiveChat(cwd, 'claude', { sessionId: 'kept', events: [] });
-    flushAllDomains();
+    await flushAllDomains();
     const path = join(process.env['STUDIO_STATE_ROOT']!, 'composer-drafts.json');
     const bytes = JSON.stringify({ ...JSON.parse(readFileSync(path, 'utf8')), version: 99 });
     writeFileSync(path, bytes);

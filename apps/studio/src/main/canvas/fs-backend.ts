@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { renameSync } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { open, readFile, rename } from 'node:fs/promises';
 import type { CanvasDoc, CanvasDocId } from '@studio/events';
-import { removeAtomicFile } from '../fs-atomic.js';
-import { canWriteStateFile, decodeStateFile, readStateFile, writeStateFile } from '../state/file.js';
+import { removeAtomicFile, writeAtomicFileAsync } from '../fs-atomic.js';
+import { decodeStateFile, encodeStateFile, readStateFile } from '../state/file.js';
 import type { CanvasDocumentStore } from './adapter.js';
 import { canvasDocPath, canvasLogPath } from './dir.js';
 import { CANVAS_SCHEMA_VERSION, emptyCanvasDoc } from './document.js';
-import { appendCanvasLog, CANVAS_HISTORY_VERSION, readCanvasLog } from './log.js';
+import { canWriteCanvasLog, createCanvasLog } from './log.js';
 import { removeThumbnail } from './thumbnail/store.js';
 import { log } from '../log/index.js';
 
@@ -33,7 +32,7 @@ function canWriteDocumentFile(docId: CanvasDocId): boolean {
 
 export function canDeleteCanvasDocFiles(docId: CanvasDocId): boolean {
   try {
-    return canWriteDocumentFile(docId) && canWriteStateFile(canvasLogPath(docId), CANVAS_HISTORY_VERSION);
+    return canWriteDocumentFile(docId) && canWriteCanvasLog(canvasLogPath(docId));
   } catch {
     return false;
   }
@@ -97,32 +96,67 @@ export async function readSmallExistingCanvasDoc(docId: CanvasDocId): Promise<Ca
 }
 
 /** Set aside, never deleted: the bytes are the evidence. */
-function quarantine(path: string, why: string): void {
+async function quarantine(path: string, why: string): Promise<void> {
   const aside = `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
   try {
-    renameSync(path, aside);
+    await rename(path, aside);
     logger.error('document set aside; minting fresh', { path, why, aside });
   } catch (err) {
     logger.error('document could not be set aside', { path, why, error: err });
   }
 }
 
-function writeDoc(doc: CanvasDoc): void {
-  if (!canWriteDocumentFile(doc.docId) || !writeStateFile(canvasDocPath(doc.docId), CANVAS_SCHEMA_VERSION, doc)) {
-    throw new Error('document belongs to a newer build; refusing to persist');
-  }
-}
-
 export function createFsDocumentStore(): CanvasDocumentStore {
+  const guards = new Map<string, Promise<boolean>>();
+  const histories = new Map<string, ReturnType<typeof createCanvasLog>>();
+  const history = (docId: CanvasDocId): ReturnType<typeof createCanvasLog> => {
+    const path = canvasLogPath(docId);
+    let owner = histories.get(path);
+    if (owner === undefined) {
+      owner = createCanvasLog(path, () => writable(docId));
+      histories.set(path, owner);
+    }
+    return owner;
+  };
+  async function readDocument(docId: CanvasDocId): Promise<ReturnType<typeof readStateFile>> {
+    let raw: string;
+    try { raw = await readFile(canvasDocPath(docId), 'utf8'); } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' };
+      throw error;
+    }
+    const saved = decodeStateFile(JSON.parse(raw) as unknown, CANVAS_SCHEMA_VERSION);
+    if (saved.kind !== 'data') return saved;
+    const inline = decodeStateFile(saved.data, CANVAS_SCHEMA_VERSION, { inline: true, versionKey: 'schemaVersion' });
+    return inline.kind === 'future' ? inline : saved;
+  }
+  function writable(docId: CanvasDocId): Promise<boolean> {
+    const path = canvasDocPath(docId);
+    let guard = guards.get(path);
+    if (guard === undefined) {
+      guard = readDocument(docId).then((saved) => saved.kind !== 'future').catch((error: unknown) => {
+        guards.delete(path);
+        if (error instanceof SyntaxError) return true;
+        throw error;
+      });
+      guards.set(path, guard);
+    }
+    return guard;
+  }
+  async function persist(doc: CanvasDoc, signal?: AbortSignal): Promise<void> {
+    if (!await writable(doc.docId)) throw new Error('document belongs to a newer build; refusing to persist');
+    signal?.throwIfAborted();
+    await writeAtomicFileAsync(canvasDocPath(doc.docId), encodeStateFile(CANVAS_SCHEMA_VERSION, doc), { signal });
+  }
   return {
     async load(docId) {
       const path = canvasDocPath(docId);
       let saved: ReturnType<typeof readStateFile>;
       try {
-        saved = readDocumentFile(docId);
+        saved = await readDocument(docId);
+        guards.set(path, Promise.resolve(saved.kind !== 'future'));
       } catch (err) {
         if (err instanceof SyntaxError) {
-          quarantine(path, `could not be read (${String(err)})`);
+          await quarantine(path, `could not be read (${String(err)})`);
           return { outcome: 'recovered', doc: emptyCanvasDoc(randomUUID()) };
         }
         // Not absent: `fresh` under this id would let the next persist overwrite bytes never read.
@@ -139,26 +173,38 @@ export function createFsDocumentStore(): CanvasDocumentStore {
         if (migrated) {
           try {
             // Written back, or the migration reruns every launch.
-            writeDoc(doc);
+            await persist(doc);
           } catch (err) {
             logger.error('migration could not be saved', { path, error: err });
           }
         }
         return { outcome: 'existing', doc };
       } catch (err) {
-        quarantine(path, `could not be read (${String(err)})`);
+        await quarantine(path, `could not be read (${String(err)})`);
         return { outcome: 'recovered', doc: emptyCanvasDoc(randomUUID()) };
       }
     },
 
-    async persist(doc) {
-      writeDoc(doc);
+    persist,
+
+    discard() {
+      for (const owner of histories.values()) owner.cancel();
+      histories.clear();
+    },
+
+    async flushHistory(docId) {
+      const path = canvasLogPath(docId);
+      const owner = histories.get(path);
+      try { await owner?.flush(); } catch (error) {
+        logger.error('op log could not be flushed', { doc_id: docId, error });
+      } finally {
+        if (histories.get(path) === owner) histories.delete(path);
+      }
     },
 
     async appendHistory(docId, entries) {
       try {
-        if (!canWriteDocumentFile(docId)) return;
-        appendCanvasLog(canvasLogPath(docId), entries);
+        await history(docId).append(entries);
       } catch (error) {
         logger.error('op log could not be appended', { doc_id: docId, error });
       }
@@ -166,8 +212,8 @@ export function createFsDocumentStore(): CanvasDocumentStore {
 
     async readHistory(docId) {
       try {
-        if (!canWriteDocumentFile(docId)) return [];
-        return readCanvasLog(canvasLogPath(docId));
+        if (!await writable(docId)) return [];
+        return await history(docId).read();
       } catch {
         return [];
       }

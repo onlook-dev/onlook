@@ -791,7 +791,7 @@ describe('the stores a Remove forgets', () => {
       remember({ workspacePath: worktree });
       writeSidebarLayout(worktree, { pagesHeight: 280 });
       writeTranscript(worktree, 'claude', [{ type: 'message.user', seq: 1, text: 'refused' } as never]);
-      flushAllDomains();
+      await flushAllDomains();
       await expect(flushTranscripts()).rejects.toThrow();
       expect(readFileSync(transcriptPath, 'utf8')).toBe(transcriptBytes);
       expect(readFileSync(sidebarPath, 'utf8')).toBe(sidebarBytes);
@@ -867,7 +867,7 @@ describe('the stores a Remove forgets', () => {
     staleCapture.write('in', { text: 'stale owner' });
     expect(readFileSync(capture.path!, 'utf8')).toBe(captureBytes);
     expect(existsSync(siblingCapture.path!)).toBe(true);
-    flushAllDomains();
+    await flushAllDomains();
     await flushTranscripts();
 
     expect(storedClaudeSession(worktree)).toBe('new-claude');
@@ -929,7 +929,7 @@ describe('the stores a Remove forgets', () => {
     const keptTab = { workspacePath: sibling, repoIdentity: 'fixture/app' };
     setLocation({ kind: 'project', ...removedTab });
     writeWindows([{ tabs: [removedTab, keptTab], active: { kind: 'home' } }]);
-    flushLocation();
+    await flushLocation();
     const locationPath = join(stateRoot(), 'location.json');
     expect(readFileSync(locationPath, 'utf8')).toContain(worktree);
 
@@ -941,7 +941,7 @@ describe('the stores a Remove forgets', () => {
     });
     setLocation({ kind: 'project', ...removedTab });
     writeWindows([{ tabs: [removedTab, keptTab], active: { kind: 'tab', workspacePath: worktree } }]);
-    flushAllDomains();
+    await flushAllDomains();
     expect(readFileSync(locationPath, 'utf8')).not.toContain(worktree);
     expect(readWindows()).toEqual([{ tabs: [keptTab], active: { kind: 'home' } }]);
     expect(existsSync(sibling)).toBe(true);
@@ -1004,7 +1004,7 @@ describe('the stores a Remove forgets', () => {
     mkdirSync(worktree, { recursive: true });
     remember({ workspacePath: worktree });
     setLocation({ kind: 'project', workspacePath: worktree, repoIdentity: 'fixture/app' });
-    flushLocation();
+    await flushLocation();
     const path = join(stateRoot(), 'location.json');
     const previousBytes = readFileSync(path, 'utf8');
     const bytes = '{"version":99,"data":{"futureLocation":true}}\n';
@@ -1017,7 +1017,7 @@ describe('the stores a Remove forgets', () => {
       expect(readFileSync(path, 'utf8')).toBe(bytes);
     } finally {
       writeFileSync(path, previousBytes);
-      resetLocationCache();
+      await resetLocationCache();
     }
   });
 
@@ -1058,7 +1058,7 @@ describe('the stores a Remove forgets', () => {
     writeSidebarLayout(worktree, { pagesHeight: 240 });
     rememberSession(worktree, 'a-late-session');
     createServerEntry(worktree, { folder: worktree, port: 4321, ownership: 'agent-started' });
-    flushAllDomains();
+    await flushAllDomains();
     expect(readComposerDraft(worktree).text).toBe('');
     expect(gitStatusRowFor(worktree)).toBeUndefined();
     expect(readSidebarLayout(worktree)).toEqual({});
