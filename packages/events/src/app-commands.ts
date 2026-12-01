@@ -146,9 +146,9 @@ export interface AppCommandRequest {
 }
 
 /** The Help menu's own rows: the rail's Help menu, run by the active tab, which hosts what each opens. */
-export type HelpAction = 'docs' | 'reportIssue' | 'requestFeature' | 'shortcuts' | 'tour';
+export type HelpAction = 'docs' | 'reportIssue' | 'requestFeature' | 'shortcuts' | 'tour' | 'settings';
 
-const HELP_ACTIONS: readonly HelpAction[] = ['docs', 'reportIssue', 'requestFeature', 'shortcuts', 'tour'];
+const HELP_ACTIONS: readonly HelpAction[] = ['docs', 'reportIssue', 'requestFeature', 'shortcuts', 'tour', 'settings'];
 
 export function isHelpAction(value: unknown): value is HelpAction {
   return typeof value === 'string' && (HELP_ACTIONS as readonly string[]).includes(value);

@@ -63,7 +63,7 @@ export type { ChatFailureLineStrings, ChatFailureStrings, ChatStrings, InlineEle
 export { isComposerConnected } from './composerSubmission.js';
 export { connectionSurface, connectionVerdict, isSignInShaped, signInPlacement, type SignInPlacement } from './connectionSurface.js';
 
-export { fill } from './fill.js';
+export { fill, sentenceParts, type SentencePart } from './fill.js';
 export { GlyphSlot } from './GlyphSlot.js';
 export { ChatScrollButton } from './ChatScrollButton.js';
 export { ComposerNotice, ComposerNoticeFrame, NOTICE_INSET, NoticeButtons, NoticeCard } from './ComposerNotice.js';

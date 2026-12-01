@@ -54,6 +54,7 @@ import { screenSurface } from './activation/surfaces.js';
 import { primeGithub, watchGithub } from './github-import/store.js';
 import { chooseHelp } from './rail/helpMenuRows.js';
 import { studio } from './bridge.js';
+import { useShortcut } from './shortcuts/index.js';
 
 /* Module scope: the session is the tab's, not a component's, and every screen below opens projects through it. */
 installProjectSession({ ...canvasSessionSurface, clearCode });
@@ -62,6 +63,8 @@ const AccessBoundary = capable('account') ? lazy(() => import('./cloud/AccessBou
 
 export function Root(): React.JSX.Element {
   useTabNotices();
+  useShortcut('ui.nav-back', () => studio().navBack());
+  useShortcut('ui.nav-forward', () => studio().navForward());
   const consent = useSettingsStore((state) => state.telemetryConsent);
   const needsConsent = import.meta.env.RENDERER_VITE_ONLOOK_CLOUD === 'false'
     && import.meta.env.RENDERER_VITE_TELEMETRY !== 'false'

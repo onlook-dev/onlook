@@ -8,6 +8,7 @@ import { openTipsOnKeys } from '../tips/store.js';
 import { openTour } from '../tour/store.js';
 import { helpMenuItems, ONLOOK_DOCS_URL } from './helpMenu.js';
 import { useRailMenu, type RailMenu } from './useRailMenu.js';
+import { studio } from '../bridge.js';
 
 /** `menu` is the Windows app menu's Help, which main forwards to the active tab (ONL-3127). */
 export function chooseHelp(action: HelpAction, entryPoint: 'rail' | 'menu' = 'rail'): void {
@@ -15,6 +16,7 @@ export function chooseHelp(action: HelpAction, entryPoint: 'rail' | 'menu' = 'ra
   else if (action === 'reportIssue') openReport(entryPoint, 'bug');
   else if (action === 'requestFeature') openReport(entryPoint, 'feature');
   else if (action === 'tour') openTour('help');
+  else if (action === 'settings') studio().runAppCommand({ command: 'settings' });
   else openTipsOnKeys('help');
 }
 

@@ -58,6 +58,8 @@ export interface TabStripProps {
   /** Present, hovering a tab opens its preview card below the band. */
   onPreview?: (tabId: string) => Promise<TabPreview>;
   testId?: string;
+  /** A window left without moving the pointer sends no mouseleave, so the hovered tab clears with focus instead. */
+  isWindowFocused?: boolean;
 }
 
 interface ShownPreview {
@@ -175,6 +177,7 @@ export function TabStrip({
   onTabTooltipOpenChange,
   onPreview,
   testId = 'tab-strip',
+  isWindowFocused = true,
 }: TabStripProps): React.JSX.Element {
   const [isNewSuppressed, setIsNewSuppressed] = useState(false);
   const [isNewMenuOpen, setIsNewMenuOpen] = useState(false);
@@ -191,7 +194,7 @@ export function TabStrip({
 
   const ids = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
   // New Draft turns the active Projects tab into a strip tab without changing which tab is active.
-  const [ownHoveredId, setOwnHoveredId] = useStripHover([activeTabId, ...ids].join('\n'));
+  const [ownHoveredId, setOwnHoveredId] = useStripHover([activeTabId, ...ids].join('\n'), isWindowFocused);
   const { state: drag, begin } = useTabDrag(ids, (tabId, toIndex) => onReorder?.(tabId, toIndex));
   const byId = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab])), [tabs]);
   const shown = useMemo(() => {
@@ -203,6 +206,7 @@ export function TabStrip({
   }, [drag.order, byId, tabs]);
 
   useSlideOnReorder(rowRef, drag.order, drag.draggingId);
+
 
   // A claim mid-drag resizes a WebContentsView. Stuck hover goes too: with the controls quieted, no mouseleave arrives.
   const isDragActive = drag.draggingId !== undefined;

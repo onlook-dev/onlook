@@ -30,7 +30,7 @@ export function StickyScrim(): React.JSX.Element {
         style={{
           ...LAYER,
           insetBlockStart: `calc(var(--spacing-3) * -1 * ${STUCK})`,
-          insetBlockEnd: `calc(var(--spacing-3) * -1 * ${STUCK})`,
+          insetBlockEnd: '50%',
           opacity: STUCK,
           background: 'var(--color-background-body)',
         }}
@@ -38,8 +38,8 @@ export function StickyScrim(): React.JSX.Element {
       <div
         style={{
           ...LAYER,
-          insetBlockStart: `calc(100% + var(--spacing-3) * ${STUCK})`,
-          height: 'calc(var(--spacing-12) * var(--stuck, 0))',
+          insetBlockStart: '50%',
+          insetBlockEnd: `calc(var(--spacing-3) * -1 * ${STUCK})`,
           opacity: 'var(--stuck, 0)',
           background: `linear-gradient(to bottom, ${RAMP})`,
         }}

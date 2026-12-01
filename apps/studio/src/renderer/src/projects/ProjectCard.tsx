@@ -9,7 +9,7 @@ import { GIT_PILL_GLYPHS, GIT_STATUS_STRINGS, cardGlyphFor } from '../git-status
 import { t } from '@studio/i18n';
 import { MoreIcon } from '../icons/glyphs.js';
 import { REPLAY_BLOCK_ATTRIBUTE } from '../replay/derive.js';
-import { RenameField } from '../RenameField.js';
+import { RenameField, usePendingName } from '../RenameField.js';
 import './projects.css';
 
 /* Only the thumbnail ratio below comes from this; the card itself stays fluid
@@ -162,11 +162,12 @@ export function ProjectCard({
   gitState = 'none',
   gitPill,
 }: ProjectCardProps): React.JSX.Element {
+  const [shownName, holdName] = usePendingName(name);
   const isOpenable = onOpen !== undefined && !isMissing && !isRenaming;
 
   const [loadedSrc, setLoadedSrc] = useState<string>();
 
-  const openLabel = openLabelFor(name, gitState, gitPill);
+  const openLabel = openLabelFor(shownName, gitState, gitPill);
 
   // MISSING's card fill is the thumbnail placeholder's own token, so archived recedes in the ink instead.
   const dimInk = isArchived && !isMissing;
@@ -214,16 +215,16 @@ export function ProjectCard({
         <VStack padding={3} gap={0.5} style={BODY}>
           {isRenaming ? (
             <RenameField
-              initialValue={renameValue ?? name}
+              initialValue={renameValue ?? shownName}
               label={t('projects.rename.field')}
               testId="project-rename-input"
               style={NAME_FIELD_FONT}
-              {...(onRenameCommit ? { onCommit: onRenameCommit } : {})}
+              {...(onRenameCommit ? { onCommit: (value: string) => { holdName(value); onRenameCommit(value); } } : {})}
               {...(onRenameCancel ? { onCancel: onRenameCancel } : {})}
             />
           ) : (
             <Text type="body" color={dimInk ? 'secondary' : 'primary'} style={NAME}>
-              {name}
+              {shownName}
             </Text>
           )}
           <GitCardStatus age={meta} state={gitState} strings={GIT_STATUS_STRINGS} glyph={cardGlyphFor(gitState)} isDim={dimInk} />

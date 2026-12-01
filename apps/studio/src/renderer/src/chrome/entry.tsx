@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { useShortcut } from '../shortcuts/index.js';
 import type { ChromeSlotAction, TabPreview, TabsState } from '@studio/events';
 import type { GitDropdownOption } from '@studio/git-ui';
 
@@ -34,6 +35,8 @@ function Chrome(): React.JSX.Element {
   // Starting blurred would flash the stand-in lights under the real ones.
   const [isWindowFocused, setIsWindowFocused] = useState(true);
   const [isChordHintHeld, setIsChordHintHeld] = useState(false);
+  useShortcut('ui.nav-back', () => window.studioChrome.navBack());
+  useShortcut('ui.nav-forward', () => window.studioChrome.navForward());
 
   useEffect(() => {
     let current: ChromeState = { phase: 'read', tabs: EMPTY };
@@ -98,6 +101,10 @@ function Chrome(): React.JSX.Element {
       onReloadTab={(id) => window.studioChrome.reloadTab(id)}
       onPreviewTab={previewTab}
       slots={slots}
+      canGoBack={state.canGoBack === true}
+      canGoForward={state.canGoForward === true}
+      onBack={() => window.studioChrome.navBack()}
+      onForward={() => window.studioChrome.navForward()}
       onFolder={() => act({ tabId: activeId, slot: 'folder' })}
       onToggleRail={(side) => act({ tabId: activeId, slot: 'rail', side })}
       onGitAction={() => act({ tabId: activeId, slot: 'git', kind: 'action' })}

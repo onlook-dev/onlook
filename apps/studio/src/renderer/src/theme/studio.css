@@ -615,6 +615,11 @@
     color: var(--color-on-light);
   }
 
+  /* White has no lighter step to hover to, so it dims, as New project and the sign-in buttons do (ONL-2593). */
+  .astryx-button.primary:hover:not(:disabled) {
+    filter: brightness(0.9);
+  }
+
   .astryx-button.ghost {
     --color-overlay-hover: #FFFFFF1C;
     --color-overlay-pressed: #FFFFFF26;
@@ -768,6 +773,11 @@
   .astryx-toast {
     --color-background-inverted: var(--color-background-popover);
     --color-background-error-inverted: var(--color-background-popover);
+    width: auto;
+    min-width: 200px;
+    max-width: min(360px, calc(100vw - 32px));
+    padding-block: var(--spacing-2);
+    padding-inline: var(--spacing-3) var(--spacing-2);
   }
 
   .astryx-text.primary { color: var(--color-text-primary); }

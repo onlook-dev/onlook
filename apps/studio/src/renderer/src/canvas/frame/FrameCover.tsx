@@ -5,7 +5,7 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { displayUrl, localPort } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
-import { SendArrowIcon, WindowGlyph } from '../../icons/glyphs.js';
+import { WindowGlyph } from '../../icons/glyphs.js';
 import { BreathingGround } from './BreathingGround.js';
 import { COMPACT_ACTION_MIN, recoveryAction, type CoverAction, type CoverState } from './coverState.js';
 import { loadFailureCopy, type FrameLoadFailure } from './loadFailure.js';
@@ -28,7 +28,7 @@ function coverGrowth(width: number, height: number): number {
   return Math.min(GROW_MAX, Math.max(1, Math.min(width / GROW_FROM.width, height / GROW_FROM.height)));
 }
 
-const HEADING = { full: 1, plain: 2, short: 3 } as const;
+const HEADING = { full: 2, plain: 3, short: 4 } as const;
 const COLUMN = 380;
 
 /** A Frame's type icon, as the Designs list draws it, for every state (ONL-2960). */
@@ -177,7 +177,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
               >
                 {shown.map((action) =>
                   action === 'ask-agent' ? (
-                    <Button key={action} variant="ghost" size="md" label={actionLabel(action, homeUrl)} endContent={<SendArrowIcon />} isDisabled={isAsking} onClick={() => onAction(action)} data-action={action} />
+                    <Button key={action} variant="outline" size="md" label={actionLabel(action, homeUrl)} isDisabled={isAsking} onClick={() => onAction(action)} data-action={action} />
                   ) : (
                     <Button key={action} variant="outline" size="md" label={actionLabel(action, homeUrl)} onClick={() => onAction(action)} data-action={action} />
                   ),

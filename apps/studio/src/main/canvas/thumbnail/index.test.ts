@@ -1524,12 +1524,12 @@ describe('the card and the sections flag (ONL-2661)', () => {
   });
 
   it('drops a stored Section before it can set the card scale or take a frame slot', () => {
-    delete process.env['STUDIO_FLAGS'];
+    process.env['STUDIO_FLAGS'] = '-sections';
     expect(Object.keys(drawableNodes(doc).nodes)).toEqual(['a']);
   });
 
-  it('draws it where the flag is on, and returns the same document untouched', () => {
-    process.env['STUDIO_FLAGS'] = 'sections';
+  it('draws it where the flag is on, which is every build by default, and returns the same document untouched', () => {
+    delete process.env['STUDIO_FLAGS'];
     expect(drawableNodes(doc)).toBe(doc);
   });
 

@@ -160,6 +160,30 @@ export class TabHost {
     this.pieces.activation.activate(id, method, tookSpare);
   }
 
+  navigate(delta: -1 | 1): void {
+    const place = this.pieces.navigation.step(delta);
+    if (place === undefined) return;
+    if (this.pieces.book.selectedId !== place.tabId) this.activate(place.tabId, 'click');
+    const contents = this.pieces.book.contentsFor(place.tabId);
+    if (place.pageId !== undefined && contents !== undefined) send(contents, IPC_EMIT.navGoToPage, { pageId: place.pageId });
+    this.pieces.strip.broadcast();
+  }
+
+  pageVisited(sender: WebContents, pageId: string): void {
+    const tab = this.pieces.book.tabFor(sender);
+    if (tab === undefined) return;
+    const redirect = this.pieces.navigation.pageShown(tab.id, pageId, this.pieces.book.selectedId === tab.id);
+    if (redirect !== undefined) send(sender, IPC_EMIT.navGoToPage, { pageId: redirect });
+    this.pieces.strip.broadcast();
+  }
+
+  pagesGone(sender: WebContents, pageIds: readonly string[]): void {
+    const tab = this.pieces.book.tabFor(sender);
+    if (tab === undefined) return;
+    this.pieces.navigation.pagesGone(tab.id, pageIds);
+    this.pieces.strip.broadcast();
+  }
+
   assignmentFrom(sender: WebContents): TabAssignment | null {
     return this.pieces.presentation.assignmentFrom(sender);
   }
