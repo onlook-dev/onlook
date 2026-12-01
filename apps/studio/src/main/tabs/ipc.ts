@@ -18,6 +18,9 @@ import type { ProjectCreateRequest } from '../workspace/create-project.js';
 import type { TabHost } from './host.js';
 
 /** Every channel the band and the Tabs reach the tab host on. */
+const MAX_PAGE_ID = 256;
+const MAX_GONE_PAGES = 1000;
+
 export function registerTabIpc(host: TabHost): void {
   handle(IPC_INVOKE.tabsPreview, (event, req: { tabId: string }): TabPreview =>
     event.sender.id !== host.chromeContents.id ? {} : host.previewOf(req.tabId),
@@ -39,11 +42,13 @@ export function registerTabIpc(host: TabHost): void {
   on(IPC_SEND.navForward, () => {
     host.navigate(1);
   });
-  on(IPC_SEND.navPageVisited, (event, req: { pageId: string }) => {
-    host.pageVisited(event.sender, req.pageId);
+  on(IPC_SEND.navPageVisited, (event, req: { pageId: unknown }) => {
+    if (typeof req?.pageId === 'string' && req.pageId.length <= MAX_PAGE_ID) host.pageVisited(event.sender, req.pageId);
   });
-  on(IPC_SEND.navPagesGone, (event, req: { pageIds: string[] }) => {
-    host.pagesGone(event.sender, req.pageIds);
+  on(IPC_SEND.navPagesGone, (event, req: { pageIds: unknown }) => {
+    const ids = req?.pageIds;
+    if (!Array.isArray(ids) || ids.length > MAX_GONE_PAGES) return;
+    host.pagesGone(event.sender, ids.filter((id): id is string => typeof id === 'string' && id.length <= MAX_PAGE_ID));
   });
   on(IPC_SEND.tabsClose, (_event, req: { tabId: string }) => {
     void host.requestClose(req.tabId);

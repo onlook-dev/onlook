@@ -121,7 +121,7 @@ export interface ProjectSetupPanelProps {
   onAsk: () => void;
 }
 
-/** Global settings' geometry, restated: `settings/rows.tsx` is another feature's, and features do not import each other. */
+/** Global settings' geometry, restated: features do not import each other. */
 const PANE: React.CSSProperties = {
   width: '100%', maxWidth: 600, minWidth: 0,
   ['--text-body-leading' as string]: 'var(--studio-settings-leading)',
@@ -129,7 +129,7 @@ const PANE: React.CSSProperties = {
 };
 const ROW: React.CSSProperties = { paddingBlock: 'var(--spacing-3)', paddingInline: 'var(--spacing-5)', minWidth: 0 };
 
-/** The status row: what state setup is in, and the presses that move it on. A plain text heading, never `DialogHeader`: that one stamps the enclosing modal's title id onto a section (ONL-2499). */
+/** Plain text, never `DialogHeader`, which stamps the modal's title id onto a section (ONL-2499). */
 function StatusRow({ header, actions }: { header: SetupHeader; actions: React.ReactNode }): React.JSX.Element {
   return <HStack gap={4} vAlign="center" justify="between" style={ROW}>
     <HStack gap={3} vAlign="start" style={{ flex: '1 1 auto', minWidth: 0 }}>
