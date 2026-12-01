@@ -44,4 +44,21 @@ describe('versioned saved files', () => {
     expect(await writeStateFileAsync(path, 1, { count: 2 })).toBe(false);
     expect(readFileSync(path, 'utf8')).toBe(future);
   });
+
+  it('preserves future bytes when a version guard is evicted from the bounded cache', async () => {
+    const root = makeStateRoot({ name: 'evicted-state-guard' });
+    const path = join(root, 'future.json');
+    const future = '{"version":99,"data":{"future":true}}\n';
+    writeFileSync(path, future);
+    expect(readStateFile(path, 1).kind).toBe('future');
+    for (let index = 0; index < 2_049; index += 1) {
+      const other = join(root, `other-${index}.json`);
+      writeFileSync(other, '{"version":1,"data":0}\n');
+      readStateFile(other, 1);
+    }
+    expect(await writeStateFileAsync(path, 1, { count: 1 })).toBe(false);
+    expect(writeStateFile(path, 1, { count: 2 })).toBe(false);
+    expect(eraseStateFile(path, 1)).toBe(false);
+    expect(readFileSync(path, 'utf8')).toBe(future);
+  });
 });
