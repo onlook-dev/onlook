@@ -11,7 +11,7 @@ export interface StageNoticeAction {
   onPress: () => void;
 }
 
-export interface StageNotice {
+interface StageNotice {
   id: number;
   body: ReactNode;
   action?: StageNoticeAction;
