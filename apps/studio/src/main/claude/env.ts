@@ -26,6 +26,10 @@ export function pinClaudeConfigDir(env: Env, processEnv?: NodeJS.ProcessEnv): En
   return { ...env, CLAUDE_CONFIG_DIR: dir || join(stateRoot(), 'claude') };
 }
 
+export function initializeClaudeEnvironment(): void {
+  process.env['CLAUDE_CONFIG_DIR'] = pinClaudeConfigDir({})['CLAUDE_CONFIG_DIR'];
+}
+
 export async function claudeChildEnv(): Promise<Env> {
   return pinClaudeConfigDir(scrubStudioSession(await userEnv()));
 }

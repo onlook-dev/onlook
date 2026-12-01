@@ -496,7 +496,6 @@ export function registerClaudeHost(options: ClaudeHostOptions = {}): ClaudeHost 
     };
     Object.assign(globalThis, { __studioClaudeProof: proof });
   }
-  // It answers `undefined` when no host is up, which the channel does not declare.
   handle(IPC_INVOKE.claudeStatus, (_event, req) =>
     checkClaudeSetup({ fresh: req?.fresh ?? false, cause: 'recheck', entryPoint: req?.entryPoint }),
   );

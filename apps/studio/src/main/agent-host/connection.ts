@@ -1,5 +1,3 @@
-// Auth is the SDK's: it resolves the machine's own Claude Code login.
-
 import { tmpdir } from 'node:os';
 import { isBillingFailure, type AgentConnection, type AgentConnectionStatus, type AgentProbeRequest } from '@studio/events';
 import { claudeChildEnv } from '../claude/env.js';
