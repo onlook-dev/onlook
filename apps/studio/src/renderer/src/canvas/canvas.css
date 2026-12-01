@@ -52,11 +52,12 @@
     font-size: var(--text-supporting-size);
     line-height: var(--text-supporting-leading);
     white-space: nowrap;
-    animation: canvas-notice-rise 220ms cubic-bezier(0.2, 0.9, 0.3, 1);
+    will-change: transform;
+    animation: canvas-notice-rise 160ms cubic-bezier(0.2, 0, 0, 1);
   }
 
   @keyframes canvas-notice-rise {
-    from { translate: 0 calc(100% + var(--spacing-4)); }
+    from { transform: translateY(calc(100% + var(--spacing-2))); }
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -575,7 +575,7 @@ export function Canvas({
     const selected = new Set(selectedNodeIds);
     const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
     if (frameIds.length === 0) return;
-    requestFrameReload(frameIds);
+    requestAnimationFrame(() => requestAnimationFrame(() => requestFrameReload(frameIds)));
     showCanvasNotice(frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
   });
 
