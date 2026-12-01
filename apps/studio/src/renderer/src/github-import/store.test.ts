@@ -143,6 +143,25 @@ test('a pushed notice outlives the answer that was already on its way', async ()
   expect(useGithubImport.getState().state.notice).toBe('account-changed');
 });
 
+test('a notice pushed before the account changed never lands on the account that follows', async () => {
+  const reload = deferred<GithubImportState>();
+  let told = (): void => {};
+  let authChanged = (): void => {};
+  installBridge({
+    /* The new account's picker is still loading, so nothing but the guard keeps the old account's line off it. */
+    githubImport: () => reload.promise,
+    onAuthChanged: (listener) => { authChanged = () => listener({ email: 'next@onlook.test', source: 'manual' }); return () => {}; },
+    onGithubImportNotice: (listener) => { told = () => listener('account-changed'); return () => {}; },
+  });
+  stop = watchGithub();
+  told();
+  authChanged();
+  await tick(0);
+  expect(useGithubImport.getState().state.notice).toBeUndefined();
+  reload.settle(connected);
+  await tick(0);
+});
+
 test('a notice main pushes lands on the picker without a request of its own', async () => {
   let told = (): void => {};
   installBridge({

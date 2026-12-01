@@ -74,7 +74,7 @@ type ConnectionAttempt = { kind: 'none' | 'finished' }
 interface CloneFate {
   /** A press is already waiting for this run, so that press is its answer and the run leaves no line behind. */
   answered: boolean;
-  /** How the session this run belongs to ended, as it ended: afterwards nothing can say which account left, or whether anyone did. */
+  /** How the account session this run belongs to ended, written as Onlook notices: afterwards nothing can say which account left, or whether anyone did. */
   ended?: { reason: SupersededReason; account: string | undefined };
 }
 
@@ -151,27 +151,24 @@ export function createGithubImport(deps: GithubImportDeps) {
 
   function accountChanged(): boolean {
     if (account === deps.subject()) return false;
-    endSession();
+    endAccountSession(deps.subject() === undefined ? 'signed_out' : 'account');
     reset();
     return true;
   }
 
-  /* Written where the session ends, because a run reporting afterwards sees only who is signed in by then (ONL-3389). */
-  function endSession(): void {
+  /* Written by whatever ends the account session, because a run reporting afterwards sees only who is signed in by then (ONL-3389). */
+  function endAccountSession(reason: SupersededReason): void {
     if (run === undefined || run.fate.ended !== undefined) return;
-    const subject = deps.subject();
-    run.fate.ended = { reason: subject === undefined ? 'signed_out' : subject === account ? 'disabled' : 'account', account: subject };
+    run.fate.ended = { reason, account: deps.subject() };
   }
 
   /** Stops the clone that is running and waits for it to finish writing, so the next command starts from a settled phase. */
-  async function stopRun(): Promise<void> {
+  async function stopRun(answering: boolean): Promise<void> {
     const stopping = run;
     if (stopping === undefined) return;
-    stopping.fate.answered = true;
+    if (answering) stopping.fate.answered = true;
     stopping.controller.abort();
     await stopping.running;
-    /* Every caller is a press, and a press is its own answer about the run it waited for, whatever that run reported. */
-    owed = undefined;
   }
 
   /* The run's own record of its session end answers first; a subject that changed with nothing to announce it is still read live (ONL-3389). */
@@ -186,8 +183,7 @@ export function createGithubImport(deps: GithubImportDeps) {
   /** The account a dropped run's line is owed to: the one that replaced its owner, and only while they are still the one signed in (ONL-3389). */
   function owedAccount(fate: CloneFate): string | undefined {
     const subject = deps.subject();
-    if (subject === undefined || (fate.ended !== undefined && fate.ended.account !== subject)) return undefined;
-    return subject;
+    return fate.ended === undefined || fate.ended.account === subject ? subject : undefined;
   }
 
   function abandonCreation(): void {
@@ -207,7 +203,7 @@ export function createGithubImport(deps: GithubImportDeps) {
   }
 
   async function handle(command: GithubImportCommand): Promise<GithubImportState> {
-    if (!deps.enabled() || deps.subject() === undefined) { endSession(); reset(); return snapshot(); }
+    if (!deps.enabled() || deps.subject() === undefined) { endAccountSession(deps.subject() === undefined ? 'signed_out' : 'disabled'); reset(); return snapshot(); }
     accountChanged();
     context = { ...context, enabled: true };
     const epoch = generation;
@@ -253,14 +249,14 @@ export function createGithubImport(deps: GithubImportDeps) {
         creationActive = true;
         deps.creationEvent?.('started');
       }
-      await stopRun();
+      await stopRun(PRESSED.has(command.kind));
       if (owner !== generation) return githubOff();
       if (account !== deps.subject() || !deps.enabled()) { abandonCreation(); return githubOff(); }
       return snapshot();
     }
     if (command.kind === 'cancel') {
       abandonCreation();
-      await stopRun();
+      await stopRun(PRESSED.has(command.kind));
       return active() ? snapshot() : githubOff();
     }
     if (command.kind === 'leave') {
@@ -274,7 +270,7 @@ export function createGithubImport(deps: GithubImportDeps) {
       generation += 1;
       const owner = generation;
       phase = { kind: 'idle' };
-      await stopRun();
+      await stopRun(PRESSED.has(command.kind));
       return owner === generation && account === deps.subject() && deps.enabled() ? snapshot() : githubOff();
     }
     if (phase.kind === 'cloning') return snapshot();
@@ -400,7 +396,7 @@ export function createGithubImport(deps: GithubImportDeps) {
         /* A clone pressed while the run before it is still finishing waits for it rather than vanishing (ONL-3389). */
         if (run !== undefined) {
           logger.info('clone waits for the run before it', { run: run.id });
-          await stopRun();
+          await stopRun(PRESSED.has(command.kind));
           if (!ownsLoading()) return active() ? snapshot() : githubOff();
         }
         const repo = selection.repository;
@@ -483,8 +479,14 @@ export function createGithubImport(deps: GithubImportDeps) {
 
   /** The notice stands through everything Studio does to prime the picker; the first thing the person presses answers it. */
   async function command(next: GithubImportCommand): Promise<GithubImportState> {
-    if (PRESSED.has(next.kind)) owed = undefined;
-    return handle(next);
+    if (!PRESSED.has(next.kind)) return handle(next);
+    const pressedAs = account;
+    owed = undefined;
+    const state = await handle(next);
+    /* A run that stopped while the press waited for it is answered by that press too, unless the account that pressed has since been replaced. */
+    if (owed === undefined || account !== pressedAs) return state;
+    owed = undefined;
+    return { ...state, notice: undefined };
   }
   return { command, accountChanged, dispose() { finish('dismiss'); reset(); } };
 }

@@ -213,12 +213,11 @@ export function watchGithub(): () => void {
     useGithubImport.setState({ state: EMPTY_GITHUB, pendingCommands: [], progressCommands: [] });
     void primeGithub();
   });
-  /* A clone the account change stopped has no request left to answer it, so main pushes the line and the picker shows it where it stands.
-     It lands behind the answers already on their way, each of which replaces the whole state and left before main had the line (ONL-3389). */
+  /* Pushed when a clone stops with no request left to carry it, and applied behind the answers already on their way: each replaces the whole state, and left before main had the line (ONL-3389). */
   const notices = studio().onGithubImportNotice((notice) => {
     const owner = dispatch;
     void owner.queue.then(() => {
-      if (owner === dispatch) useGithubImport.setState((store) => ({ state: { ...store.state, notice } }));
+      if (active && owner === dispatch) useGithubImport.setState((store) => ({ state: { ...store.state, notice } }));
     });
   });
   const unsubscribe = useGithubImport.subscribe(schedule);
