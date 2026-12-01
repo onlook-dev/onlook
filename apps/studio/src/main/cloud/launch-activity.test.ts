@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writeStateFile } from '../state/file.js';
@@ -24,6 +24,11 @@ test('launch activity measures time since the last running app and preserves fut
     const clockBackwards = trackLaunchActivity(() => now);
     expect(clockBackwards.unopenedMs).toBeNull();
     await clockBackwards.dispose();
+    writeFileSync(path, '{interrupted');
+    const malformed = trackLaunchActivity(() => now);
+    expect(malformed.unopenedMs).toBeNull();
+    await malformed.dispose();
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ version: 1, data: now });
     writeStateFile(path, 99, now);
     const future = readFileSync(path, 'utf8');
     const unsupported = trackLaunchActivity(() => now);

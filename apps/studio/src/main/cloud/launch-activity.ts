@@ -16,7 +16,8 @@ export function trackLaunchActivity(now: () => number = Date.now) {
     if (stored.kind === 'data' && typeof stored.data === 'number' && Number.isFinite(stored.data) && stored.data > 0 && stored.data <= openedAt) {
       unopenedMs = openedAt - stored.data;
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof SyntaxError) guard = 'writable';
     log('cloud').warn('launch activity unavailable', { code: 'read' });
   }
   const writer = createLatestWriter<number>(async (at, signal) => {

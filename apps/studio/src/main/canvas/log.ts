@@ -1,12 +1,13 @@
 import type { CanvasOpEntry } from '@studio/events';
 import { constants, readFileSync } from 'node:fs';
-import { open, readFile } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import { decodeStateFile } from '../state/file.js';
 import { createLatestWriter } from '../state/latest-writer.js';
 import { writeAtomicFileAsync } from '../fs-atomic.js';
 import { log } from '../log/index.js';
 
 const logger = log('canvas');
+const stampOf = (info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string => `${String(info.ino)}:${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}`;
 
 const CANVAS_HISTORY_VERSION = 1;
 export const CANVAS_UNDO_MAX_ENTRIES = 1_000;
@@ -42,7 +43,26 @@ function isEntry(value: unknown): value is CanvasOpEntry {
 type DecodedLog = { version: number; entries: CanvasOpEntry[]; rewrite: boolean; count: number };
 
 const header = `${JSON.stringify({ version: CANVAS_HISTORY_VERSION, format: 'canvas-history' })}\n`;
-const linesOf = (entries: CanvasOpEntry[]): string => entries.map((entry) => `${JSON.stringify(entry)}\n`).join('');
+
+function linesOf(entries: CanvasOpEntry[]): string {
+  const lines: string[] = [];
+  let start = 0;
+  while (start < entries.length) {
+    const entry = entries[start]!;
+    let end = start + 1;
+    if (entry.batchId !== undefined) {
+      while (end < entries.length && entries[end]?.batchId === entry.batchId) end += 1;
+    }
+    lines.push(`${JSON.stringify(entry.batchId === undefined ? entry : entries.slice(start, end))}\n`);
+    start = end;
+  }
+  return lines.join('');
+}
+
+function isLogRecord(value: unknown): value is CanvasOpEntry | CanvasOpEntry[] {
+  return isEntry(value) || (Array.isArray(value) && value.length > 0 && value.every(isEntry) &&
+    typeof value[0]?.batchId === 'string' && value.every((entry) => entry.batchId === value[0]?.batchId));
+}
 
 function decodeLog(raw: string): DecodedLog {
   const firstEnd = raw.indexOf('\n');
@@ -53,14 +73,17 @@ function decodeLog(raw: string): DecodedLog {
     if (firstEnd < 0) throw new SyntaxError('history header is incomplete');
     const lines = raw.slice(firstEnd + 1).split('\n');
     const tail = lines.pop();
-    const entries: unknown[] = lines.map((line) => JSON.parse(line) as unknown);
-    if (!entries.every(isEntry)) throw new SyntaxError('history contains an invalid entry');
+    const records: unknown[] = lines.map((line) => JSON.parse(line) as unknown);
+    if (!records.every(isLogRecord)) throw new SyntaxError('history contains an invalid entry or batch');
+    const entries = records.flat();
     const count = entries.length;
     trimCanvasHistory(entries, CANVAS_HISTORY_MAX_ENTRIES);
     return { version: first.version, entries, rewrite: tail !== '' || first.version !== CANVAS_HISTORY_VERSION, count };
   }
   const saved = decodeStateFile(JSON.parse(raw) as unknown, CANVAS_HISTORY_VERSION);
   if (saved.kind === 'future') return { version: saved.version, entries: [], rewrite: false, count: 0 };
+  const inline = decodeStateFile(saved.data, CANVAS_HISTORY_VERSION, { inline: true });
+  if (inline.kind === 'future') return { version: inline.version, entries: [], rewrite: false, count: 0 };
   if (!Array.isArray(saved.data) || !saved.data.every(isEntry)) throw new SyntaxError('history is not an array of entries');
   trimCanvasHistory(saved.data, CANVAS_HISTORY_MAX_ENTRIES);
   return { version: saved.version, entries: saved.data, rewrite: true, count: saved.data.length };
@@ -81,23 +104,30 @@ export function readCanvasLog(path: string): CanvasOpEntry[] {
 }
 
 export function createCanvasLog(path: string, writable: () => Promise<boolean> = async () => true) {
-  let loaded: Promise<DecodedLog> | undefined;
-  const load = (): Promise<DecodedLog> => loaded ??= readFile(path, 'utf8').then(decodeLog).catch((error: unknown) => {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) {
+  let loaded: { stamp: string; saved: DecodedLog } | undefined;
+  async function load(): Promise<DecodedLog> {
+    try {
+      const stamp = stampOf(await stat(path));
+      if (loaded?.stamp === stamp) return loaded.saved;
+      const saved = decodeLog(await readFile(path, 'utf8'));
+      loaded = { stamp, saved };
+      return saved;
+    } catch (error) {
       loaded = undefined;
-      throw error;
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+      return { version: CANVAS_HISTORY_VERSION, entries: [], rewrite: true, count: 0 };
     }
-    return { version: CANVAS_HISTORY_VERSION, entries: [], rewrite: true, count: 0 };
-  });
+  }
   const writer = createLatestWriter<CanvasOpEntry[]>(async (entries, signal) => {
     if (!await writable()) return;
     const saved = await load();
     if (saved.version > CANVAS_HISTORY_VERSION) return;
-    const next = [...saved.entries, ...entries];
-    trimCanvasHistory(next, CANVAS_HISTORY_MAX_ENTRIES);
     if (saved.rewrite || saved.count + entries.length >= CANVAS_HISTORY_MAX_ENTRIES + 1_000) {
+      const next = [...saved.entries, ...entries];
+      trimCanvasHistory(next, CANVAS_HISTORY_MAX_ENTRIES);
       await writeAtomicFileAsync(path, header + linesOf(next), { durable: false, signal });
       saved.count = next.length;
+      saved.entries = next;
     } else {
       signal.throwIfAborted();
       try {
@@ -113,12 +143,17 @@ export function createCanvasLog(path: string, writable: () => Promise<boolean> =
         throw error;
       }
       saved.count += entries.length;
+      for (const entry of entries) saved.entries.push(entry);
+      trimCanvasHistory(saved.entries, CANVAS_HISTORY_MAX_ENTRIES);
     }
-    saved.entries = next;
     saved.rewrite = false;
-  }, (before, next) => [...before, ...next]);
+    loaded = { stamp: stampOf(await stat(path)), saved };
+  }, (before, next) => {
+    for (const entry of next) before.push(entry);
+    return before;
+  });
   return {
-    append: (entries: CanvasOpEntry[]): Promise<void> => entries.length === 0 ? Promise.resolve() : writer.enqueue(entries),
+    append: (entries: CanvasOpEntry[]): Promise<void> => entries.length === 0 ? Promise.resolve() : writer.enqueue([...entries]),
     flush: () => writer.flush(),
     cancel: () => writer.cancel(),
     async read(): Promise<CanvasOpEntry[]> {

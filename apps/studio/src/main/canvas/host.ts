@@ -684,8 +684,13 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
 
     discard: () => {
       epoch += 1;
-      for (const writer of persists.values()) writer.cancel();
-      deps.store.discard?.();
+      const discarded = Promise.resolve(deps.store.discard?.());
+      for (const [key, writer] of persists) {
+        writer.cancel();
+        void chain(key, async () => {
+          await Promise.all([writer.flush().catch(() => undefined), discarded]);
+        });
+      }
       documents.clear();
       persists.clear();
       activeKey = undefined;

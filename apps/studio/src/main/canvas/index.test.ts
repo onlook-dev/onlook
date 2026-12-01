@@ -714,6 +714,62 @@ describe('main-side authoring', () => {
     expect(beforeRestart).toHaveLength(5_000);
   });
 
+  it('keeps a replacement save authoritative when a discarded owner completes late', async () => {
+    const root = useOwnWorkspaceRoot('replaced-persist');
+    const worktree = join(root, 'project');
+    const stored = createFsDocumentStore();
+    let releaseOld!: () => void;
+    let releaseNew!: () => void;
+    let finishOld!: () => void;
+    let startNew!: () => void;
+    const oldGate = new Promise<void>((resolve) => { releaseOld = resolve; });
+    const newGate = new Promise<void>((resolve) => { releaseNew = resolve; });
+    const oldFinished = new Promise<void>((resolve) => { finishOld = resolve; });
+    const newStarted = new Promise<void>((resolve) => { startNew = resolve; });
+    let writes = 0;
+    const host = createCanvasHost({
+      store: { ...stored, async persist(doc, signal) {
+        writes += 1;
+        if (writes === 1) {
+          try { await oldGate; await stored.persist(doc, signal); } finally { finishOld(); }
+        } else {
+          startNew();
+          await newGate;
+          await stored.persist(doc, signal);
+        }
+      } },
+      emitUpdate: () => {}, emitRejection: () => {}, markDirty: () => {},
+    });
+    await host.open(worktree);
+    const docId = canvasDocIdFor(worktree);
+    await host.apply('user', () => [{ type: 'create', node: browserNode('old-frame', docId) }], worktree);
+    await settle();
+    host.discard();
+    let reopened = false;
+    const reopening = host.open(worktree).then(() => { reopened = true; });
+    await settle();
+    expect(reopened).toBe(false);
+    releaseOld();
+    await oldFinished;
+    await reopening;
+    await host.apply('user', () => [{ type: 'create', node: browserNode('new-frame', docId) }], worktree);
+    await newStarted;
+    const expected = (await host.snapshot()).doc!;
+    let flushed = false;
+    const flushing = host.flushAll().then(() => { flushed = true; });
+    await settle();
+    expect(flushed).toBe(false);
+    releaseNew();
+    await flushing;
+    const history = await stored.readHistory(docId);
+    await host.close(worktree);
+    const restarted = createFsDocumentStore();
+    expect((await restarted.load(docId)).doc).toEqual(expected);
+    expect(expected.nodes['new-frame']).toBeDefined();
+    expect(expected.nodes['old-frame']).toBeUndefined();
+    expect(await restarted.readHistory(docId)).toEqual(history);
+  });
+
   it("records an atomic batch's history in ONE append, entries in order (ONL-2026)", async () => {
     const root = useOwnWorkspaceRoot('batch-history-one-append');
     const worktree = join(root, 'repo', 'w');

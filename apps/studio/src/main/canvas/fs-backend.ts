@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { open, readFile, rename } from 'node:fs/promises';
+import { open, readFile, rename, stat } from 'node:fs/promises';
 import type { CanvasDoc, CanvasDocId } from '@studio/events';
 import { removeAtomicFile, writeAtomicFileAsync } from '../fs-atomic.js';
 import { decodeStateFile, encodeStateFile, readStateFile } from '../state/file.js';
@@ -11,11 +11,15 @@ import { removeThumbnail } from './thumbnail/store.js';
 import { log } from '../log/index.js';
 
 const logger = log('canvas');
+const stampOf = (info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string => `${String(info.ino)}:${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}`;
 
 export { canvasDir, canvasDocPath, canvasLogPath } from './dir.js';
 
 function readDocumentFile(docId: CanvasDocId): ReturnType<typeof readStateFile> {
-  const saved = readStateFile(canvasDocPath(docId), CANVAS_SCHEMA_VERSION);
+  return checkInlineVersion(readStateFile(canvasDocPath(docId), CANVAS_SCHEMA_VERSION));
+}
+
+function checkInlineVersion(saved: ReturnType<typeof readStateFile>): ReturnType<typeof readStateFile> {
   if (saved.kind !== 'data') return saved;
   const inline = decodeStateFile(saved.data, CANVAS_SCHEMA_VERSION, { inline: true, versionKey: 'schemaVersion' });
   return inline.kind === 'future' ? inline : saved;
@@ -107,7 +111,7 @@ async function quarantine(path: string, why: string): Promise<void> {
 }
 
 export function createFsDocumentStore(): CanvasDocumentStore {
-  const guards = new Map<string, Promise<boolean>>();
+  const guards = new Map<string, { stamp: string; writable: boolean }>();
   const histories = new Map<string, ReturnType<typeof createCanvasLog>>();
   const history = (docId: CanvasDocId): ReturnType<typeof createCanvasLog> => {
     const path = canvasLogPath(docId);
@@ -119,33 +123,40 @@ export function createFsDocumentStore(): CanvasDocumentStore {
     return owner;
   };
   async function readDocument(docId: CanvasDocId): Promise<ReturnType<typeof readStateFile>> {
+    const path = canvasDocPath(docId);
     let raw: string;
-    try { raw = await readFile(canvasDocPath(docId), 'utf8'); } catch (error) {
+    let stamp: string;
+    try {
+      stamp = stampOf(await stat(path));
+      raw = await readFile(path, 'utf8');
+    } catch (error) {
+      guards.delete(path);
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' };
       throw error;
     }
-    const saved = decodeStateFile(JSON.parse(raw) as unknown, CANVAS_SCHEMA_VERSION);
-    if (saved.kind !== 'data') return saved;
-    const inline = decodeStateFile(saved.data, CANVAS_SCHEMA_VERSION, { inline: true, versionKey: 'schemaVersion' });
-    return inline.kind === 'future' ? inline : saved;
+    const saved = checkInlineVersion(decodeStateFile(JSON.parse(raw) as unknown, CANVAS_SCHEMA_VERSION));
+    guards.set(path, { stamp, writable: saved.kind !== 'future' });
+    return saved;
   }
-  function writable(docId: CanvasDocId): Promise<boolean> {
+  async function writable(docId: CanvasDocId): Promise<boolean> {
     const path = canvasDocPath(docId);
-    let guard = guards.get(path);
-    if (guard === undefined) {
-      guard = readDocument(docId).then((saved) => saved.kind !== 'future').catch((error: unknown) => {
-        guards.delete(path);
-        if (error instanceof SyntaxError) return true;
-        throw error;
-      });
-      guards.set(path, guard);
+    try {
+      const stamp = stampOf(await stat(path));
+      const guard = guards.get(path);
+      if (guard?.stamp === stamp) return guard.writable;
+      return (await readDocument(docId)).kind !== 'future';
+    } catch (error) {
+      guards.delete(path);
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT' || error instanceof SyntaxError) return true;
+      throw error;
     }
-    return guard;
   }
   async function persist(doc: CanvasDoc, signal?: AbortSignal): Promise<void> {
     if (!await writable(doc.docId)) throw new Error('document belongs to a newer build; refusing to persist');
     signal?.throwIfAborted();
-    await writeAtomicFileAsync(canvasDocPath(doc.docId), encodeStateFile(CANVAS_SCHEMA_VERSION, doc), { signal });
+    const path = canvasDocPath(doc.docId);
+    await writeAtomicFileAsync(path, encodeStateFile(CANVAS_SCHEMA_VERSION, doc), { signal });
+    guards.set(path, { stamp: stampOf(await stat(path)), writable: true });
   }
   return {
     async load(docId) {
@@ -153,7 +164,6 @@ export function createFsDocumentStore(): CanvasDocumentStore {
       let saved: ReturnType<typeof readStateFile>;
       try {
         saved = await readDocument(docId);
-        guards.set(path, Promise.resolve(saved.kind !== 'future'));
       } catch (err) {
         if (err instanceof SyntaxError) {
           await quarantine(path, `could not be read (${String(err)})`);
@@ -188,8 +198,13 @@ export function createFsDocumentStore(): CanvasDocumentStore {
     persist,
 
     discard() {
-      for (const owner of histories.values()) owner.cancel();
+      const flushes: Promise<void>[] = [];
+      for (const owner of histories.values()) {
+        owner.cancel();
+        flushes.push(owner.flush().catch(() => {}));
+      }
       histories.clear();
+      return Promise.all(flushes).then(() => {});
     },
 
     async flushHistory(docId) {

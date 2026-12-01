@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, jest } from 'bun:test';
-import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
+import { cleanupTempFixtures, makeStateRoot, until } from '@studio/fixtures';
 
 const { defineDomain, flushAllDomains } = await import('./store.js');
 
@@ -189,7 +189,8 @@ describe('state store', () => {
     jest.advanceTimersByTime(49);
     expect(existsSync(path)).toBe(false);
     jest.advanceTimersByTime(1);
-    await domain.flush();
+    jest.useRealTimers();
+    await until(async () => existsSync(path), (exists) => exists, { what: 'the automatic save', limitMs: 2_000, everyMs: 5 });
     expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'pending', count: 3 });
   });
 

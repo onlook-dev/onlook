@@ -13,7 +13,7 @@ export interface CanvasDocumentStore {
   persist(doc: CanvasDoc, signal?: AbortSignal): Promise<void>;
 
   flushHistory?(docId: CanvasDocId): Promise<void>;
-  discard?(): void;
+  discard?(): void | Promise<void>;
 
   /** Never rejects: a failed append costs history only (ONL-1993). */
   appendHistory(docId: CanvasDocId, entries: CanvasOpEntry[]): Promise<void>;

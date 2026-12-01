@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -7,6 +7,67 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { writeAtomicFile } from './fs-atomic.js';
+
+test('aborting an asynchronous save after its temporary write preserves the previous document and allows another save', () => {
+  const root = mkdtempSync(join(tmpdir(), 'studio-async-abort-'));
+  const path = join(root, 'state.json');
+  const before = '{"version":1,"data":"previous complete state"}\n';
+  writeAtomicFile(path, before, { mode: 0o600 });
+  const moduleUrl = pathToFileURL(resolve('apps/studio/src/main/fs-atomic.ts')).href;
+  const program = `
+    import assert from 'node:assert/strict';
+    import promises from 'node:fs/promises';
+    import { readFileSync, readdirSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const path = ${JSON.stringify(path)};
+    const root = ${JSON.stringify(root)};
+    const before = ${JSON.stringify(before)};
+    const next = JSON.stringify({ version: 1, data: 'aborted complete state' });
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let reached;
+    const written = new Promise((resolve) => { reached = resolve; });
+    const originalOpen = promises.open;
+    let intercepted = false;
+    promises.open = async (...args) => {
+      const file = await originalOpen(...args);
+      if (!intercepted && String(args[0]).startsWith(path + '.') && String(args[0]).endsWith('.tmp')) {
+        intercepted = true;
+        const originalWriteFile = file.writeFile.bind(file);
+        file.writeFile = async (...writeArgs) => {
+          await originalWriteFile(...writeArgs);
+          reached(String(args[0]));
+          await gate;
+        };
+      }
+      return file;
+    };
+    syncBuiltinESMExports();
+    const { writeAtomicFileAsync } = await import(${JSON.stringify(moduleUrl)});
+    const controller = new AbortController();
+    const saving = writeAtomicFileAsync(path, next, { signal: controller.signal });
+    const rejected = assert.rejects(saving, { name: 'AbortError' });
+    const temp = await written;
+    assert.equal(readFileSync(temp, 'utf8'), next);
+    assert.equal(readFileSync(path, 'utf8'), before);
+    controller.abort();
+    release();
+    await rejected;
+    assert.equal(readFileSync(path, 'utf8'), before);
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), JSON.parse(before));
+    assert.deepEqual(readdirSync(root), ['state.json']);
+    const recovered = '{"version":1,"data":"recovered"}\\n';
+    await writeAtomicFileAsync(path, recovered);
+    assert.equal(readFileSync(path, 'utf8'), recovered);
+    assert.deepEqual(JSON.parse(readFileSync(path, 'utf8')), { version: 1, data: 'recovered' });
+    assert.deepEqual(readdirSync(root), ['state.json']);
+    process.stdout.write('atomic abort verified\\n');
+  `;
+  const child = spawnSync(process.execPath, ['--import', './tests/apparatus/node-test-preload.ts', '--input-type=module', '--eval', program], { encoding: 'utf8', timeout: 10_000 });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  assert.equal(child.stdout, 'atomic abort verified\n');
+});
 
 test('a process killed after its temporary file is synced cannot corrupt the committed file', async () => {
   const root = mkdtempSync(join(tmpdir(), 'studio-atomic-kill-'));
