@@ -92,7 +92,7 @@ export function FrameRecoverySurface({ detail, title, scale = 1, canAsk = true, 
       <div className="frame-failure frame-failure-recovery" style={{ width: `${String(100 / scale)}%`, height: `${String(100 / scale)}%`, transform: `scale(${String(scale)})` }}>
         <VStack gap={3} align="center" className="frame-failure-card">
           <span className="frame-failure-glyph"><Icon icon={WindowGlyph} /></span>
-          <Text type="label" justify="center" className="frame-failure-title">{title ?? t('frame.recovery.title')}</Text>
+          <Text type="label" justify="center" className="frame-failure-title">{title ?? t('frame.covers.nothing.title')}</Text>
           <Text type="supporting" color="secondary" justify="center" className="frame-failure-detail">{detail}</Text>
           <VStack gap={2} align="center" className="frame-failure-action nodrag nopan" style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
             <Button size="sm" variant="outline" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />

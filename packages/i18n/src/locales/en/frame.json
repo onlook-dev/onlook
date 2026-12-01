@@ -8,7 +8,6 @@
   "frame.health.unreachable.tooltip": "Nothing answered at {url}.",
   "frame.recovery.ask": "Ask the agent to fix it",
   "frame.recovery.restart": "Restart",
-  "frame.recovery.title": "This page can’t load",
   "frame.recovery.prompt": "The preview at {url} is not working: {reason} Find the cause and fix it so I can keep editing.",
   "frame.recovery.sendFailed": "Couldn’t send the request. Try again in Project Chat.",
   "frame.recovery.agentUnavailable": "Connect an agent in Project Chat to ask for a fix.",

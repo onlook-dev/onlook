@@ -213,6 +213,7 @@ export function FrameNode({
   const isDead = coversOn ? under.kind === 'load-failed' || under.kind === 'unreachable' || under.kind === 'crashed' : older.isDead;
   const canAsk = useAgentStore(canSubmitPrompt);
   const pageCrashed = under.kind === 'crashed';
+  const recoveryTitle = t(pageCrashed ? 'frame.covers.pageCrashed.title' : serverCover === undefined ? 'frame.covers.nothing.title' : SERVER_COVER_TITLE[serverCover], { port: urlPort(recoveryUrl) });
   const recoveryDetail = t(pageCrashed ? 'frame.covers.pageCrashed.body' : serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
   const recoveryAsk = useRecoveryAsk(id);
 
@@ -613,7 +614,7 @@ export function FrameNode({
               frameId={id}
               url={recoveryUrl}
               detail={recoveryDetail}
-              {...(pageCrashed ? { title: t('frame.covers.pageCrashed.title') } : {})}
+              title={recoveryTitle}
               scale={scale}
               onRestart={recover}
             />
@@ -729,6 +730,14 @@ const SERVER_COVER_COPY: Record<FrameServerCover, StringKey> = {
   container: 'frame.cover.container',
 };
 
+const SERVER_COVER_TITLE: Record<FrameServerCover, StringKey> = {
+  'non-started': 'frame.covers.notStarted.title',
+  dead: 'frame.covers.stopped.title',
+  'users-own': 'frame.covers.ownServer.title',
+  occupied: 'frame.covers.portTaken.title',
+  container: 'frame.covers.container.title',
+};
+
 
 export function FrameLoadingLabel({ scale = 1 }: { scale?: number }): React.JSX.Element {
   return (
@@ -745,4 +754,12 @@ export function FrameLoadingLabel({ scale = 1 }: { scale?: number }): React.JSX.
       </div>
     </Center>
   );
+}
+
+function urlPort(url: string): string {
+  try {
+    return new URL(url).port;
+  } catch {
+    return '';
+  }
 }

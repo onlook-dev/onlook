@@ -2,4 +2,4 @@
 '@studio/app': patch
 ---
 
-A Frame that can't load now says "This page can't load" over why. The Start button no longer flashes white between Start and Stop, and the Main Menu mark stays white.
+A Frame that needs recovery is titled by its cause, such as "Your app stopped". The Start button no longer flashes white between Start and Stop, and the Main Menu mark stays white.
