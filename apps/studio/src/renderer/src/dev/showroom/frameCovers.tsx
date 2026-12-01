@@ -7,7 +7,7 @@ import { FrameToolbar } from '../../canvas/frame/FrameToolbar.js';
 import type { FrameNodeData } from '../../canvas/model.js';
 import { SetupFailureCardView } from '../../canvas/SetupFailureCard.js';
 import type { SetupFailureCard } from '../../canvas/failureCentre.js';
-import { FrameCover, type CoverBand } from '../../canvas/frame/FrameCover.js';
+import { COMPACT_ACTION_MIN, FrameCover, type CoverBand } from '../../canvas/frame/FrameCover.js';
 import { FrameRecoverySurface } from '../../canvas/frame/FrameRecovery.js';
 import { t } from '@studio/i18n';
 import { shownOverFrame, type FrameShownFacts } from '@studio/events';
@@ -202,7 +202,7 @@ function RecoverySample({ surface, still, width, height }: { surface: RecoverySu
 
 const recoveryStories = (['cover-crash', 'cover-nothing', 'legacy'] as const).flatMap((surface) => RECOVERY_SIZES.map(({ id, title, width, height }) => {
   const storyId = `canvas-frame-recovery-${surface}-${id}`;
-  const tiny = width < 96 || height < 44;
+  const tiny = width < COMPACT_ACTION_MIN.width || height < COMPACT_ACTION_MIN.height;
   const stills: RecoveryStill[] = tiny ? ['default'] : ['default', 'hover', 'focus'];
   if (surface === 'legacy') stills.push('unavailable', 'failed', 'pending');
   if (surface === 'cover-nothing' && width >= 360) stills.push('disabled', 'error');

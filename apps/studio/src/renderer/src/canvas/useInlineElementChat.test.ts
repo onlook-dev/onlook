@@ -391,6 +391,8 @@ describe('the ball and the input (ONL-2455)', () => {
     isComposing: false,
     defaultPrevented: false,
     isFieldTarget: false,
+    isRepeat: false,
+    isActionTarget: false,
     record: BALL,
   };
 
@@ -407,6 +409,8 @@ describe('the ball and the input (ONL-2455)', () => {
     expect(expandsOnKey({ ...KEY, isComposing: true })).toBe(false);
     expect(expandsOnKey({ ...KEY, defaultPrevented: true })).toBe(false);
     expect(expandsOnKey({ ...KEY, key: 'a' })).toBe(false);
+    expect(expandsOnKey({ ...KEY, isRepeat: true })).toBe(false);
+    expect(expandsOnKey({ ...KEY, isActionTarget: true })).toBe(false);
   });
 });
 
@@ -454,6 +458,8 @@ describe('Enter on a lone Frame or Artifact', () => {
     isComposing: false,
     defaultPrevented: false,
     isFieldTarget: false,
+    isRepeat: false,
+    isActionTarget: false,
   };
   const kinds: Record<string, string> = { f: 'browser', art: 'artifact', txt: 'text', img: 'image' };
   const CANVAS = {
@@ -512,6 +518,8 @@ describe('Enter on a lone Frame or Artifact', () => {
     expect(opensNodeChatOnKey({ ...NODE_KEY, isComposing: true }, 'f')).toBe(false);
     expect(opensNodeChatOnKey({ ...NODE_KEY, defaultPrevented: true }, 'f')).toBe(false);
     expect(opensNodeChatOnKey({ ...NODE_KEY, key: 'a' }, 'f')).toBe(false);
+    expect(opensNodeChatOnKey({ ...NODE_KEY, isRepeat: true }, 'f')).toBe(false);
+    expect(opensNodeChatOnKey({ ...NODE_KEY, isActionTarget: true }, 'f')).toBe(false);
   });
 
   it('opens expanded on the node, input first, and never over an open surface', () => {

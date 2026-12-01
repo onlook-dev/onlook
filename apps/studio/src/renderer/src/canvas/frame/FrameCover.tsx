@@ -96,6 +96,14 @@ function actionLabel(action: CoverAction, homeUrl: string): string {
   return action === 'back' ? t('frame.health.failed.back', { home: hostOf(homeUrl) }) : t(ACTION[action]);
 }
 
+/** The press belongs to the action; the Canvas shortcut behind it must not answer the same key (ONL-3412). */
+function stopActionKeys(event: React.KeyboardEvent): void {
+  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+}
+
+/** On screen: under this a compact cover has no room for its action, and the selected Frame's toolbar owns recovery (ONL-3415). */
+export const COMPACT_ACTION_MIN = { width: 96, height: 44 } as const;
+
 export interface FrameCoverProps {
   cover: CoverState;
   actions: readonly CoverAction[];
@@ -131,9 +139,9 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
       style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', background: 'var(--color-background-card)' }}
     >
       {isSmall ? (
-        compactAction !== undefined && width >= 96 && height >= 44 ? (
+        compactAction !== undefined && width >= COMPACT_ACTION_MIN.width && height >= COMPACT_ACTION_MIN.height ? (
           <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
-            <Button className="nodrag nopan" style={{ pointerEvents: 'auto' }} variant="outline" size="sm" label={actionLabel(compactAction, homeUrl)} onClick={(event) => { event.stopPropagation(); onAction(compactAction); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }} data-action={compactAction} />
+            <Button className="nodrag nopan" style={{ pointerEvents: 'auto' }} variant="outline" size="sm" label={actionLabel(compactAction, homeUrl)} onClick={(event) => { event.stopPropagation(); onAction(compactAction); }} onKeyDown={stopActionKeys} data-action={compactAction} />
           </div>
         ) : <SmallMark band={band} />
       ) : isStarting(cover) ? (
@@ -168,7 +176,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
                 className="nodrag nopan"
                 style={{ maxWidth: COLUMN, pointerEvents: 'auto' }}
                 onClick={(event) => event.stopPropagation()}
-                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
+                onKeyDown={stopActionKeys}
               >
                 {shown.map((action) =>
                   action === 'ask-agent' ? (
