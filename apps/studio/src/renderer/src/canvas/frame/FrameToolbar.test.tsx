@@ -49,7 +49,10 @@ async function mount() {
       />,
     );
   });
-  return container.querySelector<HTMLElement>('[data-testid="frame-url"]')!;
+  const pill = container.querySelector<HTMLElement>('[data-testid="frame-url"]');
+  // A `mock.module` replaces a module for the whole process, so a run that loads FrameNode's tests first renders their stand-in here.
+  if (pill === null) throw new Error('FrameToolbar was replaced by another file’s mock: run this file on its own, as the unit runner does');
+  return pill;
 }
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;

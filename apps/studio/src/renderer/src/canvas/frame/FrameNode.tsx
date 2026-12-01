@@ -48,7 +48,7 @@ import {
   isPickerLive,
   readGuestZoom,
 } from './geometry.js';
-import { clearanceAbove, frameBarPhase } from './bar.js';
+import { clearanceAbove, frameBarPhase, plantedPositions } from './bar.js';
 import { InlineElementChat } from '../InlineElementChat.jsx';
 import { anchorFlowBox, nodeAnchorRect, type InlineChatRecord } from '../inlinePlacement.js';
 import { useInlineChatPresence } from '../useInlineChatPresence.js';
@@ -103,13 +103,15 @@ export function FrameNode({
   const isFocused = useCanvasStore((state) => focusedFrameId(state) === id);
   // The toolbar owns the draft, so a keystroke never reaches this node; only the phase does.
   const [isAddressEditing, setIsAddressEditing] = useState(false);
+  const planted = useCanvasStore((state) => plantedPositions(state.duplicateDrag, state.doc));
   // One value, so a camera tick that does not change it ends at the store's equality check.
   const barPhase = useFlowStore((state) =>
     frameBarPhase({
-      clearanceAbove: clearanceAbove(state.nodes, id),
+      clearanceAbove: clearanceAbove(state.nodes, id, planted),
       zoom: state.transform[2],
       isSelected: selected,
       isHovered,
+      isFocused,
       isEditingAddress: isAddressEditing,
       isDragging: dragging,
     }),
@@ -392,11 +394,7 @@ export function FrameNode({
     maxHeight: resizeCeiling(MAX_FRAME_SIZE.height, settledHeight ?? height),
   };
 
-  const duplicateSource = useCanvasStore((state) => {
-    const drag = state.duplicateDrag;
-    if (!drag || drag.isCancelled || !drag.members.has(id)) return null;
-    return state.doc?.nodes[id] ?? null;
-  });
+  const duplicateSource = planted?.get(id) ?? null;
 
   return (
     <>

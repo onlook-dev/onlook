@@ -154,7 +154,7 @@ afterEach(async () => {
 function Surface({ width = 640, height = 480, withRunControl = true }: { width?: number; height?: number; withRunControl?: boolean }) {
   flowStore = useStoreApi();
   const frame = useCanvasStore((state) => state.nodes.find((node) => node.id === FRAME_ID));
-  // The canvas hands React Flow these flags on the node; the tests set them the same way.
+  // React Flow puts both flags on the wrapper it renders around a node, and this surface stands in for it.
   const flow = useFlowStore((state) => state.nodes.find((node) => node.id === FRAME_ID));
   if (!frame) return null;
   if (frame?.type !== 'frame') throw new Error('missing Frame');
@@ -261,6 +261,34 @@ it('keeps the bar of a Frame drawn over another one, at every zoom, once it is s
     await show(overlapping({ selected: true }), zoom);
     expect(bar()).toBe('shown');
   }
+});
+
+// An element is picked inside it, so the Frame is armed and its controls are live with nothing selected (ONL-3413).
+it('keeps the bar of an armed Frame over the Frame above it', async () => {
+  await loaded(await mount());
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  await act(async () => {
+    useCanvasStore.getState().addElementSelection({ kind: 'element', id: 'held-element', tag: 'button', domPath: 'html > body > button', outerHtmlSnippet: '<button>Buy</button>', textContent: 'Buy', classes: [], frameUrl: URL_A }, FRAME_ID, false);
+  });
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(bar()).toBe('shown');
+  expect(barDrawn()).toBe(true);
+});
+
+it('measures an ⌥-drag source where it is drawn, not where its wrapper has gone', async () => {
+  await loaded(await mount());
+  const [above, frame] = stacked();
+  await show([{ ...above!, id: 'above', position: { x: 0, y: 900 } }, frame!], 0.5);
+  expect(bar()).toBe('shown');
+  await act(async () => {
+    const doc = useCanvasStore.getState().doc!;
+    useCanvasStore.setState({
+      doc: { ...doc, nodes: { ...doc.nodes, above: { id: 'above', pageId: 'pg_main', kind: 'browser', name: 'Above', x: 0, y: -400, width: 640, height: 360, order: 1, content: { homeUrl: URL_A } } } },
+      duplicateDrag: { ids: ['above'], members: new Set(['above']), settled: {}, isCancelled: false },
+    });
+  });
+  expect(bar()).toBe('clear');
 });
 
 it('never takes the bar away under a zoom while its address is open', async () => {

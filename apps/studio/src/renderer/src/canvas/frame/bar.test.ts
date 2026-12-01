@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'bun:test';
-import { BAR_CLEARANCE, barClearances, clearanceAbove, clearancesAbove, frameBarPhase } from './bar.js';
+import {
+  BAR_CLEARANCE,
+  barClearances,
+  clearanceAbove,
+  clearancesAbove,
+  frameBarPhase,
+  plantedPositions,
+} from './bar.js';
 import { CHROME_MIN_ZOOM } from './geometry.js';
 
 const STACKED = [
@@ -15,6 +22,7 @@ const resting = {
   zoom: 1,
   isSelected: false,
   isHovered: false,
+  isFocused: false,
   isEditingAddress: false,
   isDragging: false,
 };
@@ -81,10 +89,11 @@ describe("a Frame bar's phase", () => {
   });
 
   // The bar carries the address, Reload, the menu and the handle the Frame is dragged by.
-  it('stays with a selected or hovered Frame, at every zoom', () => {
+  it('stays with a selected, hovered or armed Frame, at every zoom', () => {
     for (const zoom of [0.25, 0.46, 0.5]) {
       expect(frameBarPhase({ ...resting, zoom, isSelected: true })).toBe('shown');
       expect(frameBarPhase({ ...resting, zoom, isHovered: true })).toBe('shown');
+      expect(frameBarPhase({ ...resting, zoom, isFocused: true })).toBe('shown');
     }
   });
 
@@ -98,7 +107,7 @@ describe("a Frame bar's phase", () => {
   });
 
   it('never leaves while the address is being edited or the Frame dragged by it', () => {
-    for (const zoom of [0.25, 0.5, 1]) {
+    for (const zoom of [CHROME_MIN_ZOOM / 2, 0.25, 0.5, 1]) {
       expect(frameBarPhase({ ...resting, zoom, isEditingAddress: true })).toBe('shown');
       expect(frameBarPhase({ ...resting, zoom, isDragging: true })).toBe('shown');
     }
@@ -108,6 +117,32 @@ describe("a Frame bar's phase", () => {
     const tiny = { ...resting, clearanceAbove: Infinity, zoom: CHROME_MIN_ZOOM / 2 };
     expect(frameBarPhase(tiny)).toBe('small');
     expect(frameBarPhase({ ...tiny, isHovered: true })).toBe('small');
+    expect(frameBarPhase({ ...tiny, isFocused: true })).toBe('small');
     expect(frameBarPhase({ ...tiny, isSelected: true })).toBe('shown');
+  });
+});
+
+describe('an ⌥-drag source', () => {
+  const doc = { nodes: { above: { x: 0, y: 0 }, below: { x: 0, y: 400 } } };
+  const nodes = [
+    { id: 'above', type: 'frame', position: { x: 600, y: 900 }, width: 480, height: 360 },
+    { id: 'below', type: 'frame', position: { x: 0, y: 400 }, width: 480, height: 360 },
+  ];
+
+  // The source is drawn where the document puts it while React Flow carries its wrapper to the pointer (ONL-2128).
+  it('is measured where it is drawn, not where its wrapper has gone', () => {
+    const planted = plantedPositions({ members: new Set(['above']), isCancelled: false }, doc);
+    expect(clearanceAbove(nodes, 'below', planted)).toBe(GAP);
+    expect(clearanceAbove(nodes, 'below')).toBe(Infinity);
+  });
+
+  it('plants nothing while no ⌥-drag is in flight, or once one is cancelled', () => {
+    expect(plantedPositions(null, doc)).toBeNull();
+    expect(plantedPositions({ members: new Set(['above']), isCancelled: true }, doc)).toBeNull();
+  });
+
+  it('hands every Frame in one drag the same map', () => {
+    const drag = { members: new Set(['above']), isCancelled: false };
+    expect(plantedPositions(drag, doc)).toBe(plantedPositions(drag, doc));
   });
 });
