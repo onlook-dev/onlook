@@ -4,7 +4,7 @@ import { createAccountActions } from './account-actions.js';
 import { AUTH_PROVIDER_ERROR_CODES } from '@studio/events';
 
 describe('account actions', () => {
-  test.each(['sign-in', 'sign-out', 'delete-account'] as const)('disposal cancels a pending %s without applying its result', async (action) => {
+  test.each(['sign-in', 'sign-out', 'delete-account'] as const)('disposal supersedes a pending %s and brings nobody forward', async (action) => {
     const pending = held();
     const applied: string[] = [];
     const actions = createAccountActions({ hasSession: () => true,
@@ -16,7 +16,8 @@ describe('account actions', () => {
     actions.dispose();
     pending.open();
     expect(await result).toEqual({ ok: false, code: 'superseded' });
-    expect(applied).toEqual([]);
+    // Quitting cannot keep the credentials a sign-out or deletion already ended, and no superseded press restores a window (ONL-3411).
+    expect(applied).toEqual(action === 'sign-in' ? [] : ['clear']);
     expect(await actions.signIn('email')).toEqual({ ok: false, code: 'superseded' });
     expect(await actions.signOut()).toEqual({ ok: false, code: 'superseded' });
     expect(await actions.deleteAccount()).toEqual({ ok: false, code: 'superseded' });

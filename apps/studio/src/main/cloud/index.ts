@@ -55,7 +55,6 @@ export function reportSubmission(): OnlookClient['submitReport'] {
   return client.submitReport?.bind(client);
 }
 let initialized = false;
-let disposed = false;
 let picture: KeptPicture | null = null;
 let unsubscribeTokens: (() => void) | undefined;
 let unsubscribeState: (() => void) | undefined;
@@ -70,11 +69,14 @@ let previousProviderState: OnlookState | undefined;
 let accountState: OnlookState | undefined;
 let launchSession: ReturnType<typeof createLaunchSessionCheck> | undefined;
 let launchActivity: ReturnType<typeof trackLaunchActivity> | undefined;
-const session = createSessionLifecycle((signedIn) => {
-  if (!signedIn) { verifiedSubject = undefined; attributedSubject = undefined; }
-  client.setSession(signedIn);
+const session = createSessionLifecycle({
+  setSession(signedIn) {
+    if (!signedIn) { verifiedSubject = undefined; attributedSubject = undefined; }
+    client.setSession(signedIn);
+  },
+  namedSubject: () => verifiedSubject,
 });
-type ProfileRequest = { phase: 'idle' } | { phase: 'loading' | 'settled'; owner: number; url: string };
+type ProfileRequest = { phase: 'idle' } | { phase: 'loading'; owner: number; url: string };
 let profileRequest: ProfileRequest = { phase: 'idle' };
 
 /** The last account the server named, so a dropped connection cannot un-name a contradiction it already reported (ONL-2882). */
@@ -172,7 +174,11 @@ const account = createAccountActions({
     launchSession?.supersede();
     retireAccountIdentity();
     session.signOut();
-    providerIdentity().clearSession();
+    try {
+      providerIdentity().clearSession();
+    } catch {
+      log('cloud').warn('session clear refused', { code: 'session_clear' });
+    }
   },
 });
 
@@ -189,12 +195,12 @@ function syncProfile(): void {
   // Unawaited by design: an avatar shows initials until the bytes land, and nothing waits on them.
   void resolvePicture(url).then((next) => {
     if (profileRequest !== request) return;
-    profileRequest = { phase: 'settled', owner, url };
+    profileRequest = { phase: 'idle' };
     if (next === null || !session.current(owner) || sessionIdentity(providerState())?.pictureUrl !== url) return;
     picture = { url, data: next };
     syncProfile();
   }, () => {
-    if (profileRequest === request) profileRequest = { phase: 'settled', owner, url };
+    if (profileRequest === request) profileRequest = { phase: 'idle' };
   });
 }
 
@@ -282,19 +288,19 @@ export function registerOnlookHandlers(): void {
 }
 
 async function initializeCloud(): Promise<void> {
-  if (initialized || disposed || !capabilities().account) return;
+  if (initialized || session.disposed() || !capabilities().account) return;
   let installed: OnlookClient | undefined;
   const started: (() => void)[] = [];
   try {
     const createClient = proofProvider()?.createOnlookClient ?? await Promise.resolve(createProviderOnlookClient);
-    if (disposed) return;
+    if (session.disposed()) return;
     const prepared = providerIdentity().prepareSession();
     if (prepared === null) return;
     const options = {
       url: prepared.url ?? import.meta.env.MAIN_VITE_CLOUD_URL as string,
       build: cloudBuildForProof() ?? Number(import.meta.env.MAIN_VITE_CLOUD_BUILD),
       onIdentity: (identity: Parameters<typeof completeBrowserSignIn>[0]) => {
-        if (!disposed && client === installed) completeBrowserSignIn(identity);
+        if (!session.disposed() && client === installed) completeBrowserSignIn(identity);
       },
       onSignInFailure: noteProviderFailure,
     };
@@ -325,7 +331,7 @@ async function initializeCloud(): Promise<void> {
     if (!identityObserved) {
       identityObserved = true;
       onIdentity((identity) => {
-        if (disposed) return;
+        if (session.disposed()) return;
         launchSession?.supersede();
         const changed = session.reportIdentity(identity, providerIdentity().hasSession());
         if (changed) {
@@ -414,9 +420,8 @@ export function initializeOnlook(): Promise<void> {
 }
 
 export async function disposeOnlook(): Promise<void> {
-  disposed = true;
-  account.dispose();
   session.dispose();
+  account.dispose();
   launchSession?.dispose();
   launchActivity?.dispose();
   supersedePending();

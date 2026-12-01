@@ -1,3 +1,4 @@
+import { app } from 'electron';
 import { handle } from '../ipc/bridge.js';
 import {
   IPC_EMIT,
@@ -8,8 +9,8 @@ import {
 import { identifyPerson, resetTelemetryIdentity } from '../telemetry/index.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
 import { everyRenderer } from '../window/host.js';
-import { restoreAllMinimized } from '../window/host.js';
 import { requireStudioTabSender } from '../tabs/sender.js';
+import { restoreAllMinimized } from '../window/host.js';
 import { clearIdentity, neutralIdentity, readIdentity, writeIdentity } from './store.js';
 import type { ProviderIdentity } from './provider-shape.js';
 
@@ -55,4 +56,3 @@ export function registerIdentityHandlers(): void {
     return authState();
   });
 }
-import { app } from 'electron';

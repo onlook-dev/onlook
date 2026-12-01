@@ -89,6 +89,7 @@ async function fixture() {
   };
 }
 
+// The report names the account already signed in, so the session is unchanged and nothing is notified (ONL-2889, ONL-3411).
 test('a real same-account identity preserves a clone without a session notification', async () => {
   const flow = await fixture();
   try {

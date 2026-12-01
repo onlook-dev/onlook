@@ -63,10 +63,9 @@ export function createAccountActions(deps: AccountDeps) {
     let result: OnlookActionResult;
     try {
       await perform();
-      if (request === operation) {
-        deps.clear();
-        result = { ok: true };
-      } else result = { ok: false, code: 'superseded' };
+      // Quitting is the only thing that supersedes an account action, and the credentials it ended still have to go (ONL-3411).
+      deps.clear();
+      result = request === operation ? { ok: true } : { ok: false, code: 'superseded' };
     } catch (error) {
       result = request === operation ? refusal(error).result : { ok: false, code: 'superseded' };
     } finally {
