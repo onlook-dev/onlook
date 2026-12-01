@@ -89,7 +89,7 @@ export function FrameRecoverySurface({ detail, title, scale = 1, canAsk = true, 
 }): React.JSX.Element {
   return (
     <div className="frame-failure-cover" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }} data-testid="frame-recovery">
-      <div className="frame-failure" style={{ width: `${String(100 / scale)}%`, height: `${String(100 / scale)}%`, transform: `scale(${String(scale)})` }}>
+      <div className="frame-failure frame-failure-recovery" style={{ width: `${String(100 / scale)}%`, height: `${String(100 / scale)}%`, transform: `scale(${String(scale)})` }}>
         <VStack gap={3} align="center" className="frame-failure-card">
           <span className="frame-failure-glyph"><Icon icon={WindowGlyph} /></span>
           <Text type="label" justify="center" className="frame-failure-title">{title ?? t('frame.health.failed.title')}</Text>

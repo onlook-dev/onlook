@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import type { InlineDismissMethod } from '@studio/events';
+import { frameServerCover, type InlineDismissMethod } from '@studio/events';
 import type { ComposerStatus } from '@studio/chat-ui';
 import { attachmentRefs, type AttachFailure } from '../attachments.js';
 import { attachFailureStatus, gatherRefusalStatus } from '../chat/composerStatus.js';
@@ -9,6 +9,7 @@ import { isInteractiveTarget } from '../shortcuts/isInteractiveTarget.js';
 import { useLatestRef } from '../useLatestRef.js';
 import { telemetryProjectFields } from '../workspace/store.js';
 import { isPickerLive } from './frame/geometry.js';
+import { frameRecoveryUrl } from './model.js';
 import {
   clearInlineAttachments,
   dismissInlineAttachFailure,
@@ -277,12 +278,19 @@ interface CanvasEnterKey {
   isComposing: boolean;
   defaultPrevented: boolean;
   isFieldTarget: boolean;
+  /** A held Enter: one press is one restart, and one chat (ONL-3415). */
+  isRepeat: boolean;
+  /** Enter on a focused control presses it, and the Canvas must not act on the same press (ONL-3412). */
+  isActionTarget: boolean;
 }
 
+/** A control answers Enter itself, whatever it is made of. */
+const ACTION_TARGET = 'button, [role="button"], a[href]';
+
 function isBareCanvasEnter(event: CanvasEnterKey): boolean {
-  if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented) return false;
+  if (event.key !== 'Enter' || event.isComposing || event.defaultPrevented || event.isRepeat) return false;
   if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return false;
-  return !event.isFieldTarget;
+  return !event.isFieldTarget && !event.isActionTarget;
 }
 
 export function expandsOnKey(
@@ -444,6 +452,8 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      // Nothing below acts on another key, and the target walk is not worth a keystroke in the composer.
+      if (event.key !== 'Enter') return;
       const key = {
         key: event.key,
         shiftKey: event.shiftKey,
@@ -453,6 +463,8 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
         isComposing: event.isComposing,
         defaultPrevented: event.defaultPrevented,
         isFieldTarget: isInteractiveTarget(event.target),
+        isRepeat: event.repeat,
+        isActionTarget: event.target instanceof Element && event.target.closest(ACTION_TARGET) !== null,
       };
       const state = useCanvasStore.getState();
       const target = nodeChatTarget({
@@ -461,7 +473,13 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
       });
       if (opensNodeChatOnKey(key, target)) {
         event.preventDefault();
-        openNodeChat(target);
+        const frame = state.overlay[target];
+        const recoveryUrl = frame === undefined ? '' : frameRecoveryUrl(frame);
+        // A Frame whose server is down is started from its cover, as `recover()` does; Enter answers a crashed page alone (ONL-3415).
+        if (frame?.load.phase === 'gone' && frameServerCover(state.serverEntries, recoveryUrl) === undefined) {
+          studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
+          state.retargetFrame(recoveryUrl, target);
+        } else openNodeChat(target);
         return;
       }
       if (!expandsOnKey({ ...key, record: shownRecord(state) })) return;

@@ -9,6 +9,49 @@ let root: Root | undefined;
 let container: HTMLElement | undefined;
 let restoreDispatch: (() => void) | undefined;
 
+it('reveals a waking picture without blending it over the empty guest', async () => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<FrameIdleThumbnail thumbnail="data:image/png;base64,wake" reveal="immediate" />); });
+  const image = container.querySelector('img')!;
+  expect(image.style.transition).toBe('none');
+  await act(async () => { image.dispatchEvent(new Event('load')); });
+  expect(image.style.opacity).toBe('1');
+});
+
+it('tells its Frame when a picture will not decode', async () => {
+  let failures = 0;
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<FrameIdleThumbnail thumbnail="data:image/png;base64,torn" onDecodeFailed={() => { failures += 1; }} />); });
+  await act(async () => { container!.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(failures).toBe(1);
+});
+
+it('cancels a replaced picture and ignores a late load after decode failure', async () => {
+  const dispatch = HTMLImageElement.prototype.dispatchEvent;
+  const spy = spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, event: Event) {
+    return event.type === 'load' || event.type === 'error' ? true : dispatch.call(this, event);
+  });
+  restoreDispatch = () => { spy.mockRestore(); };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<FrameIdleThumbnail thumbnail="data:image/png;base64,old" />); });
+  const old = container.querySelector('img')!;
+  await act(async () => { dispatch.call(old, new Event('load')); });
+  await act(async () => { root!.render(<FrameIdleThumbnail thumbnail="data:image/png;base64,new" />); });
+  const image = container.querySelector('img')!;
+  expect(image === old).toBe(false);
+  await act(async () => { dispatch.call(old, new Event('load')); });
+  expect(image.style.opacity).toBe('0');
+  await act(async () => { dispatch.call(image, new Event('error')); });
+  await act(async () => { dispatch.call(image, new Event('load')); });
+  expect(image.style.opacity).toBe('0');
+});
+
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   root = undefined;
@@ -31,6 +74,7 @@ for (const [width, height] of [[390, 844], [844, 390]]) {
     const image = container.querySelector('img')!;
     expect(image.style.objectFit).toBe('contain');
     expect(image.style.objectPosition).toBe('left top');
+    expect(image.style.transition).toBe('');
     // It takes the press instead of passing it to the page it covers, which is live and invisible on a wake (ONL-2987).
     expect(image.style.pointerEvents).not.toBe('none');
     expect(image.alt).toBe('');

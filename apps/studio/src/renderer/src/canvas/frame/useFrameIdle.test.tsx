@@ -5,11 +5,218 @@ import type { FrameIdleRequest, FrameIdleResult, StudioBridge } from '@studio/ev
 import { takeComplaints } from '../../testing/dom.js';
 import { useCameraMotion } from '../cameraMotion.js';
 import { useFrameIdle } from './useFrameIdle.js';
+import { PAINT_WAIT_MS } from './idlePicture.js';
+import type { FrameLoadPhase } from './frameLoad.js';
 
 let root: Root | undefined;
 let container: HTMLElement | undefined;
 const originalBridge = window.studio;
 const restorers: (() => void)[] = [];
+
+it('keeps the last still until the replacement load is ready and painted', async () => {
+  let paused = true;
+  let paintReads = 0;
+  window.studio = {
+    frameIdle: async () => paused ? { paused: true, thumbnail: 'last picture' } : { paused: false },
+    framePicture: async () => { paintReads += 1; return true; },
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  function Surface({ phase, instance }: { phase: FrameLoadPhase; instance: number }) {
+    const { picture } = useFrameIdle(ref, { idle: false, instance, hasGuest: true, pictureKey: 'page', loadPhase: phase });
+    return <span>{picture ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface phase="ready" instance={0} />); });
+  expect(container.textContent).toBe('last picture');
+  paused = false;
+  for (const phase of ['starting', 'loading'] as const) {
+    await act(async () => { root!.render(<Surface phase={phase} instance={1} />); });
+    expect(container.textContent).toBe('last picture');
+    expect(paintReads).toBe(0);
+  }
+  await act(async () => { root!.render(<Surface phase="ready" instance={1} />); });
+  expect(paintReads).toBe(1);
+  expect(container.textContent).toBe('live');
+});
+
+it('ignores paint replies after another navigation or a cancelled guest', async () => {
+  let paused = true;
+  const paints: ((value: true) => void)[] = [];
+  window.studio = {
+    frameIdle: async () => paused ? { paused: true, thumbnail: 'last picture' } : { paused: false },
+    framePicture: () => new Promise<true>(resolve => { paints.push(resolve); }),
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  function Surface({ phase, instance, hasGuest = true }: { phase: FrameLoadPhase; instance: number; hasGuest?: boolean }) {
+    const { picture } = useFrameIdle(ref, { idle: false, instance, hasGuest, pictureKey: 'page', loadPhase: phase });
+    return <span>{picture ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface phase="ready" instance={0} />); });
+  paused = false;
+  await act(async () => { root!.render(<Surface phase="ready" instance={1} />); });
+  expect(paints.length).toBe(1);
+  await act(async () => { root!.render(<Surface phase="loading" instance={1} />); });
+  await act(async () => { paints[0]!(true); });
+  expect(container.textContent).toBe('last picture');
+  await act(async () => { root!.render(<Surface phase="ready" instance={2} />); });
+  expect(paints.length).toBe(2);
+  ref.current = null;
+  await act(async () => { root!.render(<Surface phase="starting" instance={3} hasGuest={false} />); });
+  await act(async () => { paints[1]!(true); });
+  expect(container.textContent).toBe('last picture');
+});
+
+it('takes a picture down when the browser cannot draw it, so the page under it is reachable', async () => {
+  window.studio = {
+    frameIdle: async () => ({ paused: true, thumbnail: 'last picture' }),
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  let failed: (() => void) | undefined;
+  function Surface() {
+    const { picture, pictureFailed } = useFrameIdle(ref, { idle: false, instance: 0, hasGuest: true, pictureKey: 'page' });
+    failed = pictureFailed;
+    return <span>{picture ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface />); });
+  expect(container.textContent).toBe('last picture');
+  await act(async () => { failed?.(); });
+  expect(container.textContent).toBe('live');
+});
+
+it('gives a woken picture up when its replacement load never settles', async () => {
+  const timers = new Map<number, () => void>();
+  const delays: number[] = [];
+  let sequence = 0;
+  let now = 5_000;
+  const set = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => {
+    const handle = ++sequence;
+    timers.set(handle, callback);
+    delays.push(ms ?? 0);
+    return handle;
+  }) as unknown as typeof setTimeout);
+  const clear = spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: number) => { timers.delete(handle); }) as typeof clearTimeout);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  restorers.push(() => { set.mockRestore(); clear.mockRestore(); clock.mockRestore(); });
+  let paused = true;
+  let paintReads = 0;
+  window.studio = {
+    frameIdle: async (): Promise<FrameIdleResult> => paused ? { paused: true, thumbnail: 'last picture' } : { paused: false },
+    framePicture: async () => { paintReads += 1; return true; },
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  function Surface({ phase, instance }: { phase: FrameLoadPhase; instance: number }) {
+    const { picture } = useFrameIdle(ref, { idle: false, instance, hasGuest: true, pictureKey: 'page', loadPhase: phase });
+    return <span>{picture ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface phase="ready" instance={0} />); });
+  expect(container.textContent).toBe('last picture');
+  paused = false;
+  delays.length = 0;
+  await act(async () => { root!.render(<Surface phase="loading" instance={1} />); });
+  expect(container.textContent).toBe('last picture');
+  expect(paintReads).toBe(0);
+  // The wait itself is the next look, so a pending load costs one scheduled check rather than a poll.
+  expect(delays).toEqual([PAINT_WAIT_MS]);
+  now += PAINT_WAIT_MS - 1;
+  await act(async () => { for (const callback of [...timers.values()]) callback(); timers.clear(); });
+  expect(container.textContent).toBe('last picture');
+  expect(delays.at(-1)).toBe(1);
+  now += 1;
+  await act(async () => { for (const callback of [...timers.values()]) callback(); timers.clear(); });
+  expect(container.textContent).toBe('live');
+  expect(paintReads).toBe(0);
+});
+
+it('keeps a picture down when its decode fails while the paint check is still out', async () => {
+  let paused = true;
+  let paint: ((answer: true) => void) | undefined;
+  window.studio = {
+    frameIdle: async (): Promise<FrameIdleResult> => paused ? { paused: true, thumbnail: 'last picture' } : { paused: false },
+    framePicture: () => new Promise<true>(resolve => { paint = resolve; }),
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  let failed: (() => void) | undefined;
+  function Surface({ instance }: { instance: number }) {
+    const { picture, pictureFailed } = useFrameIdle(ref, { idle: false, instance, hasGuest: true, pictureKey: 'page' });
+    failed = pictureFailed;
+    return <span>{picture ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface instance={0} />); });
+  expect(container.textContent).toBe('last picture');
+  paused = false;
+  await act(async () => { root!.render(<Surface instance={1} />); });
+  await act(async () => { failed?.(); });
+  expect(container.textContent).toBe('live');
+  await act(async () => { paint?.(true); });
+  expect(container.textContent).toBe('live');
+});
+
+for (const [answer, framePicture] of [
+  ['answers nothing', async () => null],
+  ['refuses', () => Promise.reject(new Error('refused'))],
+] as const) it(`gives a woken picture up when the paint check ${answer} until the wait runs out`, async () => {
+  const timers = new Map<number, () => void>();
+  let sequence = 0;
+  let now = 5_000;
+  const set = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+    const handle = ++sequence;
+    timers.set(handle, callback);
+    return handle;
+  }) as unknown as typeof setTimeout);
+  const clear = spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: number) => { timers.delete(handle); }) as typeof clearTimeout);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  restorers.push(() => { set.mockRestore(); clear.mockRestore(); clock.mockRestore(); });
+  let paused = true;
+  window.studio = {
+    frameIdle: async (): Promise<FrameIdleResult> => paused ? { paused: true, thumbnail: 'snapshot' } : { paused: false },
+    framePicture,
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  function Surface() {
+    const { picture } = useFrameIdle(ref, { idle: true, instance: 0, hasGuest: true });
+    return <span>{picture ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface />); });
+  const settle = async (): Promise<void> => {
+    await act(async () => { useCameraMotion.setState({ moving: true }); });
+    await act(async () => { useCameraMotion.setState({ moving: false }); });
+    await act(async () => { for (const callback of [...timers.values()]) callback(); timers.clear(); });
+  };
+  await settle();
+  expect(container.textContent).toBe('snapshot');
+  paused = false;
+  await settle();
+  expect(container.textContent).toBe('snapshot');
+  now += PAINT_WAIT_MS - 1;
+  await act(async () => { for (const callback of [...timers.values()]) callback(); timers.clear(); });
+  expect(container.textContent).toBe('snapshot');
+  now += 1;
+  await act(async () => { for (const callback of [...timers.values()]) callback(); timers.clear(); });
+  expect(container.textContent).toBe('live');
+});
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
@@ -40,8 +247,8 @@ it('holds the thumbnail through pan and zoom, cancels pending pause and wakes on
   const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 17 });
   const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
   function Surface({ idle, instance = 0 }: { idle: boolean; instance?: number }) {
-    const thumbnail = useFrameIdle(ref, idle, instance, true);
-    return <span>{thumbnail ?? 'live'}</span>;
+    const { picture } = useFrameIdle(ref, { idle, instance, hasGuest: true });
+    return <span>{picture ?? 'live'}</span>;
   }
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -86,8 +293,8 @@ it('retries a picture waiting on paint at its own pace, not the idle delay', asy
   const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
   const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
   function Surface() {
-    const thumbnail = useFrameIdle(ref, true, 0, true);
-    return <span>{thumbnail ?? 'live'}</span>;
+    const { picture } = useFrameIdle(ref, { idle: true, instance: 0, hasGuest: true });
+    return <span>{picture ?? 'live'}</span>;
   }
   container = document.createElement('div');
   document.body.appendChild(container);
