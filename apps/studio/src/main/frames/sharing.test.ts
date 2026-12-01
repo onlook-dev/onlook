@@ -33,6 +33,27 @@ it('fails open when a renderer or frame tree cannot be judged', () => {
   expect(new RendererSharingSnapshot().isolated(guest, () => [])).toBe(false);
 });
 
+it('does not treat an attached guest as part of a tab shell it must leave paused', () => {
+  const shellFrame = { osProcessId: 100, frameTreeNodeId: 1, detached: false };
+  const guestFrame = { osProcessId: 100, frameTreeNodeId: 2, detached: false };
+  const shell = {
+    isDestroyed: () => false, getOSProcessId: () => shellFrame.osProcessId,
+    mainFrame: { framesInSubtree: [shellFrame, guestFrame] },
+  } as unknown as WebContents;
+  const guest = {
+    isDestroyed: () => false, getOSProcessId: () => guestFrame.osProcessId,
+    mainFrame: { framesInSubtree: [guestFrame] },
+  } as unknown as WebContents;
+  const source = (): WebContents[] => [shell, guest];
+  const shared = new RendererSharingSnapshot();
+  expect(shared.isolated(shell, source, 'contents')).toBe(false);
+  expect(shared.isolated(guest, source)).toBe(false);
+  shellFrame.osProcessId = 101;
+  const separate = new RendererSharingSnapshot();
+  expect(separate.isolated(shell, source, 'contents')).toBe(true);
+  expect(separate.isolated(guest, source)).toBe(true);
+});
+
 it('retains independent sharing checks and stops checking released renderers', async () => {
   let calls = 0;
   const check = (): void => { calls += 1; };

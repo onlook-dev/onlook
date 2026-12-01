@@ -27,6 +27,7 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
   const transition = useCallback((event: IdlePictureEvent): IdlePicture => {
     const next = idlePictureAfter(picture.current, event);
     if (next !== picture.current) {
+      acknowledged.current = undefined;
       picture.current = next;
       render(next);
     }
@@ -44,6 +45,7 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
     guest.addEventListener('did-navigate', moved);
     guest.addEventListener('did-navigate-in-page', moved);
     return () => {
+      if (acknowledged.current?.guest === guest) acknowledged.current = undefined;
       guest.removeEventListener('did-start-loading', moved);
       guest.removeEventListener('did-navigate', moved);
       guest.removeEventListener('did-navigate-in-page', moved);
