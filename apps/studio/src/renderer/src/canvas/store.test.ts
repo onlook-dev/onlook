@@ -4655,6 +4655,33 @@ describe('a reload under the bubble (ONL-2455, ONL-2518)', () => {
     useCanvasStore.getState().setElementAnchorRect('picked', { x: 0, y: 0, width: 10, height: 10 });
   };
 
+  it.each(['failed', 'gone'] as const)('an equivalent %s patch still stales a fresh selection without recomposing Frames', async (phase) => {
+    await picked();
+    if (phase === 'failed') failFrameLoad('a');
+    else useCanvasStore.getState().noteFrameLoad('a', { kind: 'render-process-gone' });
+    expect(useCanvasStore.getState().elementSelections[0]?.stale).toBe(false);
+    open('picked');
+    const before = useCanvasStore.getState();
+    const load = { ...before.overlay['a']!.load };
+    let notifications = 0;
+    const unsubscribe = useCanvasStore.subscribe(() => { notifications += 1; });
+    before.patchFrame('a', { load });
+    const after = useCanvasStore.getState();
+    expect(after).not.toBe(before);
+    expect(after.elementSelections[0]?.stale).toBe(true);
+    expect(after.inlineChat).toBe(before.inlineChat);
+    expect(after.inlineChat?.draft).toBe('Tighten this');
+    expect(after.overlay).toBe(before.overlay);
+    expect(after.nodes).toBe(before.nodes);
+    expect(after.elementAnchorRects).toBe(before.elementAnchorRects);
+    expect(after.elementMappings).toBe(before.elementMappings);
+    expect(notifications).toBe(1);
+    after.patchFrame('a', { load: { ...load } });
+    expect(useCanvasStore.getState()).toBe(after);
+    expect(notifications).toBe(1);
+    unsubscribe();
+  });
+
   it('keeps it whole, so the sentence the user was typing comes back with the page', async () => {
     await picked();
     open('picked');
