@@ -61,11 +61,13 @@ export class TabStrip {
     const active = selectedId === undefined ? undefined : this.book.tabById(selectedId);
     const isCreatingDraft = this.facts.isCreatingDraft();
     const chrome = this.facts.chrome();
+    const isHome = active === undefined || this.book.purposeOf(active) === 'projects';
     const base = {
       tabs,
-      canCreate: this.book.hasReachedProduct() && !isCreatingDraft && tabs.filter((tab) => tab.purpose === 'project').length + this.facts.reservedOpenCount() < MAX_PROJECT_TABS,
+      // Read from one selection snapshot, so the `+` cannot flip mid-switch; on Projects the menu offers New Blank Draft alone (ONL-3410).
+      canCreate: this.book.hasReachedProduct() && !isCreatingDraft && (isHome || this.book.sourceForActive() !== undefined) && tabs.filter((tab) => tab.purpose === 'project').length + this.facts.reservedOpenCount() < MAX_PROJECT_TABS,
       isCreatingDraft,
-      isHome: active === undefined || this.book.purposeOf(active) === 'projects',
+      isHome,
       ...(chrome !== undefined && chrome.tabId === selectedId ? { chrome } : {}),
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
     };

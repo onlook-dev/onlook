@@ -48,6 +48,12 @@ export class SlotBook {
     this.byTab.delete(tabId);
   }
 
+  /** The renderer that published the band on screen, and only while it still owns the Tab: a thawing one has published nothing yet. */
+  settledOwner(tabId: string): number | undefined {
+    const current = this.byTab.get(tabId);
+    return current?.phase === 'live' ? current.owner : undefined;
+  }
+
   forTab(tabId: string, purpose: TabPurpose, hasReachedProduct: boolean): ChromeSlots {
     if (!hasReachedProduct) return { blendsIntoScreen: true };
     const recorded = this.byTab.get(tabId)?.slots;

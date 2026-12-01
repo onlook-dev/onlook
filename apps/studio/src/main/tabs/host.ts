@@ -306,7 +306,10 @@ export class TabHost {
     }
     if (action.tabId !== this.pieces.book.selectedId || action.tabId !== this.pieces.presentation.shownId) return;
     const contents = this.contentsFor(action.tabId);
-    if (contents) send(contents, IPC_EMIT.chromeActionForwarded, action);
+    if (contents === undefined) return;
+    // Refused, not queued: a kept control shows a band the renderer now thawing never published, so its press belongs to no one (ONL-3410).
+    if (this.pieces.presentation.settledSlotOwner(action.tabId) !== contents.id) return;
+    send(contents, IPC_EMIT.chromeActionForwarded, action);
   }
 }
 

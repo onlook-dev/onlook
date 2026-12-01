@@ -561,6 +561,10 @@ export class TabPresentation {
     return { tabId: tab.id, slots: slotsForSession(slots, hasOnlookSession()) };
   }
 
+  settledSlotOwner(tabId: string): number | undefined {
+    return this.slots.settledOwner(tabId);
+  }
+
   isTabShown(contentsId: number): boolean {
     const tab = this.book.tabForViewId(contentsId);
     return tab !== undefined && this.machine.shown === tab.id && !this.window.window.isDestroyed() && this.window.window.isVisible();

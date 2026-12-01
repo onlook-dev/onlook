@@ -3,6 +3,16 @@ import { IPC_EMIT, type ChromeSlotAction, type ChromeSlotsPush } from '@studio/e
 import { SlotBook } from './slot-book.js';
 import { seatedTabs } from './test-support.js';
 
+const SETTLED = { showFolder: true, rails: { left: true, right: true } };
+
+/** The Tab's band as its own renderer last settled it, which is what a kept control shows. */
+function settledSlots(tabId: string, owner: number): SlotBook {
+  const slots = new SlotBook();
+  slots.adopt(tabId, owner);
+  slots.record(tabId, owner, SETTLED);
+  return slots;
+}
+
 test('discarding a background renderer retains its last top-bar snapshot for thaw', () => {
   const slots = new SlotBook();
   const snapshot = { showFolder: true, rails: { left: true, right: false } };
@@ -142,7 +152,8 @@ test('queued chrome actions cannot reach the mounted editor after account access
     visibleId: 'project',
     hasReachedProduct: () => ready,
     goHome: () => { homeVisits += 1; },
-    contentsFor: () => ({ isDestroyed: () => false, send: (...args: unknown[]) => { forwarded.push(args); } }),
+    slots: settledSlots('project', 44),
+    contentsFor: () => ({ id: 44, isDestroyed: () => false, send: (...args: unknown[]) => { forwarded.push(args); } }),
   });
   const actions: ChromeSlotAction[] = [
     { tabId: 'project', slot: 'folder' },
@@ -161,11 +172,15 @@ test('queued chrome actions cannot reach the mounted editor after account access
 
 test('neither stale outgoing controls nor incoming actions reach a project while its cover is visible', () => {
   const forwarded: unknown[][] = [];
+  const slots = settledSlots('incoming', 55);
+  slots.adopt('outgoing', 55);
+  slots.record('outgoing', 55, SETTLED);
   const host = seatedTabs({
     activeId: 'incoming',
     visibleId: 'outgoing',
     hasReachedProduct: () => true,
-    contentsFor: () => ({ isDestroyed: () => false, send: (...args: unknown[]) => { forwarded.push(args); } }),
+    slots,
+    contentsFor: () => ({ id: 55, isDestroyed: () => false, send: (...args: unknown[]) => { forwarded.push(args); } }),
   });
   for (const tabId of ['outgoing', 'incoming']) {
     host.handleAction({ tabId, slot: 'git', kind: 'action' });
@@ -174,6 +189,56 @@ test('neither stale outgoing controls nor incoming actions reach a project while
   expect(forwarded).toEqual([]);
   host.visibleId = 'incoming';
   const action = { tabId: 'incoming', slot: 'git', kind: 'action' } as const;
+  host.handleAction(action);
+  expect(forwarded).toEqual([[IPC_EMIT.chromeActionForwarded, action]]);
+});
+
+test('a git action pressed anywhere in a switch waits for the renderer whose controls are shown', () => {
+  const forwarded: unknown[][] = [];
+  const slots = settledSlots('incoming', 1);
+  const renderer = (id: number) => ({ id, isDestroyed: () => false, send: (...args: unknown[]) => { forwarded.push(args); } });
+  let contents = renderer(1);
+  const host = seatedTabs({
+    activeId: 'incoming',
+    visibleId: 'outgoing',
+    hasReachedProduct: () => true,
+    slots,
+    contentsFor: () => contents,
+  });
+  const action = { tabId: 'incoming', slot: 'git', kind: 'action' } as const;
+
+  host.handleAction(action);
+  expect(forwarded).toEqual([]);
+
+  host.visibleId = 'incoming';
+  contents = renderer(2);
+  slots.adopt('incoming', 2);
+  expect(slots.forTab('incoming', 'project', true)).toEqual(SETTLED);
+  host.handleAction(action);
+  expect(forwarded).toEqual([]);
+
+  slots.record('incoming', 2, SETTLED);
+  host.handleAction(action);
+  expect(forwarded).toEqual([[IPC_EMIT.chromeActionForwarded, action]]);
+});
+
+test('a Tab that thawed on its own renderer acts on the controls it kept', () => {
+  const forwarded: unknown[][] = [];
+  const slots = settledSlots('project', 3);
+  const host = seatedTabs({
+    activeId: 'project',
+    visibleId: 'project',
+    hasReachedProduct: () => true,
+    slots,
+    contentsFor: () => ({ id: 3, isDestroyed: () => false, send: (...args: unknown[]) => { forwarded.push(args); } }),
+  });
+  const action = { tabId: 'project', slot: 'rail', side: 'left' } as const;
+
+  host.slotsPhase({ id: 'project' }, 3, 'frozen');
+  host.handleAction(action);
+  expect(forwarded).toEqual([]);
+
+  host.slotsPhase({ id: 'project' }, 3, 'live');
   host.handleAction(action);
   expect(forwarded).toEqual([[IPC_EMIT.chromeActionForwarded, action]]);
 });
