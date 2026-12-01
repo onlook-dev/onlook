@@ -124,6 +124,25 @@ test('an older sign-in cannot publish a late answer after the account changes', 
   expect(useGithubImport.getState().state.connection.status).toBe('disconnected');
 });
 
+test('a pushed notice outlives the answer that was already on its way', async () => {
+  const answer = deferred<GithubImportState>();
+  let told = (): void => {};
+  installBridge({
+    githubImport: () => answer.promise,
+    onAuthChanged: () => () => {},
+    onGithubImportNotice: (listener) => { told = () => listener('account-changed'); return () => {}; },
+  });
+  stop = watchGithub();
+  const pending = githubCommand({ kind: 'status' }, false);
+  await tick(0);
+  /* Main sets the line as the dropped clone stops, while the refresh that noticed the account change is still unanswered. */
+  told();
+  answer.settle({ ...connected, notice: undefined });
+  await pending;
+  await tick(0);
+  expect(useGithubImport.getState().state.notice).toBe('account-changed');
+});
+
 test('a notice main pushes lands on the picker without a request of its own', async () => {
   let told = (): void => {};
   installBridge({
@@ -133,6 +152,7 @@ test('a notice main pushes lands on the picker without a request of its own', as
   });
   stop = watchGithub();
   told();
+  await tick(0);
   expect(useGithubImport.getState().state.notice).toBe('account-changed');
   /* It arrived on its own, so nothing was asked of main to get it. */
   expect(calls).toEqual([]);
