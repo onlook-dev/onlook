@@ -5,6 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppUpdater } from 'electron-updater';
+import type { CancellationToken } from 'builder-util-runtime';
 import type { UpdateState } from '@studio/events';
 import { UpdateMachine } from './machine.js';
 import { createUpdateSession } from './session.js';
@@ -85,6 +86,142 @@ function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => P
 }
 
 describe('the real updater event sequence', () => {
+  for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_TIMED_OUT', 'socket hang up']) {
+    it(`finishes an interrupted update download after ${message}`, async () => {
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => { delays.push(delay); });
+      let attempts = 0;
+      test.updater.downloadUpdate = async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          const error = new Error(message);
+          test.updater.emit('error', error);
+          throw error;
+        }
+        test.updater.emit('update-downloaded', { version: test.updater.version });
+        return [];
+      };
+      await test.session.check();
+      test.nativeUpdater.emit('update-downloaded');
+      expect(attempts).toBe(3);
+      expect(delays).toEqual([1000, 2000]);
+      expect(test.updater.checks).toBe(1);
+      expect(test.reports).toEqual([]);
+      expect(test.machine.current()).toEqual({ status: 'downloaded', version: '1.2.3' });
+    });
+  }
+
+  it('bounds reset retries and releases the run for a later successful check', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      const error = Object.assign(new Error('connection lost'), { code: 'ECONNRESET' });
+      test.updater.emit('error', error);
+      throw error;
+    };
+    await test.session.check();
+    expect(attempts).toBe(3);
+    expect(delays).toEqual([1000, 2000]);
+    expect(test.reports.map((report) => report.stage)).toEqual(['download']);
+    test.updater.downloadUpdate = async () => {
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    await test.session.check();
+    test.nativeUpdater.emit('update-downloaded');
+    expect(test.machine.current().status).toBe('downloaded');
+  });
+
+  for (const message of ['net::ERR_NAME_NOT_RESOLVED', 'net::ERR_CERT_AUTHORITY_INVALID', 'ERR_UPDATER_INVALID_SIGNATURE', 'ENOSPC', 'OSStatus error -60005.']) {
+    it(`does not retry a permanent download failure: ${message}`, async () => {
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => { delays.push(delay); });
+      let attempts = 0;
+      test.updater.downloadUpdate = async () => {
+        attempts += 1;
+        throw new Error(message);
+      };
+      await test.session.check();
+      expect(attempts).toBe(1);
+      expect(delays).toEqual([]);
+      expect(test.reports).toHaveLength(1);
+    });
+  }
+
+  it('keeps one download owner while a reset retry waits and adopts an explicit check', async () => {
+    let release: (() => void) | undefined;
+    const test = fixture(true, async () => { await new Promise<void>((resolve) => { release = resolve; }); });
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('net::ERR_CONNECTION_RESET');
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    const check = test.session.check();
+    await settle();
+    await test.session.check(true);
+    await test.session.check();
+    expect(test.updater.checks).toBe(1);
+    expect(attempts).toBe(1);
+    release?.();
+    await check;
+    test.nativeUpdater.emit('update-downloaded');
+    expect(attempts).toBe(2);
+    expect(test.machine.current().status).toBe('downloaded');
+    expect(test.reports).toEqual([]);
+  });
+
+  it('cancels the active download and ignores its late events and result after disposal', async () => {
+    const test = fixture();
+    let token: CancellationToken | undefined;
+    let finish: (() => void) | undefined;
+    test.updater.downloadUpdate = async (cancellation?: CancellationToken) => {
+      token = cancellation;
+      await new Promise<void>((resolve) => { finish = resolve; });
+      test.updater.emit('download-progress', { percent: 99 });
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    const check = test.session.check();
+    await settle();
+    test.session.dispose();
+    const seen = test.seen.length;
+    expect(token?.cancelled).toBe(true);
+    finish?.();
+    await check;
+    await test.session.check(true);
+    expect(test.seen).toHaveLength(seen);
+    expect(test.reports).toEqual([]);
+    expect(test.updater.checks).toBe(1);
+  });
+
+  it('does not download a stale feed result after disposal', async () => {
+    const test = fixture();
+    test.updater.pauseCheck = true;
+    const check = test.session.check();
+    await settle();
+    test.session.dispose();
+    const seen = test.seen.length;
+    test.updater.finishCheck?.();
+    await check;
+    expect(test.updater.downloads).toEqual([]);
+    expect(test.seen).toHaveLength(seen);
+    expect(test.reports).toEqual([]);
+  });
+
+  it('does not retry a reset during native preparation', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    await test.download();
+    test.updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
+    expect(delays).toEqual([]);
+    expect(test.updater.downloads).toHaveLength(1);
+    expect(test.reports.map((report) => report.stage)).toEqual(['install']);
+  });
+
   for (const platform of ['win32', 'darwin', 'linux'] as const) {
     it(`restarts with ${platform === 'win32' ? 'silent installation and relaunch' : 'unchanged installer defaults'} on ${platform}`, async () => {
       Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });
