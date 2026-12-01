@@ -64,7 +64,7 @@ export interface GithubImportState {
   failure?: GithubCloneFailure;
   /** Belongs to the failure above, never to the account, so one repository's refusal never asks for the whole connection back. */
   recovery?: GithubRecovery;
-  /** Carried by the first snapshot the replacing account reads, and by no later one. */
+  /** Read only by the account that replaced the one whose clone stopped, until that account's first press. */
   notice?: GithubImportNotice;
   sourcePath?: string;
 }

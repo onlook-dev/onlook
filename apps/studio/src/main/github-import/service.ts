@@ -1,5 +1,5 @@
 import type { GithubBackend, GithubCredential } from './backend.js';
-import type { GithubCloneFailure, GithubEntryPoint, GithubFailure, GithubImportCommand, GithubImportState, GithubRecovery, GithubRepository } from '@studio/events';
+import type { GithubCloneFailure, GithubEntryPoint, GithubFailure, GithubImportCommand, GithubImportNotice, GithubImportState, GithubRecovery, GithubRepository } from '@studio/events';
 import { listRemoteBranches } from './branches.js';
 import { validCredential } from './git.js';
 import { cloneRepository } from './clone.js';
@@ -42,6 +42,8 @@ export interface GithubImportDeps {
   existing(repository: GithubRepository): string | undefined;
   connectEvent(outcome: 'connected' | 'waiting' | 'no_connection', next: 'clone' | 'folder' | 'retry' | 'dismiss' | 'waiting', entryPoint: GithubEntryPoint): void;
   cloneEvent(outcome: CloneOutcome, entryPoint: GithubEntryPoint, reason?: SupersededReason): void;
+  /** Sends the picker a notice the state gained after the request that would have carried it was answered (ONL-3389). */
+  publishNotice?(notice: GithubImportNotice): void;
   creationEvent?(step: 'started' | 'abandoned'): void;
   cloned(path: string): void;
   clone?: typeof cloneRepository;
@@ -68,10 +70,19 @@ type ImportPhase = SettledPhase
 type ConnectionAttempt = { kind: 'none' | 'finished' }
   | { kind: 'active'; entryPoint: GithubEntryPoint; outcome: 'connected' | 'waiting' | 'no_connection' };
 
+/** What becomes of a run while it is in flight, written by whoever it happens to and read when the run reports (ONL-3389). */
+interface CloneFate {
+  /** A press is already waiting for this run, so that press is its answer and the run leaves no line behind. */
+  answered: boolean;
+  /** How the session this run belongs to ended, as it ended: afterwards nothing can say which account left, or whether anyone did. */
+  ended?: { reason: SupersededReason; account: string | undefined };
+}
+
 /** One clone, from its press to its last line of cleanup: the only owner allowed to write its result. */
 interface CloneRun {
   id: number;
   controller: AbortController;
+  fate: CloneFate;
   /** Settles once the run has stopped writing: its result, its cleanup and its event are all done. */
   running: Promise<void>;
 }
@@ -95,8 +106,8 @@ export function createGithubImport(deps: GithubImportDeps) {
   let generation = 0;
   let runs = 0;
   let run: CloneRun | undefined;
-  /** Owed to whoever was signed in when a clone they never pressed stopped; it belongs to no phase, so the reset leaves it standing (ONL-3389). */
-  let owed: GithubImportState['notice'];
+  /** The line a dropped clone left, and the account it is owed to: it belongs to no phase, so a reset that account caused leaves it standing (ONL-3389). */
+  let owed: { account: string; notice: GithubImportNotice } | undefined;
   let attempt: ConnectionAttempt = { kind: 'none' };
   let approval: 'none' | 'waiting' = 'none';
   let creationActive = false;
@@ -117,7 +128,7 @@ export function createGithubImport(deps: GithubImportDeps) {
       sourcePath: settled.kind === 'done' ? settled.sourcePath : undefined,
       failure: settled.kind === 'failed' ? settled.failure : undefined,
       recovery: settled.kind === 'failed' ? settled.recovery : undefined,
-      notice: context.enabled ? owed : undefined,
+      notice: context.enabled ? owed?.notice : undefined,
       connectionAttempted: attempt.kind !== 'none',
       waitingForApproval: approval === 'waiting',
     };
@@ -130,6 +141,8 @@ export function createGithubImport(deps: GithubImportDeps) {
     statusCheck = { kind: 'idle' };
     run?.controller.abort();
     account = deps.subject();
+    /* A line owed to the account that is signing in now outlives the reset their arrival causes; every other reset drops it. */
+    if (owed !== undefined && owed.account !== account) owed = undefined;
     context = githubOff();
     phase = { kind: 'idle' };
     attempt = { kind: 'none' };
@@ -138,21 +151,43 @@ export function createGithubImport(deps: GithubImportDeps) {
 
   function accountChanged(): boolean {
     if (account === deps.subject()) return false;
+    endSession();
     reset();
     return true;
   }
 
-  /** Stops the clone that is running and waits for it to finish writing, so the next command starts from a settled phase. */
-  async function stopRun(): Promise<void> {
-    run?.controller.abort();
-    await run?.running;
+  /* Written where the session ends, because a run reporting afterwards sees only who is signed in by then (ONL-3389). */
+  function endSession(): void {
+    if (run === undefined || run.fate.ended !== undefined) return;
+    const subject = deps.subject();
+    run.fate.ended = { reason: subject === undefined ? 'signed_out' : subject === account ? 'disabled' : 'account', account: subject };
   }
 
-  /* The run belongs to the account that pressed Clone, so that account signing back in still owns its answer (ONL-3389). */
-  function supersededBy(signedInAs: string | undefined): SupersededReason | undefined {
+  /** Stops the clone that is running and waits for it to finish writing, so the next command starts from a settled phase. */
+  async function stopRun(): Promise<void> {
+    const stopping = run;
+    if (stopping === undefined) return;
+    stopping.fate.answered = true;
+    stopping.controller.abort();
+    await stopping.running;
+    /* Every caller is a press, and a press is its own answer about the run it waited for, whatever that run reported. */
+    owed = undefined;
+  }
+
+  /* The run's own record of its session end answers first; a subject that changed with nothing to announce it is still read live (ONL-3389). */
+  function supersededBy(signedInAs: string | undefined, fate: CloneFate): SupersededReason | undefined {
+    if (fate.ended !== undefined) return fate.ended.reason;
     const subject = deps.subject();
-    if (subject !== signedInAs) return subject === undefined ? 'signed_out' : 'account';
+    if (subject === undefined) return 'signed_out';
+    if (subject !== signedInAs) return 'account';
     return deps.enabled() ? undefined : 'disabled';
+  }
+
+  /** The account a dropped run's line is owed to: the one that replaced its owner, and only while they are still the one signed in (ONL-3389). */
+  function owedAccount(fate: CloneFate): string | undefined {
+    const subject = deps.subject();
+    if (subject === undefined || (fate.ended !== undefined && fate.ended.account !== subject)) return undefined;
+    return subject;
   }
 
   function abandonCreation(): void {
@@ -172,7 +207,7 @@ export function createGithubImport(deps: GithubImportDeps) {
   }
 
   async function handle(command: GithubImportCommand): Promise<GithubImportState> {
-    if (!deps.enabled() || deps.subject() === undefined) { reset(); return snapshot(); }
+    if (!deps.enabled() || deps.subject() === undefined) { endSession(); reset(); return snapshot(); }
     accountChanged();
     context = { ...context, enabled: true };
     const epoch = generation;
@@ -366,8 +401,6 @@ export function createGithubImport(deps: GithubImportDeps) {
         if (run !== undefined) {
           logger.info('clone waits for the run before it', { run: run.id });
           await stopRun();
-          /* The press is its own answer about the run it waited for, whatever that run reported. */
-          owed = undefined;
           if (!ownsLoading()) return active() ? snapshot() : githubOff();
         }
         const repo = selection.repository;
@@ -386,6 +419,7 @@ export function createGithubImport(deps: GithubImportDeps) {
         runs += 1;
         const id = runs;
         const signedInAs = account;
+        const fate: CloneFate = { answered: false };
         const controller = new AbortController();
         const signal = controller.signal;
         const cloning: Extract<ImportPhase, { kind: 'cloning' }> = { kind: 'cloning', selection, destination, progress: 0, startedAt: now() };
@@ -415,18 +449,22 @@ export function createGithubImport(deps: GithubImportDeps) {
               }
             }
           } catch { outcome = signal.aborted ? 'cancelled' : 'network'; }
-          const replaced = supersededBy(signedInAs);
+          const replaced = supersededBy(signedInAs, fate);
           const reported: CloneOutcome = replaced === undefined ? outcome : 'superseded';
+          const owedTo = replaced === 'account' ? owedAccount(fate) : undefined;
           if (replaced !== undefined) {
             logger.info('clone replaced', { run: id, reason: replaced });
-            /* Owed to the account signed in as this run reports: nobody signed in, and nobody switched off, is owed anything. */
-            if (replaced === 'account') owed = 'account-changed';
+            if (owedTo !== undefined) {
+              owed = { account: owedTo, notice: 'account-changed' };
+              /* The press that is waiting answers this run itself; nothing else is left to carry the line, so it is pushed. */
+              if (!fate.answered) deps.publishNotice?.(owed.notice);
+            }
           } else if (reported === 'cancelled') logger.info('clone cancelled', { run: id });
           else if (reported !== 'done') logger.warn('clone failed', { run: id, failure: reported, recovery: recovery ?? 'none' });
           if (ownsClone() && outcome !== 'done') phase = { kind: 'failed', selection, failure: outcome, recovery };
           deps.cloneEvent(reported, command.entryPoint, replaced);
         })();
-        const current: CloneRun = { id, controller, running };
+        const current: CloneRun = { id, controller, fate, running };
         run = current;
         void running.finally(() => { if (run === current) run = undefined; });
       }

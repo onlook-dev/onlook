@@ -108,9 +108,9 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
   const prompt = connectionPrompt(state, entryPoint);
   const connectionAction = prompt.action;
 
-  /* The clone the account before this one pressed, said wherever the picker lands after the change (ONL-3389). */
+  /* The clone the account before this one pressed, said wherever the picker lands after the change; `output` is the live region, so no role is written on it (ONL-3389). */
   const notice = state.notice === undefined ? null
-    : <Text role="status" type="supporting" style={{ textWrap: 'balance', maxWidth: 420 }} data-testid="github-notice">{t('github.accountChanged')}</Text>;
+    : <output style={{ display: 'block', textWrap: 'balance', maxWidth: 420 }} data-testid="github-notice"><Text type="supporting">{t('github.accountChanged')}</Text></output>;
 
   /* Belongs to the clone that failed, not to the account: a repository Onlook can't reach never asks for the connection back (ONL-3389). */
   const recovery = state.failure === 'access' ? state.recovery ?? 'access' : undefined;

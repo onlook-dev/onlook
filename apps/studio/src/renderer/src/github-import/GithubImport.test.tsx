@@ -82,7 +82,8 @@ test('a clone the account change stopped says so on the connect screen the picke
   const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connection: { status: 'disconnected' }, notice: 'account-changed' }} />);
   const document = new DOMParser().parseFromString(html, 'text/html');
   expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
-  expect(document.querySelector('[data-testid="github-notice"]')?.getAttribute('role')).toBe('status');
+  /* The element a screen reader reads as news on its own, rather than a role written over a span. */
+  expect(document.querySelector('[data-testid="github-notice"]')?.tagName.toLowerCase()).toBe('output');
   expect(html).toContain(t('github.connect'));
 });
 

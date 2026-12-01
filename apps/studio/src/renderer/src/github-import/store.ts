@@ -213,7 +213,11 @@ export function watchGithub(): () => void {
     useGithubImport.setState({ state: EMPTY_GITHUB, pendingCommands: [], progressCommands: [] });
     void primeGithub();
   });
+  /* A clone the account change stopped has no request left to answer it, so main pushes the line and the picker shows it where it stands (ONL-3389). */
+  const notices = studio().onGithubImportNotice((notice) => {
+    useGithubImport.setState((store) => ({ state: { ...store.state, notice } }));
+  });
   const unsubscribe = useGithubImport.subscribe(schedule);
   schedule();
-  return () => { active = false; clearTimeout(timer); unsubscribe(); stop(); window.removeEventListener('focus', focus); };
+  return () => { active = false; clearTimeout(timer); unsubscribe(); stop(); notices(); window.removeEventListener('focus', focus); };
 }

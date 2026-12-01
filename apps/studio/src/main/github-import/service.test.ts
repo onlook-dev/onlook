@@ -28,7 +28,7 @@ function fixture(overrides: Partial<GithubImportDeps> = {}) {
     cloneEvent: (outcome, entryPoint, reason) => { events.push(reason === undefined ? ['clone', outcome, entryPoint] : ['clone', outcome, entryPoint, reason]); }, ...overrides,
   });
   const select = async () => { await service.command({ kind: 'status' }); await service.command({ kind: 'repositories' }); return service.command({ kind: 'select', repositoryId: REPO.id }); };
-  return { service, select, calls, events, backend, disable: () => { enabled = false; }, signOut: () => { subject = undefined; }, signIn: () => { subject = 'designer'; }, replaceAccount: () => { subject = 'replacement'; } };
+  return { service, select, calls, events, backend, disable: () => { enabled = false; }, signOut: () => { subject = undefined; }, signIn: () => { subject = 'designer'; }, signInAs: (who: string) => { subject = who; }, replaceAccount: () => { subject = 'replacement'; } };
 }
 
 function deferred<Value>() {
@@ -88,6 +88,134 @@ describe('GitHub import boundary', () => {
     expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
   });
 
+  test('a picker already reloaded for the new account is told the moment the dropped clone stops', async () => {
+    const answer = deferred<CloneResult>();
+    const told: unknown[] = [];
+    const flow = fixture({ clone: () => answer.promise, publishNotice: (notice) => { told.push(notice); } });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    flow.service.accountChanged();
+    /* Studio reloads the picker for the account that arrived, and is answered while the dropped run is still cleaning up. */
+    await flow.service.command({ kind: 'status' });
+    const reloaded = await flow.service.command({ kind: 'repositories' });
+    expect(reloaded.notice).toBeUndefined();
+    expect(told).toEqual([]);
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    /* Nothing is left to ask, so the line reaches the picker as its own push. */
+    expect(told).toEqual(['account-changed']);
+    expect((await flow.service.command({ kind: 'status' })).notice).toBe('account-changed');
+  });
+
+  test('a notice the account that replaced the clone never read is not handed on to the next account', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    flow.service.accountChanged();
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    flow.signOut();
+    flow.service.accountChanged();
+    flow.signInAs('third-designer');
+    flow.service.accountChanged();
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    expect((await flow.service.command({ kind: 'repositories' })).notice).toBeUndefined();
+  });
+
+  test('an account that signed in long after the clone stopped is never told about it', async () => {
+    const answer = deferred<CloneResult>();
+    const told: unknown[] = [];
+    const flow = fixture({ clone: () => answer.promise, publishNotice: (notice) => { told.push(notice); } });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    flow.service.accountChanged();
+    flow.signOut();
+    flow.service.accountChanged();
+    flow.signInAs('third-designer');
+    flow.service.accountChanged();
+    /* The cleanup only now finishes: the account it would have been owed to is long gone. */
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    expect(told).toEqual([]);
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
+  });
+
+  test('the account that pressed Clone is told nothing when it signs back in over the one that replaced it', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    flow.service.accountChanged();
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    flow.signIn();
+    flow.service.accountChanged();
+    /* It pressed Clone itself: the line belongs to whoever replaced it, and to nobody else. */
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    /* What ended the run was still the account that signed in, however briefly. */
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
+  });
+
+  for (const press of [{ kind: 'cancel' }, { kind: 'leave', next: 'dismiss' }] as const) {
+    test(`${press.kind} pressed while the dropped run is cleaning up answers it, and leaves no line behind`, async () => {
+      const cleanup = deferred<CloneResult>();
+      const told: unknown[] = [];
+      const flow = fixture({ clone: () => cleanup.promise, publishNotice: (notice) => { told.push(notice); } });
+      await flow.select();
+      await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+      await Bun.sleep(0);
+      flow.replaceAccount();
+      flow.service.accountChanged();
+      const pressed = flow.service.command(press);
+      cleanup.resolve({ ok: false, failure: 'cancelled' });
+      expect((await pressed).notice).toBeUndefined();
+      expect(told).toEqual([]);
+      expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    });
+  }
+
+  test('a clone the import was switched off under is disabled, whatever has been asked since', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.disable();
+    /* The picker asks once more and is turned away; the run still reports what switched it off. */
+    await flow.service.command({ kind: 'status' });
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'disabled']);
+  });
+
+  test('a clone that outlives a sign-out is superseded even when the same account signs back in first', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.signOut();
+    flow.service.accountChanged();
+    flow.signIn();
+    flow.service.accountChanged();
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    /* Nobody pressed Cancel: the session the run belonged to ended under it. */
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'signed_out']);
+    expect(flow.events).not.toContainEqual(['clone', 'cancelled', 'projects']);
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+  });
+
   test('a clone nobody was signed in to inherit owes the next account nothing', async () => {
     const answer = deferred<CloneResult>();
     const flow = fixture({ clone: () => answer.promise });
@@ -104,10 +232,32 @@ describe('GitHub import boundary', () => {
     expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'signed_out']);
   });
 
+  test('a sign-out the picker ran into ends the run, whoever is signed in by the time it stops', async () => {
+    const answer = deferred<CloneResult>();
+    const told: unknown[] = [];
+    const flow = fixture({ clone: () => answer.promise, publishNotice: (notice) => { told.push(notice); } });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.signOut();
+    /* Nothing announced the sign-out: the picker is simply turned away, and that is what ended the run. */
+    await flow.service.command({ kind: 'status' });
+    flow.replaceAccount();
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    expect(told).toEqual([]);
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'signed_out']);
+  });
+
   test('a clone pressed after the account changed answers for the one it replaced, so no notice outlives it', async () => {
     const cleanup = deferred<CloneResult>();
+    const told: unknown[] = [];
     let clones = 0;
-    const flow = fixture({ clone: async () => { clones += 1; return clones === 1 ? cleanup.promise : { ok: true, sourcePath: '/second/source' }; } });
+    const flow = fixture({
+      clone: async () => { clones += 1; return clones === 1 ? cleanup.promise : { ok: true, sourcePath: '/second/source' }; },
+      publishNotice: (notice) => { told.push(notice); },
+    });
     await flow.select();
     await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
     await Bun.sleep(0);
@@ -117,6 +267,8 @@ describe('GitHub import boundary', () => {
     cleanup.resolve({ ok: false, failure: 'cancelled' });
     expect((await pressed).notice).toBeUndefined();
     expect((await flow.service.command({ kind: 'cancel' })).notice).toBeUndefined();
+    /* The press is already waiting for that run, so nothing is pushed for the line to appear and vanish behind it. */
+    expect(told).toEqual([]);
   });
 
   test('a clone that outlives a sign-out is superseded by it, and says nothing to the account that signs back in', async () => {
