@@ -6,6 +6,8 @@ import { FrameNode } from '../../canvas/frame/FrameNode.js';
 import { SetupFailureCardView } from '../../canvas/SetupFailureCard.js';
 import type { SetupFailureCard } from '../../canvas/failureCentre.js';
 import { FrameCover, type CoverBand } from '../../canvas/frame/FrameCover.js';
+import { FrameRecoverySurface } from '../../canvas/frame/FrameRecovery.js';
+import { t } from '@studio/i18n';
 import { shownOverFrame, type FrameShownFacts } from '@studio/events';
 import { frameCover, type CoverState } from '../../canvas/frame/coverState.js';
 import { seedFlags } from '../../flags/store.js';
@@ -33,6 +35,7 @@ const FACTS: Record<CoverState, Partial<FrameShownFacts>> = {
   stopped: { cover: 'dead' },
   nothing: { health: 'unreachable', serverLive: false },
   'page-failed': { health: 'unreachable', loadFailed: true },
+  'page-crashed': { health: 'unreachable' },
   'own-server': { cover: 'users-own' },
   'port-taken': { cover: 'occupied' },
   container: { cover: 'container' },
@@ -49,7 +52,7 @@ const BAND_SIZE: Record<CoverBand, { width: number; height: number }> = {
 };
 
 function Cover({ state, width, height, canAsk = true }: { state: CoverState; width: number; height: number; canAsk?: boolean }): React.JSX.Element {
-  const shows = frameCover(shownOverFrame({ ...HEALTHY, ...FACTS[state] }), { hasLoaded: true, canAsk, startedBy: state === 'studio-starting' ? 'studio' : 'agent' });
+  const shows = frameCover(shownOverFrame({ ...HEALTHY, ...FACTS[state] }), { hasLoaded: true, canAsk, startedBy: state === 'studio-starting' ? 'studio' : 'agent', ...(state === 'page-crashed' ? { loadPhase: 'gone' as const } : {}) });
   return (
     <VStack gap={1}>
       <Text size="sm" color="secondary">{state}</Text>
@@ -171,6 +174,20 @@ export const FRAME_COVERS: Category = {
   id: 'covers',
   title: 'Frame covers',
   stories: [
+    {
+      id: 'canvas-frame-crash',
+      title: 'Crashed page',
+      render: () => <Cover state="page-crashed" {...BAND_SIZE.full} />,
+    },
+    {
+      id: 'canvas-frame-crash-legacy',
+      title: 'Crashed page recovery',
+      render: () => (
+        <div style={{ position: 'relative', width: 640, height: 400 }}>
+          <FrameRecoverySurface title={t('frame.covers.pageCrashed.title')} detail={t('frame.covers.pageCrashed.body')} onAsk={noop} onRestart={noop} />
+        </div>
+      ),
+    },
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
     smallBandsStory,
     setupFailureCardStory,

@@ -1,7 +1,8 @@
 import { isStartableCover, type FrameServerCover, type FrameShown } from '@studio/events';
 import type { StartDriver } from '../../server/startUnderWay.js';
+import type { FrameLoadPhase } from './frameLoad.js';
 
-export type CoverState = 'agent-starting' | 'studio-starting' | 'not-started' | 'stopped' | 'nothing' | 'page-failed' | 'own-server' | 'port-taken' | 'container';
+export type CoverState = 'agent-starting' | 'studio-starting' | 'not-started' | 'stopped' | 'nothing' | 'page-failed' | 'page-crashed' | 'own-server' | 'port-taken' | 'container';
 
 export type CoverAction = 'start' | 'restart' | 'try-again' | 'back' | 'ask-agent';
 
@@ -15,6 +16,7 @@ export interface FrameCoverView {
   hasLoaded: boolean;
   canAsk: boolean;
   startedBy: StartDriver;
+  loadPhase?: FrameLoadPhase;
 }
 
 const SERVER_COVER: Record<FrameServerCover, CoverState> = {
@@ -30,6 +32,7 @@ const FIX: Partial<Record<CoverState, CoverAction>> = {
   stopped: 'restart',
   nothing: 'try-again',
   'page-failed': 'back',
+  'page-crashed': 'restart',
 };
 
 export type AskableCover = 'not-started' | 'stopped' | 'nothing';
@@ -37,16 +40,16 @@ export type AskableCover = 'not-started' | 'stopped' | 'nothing';
 const ASKABLE: ReadonlySet<CoverState> = new Set<AskableCover>(['not-started', 'stopped', 'nothing']);
 
 /** A failure cover sits over the guest's own error page, so it never waits. */
-const SHOWS_AT_ONCE: ReadonlySet<CoverState> = new Set<CoverState>(['nothing', 'page-failed']);
+const SHOWS_AT_ONCE: ReadonlySet<CoverState> = new Set<CoverState>(['nothing', 'page-failed', 'page-crashed']);
 
 export function isAskableCover(cover: CoverState): cover is AskableCover {
   return ASKABLE.has(cover);
 }
 
-function coverFor(shown: Exclude<FrameShown, { kind: 'page' | 'quote' }>, startedBy: StartDriver): CoverState | undefined {
+function coverFor(shown: Exclude<FrameShown, { kind: 'page' | 'quote' }>, view: FrameCoverView): CoverState | undefined {
   switch (shown.kind) {
     case 'starting':
-      return startedBy === 'agent' ? 'agent-starting' : 'studio-starting';
+      return view.startedBy === 'agent' ? 'agent-starting' : 'studio-starting';
     case 'loading':
       return undefined;
     case 'cover':
@@ -54,14 +57,14 @@ function coverFor(shown: Exclude<FrameShown, { kind: 'page' | 'quote' }>, starte
     case 'load-failed':
       return 'page-failed';
     case 'unreachable':
-      return 'nothing';
+      return view.loadPhase === 'gone' ? 'page-crashed' : 'nothing';
   }
 }
 
 /** `shownOverFrame` decides what a frame shows; this names its cover and the buttons on it, Studio's own fix first. A loading frame keeps the plain ground (ONL-2960). */
 export function frameCover(shown: FrameShown, view: FrameCoverView): FrameShows {
   if (shown.kind === 'page' || shown.kind === 'quote') return shown;
-  const cover = coverFor(shown, view.startedBy);
+  const cover = coverFor(shown, view);
   if (cover === undefined) return { kind: 'page' };
   const fix = FIX[cover];
   const actions: CoverAction[] = fix === undefined ? [] : [fix];

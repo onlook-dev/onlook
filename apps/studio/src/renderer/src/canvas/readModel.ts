@@ -275,6 +275,7 @@ function isFrameDataUnchanged(a: FrameNodeData, b: FrameNodeData): boolean {
     a.name === b.name &&
     a.currentUrl === b.currentUrl &&
     a.health === b.health &&
+    a.loadPhase === b.loadPhase &&
     a.loadFailure === b.loadFailure &&
     a.title === b.title &&
     a.canGoBack === b.canGoBack &&
@@ -457,6 +458,7 @@ export function composeCanvasNodes(
                 name: node.name,
                 currentUrl: facts.currentUrl,
                 health: frameHealthOf(facts.load),
+                loadPhase: facts.load.phase,
                 title: facts.title,
                 canGoBack: facts.canGoBack,
                 canGoForward: facts.canGoForward,

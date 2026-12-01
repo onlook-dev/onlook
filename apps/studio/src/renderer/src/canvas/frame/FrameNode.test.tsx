@@ -1268,6 +1268,28 @@ for (const withRunControl of [true, false]) it(`puts working recovery controls a
   });
 });
 
+for (const coversOn of [false, true]) it(`names a crashed page without blaming its live server and Restart remounts it (covers: ${String(coversOn)}, ONL-3412)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  try {
+    const guest = await mount();
+    await loaded(guest);
+    await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+    const cover = container.querySelector(coversOn ? '[data-testid="frame-cover"]' : '[data-testid="frame-recovery"]')!;
+    expect(cover.textContent).toContain('Your page stopped');
+    expect(cover.textContent).toContain('The page crashed. Restart to open it again.');
+    expect(cover.textContent).not.toContain('Nothing answered');
+    const restart = [...cover.querySelectorAll('button')].find((button) => button.textContent === 'Restart')!;
+    await pressRecoveryAction(restart);
+    const replacement = guests.at(-1)!;
+    expect(replacement.element).not.toBe(guest.element);
+    expect(container.textContent).not.toContain('Your page stopped');
+    await loaded(replacement);
+    expect(container.querySelector('[data-frame-health="live"]')).not.toBeNull();
+  } finally {
+    await act(async () => seedFlags());
+  }
+});
+
 it('with frame covers on, a stopped server’s cover restarts it and names the press', async () => {
   seedFlags({ 'frame-covers': true });
   try {
