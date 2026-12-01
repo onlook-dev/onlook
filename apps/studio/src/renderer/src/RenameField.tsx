@@ -1,20 +1,55 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
 export const PENDING_NAME_MS = 3000;
 
-/** Shows a committed name at once and hands back to `saved` when it catches up, or after a beat if the rename never lands. */
-export function usePendingName(saved: string): [shown: string, hold: (name: string) => void] {
-  const [pending, setPending] = useState<string>();
+type Held = Readonly<Record<string, { name: string; until: number }>>;
+
+function without(held: Held, ids: readonly string[]): Held {
+  if (ids.length === 0) return held;
+  const next = { ...held };
+  for (const id of ids) delete next[id];
+  return next;
+}
+
+/** Committed names shown at once, each handed back when its saved name catches up, its item goes, or the rename never lands. */
+export function usePendingNames(
+  saved: Readonly<Record<string, string>>,
+): [heldName: (id: string) => string | undefined, hold: (id: string, name: string) => void] {
+  const [held, setHeld] = useState<Held>({});
   useEffect(() => {
-    if (pending === undefined) return;
-    if (pending.trim() === saved.trim()) {
-      setPending(undefined);
+    const ids = Object.keys(held);
+    if (ids.length === 0) return;
+    const now = Date.now();
+    const settled = ids.filter((id) => {
+      const current = saved[id];
+      return current === undefined || current.trim() === held[id]!.name.trim() || now >= held[id]!.until;
+    });
+    if (settled.length > 0) {
+      setHeld((latest) => without(latest, settled));
       return;
     }
-    const timer = setTimeout(() => setPending(undefined), PENDING_NAME_MS);
+    const soonest = Math.min(...ids.map((id) => held[id]!.until));
+    const timer = setTimeout(() => {
+      const at = Date.now();
+      setHeld((latest) => without(latest, Object.keys(latest).filter((id) => latest[id]!.until <= at)));
+    }, Math.max(0, soonest - now));
     return () => clearTimeout(timer);
-  }, [pending, saved]);
-  return [pending ?? saved, setPending];
+  }, [held, saved]);
+  const heldName = useCallback((id: string) => held[id]?.name, [held]);
+  const hold = useCallback((id: string, name: string) => {
+    setHeld((latest) => ({ ...latest, [id]: { name, until: Date.now() + PENDING_NAME_MS } }));
+  }, []);
+  return [heldName, hold];
+}
+
+const ONLY = 'only';
+
+/** One item's name, held the same way as `usePendingNames`. */
+export function usePendingName(saved: string): [shown: string, hold: (name: string) => void] {
+  const savedById = useMemo(() => ({ [ONLY]: saved }), [saved]);
+  const [heldName, holdById] = usePendingNames(savedById);
+  const hold = useCallback((name: string) => holdById(ONLY, name), [holdById]);
+  return [heldName(ONLY) ?? saved, hold];
 }
 
 /* A native input, not Astryx `TextInput`: the surrounding name slot IS the field

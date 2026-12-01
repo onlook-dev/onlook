@@ -26,7 +26,7 @@ import {
   type PageRowFacts,
 } from './pageRow.js';
 import { RenameField } from './RenameField.jsx';
-import { PENDING_NAME_MS } from '../RenameField.js';
+import { usePendingNames } from '../RenameField.js';
 import {
   DESIGN_LEADING_12,
   HAIRLINE,
@@ -169,7 +169,6 @@ export function PagesList(): React.JSX.Element | null {
   const raiseCanvasRefusal = useCanvasStore((state) => state.raiseCanvasRefusal);
   const [ask, setAsk] = useState<PageDeleteRequest | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
-  const [pendingRename, setPendingRename] = useState<{ id: string; name: string }>();
 
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   // The hook owns the tab stop; the keys are this list's own, since the registry's listener is global (ONL-2488).
@@ -188,16 +187,8 @@ export function PagesList(): React.JSX.Element | null {
     reorderPage(id, order);
   });
 
-  const savedPendingName = pendingRename === undefined ? undefined : rows.find((row) => row.id === pendingRename.id)?.name;
-  useEffect(() => {
-    if (pendingRename === undefined) return;
-    if (savedPendingName === undefined || savedPendingName.trim() === pendingRename.name.trim()) {
-      setPendingRename(undefined);
-      return;
-    }
-    const timer = setTimeout(() => setPendingRename(undefined), PENDING_NAME_MS);
-    return () => clearTimeout(timer);
-  }, [pendingRename, savedPendingName]);
+  const savedNames = useMemo(() => Object.fromEntries(rows.map((row) => [row.id, row.name])), [rows]);
+  const [heldName, holdName] = usePendingNames(savedNames);
 
   // `block: 'nearest'` keeps an already-visible row still (ONL-2488).
   useEffect(() => {
@@ -220,7 +211,7 @@ export function PagesList(): React.JSX.Element | null {
     // Before the op, while the page is still one `setCurrentPage` accepts: the leave restores the destination's camera (ONL-2488).
     const next = currentAfterRename(doc, pageId, name, currentPageId);
     if (next !== null) setCurrentPage(next, 'vacated');
-    setPendingRename({ id: pageId, name });
+    holdName(pageId, name);
     renamePage(pageId, name);
   };
 
@@ -358,7 +349,7 @@ export function PagesList(): React.JSX.Element | null {
                 }}
               >
                 <PageRow
-                  facts={pendingRename?.id === facts.id ? { ...facts, name: pendingRename.name } : facts}
+                  facts={heldName(facts.id) === undefined ? facts : { ...facts, name: heldName(facts.id)! }}
                   phase={index}
                   isRenaming={renamingPageId === facts.id}
                   onSelect={() => {
