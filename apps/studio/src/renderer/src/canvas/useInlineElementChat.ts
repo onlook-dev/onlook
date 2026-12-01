@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import type { InlineDismissMethod } from '@studio/events';
+import { frameServerCover, type InlineDismissMethod } from '@studio/events';
 import type { ComposerStatus } from '@studio/chat-ui';
 import { attachmentRefs, type AttachFailure } from '../attachments.js';
 import { attachFailureStatus, gatherRefusalStatus } from '../chat/composerStatus.js';
@@ -474,9 +474,11 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
       if (opensNodeChatOnKey(key, target)) {
         event.preventDefault();
         const frame = state.overlay[target];
-        if (frame?.load.phase === 'gone') {
+        const recoveryUrl = frame === undefined ? '' : frameRecoveryUrl(frame);
+        // A Frame whose server is down is started from its cover, as `recover()` does; Enter answers a crashed page alone (ONL-3415).
+        if (frame?.load.phase === 'gone' && frameServerCover(state.serverEntries, recoveryUrl) === undefined) {
           studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
-          state.retargetFrame(frameRecoveryUrl(frame), target);
+          state.retargetFrame(recoveryUrl, target);
         } else openNodeChat(target);
         return;
       }

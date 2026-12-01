@@ -264,7 +264,8 @@ export function FrameNode({
   const quote = coversOn && shown.kind === 'quote' ? shown.quote : undefined;
   const quoteZoom = useFlowStore((state) => (quote === undefined ? 1 : state.transform[2]));
   const shows = useHeldCover(frameCover(shown, { hasLoaded: hasSettled, canAsk, startedBy: startUnderWay ?? 'agent' }));
-  const needsRecovery = coversOn ? shows.kind === 'cover' && recoveryAction(shows.actions) !== undefined : older.recoverable;
+  // Reload remounts the guest, which a server cover refuses, so the toolbar offers it only where it acts (ONL-3415).
+  const needsRecovery = canMountGuest && (coversOn ? shows.kind === 'cover' && recoveryAction(shows.actions) !== undefined : older.recoverable);
   const pickerLive = isPickerLive({ tool, mode, isExportMode }) && (selected || isFocused) && quote === undefined;
   const isScrollKeyOn = useScrollKeyStore((state) => scrollKeyOnFrame(state, id));
   const scroll = useFrameScroll(webviewRef, guestInstance,

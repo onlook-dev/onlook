@@ -1445,18 +1445,52 @@ for (const coversOn of [false, true]) it(`Enter restarts the selected crashed Fr
   expect(container.querySelector('[data-frame-health="live"]')).not.toBeNull();
 });
 
+const needsRecovery = () => container.querySelector('[data-needs-recovery]')?.getAttribute('data-needs-recovery');
+
+/** The book the canvas seeds, with its port measured dead: a Frame on a server Studio could start. */
+async function stopTheServer() {
+  const entries = useCanvasStore.getState().serverEntries.map((entry) => ({ ...entry, status: 'stopped' as const, ports: entry.ports.map((port) => ({ ...port, measured: 'dead' as const })) }));
+  useServerStore.setState({ entries, pending: false });
+  await act(async () => useCanvasStore.getState().applyServerBook(entries));
+}
+
 for (const coversOn of [false, true]) it(`tells the toolbar only a Frame that needs recovery (covers: ${String(coversOn)}, ONL-3415)`, async () => {
   seedFlags({ 'frame-covers': coversOn });
   const guest = await mount();
   await loaded(guest);
   await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
-  const needsRecovery = () => container.querySelector('[data-needs-recovery]')?.getAttribute('data-needs-recovery');
   expect(needsRecovery()).toBe('false');
   await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
   expect(needsRecovery()).toBe('true');
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
   await loaded(guests.at(-1)!);
   expect(needsRecovery()).toBe('false');
+});
+
+for (const coversOn of [false, true]) it(`keeps Reload out of the toolbar of a Frame whose server is down, which it cannot reload (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  await stopTheServer();
+  expect(container.querySelector('[data-testid="frame-server-cover"]')).not.toBeNull();
+  expect(needsRecovery()).toBe('false');
+});
+
+for (const coversOn of [false, true]) it(`leaves Enter on a Frame whose server is down to open chat, as its cover starts the server (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const pressed: unknown[] = [];
+  window.studio = { ...window.studio, telemetryEvent: (event) => { pressed.push(event); }, serverIntent: () => {} };
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => {
+    guest.element.dispatchEvent(new Event('render-process-gone'));
+    useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] });
+  });
+  await stopTheServer();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+  expect(pressed.filter((event) => (event as { event: string }).event === 'preview_recovery_pressed')).toEqual([]);
+  expect(guests.at(-1)).toBe(guest);
 });
 
 it('leaves Enter on a focused Frame toolbar button to its native activation', async () => {

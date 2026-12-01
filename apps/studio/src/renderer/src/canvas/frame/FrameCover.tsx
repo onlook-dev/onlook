@@ -7,7 +7,7 @@ import { displayUrl, localPort } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import { SendArrowIcon, WindowGlyph } from '../../icons/glyphs.js';
 import { BreathingGround } from './BreathingGround.js';
-import { recoveryAction, type CoverAction, type CoverState } from './coverState.js';
+import { COMPACT_ACTION_MIN, recoveryAction, type CoverAction, type CoverState } from './coverState.js';
 import { loadFailureCopy, type FrameLoadFailure } from './loadFailure.js';
 
 /** Read from the frame's size on screen; below `full` these are the container thresholds in `styles.css`. */
@@ -100,9 +100,6 @@ function actionLabel(action: CoverAction, homeUrl: string): string {
 function stopActionKeys(event: React.KeyboardEvent): void {
   if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
 }
-
-/** On screen: under this a compact cover has no room for its action, and the selected Frame's toolbar owns recovery (ONL-3415). */
-export const COMPACT_ACTION_MIN = { width: 96, height: 44 } as const;
 
 export interface FrameCoverProps {
   cover: CoverState;
