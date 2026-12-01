@@ -171,6 +171,20 @@ export const FRAME_COVERS: Category = {
   id: 'covers',
   title: 'Frame covers',
   stories: [
+    ...['fit', 'quarter', 'half', 'actual', 'double', 'spaced', 'selected'].map((state) => {
+      const zoom = state === 'quarter' ? 0.25 : state === 'actual' ? 1 : state === 'double' ? 2 : state === 'fit' ? 0.46 : 0.5;
+      const gap = state === 'spaced' ? 200 : 40;
+      const nodes = [0, 1].flatMap((row) => [0, 1, 2].map((column) => ({
+        ...frameNode(`labels-${String(row)}-${String(column)}`, ['Home', 'Gallery', 'Journal'][column]!, '', column * 520, row * (360 + gap), { width: 480, height: 360 }),
+        selected: state === 'selected' && row === 1 && column === 0,
+      })));
+      return {
+        id: `canvas-frame-labels-${state}`,
+        title: `Frame labels: ${state}`,
+        wide: true,
+        render: () => <Canvas id={`labels-${state}`} nodes={nodes} zoom={zoom} at={{ x: 40, y: state === 'fit' || state === 'quarter' || state === 'spaced' ? 55 : 250 - (360 + gap / 2) * zoom }} box={{ width: 850, height: 510 }} />,
+      };
+    }),
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
     smallBandsStory,
     setupFailureCardStory,
