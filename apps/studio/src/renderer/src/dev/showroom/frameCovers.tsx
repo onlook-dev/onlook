@@ -171,8 +171,15 @@ export const FRAME_COVERS: Category = {
   id: 'covers',
   title: 'Frame covers',
   stories: [
-    ...['fit', 'quarter', 'half', 'actual', 'double', 'spaced', 'selected'].map((state) => {
-      const zoom = state === 'quarter' ? 0.25 : state === 'actual' ? 1 : state === 'double' ? 2 : state === 'fit' ? 0.46 : 0.5;
+    ...[
+      { state: 'fit', zoom: 0.46 },
+      { state: 'quarter', zoom: 0.25 },
+      { state: 'half', zoom: 0.5 },
+      { state: 'actual', zoom: 1 },
+      { state: 'double', zoom: 2 },
+      { state: 'spaced', zoom: 0.5 },
+      { state: 'selected', zoom: 0.5 },
+    ].map(({ state, zoom }) => {
       const gap = state === 'spaced' ? 200 : 40;
       const nodes = [0, 1].flatMap((row) => [0, 1, 2].map((column) => ({
         ...frameNode(`labels-${String(row)}-${String(column)}`, ['Home', 'Gallery', 'Journal'][column]!, '', column * 520, row * (360 + gap), { width: 480, height: 360 }),

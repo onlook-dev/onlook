@@ -386,6 +386,7 @@ export function FrameNode({
     return state.doc?.nodes[id] ?? null;
   });
   const isChromeOverlapping = useFlowStore((state) => {
+    if (!isChromeVisible({ zoom: state.transform[2], isSelected: selected })) return false;
     const chrome = { x: duplicateSource?.x ?? positionAbsoluteX, y: duplicateSource?.y ?? positionAbsoluteY, width: width ?? 0 };
     for (const node of state.nodeLookup.values()) {
       if (node.id === id || node.hidden || (node.type !== 'frame' && node.type !== 'artifact')) continue;
