@@ -1,22 +1,22 @@
 import { afterEach, expect, it } from 'bun:test';
-import { claimNoticeStage, dismissStageNotice, hasNoticeStage, showStageNotice, useStageNotice } from './stageNotice.js';
+import { claimNoticeStage, dismissStageNotice, hasNoticeStage, resetStageNotices, showStageNotice, useStageNotice } from './stageNotice.js';
 
-afterEach(() => useStageNotice.setState({ notice: null, stages: 0 }));
+afterEach(() => resetStageNotices());
 
-it('has a stage only while one is claimed', () => {
-  expect(hasNoticeStage()).toBe(false);
-  const release = claimNoticeStage();
-  expect(hasNoticeStage()).toBe(true);
+it('has a stage only while one is claimed, per place', () => {
+  const release = claimNoticeStage('mode-band');
+  expect(hasNoticeStage('mode-band')).toBe(true);
+  expect(hasNoticeStage('toolbar')).toBe(false);
   release();
-  expect(hasNoticeStage()).toBe(false);
+  expect(hasNoticeStage('mode-band')).toBe(false);
 });
 
-it('replaces the shown notice and dismisses only the one asked for', () => {
-  showStageNotice('first');
-  const first = useStageNotice.getState().notice!.id;
-  showStageNotice('second', { label: 'Open', onPress: () => {} });
-  dismissStageNotice(first);
-  expect(useStageNotice.getState().notice?.body).toBe('second');
-  dismissStageNotice(useStageNotice.getState().notice!.id);
-  expect(useStageNotice.getState().notice).toBeNull();
+it('keeps each place to its own notice and dismisses only the one asked for', () => {
+  showStageNotice('toolbar', 'reloaded');
+  const reloaded = useStageNotice.getState().notices.toolbar!.id;
+  showStageNotice('mode-band', 'finished', { label: 'View', onPress: () => {} });
+  dismissStageNotice('mode-band', reloaded);
+  expect(useStageNotice.getState().notices['mode-band']?.body).toBe('finished');
+  dismissStageNotice('toolbar', reloaded);
+  expect(useStageNotice.getState().notices.toolbar).toBeNull();
 });

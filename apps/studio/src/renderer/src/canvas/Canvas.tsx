@@ -577,7 +577,7 @@ export function Canvas({
     const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
     if (frameIds.length === 0) return;
     setTimeout(() => requestFrameReload(frameIds), NOTICE_RISE_MS);
-    showStageNotice(frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
+    showStageNotice('toolbar', frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
   });
 
   useShortcut('canvas.duplicate-frame', () => {
@@ -879,7 +879,7 @@ export function Canvas({
               the canvas's own news, and the canvas is where the user was looking (ONL-2486). */}
           <CanvasRefusalBand />
           <ImageRefusalBand />
-          <CanvasNotice />
+          <CanvasNotice place="toolbar" />
           <CanvasToolbar
             /* Display only: `tool` stays untouched, so releasing Space restores the user's choice. */
             tool={isSpacePanning ? 'pan' : tool}

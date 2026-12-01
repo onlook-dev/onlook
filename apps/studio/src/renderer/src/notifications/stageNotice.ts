@@ -4,6 +4,8 @@ import type { ReactNode } from 'react';
 const NOTICE_MS = 2400;
 export const NOTICE_RISE_MS = 180;
 
+export type NoticePlace = 'toolbar' | 'mode-band';
+
 export interface StageNoticeAction {
   label: string;
   onPress: () => void;
@@ -16,32 +18,40 @@ export interface StageNotice {
 }
 
 interface StageNoticeState {
-  notice: StageNotice | null;
-  stages: number;
+  notices: Record<NoticePlace, StageNotice | null>;
+  stages: Record<NoticePlace, number>;
 }
 
-export const useStageNotice = create<StageNoticeState>(() => ({ notice: null, stages: 0 }));
+const EMPTY: StageNoticeState = { notices: { toolbar: null, 'mode-band': null }, stages: { toolbar: 0, 'mode-band': 0 } };
+
+export const useStageNotice = create<StageNoticeState>(() => EMPTY);
 let nextId = 0;
-let clearTimer: ReturnType<typeof setTimeout> | undefined;
+const clearTimers: Partial<Record<NoticePlace, ReturnType<typeof setTimeout>>> = {};
 
-export function hasNoticeStage(): boolean {
-  return useStageNotice.getState().stages > 0;
+export function resetStageNotices(): void {
+  useStageNotice.setState(EMPTY);
 }
 
-export function claimNoticeStage(): () => void {
-  useStageNotice.setState((state) => ({ stages: state.stages + 1 }));
-  return () => useStageNotice.setState((state) => ({ stages: state.stages - 1 }));
+export function hasNoticeStage(place: NoticePlace): boolean {
+  return useStageNotice.getState().stages[place] > 0;
 }
 
-export function showStageNotice(body: ReactNode, action?: StageNoticeAction): void {
+export function claimNoticeStage(place: NoticePlace): () => void {
+  const shift = (by: number) => useStageNotice.setState((state) => ({ stages: { ...state.stages, [place]: state.stages[place] + by } }));
+  shift(1);
+  return () => shift(-1);
+}
+
+export function showStageNotice(place: NoticePlace, body: ReactNode, action?: StageNoticeAction): void {
   nextId += 1;
   const id = nextId;
-  useStageNotice.setState({ notice: { id, body, ...(action === undefined ? {} : { action }) } });
-  clearTimeout(clearTimer);
+  useStageNotice.setState((state) => ({ notices: { ...state.notices, [place]: { id, body, ...(action === undefined ? {} : { action }) } } }));
+  clearTimeout(clearTimers[place]);
   if (action !== undefined) return;
-  clearTimer = setTimeout(() => dismissStageNotice(id), NOTICE_MS);
+  clearTimers[place] = setTimeout(() => dismissStageNotice(place, id), NOTICE_MS);
 }
 
-export function dismissStageNotice(id: number): void {
-  if (useStageNotice.getState().notice?.id === id) useStageNotice.setState({ notice: null });
+export function dismissStageNotice(place: NoticePlace, id: number): void {
+  if (useStageNotice.getState().notices[place]?.id !== id) return;
+  useStageNotice.setState((state) => ({ notices: { ...state.notices, [place]: null } }));
 }

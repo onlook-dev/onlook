@@ -8,7 +8,7 @@ import { notificationInvitationAsks, type NotificationAction, type NotificationP
 import { SettingsRow } from '../settings/rows.js';
 import { useSettingsStore } from '../settings/store.js';
 import { t } from '@studio/i18n';
-import { notificationLine } from '@studio/i18n/notifications';
+import { notificationAction, notificationLine, noticeName } from '@studio/i18n/notifications';
 import { RepositoryAvatar } from '../github-import/RepositoryAvatar.js';
 import { studio } from '../bridge.js';
 import { hasNoticeStage, showStageNotice } from './stageNotice.js';
@@ -66,7 +66,7 @@ export function useNotificationControls(): NotificationControls {
 }
 
 export function noticeBody(notice: Pick<TabNotice, 'kind' | 'name' | 'repository'>): React.ReactNode {
-  const line = notificationLine(notice.kind, notice.repository ?? notice.name);
+  const line = notificationLine(notice.kind, noticeName(notice));
   if (notice.repository === undefined) return line;
   return <HStack align="center" gap={2} data-testid="notification-toast-repository"><RepositoryAvatar fullName={notice.repository} /><span>{line}</span></HStack>;
 }
@@ -75,11 +75,11 @@ export function useTabNotices(): void {
   const showToast = useToast();
   useEffect(() => studio().onTabNotice((notice) => {
     const open = (): void => { void studio().notificationAction({ kind: 'open', id: notice.id }).catch(() => showToast({ body: t('notifications.saveFailed'), type: 'error' })); };
-    if (hasNoticeStage()) {
-      showStageNotice(noticeBody(notice), { label: t('notifications.open'), onPress: open });
+    if (hasNoticeStage('mode-band')) {
+      showStageNotice('mode-band', noticeBody(notice), { label: notificationAction(notice.kind), onPress: open });
       return;
     }
-    showToast({ body: noticeBody(notice), type: 'info', uniqueID: notice.id, collisionBehavior: 'ignore', endContent: <Button label={t('notifications.open')} variant="ghost" size="sm" data-testid="notification-toast-open" onClick={() => {
+    showToast({ body: noticeBody(notice), type: 'info', uniqueID: notice.id, collisionBehavior: 'ignore', endContent: <Button label={notificationAction(notice.kind)} variant="ghost" size="sm" data-testid="notification-toast-open" onClick={() => {
       void studio().notificationAction({ kind: 'open', id: notice.id }).catch(() => showToast({ body: t('notifications.saveFailed'), type: 'error' }));
     }} /> });
   }), [showToast]);
