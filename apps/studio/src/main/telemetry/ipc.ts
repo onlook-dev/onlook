@@ -1,6 +1,7 @@
 // A compromised renderer is not bound by the type: every value is re-checked and dropped silently (an explained rejection helps the probe), and properties are picked field by field, since a spread lets a smuggled path cross the `events.ts` guardrail.
 
 import { handle, on } from '../ipc/bridge.js';
+import { gpuTelemetry } from './gpu.js';
 import { registerTelemetryRequestGuard } from './renderer-requests.js';
 import {
   ARTIFACT_EXPORT_BATCH_OUTCOMES,
@@ -826,7 +827,7 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
     }
     case 'canvas_pan_measured': {
       const summary = panSummary(payload.properties);
-      if (summary !== undefined) capture('canvas_pan_measured', summary);
+      if (summary !== undefined) capture('canvas_pan_measured', { ...summary, ...gpuTelemetry.snapshot(summary.window_ms) });
       return;
     }
     case 'rate_limit_card_shown': {
