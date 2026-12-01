@@ -189,6 +189,44 @@ it('does not rerender a live unselected Frame on every zoom tick', async () => {
   expect(toolbarRenders).toBe(before);
 });
 
+it('hides chrome that would cover another Frame and restores it when the gap fits', async () => {
+  await loaded(await mount());
+  const frame = useCanvasStore.getState().nodes.find((node) => node.id === FRAME_ID)!;
+  const above = { ...frame, id: 'above', position: { x: 0, y: -400 }, measured: { width: 640, height: 360 } };
+  await act(async () => {
+    flowStore.getState().setNodes([above]);
+    flowStore.setState({ transform: [0, 0, 0.5] });
+  });
+  const chrome = () => container.querySelector<HTMLElement>('.frame-chrome')!;
+  expect(chrome().style.visibility).toBe('hidden');
+  await act(async () => { flowStore.setState({ transform: [0, 0, 1] }); });
+  expect(chrome().style.visibility).not.toBe('hidden');
+  await act(async () => { flowStore.setState({ transform: [0, 0, 0.5] }); });
+  expect(chrome().style.visibility).toBe('hidden');
+  await act(async () => { flowStore.getState().setNodes([{ ...above, position: { x: 700, y: -400 } }]); });
+  expect(chrome().style.visibility).not.toBe('hidden');
+  await act(async () => { flowStore.getState().setNodes([above]); });
+  expect(chrome().style.visibility).toBe('hidden');
+  await act(async () => { flowStore.getState().setNodes([]); });
+  expect(chrome().style.visibility).not.toBe('hidden');
+});
+
+it('ignores hidden Frames and Sections but protects Artifact Frames too', async () => {
+  await loaded(await mount());
+  const frame = useCanvasStore.getState().nodes.find((node) => node.id === FRAME_ID)!;
+  const above = { ...frame, id: 'above', position: { x: 0, y: -400 }, width: 640, height: 360 };
+  await act(async () => { flowStore.setState({ transform: [0, 0, 0.5] }); });
+  const chrome = () => container.querySelector<HTMLElement>('.frame-chrome')!;
+  for (const node of [{ ...above, hidden: true }, { ...above, type: 'section' }, { ...frame, position: { x: 0, y: -400 } }]) {
+    await act(async () => { flowStore.getState().setNodes([node]); });
+    expect(chrome().style.visibility).not.toBe('hidden');
+  }
+  await act(async () => { flowStore.getState().setNodes([{ ...above, type: 'artifact' }]); });
+  expect(chrome().style.visibility).toBe('hidden');
+  await act(async () => { flowStore.getState().setNodes([{ ...above, height: 200 }]); });
+  expect(chrome().style.visibility).not.toBe('hidden');
+});
+
 it('keeps focused Frame resize targets counter-scaled with its element chat parked in Preview', async () => {
   await loaded(await mount());
   await act(async () => {

@@ -41,6 +41,7 @@ import { useFlag } from '../../flags/store.js';
 import { canSubmitPrompt, useAgentStore } from '../../agent/store.js';
 import {
   chromeScale,
+  chromeOverlapsFrame,
   FRAME_CHROME_ABOVE,
   guestPointFrom,
   isAddressUnderModeSwitch,
@@ -384,6 +385,18 @@ export function FrameNode({
     if (!drag || drag.isCancelled || !drag.members.has(id)) return null;
     return state.doc?.nodes[id] ?? null;
   });
+  const isChromeOverlapping = useFlowStore((state) => {
+    const chrome = { x: duplicateSource?.x ?? positionAbsoluteX, y: duplicateSource?.y ?? positionAbsoluteY, width: width ?? 0 };
+    for (const node of state.nodeLookup.values()) {
+      if (node.id === id || node.hidden || (node.type !== 'frame' && node.type !== 'artifact')) continue;
+      if (chromeOverlapsFrame(chrome, {
+        ...node.internals.positionAbsolute,
+        width: node.measured.width ?? node.width ?? 0,
+        height: node.measured.height ?? node.height ?? 0,
+      }, state.transform[2])) return true;
+    }
+    return false;
+  });
 
   return (
     <>
@@ -425,6 +438,7 @@ export function FrameNode({
             paddingBottom: 'var(--spacing-1-5)',
             transform: 'scale(calc(1 / var(--frame-zoom, 1)))',
             transformOrigin: 'bottom left',
+            visibility: isChromeOverlapping ? 'hidden' : undefined,
             ...(isArriving ? { opacity: 0 } : {}),
           }}
         >
