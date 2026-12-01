@@ -215,12 +215,58 @@ describe('the real updater event sequence', () => {
   it('does not retry a reset during native preparation', async () => {
     const delays: number[] = [];
     const test = fixture(true, async (delay) => { delays.push(delay); });
-    await test.download();
-    test.updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      const error = new Error('net::ERR_CONNECTION_RESET');
+      test.updater.emit('error', error);
+      throw error;
+    };
+    await test.session.check();
     expect(delays).toEqual([]);
-    expect(test.updater.downloads).toHaveLength(1);
+    expect(attempts).toBe(1);
     expect(test.reports.map((report) => report.stage)).toEqual(['install']);
   });
+
+  for (const stage of ['check', 'download'] as const) {
+    it(`keeps a repeated ${stage} error quiet during backoff when the retry recovers`, async () => {
+      const error = new Error('net::ERR_CONNECTION_RESET');
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => {
+        delays.push(delay);
+        test.updater.emit('error', error);
+      });
+      let attempts = 0;
+      if (stage === 'check') {
+        const check = test.updater.checkForUpdates;
+        test.updater.checkForUpdates = async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            test.updater.emit('error', error);
+            throw error;
+          }
+          return check();
+        };
+      } else {
+        const download = test.updater.downloadUpdate;
+        test.updater.downloadUpdate = async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            test.updater.emit('error', error);
+            throw error;
+          }
+          return download();
+        };
+      }
+      await test.download();
+      test.nativeUpdater.emit('update-downloaded');
+      expect(attempts).toBe(2);
+      expect(delays).toEqual([1000]);
+      expect(test.reports).toEqual([]);
+      expect(test.machine.current().status).toBe('downloaded');
+    });
+  }
 
   for (const platform of ['win32', 'darwin', 'linux'] as const) {
     it(`restarts with ${platform === 'win32' ? 'silent installation and relaunch' : 'unchanged installer defaults'} on ${platform}`, async () => {

@@ -74,6 +74,7 @@ export function createUpdateSession(
   };
   const onError = (error: Error): void => {
     const run = currentRun();
+    if (run && (run.phase === 'waiting-check' || run.phase === 'waiting-download') && run.error === error) return;
     if (run && (run.phase === 'checking' || run.phase === 'downloading')) run.error = error;
     else failure(error);
   };
