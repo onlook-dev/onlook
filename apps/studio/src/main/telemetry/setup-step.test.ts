@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { ClaudeHost } from '../claude/index.js';
-import { registerCodexHost } from '../codex/index.js';
-import { rememberCodexSetupConsent } from '../codex/consent.js';
+import { prepareCodexForSession, registerCodexHost } from '../codex/index.js';
+import { writeCodexSetupConsent } from '../codex/consent.js';
+import { CODEX_VERSION } from '../codex/paths.js';
 import type { AcquireResult } from '../codex/acquire.js';
 import { settle } from '@studio/fixtures';
 import { ClaudeBrowserPreparationError } from '../claude/browsers.js';
@@ -132,7 +133,7 @@ describe('Claude browser choice telemetry', () => {
     const completed = Promise.withResolvers<{ success: boolean }>();
     let attempts = 0;
     try {
-      rememberCodexSetupConsent();
+      writeCodexSetupConsent();
       const host = registerCodexHost({
         acquire: async () => { attempts += 1; return acquired.promise; },
         validate: async () => {
@@ -172,15 +173,181 @@ describe('Claude browser choice telemetry', () => {
     const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
     process.env['STUDIO_CODEX_CACHE_ROOT'] = join(root, 'empty-codex-cache');
     try {
-      rememberCodexSetupConsent();
+      writeCodexSetupConsent();
       const host = registerCodexHost({ acquire: async () => ({ outcome: 'failed', failure: 'download', message: '/synthetic/private/location ECONNRESET' }) });
       await host.preCheck();
       expect(host.current().status).toBe('failed');
       const failures = peekQueueForTesting().filter(({ event, properties }) => event === 'agent_setup_step' && properties['step'] === 'fallback');
       expect(failures).toHaveLength(1);
-      expect(failures[0]?.properties).toMatchObject({ provider: 'codex', outcome: 'failed', error_class: 'network' });
+      expect(failures[0]?.properties).toMatchObject({ provider: 'codex', outcome: 'failed', error_class: 'network', setup_operation: 'restore' });
       expect(JSON.stringify(failures)).not.toContain('/synthetic/private/location');
       expect(Object.values(failures[0]!.properties).every((value) => value === null || ['string', 'number', 'boolean'].includes(typeof value))).toBe(true);
+    } finally {
+      if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;
+    }
+  });
+
+  it('counts a silent Codex restoration nobody asked for, without claiming a completed setup', async () => {
+    const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    const cacheRoot = join(root, 'restoring-codex-cache');
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = cacheRoot;
+    try {
+      writeCodexSetupConsent();
+      const restored = join(cacheRoot, `codex-${CODEX_VERSION}`);
+      const host = registerCodexHost({
+        acquire: async () => {
+          mkdirSync(restored, { recursive: true });
+          for (const name of ['codex', 'codex-code-mode-host']) {
+            writeFileSync(join(restored, name), '#!/bin/sh\nexit 0\n');
+            chmodSync(join(restored, name), 0o755);
+          }
+          return { outcome: 'ok', root: restored, bin: join(restored, 'codex'), downloaded: true };
+        },
+        validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+      });
+      await host.preCheck();
+      expect(host.current().status).toBe('ready');
+      const steps = peekQueueForTesting().filter(({ event }) => event === 'agent_setup_step');
+      expect(steps.map(({ properties }) => [properties['step'], properties['setup_operation']])).toEqual([['restored', 'restore']]);
+      expect(peekQueueForTesting().some(({ event }) => event === 'agent_setup_completed')).toBe(false);
+    } finally {
+      if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;
+    }
+  });
+
+  it('reports a restore the designer adopted mid-download as the connected restore it is', async () => {
+    const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    const cacheRoot = join(root, 'adopted-codex-cache');
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = cacheRoot;
+    const release = Promise.withResolvers<void>();
+    try {
+      writeCodexSetupConsent();
+      const restored = join(cacheRoot, `codex-${CODEX_VERSION}`);
+      const host = registerCodexHost({
+        acquire: async (options) => {
+          options.onProgress?.({ receivedBytes: 1, totalBytes: 2 });
+          await release.promise;
+          mkdirSync(restored, { recursive: true });
+          for (const name of ['codex', 'codex-code-mode-host']) {
+            writeFileSync(join(restored, name), '#!/bin/sh\nexit 0\n');
+            chmodSync(join(restored, name), 0o755);
+          }
+          return { outcome: 'ok', root: restored, bin: join(restored, 'codex'), downloaded: true };
+        },
+        validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+      });
+      const restoring = host.preCheck();
+      expect(host.current().status).toBe('downloading');
+      expect(host.install()).toEqual({ accepted: true });
+      release.resolve();
+      await restoring;
+      expect(host.current().status).toBe('ready');
+      const steps = peekQueueForTesting().filter(({ event }) => event === 'agent_setup_step');
+      expect(steps.map(({ properties }) => [properties['step'], properties['setup_operation']])).toEqual([['connected', 'restore']]);
+    } finally {
+      if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;
+    }
+  });
+
+  it('keeps a download the designer left running out of the abandoned column', async () => {
+    const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    const cacheRoot = join(root, 'left-running-codex-cache');
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = cacheRoot;
+    const release = Promise.withResolvers<void>();
+    try {
+      const installed = join(cacheRoot, `codex-${CODEX_VERSION}`);
+      const host = registerCodexHost({
+        acquire: async () => {
+          await release.promise;
+          mkdirSync(installed, { recursive: true });
+          for (const name of ['codex', 'codex-code-mode-host']) {
+            writeFileSync(join(installed, name), '#!/bin/sh\nexit 0\n');
+            chmodSync(join(installed, name), 0o755);
+          }
+          return { outcome: 'ok', root: installed, bin: join(installed, 'codex'), downloaded: true };
+        },
+        validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+      });
+      host.install();
+      const installing = host.preCheck();
+      await host.cancelSignIn();
+      release.resolve();
+      await installing;
+      expect(host.current().status).toBe('ready');
+      const steps = peekQueueForTesting().filter(({ event }) => event === 'agent_setup_step' || event === 'agent_setup_abandoned');
+      expect(steps.map(({ event, properties }) => [event, properties['step'], properties['setup_operation']])).toEqual([
+        ['agent_setup_step', 'install_started', undefined],
+        ['agent_setup_step', 'connected', 'install'],
+      ]);
+    } finally {
+      if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;
+    }
+  });
+
+  it('reports the setup the designer adopted while the launch check was still running', async () => {
+    const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    const cacheRoot = join(root, 'adopted-check-codex-cache');
+    const present = join(cacheRoot, `codex-${CODEX_VERSION}`);
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = cacheRoot;
+    mkdirSync(present, { recursive: true });
+    for (const name of ['codex', 'codex-code-mode-host']) {
+      writeFileSync(join(present, name), '#!/bin/sh\nexit 0\n');
+      chmodSync(join(present, name), 0o755);
+    }
+    const validating = Promise.withResolvers<void>();
+    const validation = Promise.withResolvers<void>();
+    try {
+      const host = registerCodexHost({
+        validate: async () => {
+          validating.resolve();
+          await validation.promise;
+          return { outcome: 'ok', message: 'signed in' };
+        },
+      });
+      const checking = host.preCheck();
+      await validating.promise;
+      expect(host.install()).toEqual({ accepted: true });
+      validation.resolve();
+      await checking;
+      const steps = peekQueueForTesting().filter(({ event }) => event === 'agent_setup_step');
+      expect(steps.map(({ properties }) => [properties['step'], properties['setup_operation']])).toEqual([['connected', 'check']]);
+    } finally {
+      if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;
+    }
+  });
+
+  it('leaves an open setup attempt its own last step when a background restore lands under it', () => {
+    recordAgentSetupStep('codex', 'install_started', { entryPoint: 'settings' });
+    recordAgentSetupStep('codex', 'restored', { operation: 'restore' });
+    checkSetupAbandoned('codex');
+    const abandoned = peekQueueForTesting().filter(({ event }) => event === 'agent_setup_abandoned');
+    expect(abandoned).toHaveLength(1);
+    expect(abandoned[0]?.properties).toMatchObject({ provider: 'codex', last_step: 'install_started' });
+  });
+
+  it('reports the launch check that failed on a runtime the session still starts on', async () => {
+    const originalCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    const cacheRoot = join(root, 'present-codex-cache');
+    const present = join(cacheRoot, `codex-${CODEX_VERSION}`);
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = cacheRoot;
+    mkdirSync(present, { recursive: true });
+    for (const name of ['codex', 'codex-code-mode-host']) {
+      writeFileSync(join(present, name), '#!/bin/sh\nexit 0\n');
+      chmodSync(join(present, name), 0o755);
+    }
+    try {
+      const host = registerCodexHost({ validate: async () => ({ outcome: 'failed', failure: 'timeout', message: 'synthetic detail' }) });
+      expect(await prepareCodexForSession()).toBeUndefined();
+      expect(host.current().status).toBe('failed');
+      const failures = peekQueueForTesting().filter(({ event, properties }) => event === 'agent_setup_step' && properties['step'] === 'fallback');
+      expect(failures).toHaveLength(1);
+      expect(failures[0]?.properties).toMatchObject({ provider: 'codex', outcome: 'failed', setup_operation: 'check' });
+      expect(JSON.stringify(failures)).not.toContain('synthetic detail');
     } finally {
       if (originalCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
       else process.env['STUDIO_CODEX_CACHE_ROOT'] = originalCache;

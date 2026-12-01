@@ -24,6 +24,8 @@ const STALL_TIMEOUT_MS = 60_000;
 
 const UNPACK_TIMEOUT_MS = 300_000;
 
+const BODY_RELEASE_MS = 250;
+
 export interface DownloadProgress {
   receivedBytes: number;
   totalBytes?: number;
@@ -135,7 +137,6 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
     const unpacked = join(staging, 'tree');
     await mkdir(unpacked, { recursive: true });
     await untar(archive, unpacked);
-    options.signal?.throwIfAborted();
 
     // The rename is the completion marker: a torn unpack at the versioned path would be cached forever.
     const staged = checkHealth(resolveCodex(unpacked), unpacked);
@@ -146,8 +147,9 @@ export async function acquireCodex(options: AcquireOptions): Promise<AcquireResu
       };
     }
 
-    await rm(root, { recursive: true, force: true });
+    // The last word a cancellation gets: past here the swap runs to the end, or a cancel would leave no runtime at all.
     options.signal?.throwIfAborted();
+    await rm(root, { recursive: true, force: true });
     renameSync(unpacked, root);
 
     const settled = checkHealth(resolveCodex(root), root);
@@ -255,7 +257,7 @@ async function download(
     throw deadline.translate(error);
   } finally {
     deadline.clear();
-    void reader.cancel().catch(() => undefined);
+    await releaseBody(reader);
     await closeStream(file);
   }
   if (writeError !== undefined) throw writeError;
@@ -267,6 +269,20 @@ async function download(
   }
 
   return `sha512-${hash.digest('base64')}`;
+}
+
+/** Awaited, so the socket is gone before the staging tree is; a body that never finishes cancelling gives up its turn instead. */
+async function releaseBody(reader: { cancel: () => Promise<void> }): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const giveUp = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, BODY_RELEASE_MS);
+    timer.unref?.();
+  });
+  try {
+    await Promise.race([reader.cancel().catch(() => undefined), giveUp]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
 }
 
 async function untar(archive: string, into: string, timeoutMs = UNPACK_TIMEOUT_MS): Promise<void> {

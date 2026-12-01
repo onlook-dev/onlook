@@ -2,4 +2,4 @@
 "@studio/app": patch
 ---
 
-ChatGPT restores its agent automatically after setup.
+Onlook restores the ChatGPT agent on its own when it goes missing.
