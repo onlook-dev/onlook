@@ -28,6 +28,26 @@ it('holds live overlap while a first snapshot is in flight', () => {
   expect(model.state).toEqual(foldSessionState([1, 2, 3, 4, 5].map(seq => event(seq))));
 });
 
+it('recovers a missing live prefix even if the session announcement arrives after the live suffix', () => {
+  const model = new SessionViewModel();
+  const request = model.append([event(4)])!;
+  expect(request.sinceSeq).toBe(0);
+  expect(model.state.items).toEqual([]);
+  model.reset('session');
+  expect(model.read()).toBe(request);
+  model.finish(request, 'session', [1, 2, 3, 4].map(seq => event(seq)));
+  expect(model.state).toEqual(foldSessionState([1, 2, 3, 4].map(seq => event(seq))));
+});
+
+it('accepts an authoritative partial snapshot without repeatedly asking for an unavailable prefix', () => {
+  const model = new SessionViewModel();
+  const request = model.append([event(4)])!;
+  expect(model.finish(request, 'session', [event(4)])).toBe(true);
+  expect(model.state.lastSeq).toBe(4);
+  expect(model.append([event(5)])).toBeUndefined();
+  expect(model.state).toEqual(foldSessionState([event(4), event(5)]));
+});
+
 it('ignores a superseded snapshot after a reset and a second read of the same session', () => {
   const model = new SessionViewModel();
   model.reset('session');

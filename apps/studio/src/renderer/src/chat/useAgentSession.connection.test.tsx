@@ -2,7 +2,7 @@ import '../testing/dom.js';
 import { describe, expect, it } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { AgentConnection, AgentSnapshot, StudioBridge } from '@studio/events';
+import type { AgentConnection, AgentSnapshot, AgentSnapshotRequest, StudioBridge, StudioEvent } from '@studio/events';
 import { deferred, installBridge } from '../testing/bridge.js';
 import { useAgentSession, type AgentSessionHandle } from './useAgentSession.js';
 
@@ -14,6 +14,7 @@ async function mountSession() {
   const initial = deferred<AgentSnapshot>();
   const probe = deferred<AgentConnection>();
   const reads: ReturnType<typeof deferred<AgentSnapshot>>[] = [];
+  const requests: AgentSnapshotRequest[] = [];
   let announce!: Parameters<StudioBridge['onAgentSession']>[0];
   let connect!: Parameters<StudioBridge['onAgentConnection']>[0];
   let emit!: Parameters<StudioBridge['onAgentEvent']>[0];
@@ -24,7 +25,9 @@ async function mountSession() {
     onAgentSession: (listen) => { announce = listen; return () => {}; },
     onAgentConnection: (listen) => { connect = listen; return () => {}; },
     agentProbe: () => probe.promise,
-    agentSnapshot: () => {
+    telemetryEvent: () => {},
+    agentSnapshot: (request) => {
+      requests.push(request ?? {});
       if (reads.length === 0) {
         reads.push(initial);
         return initial.promise;
@@ -40,8 +43,48 @@ async function mountSession() {
   }
   const root = createRoot(document.createElement('div'));
   await act(async () => root.render(<Session />));
-  return { initial, probe, reads, announce, connect, emit, current: () => handle, close: () => act(async () => root.unmount()) };
+  return { initial, probe, reads, requests, announce, connect, emit, current: () => handle, close: () => act(async () => root.unmount()) };
 }
+
+function streamEvent(seq: number, delta = '', sessionId = 'session'): StudioEvent {
+  const base = { sessionId, seq, eventId: `${sessionId}-${seq}`, ts: 1000 };
+  return seq === 1 ? { ...base, type: 'text.start', blockId: 'reply' } : { ...base, type: 'text.delta', blockId: 'reply', delta };
+}
+
+describe('owned transcript reads', () => {
+  it('repairs a gap before a live overlapping suffix reaches the transcript', async () => {
+    const session = await mountSession();
+    try {
+      await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+      await act(async () => { session.emit(streamEvent(3, 'B')); session.emit(streamEvent(4, 'C')); });
+      expect(session.requests).toEqual([{ sinceSeq: 0 }, { sinceSeq: 1 }]);
+      expect(session.current().state.lastSeq).toBe(1);
+      await act(async () => session.emit(streamEvent(5, 'D')));
+      await act(async () => session.reads[1]!.settle({ ...snapshot('session', 'codex'), events: [streamEvent(2, 'A'), streamEvent(3, 'B')], lastSeq: 3 }));
+      expect(session.current().state.items[0]).toMatchObject({ text: 'ABCD' });
+      expect(session.current().state.lastSeq).toBe(5);
+      expect(session.requests.length).toBe(2);
+    } finally { await session.close(); }
+  });
+
+  it('releases a rejected gap read and ignores a delayed answer after a reset', async () => {
+    const session = await mountSession();
+    try {
+      await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+      await act(async () => session.emit(streamEvent(3, 'B')));
+      await act(async () => session.reads[1]!.refuse(new Error('Snapshot unavailable')));
+      await act(async () => session.emit(streamEvent(4, 'C')));
+      expect(session.current().state.items[0]).toMatchObject({ text: 'BC' });
+      expect(session.requests.length).toBe(2);
+      await act(async () => session.emit(streamEvent(6, 'E')));
+      await act(async () => session.announce({ sessionId: 'new', cwd: '/project' }));
+      await act(async () => session.reads[2]!.settle({ ...snapshot('session', 'codex'), events: [streamEvent(5, 'D'), streamEvent(6, 'E')], lastSeq: 6 }));
+      await act(async () => session.reads[3]!.settle({ ...snapshot('new', 'claude'), events: [streamEvent(1, '', 'new'), streamEvent(2, 'New reply', 'new')], lastSeq: 2 }));
+      expect(session.current().announcedSessionId).toBe('new');
+      expect(session.current().state.items[0]).toMatchObject({ text: 'New reply' });
+    } finally { await session.close(); }
+  });
+});
 
 it('does not read stream contents or publish a hidden snapshot and catches up in order once visible', async () => {
   let hidden = true;

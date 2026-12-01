@@ -49,7 +49,7 @@ export class SessionViewModel {
         lastSeq = 0;
       }
       if (event.seq <= lastSeq) continue;
-      if (lastSeq > 0 && event.seq > lastSeq + 1) {
+      if (event.seq > lastSeq + 1) {
         this.apply(batch);
         batch.length = 0;
         gap = this.read();
