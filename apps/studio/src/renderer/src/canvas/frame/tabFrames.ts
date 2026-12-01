@@ -50,7 +50,7 @@ export function installTabFrames(): void {
         });
         for (const node of Object.values(state.doc?.nodes ?? {})) {
           if (node.kind !== 'browser') continue;
-          state.patchFrame(node.id, { health: 'loading' });
+          state.noteFrameLoad(node.id, { kind: 'restart' });
         }
         useTabFrames.setState((previous) => ({ discarded, epoch: previous.epoch + 1 }));
       } else {

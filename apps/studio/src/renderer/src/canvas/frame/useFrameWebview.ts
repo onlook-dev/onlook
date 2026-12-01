@@ -11,13 +11,16 @@ import type { FrameNodeData } from '../model.js';
 import { noteFrameConsole, noteGuestAttached, noteGuestGone } from '../frameFacts.js';
 import { useCanvasStore } from '../store.js';
 import { isElectronsOwnNoise } from './consoleNoise.js';
+import type { FrameLoadEvent } from './frameLoad.js';
 import { navigateFrameTarget, type FrameTarget } from './targetNavigation.js';
 import { bindGuestReady } from './guestReady.js';
 import { ignoreRefusal } from '../../refusal.js';
 import { studio } from '../../bridge.js';
 
-// `did-fail-load` also fires for an aborted navigation, which is not a failure.
-const ERR_ABORTED = -3;
+/** Through `getState`, not a subscription: a load dispatch must add nothing to this file's hand-written dependency arrays (ONL-3407). */
+function noteLoad(frameId: string, event: FrameLoadEvent): void {
+  useCanvasStore.getState().noteFrameLoad(frameId, event);
+}
 
 // Conservative at the top end: the error count is what `list_frames` reports.
 function wireConsoleLevel(level: number): 'error' | 'warning' | 'log' {
@@ -56,7 +59,8 @@ export function useFrameWebview(
       return;
     }
 
-    patchFrame(frameId, { health: 'loading', canGoBack: false, canGoForward: false });
+    noteLoad(frameId, { kind: 'restart' });
+    patchFrame(frameId, { canGoBack: false, canGoForward: false });
 
     const onReady = (): void => {
       try {
@@ -192,9 +196,6 @@ export function useFrameWebview(
     const element = ref.current;
     if (!element) return;
 
-    // Not React state: `did-stop-loading` reads it in the same tick a setState would not have landed in.
-    let mainFrameFailed = false;
-
     // The navigation getters throw until the guest is dom-ready.
     function syncNavigation(): void {
       if (!element) return;
@@ -214,24 +215,28 @@ export function useFrameWebview(
     }
 
     const onStartNavigation = (event: DidStartNavigationEvent): void => {
-      if (!event.isMainFrame || event.isInPlace) return;
-      mainFrameFailed = false;
-      patchFrame(frameId, { health: 'loading' });
+      noteLoad(frameId, { kind: 'did-start-navigation', isMainFrame: event.isMainFrame, isInPlace: event.isInPlace });
     };
 
     const onFailLoad = (event: DidFailLoadEvent): void => {
-      if (event.errorCode === ERR_ABORTED) return;
-      if (!event.isMainFrame) return;
-      mainFrameFailed = true;
-      patchFrame(frameId, {
-        health: 'unreachable',
-        loadFailure: { url: event.validatedURL, code: event.errorCode, description: event.errorDescription },
+      noteLoad(frameId, {
+        kind: 'did-fail-load',
+        errorCode: event.errorCode,
+        isMainFrame: event.isMainFrame,
+        validatedURL: event.validatedURL,
+        errorDescription: event.errorDescription,
       });
     };
 
     const onStopLoading = (): void => {
-      try { if (isFrameMountUrl(element.getURL())) return; } catch { return; }
-      patchFrame(frameId, { health: mainFrameFailed ? 'unreachable' : 'live' });
+      let flags: Omit<Extract<FrameLoadEvent, { kind: 'did-stop-loading' }>, 'kind'>;
+      try {
+        flags = { crashed: element.isCrashed(), onMountUrl: isFrameMountUrl(element.getURL()), mainFrameLoading: element.isLoadingMainFrame() };
+      } catch {
+        return;
+      }
+      noteLoad(frameId, { kind: 'did-stop-loading', ...flags });
+      // Every stop, whatever the load did with it: the address sync has its own mount-address guard (ONL-2987).
       syncNavigation();
     };
 
@@ -245,7 +250,7 @@ export function useFrameWebview(
 
     // A crashed renderer emits no load events on the way down.
     const onGone = (): void => {
-      patchFrame(frameId, { health: 'unreachable' });
+      noteLoad(frameId, { kind: 'render-process-gone' });
     };
 
     const onConsole = (event: ConsoleMessageEvent): void => {

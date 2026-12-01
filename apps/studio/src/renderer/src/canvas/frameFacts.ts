@@ -8,7 +8,7 @@ import {
   type FrameFacts,
   type FrameFactsPush,
 } from '@studio/events';
-import type { FrameOverlay } from './readModel.js';
+import { frameHealthOf } from './frame/frameLoad.js';
 import { useCanvasStore } from './store.js';
 import { canvasTransport } from './wire.js';
 
@@ -78,9 +78,12 @@ function pushFrameFacts(): void {
   // Every frame the document holds, not the page composed: absence here means removal, and a page switch removes nothing (ONL-2488).
   const frames: FrameFacts[] = [];
   for (const node of Object.values(doc.nodes)) {
-    const facts: Pick<FrameOverlay, 'currentUrl' | 'health' | 'title' | 'target' | 'loadFailure'> | undefined = node.kind === 'artifact'
-      ? { currentUrl: artifactPageUrl(node.content.artifactId, node.content.pagePath ?? ARTIFACT_FIRST_PAGE_PATH), health: guestIds.has(node.id) ? 'live' as const : 'loading' as const, title: node.content.title }
-      : state.overlay[node.id];
+    const overlay = node.kind === 'artifact' ? undefined : state.overlay[node.id];
+    const facts: Pick<FrameFacts, 'currentUrl' | 'health' | 'title'> & { loadFailed: boolean } | undefined = node.kind === 'artifact'
+      ? { currentUrl: artifactPageUrl(node.content.artifactId, node.content.pagePath ?? ARTIFACT_FIRST_PAGE_PATH), health: guestIds.has(node.id) ? 'live' as const : 'loading' as const, title: node.content.title, loadFailed: false }
+      : overlay === undefined
+        ? undefined
+        : { currentUrl: overlay.currentUrl, health: frameHealthOf(overlay.load), title: overlay.title, loadFailed: overlay.load.phase === 'failed' && overlay.load.failure !== undefined };
     if (!facts) continue;
     const webContentsId = guestIds.get(node.id);
     frames.push({
@@ -90,8 +93,8 @@ function pushFrameFacts(): void {
       title: facts.title,
       // Omitted, not zeroed: main refuses a frame it cannot address.
       ...(webContentsId !== undefined ? { webContentsId } : {}),
-      ...(facts.target === undefined ? {} : { targetUrl: facts.target.url }),
-      ...(facts.loadFailure === undefined ? {} : { loadFailed: true as const }),
+      ...(overlay?.target === undefined ? {} : { targetUrl: overlay.target.url }),
+      ...(facts.loadFailed ? { loadFailed: true as const } : {}),
     });
   }
 
