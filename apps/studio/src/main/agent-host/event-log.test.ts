@@ -80,13 +80,13 @@ it('releases terminal tool inputs even when the provider announces late', () => 
 });
 
 it.each([
-  ['Write', { file_path: 'file.txt', content: 'discarded file body' }],
-  ['Edit', { file_path: 'file.txt', old_string: 'discarded file body', new_string: 'replacement file body' }],
-  ['MultiEdit', { file_path: 'file.txt', edits: [{ old_string: 'discarded file body', new_string: 'replacement file body' }] }],
-  ['fileChange', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-discarded file body\n+replacement file body' }] }],
-  ['fileChange', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'add' }, diff: '@@ -0,0 +1 @@\n+discarded file body' }] }],
-  ['fileChange', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'delete' }, diff: '@@ -1 +0,0 @@\n-discarded file body' }] }],
-] as const)('does not publish or restore file bodies from %s inputs', (name, input) => {
+  ['Write', 'content', { file_path: 'file.txt', content: 'discarded file body' }],
+  ['Edit', 'replacement', { file_path: 'file.txt', old_string: 'discarded file body', new_string: 'replacement file body' }],
+  ['MultiEdit', 'batch', { file_path: 'file.txt', edits: [{ old_string: 'discarded file body', new_string: 'replacement file body' }] }],
+  ['fileChange', 'update', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-discarded file body\n+replacement file body' }] }],
+  ['fileChange', 'add', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'add' }, diff: '@@ -0,0 +1 @@\n+discarded file body' }] }],
+  ['fileChange', 'delete', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'delete' }, diff: '@@ -1 +0,0 @@\n-discarded file body' }] }],
+] as const)('does not publish or restore file bodies from %s inputs: %s', (name, _variant, input) => {
   const emitted: StudioEvent[] = [];
   const log = new EventLog({ sessionId: 'file-input', cwd: CWD, presentation: APPSERVER_PRESENTATION, emit: event => emitted.push(event) });
   const originalInput = JSON.stringify(input);
