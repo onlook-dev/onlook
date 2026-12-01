@@ -245,11 +245,11 @@ export class TranscriptClient {
     }
   }
 
-  clear(cwd: string, harness: SessionHarness): void {
+  clear(cwd: string, harness: SessionHarness, continuingSource?: readonly StudioEvent[]): void {
     this.sync({ kind: 'clear', cwd, harness });
     const key = transcriptKey(cwd, harness);
     const owner = this.snapshots.get(key);
-    if (owner !== undefined) this.retired.add(owner.source);
+    if (owner !== undefined && owner.source !== continuingSource) this.retired.add(owner.source);
     this.snapshots.delete(key);
     this.dirty.delete(cwd);
   }
@@ -276,7 +276,7 @@ export class TranscriptClient {
 
   async flush(): Promise<void> {
     if (this.worker === undefined && this.dirty.size === 0) return;
-    const barrier = this.revision;
+    const promised = new Map(this.dirty);
     try {
       const deliveries = Promise.all([...this.snapshots.values()].map(snapshot => snapshot.delivery));
       const [, drained] = await Promise.all([deliveries, this.post({ kind: 'flush' })]);
@@ -284,8 +284,10 @@ export class TranscriptClient {
       let resynced = false;
       for (const [key, snapshot] of this.snapshots) {
         if (snapshot.phase !== 'resync' || this.sealed.has(snapshot.cwd)) continue;
-        const revision = this.dirty.get(snapshot.cwd);
-        if (revision === undefined) continue;
+        const revision = ++this.revision;
+        snapshot.revision = revision;
+        this.dirty.set(snapshot.cwd, revision);
+        promised.set(snapshot.cwd, revision);
         await this.post({ kind: 'patch', cwd: snapshot.cwd, harness: snapshot.harness, events: snapshot.events, start: 0, revision });
         resynced = true;
         if (this.snapshots.get(key) === snapshot && snapshot.revision === revision) snapshot.phase = 'ready';
@@ -295,7 +297,7 @@ export class TranscriptClient {
         if ((this.dirty.get(cwd) ?? Infinity) <= revision) this.dirty.delete(cwd);
         this.readOnly.delete(cwd);
       }
-      if ([...this.dirty.values()].some((revision) => revision <= barrier)) throw new Error(this.error ?? 'transcript saves were not acknowledged');
+      if ([...promised].some(([cwd, revision]) => (this.dirty.get(cwd) ?? Infinity) <= revision)) throw new Error(this.error ?? 'transcript saves were not acknowledged');
       if (this.readOnly.size === 0 && this.dirty.size === 0) {
         if (this.error !== undefined) this.acceptRoots(await this.post({ kind: 'roots' }) as TranscriptRoots);
         this.error = undefined;

@@ -15,6 +15,7 @@ import { prepareCodexForSession, registerCodexHost } from '../../codex/index.js'
 import type { LoginOutcome } from '../../codex/login.js';
 import { codexInstallRoot } from '../../codex/paths.js';
 import { resetTranscriptCache } from '../transcript.js';
+import { TranscriptClient } from '../transcript-client.js';
 import { QUESTION_TOOL } from '../reduce.js';
 import { TurnNotifications } from '../turn-notifications.js';
 import { AppServerSession, type AppServerSessionOptions, type SessionTransport } from './session.js';
@@ -179,6 +180,39 @@ it('keeps the accepted prompt available for Retry when Codex starts the turn aft
   wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'failed', error: { message: 'Service unavailable', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 503 } } } } } });
   const failure = foldSessionState(emitted).items.find((item) => item.kind === 'error');
   expect(failure).toMatchObject({ code: 'api_error', apiErrorStatus: 503, retry: { text: 'Polish the notes layout.' } });
+});
+
+it('keeps a stable transcript writer through startup clear and releases it after close', async () => {
+  const { session } = await openedSession();
+  const client = new TranscriptClient(mkdtempSync(join(scratch, 'writer-')), new URL('../transcript-worker.ts', import.meta.url), () => {});
+  const log = Reflect.get(session, 'log') as { events: StudioEvent[] };
+  const events = log.events;
+  const firstSeq = events.length;
+  events.push(...Array.from({ length: 8_192 }, (_, index) => ({ type: 'message.user', seq: firstSeq + index + 1, text: 'Earlier prompt.' } as StudioEvent)));
+  let reads = 0;
+  Reflect.set(log, 'events', new Proxy(events, { get(target, key, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+    return Reflect.get(target, key, receiver) as unknown;
+  } }));
+  const source = session.events;
+  expect(session.events).toBe(source);
+  try {
+    client.write(session.cwd, 'appserver', source);
+    await client.flush();
+    reads = 0;
+    events.push({ type: 'message.user', seq: events.length + 1, text: 'Next prompt.' } as StudioEvent);
+    client.write(session.cwd, 'appserver', session.events);
+    expect(reads).toBeLessThanOrEqual(3);
+    await client.flush();
+    client.clear(session.cwd, 'appserver', source);
+    client.write(session.cwd, 'appserver', session.events);
+    await client.flush();
+    await session.close();
+    client.write(session.cwd, 'appserver', session.events);
+    await client.release(session.cwd, 'appserver', session.events);
+    expect((Reflect.get(client, 'snapshots') as Map<string, unknown>).size).toBe(0);
+    expect(client.read(session.cwd, 'appserver')).toEqual([...session.events]);
+  } finally { await client.close(); }
 });
 
 describe("where ChatGPT saves this chat (ONL-2903)", () => {

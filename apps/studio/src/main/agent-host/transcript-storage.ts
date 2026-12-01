@@ -9,7 +9,7 @@ import { canWriteStateFile, eraseStateFile, readStateFile, writeStateFile } from
 import type { SessionHarness } from './backend.js';
 import { isStoredHarness, STORED_HARNESSES } from './harness.js';
 import { transcriptKey, type ProjectTranscripts } from './transcript-protocol.js';
-import { appendJournal, completedPrefix, readJournal } from './transcript-journal.js';
+import { appendJournal, completedPrefix, readJournal, type JournalTransaction } from './transcript-journal.js';
 
 const TRANSCRIPT_FILE_VERSION = 2;
 const PROJECT_QUARANTINE = /^[a-f0-9]{64}\.json\.corrupt-[a-f0-9-]+$/;
@@ -163,7 +163,7 @@ export class TranscriptStorage {
   private readonly projects = new Map<string, ProjectTranscripts>();
   private readonly dirty = new Map<string, number>();
   private readonly sealed = new Set<string>();
-  private readonly journalLengths = new Map<string, number>();
+  private readonly journals = new Map<string, { phase: 'ready'; length: number } | { phase: 'retry'; length: number; record: Omit<JournalTransaction, 'version'> }>();
   private readonly cursors = new Map<string, { phase: 'ready' | 'resync'; input: number; output: number }>();
   private readonly imageRoots = new Map<string, EventImageRoots>();
   private loaded = false;
@@ -180,7 +180,7 @@ export class TranscriptStorage {
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
     const project: ProjectTranscripts = file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data);
     if (project.cwd !== cwd) throw new Error('transcript ownership mismatch');
-    this.journalLengths.set(cwd, readJournal(`${path}l`, project));
+    this.journals.set(cwd, { phase: 'ready', length: readJournal(`${path}l`, project) });
     for (const harness of STORED_HARNESSES) {
       const length = project.byHarness[harness]?.length ?? 0;
       this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: length, output: length });
@@ -284,7 +284,7 @@ export class TranscriptStorage {
           throw new Error('transcript migration verification mismatch');
         }
         rmSync(`${path}l`, { force: true });
-        this.journalLengths.set(cwd, 0);
+        this.journals.set(cwd, { phase: 'ready', length: 0 });
       } catch (error) {
         complete = false;
         failure = error;
@@ -390,11 +390,8 @@ export class TranscriptStorage {
     if (recoverProjectFile(path).kind === 'future') throw new Error('newer transcript Project is read-only');
     const project = this.loadProject(cwd);
     this.pruneLegacy(cwd, harness);
-    if (readStateFile(path, TRANSCRIPT_FILE_VERSION).kind === 'missing' && !writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, journalId: project.journalId, byHarness: {} })) {
-      throw new Error('newer transcript Project is read-only');
-    }
-    const length = appendJournal(`${path}l`, this.journalLengths.get(cwd) ?? 0, { cwd, journalId: project.journalId, harness, start: 0, events: [] });
-    this.journalLengths.set(cwd, length);
+    this.prepareJournal(cwd, project);
+    this.append(cwd, { cwd, journalId: project.journalId, harness, start: 0, events: [] });
     project.byHarness[harness] = [];
     this.replaceRoots(cwd, harness, []);
     this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: 0, output: 0 });
@@ -442,7 +439,7 @@ export class TranscriptStorage {
     this.pruneLegacy(cwd);
     this.sealed.add(cwd);
     this.projects.delete(cwd);
-    this.journalLengths.delete(cwd);
+    this.journals.delete(cwd);
     for (const harness of STORED_HARNESSES) this.cursors.delete(transcriptKey(cwd, harness));
     for (const harness of STORED_HARNESSES) this.imageRoots.delete(transcriptKey(cwd, harness));
     this.dirty.delete(cwd);
@@ -474,13 +471,40 @@ export class TranscriptStorage {
     return revisions;
   }
 
-  private persistProject(cwd: string): void {
-    const project = this.projects.get(cwd);
-    if (project === undefined) throw new Error('missing pending transcript');
+  private append(cwd: string, record: Omit<JournalTransaction, 'version'>): void {
+    const path = `${transcriptFilePath(this.root, cwd)}l`;
+    let owner = this.journals.get(cwd) ?? { phase: 'ready' as const, length: 0 };
+    if (owner.phase === 'retry') {
+      owner = { phase: 'ready', length: appendJournal(path, owner.length, owner.record) };
+      this.journals.set(cwd, owner);
+    }
+    this.journals.set(cwd, { phase: 'retry', length: owner.length, record });
+    const length = appendJournal(path, owner.length, record);
+    this.journals.set(cwd, { phase: 'ready', length });
+  }
+
+  private prepareJournal(cwd: string, project: ProjectTranscripts): void {
     const path = transcriptFilePath(this.root, cwd);
     const file = readStateFile(path, TRANSCRIPT_FILE_VERSION);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
-    if (file.kind === 'missing' && !writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, journalId: project.journalId, byHarness: {} })) throw new Error('newer transcript Project is read-only');
+    if (file.kind === 'missing') {
+      if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, journalId: project.journalId, byHarness: {} })) throw new Error('newer transcript Project is read-only');
+      return;
+    }
+    const checkpoint = projectFrom(file.data);
+    if (checkpoint.cwd !== cwd) throw new Error('transcript ownership mismatch');
+    if (file.version < TRANSCRIPT_FILE_VERSION) {
+      readJournal(`${path}l`, checkpoint);
+      checkpoint.journalId = randomUUID();
+      if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, checkpoint)) throw new Error('newer transcript Project is read-only');
+    }
+    project.journalId = checkpoint.journalId;
+  }
+
+  private persistProject(cwd: string): void {
+    const project = this.projects.get(cwd);
+    if (project === undefined) throw new Error('missing pending transcript');
+    this.prepareJournal(cwd, project);
     for (const harness of STORED_HARNESSES) {
       const events = project.byHarness[harness];
       if (events === undefined) continue;
@@ -488,8 +512,7 @@ export class TranscriptStorage {
       const cursor = this.cursors.get(key) ?? { phase: 'ready' as const, input: 0, output: 0 };
       const prefix = completedPrefix(events, cursor.input);
       if (prefix.through === cursor.input && cursor.phase === 'ready') continue;
-      const length = appendJournal(`${path}l`, this.journalLengths.get(cwd) ?? 0, { cwd, journalId: project.journalId, harness, start: cursor.output, events: prefix.events });
-      this.journalLengths.set(cwd, length);
+      this.append(cwd, { cwd, journalId: project.journalId, harness, start: cursor.output, events: prefix.events });
       this.cursors.set(key, { phase: 'ready', input: prefix.through, output: cursor.output + prefix.events.length });
     }
   }

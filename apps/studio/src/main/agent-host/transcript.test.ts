@@ -58,10 +58,12 @@ it('resyncs after a worker gap without dropping the long session', async () => {
     sync.call(client, { kind: 'clear', cwd: project, harness: 'claude' });
     events.push({ ...rows(1)[0]!, seq: 4_102 });
     client.write(project, 'claude', events);
+    client.write(project, 'appserver', rows(2));
     await client.flush();
     expect(errors.some(error => error.includes('out of sequence'))).toBe(true);
     await client.release(project, 'claude', events);
     expect(client.read(project, 'claude')).toEqual(events);
+    expect(client.read(project, 'appserver')).toEqual(rows(2));
   } finally { await client.close(); }
 });
 
@@ -86,6 +88,51 @@ it('releases inactive snapshots and ignores stale writers and release completion
     expect(client.read(project, 'claude')).toEqual(fresh);
     expect(snapshots.size).toBe(0);
   } finally { await client.close(); }
+});
+
+it('rejects shutdown when only one resynced Project is acknowledged', async () => {
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), () => {});
+  const sibling = join(root, 'sibling');
+  Reflect.set(client, 'start', () => undefined);
+  Reflect.set(client, 'post', async () => ({}));
+  client.write(project, 'claude', rows(1));
+  client.write(sibling, 'claude', rows(1));
+  await Promise.resolve();
+  const snapshots = Reflect.get(client, 'snapshots') as Map<string, { cwd: string; phase: string; revision: number }>;
+  for (const snapshot of snapshots.values()) snapshot.phase = 'resync';
+  let flushes = 0;
+  Reflect.set(client, 'post', async (operation: TranscriptOperation) => {
+    if (operation.kind !== 'flush') return {};
+    flushes += 1;
+    if (flushes === 1) return {};
+    const siblingOwner = [...snapshots.values()].find(snapshot => snapshot.cwd === sibling);
+    return { [sibling]: siblingOwner?.revision };
+  });
+  await expect(client.close()).rejects.toThrow('not acknowledged');
+  expect(client.status().pendingProjects).toBe(1);
+  expect(client.rootsComplete()).toBe(false);
+});
+
+it('does not wait for a different Project written after a flush begins', async () => {
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), () => {});
+  const sibling = join(root, 'sibling');
+  Reflect.set(client, 'start', () => undefined);
+  Reflect.set(client, 'post', async () => ({}));
+  client.write(project, 'claude', rows(1));
+  let phase: 'waiting' | 'later-write' = 'waiting';
+  Reflect.set(client, 'post', async (operation: TranscriptOperation) => {
+    if (operation.kind !== 'flush') return {};
+    if (phase === 'waiting') {
+      phase = 'later-write';
+      client.write(sibling, 'claude', rows(1));
+      return { [project]: 1 };
+    }
+    return { [sibling]: 2 };
+  });
+  await client.flush();
+  expect(client.status().pendingProjects).toBe(1);
+  await client.close();
+  expect(client.status().pendingProjects).toBe(0);
 });
 
 it('keeps inactive image references without retaining transcript snapshots or accepting stale inventories', async () => {

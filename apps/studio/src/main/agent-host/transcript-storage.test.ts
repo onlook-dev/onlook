@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { canonicalPath } from '../lib/canonical-path.js';
 import * as stateFiles from '../state/file.js';
+import * as journalFiles from './transcript-journal.js';
 import { TranscriptStorage, transcriptFilePath } from './transcript-storage.js';
 
 let root: string;
@@ -22,6 +23,183 @@ afterAll(() => cleanupTempFixtures());
 function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: `prompt ${String(index)}` } as StudioEvent));
 }
+
+for (const operation of ['append', 'clear'] as const) {
+  it(`upgrades a standalone v1 checkpoint before its first ${operation} journal write`, () => {
+    const path = transcriptFilePath(root, project);
+    const byHarness = { claude: rows(2), appserver: rows(3) };
+    stateFiles.writeStateFile(path, 1, { cwd: project, byHarness });
+    expect(existsSync(join(root, 'transcripts.json'))).toBe(false);
+    const storage = new TranscriptStorage(root);
+    if (operation === 'append') {
+      storage.patch(project, 'claude', 2, rows(1), 1);
+      storage.patch(project, 'appserver', 3, rows(1), 2);
+      storage.flush();
+    } else storage.clear(project, 'claude');
+    expect(stateFiles.readStateFile(path, 1).kind).toBe('future');
+    const checkpoint = readFileSync(path, 'utf8');
+    expect(stateFiles.writeStateFile(path, 1, { cwd: project, byHarness: {} })).toBe(false);
+    expect(readFileSync(path, 'utf8')).toBe(checkpoint);
+    const restarted = new TranscriptStorage(root);
+    expect(restarted.read(project, 'claude')).toEqual(operation === 'append' ? [...rows(2), ...rows(1)] : []);
+    expect(restarted.read(project, 'appserver')).toEqual(operation === 'append' ? [...rows(3), ...rows(1)] : rows(3));
+    restarted.patch(project, 'claude', operation === 'append' ? 3 : 0, rows(1), 3);
+    restarted.flush();
+    expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(operation === 'append' ? 4 : 1);
+  });
+
+  for (const resume of ['retry', 'restart'] as const) {
+    it(`preserves both drawers across an interrupted v1 ${operation} epoch upgrade and ${resume}`, () => {
+      const path = transcriptFilePath(root, project);
+      const journalId = resume === 'retry' ? 'previous-epoch' : undefined;
+      stateFiles.writeStateFile(path, 1, { cwd: project, journalId, byHarness: { claude: rows(2), appserver: rows(3) } });
+      const records = [
+        { harness: 'claude', start: 2, events: rows(1) },
+        { harness: 'appserver', start: 3, events: rows(1) },
+        { harness: 'appserver', start: 0, events: [] },
+        { harness: 'appserver', start: 0, events: rows(1) },
+      ];
+      const journal = records.map(record => JSON.stringify({ version: 1, cwd: project, journalId, ...record })).join('\n') + '\n';
+      writeFileSync(`${path}l`, journal);
+      const storage = new TranscriptStorage(root);
+      if (operation === 'append') storage.patch(project, 'claude', 3, rows(1), 1);
+      const interrupted = spyOn(journalFiles, 'appendJournal').mockImplementationOnce(() => {
+        expect(stateFiles.readStateFile(path, 1).kind).toBe('future');
+        throw new Error('interrupted before journal append');
+      });
+      try {
+        expect(() => operation === 'append' ? storage.flush() : storage.clear(project, 'claude')).toThrow('interrupted before journal append');
+      } finally {
+        interrupted.mockRestore();
+      }
+      const checkpoint = JSON.parse(readFileSync(path, 'utf8')) as { version: number; data: { journalId?: string } };
+      expect(checkpoint.version).toBe(2);
+      expect(typeof checkpoint.data.journalId).toBe('string');
+      expect(checkpoint.data.journalId).not.toBe(journalId);
+      expect(readFileSync(`${path}l`, 'utf8')).toBe(journal);
+      const reopened = new TranscriptStorage(root);
+      expect(reopened.read(project, 'claude')).toEqual([...rows(2), ...rows(1)]);
+      expect(reopened.read(project, 'appserver')).toEqual(rows(1));
+      const writer = resume === 'restart' ? reopened : storage;
+      if (operation === 'append') {
+        if (resume === 'restart') writer.patch(project, 'claude', 3, rows(1), 1);
+        writer.flush();
+      } else writer.clear(project, 'claude');
+      const restored = new TranscriptStorage(root);
+      expect(restored.read(project, 'claude')).toEqual(operation === 'append' ? [...rows(2), ...rows(1), ...rows(1)] : []);
+      expect(restored.read(project, 'appserver')).toEqual(rows(1));
+    });
+  }
+}
+
+for (const operation of ['flush', 'clear'] as const) {
+  it(`does not checkpoint live block tails while upgrading a v1 checkpoint for ${operation}`, () => {
+    const path = transcriptFilePath(root, project);
+    const baseline = { claude: rows(2), appserver: rows(3) };
+    stateFiles.writeStateFile(path, 1, { cwd: project, byHarness: baseline });
+    writeFileSync(`${path}l`, JSON.stringify({ version: 1, cwd: project, harness: 'claude', start: 2, events: rows(1) }) + '\n');
+    const storage = new TranscriptStorage(root);
+    const pending = [
+      { type: 'message.user', seq: 4, text: 'next prompt' },
+      { type: 'text.start', seq: 5, blockId: 'answer' },
+      { type: 'text.delta', seq: 6, blockId: 'answer', delta: 'pending answer' },
+    ] as StudioEvent[];
+    storage.patch(project, 'claude', 3, pending, 1);
+    storage.patch(project, 'appserver', 3, [
+      { type: 'thinking.start', seq: 4, blockId: 'thought' },
+      { type: 'thinking.delta', seq: 5, blockId: 'thought', delta: 'pending thought' },
+    ] as StudioEvent[], 2);
+    if (operation === 'flush') storage.flush();
+    else storage.clear(project, 'claude');
+    const checkpoint = JSON.parse(readFileSync(path, 'utf8')) as { version: number; data: { byHarness: unknown } };
+    expect(checkpoint.version).toBe(2);
+    expect(checkpoint.data.byHarness).toEqual({ claude: [...rows(2), ...rows(1)], appserver: baseline.appserver });
+    const reopened = new TranscriptStorage(root);
+    expect(reopened.read(project, 'claude')).toEqual(operation === 'flush' ? [...rows(2), ...rows(1), pending[0]!] : []);
+    expect(reopened.read(project, 'appserver')).toEqual(baseline.appserver);
+    if (operation === 'flush') {
+      storage.patch(project, 'claude', 6, [{ type: 'text.end', seq: 7, blockId: 'answer', text: '' } as StudioEvent], 3);
+    }
+    storage.patch(project, 'appserver', 5, [{ type: 'thinking.end', seq: 6, blockId: 'thought', text: '' } as StudioEvent], 4);
+    storage.flush();
+    const restored = new TranscriptStorage(root);
+    expect(restored.read(project, 'appserver')).toEqual([
+      ...baseline.appserver,
+      { type: 'thinking.start', seq: 4, blockId: 'thought' },
+      { type: 'thinking.end', seq: 6, blockId: 'thought', text: 'pending thought' },
+    ] as StudioEvent[]);
+    if (operation === 'flush') {
+      expect(restored.read(project, 'claude')).toEqual([
+        ...rows(2), ...rows(1), pending[0]!, pending[1]!,
+        { type: 'text.end', seq: 7, blockId: 'answer', text: 'pending answer' },
+      ] as StudioEvent[]);
+    } else expect(restored.read(project, 'claude')).toEqual([]);
+  });
+}
+
+it('does not append when the atomic v1 checkpoint upgrade fails and retries without losing either drawer', () => {
+  const path = transcriptFilePath(root, project);
+  const byHarness = { claude: rows(2), appserver: rows(3) };
+  stateFiles.writeStateFile(path, 1, { cwd: project, byHarness });
+  const previous = readFileSync(path, 'utf8');
+  const blocked = `${path}.${String(process.pid)}.tmp`;
+  mkdirSync(blocked);
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 2, rows(1), 1);
+  expect(() => storage.flush()).toThrow();
+  expect(readFileSync(path, 'utf8')).toBe(previous);
+  expect(existsSync(`${path}l`)).toBe(false);
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(2));
+  rmSync(blocked, { recursive: true });
+  expect(storage.flush()[project]).toBe(1);
+  const reopened = new TranscriptStorage(root);
+  expect(reopened.read(project, 'claude')).toEqual([...rows(2), ...rows(1)]);
+  expect(reopened.read(project, 'appserver')).toEqual(rows(3));
+});
+
+it('adopts the durable epoch on retry when an upgrade reports failure after replacing the checkpoint', () => {
+  const path = transcriptFilePath(root, project);
+  stateFiles.writeStateFile(path, 1, { cwd: project, journalId: 'previous-epoch', byHarness: { claude: rows(2), appserver: rows(3) } });
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 2, rows(1), 1);
+  const write = stateFiles.writeStateFile;
+  const interrupted = spyOn(stateFiles, 'writeStateFile').mockImplementationOnce((...args) => {
+    expect(write(...args)).toBe(true);
+    throw new Error('interrupted after checkpoint replacement');
+  });
+  try {
+    expect(() => storage.flush()).toThrow('interrupted after checkpoint replacement');
+  } finally {
+    interrupted.mockRestore();
+  }
+  expect(stateFiles.readStateFile(path, 1).kind).toBe('future');
+  expect(existsSync(`${path}l`)).toBe(false);
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(2));
+  expect(storage.flush()[project]).toBe(1);
+  const reopened = new TranscriptStorage(root);
+  expect(reopened.read(project, 'claude')).toEqual([...rows(2), ...rows(1)]);
+  expect(reopened.read(project, 'appserver')).toEqual(rows(3));
+});
+
+it('retries a completed append before accepting a replacement after a lost acknowledgement', () => {
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(3), 1);
+  const append = journalFiles.appendJournal;
+  const interrupted = spyOn(journalFiles, 'appendJournal').mockImplementationOnce((...args) => {
+    append(...args);
+    throw new Error('interrupted after append');
+  });
+  try {
+    expect(() => storage.flush()).toThrow('interrupted after append');
+  } finally {
+    interrupted.mockRestore();
+  }
+  storage.patch(project, 'claude', 0, rows(4), 2);
+  expect(storage.flush()[project]).toBe(2);
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(rows(4));
+  const transactions = readFileSync(`${transcriptFilePath(root, project)}l`, 'utf8').trim().split('\n');
+  expect(transactions).toHaveLength(2);
+});
 
 it('appends completed blocks without rewriting history and drops unfinished blocks after a crash', () => {
   const storage = new TranscriptStorage(root);

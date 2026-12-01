@@ -41,8 +41,8 @@ export function writeTranscript(cwd: string, harness: SessionHarness, events: re
   persistence().write(path, harness, events);
 }
 
-export function clearTranscript(cwd: string, harness: SessionHarness): void {
-  persistence().clear(projectPath(cwd), harness);
+export function clearTranscript(cwd: string, harness: SessionHarness, continuingSource?: readonly StudioEvent[]): void {
+  persistence().clear(projectPath(cwd), harness, continuingSource);
 }
 
 export function forgetProjectTranscripts(cwd: string): void {

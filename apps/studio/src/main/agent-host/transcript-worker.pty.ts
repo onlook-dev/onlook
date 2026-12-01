@@ -278,6 +278,50 @@ test('real append failure remains pending and retries without acknowledging lost
   }
 });
 
+test('retries an appended transaction after a sync failure without duplicating its rows', async () => {
+  const { root, cwd } = fixture();
+  const failingWorker = join(root, 'sync-failure-worker.mjs');
+  writeFileSync(failingWorker, `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const sync = fs.fsyncSync;
+    const open = fs.openSync;
+    const close = fs.closeSync;
+    const journals = new Set();
+    fs.openSync = (path, ...args) => {
+      const descriptor = open(path, ...args);
+      if (typeof path === 'string' && path.endsWith('.jsonl')) journals.add(descriptor);
+      return descriptor;
+    };
+    fs.closeSync = (descriptor) => {
+      journals.delete(descriptor);
+      return close(descriptor);
+    };
+    let phase = 'waiting';
+    fs.fsyncSync = (descriptor) => {
+      if (phase === 'waiting' && journals.has(descriptor)) {
+        phase = 'failed';
+        throw new Error('injected journal sync failure');
+      }
+      return sync(descriptor);
+    };
+    syncBuiltinESMExports();
+    await import(${JSON.stringify(workerUrl.href)});
+  `);
+  const client = new TranscriptClient(root, pathToFileURL(failingWorker), () => {});
+  client.write(cwd, 'claude', rows(3));
+  await assert.rejects(client.flush(), /sync failure/);
+  assert.equal(client.status().pendingProjects, 1);
+  client.write(cwd, 'claude', rows(4));
+  try {
+    await client.flush();
+    assert.equal(client.status().pendingProjects, 0);
+    assert.equal(new TranscriptStorage(root).read(cwd, 'claude').length, 4);
+  } finally {
+    await client.close();
+  }
+});
+
 test('GC image roots and the Node event loop stay responsive during an 8 MB save paused at append', async () => {
   const { root, cwd } = fixture();
   const pausedWorker = join(root, 'paused-worker.mjs');

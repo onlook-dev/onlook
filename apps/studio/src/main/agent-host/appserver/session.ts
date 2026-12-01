@@ -264,7 +264,7 @@ export class AppServerSession implements AgentBackend {
   }
 
   get events(): readonly StudioEvent[] {
-    return this.log.since();
+    return this.log.events;
   }
 
   get isRestoringTranscript(): boolean { return this.log.isRestoringTranscript; }
@@ -1120,7 +1120,7 @@ export class AppServerSession implements AgentBackend {
       const message = this.promptedBeforeThread ? t('chat.codex.cannotContinueAfterPrompt') : t('chat.codex.cannotContinue');
       if (marked !== true) this.log.push({ type: 'session.boundary', message, threadId: lost });
     } else if (!resumed) {
-      clearTranscript(this.cwd, 'appserver');
+      clearTranscript(this.cwd, 'appserver', this.log.events);
       // GC, not a workspace delete: the Claude drawer may still reference these images (ONL-2124).
       scheduleGc();
       if (this.opts.workspace) this.welcome(this.opts.workspace);

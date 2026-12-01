@@ -6,7 +6,7 @@ import type { SessionHarness } from './backend.js';
 import { isStoredHarness } from './harness.js';
 import type { ProjectTranscripts } from './transcript-protocol.js';
 
-interface Transaction {
+export interface JournalTransaction {
   version: 1;
   cwd: string;
   journalId?: string;
@@ -25,7 +25,7 @@ export function readJournal(path: string, project: ProjectTranscripts): number {
   const end = bytes.lastIndexOf(10) + 1;
   for (const line of bytes.subarray(0, end).toString('utf8').split('\n')) {
     if (!line) continue;
-    const record = JSON.parse(line) as Transaction;
+    const record = JSON.parse(line) as JournalTransaction;
     if (record.version > 1) throw new Error('newer transcript journal is read-only');
     if (record.journalId !== project.journalId) continue;
     if (record.version !== 1 || record.cwd !== project.cwd || !isStoredHarness(record.harness) ||
@@ -42,21 +42,25 @@ export function readJournal(path: string, project: ProjectTranscripts): number {
   return end;
 }
 
-export function appendJournal(path: string, length: number, record: Omit<Transaction, 'version'>): number {
+export function appendJournal(path: string, length: number, record: Omit<JournalTransaction, 'version'>): number {
   const bytes = Buffer.from(`${JSON.stringify({ version: 1, ...record })}\n`);
   const descriptor = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
   try {
+    let through = length;
     if (fstatSync(descriptor).size !== length) {
       const current = readFileSync(descriptor);
       const end = current.lastIndexOf(10) + 1;
       for (const line of current.subarray(0, end).toString('utf8').split('\n')) {
         if (line && (JSON.parse(line) as { version: number }).version > 1) throw new Error('newer transcript journal is read-only');
       }
-      if (end !== length) throw new Error('transcript journal changed before append');
+      if (end !== length) {
+        if (end !== length + bytes.length || !current.subarray(length, end).equals(bytes)) throw new Error('transcript journal changed before append');
+        through = end;
+      }
     }
     fchmodSync(descriptor, 0o600);
-    ftruncateSync(descriptor, length);
-    writeFileSync(descriptor, bytes, { flag: 'a' });
+    ftruncateSync(descriptor, through);
+    if (through === length) writeFileSync(descriptor, bytes, { flag: 'a' });
     fsyncSync(descriptor);
   } finally { closeSync(descriptor); }
   if (length === 0 && !isWindows()) {
