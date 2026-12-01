@@ -37,7 +37,7 @@ export function ToolActivity({ label, labelKey, isRunning, chevronIcon, children
         <VStack
           gap={2}
           width="100%"
-          style={{ padding: 'var(--spacing-3)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-element)' }}
+          style={{ padding: 'var(--spacing-2)', border: '1px solid var(--color-border)', borderRadius: 'var(--radius-element)' }}
         >
           {children}
         </VStack>
