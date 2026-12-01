@@ -65,10 +65,9 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     el.style.scrollBehavior = prior;
   }, []);
 
-  /* Before paint, or the first frame shows the top and the correction becomes the jump; every render, because the render that first has content is not knowable ahead of time. */
   useLayoutEffect(() => {
     if (isEnteringRef.current) pinToEnd();
-  });
+  }, [messageCount, pinToEnd]);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -146,8 +145,26 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     return () => el.removeEventListener('scroll', measure);
   }, [measure]);
 
-  // Deliberately every render and no dep array; `measure` sets state only when the answer changes, so this settles rather than looping.
-  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    const element = scrollerRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver(measure);
+    const observed = new Set<Element>();
+    const observeChildren = (): void => {
+      const current = new Set<Element>([element, ...Array.from(element.children)]);
+      for (const child of observed) {
+        if (!current.has(child)) { observer.unobserve(child); observed.delete(child); }
+      }
+      for (const child of current) {
+        if (!observed.has(child)) { observer.observe(child); observed.add(child); }
+      }
+    };
+    observeChildren();
+    const children = new MutationObserver(observeChildren);
+    children.observe(element, { childList: true });
+    measure();
+    return () => { observer.disconnect(); children.disconnect(); };
+  }, [measure]);
 
   useEffect(() => {
     if (messageCount > lastCountRef.current && isAwayRef.current) {

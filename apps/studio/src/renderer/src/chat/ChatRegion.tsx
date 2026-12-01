@@ -1,6 +1,6 @@
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { MENU_SURFACE } from '../menu/surface.js';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -31,7 +31,7 @@ import { selectProjectSetupSnapshot, useProjectSetupStore } from '../project-set
 import { SETUP_STEP_GLYPHS } from './setupStepGlyphs.js';
 import { publishSetupTurn, useImportSetupProgress, useSetupCanvas } from '../create/setupProgress.js';
 import { useSetupFailure } from '../canvas/useSetupFailureCard.js';
-import { artifactFrameNames } from './artifactFrames.js';
+import { createChatCanvasSelector } from './artifactFrames.js';
 import { ArtifactChipPreview } from '../canvas/artifact/ArtifactChipPreview.js';
 import { useArtifactListing } from '../canvas/artifact/listing.js';
 import { AttachmentChips } from './AttachmentChips.js';
@@ -74,7 +74,7 @@ import {
 } from '../icons/glyphs.js';
 import { isRailHidden, useCanvasStore } from '../canvas/store.js';
 import { frameFlowNodes, isLocalUrl } from '../canvas/model.js';
-import { canvasNodeFacts, selectedObjects, soleNodeIdNamed } from '../canvas/selection.js';
+import { canvasNodeFacts, soleNodeIdNamed } from '../canvas/selection.js';
 import { closeInlineChatCarrying } from '../canvas/useInlineElementChat.js';
 import { t } from '@studio/i18n';
 import { ignoreRefusal } from '../refusal.js';
@@ -169,8 +169,9 @@ export function ChatRegion(): React.JSX.Element {
   }), []);
   const [chat, setChat] = useState(INITIAL_CHAT_SESSION);
   // Committed through this render's own state setter, so a write batches with the hooks' writes around it exactly as a `useState` would.
-  const [model] = useState(() => createChatSession(setChat));
-  const composerValue = chat.composerValue;
+  const [model] = useState(() => createChatSession((state, textOnly) => { if (!textOnly) setChat(state); }));
+  const composerValue = model.composer.current;
+  const isComposerEmpty = useSyncExternalStore(model.composer.subscribe, () => model.composer.current === '');
   // Render state, or a return gated behind a submit waits for an unrelated keystroke (ONL-2519).
   const isSendInFlight = chat.send === 'sending';
   const sendRejected = chat.sendRejected;
@@ -179,6 +180,7 @@ export function ChatRegion(): React.JSX.Element {
   const attachments = useAttachments(session.sessionCwd, workspace?.workspacePath, attachmentAgent);
   const skillComposer = useSkillComposer({
     text: composerValue,
+    source: model.composer,
     input: composerHandle,
     agent: attachmentAgent,
     skills: session.state.skills ?? EMPTY_SKILLS,
@@ -196,9 +198,10 @@ export function ChatRegion(): React.JSX.Element {
   const removeElementSelection = useCanvasStore((state) => state.removeElementSelection);
   // Names from the document, not the composed nodes, whose identity changes on every mid-drag hold.
   const selectedNodeIds = useCanvasStore((state) => state.selectedNodeIds);
-  const canvasDoc = useCanvasStore((state) => state.doc);
   const artifacts = useArtifactListing((state) => state.records);
   const artifactTitles = useMemo(() => new Map((artifacts ?? []).map((artifact) => [artifact.id, artifact.title])), [artifacts]);
+  const selectChatCanvas = useMemo(() => createChatCanvasSelector(t, artifactTitles), [artifactTitles]);
+  const chatCanvas = useCanvasStore(selectChatCanvas);
   const selectFrame = useCanvasStore((state) => state.selectFrame);
   // The gather-toggle on a selected member deselects it. Stable, or the composer's slot memo recomputes on every render.
   const deselectFrame = useCallback((id: string) => selectFrame(id, true), [selectFrame]);
@@ -209,31 +212,37 @@ export function ChatRegion(): React.JSX.Element {
     attachments,
     canvas: { deselectFrame, removeElement: removeElementSelection },
     take: takeRecalledPrompt,
+    subscribeDraft: model.composer.subscribe,
     // Read from an effect, never during a render: `frameSelections` below needs what this hook returns (ONL-2509).
     draft: () => {
       if (restoredFor !== workspacePath) return undefined;
       const chipped = artifactRefsOf(frameSelections);
-      return { text: composerValue, images: attachments.refs(), ...(skillComposer.selected ? { skills: [skillComposer.selected] } : {}), ...(chipped.length === 0 ? {} : { artifacts: chipped }) };
+      return { text: model.composer.current, images: attachments.refs(), ...(skillComposer.selected ? { skills: [skillComposer.selected] } : {}), ...(chipped.length === 0 ? {} : { artifacts: chipped }) };
     },
   });
   const frameSelections = useMemo(() => {
     // Every node, not the selected ones: a chip must carry the tag whether or not its twin is attached.
-    const among = Object.values(canvasDoc?.nodes ?? {});
-    const selected = selectedObjects(selectedNodeIds, (id) => canvasNodeFacts(canvasDoc?.nodes[id], t, among, artifactTitles));
+    const selected = chatCanvas.selected;
     const current = new Set(selected.flatMap((object) => object.artifactId === undefined ? [] : [artifactChipId({ artifactId: object.artifactId, ...(object.pagePath === undefined ? {} : { pagePath: object.pagePath }) })]));
-    const restoredLabels = restoredArtifactLabels(recall.artifacts, among.flatMap((node) => node.kind === 'artifact' ? [{ id: node.content.artifactId, title: node.content.title }] : []), artifactTitles);
+    const restoredLabels = restoredArtifactLabels(recall.artifacts, chatCanvas.artifacts, artifactTitles);
     return [...selected, ...recall.artifacts.flatMap((artifact) => {
       if (current.has(artifactChipId(artifact))) return [];
       const title = artifactTitles.get(artifact.artifactId) ?? artifact.title;
       return [{id: artifactChipId(artifact), kind: 'artifact' as const, name: title, label: restoredLabels.get(artifact.artifactId) ?? title, artifactId: artifact.artifactId, ...(artifact.pagePath === undefined ? {} : {pagePath: artifact.pagePath})}];
     })];
-  }, [selectedNodeIds, canvasDoc, recall.artifacts, artifactTitles]);
-  const manualDraft = useLatestRef<ManualComposerDraft>({
+  }, [chatCanvas, recall.artifacts, artifactTitles]);
+  const manualPayload = useLatestRef<ManualComposerDraft>({
     prompt: { text: composerValue, attachments: [...attachments.refs(), ...(skillComposer.selected ? [skillComposer.selected] : [])] },
     elements: [...elementSelections],
     selectedNodeIds: [...selectedNodeIds],
     artifacts: [...recall.artifacts],
   });
+  const manualDraft = useMemo(() => ({
+    get current(): ManualComposerDraft {
+      const payload = manualPayload.current;
+      return { ...payload, prompt: { ...payload.prompt, text: model.composer.current } };
+    },
+  }), [model, manualPayload]);
   // The same predicate the panel disables itself by; a looser one accepts chips into an input nobody can send from.
   const isImageDropActive = useEditorImageDrop(
     recall.payload.acceptFiles,
@@ -251,9 +260,7 @@ export function ChatRegion(): React.JSX.Element {
   );
 
   // Every page, never the composed one: a chip for a frame on another page keeps its artifact treatment (ONL-2488).
-  const artifactNames = useCanvasStore((state) =>
-    artifactFrameNames(Object.values(state.doc?.nodes ?? {}), t, artifactTitles),
-  );
+  const artifactNames = chatCanvas.names;
   const isFrameArtifact = useCallback(
     // An empty label names nothing, so it never matches.
     (name: string): boolean => name !== '' && artifactNames.split('\n').includes(name),
@@ -500,8 +507,10 @@ export function ChatRegion(): React.JSX.Element {
     });
   }, [model, commandSwitch, announcedSessionId, workspacePath, manualDraft, switchFacts, showToast]);
   useEffect(() => {
-    model.followDraft(switchPhase, manualDraft.current);
-  });
+    const update = (): void => model.followDraft(switchPhase, manualDraft.current);
+    update();
+    return model.composer.subscribe(update);
+  }, [model, switchPhase, manualDraft, manualPayload.current]);
   useEffect(() => {
     model.leave();
   }, [model, workspacePath]);
@@ -517,7 +526,7 @@ export function ChatRegion(): React.JSX.Element {
   }, [model, session.state.items, session.announcedSessionId, session.liveErrors, harnessId]);
 
   // Nothing to change yet while the canvas is empty on every page (ONL-2744).
-  const isStartingFresh = useCanvasStore((state) => Object.keys(state.doc?.nodes ?? {}).length === 0);
+  const isStartingFresh = chatCanvas.isEmpty;
   const strings = useMemo<ChatStrings>(
     () => chatStrings(agent, harnessId, isStartingFresh),
     // Not `[]`: the pen's working label names the runtime.
@@ -732,7 +741,8 @@ export function ChatRegion(): React.JSX.Element {
               // One skill per message: with one chosen, the menu would never open.
               isDisabled={skillComposer.selected !== undefined}
               onClick={() => {
-                const next = composerValue === '' || /\s$/.test(composerValue) ? `${composerValue}/` : `${composerValue} /`;
+                const current = model.composer.current;
+                const next = current === '' || /\s$/.test(current) ? `${current}/` : `${current} /`;
                 model.put(next);
                 skillComposer.onTextChange(next);
                 // After the menu has closed and handed focus back to its "+", or the composer loses it again.
@@ -892,7 +902,6 @@ export function ChatRegion(): React.JSX.Element {
   const isInviteTipOn = useFlag('invite-tip');
   const isInvitationAsking = !isInviteTipOn && notificationInvitationAsks(notificationControls.preference);
   const showsDesignToolsNotice = hasConnectors && showsConnectorsNotice(session.state.connectors, { primed: connectorsNoticePrimed, dismissed: connectorsNoticeDismissed, projectCount, isInvitationAsking });
-  const isComposerEmpty = composerValue === '';
   const hasComposerStatus = composerStatus !== undefined;
   const isSkillUnsettled = skillComposer.standing === 'gone' || skillComposer.unknown;
   const shownComposerSlots = useMemo<ComposerSlots>(
@@ -1075,7 +1084,7 @@ export function ChatRegion(): React.JSX.Element {
   }
 
   // The pen's own return fires while the designer may be typing (ONL-2519).
-  const composerRef = useLatestRef(composerValue);
+  const composerRef = model.composer;
   const workspaceRef = useLatestRef(workspacePath);
 
   const takePen = useCallback(
@@ -1233,6 +1242,7 @@ export function ChatRegion(): React.JSX.Element {
           isPlaceholderShimmering: isStartingFresh,
           usage: { items: session.state.items, limits: planLimits(session.state.limits ?? []) },
           composerValue,
+          composerSource: model.composer,
           attachments: composerAttachments,
           isComposerRestoring: recall.isRestoring,
           onRecallStart: () => {

@@ -12,6 +12,7 @@ import { submitChatPrompt } from './submitRegistry.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
 import { useNextTasksOfferStore } from '../sidebar/footStore.js';
 import { useSetupTurnStore } from '../create/setupProgress.js';
+import { DRAFT_SAVE_DELAY } from './draftSave.js';
 
 /** Everything the chat does that something outside it can see, in the order it happened. */
 const trace: string[] = [];
@@ -176,10 +177,8 @@ describe('ChatRegion: send', () => {
     expect(panel?.composerAttachments).toEqual([]);
     expect(trace).toEqual([
       ...OPENED,
-      saved({ text: 'Hello there', images: [] }),
       `session.send ${JSON.stringify(['Hello there', [{ ...evidence, stale: false }], 'The selected elements were picked in canvas frame "frame-a" (id frame-a).', { answersQuestion: true }])}`,
       'canvas elements []',
-      saved({ text: '', images: [] }),
     ]);
   });
 
@@ -227,7 +226,7 @@ describe('ChatRegion: send', () => {
     trace.length = 0;
     await act(async () => { await panel?.onSend('Go'); });
     expect(panel?.composerStatus).toBeUndefined();
-    expect(trace).toEqual(['canvas refusal null', 'canvas picking false', saved({ text: '', images: [] })]);
+    expect(trace).toEqual(['canvas refusal null', 'canvas picking false']);
   });
 
   it('an answer that lands after the project changed leaves the new composer alone', async () => {
@@ -263,6 +262,7 @@ describe('ChatRegion: draft restore', () => {
     expect(panel?.composerValue).toBe('Typed first');
     expect(panel?.hasComposerSkill).toBe(false);
     expect(panel?.composerAttachments).toEqual([file]);
+    await beat(DRAFT_SAVE_DELAY + 20);
     expect(trace).toEqual([...OPENED, saved({ text: 'Typed first', images: [file] })]);
   });
 
@@ -286,6 +286,7 @@ describe('ChatRegion: draft restore', () => {
     expect(panel?.composerValue).toBe('Asked in');
     await act(async () => stored.settle({ text: 'Stored words', images: [] }));
     expect(panel?.composerValue).toBe('Asked in');
+    await beat(DRAFT_SAVE_DELAY + 20);
     expect(trace).toEqual([...OPENED, 'focus composer', saved({ text: 'Asked in', images: [] })]);
   });
 });
@@ -303,12 +304,10 @@ describe('ChatRegion: pen return', () => {
     expect(panel?.composerValue).toBe('Mine\n\nWaiting words');
     expect(panel?.composerAttachments).toEqual([file]);
     await chat.state({ pen: { ...hold } });
+    await beat(DRAFT_SAVE_DELAY + 20);
     expect(trace).toEqual([
       ...OPENED,
       'bridge agentCommand {"type":"pen.take","penId":3,"auto":true}',
-      saved({ text: 'Mine', images: [] }),
-      // The text and the skill land a render before the chip is read back.
-      saved({ text: 'Mine\n\nWaiting words', images: [], skills: [skill] }),
       saved({ text: 'Mine\n\nWaiting words', images: [file], skills: [skill] }),
     ]);
   });
@@ -343,12 +342,13 @@ describe('ChatRegion: pen return', () => {
     await act(async () => panel?.penActions?.onTake(7));
     expect(panel?.composerValue).toBe('Edited words');
     await act(async () => panel?.penActions?.onDiscard(8));
+    await beat(DRAFT_SAVE_DELAY + 20);
     expect(trace).toEqual([
       ...OPENED,
       'bridge agentCommand {"type":"pen.take","penId":7,"auto":false}',
       'focus composer',
-      saved({ text: 'Edited words', images: [] }),
       'bridge agentCommand {"type":"pen.discard","penId":8}',
+      saved({ text: 'Edited words', images: [] }),
     ]);
   });
 });
@@ -368,6 +368,7 @@ describe('ChatRegion: recall', () => {
     await act(async () => read.settle({ bytes: new Uint8Array([1]), mediaType: 'text/plain' }));
     expect(panel?.composerAttachments).toEqual([]);
     expect(panel?.composerValue).toBe('Earlier prompt, edited');
+    await beat(DRAFT_SAVE_DELAY + 20);
     expect(trace).toEqual([
       ...OPENED,
       saved({ text: 'My draft', images: [] }),
@@ -423,10 +424,11 @@ describe('ChatRegion: agent switch', () => {
     await chat.set({ announcedSessionId: 'chat-2', connection: { status: 'ok', harness: 'codex' } as never, state: { ...emptyState, harnessId: 'codex' } });
     expect(panel?.isAgentSwitching).toBe(false);
     expect(panel?.composerValue).toBe('Carry me over');
+    await beat(DRAFT_SAVE_DELAY + 20);
     expect(trace).toEqual([
       ...OPENED,
-      saved({ text: 'Carry me over', images: [] }),
       'session.switchAgent ["codex","failure"]',
+      saved({ text: 'Carry me over', images: [] }),
     ]);
   });
 

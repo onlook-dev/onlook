@@ -58,10 +58,12 @@ mock.module('../canvas/artifact/ArtifactChipPreview.js', () => ({
 }));
 
 let panel: chatUi.ChatPanelProps | undefined;
+let panelRenders = 0;
 const RealChatPanel = chatUi.ChatPanel;
 mock.module('@studio/chat-ui', () => ({
   ...chatUi,
   ChatPanel: (props: chatUi.ChatPanelProps) => {
+    panelRenders += 1;
     panel = props;
     return <RealChatPanel {...props} />;
   },
@@ -607,7 +609,11 @@ describe('ChatRegion', () => {
 
     previewRenders = 0;
     await act(async () => { panel?.onComposerChange('a'); });
+    panelRenders = 0;
     await act(async () => { panel?.onComposerChange('ab'); });
+    await act(async () => { panel?.onComposerChange('abc'); });
+    expect(panelRenders).toBe(0);
+    expect(panel?.composerSource?.getSnapshot()).toBe('abc');
     expect(previewRenders).toBe(0);
     await act(async () => { root.unmount(); });
   });

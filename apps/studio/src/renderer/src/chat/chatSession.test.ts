@@ -53,6 +53,21 @@ const own = window.studio;
 afterEach(() => { window.studio = own; });
 
 describe('the composer', () => {
+  test('publishes ordinary keystrokes only to text subscribers', () => {
+    const commits: boolean[] = [];
+    const chat = createChatSession((_state, textOnly) => commits.push(textOnly));
+    const seen: string[] = [];
+    const unsubscribe = chat.composer.subscribe(() => seen.push(chat.composer.current));
+    chat.edit('a', edits([]));
+    chat.edit('ab', edits([]));
+    expect(commits).toEqual([true, true]);
+    expect(seen).toEqual(['a', 'ab']);
+    unsubscribe();
+    chat.put('abc');
+    expect(seen).toEqual(['a', 'ab']);
+    expect(chat.composer.getSnapshot()).toBe('abc');
+  });
+
   test('a keystroke ends the walk first, takes the text, and retires the refused-send notice', async () => {
     const { chat, now, did } = open();
     await chat.send('x', sending(did, async () => ({ outcome: 'rejected' })));

@@ -7,7 +7,7 @@ export { failureRow } from './failureRow.js';
 export type { FailAction, FailureCause, FailureContext, FailureRowView } from './failureRow.js';
 export { failedTurnFacts, failureLine } from './failureLine.js';
 export type { FailedTurnFacts, FailureLine, FailureLineAction, FailureLineView } from './failureLine.js';
-export type { ChatPanelProps, ChatWorkingRow, ComposerFacts, ComposerSlots, ComposerStatus, RecallHandle } from './ChatPanel.js';
+export type { ChatPanelProps, ChatWorkingRow, ComposerFacts, ComposerSlots, ComposerSource, ComposerStatus, RecallHandle } from './ChatPanel.js';
 export { ImageThumbnail } from './ImageThumbnail.js';
 export { ImagePreview } from './ImagePreview.js';
 export type { ImagePreviewProps } from './ImagePreview.js';
