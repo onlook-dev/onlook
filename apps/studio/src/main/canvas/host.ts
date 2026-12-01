@@ -35,8 +35,7 @@ import {
 } from '@studio/events';
 import { serverBookEntries } from '../server/book.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
-import { broadcastToRenderers } from '../tabs/broadcast.js';
-import { workspaceOf } from '../tabs/views.js';
+import { views, workspaceOf } from '../tabs/views.js';
 import { normalizePath } from '../workspace/store.js';
 import type { CanvasDocumentStore } from './adapter.js';
 import {
@@ -708,12 +707,18 @@ export const host = createCanvasHost({
     capture('artifact_placed', { ...workspaceProperties, method, count });
   },
   store: createFsDocumentStore(),
-  emitUpdate: (update) => broadcastToRenderers(IPC_EMIT.canvasUpdate, update),
+  emitUpdate: (update) => {
+    const worktree = worktreeForCanvasDoc(update.docId);
+    if (worktree !== undefined) views.routeTo(worktree, IPC_EMIT.canvasUpdate, update);
+  },
   onDocumentApplied: (before, after, op, author) => {
     frameBindings.committed(before, after, op, author);
     noteQuotedDocument(after);
   },
-  emitRejection: (rejection) => broadcastToRenderers(IPC_EMIT.canvasRejected, rejection),
+  emitRejection: (rejection) => {
+    const worktree = worktreeForCanvasDoc(rejection.docId);
+    if (worktree !== undefined) views.routeTo(worktree, IPC_EMIT.canvasRejected, rejection);
+  },
   markDirty: markProjectDirty,
 });
 

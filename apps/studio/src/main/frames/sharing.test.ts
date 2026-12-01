@@ -1,5 +1,37 @@
 import { expect, it } from 'bun:test';
-import { watchRendererSharing } from './sharing.js';
+import type { WebContents } from 'electron';
+import { checkRendererSharing, RendererSharingSnapshot, watchRendererSharing } from './sharing.js';
+
+it('walks each contents once per sweep even when a host includes its guests', () => {
+  let traversals = 0;
+  let reads = 0;
+  const guests = Array.from({ length: 12 }, (_, index) => {
+    const frame = { osProcessId: index + 100, frameTreeNodeId: index + 1, detached: false };
+    return {
+      isDestroyed: () => false,
+      getOSProcessId: () => frame.osProcessId,
+      mainFrame: { get framesInSubtree() { traversals += 1; return [frame]; } },
+    } as unknown as WebContents;
+  });
+  const source = (): WebContents[] => { reads += 1; return guests; };
+  const snapshot = new RendererSharingSnapshot();
+  for (const guest of guests) expect(snapshot.isolated(guest, source)).toBe(true);
+  expect(reads).toBe(1);
+  expect(traversals).toBe(12);
+  const joined = { ...guests[0], mainFrame: { framesInSubtree: guests[0]!.mainFrame.framesInSubtree } } as WebContents;
+  guests.push(joined);
+  expect(new RendererSharingSnapshot().isolated(guests[0]!, source)).toBe(true);
+  const child = { osProcessId: 100, frameTreeNodeId: 99, detached: false };
+  guests.push({ ...joined, mainFrame: { framesInSubtree: [child] } } as unknown as WebContents);
+  expect(new RendererSharingSnapshot().isolated(guests[0]!, source)).toBe(false);
+});
+
+it('fails open when a renderer or frame tree cannot be judged', () => {
+  const guest = { isDestroyed: () => false, getOSProcessId: () => 100 } as WebContents;
+  const unavailable = (): WebContents[] => { throw new Error('disposed frame tree'); };
+  expect(new RendererSharingSnapshot().isolated(guest, unavailable)).toBe(false);
+  expect(new RendererSharingSnapshot().isolated(guest, () => [])).toBe(false);
+});
 
 it('retains independent sharing checks and stops checking released renderers', async () => {
   let calls = 0;
@@ -7,17 +39,19 @@ it('retains independent sharing checks and stops checking released renderers', a
   const stopFirst = watchRendererSharing(check);
   const stopSecond = watchRendererSharing(check);
   try {
-    const deadline = Date.now() + 1500;
-    while (calls === 0 && Date.now() < deadline) await Bun.sleep(20);
-    expect(calls).toBeGreaterThanOrEqual(2);
+    await Bun.sleep(300);
+    expect(calls).toBe(0);
+    checkRendererSharing();
+    expect(calls).toBe(2);
     stopFirst();
     stopFirst();
     const afterFirst = calls;
-    while (calls === afterFirst && Date.now() < deadline) await Bun.sleep(20);
-    expect(calls).toBeGreaterThan(afterFirst);
+    checkRendererSharing();
+    expect(calls).toBe(afterFirst + 1);
     stopSecond();
     const afterBoth = calls;
     await Bun.sleep(300);
+    checkRendererSharing();
     expect(calls).toBe(afterBoth);
   } finally {
     stopFirst();

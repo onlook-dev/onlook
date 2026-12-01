@@ -1,11 +1,10 @@
 import type { WebContents } from 'electron';
-import { watchRendererSharing } from '../frames/sharing.js';
+import { watchRendererSharing, RendererSharingSnapshot } from '../frames/sharing.js';
 
 interface Attachment {
-  owned: boolean;
+  state: { phase: 'attaching' | 'paused' | 'released' } | { phase: 'thawing'; done: Promise<void> };
   /** Transitions holding this attachment, each of which rechecks isolation itself. */
   holders: number;
-  thawing?: Promise<void>;
   stopWatching?: () => void;
   detached(): void;
 }
@@ -13,7 +12,7 @@ interface Attachment {
 interface Suspension {
   contents: WebContents;
   attachment: Attachment;
-  isolated: () => boolean;
+  isolated: (snapshot?: RendererSharingSnapshot) => boolean;
   thaw: () => Promise<void>;
 }
 
@@ -26,10 +25,10 @@ function forget(attachment: Attachment): void {
 }
 
 /** A renderer this cannot judge is one it must not leave paused. */
-function stillAlone(entry: Suspension): boolean {
+function stillAlone(entry: Suspension, snapshot?: RendererSharingSnapshot): boolean {
   if (entry.contents.isDestroyed()) return false;
   try {
-    return entry.isolated();
+    return entry.isolated(snapshot);
   } catch {
     return false;
   }
@@ -37,8 +36,9 @@ function stillAlone(entry: Suspension): boolean {
 
 /** A shell frozen while alone in its renderer can be joined later, and a paused process stalls whatever joins it (ONL-2894). */
 export function checkPageProcessSharing(): void {
+  const snapshot = new RendererSharingSnapshot();
   for (const entry of [...suspensions]) {
-    if (entry.attachment.holders > 0 || stillAlone(entry)) continue;
+    if (entry.attachment.holders > 0 || stillAlone(entry, snapshot)) continue;
     suspensions.delete(entry);
     void entry.thaw().catch(() => {});
   }
@@ -55,26 +55,26 @@ async function bounded<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', isolated: () => boolean): Promise<void> {
+export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', isolated: (snapshot?: RendererSharingSnapshot) => boolean): Promise<void> {
   const protocol = contents.debugger;
   let retained = pausedPages.get(contents);
-  while (retained?.thawing !== undefined) {
-    await retained.thawing;
+  while (retained?.state.phase === 'thawing') {
+    await retained.state.done;
     retained = pausedPages.get(contents);
   }
   if (protocol.isAttached() && !retained) throw new Error('Tab debugger is already attached');
   if (!protocol.isAttached()) protocol.attach('1.3');
   const attachment: Attachment = retained ?? {
-    owned: true,
+    state: { phase: 'attaching' },
     holders: 0,
     detached: () => {
-      attachment.owned = false;
+      attachment.state = { phase: 'released' };
       if (pausedPages.get(contents) === attachment) pausedPages.delete(contents);
       forget(attachment);
     },
   };
   if (!retained) protocol.once('detach', attachment.detached);
-  const owns = (): boolean => attachment.owned && !contents.isDestroyed() && protocol.isAttached();
+  const owns = (): boolean => attachment.state.phase !== 'released' && !contents.isDestroyed() && protocol.isAttached();
   const send = async (method: string, params?: object): Promise<unknown> => {
     if (!owns()) throw new Error('Tab debugger ownership was lost');
     const result = await bounded(protocol.sendCommand(method, params));
@@ -86,10 +86,12 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
     if (pausedPages.get(contents) === attachment) pausedPages.delete(contents);
     forget(attachment);
     if (owns()) protocol.detach();
-    attachment.owned = false;
+    attachment.state = { phase: 'released' };
   };
   const thaw = (): Promise<void> => {
-    attachment.thawing ??= (async (): Promise<void> => {
+    if (attachment.state.phase === 'thawing') return attachment.state.done;
+    if (attachment.state.phase === 'released') return Promise.resolve();
+    const done = Promise.resolve().then(async (): Promise<void> => {
       try {
         if (!owns()) return;
         await send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
@@ -98,8 +100,9 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       } finally {
         release();
       }
-    })().catch(() => {});
-    return attachment.thawing;
+    }).catch(() => {});
+    attachment.state = { phase: 'thawing', done };
+    return done;
   };
   // Nothing above may yield after the read that found no thaw, or a sweep thaws under this call (ONL-2894).
   attachment.holders += 1;
@@ -138,11 +141,12 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       protocol.removeListener('detach', detached);
     }
     if (!owns() || !isolated()) throw new Error('Tab renderer is shared or unavailable');
+    attachment.state = { phase: 'paused' };
     pausedPages.set(contents, attachment);
     const suspension = { contents, attachment, isolated, thaw };
     suspensions.add(suspension);
-    attachment.stopWatching = watchRendererSharing(() => {
-      if (attachment.holders === 0 && !stillAlone(suspension)) void thaw();
+    attachment.stopWatching = watchRendererSharing(snapshot => {
+      if (attachment.holders === 0 && !stillAlone(suspension, snapshot)) void thaw();
     });
   } catch (error) {
     await thaw();

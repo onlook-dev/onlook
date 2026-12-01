@@ -1,7 +1,8 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { WebContents } from 'electron';
-import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAwake } from './activity.js';
+import { activityFor, createFrameActivity, withFrameAwake } from './activity.js';
+import { checkRendererSharing as checkFrameProcessSharing } from './sharing.js';
 
 let nextFrameId = 1;
 
@@ -82,6 +83,25 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
 }
 
 describe('native Frame lifecycle', () => {
+  it('sends an unchanged paused picture only once per acknowledged revision', async () => {
+    const test = nativeRig();
+    try {
+      await test.activity.setIdle(true);
+      const first = test.activity.snapshot(0);
+      expect(first).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      for (let index = 0; index < 12; index += 1) {
+        await test.activity.setIdle(true, index % 2 === 0);
+        expect(test.activity.snapshot(first.pictureRevision)).toEqual({ paused: true, pictureRevision: 1 });
+      }
+      expect(test.captures()).toBe(1);
+      await test.activity.setIdle(false);
+      await test.activity.setIdle(true);
+      expect(test.activity.snapshot(1)).toEqual({ paused: true, pictureRevision: 2, thumbnail: 'thumbnail' });
+      expect(test.activity.snapshot(0).thumbnail).toBe('thumbnail');
+    } finally {
+      await test.activity.setIdle(false);
+    }
+  });
   it('keeps screenshot-sized idle pictures intact and bounds oversized pictures', async () => {
     const crisp = nativeRig(123, { width: 780, height: 3800 });
     expect(await crisp.activity.setIdle(true)).toEqual({ paused: true, thumbnail: 'thumbnail' });
@@ -229,6 +249,7 @@ describe('native Frame lifecycle', () => {
       expect(test.frozen()).toBe(true);
       expect(test.commands).toEqual(commands);
       newborn.frames[0]!.osProcessId = 123;
+      checkFrameProcessSharing();
       const deadline = Date.now() + 1500;
       while (test.frozen() && Date.now() < deadline) await Bun.sleep(20);
       expect(test.frozen()).toBe(false);
@@ -249,6 +270,7 @@ describe('native Frame lifecycle', () => {
       expect(test.captures()).toBe(0);
       checkFrameProcessSharing();
       newborn.frames[0]!.osProcessId = 123;
+      checkFrameProcessSharing();
       const deadline = Date.now() + 1500;
       while (test.frozen() && Date.now() < deadline) await Bun.sleep(20);
       expect(test.frozen()).toBe(false);
@@ -280,10 +302,12 @@ describe('native Frame lifecycle', () => {
     const finish = test.hold('Debugger.disable');
     test.registry.push(nativeRig().guest);
     try {
+      checkFrameProcessSharing();
       const deadline = Date.now() + 1500;
       while (!test.commands.includes('Debugger.disable') && Date.now() < deadline) await Bun.sleep(20);
       expect(test.commands).toContain('Debugger.disable');
       await Bun.sleep(600);
+      checkFrameProcessSharing();
       expect(refresh).toHaveBeenCalledTimes(1);
       finish();
       while (test.activity.snapshot().paused && Date.now() < deadline) await Bun.sleep(20);

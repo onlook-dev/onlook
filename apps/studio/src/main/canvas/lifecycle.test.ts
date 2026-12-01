@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { WebContents } from 'electron';
 import { describe, expect, it } from 'bun:test';
 import { checkPageProcessSharing, transitionPageLifecycle } from './lifecycle.js';
+import { checkRendererSharing } from '../frames/sharing.js';
 
 function rig() {
   const calls: string[] = [];
@@ -118,6 +119,7 @@ describe('confirmed tab lifecycle suspension (ONL-2894)', () => {
       await transitionPageLifecycle(subject.contents, 'frozen', subject.isolated);
       checkPageProcessSharing();
       subject.share();
+      checkRendererSharing();
       const deadline = Date.now() + 1500;
       while (subject.protocol.isAttached() && Date.now() < deadline) await Bun.sleep(20);
       expect(subject.protocol.isAttached()).toBe(false);
