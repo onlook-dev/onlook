@@ -335,7 +335,7 @@ export function CanvasToolbar({
 
       <Collapse isHidden={!hasRunControl}>
         <Button
-          variant={isEngaged ? 'secondary' : 'primary'}
+          variant="secondary"
           size="lg"
           label={runLabel}
           /* The transitional states shimmer their label. `children` overrides only
@@ -391,6 +391,7 @@ export function CanvasToolbar({
             width: RUN_WIDTH,
             height: CONTROL_HEIGHT,
             paddingInlineStart: RUN_PADDING_START,
+            transition: 'none',
             ...(isEngaged
               ? { color: 'var(--color-icon-primary)' }
               : {

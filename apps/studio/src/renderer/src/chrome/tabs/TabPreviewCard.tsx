@@ -48,7 +48,7 @@ const IMAGE_BOX: CSSProperties = {
 const IMAGE: CSSProperties = { width: '100%', height: '100%', objectFit: 'contain', display: 'block' };
 
 /* Tighter than a Projects card's 12: the preview's image well is smaller. */
-const PREVIEW_PILL_OVERLAY = { ...PILL_OVERLAY, top: '8px', left: '8px' } as const;
+const PREVIEW_PILL_OVERLAY = { ...PILL_OVERLAY, top: '4px', left: '4px' } as const;
 
 const LINE: CSSProperties = {
   display: 'block',
@@ -101,7 +101,7 @@ export function TabPreviewCard({ name, preview, left, top = WINDOW_BAR_HEIGHT + 
         {src === undefined ? null : (
           <img src={src} alt="" decoding="async" onError={() => setFailedSrc(src)} style={IMAGE} />
         )}
-        {gitPill === undefined ? null : (
+        {gitPill === undefined || gitPill.id === 'create-pr' ? null : (
           <span aria-hidden="true" className="tab-preview-pill" style={PREVIEW_PILL_OVERLAY}>
             <GitStatusPill state={gitPill} strings={GIT_STATUS_STRINGS} glyphs={GIT_PILL_GLYPHS} scale="preview" testId="tab-preview-git-pill" />
           </span>

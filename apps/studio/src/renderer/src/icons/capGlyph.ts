@@ -1,9 +1,8 @@
 import type { CSSProperties } from 'react';
 
-/* A glyph beside text is sized from that text's cap height: the drawing fills the middle two-thirds of its box,
-   so 1.8cap draws a mark 1.2 capitals tall (ONL-2744). */
+/* 1.8cap draws a mark 1.2 capitals tall; no auto block margins, which pin an oversized glyph to its slot's top (ONL-2744). */
 export const CAP_GLYPH = {
-  display: 'block', alignSelf: 'center', marginBlock: 'auto',
+  display: 'block', alignSelf: 'center',
   width: 'calc(1cap * 1.8)', height: 'calc(1cap * 1.8)',
 } as const satisfies CSSProperties;
 

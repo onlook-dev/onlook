@@ -18,7 +18,7 @@ function rig(facts: Partial<TabStripFacts> = {}) {
     noteActivity: (id: string) => { log.push(`activity:${id}`); },
     resume: async (tab: Tab) => { log.push(`resume:${tab.id}`); },
   } as unknown as TabViewPool;
-  const strip = new TabStrip(book, views, { chrome: () => undefined, isCreatingDraft: () => false, reservedOpenCount: () => 0, canReopen: () => false, ...facts });
+  const strip = new TabStrip(book, views, { chrome: () => undefined, isCreatingDraft: () => false, reservedOpenCount: () => 0, canReopen: () => false, canGoBack: () => false, canGoForward: () => false, ...facts });
   const enter = (tab: Tab): Tab => { book.enter(tab); return tab; };
   return { book, strip, log, sent, enter };
 }
@@ -56,6 +56,14 @@ describe('the strip\'s state', () => {
     const drafting = rig({ isCreatingDraft: () => true });
     drafting.enter({ id: 'a', workspacePath: '/p/a', isWorking: false });
     expect(drafting.strip.state()).toMatchObject({ canCreate: false, isCreatingDraft: true });
+  });
+
+  it('says Back and Forward are possible only when the history says so', () => {
+    const state = rig().strip.state();
+    expect(state).not.toHaveProperty('canGoBack');
+    expect(state).not.toHaveProperty('canGoForward');
+    expect(rig({ canGoBack: () => true }).strip.state().canGoBack).toBe(true);
+    expect(rig({ canGoForward: () => true }).strip.state().canGoForward).toBe(true);
   });
 
   it('says a closed Tab can be reopened only when the closer says so', () => {

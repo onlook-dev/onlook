@@ -220,12 +220,12 @@ describe('the create_section tool behind its flag (ONL-2661)', () => {
   });
 
   it('is withheld on a build whose Canvas draws no Section', () => {
-    delete process.env['STUDIO_FLAGS'];
+    process.env['STUDIO_FLAGS'] = '-sections';
     expect(offered()).not.toContain(CREATE_SECTION_TOOL_NAME);
   });
 
-  it('is offered where the flag is on', () => {
-    process.env['STUDIO_FLAGS'] = 'sections';
+  it('is offered where the flag is on, which is every build by default', () => {
+    delete process.env['STUDIO_FLAGS'];
     expect(offered()).toContain(CREATE_SECTION_TOOL_NAME);
   });
 });

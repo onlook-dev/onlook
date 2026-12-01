@@ -25,13 +25,13 @@ afterEach(() => {
 });
 
 describe('what help offers', () => {
-  it('offers the Help center, an issue, a feature request, the keyboard shortcuts and the tour, and nothing else', () => {
-    expect(helpMenuItems().map((item) => item.action)).toEqual(['docs', 'reportIssue', 'requestFeature', 'shortcuts', 'tour']);
+  it('offers the Help center, an issue, a feature request, the keyboard shortcuts, the tour and Settings, and nothing else', () => {
+    expect(helpMenuItems().map((item) => item.action)).toEqual(['docs', 'reportIssue', 'requestFeature', 'shortcuts', 'tour', 'settings']);
   });
 
   it('offers neither report without a provider that takes them', () => {
     seedCapabilities();
-    expect(helpMenuItems().map((item) => item.action)).toEqual(['docs', 'shortcuts', 'tour']);
+    expect(helpMenuItems().map((item) => item.action)).toEqual(['docs', 'shortcuts', 'tour', 'settings']);
   });
 
   it('names a catalog key for each, never a sentence of its own', () => {

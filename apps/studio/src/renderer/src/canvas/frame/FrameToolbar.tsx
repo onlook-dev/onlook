@@ -3,6 +3,7 @@ import type { WebviewTag } from 'electron';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack } from '@astryxdesign/core/Layout';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { Text } from '@astryxdesign/core/Text';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { Divider } from '@astryxdesign/core/Divider';
@@ -72,6 +73,7 @@ const HIDDEN_GROUP = { visibility: 'hidden' } as const;
 
 // Symmetric and applied at rest too, so the URL does not move when the `↗` appears.
 const URL_RESERVE = 'var(--spacing-5)';
+const TOOLTIP_KEY = { color: 'var(--color-text-gray)' } as const;
 
 // The memo is load-bearing: `FrameNode` re-renders every frame on each zoom tick, and a prop rebuilt per render brings the crawl back.
 export const FrameToolbar = memo(function FrameToolbar({
@@ -197,9 +199,9 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             />
           )}
+          <Tooltip content={<HStack gap={2} vAlign="center"><span>{t('frame.nav.reload')}</span><span style={TOOLTIP_KEY}>{shortcutGlyph('canvas.reload-frames')}</span></HStack>}>
           <IconButton
             label={t('frame.nav.reload')}
-            tooltip={t('frame.nav.reload')}
             variant="ghost"
             size="sm"
             className="frame-nav-control"
@@ -219,6 +221,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               onRefresh(false);
             }}
           />
+          </Tooltip>
         </HStack>
       )}
 

@@ -1,8 +1,8 @@
 {
-  "notifications.event.finished": "{name} が完了しました",
-  "notifications.event.failed": "{name} が失敗しました",
-  "notifications.event.question": "{name} から質問があります",
-  "notifications.event.approval": "{name} の承認が必要です",
+  "notifications.event.finished": "{name} でエージェントの作業が完了しました",
+  "notifications.event.failed": "{name} でエージェントに問題が発生しました",
+  "notifications.event.question": "{name} でエージェントから質問があります",
+  "notifications.event.approval": "{name} でエージェントが承認を待っています",
   "notifications.open": "開く",
   "notifications.title": "通知",
   "notifications.description": "別のプロジェクトが完了したときや対応が必要なときに、サイレント通知でお知らせします。",
@@ -15,5 +15,9 @@
   "notifications.snooze": "7 日後に再通知",
   "notifications.dismiss": "今はしない",
   "notifications.dismissed": "バックグラウンド通知は設定で変更できます。",
-  "notifications.saveFailed": "通知設定を保存できませんでした。もう一度お試しください。"
+  "notifications.saveFailed": "通知設定を保存できませんでした。もう一度お試しください。",
+  "notifications.dismissNotice": "閉じる",
+  "notifications.action.view": "表示",
+  "notifications.action.answer": "回答",
+  "notifications.action.review": "確認"
 }
