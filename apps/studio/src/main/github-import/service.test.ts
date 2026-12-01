@@ -205,6 +205,44 @@ describe('GitHub import boundary', () => {
     expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
   });
 
+  test('switching the import off and on again drops the line it was holding', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    flow.service.accountChanged();
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    expect((await flow.service.command({ kind: 'status' })).notice).toBe('account-changed');
+    flow.disable();
+    await flow.service.command({ kind: 'status' });
+    flow.enable();
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    expect((await flow.service.command({ kind: 'repositories' })).notice).toBeUndefined();
+  });
+
+  test('a clone that stops while the import is off leaves no line for it to come back to', async () => {
+    const answer = deferred<CloneResult>();
+    const told: unknown[] = [];
+    const flow = fixture({ clone: () => answer.promise, publishNotice: (notice) => { told.push(notice); } });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    flow.service.accountChanged();
+    flow.disable();
+    await flow.service.command({ kind: 'status' });
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    expect(told).toEqual([]);
+    flow.enable();
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    /* The account that arrived ended the run: the import going off afterwards does not rename that. */
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
+  });
+
   test('the picker Studio opens while the dropped clone is cleaning up still carries the line', async () => {
     const cleanup = deferred<CloneResult>();
     const flow = fixture({ clone: () => cleanup.promise });
