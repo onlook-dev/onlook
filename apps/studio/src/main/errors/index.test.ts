@@ -173,7 +173,8 @@ it.each(['crashed', 'integrity-failure', 'oom'] as const)('a tab %s produces one
   }
 });
 
-it.each([true, false])('a startup crash records one native exception with its retry outcome (app first: %s)', async (appFirst) => {
+it.each(['app-first', 'view-first'] as const)('a startup crash records one native exception with its retry outcome (%s)', async (order) => {
+  const appFirst = order === 'app-first';
   const target = new EventEmitter();
   const contents = Object.assign(new EventEmitter(), { id: 99, getType: () => 'window' });
   let health: TabHealth | undefined;
@@ -204,7 +205,8 @@ it.each([true, false])('a startup crash records one native exception with its re
   expect(reports[0]!.properties).toMatchObject({ $exception_type: 'NativeProcessCrash', reason: 'crashed', retry_reason: 'cancelled', retry_attempts: 0 });
 });
 
-it.each([true, false])('a launch failure followed by a crashed retry keeps one native exception (app first: %s)', async (appFirst) => {
+it.each(['app-first', 'view-first'] as const)('a launch failure followed by a crashed retry keeps one native exception (%s)', async (order) => {
+  const appFirst = order === 'app-first';
   jest.useFakeTimers();
   const target = new EventEmitter();
   let owner = 99;
