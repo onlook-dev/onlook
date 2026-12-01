@@ -30,6 +30,9 @@ type CloneOutcome = 'started' | 'done' | 'superseded' | GithubCloneFailure;
 /** Why a `superseded` run had nobody left to answer it: a different account, nobody signed in, or GitHub import switched off. */
 type SupersededReason = 'account' | 'signed_out' | 'disabled';
 
+/* Studio primes the picker with `status`, `repositories` and `begin` by itself, so only these say a person moved on (ONL-3389). */
+const PRESSED: ReadonlySet<GithubImportCommand['kind']> = new Set(['select', 'open', 'clone', 'list', 'cancel', 'leave', 'start', 'access']);
+
 export interface GithubImportDeps {
   enabled(): boolean;
   backend(): GithubBackend | undefined;
@@ -92,8 +95,8 @@ export function createGithubImport(deps: GithubImportDeps) {
   let generation = 0;
   let runs = 0;
   let run: CloneRun | undefined;
-  /** The account whose clone stopped with no answer, kept across the reset so the account that replaced it can be told (ONL-3389). */
-  let dropped: string | undefined;
+  /** Owed to whoever was signed in when a clone they never pressed stopped; it belongs to no phase, so the reset leaves it standing (ONL-3389). */
+  let owed: GithubImportState['notice'];
   let attempt: ConnectionAttempt = { kind: 'none' };
   let approval: 'none' | 'waiting' = 'none';
   let creationActive = false;
@@ -114,7 +117,7 @@ export function createGithubImport(deps: GithubImportDeps) {
       sourcePath: settled.kind === 'done' ? settled.sourcePath : undefined,
       failure: settled.kind === 'failed' ? settled.failure : undefined,
       recovery: settled.kind === 'failed' ? settled.recovery : undefined,
-      notice: context.enabled && dropped !== undefined && dropped !== account ? 'account-changed' : undefined,
+      notice: context.enabled ? owed : undefined,
       connectionAttempted: attempt.kind !== 'none',
       waitingForApproval: approval === 'waiting',
     };
@@ -364,7 +367,7 @@ export function createGithubImport(deps: GithubImportDeps) {
           logger.info('clone waits for the run before it', { run: run.id });
           await stopRun();
           /* The press is its own answer about the run it waited for, whatever that run reported. */
-          dropped = undefined;
+          owed = undefined;
           if (!ownsLoading()) return active() ? snapshot() : githubOff();
         }
         const repo = selection.repository;
@@ -416,8 +419,8 @@ export function createGithubImport(deps: GithubImportDeps) {
           const reported: CloneOutcome = replaced === undefined ? outcome : 'superseded';
           if (replaced !== undefined) {
             logger.info('clone replaced', { run: id, reason: replaced });
-            /* Switching the import off leaves no picker to say it in, so only a sign-in owes the next account an answer. */
-            if (replaced !== 'disabled') dropped = signedInAs;
+            /* Owed to the account signed in as this run reports: nobody signed in, and nobody switched off, is owed anything. */
+            if (replaced === 'account') owed = 'account-changed';
           } else if (reported === 'cancelled') logger.info('clone cancelled', { run: id });
           else if (reported !== 'done') logger.warn('clone failed', { run: id, failure: reported, recovery: recovery ?? 'none' });
           if (ownsClone() && outcome !== 'done') phase = { kind: 'failed', selection, failure: outcome, recovery };
@@ -440,9 +443,9 @@ export function createGithubImport(deps: GithubImportDeps) {
     return active() ? snapshot() : githubOff();
   }
 
-  /** A status refresh only looks, so the notice stands through one; the first thing the person does with the picker answers it. */
+  /** The notice stands through everything Studio does to prime the picker; the first thing the person presses answers it. */
   async function command(next: GithubImportCommand): Promise<GithubImportState> {
-    if (next.kind !== 'status') dropped = undefined;
+    if (PRESSED.has(next.kind)) owed = undefined;
     return handle(next);
   }
   return { command, accountChanged, dispose() { finish('dismiss'); reset(); } };

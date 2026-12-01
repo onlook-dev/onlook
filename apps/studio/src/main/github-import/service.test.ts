@@ -78,12 +78,30 @@ describe('GitHub import boundary', () => {
     expect(told.notice).toBe('account-changed');
     expect(told.phase).toBe('idle');
     expect(told.failure).toBeUndefined();
-    /* A refresh only looks, so the line is still there when the picker reads it again. */
-    expect((await flow.service.command({ kind: 'status' })).notice).toBe('account-changed');
-    /* The first thing this account does answers it, and nothing is left over from the account before. */
-    expect((await flow.service.command({ kind: 'repositories' })).notice).toBeUndefined();
+    /* Studio primes the picker itself, so the line is still there after the list it loads behind the notice. */
+    for (const primed of [{ kind: 'repositories' }, { kind: 'begin', entryPoint: 'projects' }, { kind: 'status' }] as const) {
+      expect((await flow.service.command(primed)).notice).toBe('account-changed');
+    }
+    /* The first thing the person presses answers it, and it does not come back. */
+    expect((await flow.service.command({ kind: 'select', repositoryId: REPO.id })).notice).toBeUndefined();
     expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
     expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'account']);
+  });
+
+  test('a clone nobody was signed in to inherit owes the next account nothing', async () => {
+    const answer = deferred<CloneResult>();
+    const flow = fixture({ clone: () => answer.promise });
+    await flow.select();
+    await flow.service.command({ kind: 'clone', repositoryId: REPO.id, branch: 'design', entryPoint: 'projects' });
+    await Bun.sleep(0);
+    flow.signOut();
+    await flow.service.command({ kind: 'status' });
+    answer.resolve({ ok: false, failure: 'cancelled' });
+    await Bun.sleep(0);
+    flow.replaceAccount();
+    /* A sign-out is its own answer, so a sign-in long afterwards is told nothing about a clone it never saw. */
+    expect((await flow.service.command({ kind: 'status' })).notice).toBeUndefined();
+    expect(flow.events).toContainEqual(['clone', 'superseded', 'projects', 'signed_out']);
   });
 
   test('a clone pressed after the account changed answers for the one it replaced, so no notice outlives it', async () => {
@@ -101,7 +119,7 @@ describe('GitHub import boundary', () => {
     expect((await flow.service.command({ kind: 'cancel' })).notice).toBeUndefined();
   });
 
-  test('the same account signing back in keeps its clone and is told nothing', async () => {
+  test('a clone that outlives a sign-out is superseded by it, and says nothing to the account that signs back in', async () => {
     const answer = deferred<CloneResult>();
     const flow = fixture({ clone: () => answer.promise });
     await flow.select();

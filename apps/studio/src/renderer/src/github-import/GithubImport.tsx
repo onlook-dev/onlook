@@ -193,7 +193,8 @@ function ConnectionBody({ prompt, notice, buttonProgress, isWaiting, style, onCo
   const action = prompt.action;
   return <VStack gap={4} align="center" justify="center" style={style} data-testid="github-import-connect">
     {notice}
-    <Text type="supporting" style={{ textWrap: 'balance', maxWidth: 360 }} role={prompt.alert ? 'alert' : 'status'}>{t(prompt.message)}</Text>
+    {/* One live region at a time: the notice is the news, and this line is the steady description under it. */}
+    <Text type="supporting" style={{ textWrap: 'balance', maxWidth: 360 }} role={notice !== null ? undefined : prompt.alert ? 'alert' : 'status'}>{t(prompt.message)}</Text>
     {/* The mark belongs to connecting an account, not to checking again or to asking an organization. */}
     {action && <Button label={t(action.label)} variant="primary" style={FOOTER_BUTTON}
       {...(action.command.kind === 'start' ? { icon: <Icon icon={GithubIcon} color="inherit" style={CAP_GLYPH} /> } : {})}
