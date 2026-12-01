@@ -1,8 +1,8 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useContext, useEffect, useRef, type ReactNode } from 'react';
 import { Dialog } from '../overlay/Dialog.js';
 import { t } from '@studio/i18n';
 import { oneLine } from '@studio/i18n/lines';
-import { BlendedWindowBar, BlockedWindowBarContext } from '../topbar/slots.js';
+import { BlendedWindowBar, BlockedWindowBarContext, WindowBarPhaseContext } from '../topbar/slots.js';
 import { AccountPending, GettingStarted } from './GettingStarted.js';
 import { retryOnlookState, useOnlookState } from './store.js';
 import { LoginAside } from '../login/LoginAside.js';
@@ -10,6 +10,7 @@ import { useAccountAction } from './useAccountAction.js';
 
 export default function AccessBoundary({ children, requiresSession = false }: { children: ReactNode; requiresSession?: boolean }): React.JSX.Element {
   const { state, failed, sessionRevision } = useOnlookState();
+  const screenPhase = useContext(WindowBarPhaseContext);
   const action = useAccountAction(state, sessionRevision);
   /** A required session gates an unknown or refused state too; a build that requires none has no session to wait for (ONL-2780). */
   const blocked = requiresSession ? state?.session !== 'signed-in' : state?.session === 'signed-out';
@@ -76,7 +77,7 @@ export default function AccessBoundary({ children, requiresSession = false }: { 
     };
   }, [blocked]);
 
-  return <>
+  return <WindowBarPhaseContext value={state === null && !failed ? 'thawing' : screenPhase}>
     <BlockedWindowBarContext value={blocked}>
       <div ref={content} hidden={blocked} inert={blocked} data-account-blocked={blocked || undefined} style={{ display: blocked ? 'none' : 'contents' }}
         onFocusCapture={(event) => { if (!blocked && event.target instanceof HTMLElement) previousFocus.current = event.target; }}>
@@ -94,5 +95,5 @@ export default function AccessBoundary({ children, requiresSession = false }: { 
         : <AccountPending failed={failed} onRetry={retryOnlookState} />}
       </div>
     </Dialog> : null}
-  </>;
+  </WindowBarPhaseContext>;
 }

@@ -287,11 +287,12 @@ export function noteWorkspaceOpened(path: string): void {
 }
 
 // Starts nothing: a session started here is a second door into `session.start`, past `agent-host`'s isolation guard.
-async function openProject(req: OpenProjectRequest): Promise<OpenProjectResult> {
+async function openProject(req: OpenProjectRequest, focusExisting: () => boolean): Promise<OpenProjectResult> {
   // Refused while its teardown runs: an open that completed mid-removal would leave a tab on a deleted path (ONL-2315).
   if (isRemovingProject(req.workspacePath)) return { ok: false, reason: 'removing' };
   const resolved = projectAt(req.workspacePath);
   if (!resolved.ok) return resolved;
+  if (!req.background && focusExisting()) return { ok: true, focused: true };
   const presentation = await canvasPresentationFor(req.workspacePath);
   return { ok: true, workspace: resolved.workspace, ...presentation };
 }
@@ -321,9 +322,10 @@ function rename(req: RenameRequest): void {
 }
 
 export function registerWorkspaceHandlers(tabs: {
+  focusOpen(viewId: number, workspacePath: string): boolean;
   reserveOpen(viewId: number, workspacePath: string): boolean;
   releaseOpen(viewId: number, workspacePath: string): void;
-} = { reserveOpen: () => true, releaseOpen: () => {} }): void {
+} = { focusOpen: () => false, reserveOpen: () => true, releaseOpen: () => {} }): void {
   installSetupProofHook();
   handle(IPC_INVOKE.workspacePlan, async (_event, req: WorkspacePlanRequest) => {
     const plan = await planWorkspace(req.sourcePath);
@@ -338,8 +340,8 @@ export function registerWorkspaceHandlers(tabs: {
   handle(IPC_INVOKE.openProject, async (event, req: OpenProjectRequest) => {
     if (!tabs.reserveOpen(event.sender.id, req.workspacePath)) return { ok: false, reason: 'at-limit' } as const;
     try {
-      const result = await openProject(req);
-      if (!result.ok) tabs.releaseOpen(event.sender.id, req.workspacePath);
+      const result = await openProject(req, () => tabs.focusOpen(event.sender.id, req.workspacePath));
+      if (!result.ok || 'focused' in result) tabs.releaseOpen(event.sender.id, req.workspacePath);
       return result;
     } catch (error) {
       tabs.releaseOpen(event.sender.id, req.workspacePath);

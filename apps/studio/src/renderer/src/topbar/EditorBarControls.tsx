@@ -94,7 +94,7 @@ export function EditorBarSlot({
     return next;
   }, [isSwitching, worktreePath, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden]);
 
-  useFillWindowBar(slots);
+  useFillWindowBar(slots, worktreePath !== undefined && !isSwitching ? 'live' : 'thawing');
 
   useEffect(() => {
     return studio().onChromeAction((action) => {

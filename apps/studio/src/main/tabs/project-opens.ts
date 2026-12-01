@@ -110,6 +110,15 @@ export class ProjectOpens {
     return true;
   }
 
+  focusProjectOpen(viewId: number, workspacePath: string): boolean {
+    const tab = this.book.tabForViewId(viewId);
+    if (tab === undefined || tab.id !== this.book.selectedId) return false;
+    const existing = this.book.tabForWorkspace(workspacePath);
+    if (existing === undefined || existing === tab.id) return false;
+    this.port.activate(existing, 'click');
+    return true;
+  }
+
   reserveProjectOpen(viewId: number, workspacePath: string): boolean {
     const tab = this.book.tabForViewId(viewId);
     if (tab === undefined) return false;

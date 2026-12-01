@@ -66,6 +66,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     },
   });
   const views = new TabViewPool(book, window, {
+    viewPhase: (tab, owner, phase) => pieces.presentation.slotsPhase(tab, owner, phase),
     shownId: () => pieces.presentation.shownId,
     wakingId: () => pieces.activation.wakingTabId,
     viewReleased: (viewId) => pieces.opens.releaseProjectOpen(viewId),
@@ -100,6 +101,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     tabsChanged,
   });
   const strip = new TabStrip(book, views, {
+    chrome: () => pieces.presentation.chromeForSelection(),
     isCreatingDraft: () => pieces.opens.draftCreating,
     reservedOpenCount: () => pieces.opens.reservedOpenCount,
     canReopen: () => pieces.closer.canReopen,

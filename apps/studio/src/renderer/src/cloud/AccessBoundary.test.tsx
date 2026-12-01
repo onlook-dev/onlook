@@ -126,9 +126,9 @@ describe('account access gate', () => {
   it('blends the separate chrome view while loading even without a child slot publisher', async () => {
     const cloud = fixture();
     await mount(<div />, true);
-    expect(cloud.slots.at(-1)).toEqual({ tabId: 'account-tab', slots: { blendsIntoScreen: true } });
+    expect(cloud.slots.at(-1)).toEqual({ tabId: 'account-tab', phase: 'thawing', slots: { blendsIntoScreen: true } });
     await act(async () => { cloud.snapshot.settle(SIGNED_IN); });
-    expect(cloud.slots.at(-1)).toEqual({ tabId: 'account-tab', slots: {} });
+    expect(cloud.slots.at(-1)).toEqual({ tabId: 'account-tab', phase: 'thawing', slots: {} });
   });
 
   it('leaves a build without the login flag ungated and interactive through an unknown then local snapshot', async () => {
@@ -194,10 +194,10 @@ describe('account access gate', () => {
     await act(async () => { cloud.snapshot.settle(SIGNED_OUT); });
     cloud.slots.length = 0;
     await act(async () => { root!.render(<AccessBoundary><Publisher /></AccessBoundary>); });
-    expect(cloud.slots).toEqual([{ tabId: 'account-tab', slots: { blendsIntoScreen: true } }]);
+    expect(cloud.slots).toEqual([{ tabId: 'account-tab', phase: 'live', slots: { blendsIntoScreen: true } }]);
     cloud.slots.length = 0;
     await act(async () => { root!.render(<AccessBoundary>{null}</AccessBoundary>); });
-    expect(cloud.slots).toEqual([{ tabId: 'account-tab', slots: { blendsIntoScreen: true } }]);
+    expect(cloud.slots).toEqual([{ tabId: 'account-tab', phase: 'live', slots: { blendsIntoScreen: true } }]);
     await act(async () => { cloud.publish(SIGNED_IN); });
     expect(cloud.slots.at(-1)?.slots).toEqual({});
   });

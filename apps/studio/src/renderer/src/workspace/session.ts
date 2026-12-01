@@ -123,9 +123,13 @@ export function openProject(workspacePath: string, background = false): Promise<
   restoringProject = background ? workspacePath : null;
   const run = beginCovered(workspacePath);
   return track(run, workspacePath, async () => {
-    const answer = await seated().bridge().openProject({ workspacePath });
+    const answer = await seated().bridge().openProject({ workspacePath, ...(background ? { background: true } : {}) });
     if (!isCurrent(run)) return { kind: 'superseded' };
     if (!answer.ok) return fail(run, answer.reason);
+    if ('focused' in answer) {
+      store.setState({ session: settled() });
+      return { kind: 'superseded' };
+    }
     if (!(await prepare(run, { camera: answer.camera, pageId: answer.currentPageId }))) return { kind: 'superseded' };
     return { kind: 'ready', workspace: answer.workspace };
   });

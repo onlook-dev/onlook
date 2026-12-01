@@ -30,6 +30,56 @@ function rig() {
   return { book, opens, log, sent, enter };
 }
 
+describe('opening a Project held by another Tab', () => {
+  it('focuses the existing Project with click attribution and keeps Projects open', () => {
+    const { book, opens, log, enter } = rig();
+    enter('project', 4, '/p/a');
+    const projects = enter('projects', 5);
+    book.select('projects');
+    expect(opens.focusProjectOpen(5, '/p/a')).toBe(true);
+    expect(log).toEqual(['activate:project:click']);
+    expect(book.hasTab('projects')).toBe(true);
+    expect(projects.workspacePath).toBeUndefined();
+    expect(opens.reservedOpenCount).toBe(0);
+  });
+
+  it('keeps the requesting Tab on the Project it already holds', () => {
+    const { book, opens, log, enter } = rig();
+    enter('project', 4, '/p/a');
+    book.select('project');
+    expect(opens.focusProjectOpen(4, '/p/a')).toBe(false);
+    expect(log).toEqual([]);
+  });
+
+  it('does not route a Project that no other Tab holds', () => {
+    const { book, opens, log, enter } = rig();
+    enter('projects', 5);
+    book.select('projects');
+    expect(opens.focusProjectOpen(5, '/p/a')).toBe(false);
+    expect(log).toEqual([]);
+  });
+
+  it('does not attribute a background view or an unknown view as a click', () => {
+    const { book, opens, log, enter } = rig();
+    enter('project', 4, '/p/a');
+    enter('projects', 5);
+    book.select('project');
+    expect(opens.focusProjectOpen(5, '/p/a')).toBe(false);
+    expect(opens.focusProjectOpen(99, '/p/a')).toBe(false);
+    expect(log).toEqual([]);
+  });
+
+  it('routes from a held Project without replacing it', () => {
+    const { book, opens, log, enter } = rig();
+    enter('a', 4, '/p/a');
+    const held = enter('b', 5, '/p/b');
+    book.select('b');
+    expect(opens.focusProjectOpen(5, '/p/a')).toBe(true);
+    expect(held.workspacePath).toBe('/p/b');
+    expect(log).toEqual(['activate:a:click']);
+  });
+});
+
 describe('a Tab naming its Project', () => {
   it('takes the Project, tells the strip, persists, and counts it shown when the Tab is the selected one', () => {
     const { book, opens, log, enter } = rig();
