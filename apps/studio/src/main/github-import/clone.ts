@@ -1,11 +1,11 @@
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { GithubCloneFailure } from '@studio/events';
+import type { GithubCloneFailure, GithubRecovery } from '@studio/events';
 import type { GithubCredential } from './backend.js';
 import { cloneFailure, cloneProgress, validCredential, withGitCredential } from './git.js';
 import { completeClone, trackClone } from './pending.js';
 
-export type CloneResult = { ok: true; sourcePath: string } | { ok: false; failure: GithubCloneFailure };
+export type CloneResult = { ok: true; sourcePath: string } | { ok: false; failure: GithubCloneFailure; recovery?: GithubRecovery };
 
 export interface GithubCloneNetwork {
   author(credential: Extract<GithubCredential, { status: 'ready' }>, signal: AbortSignal): Promise<{ id: number; login: string }>;
@@ -19,7 +19,8 @@ const network: GithubCloneNetwork = {
       headers: { Authorization: `Bearer ${credential.password}`, Accept: 'application/vnd.github+json', 'User-Agent': 'Onlook-Studio' },
       redirect: 'error', signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
-    if (!response.ok) throw new Error(response.status === 401 || response.status === 403 ? 'access' : 'network');
+    /* Only a token GitHub itself rejects asks for the connection back; 403 is the repository's own answer (ONL-3389). */
+    if (!response.ok) throw new Error(response.status === 401 ? 'reconnect' : response.status === 403 ? 'access' : 'network');
     return await response.json() as { id: number; login: string };
   },
 };
@@ -73,9 +74,11 @@ export async function cloneRepository(options: {
       return { ok: true, sourcePath };
     });
   } catch (error) {
+    if (options.signal.aborted) return { ok: false, failure: 'cancelled' };
     const code = error instanceof Error && 'code' in error ? error.code : undefined;
-    return { ok: false, failure: options.signal.aborted ? 'cancelled' : error instanceof Error && error.message === 'access' ? 'access' : code === 'ENOSPC' ? 'disk'
-      : code === 'EACCES' || code === 'ENOENT' || code === 'EPERM' ? 'destination' : 'network' };
+    const rejected = error instanceof Error && (error.message === 'reconnect' || error.message === 'access') ? error.message : undefined;
+    if (rejected !== undefined) return { ok: false, failure: 'access', recovery: rejected };
+    return { ok: false, failure: code === 'ENOSPC' ? 'disk' : code === 'EACCES' || code === 'ENOENT' || code === 'EPERM' ? 'destination' : 'network' };
   }
   };
   const result = await attempt();

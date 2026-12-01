@@ -191,7 +191,10 @@ export interface TelemetryEventMap {
     entry_point: import('@studio/events').GithubEntryPoint;
   };
   github_clone: {
-    outcome: 'started' | 'done' | import('@studio/events').GithubCloneFailure;
+    /** `superseded` is a clone no retry and no cancel accounts for: nobody was left to answer it (ONL-3389). */
+    outcome: 'started' | 'done' | 'superseded' | import('@studio/events').GithubCloneFailure;
+    /** Who was left: a different account signed in, nobody did, or GitHub import was switched off. Only `superseded` carries it. */
+    reason?: 'account' | 'signed_out' | 'disabled';
     entry_point: import('@studio/events').GithubEntryPoint;
   };
   workspace_creation_flow: {
