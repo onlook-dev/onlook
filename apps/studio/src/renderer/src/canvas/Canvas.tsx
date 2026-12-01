@@ -1,4 +1,6 @@
 import { useCallback, useMemo } from 'react';
+import { useToast } from '@astryxdesign/core/Toast';
+import { requestFrameReload } from './frame/reloadRequests.js';
 import type { RunIntent } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
 import { useFrameZoomStyle } from './frame/useFrameZoomStyle.js';
@@ -401,6 +403,7 @@ export function Canvas({
   /** `input` is the default; `orb` is undecided (ONL-2455). */
   inlineChatEntry?: InlineChatEntry;
 } = {}): React.JSX.Element {
+  const showToast = useToast();
   useSelectionMappingRequest();
   // In the store, not `useNodesState`: a guest's load and a user's drag would race two copies.
   const nodes = useCanvasStore((state) => state.nodes);
@@ -567,6 +570,15 @@ export function Canvas({
   };
   useShortcut('canvas.bring-to-front', () => stackSelected('front'));
   useShortcut('canvas.send-to-back', () => stackSelected('back'));
+
+  useShortcut('canvas.reload-frames', () => {
+    const { nodes, selectedNodeIds } = useCanvasStore.getState();
+    const selected = new Set(selectedNodeIds);
+    const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
+    if (frameIds.length === 0) return;
+    requestFrameReload(frameIds);
+    showToast({ body: frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }), type: 'info' });
+  });
 
   useShortcut('canvas.duplicate-frame', () => {
     useCanvasStore.getState().duplicateSelectedFrame();

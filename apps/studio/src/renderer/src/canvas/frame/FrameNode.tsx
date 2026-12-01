@@ -72,6 +72,7 @@ import { useFrameScroll } from './useFrameScroll.js';
 import { useCameraMotion } from '../cameraMotion.js';
 import { isGestureInFlight, useFramePicker } from './useFramePicker.js';
 import { FrameRecovery, useRecoveryAsk } from './FrameRecovery.js';
+import { onFrameReloadRequest } from './reloadRequests.js';
 import { useServerStore } from '../../server/store.js';
 import { useStartUnderWay } from '../../server/useStartUnderWay.js';
 import { studio } from '../../bridge.js';
@@ -252,6 +253,7 @@ export function FrameNode({
     },
     [remountGuest, currentUrl],
   );
+  useEffect(() => onFrameReloadRequest((ids) => { if (ids.has(id)) refreshGuest(false); }), [id, refreshGuest]);
 
   const guestInstance = `${mountNonce}:${guestEpoch}:${discardEpoch}:${attachUrl ?? ''}`;
 

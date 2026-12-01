@@ -88,6 +88,11 @@ export const SHORTCUTS = {
     group: 'Canvas',
     description: 'Send the selected node to back',
   },
+  'canvas.reload-frames': {
+    keys: 'r',
+    group: 'Canvas',
+    description: 'Reload the selected frames',
+  },
   'canvas.duplicate-frame': {
     keys: 'mod+d',
     group: 'Canvas',
