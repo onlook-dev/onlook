@@ -176,12 +176,12 @@ export function FrameNode({
   const serverEntries = useCanvasStore((state) => blockedAttachment === null ? null : state.serverEntries);
   const onAttachRefused = useCallback((reason: 'blocked' | 'unavailable') => {
     if (reason === 'blocked') setBlockedAttachment({ key: attachmentKey, entries: useCanvasStore.getState().serverEntries });
-    useCanvasStore.getState().patchFrame(id, { health: 'unreachable' });
+    useCanvasStore.getState().noteFrameLoad(id, { kind: 'attachment-refused' });
   }, [attachmentKey, id]);
   useEffect(() => {
     if (blockedAttachment === null || (blockedAttachment.key === attachmentKey && blockedAttachment.entries === serverEntries)) return;
     setBlockedAttachment(null);
-    useCanvasStore.getState().patchFrame(id, { health: 'loading' });
+    useCanvasStore.getState().noteFrameLoad(id, { kind: 'restart' });
   }, [blockedAttachment, attachmentKey, serverEntries, id]);
   const serverCover = blockedAttachment?.key === attachmentKey && blockedAttachment.entries === serverEntries ? 'occupied' : data.serverCover;
   const recoveryUrl = frameRecoveryUrl(data);
