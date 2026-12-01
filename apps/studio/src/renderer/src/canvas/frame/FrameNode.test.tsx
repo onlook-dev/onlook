@@ -2,7 +2,7 @@ import { takeComplaints } from '../../testing/dom.js';
 import { afterEach, beforeEach, expect, it, mock, spyOn } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
+import { ReactFlowProvider, useStore as useFlowStore, useStoreApi, type Node as FlowNode } from '@xyflow/react';
 import { GUEST_CHANNEL_TO_GUEST, GUEST_CHANNEL_TO_HOST, type BrowserNode, type CanvasDoc, type CanvasOpRequest, type CanvasUpdate, type PickerToGuest, type StudioBridge } from '@studio/events';
 import { resetCanvasStoreForTests, useCanvasStore } from '../store.js';
 import { connectCanvas } from '../connect.js';
@@ -29,10 +29,11 @@ let resizeScale: number | undefined;
 mock.module('../NodeResizeHandles.jsx', () => ({ NodeResizeHandles: ({ scale }: { scale: number }) => { resizeScale = scale; return null; } }));
 mock.module('../InlineElementChat.jsx', () => ({ InlineElementChat: () => null }));
 let toolbarRenders = 0;
-mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, data }: { onRefresh: (bypassCache: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean } }) => {
+mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data }: { onRefresh: (bypassCache: boolean) => void; onAddressEditChange: (isEditing: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean } }) => {
   toolbarRenders += 1;
   return <>
     <button onClick={() => onRefresh(false)}>Refresh fixture</button>
+    <button data-testid="frame-edit-fixture" onClick={() => onAddressEditChange(true)}>Edit fixture</button>
     {data.canGoBack && <button data-testid="frame-back-fixture">Back fixture</button>}
     {data.canGoForward && <button data-testid="frame-forward-fixture">Forward fixture</button>}
   </>;
@@ -153,9 +154,11 @@ afterEach(async () => {
 function Surface({ width = 640, height = 480, withRunControl = true }: { width?: number; height?: number; withRunControl?: boolean }) {
   flowStore = useStoreApi();
   const frame = useCanvasStore((state) => state.nodes.find((node) => node.id === FRAME_ID));
+  // The canvas hands React Flow these flags on the node; the tests set them the same way.
+  const flow = useFlowStore((state) => state.nodes.find((node) => node.id === FRAME_ID));
   if (!frame) return null;
   if (frame?.type !== 'frame') throw new Error('missing Frame');
-  const node = <FrameNode id={FRAME_ID} type="frame" data={frame.data} selected={frame.selected ?? false} dragging={false} zIndex={0} isConnectable={false} selectable draggable deletable width={width} height={height} positionAbsoluteX={0} positionAbsoluteY={0} />;
+  const node = <FrameNode id={FRAME_ID} type="frame" data={frame.data} selected={flow?.selected ?? frame.selected ?? false} dragging={flow?.dragging ?? false} zIndex={0} isConnectable={false} selectable draggable deletable width={width} height={height} positionAbsoluteX={0} positionAbsoluteY={0} />;
   return withRunControl ? <FrameRunIntentContext value={(intent) => reportRunIntent(intent, selectProjectSetupSnapshot(useProjectSetupStore.getState())?.saved != null, useServerStore.getState().entries, [URL_A])}>{node}</FrameRunIntentContext> : node;
 }
 
@@ -189,42 +192,95 @@ it('does not rerender a live unselected Frame on every zoom tick', async () => {
   expect(toolbarRenders).toBe(before);
 });
 
-it('hides chrome that would cover another Frame and restores it when the gap fits', async () => {
-  await loaded(await mount());
-  const frame = useCanvasStore.getState().nodes.find((node) => node.id === FRAME_ID)!;
-  const above = { ...frame, id: 'above', position: { x: 0, y: -400 }, measured: { width: 640, height: 360 } };
+/** The ticket's layout: a second row 40 canvas px under the first. */
+const stacked = (frame: Partial<FlowNode> = {}): FlowNode[] => [
+  { id: 'above', type: 'frame', position: { x: 0, y: -400 }, width: 640, height: 360, data: {} },
+  { id: FRAME_ID, type: 'frame', position: { x: 0, y: 0 }, width: 640, height: 480, data: {}, ...frame },
+];
+const bar = () => container.querySelector<HTMLElement>('[data-testid="frame-node"]')!.dataset.bar;
+const barDrawn = () => container.querySelector('.frame-chrome') !== null;
+
+async function show(nodes: FlowNode[], zoom: number) {
   await act(async () => {
-    flowStore.getState().setNodes([above]);
-    flowStore.setState({ transform: [0, 0, 0.5] });
+    flowStore.getState().setNodes(nodes);
+    flowStore.setState({ transform: [0, 0, zoom] });
   });
-  const chrome = () => container.querySelector<HTMLElement>('.frame-chrome')!;
-  expect(chrome().style.visibility).toBe('hidden');
-  await act(async () => { flowStore.setState({ transform: [0, 0, 1] }); });
-  expect(chrome().style.visibility).not.toBe('hidden');
-  await act(async () => { flowStore.setState({ transform: [0, 0, 0.5] }); });
-  expect(chrome().style.visibility).toBe('hidden');
-  await act(async () => { flowStore.getState().setNodes([{ ...above, position: { x: 700, y: -400 } }]); });
-  expect(chrome().style.visibility).not.toBe('hidden');
-  await act(async () => { flowStore.getState().setNodes([above]); });
-  expect(chrome().style.visibility).toBe('hidden');
-  await act(async () => { flowStore.getState().setNodes([]); });
-  expect(chrome().style.visibility).not.toBe('hidden');
+}
+
+it('keeps a Frame bar off the Frame above it until the gap fits', async () => {
+  await loaded(await mount());
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  expect(barDrawn()).toBe(false);
+  await show(stacked(), 1);
+  expect(bar()).toBe('shown');
+  expect(barDrawn()).toBe(true);
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  const [above, frame] = stacked();
+  await show([{ ...above!, position: { x: 700, y: -400 } }, frame!], 0.5);
+  expect(bar()).toBe('shown');
+  await show([frame!], 0.5);
+  expect(bar()).toBe('shown');
 });
 
-it('ignores hidden Frames and Sections but protects Artifact Frames too', async () => {
+it('measures Artifacts above it, and ignores hidden nodes, Sections and Frames level with it', async () => {
   await loaded(await mount());
-  const frame = useCanvasStore.getState().nodes.find((node) => node.id === FRAME_ID)!;
-  const above = { ...frame, id: 'above', position: { x: 0, y: -400 }, width: 640, height: 360 };
-  await act(async () => { flowStore.setState({ transform: [0, 0, 0.5] }); });
-  const chrome = () => container.querySelector<HTMLElement>('.frame-chrome')!;
-  for (const node of [{ ...above, hidden: true }, { ...above, type: 'section' }, { ...frame, position: { x: 0, y: -400 } }]) {
-    await act(async () => { flowStore.getState().setNodes([node]); });
-    expect(chrome().style.visibility).not.toBe('hidden');
+  const [above, frame] = stacked();
+  for (const node of [{ ...above!, hidden: true }, { ...above!, type: 'section' }, { ...above!, position: { x: 0, y: 0 } }, { ...above!, height: 200 }]) {
+    await show([node, frame!], 0.5);
+    expect(bar()).toBe('shown');
   }
-  await act(async () => { flowStore.getState().setNodes([{ ...above, type: 'artifact' }]); });
-  expect(chrome().style.visibility).toBe('hidden');
-  await act(async () => { flowStore.getState().setNodes([{ ...above, height: 200 }]); });
-  expect(chrome().style.visibility).not.toBe('hidden');
+  await show([{ ...above!, type: 'artifact' }, frame!], 0.5);
+  expect(bar()).toBe('clear');
+});
+
+// The bar is the Frame's whole toolbar, so the Frame in hand keeps its address, Reload, menu and drag handle (ONL-3413).
+it('keeps the bar of a selected or hovered Frame over the Frame above it', async () => {
+  await loaded(await mount());
+  await show(stacked({ selected: true }), 0.5);
+  expect(bar()).toBe('shown');
+  await show(stacked(), 0.25);
+  expect(bar()).toBe('clear');
+  await act(async () => { useCanvasStore.getState().hoverNode(FRAME_ID); });
+  expect(bar()).toBe('shown');
+  expect(barDrawn()).toBe(true);
+  await act(async () => { useCanvasStore.getState().hoverNode(null); });
+  expect(bar()).toBe('clear');
+});
+
+it('keeps the bar of a Frame drawn over another one, at every zoom, once it is selected', async () => {
+  await loaded(await mount());
+  const overlapping = (frame: Partial<FlowNode> = {}): FlowNode[] => {
+    const [above, under] = stacked(frame);
+    return [{ ...above!, position: { x: 0, y: -200 } }, under!];
+  };
+  for (const zoom of [0.5, 1, 2]) {
+    await show(overlapping(), zoom);
+    expect(bar()).toBe('clear');
+    await show(overlapping({ selected: true }), zoom);
+    expect(bar()).toBe('shown');
+  }
+});
+
+it('never takes the bar away under a zoom while its address is open', async () => {
+  await loaded(await mount());
+  await show(stacked(), 1);
+  await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="frame-edit-fixture"]')!.click(); });
+  for (const zoom of [0.5, 0.25]) {
+    await show(stacked(), zoom);
+    expect(bar()).toBe('shown');
+  }
+});
+
+it('never takes the bar away under the pointer dragging the Frame by it', async () => {
+  await loaded(await mount());
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  await show(stacked({ dragging: true }), 0.5);
+  expect(bar()).toBe('shown');
+  await show(stacked({ dragging: true, position: { x: 0, y: 600 } }), 0.5);
+  expect(bar()).toBe('shown');
 });
 
 it('keeps focused Frame resize targets counter-scaled with its element chat parked in Preview', async () => {

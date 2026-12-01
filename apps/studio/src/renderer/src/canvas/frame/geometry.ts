@@ -61,18 +61,6 @@ const CHROME_GAP = 6;
 /** Screen px from the frame's top edge to the top of its chrome. */
 export const FRAME_CHROME_ABOVE = CHROME_BAR_HEIGHT + CHROME_GAP;
 
-export function chromeOverlapsFrame(
-  chrome: { x: number; y: number; width: number },
-  frame: { x: number; y: number; width: number; height: number },
-  zoom: number,
-): boolean {
-  const edge = 2 / zoom;
-  return chrome.x < frame.x + frame.width + edge &&
-    chrome.x + chrome.width > frame.x - edge &&
-    chrome.y - FRAME_CHROME_ABOVE / zoom < frame.y + frame.height + edge &&
-    chrome.y - CHROME_GAP / zoom > frame.y - edge;
-}
-
 export function isAddressUnderModeSwitch(bar: {
   /** Canvas-pane px. */
   frameTop: number;

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
   CHROME_MIN_ZOOM,
-  chromeOverlapsFrame,
   frameLocalFromGuest,
   guestPointFrom,
   isAddressUnderModeSwitch,
@@ -23,26 +22,6 @@ type Row = {
   mode: 'design' | 'interact';
   isFileDragging: boolean;
 };
-
-describe('chrome clearance', () => {
-  const chrome = { x: 0, y: 400, width: 480 };
-  const above = { x: 0, y: 0, width: 480, height: 360 };
-  it('tests the screen-sized chrome against canvas-sized gaps at every zoom', () => {
-    for (const zoom of [0.18, 0.25, 0.5, 0.7]) expect(chromeOverlapsFrame(chrome, above, zoom)).toBe(true);
-    for (const zoom of [0.8, 1, 2, 4]) expect(chromeOverlapsFrame(chrome, above, zoom)).toBe(false);
-  });
-  it('preserves spaced-out labels and ignores frames to either side or below', () => {
-    expect(chromeOverlapsFrame({ ...chrome, y: 600 }, above, 0.18)).toBe(false);
-    for (const x of [-500, 500]) expect(chromeOverlapsFrame(chrome, { ...above, x }, 0.5)).toBe(false);
-    expect(chromeOverlapsFrame(chrome, { ...above, y: 400 }, 0.5)).toBe(false);
-  });
-  it('accounts for partial horizontal overlaps, touching frames and the frame ring', () => {
-    expect(chromeOverlapsFrame(chrome, { ...above, x: 470 }, 0.5)).toBe(true);
-    expect(chromeOverlapsFrame(chrome, { ...above, height: 400 }, 1)).toBe(true);
-    expect(chromeOverlapsFrame(chrome, { ...above, height: 370 }, 1)).toBe(true);
-    expect(chromeOverlapsFrame(chrome, { ...above, y: 380 }, 1)).toBe(true);
-  });
-});
 
 function row(spec: {
   resizing?: boolean;
