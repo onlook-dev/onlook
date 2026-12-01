@@ -24,6 +24,7 @@ const HEALTHY: FrameShownFacts = {
   serverLive: true,
   serverStarting: false,
   loadFailed: false,
+  crashed: false,
   quote: undefined,
   turnRunning: false,
 };
@@ -35,7 +36,7 @@ const FACTS: Record<CoverState, Partial<FrameShownFacts>> = {
   stopped: { cover: 'dead' },
   nothing: { health: 'unreachable', serverLive: false },
   'page-failed': { health: 'unreachable', loadFailed: true },
-  'page-crashed': { health: 'unreachable' },
+  'page-crashed': { health: 'unreachable', crashed: true },
   'own-server': { cover: 'users-own' },
   'port-taken': { cover: 'occupied' },
   container: { cover: 'container' },
@@ -52,7 +53,7 @@ const BAND_SIZE: Record<CoverBand, { width: number; height: number }> = {
 };
 
 function Cover({ state, width, height, canAsk = true }: { state: CoverState; width: number; height: number; canAsk?: boolean }): React.JSX.Element {
-  const shows = frameCover(shownOverFrame({ ...HEALTHY, ...FACTS[state] }), { hasLoaded: true, canAsk, startedBy: state === 'studio-starting' ? 'studio' : 'agent', ...(state === 'page-crashed' ? { loadPhase: 'gone' as const } : {}) });
+  const shows = frameCover(shownOverFrame({ ...HEALTHY, ...FACTS[state] }), { hasLoaded: true, canAsk, startedBy: state === 'studio-starting' ? 'studio' : 'agent' });
   return (
     <VStack gap={1}>
       <Text size="sm" color="secondary">{state}</Text>

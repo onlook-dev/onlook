@@ -195,6 +195,7 @@ export function frameShownFacts(data: FrameNodeData): FrameShownFacts {
     serverLive: data.serverLive === true,
     serverStarting: data.serverStarting === true,
     loadFailed: data.loadFailure !== undefined,
+    crashed: data.loadPhase === 'gone',
     quote: data.quote,
     turnRunning: data.quoteTurnRunning === true,
   };

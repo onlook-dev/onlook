@@ -191,9 +191,9 @@ export function FrameNode({
   const under = frameUnderQuote(shownFacts);
   const coversOn = useFlag('frame-covers');
   const older = olderCover({ serverCover, serverStarting: data.serverStarting === true, health: data.health, serverLive: data.serverLive === true, loadFailure: data.loadFailure });
-  const isDead = coversOn ? under.kind === 'load-failed' || under.kind === 'unreachable' : older.isDead;
+  const isDead = coversOn ? under.kind === 'load-failed' || under.kind === 'unreachable' || under.kind === 'crashed' : older.isDead;
   const canAsk = useAgentStore(canSubmitPrompt);
-  const pageCrashed = serverCover === undefined && data.loadPhase === 'gone';
+  const pageCrashed = under.kind === 'crashed';
   const recoveryDetail = t(pageCrashed ? 'frame.covers.pageCrashed.body' : serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
   const recoveryAsk = useRecoveryAsk(id);
 
@@ -247,7 +247,7 @@ export function FrameNode({
   const shown = shownOverFrame(shownFacts);
   const quote = coversOn && shown.kind === 'quote' ? shown.quote : undefined;
   const quoteZoom = useFlowStore((state) => (quote === undefined ? 1 : state.transform[2]));
-  const shows = useHeldCover(frameCover(shown, { hasLoaded: hasSettled, canAsk, startedBy: startUnderWay ?? 'agent', ...(data.loadPhase === undefined ? {} : { loadPhase: data.loadPhase }) }));
+  const shows = useHeldCover(frameCover(shown, { hasLoaded: hasSettled, canAsk, startedBy: startUnderWay ?? 'agent' }));
   const pickerLive = isPickerLive({ tool, mode, isExportMode }) && (selected || isFocused) && quote === undefined;
   const isScrollKeyOn = useScrollKeyStore((state) => scrollKeyOnFrame(state, id));
   const scroll = useFrameScroll(webviewRef, guestInstance,

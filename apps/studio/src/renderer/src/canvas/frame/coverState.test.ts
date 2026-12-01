@@ -8,6 +8,7 @@ const live: FrameShownFacts = {
   serverLive: true,
   serverStarting: false,
   loadFailed: false,
+  crashed: false,
   quote: undefined,
   turnRunning: false,
 };
@@ -34,20 +35,20 @@ function actions(facts: Partial<FrameShownFacts>, seen?: Partial<FrameCoverView>
 
 describe('which cover a frame shows (ONL-2960)', () => {
   it('names a crashed page separately and offers Restart without waiting (ONL-3412)', () => {
-    expect(shows({ health: 'unreachable' }, { loadPhase: 'gone', hasLoaded: false })).toEqual({
+    expect(shows({ health: 'unreachable', crashed: true }, { hasLoaded: false })).toEqual({
       kind: 'cover', cover: 'page-crashed', actions: ['restart'], waits: false,
     });
   });
 
   it('keeps server covers and running quotes ahead of a crash (ONL-3412)', () => {
-    expect(cover({ health: 'unreachable', cover: 'dead' }, { loadPhase: 'gone' })).toBe('stopped');
-    expect(shows({ health: 'unreachable', quote: 'A journal', turnRunning: true }, { loadPhase: 'gone' })).toEqual({ kind: 'quote', quote: 'A journal' });
-    expect(cover({ health: 'unreachable', quote: 'A journal' }, { loadPhase: 'gone' })).toBe('page-crashed');
+    expect(cover({ health: 'unreachable', crashed: true, cover: 'dead' })).toBe('stopped');
+    expect(shows({ health: 'unreachable', crashed: true, quote: 'A journal', turnRunning: true })).toEqual({ kind: 'quote', quote: 'A journal' });
+    expect(cover({ health: 'unreachable', crashed: true, quote: 'A journal' })).toBe('page-crashed');
   });
 
   it('clears the crash cover for a new load and leaves unanswered pages unchanged (ONL-3412)', () => {
-    expect(shows({ health: 'loading' }, { loadPhase: 'starting' })).toEqual({ kind: 'page' });
-    expect(cover({ health: 'unreachable', serverLive: false }, { loadPhase: 'failed' })).toBe('nothing');
+    expect(shows({ health: 'loading', crashed: false })).toEqual({ kind: 'page' });
+    expect(cover({ health: 'unreachable', crashed: false, serverLive: false })).toBe('nothing');
   });
 
   it('shows the page on a live frame', () => {

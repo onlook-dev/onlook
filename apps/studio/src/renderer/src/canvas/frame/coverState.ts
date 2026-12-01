@@ -1,6 +1,5 @@
 import { isStartableCover, type FrameServerCover, type FrameShown } from '@studio/events';
 import type { StartDriver } from '../../server/startUnderWay.js';
-import type { FrameLoadPhase } from './frameLoad.js';
 
 export type CoverState = 'agent-starting' | 'studio-starting' | 'not-started' | 'stopped' | 'nothing' | 'page-failed' | 'page-crashed' | 'own-server' | 'port-taken' | 'container';
 
@@ -16,7 +15,6 @@ export interface FrameCoverView {
   hasLoaded: boolean;
   canAsk: boolean;
   startedBy: StartDriver;
-  loadPhase?: FrameLoadPhase;
 }
 
 const SERVER_COVER: Record<FrameServerCover, CoverState> = {
@@ -46,25 +44,27 @@ export function isAskableCover(cover: CoverState): cover is AskableCover {
   return ASKABLE.has(cover);
 }
 
-function coverFor(shown: Exclude<FrameShown, { kind: 'page' | 'quote' }>, view: FrameCoverView): CoverState | undefined {
+function coverFor(shown: Exclude<FrameShown, { kind: 'page' | 'quote' }>, startedBy: StartDriver): CoverState | undefined {
   switch (shown.kind) {
     case 'starting':
-      return view.startedBy === 'agent' ? 'agent-starting' : 'studio-starting';
+      return startedBy === 'agent' ? 'agent-starting' : 'studio-starting';
     case 'loading':
       return undefined;
     case 'cover':
       return SERVER_COVER[shown.cover];
     case 'load-failed':
       return 'page-failed';
+    case 'crashed':
+      return 'page-crashed';
     case 'unreachable':
-      return view.loadPhase === 'gone' ? 'page-crashed' : 'nothing';
+      return 'nothing';
   }
 }
 
 /** `shownOverFrame` decides what a frame shows; this names its cover and the buttons on it, Studio's own fix first. A loading frame keeps the plain ground (ONL-2960). */
 export function frameCover(shown: FrameShown, view: FrameCoverView): FrameShows {
   if (shown.kind === 'page' || shown.kind === 'quote') return shown;
-  const cover = coverFor(shown, view);
+  const cover = coverFor(shown, view.startedBy);
   if (cover === undefined) return { kind: 'page' };
   const fix = FIX[cover];
   const actions: CoverAction[] = fix === undefined ? [] : [fix];

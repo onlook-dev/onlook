@@ -776,7 +776,7 @@ function frameFactsUnderQuote(worktreePath: string, frameId: string): Omit<Frame
     pointedUrl: facts.targetUrl ?? facts.currentUrl,
     pendingHome: node.content.pendingHomeUrl !== undefined,
   });
-  return { health: facts.health, cover, serverLive, serverStarting, loadFailed: facts.loadFailed === true };
+  return { health: facts.health, cover, serverLive, serverStarting, loadFailed: facts.loadFailed === true, crashed: facts.crashed === true };
 }
 
 export function frameShowsPage(worktreePath: string, frameId: string): boolean {
