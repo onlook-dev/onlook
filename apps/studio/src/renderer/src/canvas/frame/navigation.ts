@@ -9,7 +9,7 @@ import {
 } from '../model.js';
 import type { InlineChatRecord } from '../inlinePlacement.js';
 import type { FrameOverlay } from '../readModel.js';
-import { frameLoadAfter, type FrameLoad, type FrameLoadEvent } from './frameLoad.js';
+import { frameLoadAfter, frameLoadReseated, type FrameLoad, type FrameLoadEvent } from './frameLoad.js';
 import {
   dropFrameSelections,
   isOriginChange,
@@ -122,15 +122,11 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
         facts?.mountUrl === 'about:blank';
       if (!facts || (!pendingCopy && !retired && (node === undefined || !spent))) return state;
       applied = true;
-      // The seat is new, so the Code panel's answers about the old one are stale (ONL-3407).
-      const load: FrameLoad = facts.load.phase === 'failed'
-        ? { phase: 'failed', navigation: facts.load.navigation + 1 }
-        : { phase: facts.load.phase, navigation: facts.load.navigation + 1 };
       // Rebuilt, not spread: a pending `target` must not outlive the seat it was aimed at.
       const next: FrameOverlay = {
         mountUrl: homeUrl,
         currentUrl: homeUrl,
-        load,
+        load: frameLoadReseated(facts.load),
         guestEpoch: Math.max(facts.guestEpoch ?? 0, node?.data.guestEpoch ?? 0) + 1,
         title: facts.title,
         canGoBack: facts.canGoBack,

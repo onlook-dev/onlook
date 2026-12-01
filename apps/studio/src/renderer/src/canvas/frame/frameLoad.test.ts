@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 
-import { FRAME_LOAD_SEED, frameHealthOf, frameLoadAfter, type FrameLoad, type FrameLoadEvent, type FrameLoadPhase } from './frameLoad.js';
+import { FRAME_LOAD_SEED, frameHealthOf, frameLoadAfter, frameLoadFailureOf, frameLoadReseated, type FrameLoad, type FrameLoadEvent, type FrameLoadPhase } from './frameLoad.js';
 import type { FrameLoadFailure } from './loadFailure.js';
 
 /** The navigation every seated phase sits on, so an advance is visible as `NAV + 1`. */
@@ -138,6 +138,42 @@ describe('the Frame load failure', () => {
   it('is built from the failing event, and a second failure replaces it', () => {
     const next = frameLoadAfter(PHASES.failed, MAIN_FAILURE);
     expect(next).toEqual({ phase: 'failed', navigation: NAV, failure: NEXT_FAILURE });
+  });
+});
+
+describe('the failure a Frame load carries', () => {
+  it('is the failed phase\'s own, and nothing on the other four', () => {
+    expect(frameLoadFailureOf(PHASES.failed)).toBe(SEATED_FAILURE);
+    for (const from of ['starting', 'loading', 'ready', 'gone'] as const) {
+      expect(frameLoadFailureOf(PHASES[from])).toBeUndefined();
+    }
+  });
+
+  it('is absent on a failed load that never had one', () => {
+    expect(frameLoadFailureOf(frameLoadAfter(PHASES.loading, ATTACHMENT_REFUSED))).toBeUndefined();
+  });
+});
+
+describe('a re-seated Frame load', () => {
+  it('advances the navigation from every phase and carries no failure', () => {
+    for (const from of COLUMNS) {
+      const next = frameLoadReseated(PHASES[from]);
+      expect(next.phase).toBe(from);
+      expect(next.navigation).toBe(NAV + 1);
+      expect('failure' in next).toBe(false);
+    }
+  });
+});
+
+describe('a refusal that repeats', () => {
+  it('returns the value it was given, so a Frame already failed by one is not written again', () => {
+    const refused = frameLoadAfter(PHASES.loading, ATTACHMENT_REFUSED);
+    expect(refused).toEqual({ phase: 'failed', navigation: NAV });
+    expect(frameLoadAfter(refused, ATTACHMENT_REFUSED)).toBe(refused);
+  });
+
+  it('still retires the failure of a Frame that failed with one', () => {
+    expect(frameLoadAfter(PHASES.failed, ATTACHMENT_REFUSED)).toEqual({ phase: 'failed', navigation: NAV });
   });
 });
 

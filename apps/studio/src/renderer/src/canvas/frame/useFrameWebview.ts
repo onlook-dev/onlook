@@ -197,14 +197,15 @@ export function useFrameWebview(
     if (!element) return;
 
     // The navigation getters throw until the guest is dom-ready.
-    function syncNavigation(): void {
+    function syncNavigation(knownUrl?: string): void {
       if (!element) return;
       try {
+        const url = knownUrl ?? element.getURL();
         // A revived guest sits on its mount URL until main hands it the page; reported, it would
         // swap the Frame's address and name for plumbing in the middle of a wake (ONL-2987).
-        if (isFrameMountUrl(element.getURL())) return;
+        if (isFrameMountUrl(url)) return;
         patchFrame(frameId, {
-          currentUrl: element.getURL(),
+          currentUrl: url,
           title: element.getTitle(),
           canGoBack: element.canGoBack(),
           canGoForward: element.canGoForward(),
@@ -229,15 +230,18 @@ export function useFrameWebview(
     };
 
     const onStopLoading = (): void => {
+      let url: string | undefined;
       let flags: Omit<Extract<FrameLoadEvent, { kind: 'did-stop-loading' }>, 'kind'>;
       try {
-        flags = { crashed: element.isCrashed(), onMountUrl: isFrameMountUrl(element.getURL()), mainFrameLoading: element.isLoadingMainFrame() };
+        const crashed = element.isCrashed();
+        url = element.getURL();
+        flags = { crashed, onMountUrl: isFrameMountUrl(url), mainFrameLoading: element.isLoadingMainFrame() };
       } catch {
         return;
       }
       noteLoad(frameId, { kind: 'did-stop-loading', ...flags });
       // Every stop, whatever the load did with it: the address sync has its own mount-address guard (ONL-2987).
-      syncNavigation();
+      syncNavigation(url);
     };
 
     const onNavigate = (): void => {

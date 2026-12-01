@@ -20,7 +20,7 @@ import {
   type ImageContent,
   type ServerEntryState,
 } from '@studio/events';
-import { FRAME_LOAD_SEED, frameHealthOf, type FrameLoad } from './frame/frameLoad.js';
+import { FRAME_LOAD_SEED, frameHealthOf, frameLoadFailureOf, type FrameLoad } from './frame/frameLoad.js';
 import { renderedCanvasText } from './text/placement.js';
 import {
   ARTIFACT_NODE_TYPE,
@@ -437,7 +437,7 @@ export function composeCanvasNodes(
 
           case 'browser': {
             const facts = overlay[node.id] ?? defaultOverlay(node);
-            const failure = facts.load.phase === 'failed' ? facts.load.failure : undefined;
+            const failure = frameLoadFailureOf(facts.load);
             const pointed = framePointedUrl(facts);
             const { cover, serverLive, serverStarting } = frameServerFacts(input.serverEntries, {
               pointedUrl: pointed,

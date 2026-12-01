@@ -8,7 +8,7 @@ import {
   type FrameFacts,
   type FrameFactsPush,
 } from '@studio/events';
-import { frameHealthOf } from './frame/frameLoad.js';
+import { frameHealthOf, frameLoadFailureOf } from './frame/frameLoad.js';
 import { useCanvasStore } from './store.js';
 import { canvasTransport } from './wire.js';
 
@@ -83,7 +83,7 @@ function pushFrameFacts(): void {
       ? { currentUrl: artifactPageUrl(node.content.artifactId, node.content.pagePath ?? ARTIFACT_FIRST_PAGE_PATH), health: guestIds.has(node.id) ? 'live' as const : 'loading' as const, title: node.content.title, loadFailed: false }
       : overlay === undefined
         ? undefined
-        : { currentUrl: overlay.currentUrl, health: frameHealthOf(overlay.load), title: overlay.title, loadFailed: overlay.load.phase === 'failed' && overlay.load.failure !== undefined };
+        : { currentUrl: overlay.currentUrl, health: frameHealthOf(overlay.load), title: overlay.title, loadFailed: frameLoadFailureOf(overlay.load) !== undefined };
     if (!facts) continue;
     const webContentsId = guestIds.get(node.id);
     frames.push({

@@ -8,7 +8,7 @@ import { resetCanvasStoreForTests, useCanvasStore } from '../store.js';
 import { connectCanvas } from '../connect.js';
 import type { FrameHealth } from '../model.js';
 import { defaultOverlay } from '../readModel.js';
-import { frameHealthOf, type FrameLoad } from './frameLoad.js';
+import { frameHealthOf, frameLoadFailureOf, type FrameLoad } from './frameLoad.js';
 import type { FrameLoadFailure } from './loadFailure.js';
 import { forgetFrameFacts } from '../frameFacts.js';
 import * as frameFacts from '../frameFacts.js';
@@ -52,7 +52,7 @@ const frameHealth = (): FrameHealth | undefined => {
 };
 const frameLoadFailure = (): FrameLoadFailure | undefined => {
   const load = useCanvasStore.getState().overlay[FRAME_ID]?.load;
-  return load?.phase === 'failed' ? load.failure : undefined;
+  return load === undefined ? undefined : frameLoadFailureOf(load);
 };
 /** A new main document: the navigation advances, which is what retires the previous one's failure. */
 const startFrameLoad = (): void => {

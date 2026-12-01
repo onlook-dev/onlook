@@ -29,7 +29,8 @@ export function frameLoadAfter(load: FrameLoad, event: FrameLoadEvent): FrameLoa
     case 'restart':
       return { phase: 'starting', navigation: load.navigation + 1 };
     case 'attachment-refused':
-      return load.phase === 'gone' ? load : { phase: 'failed', navigation: load.navigation };
+      if (load.phase === 'gone' || (load.phase === 'failed' && load.failure === undefined)) return load;
+      return { phase: 'failed', navigation: load.navigation };
     case 'did-start-navigation':
       if (!event.isMainFrame || event.isInPlace) return load;
       return { phase: 'loading', navigation: load.navigation + 1 };
@@ -67,4 +68,14 @@ export function frameHealthOf(load: FrameLoad): FrameHealth {
     case 'gone':
       return 'unreachable';
   }
+}
+
+export function frameLoadFailureOf(load: FrameLoad): FrameLoadFailure | undefined {
+  return load.phase === 'failed' ? load.failure : undefined;
+}
+
+/** A rehome seats the Frame on a new address, so the navigation advances and answers about the old seat read as stale (ONL-3407). */
+export function frameLoadReseated(load: FrameLoad): FrameLoad {
+  const navigation = load.navigation + 1;
+  return load.phase === 'failed' ? { phase: 'failed', navigation } : { phase: load.phase, navigation };
 }
