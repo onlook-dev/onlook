@@ -413,7 +413,6 @@ export function FrameNode({
         data-testid="frame-node"
         data-frame-health={effectiveHealth}
         data-server-cover={serverCover}
-        data-chrome={isBarShown ? 'visible' : 'hidden'}
         data-bar={barPhase}
         data-arriving={isArriving || undefined}
         // The resize controls and the hanging chrome anchor to this box; the transform plants the ⌥-drag source while React Flow moves its wrapper (ONL-2128).

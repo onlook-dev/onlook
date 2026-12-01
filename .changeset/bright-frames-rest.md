@@ -2,4 +2,4 @@
 "@studio/app": patch
 ---
 
-Frame labels leave nearby Frames clear at every zoom.
+A Frame's name label stays off the Frame above it, and the Frame you are working on keeps its controls.

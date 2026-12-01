@@ -1,10 +1,10 @@
 import { FRAME_CHROME_ABOVE, isChromeVisible } from './geometry.js';
 
-/** The ring is stroked outside the frame box, so the bar clears that too. */
-const RING = 2;
+/** A hair over the bar's own height, so it never lands on the ring the Frame above wears. */
+const MARGIN = 2;
 
 /** Screen px of clear space a bar needs above its Frame's top edge. */
-export const BAR_CLEARANCE = FRAME_CHROME_ABOVE + RING;
+export const BAR_CLEARANCE = FRAME_CHROME_ABOVE + MARGIN;
 
 export type FrameBarPhase =
   /** Drawn in the gap above the Frame, where the design puts it. */
@@ -70,7 +70,7 @@ const COVERABLE = new Set(['frame', 'artifact']);
 
 const MEASURED = new WeakMap<object, Map<string, number>>();
 
-/** Measured per layout, never per Frame per camera tick, which costs O(n²) on every pan and zoom (ONL-3413). */
+/** One pass per layout, shared: a camera tick reuses it, and a scan per Frame per update costs O(n²) (ONL-3413). */
 export function barClearances(nodes: readonly LayoutNode[]): Map<string, number> {
   const held = MEASURED.get(nodes);
   if (held !== undefined) return held;

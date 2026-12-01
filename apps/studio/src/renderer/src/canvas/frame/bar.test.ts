@@ -80,7 +80,7 @@ describe("a Frame bar's phase", () => {
     }
   });
 
-  // The send-back's first case: hiding the bar took the address, Reload, the menu and the drag handle with it.
+  // The bar carries the address, Reload, the menu and the handle the Frame is dragged by.
   it('stays with a selected or hovered Frame, at every zoom', () => {
     for (const zoom of [0.25, 0.46, 0.5]) {
       expect(frameBarPhase({ ...resting, zoom, isSelected: true })).toBe('shown');
@@ -88,7 +88,6 @@ describe("a Frame bar's phase", () => {
     }
   });
 
-  // The second: overlapping Frames left the top one with no reachable bar at any zoom.
   it('stands clear of a Frame it overlaps, and comes back for the Frame the pointer is on', () => {
     const overlapping = { ...resting, clearanceAbove: -160 };
     for (const zoom of [0.5, 1, 2]) {
@@ -98,7 +97,6 @@ describe("a Frame bar's phase", () => {
     }
   });
 
-  // The third: zooming out mid-edit dropped the typed address, and a drag lost the bar under the pointer.
   it('never leaves while the address is being edited or the Frame dragged by it', () => {
     for (const zoom of [0.25, 0.5, 1]) {
       expect(frameBarPhase({ ...resting, zoom, isEditingAddress: true })).toBe('shown');
