@@ -42,7 +42,7 @@ const RENDERER_GONE: FrameLoadEvent = { kind: 'render-process-gone' };
 /** One row per event case, one cell per phase in `COLUMNS` order, with what the row does to the navigation. */
 const TABLE: readonly (readonly [string, FrameLoadEvent, 0 | 1, readonly Outcome[]])[] = [
   ['restart', RESTART, 1, ['starting', 'starting', 'starting', 'starting', 'starting']],
-  ['release', RELEASE, 1, ['starting', 'starting', 'starting', 'unchanged', 'unchanged']],
+  ['release', RELEASE, 1, ['starting', 'starting', 'starting', 'starting', 'unchanged']],
   ['attachment refused', ATTACHMENT_REFUSED, 0, ['failed', 'failed', 'failed', 'unchanged', 'unchanged']],
   ['main navigation', MAIN_NAVIGATION, 1, ['loading', 'loading', 'loading', 'loading', 'loading']],
   ['navigation in place', IN_PLACE_NAVIGATION, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
@@ -64,10 +64,10 @@ const ADVANCING: readonly string[] = ['restart', 'release', 'main navigation'];
 
 const after = (load: FrameLoad, ...events: readonly FrameLoadEvent[]): FrameLoad => events.reduce(frameLoadAfter, load);
 
-it('releases live loads without retrying crashed or failed pages', () => {
+it('retries every released page but a crashed one, so a server that came back loads on wake', () => {
   for (const load of Object.values(PHASES)) {
     const next = frameLoadAfter(load, { kind: 'release' });
-    if (load.phase === 'gone' || load.phase === 'failed') expect(next).toBe(load);
+    if (load.phase === 'gone') expect(next).toBe(load);
     else expect(next).toEqual({ phase: 'starting', navigation: NAV + 1 });
   }
 });
@@ -103,7 +103,7 @@ describe('the Frame load navigation', () => {
     for (const [name, event] of EVENTS) {
       for (const from of COLUMNS) {
         const load: FrameLoad = PHASES[from];
-        expect(frameLoadAfter(load, event).navigation - load.navigation).toBe(ADVANCING.includes(name) && !(name === 'release' && (from === 'failed' || from === 'gone')) ? 1 : 0);
+        expect(frameLoadAfter(load, event).navigation - load.navigation).toBe(ADVANCING.includes(name) && !(name === 'release' && from === 'gone') ? 1 : 0);
       }
     }
   });

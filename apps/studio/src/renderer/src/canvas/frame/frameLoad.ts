@@ -2,7 +2,7 @@ import type { FrameHealth } from '@studio/events';
 
 import type { FrameLoadFailure } from './loadFailure.js';
 
-/** `navigation` is the n-th load this Frame has started; a restart and a main-frame navigation each begin one (ONL-3407). */
+/** `navigation` is the n-th load this Frame has started; a restart, a release and a main-frame navigation each begin one (ONL-3407). */
 export type FrameLoad =
   | { readonly phase: 'starting' | 'loading' | 'ready' | 'gone'; readonly navigation: number }
   | { readonly phase: 'failed'; readonly navigation: number; readonly failure?: FrameLoadFailure };
@@ -29,11 +29,17 @@ export function frameLoadIsTerminal(load: FrameLoad): boolean {
   return load.phase === 'failed' || load.phase === 'gone';
 }
 
+/** A load on its way: the page the Frame will show has not arrived, so nothing it paints is that page yet (ONL-3414). */
+export function frameLoadIsPending(phase: FrameLoadPhase): boolean {
+  return phase === 'starting' || phase === 'loading';
+}
+
 /** An ending the Frame has already reached adds nothing, so only an event naming a new failure moves it (ONL-3407). */
 export function frameLoadAfter(load: FrameLoad, event: FrameLoadEvent): FrameLoad {
   switch (event.kind) {
+    // Only a crashed page wakes into its card: every other phase retries, so a server that came back loads (ONL-3414).
     case 'release':
-      return frameLoadIsTerminal(load) ? load : { phase: 'starting', navigation: load.navigation + 1 };
+      return load.phase === 'gone' ? load : { phase: 'starting', navigation: load.navigation + 1 };
     case 'restart':
       return { phase: 'starting', navigation: load.navigation + 1 };
     case 'attachment-refused':

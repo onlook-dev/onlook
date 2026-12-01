@@ -14,17 +14,20 @@ export function beforeTabFramesDiscarded(capture: CapturePicture): () => void {
   return () => { beforeDiscard.delete(capture); };
 }
 
+/** One discard or wake: a staged picture is applied only while its own run is the one still going (ONL-2987). */
+type FramesRun = { phase: 'capturing' | 'applying' | 'settled' | 'cancelled'; controller: AbortController };
+
 export function installTabFrames(): void {
-  let current: { request: number; phase: 'capturing' | 'applying' | 'settled' | 'cancelled'; controller: AbortController } | undefined;
+  let latest: FramesRun | undefined;
   studio().onTabFrames(async ({ discarded, request }) => {
-    if (current) {
-      current.phase = 'cancelled';
-      current.controller.abort();
+    if (latest !== undefined && latest.phase !== 'settled') {
+      latest.phase = 'cancelled';
+      latest.controller.abort();
     }
-    const run = { request, phase: discarded ? 'capturing' as const : 'applying' as const, controller: new AbortController() };
-    current = run;
+    const run: FramesRun = { phase: discarded ? 'capturing' : 'applying', controller: new AbortController() };
+    latest = run;
     const pictures: (() => void)[] = [];
-    if (discarded) {
+    const staged = async (): Promise<boolean> => {
       const { controller } = run;
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
@@ -36,9 +39,10 @@ export function installTabFrames(): void {
       ]);
       clearTimeout(timer);
       controller.abort();
-      if (current !== run) return;
-    }
-    current.phase = 'applying';
+      return run.phase !== 'cancelled';
+    };
+    if (run.phase === 'capturing' && !await staged()) return;
+    run.phase = 'applying';
     flushSync(() => {
       if (discarded) {
         for (const picture of pictures) picture();
@@ -60,7 +64,7 @@ export function installTabFrames(): void {
         useTabFrames.setState((previous) => ({ discarded, epoch: previous.epoch + (previous.discarded ? 1 : 0) }));
       }
     });
-    current.phase = 'settled';
+    run.phase = 'settled';
     studio().tabFramesApplied(request);
   });
 }

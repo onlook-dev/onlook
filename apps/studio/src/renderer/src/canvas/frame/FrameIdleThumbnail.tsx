@@ -15,11 +15,11 @@ function pictureAfter(phase: PicturePhase, event: PictureEvent): PicturePhase {
   }
 }
 
-export function FrameIdleThumbnail({ thumbnail, reveal = 'fade' }: { thumbnail: string | null; reveal?: Reveal }): React.JSX.Element | null {
-  return thumbnail === null ? null : <FrameIdlePicture key={thumbnail} thumbnail={thumbnail} reveal={reveal} />;
+export function FrameIdleThumbnail({ thumbnail, reveal = 'fade', onDecodeFailed }: { thumbnail: string | null; reveal?: Reveal; onDecodeFailed?: () => void }): React.JSX.Element | null {
+  return thumbnail === null ? null : <FrameIdlePicture key={thumbnail} thumbnail={thumbnail} reveal={reveal} onDecodeFailed={onDecodeFailed} />;
 }
 
-function FrameIdlePicture({ thumbnail, reveal }: { thumbnail: string; reveal: Reveal }): React.JSX.Element {
+function FrameIdlePicture({ thumbnail, reveal, onDecodeFailed }: { thumbnail: string; reveal: Reveal; onDecodeFailed?: () => void }): React.JSX.Element {
   const [phase, transition] = useReducer(pictureAfter, 'decoding');
   const image = useRef<HTMLImageElement | null>(null);
   const moving = useCameraMotion((state) => state.moving);
@@ -42,7 +42,8 @@ function FrameIdlePicture({ thumbnail, reveal }: { thumbnail: string; reveal: Re
       onLoad={() => {
         transition({ kind: 'loaded', moving: useCameraMotion.getState().moving });
       }}
-      onError={() => { transition({ kind: 'failed' }); }}
+      // A picture the browser cannot draw is invisible, so the Frame takes it down rather than cover its page with it (ONL-3414).
+      onError={() => { transition({ kind: 'failed' }); onDecodeFailed?.(); }}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', objectPosition: 'left top', opacity: phase === 'visible' ? 1 : 0, ...(reveal === 'immediate' ? { transition: 'none' } : {}) }}
     />
   );

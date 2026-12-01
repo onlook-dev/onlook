@@ -20,6 +20,16 @@ it('reveals a waking picture without blending it over the empty guest', async ()
   expect(image.style.opacity).toBe('1');
 });
 
+it('tells its Frame when a picture will not decode', async () => {
+  let failures = 0;
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<FrameIdleThumbnail thumbnail="data:image/png;base64,torn" onDecodeFailed={() => { failures += 1; }} />); });
+  await act(async () => { container!.querySelector('img')!.dispatchEvent(new Event('error')); });
+  expect(failures).toBe(1);
+});
+
 it('cancels a replaced picture and ignores a late load after decode failure', async () => {
   const dispatch = HTMLImageElement.prototype.dispatchEvent;
   const spy = spyOn(HTMLImageElement.prototype, 'dispatchEvent').mockImplementation(function (this: HTMLImageElement, event: Event) {

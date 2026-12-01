@@ -6,18 +6,32 @@ import { useCameraMotion } from '../cameraMotion.js';
 import { beforeTabFramesDiscarded } from './tabFrames.js';
 import { studio } from '../../bridge.js';
 import type { FrameLoadPhase } from './frameLoad.js';
+import { idlePictureAfter, idlePictureValue, idlePictureWaitLeft, NO_IDLE_PICTURE, type IdlePicture, type IdlePictureEvent } from './idlePicture.js';
 
-type ActivityRun = { phase: 'scheduled' | 'requesting' | 'waiting-paint' | 'settled' | 'cancelled'; revision: number };
+/** One poll of the Frame's activity: `revision` owns each answer, and a torn-down effect cancels the run (ONL-3414). */
+type ActivityRun = { phase: 'running' | 'cancelled'; revision: number; timer?: ReturnType<typeof setTimeout> };
 
-export function useFrameIdle(ref: RefObject<WebviewTag | null>, idle: boolean, instance: number | string, hasGuest: boolean, pictureKey = instance, seen = true, loadPhase: FrameLoadPhase = 'ready'): string | null {
-  const [thumbnail, renderThumbnail] = useState<{ instance: number | string; value: string | null } | null>(null);
-  const retained = useRef<typeof thumbnail>(null);
-  const setThumbnail = useCallback((next: typeof thumbnail) => {
-    if (retained.current?.instance === next?.instance && retained.current?.value === next?.value) return;
-    retained.current = next;
-    renderThumbnail(next);
+export interface FrameIdleFacts {
+  readonly idle: boolean;
+  readonly instance: number | string;
+  readonly hasGuest: boolean;
+  readonly pictureKey?: number | string;
+  readonly seen?: boolean;
+  readonly loadPhase?: FrameLoadPhase;
+}
+
+export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance, hasGuest, pictureKey = instance, seen = true, loadPhase = 'ready' }: FrameIdleFacts): { picture: string | null; pictureFailed: () => void } {
+  const [shown, render] = useState<IdlePicture>(NO_IDLE_PICTURE);
+  const picture = useRef<IdlePicture>(NO_IDLE_PICTURE);
+  const transition = useCallback((event: IdlePictureEvent): IdlePicture => {
+    const next = idlePictureAfter(picture.current, event);
+    if (next !== picture.current) {
+      picture.current = next;
+      render(next);
+    }
+    return next;
   }, []);
-  const captureRevision = useRef(0);
+  const pictureFailed = useCallback(() => { transition({ kind: 'decode-failed' }); }, [transition]);
   // A discard waits for every Frame in the Tab, so one Frame's picture can be staged across another's
   // navigation; applied then, it would cover the page that replaced it (ONL-2987).
   const navigation = useRef(0);
@@ -39,59 +53,60 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, idle: boolean, i
     if (!guest || !studio()?.framePicture) return;
     const capturedAt = navigation.current;
     try {
-      const picture = await studio().framePicture({ webContentsId: guest.getWebContentsId() });
-      if (!signal.aborted && navigation.current === capturedAt && typeof picture === 'string') return () => {
+      const value = await studio().framePicture({ webContentsId: guest.getWebContentsId() });
+      if (!signal.aborted && navigation.current === capturedAt && typeof value === 'string') return () => {
         if (ref.current !== guest || navigation.current !== capturedAt) return;
-        captureRevision.current += 1;
-        setThumbnail({ instance: pictureKey, value: picture });
+        transition({ kind: 'captured', key: pictureKey, value });
       };
     } catch (error) {
       ignoreRefusal('canvas', 'frame picture')(error);
     }
-  }), [ref, pictureKey, setThumbnail]);
+  }), [ref, pictureKey, transition]);
   useEffect(() => {
     const guest = ref.current;
     if (!guest || !studio()?.frameIdle) return;
-    const run: ActivityRun = { phase: 'settled', revision: 0 };
-    const current = (revision: number): boolean => run.phase !== 'cancelled' && run.revision === revision;
-    let timer: ReturnType<typeof setTimeout> | undefined;
+    const run: ActivityRun = { phase: 'running', revision: 0 };
+    const owns = (revision: number): boolean => run.phase === 'running' && run.revision === revision;
     const schedule = (delay: number): void => {
-      clearTimeout(timer);
-      if (run.phase === 'cancelled') return;
-      run.phase = 'scheduled';
-      timer = setTimeout(() => { void request(); }, delay);
+      clearTimeout(run.timer);
+      if (run.phase === 'running') run.timer = setTimeout(() => { void request(); }, delay);
     };
     const request = async (): Promise<void> => {
-      const requestedRevision = ++run.revision;
-      run.phase = 'requesting';
-      const requestedCapture = captureRevision.current;
+      const revision = ++run.revision;
+      const staged = picture.current;
       try {
         const result = await studio().frameIdle({ webContentsId: guest.getWebContentsId(), idle, moving: useCameraMotion.getState().moving, seen });
-        if (!current(requestedRevision) || requestedCapture !== captureRevision.current || useCameraMotion.getState().moving) return;
-        run.phase = 'settled';
+        if (!owns(revision) || picture.current !== staged || useCameraMotion.getState().moving) return;
         let soonest = result.paused !== idle ? (idle ? 5000 : 1000) : undefined;
         // A pause with no picture of its own keeps the one it has: dropping a cover is the wake's job, after paint.
-        if (result.paused) { if (result.thumbnail !== undefined) setThumbnail({ instance: pictureKey, value: result.thumbnail }); }
-        else {
-          const hasPicture = retained.current?.instance === pictureKey && retained.current.value !== null;
-          if (hasPicture && loadPhase !== 'ready') return;
-          run.phase = 'waiting-paint';
-          const painted = !hasPicture || studio().framePicture === undefined || await studio().framePicture({ webContentsId: guest.getWebContentsId(), afterPaint: true }) !== null;
-          if (!current(requestedRevision) || requestedCapture !== captureRevision.current) return;
-          run.phase = 'settled';
-          if (painted) setThumbnail({ instance: pictureKey, value: null });
-          else soonest = Math.min(soonest ?? 250, 250);
+        if (result.paused) {
+          if (result.thumbnail !== undefined) transition(result.thumbnail === null ? { kind: 'dropped' } : { kind: 'captured', key: pictureKey, value: result.thumbnail });
+        } else {
+          const woken = transition({ kind: 'load', phase: loadPhase, now: Date.now() });
+          // A load on its way answers for itself, so the only look this phase schedules is the one its wait ends on.
+          if (woken.phase === 'waking') {
+            const left = idlePictureWaitLeft(woken, Date.now()) ?? 0;
+            soonest = Math.min(soonest ?? left, left);
+          }
+          if (woken.phase === 'waiting-paint') {
+            const painted = studio().framePicture === undefined || await studio().framePicture({ webContentsId: guest.getWebContentsId(), afterPaint: true }) !== null;
+            if (!owns(revision) || picture.current !== woken) return;
+            // The slower idle retry cannot take this one's place, or a picture waiting on paint stays up for its delay.
+            if (transition(painted ? { kind: 'painted' } : { kind: 'paint-missing', now: Date.now() }).phase === 'waiting-paint') soonest = Math.min(soonest ?? 250, 250);
+          }
         }
         if (soonest !== undefined) schedule(soonest);
       } catch (error) {
         ignoreRefusal('canvas', 'frame activity')(error);
-        if (!current(requestedRevision)) return;
+        if (!owns(revision)) return;
+        // A refusal is no answer either, so a picture already on the wake's clock runs its wait down (ONL-3414).
+        transition({ kind: 'paint-missing', now: Date.now() });
         schedule(idle ? 5000 : 1000);
       }
     };
     const ready = (): void => {
       run.revision += 1;
-      if (timer !== undefined) clearTimeout(timer);
+      clearTimeout(run.timer);
       if (idle && !useCameraMotion.getState().moving) schedule(750);
       else void request();
     };
@@ -101,8 +116,8 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, idle: boolean, i
       run.phase = 'cancelled';
       unbind();
       unsubscribe();
-      clearTimeout(timer);
+      clearTimeout(run.timer);
     };
-  }, [ref, idle, seen, instance, hasGuest, pictureKey, loadPhase, setThumbnail]);
-  return thumbnail?.instance === pictureKey ? thumbnail.value : null;
+  }, [ref, idle, seen, instance, hasGuest, pictureKey, loadPhase, transition]);
+  return { picture: idlePictureValue(shown, pictureKey), pictureFailed };
 }

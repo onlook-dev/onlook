@@ -497,6 +497,33 @@ it('does not lift a released picture when dom-ready arrives before the replaceme
   expect(container.querySelector('img')).toBeNull();
 });
 
+it('retries a Frame whose server was down when its Tab went idle', async () => {
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => afterPaint ? true : 'data:image/png;base64,last-page' };
+  await loaded(await mount());
+  await act(async () => { failFrameLoad(); });
+  expect(frameLoad().phase).toBe('failed');
+  expect(container.querySelector('webview')).toBeNull();
+  await discard(true);
+  await discard(false);
+  expect(frameLoad().phase).toBe('starting');
+  const replacement = guests.at(-1)!;
+  expect(container.querySelector('webview')).toBe(replacement.element);
+  await loaded(replacement);
+  expect(frameHealth()).toBe('live');
+});
+
+it('takes down a picture the browser cannot draw and names the load again', async () => {
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => afterPaint ? null : 'data:image/png;base64,last-page' };
+  await loaded(await mount());
+  await discard(true);
+  await discard(false);
+  const picture = container.querySelector('img')!;
+  expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
+  await act(async () => { picture.dispatchEvent(new Event('error')); });
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('[data-testid="frame-loading"]')).not.toBeNull();
+});
+
 it('an explicit refresh does not reuse the released guest picture', async () => {
   window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => afterPaint ? null : 'data:image/png;base64,last-page' };
   const initial = await mount();
