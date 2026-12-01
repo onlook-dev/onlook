@@ -64,7 +64,7 @@ describe('GitHub import boundary', () => {
     ]);
   });
 
-  test('the account that replaced the one mid-clone is told once, and the one that pressed Clone never is', async () => {
+  test('the account that replaced the one mid-clone is told, and the one that pressed Clone never is', async () => {
     const answer = deferred<CloneResult>();
     const flow = fixture({ clone: () => answer.promise });
     await flow.select();
