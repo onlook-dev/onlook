@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { frameServerFacts, shownOverArtifact, shownOverFrame, type FrameShownFacts } from './frame-shown.js';
 import { originForPort, type ServerEntryState } from './server.js';
 
-const healthy: FrameShownFacts = { health: 'live', cover: undefined, serverLive: true, serverStarting: false, loadFailed: false, quote: undefined, turnRunning: false };
+const healthy: FrameShownFacts = { health: 'live', cover: undefined, serverLive: true, serverStarting: false, loadFailed: false, crashed: false, quote: undefined, turnRunning: false };
 const quoted: FrameShownFacts = { ...healthy, quote: 'A bakery site' };
 
 describe('what Studio shows in a frame (ONL-2960)', () => {
@@ -15,6 +15,9 @@ describe('what Studio shows in a frame (ONL-2960)', () => {
     ['a named load failure when the server answered', { ...healthy, health: 'unreachable', loadFailed: true }, { kind: 'load-failed' }],
     ['the recovery card when the server is not answering either', { ...healthy, health: 'unreachable', loadFailed: true, serverLive: false }, { kind: 'unreachable' }],
     ['the recovery card when nothing named the failure', { ...healthy, health: 'unreachable' }, { kind: 'unreachable' }],
+    ['the crash when the page’s own process is gone', { ...healthy, health: 'unreachable', crashed: true }, { kind: 'crashed' }],
+    ['the crash whether or not the server answered', { ...healthy, health: 'unreachable', crashed: true, serverLive: false }, { kind: 'crashed' }],
+    ['the server cover ahead of a crash behind it', { ...healthy, health: 'unreachable', crashed: true, cover: 'dead' }, { kind: 'cover', cover: 'dead' }],
   ] as const)('shows %s', (_case, facts, shown) => {
     expect(shownOverFrame(facts)).toEqual(shown);
   });
@@ -37,6 +40,7 @@ describe('what Studio shows in a frame (ONL-2960)', () => {
     ['the user’s own server', { cover: 'users-own' }],
     ['a page that is not answering', { health: 'unreachable' }],
     ['a page that failed to load', { health: 'unreachable', loadFailed: true }],
+    ['a page whose process crashed', { health: 'unreachable', crashed: true }],
   ] as const)('puts the quote over %s while its turn runs, and yields to it after', (_case, broken) => {
     expect(shownOverFrame({ ...quoted, ...broken, turnRunning: true }).kind).toBe('quote');
     expect(shownOverFrame({ ...quoted, ...broken, turnRunning: false }).kind).not.toBe('quote');

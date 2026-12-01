@@ -207,9 +207,10 @@ export function FrameNode({
   const under = frameUnderQuote(shownFacts);
   const coversOn = useFlag('frame-covers');
   const older = olderCover({ serverCover, serverStarting: data.serverStarting === true, health: data.health, serverLive: data.serverLive === true, loadFailure: data.loadFailure });
-  const isDead = coversOn ? under.kind === 'load-failed' || under.kind === 'unreachable' : older.isDead;
+  const isDead = coversOn ? under.kind === 'load-failed' || under.kind === 'unreachable' || under.kind === 'crashed' : older.isDead;
   const canAsk = useAgentStore(canSubmitPrompt);
-  const recoveryDetail = t(serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
+  const pageCrashed = under.kind === 'crashed';
+  const recoveryDetail = t(pageCrashed ? 'frame.covers.pageCrashed.body' : serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
   const recoveryAsk = useRecoveryAsk(id);
 
   const [hasSettled, setHasSettled] = useState(data.health !== 'loading');
@@ -217,7 +218,7 @@ export function FrameNode({
   const unreachable = data.health === 'unreachable';
   const [failedGuest, setFailedGuest] = useState({ unreachable, attempt, target: data.target });
   if (failedGuest.unreachable !== unreachable) setFailedGuest({ unreachable, attempt, target: data.target });
-  const suspended = under.kind === 'unreachable' && (!failedGuest.unreachable || (failedGuest.attempt === attempt && failedGuest.target === data.target));
+  const suspended = (under.kind === 'unreachable' || under.kind === 'crashed') && (!failedGuest.unreachable || (failedGuest.attempt === attempt && failedGuest.target === data.target));
   // An arriving Frame flies without its page: a heavy load mid-flight stutters the film, so the guest mounts when it lands.
   const canMountGuest = serverCover === undefined && !discarded && !isArriving;
   const hasGuest = canMountGuest && !suspended;
@@ -605,6 +606,7 @@ export function FrameNode({
               frameId={id}
               url={recoveryUrl}
               detail={recoveryDetail}
+              {...(pageCrashed ? { title: t('frame.covers.pageCrashed.title') } : {})}
               scale={scale}
               onRestart={recover}
             />

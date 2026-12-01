@@ -53,7 +53,7 @@ const LEVELS = new Set(['log', 'warning', 'error']);
 
 function readFacts(value: unknown): FrameFacts | undefined {
   if (!isRecord(value)) return undefined;
-  const { id, currentUrl, health, title, webContentsId, targetUrl, loadFailed } = value;
+  const { id, currentUrl, health, title, webContentsId, targetUrl, loadFailed, crashed } = value;
   if (typeof id !== 'string' || id === '') return undefined;
   if (typeof currentUrl !== 'string') return undefined;
   if (typeof health !== 'string' || !HEALTHS.has(health)) return undefined;
@@ -70,6 +70,7 @@ function readFacts(value: unknown): FrameFacts | undefined {
   }
   if (typeof targetUrl === 'string' && targetUrl !== '') facts.targetUrl = targetUrl;
   if (loadFailed === true) facts.loadFailed = true;
+  if (crashed === true) facts.crashed = true;
   return facts;
 }
 

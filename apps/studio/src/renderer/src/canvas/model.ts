@@ -2,6 +2,7 @@ import type { Node } from '@xyflow/react';
 import { localPort, originForPort, type CanvasTextSize, type FrameHealth } from '@studio/events';
 import type { FrameServerCover, FrameShownFacts } from '@studio/events';
 import type { FrameLoadFailure } from './frame/loadFailure.js';
+import type { FrameLoadPhase } from './frame/frameLoad.js';
 
 export type { FrameHealth } from '@studio/events';
 
@@ -13,6 +14,7 @@ export interface FrameNodeData extends Record<string, unknown> {
   currentUrl: string;
   /** Derived from `FrameOverlay.load`, which owns this frame's load state (ONL-3407). */
   health: FrameHealth;
+  loadPhase?: FrameLoadPhase;
   /** A requested navigation, not where the guest is; `seq` keys the consuming effect, so a repeat request for the same URL still fires (ONL-1884). */
   target?: { url: string; seq: number };
   title: string;
@@ -193,6 +195,7 @@ export function frameShownFacts(data: FrameNodeData): FrameShownFacts {
     serverLive: data.serverLive === true,
     serverStarting: data.serverStarting === true,
     loadFailed: data.loadFailure !== undefined,
+    crashed: data.loadPhase === 'gone',
     quote: data.quote,
     turnRunning: data.quoteTurnRunning === true,
   };

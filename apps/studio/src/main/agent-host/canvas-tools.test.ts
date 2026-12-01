@@ -496,7 +496,7 @@ describe('a sink that said no is an error result (ONL-2304)', () => {
       return result.content.flatMap((part) => (part.type === 'text' && part.text !== undefined ? [part.text] : [])).join(' ');
     };
     const every: FrameShown[] = [
-      { kind: 'quote', quote: 'A bakery site' }, { kind: 'loading' }, { kind: 'starting' }, { kind: 'load-failed' }, { kind: 'unreachable' },
+      { kind: 'quote', quote: 'A bakery site' }, { kind: 'loading' }, { kind: 'starting' }, { kind: 'load-failed' }, { kind: 'unreachable' }, { kind: 'crashed' },
       ...(['non-started', 'dead', 'users-own', 'occupied', 'container'] as const).map((cover): FrameShown => ({ kind: 'cover', cover })),
     ];
     for (const shown of every) expect({ shown, said: /cover|quote/i.test(await said(shown)) }).toEqual({ shown, said: false });

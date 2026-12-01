@@ -45,6 +45,8 @@
   "frame.covers.nothing.body": "{url} から応答がありませんでした。",
   "frame.covers.pageFailed.title": "ページを開きましょう",
   "frame.covers.pageFailed.body": "{url} は {reason} で失敗しました。アプリは引き続き実行中です。",
+  "frame.covers.pageCrashed.title": "ページが停止しました",
+  "frame.covers.pageCrashed.body": "ページがクラッシュしました。再起動で開けます。",
   "frame.covers.ownServer.title": "サーバーが実行されていません",
   "frame.covers.ownServer.body": "{url} は Onlook が起動したものではありません。再接続するには、実行した場所で再起動してください。",
   "frame.covers.portTaken.title": "ポート {port} は使用中です",

@@ -58,10 +58,11 @@ export function useRecoveryAsk(frameId: string): { ask: (request: RecoveryAskReq
   return { ask: (request) => { void send(request); }, sending, failed };
 }
 
-export function FrameRecovery({ frameId, url, detail, onRestart, scale = 1 }: {
+export function FrameRecovery({ frameId, url, detail, title, onRestart, scale = 1 }: {
   frameId: string;
   url: string;
   detail: string;
+  title?: string;
   onRestart: () => void;
   scale?: number;
 }): React.JSX.Element {
@@ -69,14 +70,15 @@ export function FrameRecovery({ frameId, url, detail, onRestart, scale = 1 }: {
   const restarting = useServerStore((state) => state.pending);
   const { ask, sending, failed } = useRecoveryAsk(frameId);
 
-  return <FrameRecoverySurface detail={detail} scale={scale} canAsk={canAsk} sending={sending} restarting={restarting} failed={failed} onAsk={() => ask({ text: t('frame.recovery.prompt', { url, reason: detail }) })} onRestart={() => {
+  return <FrameRecoverySurface title={title} detail={detail} scale={scale} canAsk={canAsk} sending={sending} restarting={restarting} failed={failed} onAsk={() => ask({ text: t('frame.recovery.prompt', { url, reason: detail }) })} onRestart={() => {
     studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
     onRestart();
   }} />;
 }
 
-export function FrameRecoverySurface({ detail, scale = 1, canAsk = true, sending = false, restarting = false, failed = false, onAsk, onRestart }: {
+export function FrameRecoverySurface({ detail, title, scale = 1, canAsk = true, sending = false, restarting = false, failed = false, onAsk, onRestart }: {
   detail: string;
+  title?: string | undefined;
   scale?: number;
   canAsk?: boolean;
   sending?: boolean;
@@ -90,9 +92,9 @@ export function FrameRecoverySurface({ detail, scale = 1, canAsk = true, sending
       <div className="frame-failure" style={{ width: `${String(100 / scale)}%`, height: `${String(100 / scale)}%`, transform: `scale(${String(scale)})` }}>
         <VStack gap={3} align="center" className="frame-failure-card">
           <span className="frame-failure-glyph"><Icon icon={WindowGlyph} /></span>
-          <Text type="label" justify="center" className="frame-failure-title">{t('frame.health.failed.title')}</Text>
+          <Text type="label" justify="center" className="frame-failure-title">{title ?? t('frame.health.failed.title')}</Text>
           <Text type="supporting" color="secondary" justify="center" className="frame-failure-detail">{detail}</Text>
-          <VStack gap={2} align="center" className="frame-failure-action nodrag nopan" style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()}>
+          <VStack gap={2} align="center" className="frame-failure-action nodrag nopan" style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
             <Button size="sm" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />
             <Button size="sm" variant="secondary" label={t(restarting ? 'canvas.run.starting' : 'frame.recovery.restart')} isDisabled={restarting} onClick={onRestart} />
           </VStack>

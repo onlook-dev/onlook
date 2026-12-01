@@ -1,7 +1,7 @@
 import { isStartableCover, type FrameServerCover, type FrameShown } from '@studio/events';
 import type { StartDriver } from '../../server/startUnderWay.js';
 
-export type CoverState = 'agent-starting' | 'studio-starting' | 'not-started' | 'stopped' | 'nothing' | 'page-failed' | 'own-server' | 'port-taken' | 'container';
+export type CoverState = 'agent-starting' | 'studio-starting' | 'not-started' | 'stopped' | 'nothing' | 'page-failed' | 'page-crashed' | 'own-server' | 'port-taken' | 'container';
 
 export type CoverAction = 'start' | 'restart' | 'try-again' | 'back' | 'ask-agent';
 
@@ -30,6 +30,7 @@ const FIX: Partial<Record<CoverState, CoverAction>> = {
   stopped: 'restart',
   nothing: 'try-again',
   'page-failed': 'back',
+  'page-crashed': 'restart',
 };
 
 export type AskableCover = 'not-started' | 'stopped' | 'nothing';
@@ -37,7 +38,7 @@ export type AskableCover = 'not-started' | 'stopped' | 'nothing';
 const ASKABLE: ReadonlySet<CoverState> = new Set<AskableCover>(['not-started', 'stopped', 'nothing']);
 
 /** A failure cover sits over the guest's own error page, so it never waits. */
-const SHOWS_AT_ONCE: ReadonlySet<CoverState> = new Set<CoverState>(['nothing', 'page-failed']);
+const SHOWS_AT_ONCE: ReadonlySet<CoverState> = new Set<CoverState>(['nothing', 'page-failed', 'page-crashed']);
 
 export function isAskableCover(cover: CoverState): cover is AskableCover {
   return ASKABLE.has(cover);
@@ -53,6 +54,8 @@ function coverFor(shown: Exclude<FrameShown, { kind: 'page' | 'quote' }>, starte
       return SERVER_COVER[shown.cover];
     case 'load-failed':
       return 'page-failed';
+    case 'crashed':
+      return 'page-crashed';
     case 'unreachable':
       return 'nothing';
   }

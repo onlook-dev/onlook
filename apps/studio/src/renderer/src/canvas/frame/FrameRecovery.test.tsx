@@ -25,15 +25,23 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount(onRestart = () => {}) {
+async function mount(onRestart = () => {}, title?: string) {
   window.studio = { ...originalBridge, telemetryEvent: () => {} };
   useAgentStore.setState({ hasSession: true, connection: { status: 'ok' } });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  await act(async () => root!.render(<FrameRecovery frameId="broken" url="http://localhost:3000/page" detail="Nothing answered" onRestart={onRestart} />));
+  await act(async () => root!.render(<FrameRecovery frameId="broken" url="http://localhost:3000/page" detail="Nothing answered" {...(title === undefined ? {} : { title })} onRestart={onRestart} />));
   return [...container.querySelectorAll('button')];
 }
+
+it('names a crashed page while keeping Restart usable (ONL-3412)', async () => {
+  let restarts = 0;
+  const buttons = await mount(() => { restarts += 1; }, 'Your page stopped');
+  expect(container!.querySelector('.frame-failure-title')?.textContent).toBe('Your page stopped');
+  await act(async () => buttons[1]!.click());
+  expect(restarts).toBe(1);
+});
 
 it('offers both recovery actions and restarts only on a press', async () => {
   let restarts = 0;

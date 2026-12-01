@@ -6,6 +6,8 @@ import { FrameNode } from '../../canvas/frame/FrameNode.js';
 import { SetupFailureCardView } from '../../canvas/SetupFailureCard.js';
 import type { SetupFailureCard } from '../../canvas/failureCentre.js';
 import { FrameCover, type CoverBand } from '../../canvas/frame/FrameCover.js';
+import { FrameRecoverySurface } from '../../canvas/frame/FrameRecovery.js';
+import { t } from '@studio/i18n';
 import { shownOverFrame, type FrameShownFacts } from '@studio/events';
 import { frameCover, type CoverState } from '../../canvas/frame/coverState.js';
 import { seedFlags } from '../../flags/store.js';
@@ -23,6 +25,7 @@ const HEALTHY: FrameShownFacts = {
   serverLive: true,
   serverStarting: false,
   loadFailed: false,
+  crashed: false,
   quote: undefined,
   turnRunning: false,
 };
@@ -34,6 +37,7 @@ const FACTS: Record<CoverState, Partial<FrameShownFacts>> = {
   stopped: { cover: 'dead' },
   nothing: { health: 'unreachable', serverLive: false },
   'page-failed': { health: 'unreachable', loadFailed: true },
+  'page-crashed': { health: 'unreachable', crashed: true },
   'own-server': { cover: 'users-own' },
   'port-taken': { cover: 'occupied' },
   container: { cover: 'container' },
@@ -190,6 +194,25 @@ export const FRAME_COVERS: Category = {
   id: 'covers',
   title: 'Frame covers',
   stories: [
+    {
+      id: 'canvas-frame-crash',
+      title: 'Crashed page',
+      render: () => <Cover state="page-crashed" {...BAND_SIZE.full} />,
+    },
+    ...[
+      { id: 'legacy', props: {} },
+      { id: 'unavailable', props: { canAsk: false } },
+      { id: 'ask-failed', props: { failed: true } },
+      { id: 'restarting', props: { restarting: true } },
+    ].map(({ id, props }) => ({
+      id: `canvas-frame-crash-${id}`,
+      title: `Crashed page recovery, ${id}`,
+      render: () => (
+        <div style={{ position: 'relative', width: 640, height: 400 }}>
+          <FrameRecoverySurface {...props} title={t('frame.covers.pageCrashed.title')} detail={t('frame.covers.pageCrashed.body')} onAsk={noop} onRestart={noop} />
+        </div>
+      ),
+    })),
     ...[
       { state: 'fit', zoom: 0.46 },
       { state: 'quarter', zoom: 0.25 },
