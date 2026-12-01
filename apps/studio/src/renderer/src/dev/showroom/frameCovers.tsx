@@ -1,8 +1,10 @@
-import { useLayoutEffect, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ReactFlow, ReactFlowProvider, useNodesState } from '@xyflow/react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { FrameNode } from '../../canvas/frame/FrameNode.js';
+import { FrameToolbar } from '../../canvas/frame/FrameToolbar.js';
+import type { FrameNodeData } from '../../canvas/model.js';
 import { SetupFailureCardView } from '../../canvas/SetupFailureCard.js';
 import type { SetupFailureCard } from '../../canvas/failureCentre.js';
 import { FrameCover, type CoverBand } from '../../canvas/frame/FrameCover.js';
@@ -14,7 +16,7 @@ import { seedFlags } from '../../flags/store.js';
 import { useAgentStore } from '../../agent/store.js';
 import { useFrameZoomStyle } from '../../canvas/frame/useFrameZoomStyle.js';
 import { useCanvasStore } from '../../canvas/store.js';
-import { noop, type Category } from './Showroom.js';
+import { Focused, noop, type Category } from './Showroom.js';
 
 const HOME = 'http://localhost:4700/';
 const FAILURE = { url: 'http://localhost:4700/menu', code: -6, description: 'ERR_FILE_NOT_FOUND' };
@@ -169,6 +171,101 @@ const smallBandsStory = {
   ),
 };
 
+const RECOVERY_SIZES = [
+  { id: 'phone-quarter', title: 'Phone, 25%', width: 98, height: 211 },
+  { id: 'phone-half', title: 'Phone, 50%', width: 195, height: 422 },
+  { id: 'desktop-quarter', title: 'Desktop, 25%', width: 360, height: 225 },
+  { id: 'desktop-half', title: 'Desktop, 50%', width: 720, height: 450 },
+  { id: 'tiny', title: 'Tiny, toolbar fallback', width: 48, height: 60 },
+] as const;
+
+type RecoverySurface = 'cover-crash' | 'cover-nothing' | 'legacy';
+type RecoveryStill = 'default' | 'hover' | 'focus' | 'disabled' | 'error' | 'unavailable' | 'failed' | 'pending';
+
+function RecoverySample({ surface, still, width, height }: { surface: RecoverySurface; still: RecoveryStill; width: number; height: number }): React.JSX.Element {
+  const action = surface === 'cover-nothing' ? 'try-again' : 'restart';
+  const selector = surface === 'legacy' ? '.frame-failure-action button:last-child' : `[data-action="${action}"]`;
+  const interaction = still === 'hover' || still === 'focus';
+  return (
+    <Focused selector={interaction ? selector : undefined} hover={still === 'hover'}>
+      <div role="group" aria-label={`${surface}, ${still}`} data-recovery-still={still} style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
+        {surface === 'legacy' ? (
+          <FrameRecoverySurface title={t('frame.covers.pageCrashed.title')} detail={t('frame.covers.pageCrashed.body')} canAsk={still !== 'unavailable'} restarting={still === 'pending'} failed={still === 'failed'} onAsk={noop} onRestart={noop} />
+        ) : (
+          <FrameCover cover={surface === 'cover-crash' ? 'page-crashed' : 'nothing'} actions={surface === 'cover-crash' ? ['restart'] : ['try-again', 'ask-agent']} width={width} height={height} url={HOME} homeUrl={HOME} isAsking={still === 'disabled'} askFailed={still === 'error'} onAction={noop} />
+        )}
+      </div>
+    </Focused>
+  );
+}
+
+const recoveryStories = (['cover-crash', 'cover-nothing', 'legacy'] as const).flatMap((surface) => RECOVERY_SIZES.map(({ id, title, width, height }) => {
+  const storyId = `canvas-frame-recovery-${surface}-${id}`;
+  const stills: RecoveryStill[] = id === 'tiny' ? ['default'] : ['default', 'hover', 'focus'];
+  if (surface === 'legacy') stills.push('unavailable', 'failed', 'pending');
+  if (surface === 'cover-nothing' && width >= 360) stills.push('disabled', 'error');
+  return {
+    id: storyId,
+    title: `${surface}: ${title} (${String(width)}×${String(height)})`,
+    note: id === 'tiny' ? 'The selected Frame toolbar owns recovery when the cover is too small; see the compact toolbar stories.' : 'Default, hover and keyboard focus; unavailable, request failure and pending states where supported.',
+    wide: true,
+    render: () => (
+      <div data-testid={`${storyId}-matrix`} style={{ display: 'flex', flexWrap: 'wrap', gap: 24, maxWidth: 1504, padding: 24, background: 'var(--studio-ground)' }}>
+        {stills.map((still) => (
+          <VStack key={still} gap={1} data-testid={`${storyId}-${still}`}>
+            <Text size="sm" color="secondary">{still}</Text>
+            <RecoverySample surface={surface} still={still} width={width} height={height} />
+          </VStack>
+        ))}
+      </div>
+    ),
+  };
+}));
+
+const TOOLBAR_DATA: FrameNodeData = {
+  homeUrl: HOME,
+  currentUrl: HOME,
+  name: 'Home',
+  title: 'Home',
+  health: 'unreachable',
+  canGoBack: true,
+  canGoForward: true,
+};
+
+function CompactRecoveryToolbar({ width, height, still }: { width: number; height: number; still: 'default' | 'hover' | 'focus' }): React.JSX.Element {
+  const webviewRef = useRef(null);
+  return (
+    <Focused selector={still === 'default' ? undefined : '[data-testid="frame-reload"]'} hover={still === 'hover'}>
+      <div role="group" aria-label={`Selected compact Frame, ${still}`} style={{ width, background: 'var(--studio-ground)' }}>
+        <FrameToolbar frameId="recovery-toolbar" data={TOOLBAR_DATA} webviewRef={webviewRef} isAddressOccluded={false} compact isAccented hasControls onRefresh={noop} onAddressEditChange={noop} refreshNonce={0} />
+        <div style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
+          <FrameCover cover="page-crashed" actions={['restart']} width={width} height={height} url={HOME} homeUrl={HOME} onAction={noop} />
+        </div>
+      </div>
+    </Focused>
+  );
+}
+
+const compactToolbarStories = RECOVERY_SIZES.filter(({ width }) => width <= 195).map(({ id, title, width, height }) => {
+  const storyId = `canvas-frame-recovery-toolbar-${id}`;
+  return {
+    id: storyId,
+    title: `Selected compact toolbar: ${title}`,
+    note: 'Reload stays available. Back and Forward stay hidden even when the page has history.',
+    wide: true,
+    render: () => (
+      <HStack gap={6} align="start" data-testid={`${storyId}-matrix`} style={{ padding: 24, background: 'var(--studio-ground)' }}>
+        {(['default', 'hover', 'focus'] as const).map((still) => (
+          <VStack key={still} gap={1} data-testid={`${storyId}-${still}`}>
+            <Text size="sm" color="secondary">{still}</Text>
+            <CompactRecoveryToolbar width={width} height={height} still={still} />
+          </VStack>
+        ))}
+      </HStack>
+    ),
+  };
+});
+
 const FAILURE_CARDS: readonly SetupFailureCard[] = [
   { step: 'install', cause: 'install' },
   { step: 'start', cause: 'start' },
@@ -259,6 +356,8 @@ export const FRAME_COVERS: Category = {
     })),
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
     smallBandsStory,
+    ...recoveryStories,
+    ...compactToolbarStories,
     setupFailureCardStory,
     {
       id: 'canvas-frame-covers-no-agent',

@@ -120,6 +120,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
   const body = showsBody && !askFailed ? bodyText(cover, url, homeUrl, failure) : undefined;
   const shown = actions.slice(0, band === 'short' ? 1 : undefined);
   const isSmall = band === 'title' || band === 'art';
+  const compactAction = actions.find((action) => action === 'restart' || action === 'try-again');
   const grown = grow === 1 ? {} : { zoom: grow };
   const heading = <Heading level={HEADING[isSmall ? 'short' : band]} color="inherit" style={{ textWrap: 'balance' }}>{title}</Heading>;
   return (
@@ -130,7 +131,11 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
       style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', background: 'var(--color-background-card)' }}
     >
       {isSmall ? (
-        <SmallMark band={band} />
+        compactAction !== undefined && width >= 96 && height >= 44 ? (
+          <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+            <Button className="nodrag nopan" style={{ pointerEvents: 'auto' }} variant="outline" size="sm" label={actionLabel(compactAction, homeUrl)} onClick={(event) => { event.stopPropagation(); onAction(compactAction); }} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }} data-action={compactAction} />
+          </div>
+        ) : <SmallMark band={band} />
       ) : isStarting(cover) ? (
         <BreathingGround
           width={width}

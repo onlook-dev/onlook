@@ -157,10 +157,10 @@ export const FrameToolbar = memo(function FrameToolbar({
       aria-label={t('frame.label', { url: data.currentUrl })}
       data-testid="frame-toolbar"
     >
-      {!compact && (
-        <HStack vAlign="center" gap={0} className="nodrag" style={{ flex: '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
+      {(!compact || hasControls) && (
+        <HStack vAlign="center" gap={0} className="nodrag" style={{ flex: compact ? '0 0 auto' : '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
           {/* Back/forward render only with history; a disabled ghost was noise. */}
-          {data.canGoBack && (
+          {!compact && data.canGoBack && (
             <IconButton
               label={t('frame.nav.back')}
               tooltip={t('frame.nav.back')}
@@ -177,7 +177,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             />
           )}
-          {data.canGoForward && (
+          {!compact && data.canGoForward && (
             <IconButton
               label={t('frame.nav.forward')}
               tooltip={t('frame.nav.forward')}

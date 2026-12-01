@@ -29,7 +29,7 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount() {
+async function mount(compact = false, onRefresh = () => {}) {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -40,10 +40,10 @@ async function mount() {
         data={DATA}
         webviewRef={{ current: null }}
         isAddressOccluded={false}
-        compact={false}
+        compact={compact}
         isAccented={false}
         hasControls
-        onRefresh={() => {}}
+        onRefresh={onRefresh}
         onAddressEditChange={(isEditing) => phases.push(isEditing)}
         refreshNonce={0}
       />,
@@ -56,6 +56,15 @@ async function mount() {
 }
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
+
+it('keeps Reload reachable in a selected compact Frame toolbar', async () => {
+  let reloads = 0;
+  await mount(true, () => { reloads += 1; });
+  const reload = container!.querySelector<HTMLButtonElement>('[data-testid="frame-reload"]');
+  expect(reload).not.toBeNull();
+  await act(async () => reload!.click());
+  expect(reloads).toBe(1);
+});
 
 /** This DOM reports a typed value to React on the key events around it, so a keystroke carries all three. */
 async function type(text: string) {

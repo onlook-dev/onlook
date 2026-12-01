@@ -7,9 +7,6 @@
     box-shadow: inset 0 0 0 var(--breath-edge) rgb(225 230 240 / 0.9);
   }
 
-  /* A frame whose page failed to load. The inner box is counter-scaled to
-     screen pixels, so these queries read how big the frame looks, not how big
-     it is: detail goes first, then the action, then the title. */
   .frame-failure {
     position: absolute;
     inset-block-start: 0;
@@ -17,7 +14,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: var(--spacing-4);
+    padding: var(--spacing-1);
     box-sizing: border-box;
     container-type: size;
     transform-origin: 0 0;
@@ -92,13 +89,10 @@
   }
 
   @container (max-width: 180px) or (max-height: 140px) {
-    .frame-failure-action {
-      display: none;
-    }
-  }
-
-  @container (max-width: 110px) or (max-height: 84px) {
-    .frame-failure-title {
+    .frame-failure-glyph,
+    .frame-failure-title,
+    .frame-failure-card > [role="alert"],
+    .frame-failure-action > :first-child:not(:last-child) {
       display: none;
     }
   }

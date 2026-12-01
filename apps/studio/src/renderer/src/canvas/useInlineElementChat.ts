@@ -9,6 +9,7 @@ import { isInteractiveTarget } from '../shortcuts/isInteractiveTarget.js';
 import { useLatestRef } from '../useLatestRef.js';
 import { telemetryProjectFields } from '../workspace/store.js';
 import { isPickerLive } from './frame/geometry.js';
+import { frameRecoveryUrl } from './model.js';
 import {
   clearInlineAttachments,
   dismissInlineAttachFailure,
@@ -461,7 +462,9 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
       });
       if (opensNodeChatOnKey(key, target)) {
         event.preventDefault();
-        openNodeChat(target);
+        const frame = state.overlay[target];
+        if (frame?.load.phase === 'gone') state.retargetFrame(frameRecoveryUrl(frame), target);
+        else openNodeChat(target);
         return;
       }
       if (!expandsOnKey({ ...key, record: shownRecord(state) })) return;
