@@ -89,6 +89,7 @@ export const CANVAS_PAN_COUNTS = [
   'gestures',
   'wheel_gestures',
   'pinch_gestures',
+  'zoom_gestures',
   'drag_gestures',
   'busy_gestures',
   'gesture_ms',
@@ -101,6 +102,16 @@ export const CANVAS_PAN_COUNTS = [
   'from_50_to_100',
   'gte_100',
   'p95_interval_ms',
+  'p50_interval_ms',
+  'p99_interval_ms',
+  'pan_intervals',
+  'pan_p50_interval_ms',
+  'pan_p95_interval_ms',
+  'pan_p99_interval_ms',
+  'zoom_intervals',
+  'zoom_p50_interval_ms',
+  'zoom_p95_interval_ms',
+  'zoom_p99_interval_ms',
   'max_interval_ms',
   'loaf_count',
   'loaf_blocking_ms',
@@ -116,7 +127,7 @@ export type CanvasPanSummary = Record<(typeof CANVAS_PAN_COUNTS)[number], number
   replay_recording: boolean;
 };
 
-export const PAN_KINDS = ['wheel', 'pinch', 'drag'] as const;
+export const PAN_KINDS = ['wheel', 'pinch', 'wheel-zoom', 'drag'] as const;
 export type PanKind = (typeof PAN_KINDS)[number];
 
 /** Electron's own processes come from `app.getAppMetrics()`; the rest are main's descendants, read by `ps` and labelled by what they descend from. */

@@ -45,6 +45,7 @@ import type {
   RendererTelemetryEventMap,
   RendererTelemetryEventName,
 } from '@studio/events';
+import type { GpuProperties } from './gpu.js';
 import type { Locale } from '@studio/i18n/locale';
 import type { GitStateReader, GitStateReason } from './git-state.js';
 import type { PreviewDiagnostics } from './preview-diagnostics.js';
@@ -1040,7 +1041,8 @@ export interface TelemetryEventMap {
 
   slow_interaction: Forwarded<'slow_interaction'>;
 
-  canvas_pan_measured: Forwarded<'canvas_pan_measured'>;
+  gpu_measured: GpuProperties;
+  canvas_pan_measured: Forwarded<'canvas_pan_measured'> & GpuProperties;
 
   app_resources_sampled: AppResourcesSample;
 

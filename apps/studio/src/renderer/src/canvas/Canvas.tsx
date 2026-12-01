@@ -508,16 +508,16 @@ export function Canvas({
   /** Settle points only, lossy: main debounces, and a lost one costs a `fitView`. */
   const onMoveEnd = (event: { type: string } | null): void => {
     endCameraMotion(event);
-    notePanEnd();
+    notePanEnd(event);
     useCanvasStore.getState().noteCameraSettled(getViewport());
   };
 
   const onMoveStart = (event: { type: string; ctrlKey?: boolean } | null): void => {
     beginCameraMotion(event);
-    const kind = panKindOf(event);
-    if (kind === undefined) return;
+    const kind = panKindOf(event, isZoomHeld);
+    if (kind === undefined || event === null) return;
     const frames = frameFlowNodes(useCanvasStore.getState().nodes);
-    notePanStart(kind, framesVisible(frames, windowViewRect(screenToFlowPosition, window)));
+    notePanStart(kind, framesVisible(frames, windowViewRect(screenToFlowPosition, window)), event);
   };
 
   useCameraMotionLifetime();
@@ -770,7 +770,7 @@ export function Canvas({
         /* Never React Flow's own: with no nodes at mount it defers the fit onto whatever arrives first, which made a placed label jump (ONL-2486). */
         fitView={false}
         onMoveStart={onMoveStart}
-        onMove={() => { noteCameraMotion(); notePanMove(); }}
+        onMove={(event) => { noteCameraMotion(); notePanMove(event); }}
         onMoveEnd={onMoveEnd}
         onPaneClick={onPaneClick}
         nodeClickDistance={GESTURE_TOLERANCE}
