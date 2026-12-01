@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from 'react';
-import { useToast } from '@astryxdesign/core/Toast';
 import { requestFrameReload } from './frame/reloadRequests.js';
+import { CanvasNotice, showCanvasNotice } from './CanvasNotice.js';
 import type { RunIntent } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
 import { useFrameZoomStyle } from './frame/useFrameZoomStyle.js';
@@ -403,7 +403,6 @@ export function Canvas({
   /** `input` is the default; `orb` is undecided (ONL-2455). */
   inlineChatEntry?: InlineChatEntry;
 } = {}): React.JSX.Element {
-  const showToast = useToast();
   useSelectionMappingRequest();
   // In the store, not `useNodesState`: a guest's load and a user's drag would race two copies.
   const nodes = useCanvasStore((state) => state.nodes);
@@ -577,7 +576,7 @@ export function Canvas({
     const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
     if (frameIds.length === 0) return;
     requestFrameReload(frameIds);
-    showToast({ body: frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }), type: 'info' });
+    showCanvasNotice(frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
   });
 
   useShortcut('canvas.duplicate-frame', () => {
@@ -879,6 +878,7 @@ export function Canvas({
               the canvas's own news, and the canvas is where the user was looking (ONL-2486). */}
           <CanvasRefusalBand />
           <ImageRefusalBand />
+          <CanvasNotice />
           <CanvasToolbar
             /* Display only: `tool` stays untouched, so releasing Space restores the user's choice. */
             tool={isSpacePanning ? 'pan' : tool}
