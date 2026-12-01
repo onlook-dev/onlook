@@ -15,5 +15,6 @@
   "notifications.snooze": "Remind me in 7 days",
   "notifications.dismiss": "Not now",
   "notifications.dismissed": "You can change background notifications in Settings.",
-  "notifications.saveFailed": "Could not save notification settings. Try again."
+  "notifications.saveFailed": "Could not save notification settings. Try again.",
+  "notifications.dismissNotice": "Dismiss"
 }

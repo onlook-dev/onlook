@@ -52,8 +52,20 @@
     font-size: var(--text-supporting-size);
     line-height: var(--text-supporting-leading);
     white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-1);
     will-change: transform;
     animation: canvas-notice-rise 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .canvas-notice[data-has-action='true'] {
+    padding-block: var(--spacing-1);
+    padding-inline-end: var(--spacing-1);
+  }
+
+  .canvas-notice-body {
+    padding-inline-end: var(--spacing-1);
   }
 
   @keyframes canvas-notice-rise {

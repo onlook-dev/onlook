@@ -15,5 +15,6 @@
   "notifications.snooze": "7 日後に再通知",
   "notifications.dismiss": "今はしない",
   "notifications.dismissed": "バックグラウンド通知は設定で変更できます。",
-  "notifications.saveFailed": "通知設定を保存できませんでした。もう一度お試しください。"
+  "notifications.saveFailed": "通知設定を保存できませんでした。もう一度お試しください。",
+  "notifications.dismissNotice": "閉じる"
 }

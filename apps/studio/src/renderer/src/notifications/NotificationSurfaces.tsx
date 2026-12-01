@@ -11,6 +11,7 @@ import { t } from '@studio/i18n';
 import { notificationLine } from '@studio/i18n/notifications';
 import { RepositoryAvatar } from '../github-import/RepositoryAvatar.js';
 import { studio } from '../bridge.js';
+import { hasNoticeStage, showStageNotice } from './stageNotice.js';
 
 export interface NotificationControls {
   preference: NotificationPreference;
@@ -73,6 +74,11 @@ export function noticeBody(notice: Pick<TabNotice, 'kind' | 'name' | 'repository
 export function useTabNotices(): void {
   const showToast = useToast();
   useEffect(() => studio().onTabNotice((notice) => {
+    const open = (): void => { void studio().notificationAction({ kind: 'open', id: notice.id }).catch(() => showToast({ body: t('notifications.saveFailed'), type: 'error' })); };
+    if (hasNoticeStage()) {
+      showStageNotice(noticeBody(notice), { label: t('notifications.open'), onPress: open });
+      return;
+    }
     showToast({ body: noticeBody(notice), type: 'info', uniqueID: notice.id, collisionBehavior: 'ignore', endContent: <Button label={t('notifications.open')} variant="ghost" size="sm" data-testid="notification-toast-open" onClick={() => {
       void studio().notificationAction({ kind: 'open', id: notice.id }).catch(() => showToast({ body: t('notifications.saveFailed'), type: 'error' }));
     }} /> });

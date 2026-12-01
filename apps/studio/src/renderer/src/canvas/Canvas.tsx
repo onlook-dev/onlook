@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { requestFrameReload } from './frame/reloadRequests.js';
-import { CanvasNotice, NOTICE_RISE_MS, showCanvasNotice } from './CanvasNotice.js';
+import { CanvasNotice } from './CanvasNotice.js';
+import { NOTICE_RISE_MS, showStageNotice } from '../notifications/stageNotice.js';
 import type { RunIntent } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
 import { useFrameZoomStyle } from './frame/useFrameZoomStyle.js';
@@ -576,7 +577,7 @@ export function Canvas({
     const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
     if (frameIds.length === 0) return;
     setTimeout(() => requestFrameReload(frameIds), NOTICE_RISE_MS);
-    showCanvasNotice(frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
+    showStageNotice(frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
   });
 
   useShortcut('canvas.duplicate-frame', () => {
