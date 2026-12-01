@@ -243,6 +243,30 @@ test('a Tab that thawed on its own renderer acts on the controls it kept', () =>
   expect(forwarded).toEqual([[IPC_EMIT.chromeActionForwarded, action]]);
 });
 
+test('a Tab cooled before it ever published is freed by its renderer, not by the thaw alone', () => {
+  const forwarded: unknown[][] = [];
+  const slots = new SlotBook();
+  slots.adopt('project', 9);
+  const host = seatedTabs({
+    activeId: 'project',
+    visibleId: 'project',
+    hasReachedProduct: () => true,
+    slots,
+    contentsFor: () => ({ id: 9, isDestroyed: () => false, send: (...args: unknown[]) => { forwarded.push(args); } }),
+  });
+  const action = { tabId: 'project', slot: 'git', kind: 'action' } as const;
+
+  host.slotsPhase({ id: 'project' }, 9, 'frozen');
+  host.slotsPhase({ id: 'project' }, 9, 'live');
+  host.handleAction(action);
+  expect(forwarded).toEqual([]);
+
+  host.slotsPhase({ id: 'project' }, 9, 'thawing');
+  slots.record('project', 9, SETTLED);
+  host.handleAction(action);
+  expect(forwarded).toEqual([[IPC_EMIT.chromeActionForwarded, action]]);
+});
+
 test('Projects navigation works for either tab while active and visible tabs differ', () => {
   let homeVisits = 0;
   const host = seatedTabs({

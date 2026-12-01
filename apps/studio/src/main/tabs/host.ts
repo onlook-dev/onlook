@@ -284,8 +284,8 @@ export class TabHost {
       return false;
     }
     if (command.kind === 'new') {
-      if (!this.state().canCreate) return true;
-      this.openFromActive('hotkey');
+      // Still consumed, but nothing below runs: the focus would pull out of a rename in the band (ONL-3410).
+      if (this.openFromActive('hotkey') === undefined) return true;
     } else if (command.kind === 'reopen') {
       this.reopenClosed();
     } else {
