@@ -5,11 +5,72 @@ import type { FrameIdleRequest, FrameIdleResult, StudioBridge } from '@studio/ev
 import { takeComplaints } from '../../testing/dom.js';
 import { useCameraMotion } from '../cameraMotion.js';
 import { useFrameIdle } from './useFrameIdle.js';
+import type { FrameLoadPhase } from './frameLoad.js';
 
 let root: Root | undefined;
 let container: HTMLElement | undefined;
 const originalBridge = window.studio;
 const restorers: (() => void)[] = [];
+
+it('keeps the last still until the replacement load is ready and painted', async () => {
+  let paused = true;
+  let paintReads = 0;
+  window.studio = {
+    frameIdle: async () => paused ? { paused: true, thumbnail: 'last picture' } : { paused: false },
+    framePicture: async () => { paintReads += 1; return true; },
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  function Surface({ phase, instance }: { phase: FrameLoadPhase; instance: number }) {
+    const thumbnail = useFrameIdle(ref, false, instance, true, 'page', true, phase);
+    return <span>{thumbnail ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface phase="ready" instance={0} />); });
+  expect(container.textContent).toBe('last picture');
+  paused = false;
+  for (const phase of ['starting', 'loading'] as const) {
+    await act(async () => { root!.render(<Surface phase={phase} instance={1} />); });
+    expect(container.textContent).toBe('last picture');
+    expect(paintReads).toBe(0);
+  }
+  await act(async () => { root!.render(<Surface phase="ready" instance={1} />); });
+  expect(paintReads).toBe(1);
+  expect(container.textContent).toBe('live');
+});
+
+it('ignores paint replies after another navigation or a cancelled guest', async () => {
+  let paused = true;
+  const paints: ((value: true) => void)[] = [];
+  window.studio = {
+    frameIdle: async () => paused ? { paused: true, thumbnail: 'last picture' } : { paused: false },
+    framePicture: () => new Promise<true>(resolve => { paints.push(resolve); }),
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  function Surface({ phase, instance, hasGuest = true }: { phase: FrameLoadPhase; instance: number; hasGuest?: boolean }) {
+    const thumbnail = useFrameIdle(ref, false, instance, hasGuest, 'page', true, phase);
+    return <span>{thumbnail ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface phase="ready" instance={0} />); });
+  paused = false;
+  await act(async () => { root!.render(<Surface phase="ready" instance={1} />); });
+  expect(paints.length).toBe(1);
+  await act(async () => { root!.render(<Surface phase="loading" instance={1} />); });
+  await act(async () => { paints[0]!(true); });
+  expect(container.textContent).toBe('last picture');
+  await act(async () => { root!.render(<Surface phase="ready" instance={2} />); });
+  expect(paints.length).toBe(2);
+  ref.current = null;
+  await act(async () => { root!.render(<Surface phase="starting" instance={3} hasGuest={false} />); });
+  await act(async () => { paints[1]!(true); });
+  expect(container.textContent).toBe('last picture');
+});
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });

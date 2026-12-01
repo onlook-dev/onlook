@@ -25,6 +25,7 @@ import {
   MIN_FRAME_SIZE,
   resizeCeiling,
   resizeFloor,
+  type FrameNodeData,
   type FrameNode as FrameNodeType,
 } from '../model.js';
 import { CanvasNodeMenu } from '../menu/CanvasNodeMenu.jsx';
@@ -216,9 +217,12 @@ export function FrameNode({
   const [hasSettled, setHasSettled] = useState(data.health !== 'loading');
   if (!hasSettled && data.health !== 'loading') setHasSettled(true);
   const unreachable = data.health === 'unreachable';
-  const [failedGuest, setFailedGuest] = useState({ unreachable, attempt, target: data.target });
-  if (failedGuest.unreachable !== unreachable) setFailedGuest({ unreachable, attempt, target: data.target });
-  const suspended = (under.kind === 'unreachable' || under.kind === 'crashed') && (!failedGuest.unreachable || (failedGuest.attempt === attempt && failedGuest.target === data.target));
+  const recoveryAttempt = `${mountNonce}:${guestEpoch}`;
+  const [failedGuest, setFailedGuest] = useState<
+    { phase: 'available' } | { phase: 'stopped'; attempt: string; target: FrameNodeData['target'] }
+  >(() => unreachable ? { phase: 'stopped', attempt: recoveryAttempt, target: data.target } : { phase: 'available' });
+  if ((failedGuest.phase === 'stopped') !== unreachable) setFailedGuest(unreachable ? { phase: 'stopped', attempt: recoveryAttempt, target: data.target } : { phase: 'available' });
+  const suspended = (under.kind === 'unreachable' || under.kind === 'crashed') && (failedGuest.phase === 'available' || (failedGuest.attempt === recoveryAttempt && failedGuest.target === data.target));
   // An arriving Frame flies without its page: a heavy load mid-flight stutters the film, so the guest mounts when it lands.
   const canMountGuest = serverCover === undefined && !discarded && !isArriving;
   const hasGuest = canMountGuest && !suspended;
@@ -292,7 +296,7 @@ export function FrameNode({
   const canPause = !isActive && !pickerLive && !hasHeldElement && !isResizing &&
     !inlineChat && !data.working && data.health === 'live';
   const pictureKey = `${mountNonce}:${guestEpoch}`;
-  const thumbnail = useFrameIdle(webviewRef, canPause, guestInstance, hasGuest, pictureKey, isOnScreen);
+  const thumbnail = useFrameIdle(webviewRef, canPause, guestInstance, hasGuest, pictureKey, isOnScreen, data.loadPhase);
   // A resize does not reload, so without this the Frame wakes under a picture of its older shape (ONL-2987).
   const picturedShape = useRef<string | null>(null);
   useEffect(() => {

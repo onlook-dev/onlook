@@ -11,6 +11,7 @@ export type FrameLoadPhase = FrameLoad['phase'];
 
 export type FrameLoadEvent =
   | { kind: 'restart' }
+  | { kind: 'release' }
   | { kind: 'attachment-refused' }
   | { kind: 'did-start-navigation'; isMainFrame: boolean; isInPlace: boolean }
   | { kind: 'did-navigate' }
@@ -31,6 +32,8 @@ export function frameLoadIsTerminal(load: FrameLoad): boolean {
 /** An ending the Frame has already reached adds nothing, so only an event naming a new failure moves it (ONL-3407). */
 export function frameLoadAfter(load: FrameLoad, event: FrameLoadEvent): FrameLoad {
   switch (event.kind) {
+    case 'release':
+      return frameLoadIsTerminal(load) ? load : { phase: 'starting', navigation: load.navigation + 1 };
     case 'restart':
       return { phase: 'starting', navigation: load.navigation + 1 };
     case 'attachment-refused':

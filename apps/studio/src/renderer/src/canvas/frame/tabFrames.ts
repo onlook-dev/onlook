@@ -15,15 +15,17 @@ export function beforeTabFramesDiscarded(capture: CapturePicture): () => void {
 }
 
 export function installTabFrames(): void {
-  let latestRequest = 0;
-  let captureController: AbortController | undefined;
+  let current: { request: number; phase: 'capturing' | 'applying' | 'settled' | 'cancelled'; controller: AbortController } | undefined;
   studio().onTabFrames(async ({ discarded, request }) => {
-    latestRequest = request;
-    captureController?.abort();
+    if (current) {
+      current.phase = 'cancelled';
+      current.controller.abort();
+    }
+    const run = { request, phase: discarded ? 'capturing' as const : 'applying' as const, controller: new AbortController() };
+    current = run;
     const pictures: (() => void)[] = [];
     if (discarded) {
-      const controller = new AbortController();
-      captureController = controller;
+      const { controller } = run;
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
         Promise.allSettled([...beforeDiscard].map(async capture => {
@@ -34,8 +36,9 @@ export function installTabFrames(): void {
       ]);
       clearTimeout(timer);
       controller.abort();
-      if (latestRequest !== request) return;
+      if (current !== run) return;
     }
+    current.phase = 'applying';
     flushSync(() => {
       if (discarded) {
         for (const picture of pictures) picture();
@@ -50,13 +53,14 @@ export function installTabFrames(): void {
         });
         for (const node of Object.values(state.doc?.nodes ?? {})) {
           if (node.kind !== 'browser') continue;
-          state.noteFrameLoad(node.id, { kind: 'restart' });
+          state.noteFrameLoad(node.id, { kind: 'release' });
         }
         useTabFrames.setState((previous) => ({ discarded, epoch: previous.epoch + 1 }));
       } else {
         useTabFrames.setState((previous) => ({ discarded, epoch: previous.epoch + (previous.discarded ? 1 : 0) }));
       }
     });
+    current.phase = 'settled';
     studio().tabFramesApplied(request);
   });
 }
