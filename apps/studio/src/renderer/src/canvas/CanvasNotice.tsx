@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import './canvas.css';
 
 const NOTICE_MS = 2400;
+export const NOTICE_RISE_MS = 180;
 
 interface NoticeState {
   text: string | null;
