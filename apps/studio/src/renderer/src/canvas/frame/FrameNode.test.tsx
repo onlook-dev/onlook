@@ -1290,6 +1290,33 @@ for (const coversOn of [false, true]) it(`names a crashed page without blaming i
   }
 });
 
+for (const coversOn of [false, true]) it(`keeps a crashed Frame's recovery keys out of Canvas shortcuts (covers: ${String(coversOn)}, ONL-3412)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const canvasKeys: string[] = [];
+  const onKeyDown = (event: KeyboardEvent): void => { canvasKeys.push(event.key); };
+  window.addEventListener('keydown', onKeyDown);
+  try {
+    const guest = await mount();
+    await loaded(guest);
+    await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+    const cover = container.querySelector(coversOn ? '[data-testid="frame-cover"]' : '[data-testid="frame-recovery"]')!;
+    const buttons = [...cover.querySelectorAll('button')];
+    for (const button of buttons) {
+      for (const key of ['Enter', ' ']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        await act(async () => button.dispatchEvent(event));
+        expect(event.defaultPrevented).toBe(false);
+      }
+    }
+    expect(canvasKeys).toEqual([]);
+    await act(async () => buttons.at(-1)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    expect(canvasKeys).toEqual(['ArrowDown']);
+  } finally {
+    window.removeEventListener('keydown', onKeyDown);
+    await act(async () => seedFlags());
+  }
+});
+
 it('with frame covers on, a stopped server’s cover restarts it and names the press', async () => {
   seedFlags({ 'frame-covers': true });
   try {

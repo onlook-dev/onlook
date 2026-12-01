@@ -163,6 +163,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
                 className="nodrag nopan"
                 style={{ maxWidth: COLUMN, pointerEvents: 'auto' }}
                 onClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}
               >
                 {shown.map((action) =>
                   action === 'ask-agent' ? (

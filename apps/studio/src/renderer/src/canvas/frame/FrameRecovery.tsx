@@ -94,7 +94,7 @@ export function FrameRecoverySurface({ detail, title, scale = 1, canAsk = true, 
           <span className="frame-failure-glyph"><Icon icon={WindowGlyph} /></span>
           <Text type="label" justify="center" className="frame-failure-title">{title ?? t('frame.health.failed.title')}</Text>
           <Text type="supporting" color="secondary" justify="center" className="frame-failure-detail">{detail}</Text>
-          <VStack gap={2} align="center" className="frame-failure-action nodrag nopan" style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()}>
+          <VStack gap={2} align="center" className="frame-failure-action nodrag nopan" style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
             <Button size="sm" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />
             <Button size="sm" variant="secondary" label={t(restarting ? 'canvas.run.starting' : 'frame.recovery.restart')} isDisabled={restarting} onClick={onRestart} />
           </VStack>
