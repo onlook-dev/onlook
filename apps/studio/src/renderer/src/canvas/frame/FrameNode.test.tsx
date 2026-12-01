@@ -459,13 +459,16 @@ it('keeps the last picture across released guests until replacement paint withou
   await discard(true);
   expect(container.querySelector('webview')).toBeNull();
   expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('img')?.style.transition).toBe('none');
   expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
   await discard(false);
   const replacement = guests.at(-1)!;
   expect(replacement).not.toBe(initial);
   expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('img')?.style.transition).toBe('none');
   await loaded(replacement);
   expect(container.querySelector('img')).not.toBeNull();
+  expect(container.querySelector('img')?.style.transition).toBe('');
   await act(async () => { paint?.('new-paint'); });
   expect(container.querySelector('img')).toBeNull();
 });

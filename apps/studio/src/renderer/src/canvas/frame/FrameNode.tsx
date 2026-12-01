@@ -501,7 +501,7 @@ export function FrameNode({
           )}
 
           {serverCover === undefined && !isDead && (
-            <FrameIdleThumbnail key={pictureKey} thumbnail={thumbnail} />
+            <FrameIdleThumbnail key={pictureKey} thumbnail={thumbnail} reveal={discarded || data.loadPhase !== 'ready' ? 'immediate' : 'fade'} />
           )}
 
           {!coversOn && (older.isStarting || (serverCover === undefined && data.health === 'loading' && thumbnail === null)) && <FrameLoadingLabel scale={scale} />}
