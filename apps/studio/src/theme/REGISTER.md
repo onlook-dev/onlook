@@ -378,7 +378,11 @@ ugly string rather than a wrong one.
 you which Frame you are looking at, so it holds one screen size as you zoom out. The scale is
 `1/zoom`, unclamped: a bar is read, not grabbed (`chromeScale`, `canvas/frame/geometry.ts`). Below
 zoom 0.18 only a selected Frame keeps its chrome, because the bars become a wall over tiny frames
-(`CHROME_MIN_ZOOM`).
+(`CHROME_MIN_ZOOM`). The bar also stands clear once the gap to the Frame above has closed on
+screen, since it would otherwise paint over that Frame; the Frame the designer is on — selected,
+hovered, or with an element picked in it — keeps its bar over that neighbour instead, because the
+bar carries every control the Frame has. An address being typed, or a drag by the bar, outranks
+the zoom floor too: a blurred field abandons the draft (`frameBarPhase`, `canvas/frame/bar.ts`).
 
 **What a designer reads and what the app navigates to are two functions.** `displayUrl`
 (`packages/events/src/canvas-url.ts`) renders the design's elided `localhost:3000`;

@@ -47,8 +47,8 @@ import {
   isChromeCompact,
   isPickerLive,
   readGuestZoom,
-  isChromeVisible,
 } from './geometry.js';
+import { clearanceAbove, frameBarPhase, plantedPositions } from './bar.js';
 import { InlineElementChat } from '../InlineElementChat.jsx';
 import { anchorFlowBox, nodeAnchorRect, type InlineChatRecord } from '../inlinePlacement.js';
 import { useInlineChatPresence } from '../useInlineChatPresence.js';
@@ -91,6 +91,7 @@ export function FrameNode({
   id,
   data,
   selected,
+  dragging,
   width,
   height,
   positionAbsoluteX,
@@ -100,6 +101,22 @@ export function FrameNode({
   const webviewRef = useRef<WebviewTag | null>(null);
   const isHovered = useCanvasStore((state) => state.hoveredNodeId === id);
   const isFocused = useCanvasStore((state) => focusedFrameId(state) === id);
+  // The toolbar owns the draft, so a keystroke never reaches this node; only the phase does.
+  const [isAddressEditing, setIsAddressEditing] = useState(false);
+  const planted = useCanvasStore((state) => plantedPositions(state.duplicateDrag, state.doc));
+  // One value, so a camera tick that does not change it ends at the store's equality check.
+  const barPhase = useFlowStore((state) =>
+    frameBarPhase({
+      clearanceAbove: clearanceAbove(state.nodes, id, planted),
+      zoom: state.transform[2],
+      isSelected: selected,
+      isHovered,
+      isFocused,
+      isEditingAddress: isAddressEditing,
+      isDragging: dragging,
+    }),
+  );
+  const isBarShown = barPhase === 'shown';
   const hasHeldElement = useCanvasStore((state) =>
     state.elementSelections.some((selection) => selection.frameNodeId === id),
   );
@@ -127,17 +144,16 @@ export function FrameNode({
   const needsZoom = selected || isArmed || inlineChat !== null || data.health !== 'live' || data.serverCover !== undefined;
   const zoom = useFlowStore((state) => needsZoom ? state.transform[2] : 1);
   const isNodeChat = inlineChat?.anchor === 'node';
-  const isChromeShownForChat = isChromeVisible({ zoom, isSelected: selected });
   const nodeRect = useMemo(
     () =>
       isNodeChat
         ? nodeAnchorRect(
             { width: width ?? 0, height: height ?? 0 },
-            isChromeShownForChat ? FRAME_CHROME_ABOVE : 0,
+            isBarShown ? FRAME_CHROME_ABOVE : 0,
             zoom,
           )
         : undefined,
-    [isNodeChat, width, height, isChromeShownForChat, zoom],
+    [isNodeChat, width, height, isBarShown, zoom],
   );
   const inlinePresence = useInlineChatPresence(inlineChat, nodeRect ?? elementAnchorRect);
   // A boolean, so a pan tick that does not cross the line ends at the store's equality check.
@@ -379,12 +395,7 @@ export function FrameNode({
     maxHeight: resizeCeiling(MAX_FRAME_SIZE.height, settledHeight ?? height),
   };
 
-  const isChromeShown = useFlowStore((state) => isChromeVisible({ zoom: state.transform[2], isSelected: selected }));
-  const duplicateSource = useCanvasStore((state) => {
-    const drag = state.duplicateDrag;
-    if (!drag || drag.isCancelled || !drag.members.has(id)) return null;
-    return state.doc?.nodes[id] ?? null;
-  });
+  const duplicateSource = planted?.get(id) ?? null;
 
   return (
     <>
@@ -401,7 +412,7 @@ export function FrameNode({
         data-testid="frame-node"
         data-frame-health={effectiveHealth}
         data-server-cover={serverCover}
-        data-chrome={isChromeShown ? 'visible' : 'hidden'}
+        data-bar={barPhase}
         data-arriving={isArriving || undefined}
         // The resize controls and the hanging chrome anchor to this box; the transform plants the ⌥-drag source while React Flow moves its wrapper (ONL-2128).
         style={{
@@ -415,7 +426,7 @@ export function FrameNode({
         }}
       >
         {/* Padding, not margin: inside the transform it holds screen size. Not `NodeToolbar`: it portals off the frame's drag surface. */}
-        {isChromeShown ? (
+        {isBarShown ? (
         <VStack
           className="frame-chrome"
           style={{
@@ -438,6 +449,7 @@ export function FrameNode({
             isAccented={selected || isHovered || isFocused}
             hasControls={isArmed}
             onRefresh={refreshGuest}
+            onAddressEditChange={setIsAddressEditing}
             refreshNonce={mountNonce}
           />
         </VStack>
