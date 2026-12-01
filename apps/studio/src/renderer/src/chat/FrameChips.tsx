@@ -6,6 +6,8 @@ import { t } from '@studio/i18n';
 import { RemovableGlyphButton } from './RemovableGlyphButton.jsx';
 
 const SCOPE = { display: 'contents' } as const;
+/** The chat panel's accent is white; a canvas object's chip takes the canvas's teal, as an artifact's takes its blue. */
+const CANVAS_ACCENT_ATTRS = { 'data-accent': 'canvas' } as const;
 
 function Pill({
   object,
@@ -54,7 +56,7 @@ function FrameChip({
   const label = object.label;
 
   return (
-    <span style={SCOPE}>
+    <span {...CANVAS_ACCENT_ATTRS} style={SCOPE}>
       <Pill
         object={object}
         label={label}
@@ -89,7 +91,7 @@ function ObjectChip({
   const shape = OBJECT_CHIP[object.kind === 'browser' ? 'image' : object.kind];
 
   return (
-    <span {...(object.kind === 'artifact' ? ARTIFACT_ACCENT_ATTRS : {})} style={SCOPE}>
+    <span {...(object.kind === 'artifact' ? ARTIFACT_ACCENT_ATTRS : CANVAS_ACCENT_ATTRS)} style={SCOPE}>
       <Pill
         object={object}
         label={label}
