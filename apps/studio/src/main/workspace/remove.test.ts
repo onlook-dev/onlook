@@ -893,7 +893,7 @@ describe('the stores a Remove forgets', () => {
     expect(readTranscript(worktree, 'claude')[0]).toMatchObject({ text: 'new conversation' });
     expect(readTranscript(canonical, 'appserver')[0]).toMatchObject({ text: 'new codex conversation' });
     expect(readTranscript(sibling, 'claude')[0]).toMatchObject({ text: 'sibling' });
-    expect(readFileSync(transcriptFilePath(stateRoot(), canonical), 'utf8')).toContain('new conversation');
+    expect(readFileSync(`${transcriptFilePath(stateRoot(), canonical)}l`, 'utf8')).toContain('new conversation');
   });
 
   it('allows removing and re-importing a linked worktree at its original path', async () => {
@@ -1029,6 +1029,22 @@ describe('the stores a Remove forgets', () => {
     const path = `${transcriptFilePath(stateRoot(), realpathSync(worktree))}.corrupt-00000000-0000-0000-0000-000000000000`;
     mkdirSync(dirname(path), { recursive: true });
     const bytes = '{"version":99,"data":{"futureRecovery":true}}\n';
+    writeFileSync(path, bytes);
+    const deps = recorder();
+    expect(await teardownProject(worktree, deps.deps)).toMatchObject({ ok: false });
+    expect(deps.order).toEqual([]);
+    expect(existsSync(worktree)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+  });
+
+  it('preflights newer transcript journal bytes before removing its Project folder', async () => {
+    useOwnWorkspaceRoot('future-transcript-journal');
+    const worktree = workspacePathFor('fixture/app', 'teal-skylark');
+    mkdirSync(worktree, { recursive: true });
+    remember({ workspacePath: worktree });
+    const path = `${transcriptFilePath(stateRoot(), realpathSync(worktree))}l`;
+    mkdirSync(dirname(path), { recursive: true });
+    const bytes = '{"version":99}\n';
     writeFileSync(path, bytes);
     const deps = recorder();
     expect(await teardownProject(worktree, deps.deps)).toMatchObject({ ok: false });

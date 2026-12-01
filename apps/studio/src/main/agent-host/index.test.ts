@@ -844,6 +844,33 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     jest.advanceTimersByTime(ms);
   };
 
+  test('a long restore crosses IPC as one ordered batch before the next live row', async () => {
+    const [cwd] = registerWorkspaces('restore-batch', ['project']) as [string];
+    let restoring = false;
+    let backend: ReturnType<typeof fakeSession> | undefined;
+    const sent: Array<{ channel: string; payload: unknown }> = [];
+    const host = new AgentHost(false, new SessionMap(), (path, _harness, _tools, emit) => {
+      backend = fakeSession(path, 'claude', { emit });
+      Object.defineProperty(backend.session, 'isRestoringTranscript', { get: () => restoring });
+      return backend.session;
+    });
+    views.register(9_601, cwd, { send: (channel, payload) => sent.push({ channel, payload }) });
+    try {
+      await host.command({ type: 'session.start', cwd }, cwd);
+      if (backend === undefined) throw new Error('session did not start');
+      sent.length = 0;
+      restoring = true;
+      for (let seq = 1; seq <= 10_000; seq += 1) backend.push(row('message.user', cwd, seq));
+      restoring = false;
+      backend.push(row('message.user', cwd, 10_001));
+      await drain();
+      const events = sent.filter(message => message.channel === 'agent:events' || message.channel === 'agent:event');
+      expect(events.map(message => message.channel)).toEqual(['agent:events', 'agent:event']);
+      expect((events[0]!.payload as StudioEvent[]).map(event => event.seq)).toEqual(Array.from({ length: 10_000 }, (_, index) => index + 1));
+      expect((events[1]!.payload as StudioEvent).seq).toBe(10_001);
+    } finally { views.unregister(9_601); await host.dispose(); }
+  });
+
   test('quit with three sessions whose close never returns: every closing row persists, and quit costs one limit', async () => {
     const cwds = registerWorkspaces('quit-three', ['a', 'b', 'c']);
     const map = new SessionMap();

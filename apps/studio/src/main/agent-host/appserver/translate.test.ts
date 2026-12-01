@@ -49,6 +49,7 @@ function drive(
       },
     });
   }
+  log.since();
   return { events, unmapped: log.unmappedTypes, summaries };
 }
 

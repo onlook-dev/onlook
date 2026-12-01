@@ -1,18 +1,20 @@
 import type { StudioEvent } from '@studio/events';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync, readdirSync, renameSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { EventImageRoots } from '../images/event-roots.js';
 import { canWriteStateFile, eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
 import type { SessionHarness } from './backend.js';
 import { isStoredHarness, STORED_HARNESSES } from './harness.js';
 import { transcriptKey, type ProjectTranscripts } from './transcript-protocol.js';
+import { appendJournal, completedPrefix, readJournal } from './transcript-journal.js';
 
-export const TRANSCRIPT_FILE_VERSION = 1;
+const TRANSCRIPT_FILE_VERSION = 2;
 const PROJECT_QUARANTINE = /^[a-f0-9]{64}\.json\.corrupt-[a-f0-9-]+$/;
 
-export function transcriptProjectPaths(root: string, cwd: string): string[] {
+function transcriptProjectPaths(root: string, cwd: string): string[] {
   const path = transcriptFilePath(root, cwd);
   const directory = join(root, 'transcripts');
   let names: string[];
@@ -22,7 +24,7 @@ export function transcriptProjectPaths(root: string, cwd: string): string[] {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [path];
     throw error;
   }
-  return [path, ...names.filter(name => name.startsWith(`${basename(path)}.corrupt-`) && PROJECT_QUARANTINE.test(name))
+  return [path, `${path}l`, ...names.filter(name => name.startsWith(`${basename(path)}.corrupt-`) && PROJECT_QUARANTINE.test(name))
     .map(name => join(directory, name))];
 }
 export const TRANSCRIPT_SAVE_DELAY_MS = 1_500;
@@ -52,7 +54,22 @@ function projectFrom(value: unknown): ProjectTranscripts {
     const rows = data.byHarness[harness];
     if (rows !== undefined) byHarness[harness] = eventsFrom(rows);
   }
-  return { cwd: data.cwd, byHarness };
+  return { cwd: data.cwd, byHarness, ...(typeof data.journalId === 'string' ? { journalId: data.journalId } : {}) };
+}
+
+export function canForgetProjectTranscripts(root: string, cwd: string): boolean {
+  try {
+    if (!transcriptProjectPaths(root, cwd).filter(path => !path.endsWith('.jsonl')).every(path => canWriteStateFile(path, TRANSCRIPT_FILE_VERSION))) return false;
+    let project: ProjectTranscripts = { cwd, byHarness: {} };
+    try {
+      const file = readStateFile(transcriptFilePath(root, cwd), TRANSCRIPT_FILE_VERSION);
+      if (file.kind === 'data') project = projectFrom(file.data);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && !(error instanceof Error && error.message.startsWith('invalid transcript'))) throw error;
+    }
+    readJournal(`${transcriptFilePath(root, cwd)}l`, project);
+    return true;
+  } catch { return false; }
 }
 
 function recoverProjectFile(path: string): ReturnType<typeof readStateFile> {
@@ -146,6 +163,9 @@ export class TranscriptStorage {
   private readonly projects = new Map<string, ProjectTranscripts>();
   private readonly dirty = new Map<string, number>();
   private readonly sealed = new Set<string>();
+  private readonly journalLengths = new Map<string, number>();
+  private readonly cursors = new Map<string, { phase: 'ready' | 'resync'; input: number; output: number }>();
+  private readonly imageRoots = new Map<string, EventImageRoots>();
   private loaded = false;
 
   constructor(root: string) {
@@ -158,8 +178,14 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     const file = recoverProjectFile(path);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
-    const project = file.kind === 'missing' ? { cwd, byHarness: {} } : projectFrom(file.data);
+    const project: ProjectTranscripts = file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data);
     if (project.cwd !== cwd) throw new Error('transcript ownership mismatch');
+    this.journalLengths.set(cwd, readJournal(`${path}l`, project));
+    for (const harness of STORED_HARNESSES) {
+      const length = project.byHarness[harness]?.length ?? 0;
+      this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: length, output: length });
+      this.replaceRoots(cwd, harness, project.byHarness[harness] ?? []);
+    }
     this.projects.set(cwd, project);
     return project;
   }
@@ -181,7 +207,7 @@ export class TranscriptStorage {
         if (file.kind !== 'data') continue;
         const project = projectFrom(file.data);
         if (transcriptFilePath(this.root, project.cwd) !== path) throw new Error('transcript filename ownership mismatch');
-        this.projects.set(project.cwd, project);
+        this.loadProject(project.cwd);
       } catch {
         continue;
       }
@@ -193,10 +219,7 @@ export class TranscriptStorage {
     this.initialise();
     const source = join(this.root, 'transcripts.json');
     const legacy = readStateFile(source, 2);
-    if (legacy.kind === 'missing') {
-      this.retireTombstones();
-      return;
-    }
+    if (legacy.kind === 'missing') { this.retireTombstones(); return; }
     if (legacy.kind === 'future') return;
     if (legacy.version !== 1 && legacy.version !== 2) throw new Error('unsupported legacy transcript version');
     const data = legacy.data as { byWorkspace?: unknown } | null;
@@ -234,21 +257,34 @@ export class TranscriptStorage {
         const stored = existing.kind === 'missing' ? undefined : projectFrom(existing.data);
         if (stored !== undefined && stored.cwd !== cwd) throw new Error('transcript migration ownership mismatch');
         const current = this.projects.get(cwd) ?? stored;
-        const project: ProjectTranscripts = { cwd, byHarness: { ...current?.byHarness } };
+        const project: ProjectTranscripts = { cwd, byHarness: { ...current?.byHarness }, ...(current?.journalId === undefined ? {} : { journalId: current.journalId }) };
         for (const harness of STORED_HARNESSES) {
           const rows = legacyProject.byHarness[harness];
           if (rows !== undefined) project.byHarness[harness] = mergeEvents(rows, current?.byHarness[harness] ?? []);
         }
         this.projects.set(cwd, project);
-        if (!isDeepStrictEqual(stored, project) && !writeStateFile(path, TRANSCRIPT_FILE_VERSION, project)) {
-          complete = false;
-          continue;
+        if (!isDeepStrictEqual(current, project)) {
+          for (const harness of STORED_HARNESSES) {
+            this.cursors.set(transcriptKey(cwd, harness), { phase: 'resync', input: 0, output: 0 });
+            this.replaceRoots(cwd, harness, project.byHarness[harness] ?? []);
+          }
+        }
+        if (isDeepStrictEqual(stored, project)) continue;
+        const checkpoint = { ...project, journalId: randomUUID() };
+        if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, checkpoint)) { complete = false; continue; }
+        this.projects.set(cwd, checkpoint);
+        for (const harness of STORED_HARNESSES) {
+          const length = checkpoint.byHarness[harness]?.length ?? 0;
+          this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: length, output: length });
+          this.replaceRoots(cwd, harness, checkpoint.byHarness[harness] ?? []);
         }
         const verified = readStateFile(path, TRANSCRIPT_FILE_VERSION);
         if (verified.kind !== 'data') throw new Error('transcript migration destination did not persist');
-        if (!isDeepStrictEqual(projectFrom(verified.data), project)) {
+        if (!isDeepStrictEqual(projectFrom(verified.data), checkpoint)) {
           throw new Error('transcript migration verification mismatch');
         }
+        rmSync(`${path}l`, { force: true });
+        this.journalLengths.set(cwd, 0);
       } catch (error) {
         complete = false;
         failure = error;
@@ -297,18 +333,31 @@ export class TranscriptStorage {
         return (error as NodeJS.ErrnoException).code === 'ENOENT';
       }
       for (const name of names) {
+        if (/^[a-f0-9]{64}\.jsonl$/.test(name) && !names.includes(name.slice(0, -1))) return false;
         if (PROJECT_QUARANTINE.test(name)) return false;
         if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
         const path = join(this.root, 'transcripts', name);
         const file = readStateFile(path, TRANSCRIPT_FILE_VERSION);
-        if (file.kind !== 'data' || file.version !== TRANSCRIPT_FILE_VERSION) return false;
+        if (file.kind !== 'data' || file.version < 1) return false;
         const project = projectFrom(file.data);
         if (transcriptFilePath(this.root, project.cwd) !== path) return false;
+        readJournal(`${path}l`, project);
       }
       return true;
     } catch {
       return false;
     }
+  }
+
+  roots(): string[] {
+    this.initialise();
+    return [...new Set([...this.imageRoots.values()].flatMap(roots => [...roots.ids]))];
+  }
+
+  private replaceRoots(cwd: string, harness: SessionHarness, events: readonly StudioEvent[]): void {
+    const roots = new EventImageRoots();
+    roots.append(events);
+    this.imageRoots.set(transcriptKey(cwd, harness), roots);
   }
 
   patch(cwd: string, harness: SessionHarness, start: number, rows: StudioEvent[], revision: number): void {
@@ -318,9 +367,19 @@ export class TranscriptStorage {
     const current = project.byHarness[harness] ?? [];
     if (!Number.isInteger(start) || start < 0 || start > current.length) throw new Error('transcript suffix is out of sequence');
     const suffix = eventsFrom(rows);
+    const appended = start === current.length;
     current.length = start;
     for (const event of suffix) current.push(event);
     project.byHarness[harness] = current;
+    const key = transcriptKey(cwd, harness);
+    if (appended && this.imageRoots.has(key)) this.imageRoots.get(key)!.append(suffix);
+    else this.replaceRoots(cwd, harness, current);
+    const cursor = this.cursors.get(key);
+    if (cursor !== undefined && start < cursor.input) {
+      cursor.phase = 'resync';
+      cursor.input = 0;
+      cursor.output = 0;
+    }
     this.dirty.set(cwd, revision);
   }
 
@@ -330,12 +389,16 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     if (recoverProjectFile(path).kind === 'future') throw new Error('newer transcript Project is read-only');
     const project = this.loadProject(cwd);
-    const byHarness = { ...project.byHarness, [harness]: [] };
     this.pruneLegacy(cwd, harness);
-    if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, byHarness })) {
+    if (readStateFile(path, TRANSCRIPT_FILE_VERSION).kind === 'missing' && !writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, journalId: project.journalId, byHarness: {} })) {
       throw new Error('newer transcript Project is read-only');
     }
-    project.byHarness = byHarness;
+    const length = appendJournal(`${path}l`, this.journalLengths.get(cwd) ?? 0, { cwd, journalId: project.journalId, harness, start: 0, events: [] });
+    this.journalLengths.set(cwd, length);
+    project.byHarness[harness] = [];
+    this.replaceRoots(cwd, harness, []);
+    this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: 0, output: 0 });
+    this.persistProject(cwd);
     this.dirty.delete(cwd);
   }
 
@@ -375,12 +438,16 @@ export class TranscriptStorage {
   forget(cwd: string): void {
     this.initialise();
     const paths = transcriptProjectPaths(this.root, cwd);
-    if (!paths.every(path => canWriteStateFile(path, TRANSCRIPT_FILE_VERSION))) throw new Error('newer transcript Project is read-only');
+    if (!canForgetProjectTranscripts(this.root, cwd)) throw new Error('newer transcript Project is read-only');
     this.pruneLegacy(cwd);
     this.sealed.add(cwd);
     this.projects.delete(cwd);
+    this.journalLengths.delete(cwd);
+    for (const harness of STORED_HARNESSES) this.cursors.delete(transcriptKey(cwd, harness));
+    for (const harness of STORED_HARNESSES) this.imageRoots.delete(transcriptKey(cwd, harness));
     this.dirty.delete(cwd);
     for (const path of paths) {
+      if (path.endsWith('.jsonl')) { rmSync(path, { force: true }); continue; }
       if (!eraseStateFile(path, TRANSCRIPT_FILE_VERSION)) throw new Error('transcript forget refused');
     }
   }
@@ -391,10 +458,7 @@ export class TranscriptStorage {
     let failure: unknown;
     for (const [cwd, revision] of this.dirty) {
       try {
-        const project = this.projects.get(cwd);
-        if (project === undefined) throw new Error('missing pending transcript');
-        const path = transcriptFilePath(this.root, cwd);
-        if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, project)) throw new Error('newer transcript Project is read-only');
+        this.persistProject(cwd);
         this.dirty.delete(cwd);
         revisions[cwd] = revision;
       } catch (error) {
@@ -408,5 +472,25 @@ export class TranscriptStorage {
       return revisions;
     }
     return revisions;
+  }
+
+  private persistProject(cwd: string): void {
+    const project = this.projects.get(cwd);
+    if (project === undefined) throw new Error('missing pending transcript');
+    const path = transcriptFilePath(this.root, cwd);
+    const file = readStateFile(path, TRANSCRIPT_FILE_VERSION);
+    if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
+    if (file.kind === 'missing' && !writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, journalId: project.journalId, byHarness: {} })) throw new Error('newer transcript Project is read-only');
+    for (const harness of STORED_HARNESSES) {
+      const events = project.byHarness[harness];
+      if (events === undefined) continue;
+      const key = transcriptKey(cwd, harness);
+      const cursor = this.cursors.get(key) ?? { phase: 'ready' as const, input: 0, output: 0 };
+      const prefix = completedPrefix(events, cursor.input);
+      if (prefix.through === cursor.input && cursor.phase === 'ready') continue;
+      const length = appendJournal(`${path}l`, this.journalLengths.get(cwd) ?? 0, { cwd, journalId: project.journalId, harness, start: cursor.output, events: prefix.events });
+      this.journalLengths.set(cwd, length);
+      this.cursors.set(key, { phase: 'ready', input: prefix.through, output: cursor.output + prefix.events.length });
+    }
   }
 }

@@ -5,6 +5,7 @@ import type { SessionHarness } from './backend.js';
 export type TranscriptOperation =
   | { kind: 'read'; cwd: string; harness: SessionHarness }
   | { kind: 'all' }
+  | { kind: 'roots' }
   | { kind: 'patch'; cwd: string; harness: SessionHarness; start: number; events: StudioEvent[]; revision: number }
   | { kind: 'clear'; cwd: string; harness: SessionHarness }
   | { kind: 'forget'; cwd: string }
@@ -21,12 +22,19 @@ export interface TranscriptRequest {
 export type TranscriptReply =
   | { kind: 'reply'; id: number; ok: true; value: unknown }
   | { kind: 'reply'; id: number; ok: false; error: string }
-  | { kind: 'persisted'; revisions: Record<string, number> }
-  | { kind: 'inventory'; rootsComplete: boolean; transcripts?: Record<string, StudioEvent[]> }
+  | { kind: 'persisted'; revisions: Record<string, number>; imageRoots: string[]; version: number }
+  | ({ kind: 'inventory' } & TranscriptRoots)
   | { kind: 'failure'; error: string };
+
+export interface TranscriptRoots {
+  version: number;
+  imageRoots: string[];
+  rootsComplete: boolean;
+}
 
 export interface ProjectTranscripts {
   cwd: string;
+  journalId?: string;
   byHarness: Partial<Record<SessionHarness, StudioEvent[]>>;
 }
 

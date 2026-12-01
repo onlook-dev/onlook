@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, expect, it, spyOn } from 'bun:test';
 import { foldSessionState, type StudioEvent } from '@studio/events';
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { canonicalPath } from '../lib/canonical-path.js';
@@ -22,6 +22,75 @@ afterAll(() => cleanupTempFixtures());
 function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: `prompt ${String(index)}` } as StudioEvent));
 }
+
+it('appends completed blocks without rewriting history and drops unfinished blocks after a crash', () => {
+  const storage = new TranscriptStorage(root);
+  const history = rows(4_101);
+  storage.patch(project, 'claude', 0, history, 1);
+  storage.flush();
+  const journal = `${transcriptFilePath(root, project)}l`;
+  const before = readFileSync(journal, 'utf8');
+  const start = { type: 'text.start', seq: 4_102, blockId: 'b1' } as StudioEvent;
+  storage.patch(project, 'claude', history.length, [start, { type: 'text.delta', seq: 4_103, blockId: 'b1', delta: 'unfinished' } as StudioEvent], 2);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(history);
+  expect(readFileSync(journal, 'utf8')).toBe(before);
+  storage.patch(project, 'claude', history.length + 2, [{ type: 'text.end', seq: 4_104, blockId: 'b1', text: 'finished' } as StudioEvent], 3);
+  storage.flush();
+  expect(readFileSync(journal, 'utf8').startsWith(before)).toBe(true);
+  const restored = new TranscriptStorage(root).read(project, 'claude');
+  expect(restored.filter((event) => event.type === 'text.delta')).toEqual([]);
+  expect(restored.at(-1)).toMatchObject({ type: 'text.end', text: 'finished' });
+});
+
+it('recovers a torn final JSONL transaction before appending again', () => {
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(3), 1);
+  storage.flush();
+  const journal = `${transcriptFilePath(root, project)}l`;
+  const durable = readFileSync(journal, 'utf8');
+  appendFileSync(journal, Buffer.from('{"events":["unfinished 🟢').subarray(0, -2));
+  const recovered = new TranscriptStorage(root);
+  expect(recovered.read(project, 'claude')).toEqual(rows(3));
+  recovered.patch(project, 'claude', 3, rows(1), 2);
+  recovered.flush();
+  expect(readFileSync(journal, 'utf8').startsWith(durable)).toBe(true);
+  expect(readFileSync(journal, 'utf8')).not.toContain('unfinished');
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...rows(3), ...rows(1)]);
+});
+
+it('keeps overlapping blocks volatile until both blocks have fully flushed', () => {
+  const storage = new TranscriptStorage(root);
+  const events = [
+    { type: 'text.start', seq: 1, blockId: 'a' },
+    { type: 'thinking.start', seq: 2, blockId: 'b' },
+    { type: 'text.delta', seq: 3, blockId: 'a', delta: 'answer' },
+    { type: 'text.end', seq: 4, blockId: 'a', text: 'answer' },
+  ] as StudioEvent[];
+  storage.patch(project, 'claude', 0, events, 1);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([]);
+  storage.patch(project, 'claude', 4, [{ type: 'thinking.end', seq: 5, blockId: 'b', text: 'thought' } as StudioEvent], 2);
+  storage.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude').map(event => event.type)).toEqual(['text.start', 'thinking.start', 'text.end', 'thinking.end']);
+});
+
+it('refuses a newer journal without deleting or appending to it', () => {
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(1), 1);
+  storage.flush();
+  const journal = `${transcriptFilePath(root, project)}l`;
+  appendFileSync(journal, '{"version":99}\n');
+  const bytes = readFileSync(journal, 'utf8');
+  storage.patch(project, 'claude', 1, rows(1), 2);
+  expect(() => storage.flush()).toThrow('newer');
+  expect(readFileSync(journal, 'utf8')).toBe(bytes);
+  const reopened = new TranscriptStorage(root);
+  expect(() => reopened.read(project, 'claude')).toThrow('newer');
+  expect(reopened.rootsComplete()).toBe(false);
+  expect(() => reopened.forget(project)).toThrow('newer');
+  expect(readFileSync(journal, 'utf8')).toBe(bytes);
+});
 
 function legacy(version: number, byWorkspace: Record<string, StudioEvent[]>): string {
   const bytes = JSON.stringify({ version, data: { byWorkspace } });
@@ -110,20 +179,23 @@ it('preserves a future destination and its legacy source through migration, save
   expect(storage.read(other, 'claude')).toHaveLength(3);
 });
 
-it('writes only the changed Project and retains dirty work after a real replacement failure', () => {
+it('writes only the changed Project and retains dirty work after a real append failure', () => {
   const storage = new TranscriptStorage(root);
   storage.patch(project, 'claude', 0, rows(2), 1);
   storage.patch(other, 'claude', 0, rows(3), 2);
   storage.flush();
   const untouched = readFileSync(transcriptFilePath(root, other), 'utf8');
   const previous = readFileSync(transcriptFilePath(root, project), 'utf8');
-  const blocked = `${transcriptFilePath(root, project)}.${String(process.pid)}.tmp`;
+  const blocked = `${transcriptFilePath(root, project)}l`;
+  const journal = readFileSync(blocked, 'utf8');
+  rmSync(blocked);
   mkdirSync(blocked);
   storage.patch(project, 'claude', 2, rows(1), 3);
   expect(() => storage.flush()).toThrow();
   expect(readFileSync(transcriptFilePath(root, project), 'utf8')).toBe(previous);
   expect(readFileSync(transcriptFilePath(root, other), 'utf8')).toBe(untouched);
   rmSync(blocked, { recursive: true });
+  writeFileSync(blocked, journal);
   expect(storage.flush()[project]).toBe(3);
   expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(3);
 });
@@ -350,13 +422,15 @@ for (const damage of ['events', 'ownership', 'unopenable']) {
   });
 }
 
-it('acknowledges a healthy dirty Project even when another dirty destination cannot be replaced', () => {
+it('acknowledges a healthy dirty Project even when another dirty journal cannot be appended', () => {
   const storage = new TranscriptStorage(root);
   storage.patch(project, 'claude', 0, rows(2), 1);
   storage.patch(other, 'claude', 0, rows(3), 2);
   storage.flush();
   const previous = readFileSync(transcriptFilePath(root, other), 'utf8');
-  const blocked = `${transcriptFilePath(root, other)}.${String(process.pid)}.tmp`;
+  const blocked = `${transcriptFilePath(root, other)}l`;
+  const journal = readFileSync(blocked, 'utf8');
+  rmSync(blocked);
   mkdirSync(blocked);
   storage.patch(project, 'claude', 2, rows(1), 3);
   storage.patch(other, 'claude', 3, rows(1), 4);
@@ -364,6 +438,7 @@ it('acknowledges a healthy dirty Project even when another dirty destination can
   expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(3);
   expect(readFileSync(transcriptFilePath(root, other), 'utf8')).toBe(previous);
   rmSync(blocked, { recursive: true });
+  writeFileSync(blocked, journal);
   expect(storage.flush()).toEqual({ [other]: 4 });
   expect(new TranscriptStorage(root).read(other, 'claude')).toHaveLength(4);
 });

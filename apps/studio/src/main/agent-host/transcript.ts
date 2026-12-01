@@ -62,12 +62,20 @@ export function readAllTranscripts(): Record<string, StudioEvent[]> {
   return persistence().all();
 }
 
+export function transcriptImageRoots(): readonly string[] {
+  return persistence().imageRoots();
+}
+
 export function transcriptRootsComplete(): boolean {
   return persistence().rootsComplete();
 }
 
 export function flushTranscripts(): Promise<void> {
   return client?.flush() ?? Promise.resolve();
+}
+
+export function releaseTranscript(cwd: string, harness: SessionHarness, source: readonly StudioEvent[]): Promise<void> {
+  return client?.release(projectPath(cwd), harness, source) ?? Promise.resolve();
 }
 
 export function shutdownTranscripts(): Promise<void> {

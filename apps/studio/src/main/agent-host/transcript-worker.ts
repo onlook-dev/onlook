@@ -1,17 +1,19 @@
 import { parentPort, workerData } from 'node:worker_threads';
-import type { TranscriptReply, TranscriptRequest } from './transcript-protocol.js';
+import type { TranscriptReply, TranscriptRequest, TranscriptRoots } from './transcript-protocol.js';
 import { TranscriptStorage, TRANSCRIPT_SAVE_DELAY_MS } from './transcript-storage.js';
 
 const parent = parentPort;
 if (parent === null) throw new Error('transcript worker requires a parent');
 const storage = new TranscriptStorage((workerData as { root: string }).root);
-let timer: ReturnType<typeof setTimeout> | undefined;
-let inventoried = false;
+let publication: { phase: 'idle' } | { phase: 'scheduled'; timer: ReturnType<typeof setTimeout> } = { phase: 'idle' };
+let rootVersion = 0;
+
+function roots(): TranscriptRoots {
+  return { version: rootVersion, rootsComplete: storage.rootsComplete(), imageRoots: storage.roots() };
+}
 
 function inventory(): void {
-  const transcripts = inventoried ? undefined : storage.all();
-  parent?.postMessage({ kind: 'inventory', rootsComplete: storage.rootsComplete(), ...(transcripts === undefined ? {} : { transcripts }) } satisfies TranscriptReply);
-  inventoried = true;
+  parent?.postMessage({ kind: 'inventory', ...roots() } satisfies TranscriptReply);
 }
 
 function failure(error: unknown): string {
@@ -19,11 +21,10 @@ function failure(error: unknown): string {
 }
 
 function flush(): Record<string, number> {
-  if (timer !== undefined) clearTimeout(timer);
-  timer = undefined;
+  if (publication.phase === 'scheduled') clearTimeout(publication.timer);
+  publication = { phase: 'idle' };
   const revisions = storage.flush();
-  inventory();
-  parent?.postMessage({ kind: 'persisted', revisions } satisfies TranscriptReply);
+  parent?.postMessage({ kind: 'persisted', revisions, imageRoots: storage.roots(), version: rootVersion } satisfies TranscriptReply);
   return revisions;
 }
 
@@ -41,17 +42,23 @@ parent.on('message', (request: TranscriptRequest) => {
     let value: unknown;
     switch (operation.kind) {
       case 'read': value = storage.read(operation.cwd, operation.harness); break;
-      case 'all': value = { transcripts: storage.all(), rootsComplete: storage.rootsComplete() }; break;
+      case 'all': value = { transcripts: storage.all(), ...roots() }; break;
+      case 'roots': value = roots(); break;
       case 'patch':
         storage.patch(operation.cwd, operation.harness, operation.start, operation.events, operation.revision);
-        if (timer === undefined) timer = setTimeout(() => {
-          try { flush(); } catch (error) {
-            parent.postMessage({ kind: 'failure', error: failure(error) } satisfies TranscriptReply);
-          }
-        }, TRANSCRIPT_SAVE_DELAY_MS);
+        rootVersion += 1;
+        if (publication.phase === 'idle') {
+          const scheduled = { phase: 'scheduled' as const, timer: setTimeout(() => {
+            if (publication !== scheduled) return;
+            try { flush(); } catch (error) {
+              parent.postMessage({ kind: 'failure', error: failure(error) } satisfies TranscriptReply);
+            }
+          }, TRANSCRIPT_SAVE_DELAY_MS) };
+          publication = scheduled;
+        }
         break;
-      case 'clear': storage.clear(operation.cwd, operation.harness); inventory(); break;
-      case 'forget': storage.forget(operation.cwd); inventory(); break;
+      case 'clear': storage.clear(operation.cwd, operation.harness); rootVersion += 1; inventory(); break;
+      case 'forget': storage.forget(operation.cwd); rootVersion += 1; inventory(); break;
       case 'reopen': storage.reopen(operation.cwd); inventory(); break;
       case 'flush': value = flush(); break;
     }

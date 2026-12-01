@@ -8,6 +8,98 @@ const CWD = '/tmp/studio-workspace';
 
 afterEach(() => jest.useRealTimers());
 
+it('coalesces streamed chunks before publication and releases completed deltas', () => {
+  jest.useFakeTimers();
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'stream', cwd: CWD, emit: (event) => emitted.push(event) });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  for (let index = 0; index < 1_000; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  jest.advanceTimersByTime(32);
+  expect(emitted.filter((event) => event.type === 'text.delta')).toHaveLength(2);
+  log.push({ type: 'text.end', blockId: 'b1', text: 'word '.repeat(1_000) });
+  expect(log.events.filter((event) => event.type === 'text.delta')).toHaveLength(0);
+  expect(emitted.map((event) => event.seq)).toEqual([1, 2, 3, 4]);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('flushes a pending block before a boundary and ignores its stale timer', () => {
+  jest.useFakeTimers();
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'stream', cwd: CWD, emit: (event) => emitted.push(event) });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  log.push({ type: 'text.delta', blockId: 'b1', delta: 'first' });
+  log.push({ type: 'text.delta', blockId: 'b1', delta: 'second' });
+  log.push({ type: 'session.error', message: 'stopped' });
+  jest.advanceTimersByTime(100);
+  expect(emitted.map((event) => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'session.error']);
+});
+
+it('publishes the first response chunk synchronously without delaying the first visible text', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'leading', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  log.push({ type: 'text.delta', blockId: 'b1', delta: 'Visible now' });
+  expect(foldSessionState(emitted).items).toMatchObject([{ kind: 'assistant-text', text: 'Visible now' }]);
+  log.push({ type: 'text.end', blockId: 'b1', text: 'Visible now' });
+});
+
+it('restores a long streamed session with identical transcript content and no completed deltas', () => {
+  const events: StudioEvent[] = [];
+  const base = { sessionId: 'old', cwd: CWD, ts: 1 };
+  for (let index = 0; index < 100; index += 1) {
+    const blockId = `b${index}`;
+    const push = (event: object) => events.push({ ...base, ...event, seq: events.length + 1, eventId: `e${events.length + 1}` } as StudioEvent);
+    push({ type: 'text.start', blockId });
+    for (let chunk = 0; chunk < 100; chunk += 1) push({ type: 'text.delta', blockId, delta: 'word ' });
+    push({ type: 'text.end', blockId, text: '' });
+  }
+  const log = new EventLog({ sessionId: 'restored', cwd: CWD, emit: () => {} });
+  log.restore(events);
+  expect(log.events).toHaveLength(200);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(events).items);
+});
+
+it('releases terminal tool inputs even when the provider announces late', () => {
+  const log = new EventLog({ sessionId: 'tools', cwd: CWD, emit: () => {} });
+  log.beginTurn();
+  log.ensureToolStart('write', 'Write', { file_path: '/tmp/example.txt', content: 'body'.repeat(10_000) }, 'in_progress', { source: 'assistant' });
+  log.endTool('write', 'completed');
+  const calls = Reflect.get(log, 'toolCalls') as Map<string, { phase: string; input?: unknown }>;
+  expect(calls.get('write')?.phase).toBe('ended');
+  expect(calls.get('write')?.input).toBeUndefined();
+  log.ensureToolStart('write', 'Write', { content: 'late body' }, 'in_progress', { source: 'assistant' });
+  expect(calls.get('write')?.input).toBeUndefined();
+  log.beginTurn();
+  expect(calls.size).toBe(0);
+  log.ensureToolStart('write', 'Write', { content: 'late body' }, 'in_progress', { source: 'assistant' });
+  expect(calls.size).toBe(0);
+});
+
+it('owns a tool ending through synchronous reentry and releases its input', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'ending', cwd: CWD, emit: event => {
+    emitted.push(event);
+    if (event.type === 'tool.end') log.endTool(event.toolCallId, 'failed');
+  } });
+  log.ensureToolStart('call', 'Write', { content: 'body' }, 'in_progress', { source: 'assistant' });
+  log.endTool('call', 'completed');
+  expect(emitted.filter(event => event.type === 'tool.end')).toHaveLength(1);
+  const calls = Reflect.get(log, 'toolCalls') as Map<string, { phase: string; input?: unknown }>;
+  expect(calls.get('call')).toMatchObject({ phase: 'ended' });
+  expect(calls.get('call')?.input).toBeUndefined();
+});
+
+it('settles empty and interrupted blocks before ending a turn', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'cancel', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  log.push({ type: 'thinking.start', blockId: 'b2' });
+  log.push({ type: 'thinking.delta', blockId: 'b2', delta: 'partial' });
+  log.push({ type: 'turn.ended', turnId: 't1' });
+  expect(log.events.map(event => event.type)).toEqual(['text.start', 'thinking.start', 'text.end', 'thinking.end', 'turn.ended']);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
 it.each([false, true])('connector row targets include the server only with connectors=%s', (enabled) => {
   for (const presentation of [undefined, APPSERVER_PRESENTATION]) {
     const log = new EventLog({ sessionId: 's1', cwd: CWD, emit: () => {}, presentation, connectorToolNames: () => enabled });
@@ -766,7 +858,7 @@ describe('replay', () => {
   it('returns exactly the suffix after sinceSeq, and agrees with what was emitted', () => {
     const { log, emitted } = makeLog();
     for (let n = 1; n <= 5; n += 1) {
-      log.push({ type: 'text.delta', blockId: 'b1', delta: `${n}` });
+      log.push({ type: 'message.user', turnId: 't1', text: `${n}` });
     }
 
     expect(log.lastSeq).toBe(5);

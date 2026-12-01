@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { TranscriptClient } from './transcript-client.js';
+import type { TranscriptOperation, TranscriptRoots } from './transcript-protocol.js';
 import { clearTranscript, flushTranscripts, forgetProjectTranscripts, readAllTranscripts, readTranscript, reopenProjectTranscripts, resetTranscriptCache, transcriptRootsComplete, writeTranscript } from './transcript.js';
 
 let root: string;
@@ -28,6 +30,82 @@ afterEach(() => resetTranscriptCache());
 function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: 'prompt' } as StudioEvent));
 }
+
+it('appending a streamed chunk reads only the unwritten suffix of a long session', async () => {
+  const events = rows(8_192);
+  let reads = 0;
+  const source = new Proxy(events, { get(target, key, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+    return Reflect.get(target, key, receiver) as unknown;
+  } });
+  writeTranscript(project, 'claude', source);
+  await flushTranscripts();
+  reads = 0;
+  events.push({ ...rows(1)[0]!, seq: 8_193 });
+  writeTranscript(project, 'claude', source);
+  expect(reads).toBeLessThanOrEqual(3);
+  await flushTranscripts();
+});
+
+it('resyncs after a worker gap without dropping the long session', async () => {
+  const errors: string[] = [];
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), error => errors.push(error));
+  const events = rows(4_101);
+  try {
+    client.write(project, 'claude', events);
+    await client.flush();
+    const sync = Reflect.get(client, 'sync') as (operation: TranscriptOperation) => unknown;
+    sync.call(client, { kind: 'clear', cwd: project, harness: 'claude' });
+    events.push({ ...rows(1)[0]!, seq: 4_102 });
+    client.write(project, 'claude', events);
+    await client.flush();
+    expect(errors.some(error => error.includes('out of sequence'))).toBe(true);
+    await client.release(project, 'claude', events);
+    expect(client.read(project, 'claude')).toEqual(events);
+  } finally { await client.close(); }
+});
+
+it('releases inactive snapshots and ignores stale writers and release completions', async () => {
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), () => {});
+  const old = rows(3);
+  const fresh = rows(5);
+  try {
+    client.write(project, 'claude', old);
+    const releasing = client.release(project, 'claude', old);
+    client.write(project, 'claude', fresh);
+    old.push(...rows(1));
+    client.write(project, 'claude', old);
+    await releasing;
+    await client.flush();
+    expect(client.read(project, 'claude')).toEqual(fresh);
+    await client.release(project, 'claude', fresh);
+    const snapshots = Reflect.get(client, 'snapshots') as Map<string, unknown>;
+    expect(snapshots.size).toBe(0);
+    client.all();
+    expect(snapshots.size).toBe(0);
+    expect(client.read(project, 'claude')).toEqual(fresh);
+    expect(snapshots.size).toBe(0);
+  } finally { await client.close(); }
+});
+
+it('keeps inactive image references without retaining transcript snapshots or accepting stale inventories', async () => {
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), () => {});
+  const events = [{ ...rows(1)[0]!, attachments: [{ id: 'saved-image', mediaType: 'image/png' }] } as StudioEvent];
+  try {
+    client.write(project, 'claude', events);
+    await client.release(project, 'claude', events);
+    expect(client.imageRoots()).toEqual(['saved-image']);
+    expect((Reflect.get(client, 'snapshots') as Map<string, unknown>).size).toBe(0);
+    const version = Reflect.get(client, 'rootVersion') as number;
+    const accept = Reflect.get(client, 'acceptRoots') as (roots: TranscriptRoots) => void;
+    accept.call(client, { version: version - 1, imageRoots: [], rootsComplete: true });
+    expect(client.imageRoots()).toEqual(['saved-image']);
+    client.clear(project, 'claude');
+    client.all();
+    accept.call(client, { version, imageRoots: ['saved-image'], rootsComplete: true });
+    expect(client.imageRoots()).toEqual([]);
+  } finally { await client.close(); }
+});
 
 it('reopens both drawers without accepting a removed producer or losing a sibling', async () => {
   const sibling = join(root, 'sibling');

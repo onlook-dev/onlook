@@ -188,7 +188,7 @@ import {
   seedPreference,
   usableAllowRules,
 } from './preferences.js';
-import { clearTranscript, readTranscript, writeTranscript } from './transcript.js';
+import { clearTranscript, readTranscript, releaseTranscript, writeTranscript } from './transcript.js';
 import {
   releaseAllPending,
   scheduleGc,
@@ -302,6 +302,7 @@ export class AgentHost {
   private readonly inspirationsOpened = new Set<string>();
   /** Workspaces with a verdict pass already scheduled on this falling edge (ONL-2519). */
   private readonly unreported = new Set<string>();
+  private readonly restorations = new WeakMap<AgentBackend, StudioEvent[]>();
 
   constructor(
     private readonly isDev: boolean,
@@ -362,6 +363,23 @@ export class AgentHost {
   private handleEvent(event: StudioEvent, own: AgentBackend | undefined): void {
     // Before the route and the transcript write: one late row from a replaced session would empty the fresh chat (ONL-2198).
     if (own !== undefined && this.superseded.has(own)) return;
+    if (own?.isRestoringTranscript) {
+      if (event.type === 'session.settings' && event.connectors !== undefined) {
+        if (event.connectors === null) this.connectorInventories.delete(own);
+        else this.connectorInventories.set(own, event.connectors);
+      }
+      const rows = this.restorations.get(own);
+      if (rows !== undefined) rows.push(event);
+      else {
+        const pending = [event];
+        this.restorations.set(own, pending);
+        queueMicrotask(() => {
+          if (this.restorations.get(own) === pending) this.flushRestoration(own);
+        });
+      }
+      return;
+    }
+    if (own !== undefined) this.flushRestoration(own);
     if (!own?.isRestoringTranscript) noteSetupEvent(event);
     if (own !== undefined && event.type === 'session.settings' && event.connectors !== undefined) {
       if (event.connectors === null) this.connectorInventories.delete(own);
@@ -390,7 +408,7 @@ export class AgentHost {
         }
       }
     }
-    if (own !== undefined) writeTranscript(own.cwd, own.harness, own.events);
+    if (own !== undefined && !own.isRestoringTranscript) writeTranscript(own.cwd, own.harness, own.events);
     if (own !== undefined && hasAgentAnswer([event])) bindProjectHarness(own.cwd, own.harness);
     // An empty report means "told us nothing", not "no models" (ONL-2115).
     if (own !== undefined && event.type === 'session.settings' && event.models?.length) {
@@ -398,6 +416,16 @@ export class AgentHost {
     }
     // After the route: a release pushes its own rows, and they must land behind this one (ONL-2294).
     if (own !== undefined) this.observeTurn(event, own);
+    if (event.type !== 'text.delta' && event.type !== 'thinking.delta' && !own?.isRestoringTranscript) scheduleGc();
+  }
+
+  private flushRestoration(own: AgentBackend): void {
+    const events = this.restorations.get(own);
+    if (events === undefined) return;
+    this.restorations.delete(own);
+    if (this.superseded.has(own)) return;
+    views.routeTo(own.cwd, IPC_EMIT.agentEvents, events);
+    writeTranscript(own.cwd, own.harness, own.events);
     scheduleGc();
   }
 
@@ -1815,8 +1843,14 @@ export class AgentHost {
     if (stop === 'destroyed') this.frameQuotes.forget(cwd);
     // The server book outlives the session (ONL-1994); `location/index.ts` owns that teardown.
     this.notifications.cancel(session);
-    await session.close();
-    this.superseded.add(session);
+    try {
+      await session.close();
+    } finally {
+      this.superseded.add(session);
+      void releaseTranscript(session.cwd, session.harness, session.events).catch((error: unknown) => {
+        logger.error('transcript release failed', { error: error instanceof Error ? error.message : 'transcript drain failed' });
+      });
+    }
     if (stop !== 'revived') noteSetupTurnStopped(cwd);
     // Not on a replacement: the view, its composer chips and its pen all outlive one (ONL-2294).
     if (stop === 'destroyed') releaseAllPending(session.cwd);

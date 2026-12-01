@@ -6,7 +6,7 @@ import { forgetProjectPreferences, reopenProjectPreferences } from '../agent-hos
 import { forgetProjectOpened } from '../agent-host/project-opened.js';
 import { forgetProjectSessions, reopenProjectSessions, storedAppServerThread } from '../agent-host/sessions.js';
 import { forgetProjectTranscripts, reopenProjectTranscripts } from '../agent-host/transcript.js';
-import { transcriptProjectPaths, TRANSCRIPT_FILE_VERSION } from '../agent-host/transcript-storage.js';
+import { canForgetProjectTranscripts } from '../agent-host/transcript-storage.js';
 import { forgetCanvasCamera } from '../canvas/camera.js';
 import { canDeleteCanvasDocFiles, deleteCanvasDocFiles } from '../canvas/fs-backend.js';
 import { forgetCanvasDoc, knownCanvasDocId } from '../canvas/registry.js';
@@ -57,7 +57,7 @@ export function canForgetProjectState(cwd: string, spellings = pathSpellings(cwd
       !WORKSPACE_FILES.every(([name, version]) => canWriteStateFile(join(workspaceRoot(), `${name}.json`), version))) return false;
     const docId = knownCanvasDocId(cwd);
     return (docId === undefined || canDeleteCanvasDocFiles(docId)) && spellings.every((spelling) =>
-      transcriptProjectPaths(stateRoot(), spelling).every(path => canWriteStateFile(path, TRANSCRIPT_FILE_VERSION)) &&
+      canForgetProjectTranscripts(stateRoot(), spelling) &&
       canClearProjectCaptures(stateRoot(), spelling, captureThreadIds(spelling)));
   } catch {
     return false;
