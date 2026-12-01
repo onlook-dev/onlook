@@ -416,6 +416,8 @@ export const CHANNELS = {
     codexState: { name: 'codex:state', payload: of<CodexSetupState>(), tab: 'onCodexState' },
     claudeState: { name: 'claude:state', payload: of<ClaudeSetupState>(), tab: 'onClaudeState' },
     authChanged: { name: 'auth:changed', payload: of<StudioIdentity>(), tab: 'onAuthChanged' },
+    /** A clone stopped under the account that replaced the one which pressed Clone: nothing the picker asked for carries that answer (ONL-3389). */
+    githubImportNotice: { name: 'github:import-notice', payload: of<import('./github-import.js').GithubImportNotice>(), tab: 'onGithubImportNotice' },
     telemetryIdentityChanged: { name: 'telemetry:identity-changed', payload: of<TelemetryConfig>(), tab: 'onTelemetryIdentityChanged' },
     workspacesChanged: { name: 'workspaces:changed', payload: of<WorkspaceSummary[]>(), tab: 'onWorkspacesChanged' },
     discoveredWorktreesChanged: { name: 'workspaces:discoveredChanged', payload: of<DiscoveredWorktree[]>(), tab: 'onDiscoveredWorktreesChanged' },

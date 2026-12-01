@@ -109,6 +109,7 @@ test('an older sign-in cannot publish a late answer after the account changes', 
   installBridge({
     githubImport: () => answer.promise,
     onAuthChanged: (listener) => { authChanged = () => listener({ email: 'next@onlook.test', source: 'manual' }); return () => {}; },
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   const pending = githubCommand({ kind: 'status' });
@@ -123,6 +124,67 @@ test('an older sign-in cannot publish a late answer after the account changes', 
   expect(useGithubImport.getState().state.connection.status).toBe('disconnected');
 });
 
+test('a pushed notice outlives the answer that was already on its way', async () => {
+  const answer = deferred<GithubImportState>();
+  let told = (): void => {};
+  installBridge({
+    githubImport: () => answer.promise,
+    onAuthChanged: () => () => {},
+    onGithubImportNotice: (listener) => { told = () => listener('account-changed'); return () => {}; },
+  });
+  stop = watchGithub();
+  const pending = githubCommand({ kind: 'status' }, false);
+  await tick(0);
+  /* Main sets the line as the dropped clone stops, while the refresh that noticed the account change is still unanswered. */
+  told();
+  answer.settle({ ...connected, notice: undefined });
+  await pending;
+  await tick(0);
+  expect(useGithubImport.getState().state.notice).toBe('account-changed');
+});
+
+test('a notice pushed before the account changed never lands on the account that follows', async () => {
+  const reload = deferred<GithubImportState>();
+  let told = (): void => {};
+  let authChanged = (): void => {};
+  installBridge({
+    /* The new account's picker is still loading, so nothing but the guard keeps the old account's line off it. */
+    githubImport: () => reload.promise,
+    onAuthChanged: (listener) => { authChanged = () => listener({ email: 'next@onlook.test', source: 'manual' }); return () => {}; },
+    onGithubImportNotice: (listener) => { told = () => listener('account-changed'); return () => {}; },
+  });
+  stop = watchGithub();
+  told();
+  authChanged();
+  await tick(0);
+  expect(useGithubImport.getState().state.notice).toBeUndefined();
+  reload.settle(connected);
+  await tick(0);
+});
+
+test('a notice main pushes lands on the picker without a request of its own', async () => {
+  let told = (): void => {};
+  installBridge({
+    githubImport: async (command) => { calls.push(command); return structuredClone(useGithubImport.getState().state); },
+    onAuthChanged: () => () => {},
+    onGithubImportNotice: (listener) => { told = () => listener('account-changed'); return () => {}; },
+  });
+  stop = watchGithub();
+  told();
+  await tick(0);
+  expect(useGithubImport.getState().state.notice).toBe('account-changed');
+  /* It arrived on its own, so nothing was asked of main to get it. */
+  expect(calls).toEqual([]);
+  /* Main still owns it: an answer without it takes it away. */
+  installBridge({
+    githubImport: async () => ({ ...useGithubImport.getState().state, notice: undefined }),
+    onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
+  });
+  await githubCommand({ kind: 'status' });
+  expect(useGithubImport.getState().state.notice).toBeUndefined();
+});
+
 beforeEach(() => {
   jest.useFakeTimers();
   seedFlags({ sections: false, connectors: false, githubImport: true });
@@ -132,6 +194,7 @@ beforeEach(() => {
   installBridge({
     githubImport: async (command) => { calls.push(command); return structuredClone(useGithubImport.getState().state); },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
 });
 
@@ -314,6 +377,7 @@ test('changing accounts clears command progress and ignores its old timer and an
   installBridge({
     githubImport: (command) => command.kind === 'select' ? selection.promise : Promise.resolve(connected),
     onAuthChanged: (listener) => { authChanged = () => listener({ email: 'next@onlook.test', source: 'manual' }); return () => {}; },
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   const request = githubCommand({ kind: 'select', repositoryId: 1 });
@@ -333,6 +397,7 @@ test('approval polling loads repositories once and stops as soon as connected', 
   installBridge({
     githubImport: async (command) => { calls.push(command); return connected; },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   await tick(5_000);
@@ -355,6 +420,7 @@ test('a slow approval check does not queue more polls and resumes only after its
   installBridge({
     githubImport: (command) => { calls.push(command); return answer.promise; },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   await tick(5_000);
@@ -387,6 +453,7 @@ test('a superseded focus request cannot hold the refresh lock needed to observe 
       return Promise.resolve(command.kind === 'clone' ? { ...selected, phase: 'cloning' } : selected);
     },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   window.dispatchEvent(new Event('focus'));
@@ -419,6 +486,7 @@ test('focus events share an in-flight refresh and teardown cancels future pollin
   installBridge({
     githubImport: (command) => { calls.push(command); return answer.promise; },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   window.dispatchEvent(new Event('focus'));
@@ -440,6 +508,7 @@ test('an unfinished connection keeps checking after a disconnected answer until 
       return approved ? connected : { ...EMPTY_GITHUB, enabled: true, connectionAttempted: true, connection: { status: 'disconnected' } };
     },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   await githubCommand({ kind: 'start', entryPoint: 'projects' });
@@ -462,6 +531,7 @@ test('focus during an old answer requests one trailing check and discovers appro
       return command.kind === 'status' && statusCalls++ === 0 ? old.promise : Promise.resolve(connected);
     },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   window.dispatchEvent(new Event('focus'));
@@ -481,6 +551,7 @@ test('dismissing an unfinished connection cancels its polling', async () => {
       return { ...EMPTY_GITHUB, enabled: true, connectionAttempted: true, connection: { status: 'connecting' } };
     },
     onAuthChanged: () => () => {},
+    onGithubImportNotice: () => () => {},
   });
   stop = watchGithub();
   await githubCommand({ kind: 'start', entryPoint: 'projects' });

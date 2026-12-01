@@ -1,8 +1,9 @@
 import { app, dialog, shell } from 'electron';
 import { handle } from '../ipc/bridge.js';
+import { sendToRenderer } from '../tabs/broadcast.js';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { IPC_INVOKE, verifiedSubject, type GithubImportCommand } from '@studio/events';
+import { IPC_EMIT, IPC_INVOKE, verifiedSubject, type GithubImportCommand } from '@studio/events';
 import { githubBackend, onAccountSessionChanged } from '../cloud/index.js';
 import { readIdentity } from '../identity/store.js';
 import { flagOn } from '../flags/index.js';
@@ -105,7 +106,8 @@ export function registerGithubImportHandlers(): void {
         existing: (repo) => listWorkspaces().find((workspace) => workspace.repoIdentity === repoIdentityFromRemoteUrl(`https://github.com/${repo.fullName}.git`))
           ?.projects.find((project) => !project.missing && existsSync(project.workspacePath))?.workspacePath,
         connectEvent: (outcome, next_action, entry_point) => capture('github_connect_finished', { outcome, next_action, entry_point }),
-        cloneEvent: (outcome, entry_point) => capture('github_clone', { outcome, entry_point }),
+        cloneEvent: (outcome, entry_point, reason) => capture('github_clone', { outcome, entry_point, ...(reason === undefined ? {} : { reason }) }),
+        publishNotice: (notice) => { sendToRenderer(event.sender, IPC_EMIT.githubImportNotice, notice); },
         creationEvent: (step) => { if (step === 'started') creationStarted('github'); else creationAbandoned('github'); },
         cloned: (path) => beginCreation(path, 'github', false),
         ...fixture,
