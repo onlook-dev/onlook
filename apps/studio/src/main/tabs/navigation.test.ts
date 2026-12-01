@@ -116,4 +116,23 @@ describe('the navigation history', () => {
     expect(nav.step(-1)).toEqual({ tabId: 'a', pageId: 'p1' });
     expect(nav.canGoBack).toBe(false);
   });
+
+  it('lets the person pick another page once a step has arrived, instead of sending them back', () => {
+    const nav = new TabNavigation();
+    nav.pageShown('a', 'p1');
+    nav.pageShown('a', 'p2');
+    arrive(nav, -1, (tab, page) => nav.pageShown(tab, page ?? ''));
+    expect(nav.pageShown('a', 'p3')).toBeUndefined();
+    expect(nav.step(-1)).toEqual({ tabId: 'a', pageId: 'p1' });
+  });
+
+  it('lets the person switch page after stepping to a Tab whose arrival reported no page', () => {
+    const nav = new TabNavigation();
+    nav.tabShown('home', LIVE);
+    nav.tabShown('b', LIVE);
+    arrive(nav, -1, (tab) => nav.tabShown(tab, LIVE));
+    nav.tabShown('home', LIVE);
+    expect(nav.pageShown('home', 'p7')).toBeUndefined();
+  });
 });
+

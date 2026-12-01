@@ -60,7 +60,10 @@ export class TabNavigation {
 
   private visit(place: NavPlace): void {
     const here = this.current();
-    if (here !== undefined && here.tabId === place.tabId && here.pageId === place.pageId) return;
+    if (here !== undefined && here.tabId === place.tabId && here.pageId === place.pageId) {
+      if (this.arriving?.tabId === place.tabId && (this.arriving.pageId === undefined || this.arriving.pageId === place.pageId)) this.arriving = undefined;
+      return;
+    }
     if (this.arriving !== undefined) {
       const isArrival = this.arriving.tabId === place.tabId && (place.pageId === undefined || this.arriving.pageId === place.pageId);
       if (isArrival) {
