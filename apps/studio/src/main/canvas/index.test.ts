@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import {
   CANVAS_IMAGE_ARRIVAL_MAX_SIDE,
   MAX_CANVAS_OPS_PER_REQUEST,
@@ -34,6 +34,8 @@ import {
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import type { CanvasDocLoad, CanvasDocumentStore } from './adapter.js';
 import { createReverifyMoveAuthor, resolveCreateArtifactOps } from './authors.js';
+import { createOffPageCaptures, withOffPageCapture } from './off-page-capture.js';
+import * as offPageCapture from './off-page.js';
 import { createArtifactStore } from '../artifacts/store.js';
 import { prepareArtifactPlacements } from '../artifacts/copy.js';
 import { resetArtifactIndexCache } from '../artifacts/state.js';
@@ -137,6 +139,49 @@ const browserNode = (id: string, docId: string): CanvasNode & { provenance?: nev
   height: 800,
   order: 0,
   content: { homeUrl: 'http://localhost:3000' },
+});
+
+it.each(['switch-and-back', 'resize-frame', 'rename-page', 'close-project'] as const)('cancels an owned fresh capture on %s', async change => {
+  const root = useOwnWorkspaceRoot('off-page-capture-switch');
+  const worktree = join(root, 'worktree');
+  const { host } = makeHost();
+  await host.open(worktree);
+  const initial = await host.paged(worktree);
+  const docId = initial.doc!.docId;
+  const home = initial.currentPageId!;
+  await host.apply('user', () => [
+    { type: 'create-page', page: { id: 'other', name: 'Preview', order: 1 } },
+    { type: 'create', node: { ...browserNode('capture', docId), pageId: 'other' } },
+  ], worktree);
+  let loaded!: () => void;
+  const started = new Promise<void>(resolve => { loaded = resolve; });
+  let release!: () => void;
+  const loading = new Promise<void>(resolve => { release = resolve; });
+  let disposed = 0;
+  let captures = 0;
+  const queue = createOffPageCaptures();
+  const result = withOffPageCapture(await host.paged(worktree), 'capture', listener => host.observe(worktree, listener), signal => queue.run(worktree, signal, () => ({
+    load: async () => { loaded(); await loading; },
+    paint: async () => {},
+    capture: async () => { captures += 1; return 'pixels'; },
+    dispose: () => { disposed += 1; },
+  })));
+  await started;
+  if (change === 'switch-and-back') {
+    await host.setCurrentPage(docId, 'other');
+    await host.setCurrentPage(docId, home);
+  } else if (change === 'resize-frame') {
+    await host.apply('user', () => [{ type: 'resize', id: 'capture', x: 0, y: 0, width: 800, height: 600 }], worktree);
+  } else if (change === 'rename-page') {
+    await host.apply('user', () => [{ type: 'rename-page', pageId: 'other', name: 'Renamed' }], worktree);
+  } else await host.close(worktree);
+  expect(await result).toMatchObject({ ok: false, reason: expect.stringContaining('CANCELLED') });
+  expect((await host.paged(worktree)).currentPageId).toBe(change === 'close-project' ? undefined : home);
+  expect(disposed).toBe(1);
+  release();
+  await Promise.resolve();
+  expect(captures).toBe(0);
+  await host.close(worktree);
 });
 
 it('passes the committed author to document application observers', async () => {
@@ -2097,9 +2142,10 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
     }
   });
 
-  it('writes no error line for a frame that is merely on another page — an unmounted page is expected (ONL-2488)', async () => {
+  it('records a fresh off-page screenshot without logging the Frame or its contents', async () => {
     const root = useOwnWorkspaceRoot('capture-log-off-page');
     const worktree = join(root, 'repo', 'a');
+    const capture = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
     try {
       await openCanvasForProject(worktree);
       const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
@@ -2110,15 +2156,14 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
 
       const offPage = await captureAgentFrame(worktree, made.node.id);
 
-      expect(offPage.ok).toBe(false);
-      if (offPage.ok) throw new Error('expected a refusal');
-      expect(offPage.reason).toContain('Page 1');
+      expect(offPage).toEqual({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
+      expect(capture).toHaveBeenCalledTimes(1);
       expect(
         peekLinesForTesting().filter((line) => line.msg === 'capture_frame failed'),
       ).toHaveLength(0);
       const completions = peekLinesForTesting().filter((line) => line.msg === 'capture_frame completed');
       expect(completions).toHaveLength(1);
-      expect(completions[0]).toMatchObject({ outcome: 'failure', failure_reason: 'off-page', duration_ms: expect.any(Number) });
+      expect(completions[0]).toMatchObject({ outcome: 'success', failure_reason: 'none', duration_ms: expect.any(Number) });
       expect(completions[0]).not.toHaveProperty('frame_id');
       expect(completions[0]).not.toHaveProperty('project_id');
       expect(JSON.stringify(completions)).not.toContain('Settings');
@@ -2126,6 +2171,7 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
       expect(JSON.stringify(completions)).not.toContain(made.node.id);
       expect(JSON.stringify(completions)).not.toContain(worktree);
     } finally {
+      capture.mockRestore();
       await flushCanvas();
     }
   });
@@ -3540,7 +3586,7 @@ describe('the agent reaches every page (ONL-2488)', () => {
     ]);
   });
 
-  it('refuses a capture of a frame on another page by naming that page, and still lists it', async () => {
+  it('captures a fresh off-page Frame without switching the selected Page and still lists it', async () => {
     const { worktree, docId } = await project('agent-capture-off-page');
     const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
     if (!made.ok) throw new Error(made.reason);
@@ -3548,12 +3594,21 @@ describe('the agent reaches every page (ONL-2488)', () => {
     if (!elsewhere.ok) throw new Error(elsewhere.reason);
     await setCanvasCurrentPage(docId, elsewhere.page.id);
 
-    const refused = await captureAgentFrame(worktree, made.node.id);
-
-    expect(refused.ok).toBe(false);
-    if (refused.ok) throw new Error('expected a refusal');
-    expect(refused.reason).toContain('Page 1');
-    expect(refused.reason).not.toContain('may not exist');
-    expect((await listAgentFrames(worktree)).map((frame) => frame.id)).toContain(made.node.id);
+    const capture = spyOn(offPageCapture, 'captureOffPageFrame').mockImplementation(async (node, cwd, signal) => {
+      expect(node).toEqual(made.node);
+      expect(cwd).toBe(worktree);
+      expect(signal.aborted).toBe(false);
+      expect((await canvasPagedSnapshotFor(worktree)).currentPageId).toBe(elsewhere.page.id);
+      return { ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' };
+    });
+    try {
+      expect(await captureAgentFrame(worktree, made.node.id)).toEqual({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
+      const withSetup = await captureAgentFrame(worktree, made.node.id, undefined, 'live-only');
+      expect(withSetup.ok).toBe(false);
+      if (!withSetup.ok) expect(withSetup.reason).toContain('setup scripts are unavailable off-page');
+      expect(capture).toHaveBeenCalledTimes(1);
+      expect((await canvasPagedSnapshotFor(worktree)).currentPageId).toBe(elsewhere.page.id);
+      expect((await listAgentFrames(worktree)).map((frame) => frame.id)).toContain(made.node.id);
+    } finally { capture.mockRestore(); }
   });
 });

@@ -32,6 +32,8 @@ import { registerImage, settlePending } from '../images/store.js';
 import { serverBookEntries } from '../server/book.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import type { RevealFacts } from './capture-view.js';
+import { captureOffPageFrame } from './off-page.js';
+import { withOffPageCapture } from './off-page-capture.js';
 import { captureFrame, clipFrame, evaluateInFrame, readFrame, type OffPage } from './gate.js';
 import { frameCaptureFailureReason, measureFrameCapture } from './capture-metrics.js';
 import type { ClipTarget, FramePicture, FramePictures, PictureMiss, PictureTarget } from './clip.js';
@@ -708,17 +710,24 @@ export async function captureAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
   revealed?: RevealFacts,
+  mode?: 'live-only',
 ): Promise<FrameCaptureResult> {
-  return measureFrameCapture((facts) => captureAgentFrameResult(worktreePath, frameId, facts), revealed);
+  return measureFrameCapture((facts) => captureAgentFrameResult(worktreePath, frameId, facts, mode), revealed);
 }
 
 async function captureAgentFrameResult(
   worktreePath: string,
   frameId: CanvasNodeId,
   revealed: RevealFacts,
+  mode?: 'live-only',
 ): Promise<FrameCaptureResult> {
   const { doc, currentPageId } = await host.paged(worktreePath);
   const offPage = doc === null ? undefined : offPageOf(doc, currentPageId, frameId);
+  if (doc && offPage && mode !== 'live-only') {
+    return withOffPageCapture({ doc, currentPageId }, frameId,
+      listener => host.observe(worktreePath, listener),
+      signal => captureOffPageFrame(doc.nodes[frameId]!, worktreePath, signal));
+  }
   const result = doc
     ? await captureFrame({
         mirror: frameMirror(),

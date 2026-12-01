@@ -1595,9 +1595,9 @@ export class AgentHost {
         markFrame(frameId);
         return evaluateInAgentFrame(cwd, frameId, script);
       },
-      onCaptureFrame: ({ frameId }) => {
+      onCaptureFrame: ({ frameId, mode }) => {
         markFrame(frameId);
-        return captureAgentFrame(cwd, frameId);
+        return captureAgentFrame(cwd, frameId, undefined, mode);
       },
       onReadFrame: ({ frameId, scope }) => {
         markFrame(frameId);

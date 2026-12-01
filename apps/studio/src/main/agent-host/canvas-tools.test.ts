@@ -478,6 +478,23 @@ describe('a sink that said no is an error result (ONL-2304)', () => {
     expect(shot.content[0]?.type).toBe('image');
   });
 
+  it('labels an off-page screenshot as a fresh load rather than live Frame state', async () => {
+    const shot = await outcome(captureFrameTool(async () => ({ ok: true, pngBase64: 'QUJD', source: 'fresh-page' }), noSetup), { frame_id: 'frame-1' });
+    expect(shot.isError).toBeUndefined();
+    expect(JSON.stringify(shot.content)).toContain('Fresh load of the saved URL');
+    expect(JSON.stringify(shot.content)).toContain('not its previous live state');
+    const live = await outcome(captureFrameTool(async () => ({ ok: true, pngBase64: 'QUJD' }), noSetup), { frame_id: 'frame-1' });
+    expect(JSON.stringify(live.content)).not.toContain('Fresh load');
+  });
+
+  it('does not capture off-page when a setup script cannot run', async () => {
+    let captures = 0;
+    const result = await outcome(captureFrameTool(async () => { captures += 1; return { ok: true, pngBase64: 'QUJD', source: 'fresh-page' }; }, async () => ({ ok: false, reason: 'Live reads, evaluation and setup scripts are unavailable off-page. Use capture_frame without setup_script for a fresh screenshot.' })), { frame_id: 'frame-1', setup_script: 'scrollTo(0, 100)' });
+    expect(result.isError).toBe(true);
+    expect(captures).toBe(0);
+    expect(JSON.stringify(result.content)).toContain('without setup_script');
+  });
+
   it('capture_frame tells the agent what the user sees over the frame, on a capture and on a refusal (ONL-2960)', async () => {
     const text = (result: { content: { type: string; text?: string }[] }): string =>
       result.content.flatMap((part) => (part.type === 'text' && part.text !== undefined ? [part.text] : [])).join(' ');
@@ -507,7 +524,8 @@ describe('a sink that said no is an error result (ONL-2304)', () => {
     const steps: string[] = [];
     const shot = await outcome(
       captureFrameTool(
-        async ({ frameId }) => {
+        async ({ frameId, mode }) => {
+          expect(mode).toBe('live-only');
           steps.push(`capture ${frameId}`);
           return { ok: true, pngBase64: 'QUJD' };
         },

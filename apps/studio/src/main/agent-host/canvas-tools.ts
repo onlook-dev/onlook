@@ -151,7 +151,7 @@ export interface CanvasToolSinks {
   onRemoveFrame: (request: { frameId: string }) => Promise<RemoveOutcome>;
   onRemoveFrames: (request: { frameIds: string[] }) => Promise<RemoveFramesOutcome>;
   onEvaluateInFrame: (request: { frameId: string; script: string }) => Promise<EvaluateResult>;
-  onCaptureFrame: (request: { frameId: string }) => Promise<FrameCaptureResult>;
+  onCaptureFrame: (request: { frameId: string; mode?: 'live-only' }) => Promise<FrameCaptureResult>;
   onReadFrame: (request: { frameId: string; scope: 'view' | 'page' }) => Promise<{ ok: true; text: string } | { ok: false; reason: string }>;
   onUndoCanvas: () => Promise<CanvasHistoryOutcome>;
   onRedoCanvas: () => Promise<CanvasHistoryOutcome>;
@@ -1362,7 +1362,10 @@ export function captureFrameTool(
   return tool(
     CAPTURE_FRAME_TOOL_NAME,
     'Take a screenshot of what a frame is currently rendering, so you can SEE the result of ' +
-      'a change rather than inferring it from the code. Use it for layout, spacing, overflow ' +
+      'an edit. On another Canvas Page, captures a fresh load of the saved URL at the saved ' +
+      'dimensions without switching the user’s Page or camera. It is labelled fresh, not live ' +
+      'state. Off-page captures cannot run setup_script, read_frame or evaluate_in_frame. Use it for ' +
+      'layout, spacing, overflow ' +
       'and visual regressions — things the DOM will not tell you. Captures whatever page the ' +
       'frame shows: your dev server, a LAN or tailnet address, or an external site. When the ' +
       'page needs to be in a state first, pass setup_script rather than calling ' +
@@ -1376,7 +1379,7 @@ export function captureFrameTool(
       if (setup !== undefined && !setup.ok) {
         return failure(`Onlook did not capture: the setup script could not run: ${setup.reason}`);
       }
-      const outcome = await onCaptureFrame({ frameId: args.frame_id });
+      const outcome = await onCaptureFrame({ frameId: args.frame_id, ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const }) });
       const shown = frameShownWords(outcome.shown, CLEAR_FRAME_QUOTE_TOOL_NAME, covers);
       const withShown = (text: string): string => (shown === undefined ? text : `${text} ${shown}`);
       const setupWords = setup === undefined
@@ -1390,7 +1393,7 @@ export function captureFrameTool(
           { type: 'image' as const, data: outcome.pngBase64, mimeType: 'image/png' },
           {
             type: 'text' as const,
-            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${setupWords}`),
+            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${outcome.source === 'fresh-page' ? ' Fresh load of the saved URL at the Frame’s saved dimensions, not its previous live state. The user’s Page and camera were not changed.' : ''}${setupWords}`),
           },
         ],
       };
