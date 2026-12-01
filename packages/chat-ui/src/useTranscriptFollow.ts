@@ -146,7 +146,9 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     setIsAway(away);
     if (!away) setHasNewMessages(false);
   }, []);
-  measureRef.current = measure;
+  useLayoutEffect(() => {
+    measureRef.current = measure;
+  }, [measure]);
 
   useEffect(() => {
     const el = scrollerRef.current;
