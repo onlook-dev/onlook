@@ -258,6 +258,16 @@ describe('recovering a tab renderer', () => {
     expect(nativeReport).not.toHaveBeenCalled();
   });
 
+  it('reports a new abnormal exit during manual Reload instead of swallowing it as display context', () => {
+    const { pool, contents, replacements, report, fail, ready } = recoveryRig();
+    ready(contents!);
+    fail(contents!, 'crashed');
+    pool.reload('a');
+    fail(replacements[0]!.contents, 'abnormal-exit');
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[0]).toMatchObject({ message: 'tab view renderer gone: abnormal-exit' });
+  });
+
   it('closing the tab during backoff cancels recreation and ignores late results', () => {
     const { tab, book, pool, create, report, fail, ready, contents } = recoveryRig();
     fail();

@@ -61,7 +61,7 @@ export class TabViewLifecycle {
       this.current = { phase: 'failed', owner, attempts: previous.attempts, failure };
       if (pendingFailure !== undefined) this.port.report(pendingFailure, 'exhausted', previous.attempts);
       this.port.changed();
-      return previous.failure !== undefined;
+      return pendingFailure !== undefined;
     }
     const retrying: Extract<ViewLifecycleState, { phase: 'retrying' }> = {
       phase: 'retrying', owner, attempts: previous.attempts, failure, pendingFailure,

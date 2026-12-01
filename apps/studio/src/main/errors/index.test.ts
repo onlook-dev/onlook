@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import type { ScrubbedException } from '@studio/events';
 import type { PostHog } from 'posthog-js/dist/module.no-external';
 import type { AppLike } from '../telemetry/index.js';
@@ -55,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   resetTelemetryForTesting();
   resetLogForTesting();
   resetErrorsForTesting();
@@ -201,6 +202,46 @@ it.each([true, false])('a startup crash records one native exception with its re
   const reports = events.filter(({ event }) => event === '$exception');
   expect(reports).toHaveLength(1);
   expect(reports[0]!.properties).toMatchObject({ $exception_type: 'NativeProcessCrash', reason: 'crashed', retry_reason: 'cancelled', retry_attempts: 0 });
+});
+
+it.each([true, false])('a launch failure followed by a crashed retry keeps one native exception (app first: %s)', async (appFirst) => {
+  jest.useFakeTimers();
+  const target = new EventEmitter();
+  let owner = 99;
+  const lifecycle = new TabViewLifecycle(owner, {
+    isCurrent: (id) => id === owner,
+    recreate: () => ++owner,
+    changed: () => undefined,
+    report: (failure, reason, attempts) => {
+      expect(failure.reason).toBe('crashed');
+      void recordNativeProcessCrash({ process_class: 'tab', reason: 'crashed', exit_code: failure.exitCode }, { retry_reason: reason, retry_attempts: attempts });
+    },
+  });
+  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0], (id) => lifecycle.defersStartupCrash(id));
+  const fail = (reason: 'launch-failed' | 'crashed'): void => {
+    const id = owner;
+    const contents = Object.assign(new EventEmitter(), { id, getType: () => 'window' });
+    let health: TabHealth | undefined;
+    observeTabHealth(contents, {
+      isLive: () => lifecycle.accepts(id), health: () => health, setHealth: (next) => { health = next; },
+      projectFields: () => ({}), rendererGone: (exitReason, exitCode) => lifecycle.rendererGone(id, exitReason, exitCode),
+    });
+    const details = { reason, exitCode: 18 };
+    if (appFirst) target.emit('render-process-gone', {}, contents, details);
+    contents.emit('render-process-gone', {}, details);
+    if (!appFirst) target.emit('render-process-gone', {}, contents, details);
+  };
+  fail('launch-failed');
+  jest.advanceTimersByTime(500);
+  fail('crashed');
+  jest.advanceTimersByTime(1500);
+  lifecycle.ready(owner);
+  await flush();
+  const events = [...postedEvents, ...peekQueueForTesting()];
+  expect(events.filter(({ event }) => event === 'process_gone')).toHaveLength(2);
+  const reports = events.filter(({ event }) => event === '$exception');
+  expect(reports).toHaveLength(1);
+  expect(reports[0]!.properties).toMatchObject({ $exception_type: 'NativeProcessCrash', reason: 'crashed', retry_reason: 'recovered', retry_attempts: 2 });
 });
 
 it.each(['abnormal-exit', 'launch-failed'] as const)('a tab %s still reports an exception', async (reason) => {
