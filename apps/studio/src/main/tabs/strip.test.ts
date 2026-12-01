@@ -58,6 +58,14 @@ describe('the strip\'s state', () => {
     expect(drafting.strip.state()).toMatchObject({ canCreate: false, isCreatingDraft: true });
   });
 
+  it('says Back and Forward are possible only when the history says so', () => {
+    const state = rig().strip.state();
+    expect(state).not.toHaveProperty('canGoBack');
+    expect(state).not.toHaveProperty('canGoForward');
+    expect(rig({ canGoBack: () => true }).strip.state().canGoBack).toBe(true);
+    expect(rig({ canGoForward: () => true }).strip.state().canGoForward).toBe(true);
+  });
+
   it('says a closed Tab can be reopened only when the closer says so', () => {
     expect(rig().strip.state()).not.toHaveProperty('canReopen');
     expect(rig({ canReopen: () => true }).strip.state().canReopen).toBe(true);
