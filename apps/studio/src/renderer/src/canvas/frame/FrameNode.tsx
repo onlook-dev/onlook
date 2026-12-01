@@ -25,6 +25,7 @@ import {
   MIN_FRAME_SIZE,
   resizeCeiling,
   resizeFloor,
+  type FrameNodeData,
   type FrameNode as FrameNodeType,
 } from '../model.js';
 import { CanvasNodeMenu } from '../menu/CanvasNodeMenu.jsx';
@@ -187,6 +188,8 @@ export function FrameNode({
   const mountNonce = refresh?.nonce ?? 0;
   const mountUrl = refreshCurrent?.url ?? data.homeUrl;
   const attempt = `${mountNonce}:${guestEpoch}:${discardEpoch}`;
+  // What the guest keeps across an idle release: both its picture and its recovery attempt survive one (ONL-3414).
+  const acrossRelease = `${mountNonce}:${guestEpoch}`;
   const attachmentKey = JSON.stringify([mountUrl, attempt]);
   const [blockedAttachment, setBlockedAttachment] = useState<{ key: string; entries: ReturnType<typeof useCanvasStore.getState>['serverEntries'] } | null>(null);
   const serverEntries = useCanvasStore((state) => blockedAttachment === null ? null : state.serverEntries);
@@ -216,9 +219,11 @@ export function FrameNode({
   const [hasSettled, setHasSettled] = useState(data.health !== 'loading');
   if (!hasSettled && data.health !== 'loading') setHasSettled(true);
   const unreachable = data.health === 'unreachable';
-  const [failedGuest, setFailedGuest] = useState({ unreachable, attempt, target: data.target });
-  if (failedGuest.unreachable !== unreachable) setFailedGuest({ unreachable, attempt, target: data.target });
-  const suspended = (under.kind === 'unreachable' || under.kind === 'crashed') && (!failedGuest.unreachable || (failedGuest.attempt === attempt && failedGuest.target === data.target));
+  const [failedGuest, setFailedGuest] = useState<
+    { phase: 'available' } | { phase: 'stopped'; attempt: string; target: FrameNodeData['target'] }
+  >(() => unreachable ? { phase: 'stopped', attempt: acrossRelease, target: data.target } : { phase: 'available' });
+  if ((failedGuest.phase === 'stopped') !== unreachable) setFailedGuest(unreachable ? { phase: 'stopped', attempt: acrossRelease, target: data.target } : { phase: 'available' });
+  const suspended = (under.kind === 'unreachable' || under.kind === 'crashed') && (failedGuest.phase === 'available' || (failedGuest.attempt === acrossRelease && failedGuest.target === data.target));
   // An arriving Frame flies without its page: a heavy load mid-flight stutters the film, so the guest mounts when it lands.
   const canMountGuest = serverCover === undefined && !discarded && !isArriving;
   const hasGuest = canMountGuest && !suspended;
@@ -293,8 +298,7 @@ export function FrameNode({
   );
   const canPause = !isActive && !pickerLive && !hasHeldElement && !isResizing &&
     !inlineChat && !data.working && data.health === 'live';
-  const pictureKey = `${mountNonce}:${guestEpoch}`;
-  const thumbnail = useFrameIdle(webviewRef, canPause, guestInstance, hasGuest, pictureKey, isOnScreen);
+  const { picture: thumbnail, pictureFailed } = useFrameIdle(webviewRef, { idle: canPause, instance: guestInstance, hasGuest, pictureKey: acrossRelease, seen: isOnScreen, loadPhase: data.loadPhase });
   // A resize does not reload, so without this the Frame wakes under a picture of its older shape (ONL-2987).
   const picturedShape = useRef<string | null>(null);
   useEffect(() => {
@@ -500,7 +504,7 @@ export function FrameNode({
           )}
 
           {serverCover === undefined && !isDead && (
-            <FrameIdleThumbnail key={pictureKey} thumbnail={thumbnail} />
+            <FrameIdleThumbnail key={acrossRelease} thumbnail={thumbnail} reveal={discarded || data.loadPhase !== 'ready' ? 'immediate' : 'fade'} onDecodeFailed={pictureFailed} />
           )}
 
           {!coversOn && (older.isStarting || (serverCover === undefined && data.health === 'loading' && thumbnail === null)) && <FrameLoadingLabel scale={scale} />}

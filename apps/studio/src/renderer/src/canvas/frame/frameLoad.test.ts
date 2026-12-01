@@ -24,6 +24,7 @@ const COLUMNS = ['starting', 'loading', 'ready', 'failed', 'gone'] as const sati
 type Outcome = Name | 'unchanged';
 
 const RESTART: FrameLoadEvent = { kind: 'restart' };
+const RELEASE: FrameLoadEvent = { kind: 'release' };
 const ATTACHMENT_REFUSED: FrameLoadEvent = { kind: 'attachment-refused' };
 const MAIN_NAVIGATION: FrameLoadEvent = { kind: 'did-start-navigation', isMainFrame: true, isInPlace: false };
 const IN_PLACE_NAVIGATION: FrameLoadEvent = { kind: 'did-start-navigation', isMainFrame: true, isInPlace: true };
@@ -41,6 +42,7 @@ const RENDERER_GONE: FrameLoadEvent = { kind: 'render-process-gone' };
 /** One row per event case, one cell per phase in `COLUMNS` order, with what the row does to the navigation. */
 const TABLE: readonly (readonly [string, FrameLoadEvent, 0 | 1, readonly Outcome[]])[] = [
   ['restart', RESTART, 1, ['starting', 'starting', 'starting', 'starting', 'starting']],
+  ['release', RELEASE, 1, ['starting', 'starting', 'starting', 'starting', 'unchanged']],
   ['attachment refused', ATTACHMENT_REFUSED, 0, ['failed', 'failed', 'failed', 'unchanged', 'unchanged']],
   ['main navigation', MAIN_NAVIGATION, 1, ['loading', 'loading', 'loading', 'loading', 'loading']],
   ['navigation in place', IN_PLACE_NAVIGATION, 0, ['unchanged', 'unchanged', 'unchanged', 'unchanged', 'unchanged']],
@@ -58,16 +60,24 @@ const TABLE: readonly (readonly [string, FrameLoadEvent, 0 | 1, readonly Outcome
 
 const EVENTS: readonly (readonly [string, FrameLoadEvent])[] = TABLE.map(([name, event]) => [name, event] as const);
 
-const ADVANCING: readonly string[] = ['restart', 'main navigation'];
+const ADVANCING: readonly string[] = ['restart', 'release', 'main navigation'];
 
 const after = (load: FrameLoad, ...events: readonly FrameLoadEvent[]): FrameLoad => events.reduce(frameLoadAfter, load);
+
+it('retries every released page but a crashed one, so a server that came back loads on wake', () => {
+  for (const load of Object.values(PHASES)) {
+    const next = frameLoadAfter(load, { kind: 'release' });
+    if (load.phase === 'gone') expect(next).toBe(load);
+    else expect(next).toEqual({ phase: 'starting', navigation: NAV + 1 });
+  }
+});
 
 describe('the Frame load table', () => {
   it('names every event case against every phase', () => {
     expect(new Set(TABLE.map(([, event]) => event.kind))).toEqual(new Set([
-      'restart', 'attachment-refused', 'did-start-navigation', 'did-navigate', 'did-fail-load', 'did-stop-loading', 'render-process-gone',
+      'restart', 'release', 'attachment-refused', 'did-start-navigation', 'did-navigate', 'did-fail-load', 'did-stop-loading', 'render-process-gone',
     ]));
-    expect(TABLE.length).toBe(14);
+    expect(TABLE.length).toBe(15);
     expect(TABLE.map(([, , , row]) => row.length)).toEqual(TABLE.map(() => COLUMNS.length));
   });
 
@@ -93,7 +103,7 @@ describe('the Frame load navigation', () => {
     for (const [name, event] of EVENTS) {
       for (const from of COLUMNS) {
         const load: FrameLoad = PHASES[from];
-        expect(frameLoadAfter(load, event).navigation - load.navigation).toBe(ADVANCING.includes(name) ? 1 : 0);
+        expect(frameLoadAfter(load, event).navigation - load.navigation).toBe(ADVANCING.includes(name) && !(name === 'release' && from === 'gone') ? 1 : 0);
       }
     }
   });

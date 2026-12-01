@@ -461,15 +461,69 @@ it('keeps the last picture across released guests until replacement paint withou
   await discard(true);
   expect(container.querySelector('webview')).toBeNull();
   expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('img')?.style.transition).toBe('none');
   expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
   await discard(false);
   const replacement = guests.at(-1)!;
   expect(replacement).not.toBe(initial);
   expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('img')?.style.transition).toBe('none');
   await loaded(replacement);
   expect(container.querySelector('img')).not.toBeNull();
+  expect(container.querySelector('img')?.style.transition).toBe('');
   await act(async () => { paint?.('new-paint'); });
   expect(container.querySelector('img')).toBeNull();
+});
+
+it('does not lift a released picture when dom-ready arrives before the replacement load settles', async () => {
+  useCanvasStore.getState().selectFrame(FRAME_ID, false);
+  let paintReads = 0;
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => {
+    if (afterPaint) { paintReads += 1; return true; }
+    return 'data:image/png;base64,last-page';
+  } };
+  await loaded(await mount());
+  await discard(true);
+  await discard(false);
+  const replacement = guests.at(-1)!;
+  await act(async () => {
+    replacement.ready = true;
+    replacement.element.dispatchEvent(new Event('dom-ready'));
+  });
+  expect(frameLoad().phase).toBe('starting');
+  expect(paintReads).toBe(0);
+  expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
+  await act(async () => { replacement.element.dispatchEvent(new Event('did-stop-loading')); });
+  expect(paintReads).toBe(1);
+  expect(container.querySelector('img')).toBeNull();
+});
+
+it('retries a Frame whose server was down when its Tab went idle', async () => {
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => afterPaint ? true : 'data:image/png;base64,last-page' };
+  await loaded(await mount());
+  await act(async () => { failFrameLoad(); });
+  expect(frameLoad().phase).toBe('failed');
+  expect(container.querySelector('webview')).toBeNull();
+  await discard(true);
+  await discard(false);
+  expect(frameLoad().phase).toBe('starting');
+  const replacement = guests.at(-1)!;
+  expect(container.querySelector('webview')).toBe(replacement.element);
+  await loaded(replacement);
+  expect(frameHealth()).toBe('live');
+});
+
+it('takes down a picture the browser cannot draw and names the load again', async () => {
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => afterPaint ? null : 'data:image/png;base64,last-page' };
+  await loaded(await mount());
+  await discard(true);
+  await discard(false);
+  const picture = container.querySelector('img')!;
+  expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
+  await act(async () => { picture.dispatchEvent(new Event('error')); });
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('[data-testid="frame-loading"]')).not.toBeNull();
 });
 
 it('an explicit refresh does not reuse the released guest picture', async () => {
@@ -1403,6 +1457,13 @@ for (const coversOn of [false, true]) it(`names a crashed page without blaming i
     expect(cover.textContent).toContain('The page crashed. Restart to open it again.');
     expect(cover.textContent).not.toContain('Nothing answered');
     expect(container.querySelector('webview')).toBeNull();
+    const crashed = frameLoad();
+    await discard(true);
+    await discard(false);
+    expect(frameLoad()).toBe(crashed);
+    expect(container.querySelector('webview')).toBeNull();
+    expect(container.textContent).toContain('Your page stopped');
+    expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
     const restart = [...cover.querySelectorAll('button')].find((button) => button.textContent === 'Restart')!;
     await pressRecoveryAction(restart);
     const replacement = guests.at(-1)!;
