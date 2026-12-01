@@ -66,7 +66,8 @@ test('a clone whose token GitHub rejected asks to reconnect while the account re
   expect(html).not.toContain(t('github.error.access'));
   expect(html).not.toContain('data-testid="github-import-connect"');
   /* The list keeps its own door to the repositories GitHub shares, since the note no longer holds it. */
-  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+  expect(html.match(new RegExp(`>(${t('github.access')}|${t('github.missing.select')})<`, 'g'))).toHaveLength(1);
+  expect(html).toContain('data-testid="github-select-repositories"');
 });
 
 test('a repository the clone cannot reach keeps the access door and never asks to reconnect', () => {
