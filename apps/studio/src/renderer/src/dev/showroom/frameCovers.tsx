@@ -1,5 +1,5 @@
 import { useLayoutEffect, useState, type ReactNode } from 'react';
-import { ReactFlow, ReactFlowProvider } from '@xyflow/react';
+import { ReactFlow, ReactFlowProvider, useNodesState } from '@xyflow/react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { FrameNode } from '../../canvas/frame/FrameNode.js';
@@ -124,12 +124,15 @@ const SEVEN = PAGES.flatMap((row, r) =>
 type StoryNode = ReturnType<typeof frameNode> & { selected?: boolean };
 
 function Canvas({ id, nodes, zoom, at, box = CANVAS }: { id: string; nodes: StoryNode[]; zoom: number; at: { x: number; y: number }; box?: { width: number; height: number } }): React.JSX.Element {
+  // Held, as the canvas holds them: a Frame dragged here moves, so a story can be dragged in.
+  const [held, , onNodesChange] = useNodesState(nodes);
   return (
     <CoversOn>
       <div data-testid={id} style={{ ...box, flex: '0 0 auto', overflow: 'hidden', background: 'var(--studio-ground)' }}>
         <ReactFlowProvider>
           <ReactFlow
-            nodes={nodes}
+            nodes={held}
+            onNodesChange={onNodesChange}
             nodeTypes={{ frame: FrameNode }}
             defaultViewport={{ ...at, zoom }}
             minZoom={0.02}
@@ -195,6 +198,9 @@ export const FRAME_COVERS: Category = {
       { state: 'double', zoom: 2 },
       { state: 'spaced', zoom: 0.5 },
       { state: 'selected', zoom: 0.5 },
+      // Their own copies of `half`: a story that is typed in or dragged keeps what that left behind.
+      { state: 'edit', zoom: 0.5 },
+      { state: 'grip', zoom: 0.5 },
     ].map(({ state, zoom }) => {
       const gap = state === 'spaced' ? 200 : 40;
       const nodes = [0, 1].flatMap((row) => [0, 1, 2].map((column) => ({
@@ -219,12 +225,12 @@ export const FRAME_COVERS: Category = {
         <Canvas
           id={`labels-${state}`}
           nodes={[
-            frameNode('labels-under', 'Home', '', 0, 0, { width: 480, height: 360 }),
-            { ...frameNode('labels-over', 'Gallery', '', 260, 190, { width: 480, height: 360 }), selected },
+            frameNode('labels-under', 'Home', '', 0, 0, { width: 420, height: 300 }),
+            { ...frameNode('labels-over', 'Gallery', '', 230, 150, { width: 420, height: 280 }), selected },
           ]}
           zoom={1}
-          at={{ x: 40, y: 60 }}
-          box={{ width: 850, height: 620 }}
+          at={{ x: 40, y: 40 }}
+          box={{ width: 850, height: 510 }}
         />
       ),
     })),
