@@ -16,9 +16,10 @@ async function mountSession() {
   const reads: ReturnType<typeof deferred<AgentSnapshot>>[] = [];
   let announce!: Parameters<StudioBridge['onAgentSession']>[0];
   let connect!: Parameters<StudioBridge['onAgentConnection']>[0];
+  let emit!: Parameters<StudioBridge['onAgentEvent']>[0];
   let handle!: AgentSessionHandle;
   installBridge({
-    onAgentEvent: () => () => {},
+    onAgentEvent: (listen) => { emit = listen; return () => {}; },
     onAgentState: () => () => {},
     onAgentSession: (listen) => { announce = listen; return () => {}; },
     onAgentConnection: (listen) => { connect = listen; return () => {}; },
@@ -39,10 +40,61 @@ async function mountSession() {
   }
   const root = createRoot(document.createElement('div'));
   await act(async () => root.render(<Session />));
-  return { initial, probe, reads, announce, connect, current: () => handle, close: () => act(async () => root.unmount()) };
+  return { initial, probe, reads, announce, connect, emit, current: () => handle, close: () => act(async () => root.unmount()) };
 }
 
+it('does not read stream contents or publish a hidden snapshot and catches up in order once visible', async () => {
+  let hidden = true;
+  let reads = 0;
+  let nextFrame = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  const ownHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+  const originalFrame = globalThis.requestAnimationFrame;
+  const originalCancel = globalThis.cancelAnimationFrame;
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
+  globalThis.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
+  globalThis.cancelAnimationFrame = id => { frames.delete(id); };
+  const session = await mountSession();
+  try {
+    const first = { type: 'text.start' as const, blockId: 'reply', sessionId: 'session', seq: 1, eventId: 'start', ts: 1000 };
+    await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [first], lastSeq: 1 }));
+    await act(async () => {
+      for (let seq = 2; seq <= 1201; seq += 1) {
+        session.emit({ ...first, type: 'text.delta', seq, eventId: `delta-${seq}`, get delta() { reads += 1; return 'word '; } });
+      }
+    });
+    expect(reads).toBe(0);
+    expect(frames.size).toBe(0);
+    expect(session.current().state.items).toEqual([]);
+    hidden = false;
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      for (const callback of [...frames.values()]) callback(0);
+    });
+    expect(reads).toBe(1200);
+    expect(session.current().state.lastSeq).toBe(1201);
+    expect(session.current().state.items[0]).toMatchObject({ kind: 'assistant-text', text: 'word '.repeat(1200) });
+  } finally {
+    await session.close();
+    if (ownHidden) Object.defineProperty(document, 'hidden', ownHidden);
+    else Reflect.deleteProperty(document, 'hidden');
+    globalThis.requestAnimationFrame = originalFrame;
+    globalThis.cancelAnimationFrame = originalCancel;
+  }
+});
+
 describe('announced session connection', () => {
+  it('shares an in-flight snapshot across repeated announcements of the same session', async () => {
+    const session = await mountSession();
+    try {
+      await act(async () => session.announce({ sessionId: 'new', cwd: '/project' }));
+      await act(async () => session.announce({ sessionId: 'new', cwd: '/project' }));
+      expect(session.reads.length).toBe(2);
+      await act(async () => session.reads[1]!.settle(snapshot('new', 'claude')));
+      expect(session.current().connection).toEqual({ status: 'ok', harness: 'claude' });
+    } finally { await session.close(); }
+  });
+
   it('uses the new agent snapshot before its first turn without a connection broadcast', async () => {
     const session = await mountSession();
     try {

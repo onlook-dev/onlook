@@ -53,3 +53,35 @@ function joined(blocks: readonly Thinking[], staysOpen: boolean): Thinking {
     isStreaming: blocks[blocks.length - 1]!.isStreaming || staysOpen,
   };
 }
+
+export function prepareTranscriptRows(
+  items: readonly TranscriptItem[],
+  drawsNothing: (item: TranscriptItem) => boolean,
+  turnIsLive: boolean,
+): { rows: readonly TranscriptItem[]; current: (row: TranscriptItem, latest: readonly TranscriptItem[]) => TranscriptItem } {
+  const rows = mergeThoughts(items, drawsNothing, turnIsLive);
+  const indexes = new Map(items.map((item, index) => [item.id, index]));
+  const thoughts = new Map<string, number[]>();
+  for (const row of rows) {
+    if (row.kind !== 'assistant-thinking') continue;
+    const start = indexes.get(row.id)!;
+    const sources: number[] = [];
+    for (let index = start; index < items.length; index += 1) {
+      const source = items[index]!;
+      if (source.kind === 'assistant-thinking') sources.push(index);
+      else if (!drawsNothing(source)) break;
+    }
+    thoughts.set(row.id, sources);
+  }
+  return {
+    rows,
+    current(row, latest) {
+      if (row.kind === 'assistant-text') return latest[indexes.get(row.id)!] ?? row;
+      if (row.kind !== 'assistant-thinking') return row;
+      const sources = thoughts.get(row.id)!;
+      const blocks = sources.map(index => latest[index]).filter((item): item is Thinking => item?.kind === 'assistant-thinking');
+      if (blocks.length === 1 && blocks[0]!.isStreaming === row.isStreaming) return blocks[0]!;
+      return joined(blocks, row.isStreaming);
+    },
+  };
+}

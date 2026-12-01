@@ -99,6 +99,7 @@ import { dispatchAgentStatus, setStatusWaiting, useAgentStatusStore } from '../a
 import { setNextTasksOffered } from '../sidebar/footStore.js';
 import { requestStop, sendWithChime, settleStreaming, watchFrom } from './settleChime.js';
 import { providerNotice, providerNoticeDueAt } from './providerNotice.js';
+import { transcriptStructureOf } from '@studio/events';
 import type { ManualComposerDraft } from './agentSwitch.js';
 import { requestComposerFocus, useComposerRequest } from './composerRequest.js';
 import { NotificationInvitation, useNotificationControls } from '../notifications/NotificationSurfaces.js';
@@ -148,6 +149,7 @@ function canvasNameOf(id: string): string | undefined {
 export function ChatRegion(): React.JSX.Element {
   const workspace = useWorkspaceStore((state) => state.workspace);
   const session = useAgentSession(workspace?.workspacePath);
+  const transcriptStructure = transcriptStructureOf(session.state.items);
   // Blank while a switch is in flight (ONL-2139); the hook stays mounted so nothing is missed.
   const isSwitching = useWorkspaceStore(sessionCovered);
   // The creation record gates the resting mock; the painted state (ONL-2179) feeds the narration line.
@@ -384,7 +386,7 @@ export function ChatRegion(): React.JSX.Element {
   useEffect(() => {
     setStatusWaiting(waitingOn);
   }, [waitingOn]);
-  const offersNextTasks = useMemo(() => isOfferingNextTasks(placeNextTasks(session.state.items, session.state.isStreaming)), [session.state.items, session.state.isStreaming]);
+  const offersNextTasks = useMemo(() => isOfferingNextTasks(placeNextTasks(transcriptStructure, session.state.isStreaming)), [transcriptStructure, session.state.isStreaming]);
   useEffect(() => {
     setNextTasksOffered(offersNextTasks);
   }, [offersNextTasks]);
@@ -460,18 +462,19 @@ export function ChatRegion(): React.JSX.Element {
   // Once due, a once-a-second tick keeps the silence notice's count true; a healthy turn never reaches it (ONL-2903).
   const silenceTick = chat.silenceTick;
   const noticeAgent = (session.state.harnessId ?? session.connection.harness) === 'codex' ? t('agent.name.codex') : t('agent.name.claude');
+  const { isStreaming: noticeStreaming, retrying, retryingSince, silentSince, sessionId: noticeSessionId, harnessId: noticeHarnessId, turnStartedAt: noticeTurnStartedAt } = session.state;
   // `noticeClock` and the tick are re-render triggers, not arguments: the comparison reads the wall clock.
   const notice = useMemo(
-    () => providerNotice(session.state, Date.now(), noticeAgent),
-    [session.state, noticeClock, silenceTick, noticeAgent],
+    () => providerNotice({ isStreaming: noticeStreaming, retrying, retryingSince, silentSince }, Date.now(), noticeAgent),
+    [noticeStreaming, retrying, retryingSince, silentSince, noticeClock, silenceTick, noticeAgent],
   );
   useEffect(() => {
     if (notice?.state !== 'silent') return;
     return model.countSilence();
   }, [model, notice?.state]);
   useEffect(() => {
-    model.reportSilence(notice, session.state, telemetryProjectFields);
-  }, [model, notice, session.state]);
+    model.reportSilence(notice, { sessionId: noticeSessionId, harnessId: noticeHarnessId, turnStartedAt: noticeTurnStartedAt, silentSince }, telemetryProjectFields);
+  }, [model, notice, noticeSessionId, noticeHarnessId, noticeTurnStartedAt, silentSince]);
 
   // The session's harness wins; the panel mounts before a session and `undefined` reads as Claude (ONL-2108).
   const harnessId = session.state.harnessId ?? session.connection.harness;
@@ -513,8 +516,8 @@ export function ChatRegion(): React.JSX.Element {
   const limitClock = chat.limitClock;
   useEffect(() => model.watchLimits(session.state.limits ?? []), [model, session.state.limits, limitClock]);
   useEffect(() => {
-    model.reportLimits(session.state.items, harnessId === 'codex' ? 'codex' : 'claude', session.announcedSessionId, session.liveErrors);
-  }, [model, session.state.items, session.announcedSessionId, session.liveErrors, harnessId]);
+    model.reportLimits(transcriptStructure, harnessId === 'codex' ? 'codex' : 'claude', session.announcedSessionId, session.liveErrors);
+  }, [model, transcriptStructure, session.announcedSessionId, session.liveErrors, harnessId]);
 
   // Nothing to change yet while the canvas is empty on every page (ONL-2744).
   const isStartingFresh = useCanvasStore((state) => Object.keys(state.doc?.nodes ?? {}).length === 0);
@@ -905,13 +908,13 @@ export function ChatRegion(): React.JSX.Element {
     [workspacePath, session.state.sessionId, session.state.latestTurnId, session.state.isStreaming, session.state.touchedFiles, isTipsPillDismissed, isFootOn, isComposerEmpty, hasComposerStatus, isSkillUnsettled, showsDesignToolsNotice, composerSlots, openConnectors, retireConnectorsNotice],
   );
 
-  const hasSetupCard = useMemo(() => setupTurnCards(session.state.items).length > 0, [session.state.items]);
+  const hasSetupCard = useMemo(() => setupTurnCards(transcriptStructure).length > 0, [transcriptStructure]);
   const setupTurn = useMemo(
-    () => latestSetupTurnSteps(session.state.items, session.state.isStreaming, setupLive, setupCanvas),
-    [session.state.items, session.state.isStreaming, setupLive, setupCanvas],
+    () => latestSetupTurnSteps(transcriptStructure, session.state.isStreaming, setupLive, setupCanvas),
+    [transcriptStructure, session.state.isStreaming, setupLive, setupCanvas],
   );
   const agentFailed = session.state.failedTurn !== undefined;
-  const askedFailure = useMemo(() => askedSetupFailure(session.state.items), [session.state.items]);
+  const askedFailure = useMemo(() => askedSetupFailure(transcriptStructure), [transcriptStructure]);
   useEffect(() => {
     publishSetupTurn(setupTurn, agentFailed, askedFailure);
   }, [setupTurn, agentFailed, askedFailure]);
@@ -922,7 +925,7 @@ export function ChatRegion(): React.JSX.Element {
   const narrationFacts = { hasLiveServer, hasSetupCard, isFailureCardHeld, ...(failedStep === undefined ? {} : { failedStep }) };
   const narrationState = narrationFor(paintedCreating, narrationFacts);
   const failedLineKey = failedSetupLineKey(paintedCreating, narrationFacts);
-  const lastSetupPromptId = useMemo(() => setupTurnCards(session.state.items).at(-1)?.promptId, [session.state.items]);
+  const lastSetupPromptId = useMemo(() => setupTurnCards(transcriptStructure).at(-1)?.promptId, [transcriptStructure]);
   const setupFailedLine = failedLineKey === undefined || lastSetupPromptId === undefined ? undefined : { promptId: lastSetupPromptId, line: t(failedLineKey) };
   const pinsRunningSetup = workspace?.origin !== 'blank';
   const narration = setupNarration(narrationState, {
@@ -1013,10 +1016,10 @@ export function ChatRegion(): React.JSX.Element {
     ? <BlankChatWelcome path={workspace.workspacePath} onPick={sendWelcomeRow} />
     : undefined;
   const nextTaskPicks = useNextTaskPicks((store) => store.picks);
-  const nextTaskPictures = useNextTaskPictures(appPictureLoads(), session.state.items, session.state.isStreaming);
+  const nextTaskPictures = useNextTaskPictures(appPictureLoads(), transcriptStructure, session.state.isStreaming);
   // Never sent while streaming: a mid-turn send steers into the dead turn. A stop that outlives the bound sends nothing (ONL-2903).
   const pendingResend = useRef<{ prompt: RetryPrompt; until: number } | undefined>(undefined);
-  const resendable = useMemo(() => resendOfLastPrompt(session.state.items), [session.state.items]);
+  const resendable = useMemo(() => resendOfLastPrompt(transcriptStructure), [transcriptStructure]);
   const stopAndResend = useCallback((): void => {
     if (resendable === undefined || pendingResend.current !== undefined) return;
     pendingResend.current = { prompt: resendable, until: Date.now() + RESEND_STOP_BOUND_MS };
