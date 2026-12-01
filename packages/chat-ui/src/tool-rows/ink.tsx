@@ -117,8 +117,8 @@ const ROW_RULES = `
   transition: transform 150ms ease;
 }
 .${ROW_CLASS}:hover .${CHEVRON_CLASS},
-.${ROW_CLASS}:focus-visible .${CHEVRON_CLASS} { opacity: 0.4; }
-.${ROW_CLASS} .${CHEVRON_CLASS}[data-open='true'] { transform: rotate(90deg); opacity: 0.4; }
+.${ROW_CLASS}:focus-visible .${CHEVRON_CLASS} { opacity: 1; }
+.${ROW_CLASS} .${CHEVRON_CLASS}[data-open='true'] { transform: rotate(90deg); opacity: 1; }
 `;
 
 export function ToolRowStyles(): React.JSX.Element {

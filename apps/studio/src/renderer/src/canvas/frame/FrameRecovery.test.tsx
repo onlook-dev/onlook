@@ -25,13 +25,13 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount(onRestart = () => {}, title?: string) {
+async function mount(onRestart = () => {}, title?: string, showsActions = true) {
   window.studio = { ...originalBridge, telemetryEvent: () => {} };
   useAgentStore.setState({ hasSession: true, connection: { status: 'ok' } });
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
-  await act(async () => root!.render(<FrameRecovery frameId="broken" url="http://localhost:3000/page" detail="Nothing answered" {...(title === undefined ? {} : { title })} onRestart={onRestart} />));
+  await act(async () => root!.render(<FrameRecovery frameId="broken" url="http://localhost:3000/page" detail="Nothing answered" {...(title === undefined ? {} : { title })} onRestart={onRestart} showsActions={showsActions} />));
   return [...container.querySelectorAll('button')];
 }
 
@@ -46,6 +46,12 @@ it('names a crashed page while keeping Restart usable (ONL-3412)', async () => {
 it('marks itself as the cover that keeps its action on a small Frame (ONL-3415)', async () => {
   await mount();
   expect(container!.querySelector('.frame-failure')?.classList.contains('frame-failure-recovery')).toBe(true);
+});
+
+it('keeps its title and holds the place of its hidden actions until the Frame is hovered or selected', async () => {
+  await mount(() => {}, 'Your app stopped', false);
+  expect(container!.querySelector('.frame-failure-title')?.textContent).toBe('Your app stopped');
+  expect(container!.querySelector('.frame-failure-action')?.classList.contains('frame-failure-action-idle')).toBe(true);
 });
 
 it('offers both recovery actions and restarts only on a press', async () => {

@@ -18,6 +18,18 @@ export const SHORTCUTS = {
     capture: true,
   },
 
+  // Default `suppressInEditable`: the code editor and text fields keep ⌘[ ⌘] for indenting.
+  'ui.nav-back': {
+    keys: 'mod+[',
+    group: 'Global',
+    description: 'Go back',
+  },
+  'ui.nav-forward': {
+    keys: 'mod+]',
+    group: 'Global',
+    description: 'Go forward',
+  },
+
   // Bare letters: `suppressInEditable` stays default, or typing "have" in the composer swaps tools.
   'canvas.tool-select': {
     keys: 'v',
@@ -75,6 +87,11 @@ export const SHORTCUTS = {
     keys: '[',
     group: 'Canvas',
     description: 'Send the selected node to back',
+  },
+  'canvas.reload-frames': {
+    keys: 'r',
+    group: 'Canvas',
+    description: 'Reload the selected frames',
   },
   'canvas.duplicate-frame': {
     keys: 'mod+d',

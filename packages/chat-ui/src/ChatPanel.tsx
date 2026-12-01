@@ -53,7 +53,7 @@ import { UserMessageClamp } from './UserMessageClamp.js';
 import { useStickyUserMessage } from './useStickyUserMessage.js';
 import { useTranscriptFollow } from './useTranscriptFollow.js';
 import { ShimmerText } from './ShimmerText.js';
-import { SHIMMER_BASE, SHIMMER_CREST } from './tool-rows/ink.js';
+import { ROW_CLASS, SHIMMER_BASE, SHIMMER_CREST, ToolRowStyles } from './tool-rows/ink.js';
 import type { ResolveImage } from './ImageThumbnail.js';
 import { SubmittedAttachments, isShelfAttachment, isSkillAttachment } from './SubmittedAttachments.js';
 import { SkillToken } from './SkillToken.js';
@@ -1331,7 +1331,7 @@ const TranscriptRow = memo(function TranscriptRow({
     case 'user':
       if (item.hidden === true) return null;
       // The resume prompt is matched by its exact English text, so it never goes through the catalog or a translation (ONL-2665).
-      if (item.origin === 'studio' && item.text === 'continue') return <Text type="supporting" color="secondary" data-testid="turn-resumed">{strings.turnResumed}</Text>;
+      if (item.origin === 'studio' && item.text === 'continue') return <HStack className={ROW_CLASS} data-testid="turn-resumed"><ToolRowStyles /><ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnResumed}</ShimmerText></HStack>;
       if (item.origin === 'suggestion' && sentTask !== undefined) {
         return chosenTask === null ? null : (
           <>

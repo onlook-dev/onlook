@@ -16,6 +16,7 @@ import {
   gitDir,
   gitFailureDetail,
   initializeRepository,
+  readCommit,
   renameBranch,
   repoRoot,
   resolveBaseRef,
@@ -31,6 +32,45 @@ import {
 
 afterAll(() => {
   cleanupTempFixtures();
+});
+
+describe('readCommit', () => {
+  const result = { ok: false, out: '', err: '', exitCode: 128, timedOut: false, missing: false };
+
+  it.each([
+    [{ ...result, err: 'process crashed', exitCode: 3221225477 }, 'command-failed'],
+    [{ ...result, timedOut: true }, 'timed-out'],
+    [{ ...result, err: "fatal: not a git repository (or any of the parent directories): .git" }, 'not-a-repository'],
+    [{ ...result, exitCode: 1 }, 'missing-ref'],
+    [{ ...result, exitCode: 1, err: 'could not read configuration' }, 'command-failed'],
+    [{ ...result, timedOut: true, exitCode: 1 }, 'timed-out'],
+    [{ ...result, missing: true, exitCode: null }, 'command-failed'],
+    [{ ...result, ok: true, exitCode: 0 }, 'command-failed'],
+  ] as const)('classifies a commit read without exposing command output: %j', async (command, reason) => {
+    expect(await readCommit('example', 'main', async () => command)).toEqual({ kind: 'failed', reason });
+  });
+
+  it('returns the commit from a successful verified read', async () => {
+    expect(await readCommit('example', 'main', async (_cwd, args, options) => {
+      expect(args).toEqual(['rev-parse', '--verify', '--quiet', 'main^{commit}']);
+      expect(options?.env).toEqual({ LC_ALL: 'C' });
+      return { ...result, ok: true, exitCode: 0, out: 'abc' };
+    })).toEqual({ kind: 'read', commit: 'abc' });
+  });
+
+  it('distinguishes a missing ref from a non-repository with real Git', async () => {
+    const repo = makeGitRepo({ remote: false });
+    expect((await readCommit(repo.path, 'HEAD')).kind).toBe('read');
+    expect(await readCommit(repo.path, 'refs/heads/not-present')).toEqual({ kind: 'failed', reason: 'missing-ref' });
+    const directory = makeDirWithFiles({ files: { 'example.txt': 'example' } });
+    expect(await readCommit(directory, 'HEAD')).toEqual({ kind: 'failed', reason: 'not-a-repository' });
+  });
+
+  it('keeps a missing HEAD distinct from a non-repository', async () => {
+    const directory = makeDirWithFiles();
+    sh(directory, ['init', '--quiet']);
+    expect(await readCommit(directory, 'HEAD')).toEqual({ kind: 'failed', reason: 'missing-ref' });
+  });
 });
 
 describe('initializeRepository', () => {

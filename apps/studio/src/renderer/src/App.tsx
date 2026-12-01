@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CanvasNotice } from './canvas/CanvasNotice.js';
 import { Dialog } from './overlay/Dialog.js';
 import { GithubImportFlow, SETTINGS_FLOW_HEIGHT, SETTINGS_FLOW_WIDTH } from './github-import/GithubImport.js';
 import { dismissGithub, githubCommand } from './github-import/store.js';
@@ -263,6 +264,12 @@ export function App({
           data-testid="mode-band"
         >
           <CanvasModeSwitch />
+        </Stack>
+        <Stack
+          align="center"
+          style={{ position: 'absolute', top: REGION.modeBand, insetInline: 0, pointerEvents: 'none', zIndex: LAYER.over, ...(chromeHidden && !isInteract ? { display: 'none' } : {}) }}
+        >
+          {!(chromeHidden && !isInteract) && <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>}
         </Stack>
       </Stack>
     </ConnectFlowProvider>
