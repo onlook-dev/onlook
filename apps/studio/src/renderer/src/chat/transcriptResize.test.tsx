@@ -10,10 +10,11 @@ describe('transcript resize measurements', () => {
     const original = globalThis.ResizeObserver;
     const observers = new Set<TestObserver>();
     class TestObserver {
+      readonly targets = new Set<Element>();
       constructor(readonly callback: ResizeObserverCallback) { observers.add(this); }
-      observe(): void {}
-      unobserve(): void {}
-      disconnect(): void { observers.delete(this); }
+      observe(target: Element): void { observers.add(this); this.targets.add(target); }
+      unobserve(target: Element): void { this.targets.delete(target); }
+      disconnect(): void { observers.delete(this); this.targets.clear(); }
     }
     globalThis.ResizeObserver = TestObserver as unknown as typeof ResizeObserver;
     const container = document.createElement('div');
@@ -31,18 +32,30 @@ describe('transcript resize measurements', () => {
           offsetHeight: { configurable: true, get: () => { reads += 1; return 400; } },
           clientHeight: { configurable: true, get: () => 400 },
         });
-      }}><div>{tick}</div></div>;
+      }} data-visible={follow.isVisible}><div key={tick}>{tick}</div></div>;
     }
     try {
       await act(async () => root.render(<Transcript tick={0} />));
+      const originalContent = container.firstElementChild!.firstElementChild!;
       reads = 0;
       await act(async () => root.render(<Transcript tick={1} />));
       expect(reads).toBe(0);
+      const scroller = container.firstElementChild!;
+      scroller.dispatchEvent(new Event('wheel'));
+      const content = scroller.firstElementChild!;
+      expect([...observers].some((observer) => observer.targets.has(content))).toBe(true);
+      const measuring = [...observers].find((observer) => observer.targets.has(content))!;
+      expect(measuring.targets.has(originalContent)).toBe(false);
+      expect(scroller.getAttribute('data-visible')).toBe('false');
       height = 900;
       await act(async () => {
         for (const observer of observers) observer.callback([], observer as unknown as ResizeObserver);
       });
       expect(reads).toBeGreaterThan(0);
+      expect(scroller.getAttribute('data-visible')).toBe('true');
+      await act(async () => { content.remove(); });
+      expect(measuring.targets.has(content)).toBe(false);
+      expect(measuring.targets.has(scroller)).toBe(true);
     } finally {
       await act(async () => root.unmount());
       container.remove();

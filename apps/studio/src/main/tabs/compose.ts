@@ -1,4 +1,5 @@
 import { IPC_EMIT, type WindowRecord } from '@studio/events';
+import { flushComposerDrafts } from '../drafts/index.js';
 import { TabActivation } from './activation.js';
 import { TabBook } from './book.js';
 import { ChordHint } from './chord-hint.js';
@@ -59,6 +60,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
       if (isFocused) pieces.presence.noteActiveProjectShown('window_focus');
     },
     laidOut: (body) => pieces.views.resize(body),
+    flushDrafts: () => flushComposerDrafts(),
     closed: () => {
       pieces.presentation.clearPresentDeadline();
       // A closed window has no screen to uncover onto, and `uncover` would reach a destroyed view.
@@ -90,6 +92,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
   });
   const closer = new TabCloser(book, views, presentation, {
     activate,
+    flushDraft: (contents) => flushComposerDrafts(contents),
     isAtProjectLimit: () => pieces.opens.isAtProjectLimit(),
     confirmClose: (name, losses) => seams.confirmClose(name, losses),
     retire: (worktree) => seams.retire(worktree),

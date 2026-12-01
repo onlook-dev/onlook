@@ -7,7 +7,7 @@ import type { TabPresentation } from './presentation.js';
 import type { Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
 
-function rig(options: { confirm?: boolean } = {}) {
+function rig(options: { confirm?: boolean; flushDraft?: TabCloserPort['flushDraft'] } = {}) {
   const log: string[] = [];
   let shownId: string | undefined;
   const book = new TabBook(undefined);
@@ -27,6 +27,7 @@ function rig(options: { confirm?: boolean } = {}) {
     assign: (tab: Tab) => { log.push(`assign:${tab.id}`); },
   } as unknown as TabPresentation;
   const port: TabCloserPort = {
+    flushDraft: options.flushDraft,
     activate: (id, method) => { log.push(`activate:${id}:${method}`); book.select(id); },
     isAtProjectLimit: () => false,
     confirmClose: async (name, losses) => { log.push(`confirm:${name}:${losses.join('+')}`); return options.confirm ?? true; },
@@ -122,6 +123,52 @@ describe('closing a Tab', () => {
 });
 
 describe('asking before a close', () => {
+  it('flushes a pending draft before retiring either the final Tab or a sibling', async () => {
+    for (const last of [false, true]) {
+      let complete!: () => void;
+      const held = new Promise<void>((resolve) => { complete = resolve; });
+      const { book, closer, log, enter } = rig({ flushDraft: () => held });
+      if (!last) enter('home', 1);
+      enter('a', 2, '/p/a');
+      const closing = closer.requestClose('a');
+      expect(closer.requestClose('a')).toBe(closing);
+      expect(book.hasTab('a')).toBe(true);
+      expect(log).toEqual([]);
+      complete();
+      expect(await closing).toBe(true);
+      expect(last ? book.tabById('a')?.workspacePath === undefined : !book.hasTab('a')).toBe(true);
+      expect(log.some((line) => line.startsWith('retire'))).toBe(true);
+    }
+  });
+
+  it('does not close a replacement Project when an outgoing draft flush completes late', async () => {
+    let complete!: () => void;
+    const held = new Promise<void>((resolve) => { complete = resolve; });
+    const { book, closer, log, enter } = rig({ flushDraft: () => held });
+    const tab = enter('a', 2, '/p/a');
+    const closing = closer.requestClose('a');
+    book.setWorkspace(tab, '/p/replacement');
+    complete();
+    expect(await closing).toBe(true);
+    expect(book.tabById('a')?.workspacePath).toBe('/p/replacement');
+    expect(log).toEqual([]);
+  });
+
+  it('owns a new close request when the same Tab switches Projects during a flush', async () => {
+    const completions: (() => void)[] = [];
+    const { book, closer, enter } = rig({ flushDraft: () => new Promise<void>((resolve) => { completions.push(resolve); }) });
+    const tab = enter('a', 2, '/p/a');
+    const first = closer.requestClose('a');
+    book.setWorkspace(tab, '/p/replacement');
+    const second = closer.requestClose('a');
+    expect(first === second).toBe(false);
+    completions[0]!();
+    await first;
+    expect(tab.workspacePath).toBe('/p/replacement');
+    completions[1]!();
+    await second;
+    expect(tab.workspacePath).toBeUndefined();
+  });
   it('closes at once when nothing would be lost', async () => {
     const { book, closer, log, enter } = rig();
     enter('home', 1);

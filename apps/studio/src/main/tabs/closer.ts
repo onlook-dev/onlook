@@ -1,4 +1,5 @@
 import { IPC_EMIT } from '@studio/events';
+import type { WebContents } from 'electron';
 import { captureThumbnailOnLeave } from '../canvas/index.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { projectCreations } from '../workspace/create-project.js';
@@ -25,6 +26,16 @@ export interface TabCloserPort {
   /** No Tab holds this worktree any more: what ran for it stops. */
   retire(worktree: string): void;
   tabsChanged(): void;
+  flushDraft?(contents: WebContents): Promise<void>;
+}
+
+interface CloseRequest {
+  id: number;
+  tab: Tab | undefined;
+  workspace: string | undefined;
+  view: Tab['view'];
+  phase: 'confirming' | 'flushing' | 'closed' | 'cancelled' | 'superseded';
+  promise: Promise<boolean>;
 }
 
 /** How a Tab leaves and comes back: the confirmation, the close itself, and the Tabs closed that can be reopened. */
@@ -34,6 +45,8 @@ export class TabCloser {
   private readonly presentation: TabPresentation;
   private readonly port: TabCloserPort;
   private readonly closed = new ClosedTabs();
+  private readonly closeRequests = new Map<string, CloseRequest>();
+  private nextCloseId = 0;
 
   constructor(book: TabBook, views: TabViewPool, presentation: TabPresentation, port: TabCloserPort) {
     this.book = book;
@@ -78,22 +91,44 @@ export class TabCloser {
    * An active session always confirms; the teardown stays synchronous, so nothing half-closes while the modal is up.
    * Resolves false only on `Wait`; a tab already gone is nothing to close, not a refusal (ONL-2315).
    */
-  async requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
+  requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
     const tab = this.book.tabById(id);
-    if (!tab) return true;
+    const current = this.closeRequests.get(id);
+    if (current !== undefined && current.tab === tab && current.workspace === tab?.workspacePath && current.view === tab?.view) return current.promise;
+    const request: CloseRequest = { id: ++this.nextCloseId, tab, workspace: tab?.workspacePath, view: tab?.view, phase: 'confirming', promise: Promise.resolve(true) };
+    this.closeRequests.set(id, request);
+    request.promise = this.finishClose(id, method, request).finally(() => {
+      if (this.closeRequests.get(id) === request) this.closeRequests.delete(id);
+    });
+    return request.promise;
+  }
+
+  private async finishClose(id: string, method: TabCloseMethod, request: CloseRequest): Promise<boolean> {
+    const tab = this.book.tabById(id);
+    if (!tab) { request.phase = 'superseded'; return true; }
+    const workspace = tab.workspacePath;
+    const view = tab.view;
     const confirmation = this.book.decisionsFor(tab).close;
-    if (!confirmation.needsConfirm) {
-      this.close(id, method);
+    if (confirmation.needsConfirm) {
+      const chosen = await this.port.confirmClose(tabName(tab), confirmation.losses);
+      if (this.closeRequests.get(id) !== request || this.book.tabById(id) !== tab || tab.workspacePath !== workspace || tab.view !== view) {
+        request.phase = 'superseded';
+        return true;
+      }
+      if (!chosen) {
+        request.phase = 'cancelled';
+        capture('tab_closed', tabClosed({ tab, openCount: this.book.recordCount, method, modalChoice: 'wait' }));
+        return false;
+      }
+    }
+    request.phase = 'flushing';
+    if (view !== undefined && workspace !== undefined) await this.port.flushDraft?.(view.webContents);
+    if (this.closeRequests.get(id) !== request || this.book.tabById(id) !== tab || tab.workspacePath !== workspace || tab.view !== view) {
+      request.phase = 'superseded';
       return true;
     }
-    const chosen = await this.port.confirmClose(tabName(tab), confirmation.losses);
-    if (!this.book.hasTab(id)) return true;
-    if (!chosen) {
-      // `Wait` cancels: the tab keeps its activity signal and its view, and only the refusal is recorded.
-      capture('tab_closed', tabClosed({ tab, openCount: this.book.recordCount, method, modalChoice: 'wait' }));
-      return false;
-    }
-    this.close(id, method, 'close_anyway');
+    this.close(id, method, confirmation.needsConfirm ? 'close_anyway' : undefined);
+    request.phase = 'closed';
     return true;
   }
 

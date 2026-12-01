@@ -13,7 +13,7 @@ import type { ChatSubmitRequest } from './submitRegistry.js';
 import type { AttachmentsHandle } from './useAttachments.js';
 import type { PromptRecallHandle } from './usePromptRecall.js';
 import type { SkillComposerHandle } from './useSkillComposer.js';
-import type { ComposerSource } from '@studio/chat-ui';
+import type { ComposerSource } from './ComposerValue.js';
 
 /** One prompt at a time, from any surface: `sending` from the submit until main's answer (ONL-2455). */
 type SendPhase = 'idle' | 'sending';

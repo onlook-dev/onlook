@@ -28,6 +28,7 @@ export function createDraftSave(write: (draft: ComposerDraft) => void) {
     write(pending.draft);
   };
   return {
+    flush,
     update(draft: ComposerDraft | undefined): void {
       if (phase.kind === 'disposed' || draft === undefined || (latest !== undefined && sameDraft(latest, draft))) return;
       latest = draft;

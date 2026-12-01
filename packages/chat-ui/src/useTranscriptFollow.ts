@@ -39,6 +39,20 @@ export interface TranscriptFollow {
   holdEnd: (ms: number) => void;
 }
 
+function observeTranscriptSize(element: HTMLElement, measure: () => void): () => void {
+  const observer = new ResizeObserver(measure);
+  const observeChildren = (): void => {
+    observer.disconnect();
+    observer.observe(element);
+    for (const child of Array.from(element.children)) observer.observe(child);
+  };
+  observeChildren();
+  const children = new MutationObserver(observeChildren);
+  children.observe(element, { childList: true });
+  measure();
+  return () => { children.disconnect(); observer.disconnect(); };
+}
+
 export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [isAway, setIsAway] = useState(false);
@@ -148,22 +162,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   useLayoutEffect(() => {
     const element = scrollerRef.current;
     if (!element) return;
-    const observer = new ResizeObserver(measure);
-    const observed = new Set<Element>();
-    const observeChildren = (): void => {
-      const current = new Set<Element>([element, ...Array.from(element.children)]);
-      for (const child of observed) {
-        if (!current.has(child)) { observer.unobserve(child); observed.delete(child); }
-      }
-      for (const child of current) {
-        if (!observed.has(child)) { observer.observe(child); observed.add(child); }
-      }
-    };
-    observeChildren();
-    const children = new MutationObserver(observeChildren);
-    children.observe(element, { childList: true });
-    measure();
-    return () => { observer.disconnect(); children.disconnect(); };
+    return observeTranscriptSize(element, measure);
   }, [measure]);
 
   useEffect(() => {

@@ -6,6 +6,17 @@ const draft = (text: string): ComposerDraft => ({ text, images: [] });
 const wait = (): Promise<void> => new Promise((done) => setTimeout(done, DRAFT_SAVE_DELAY + 20));
 
 describe('owned draft saves', () => {
+  it('flushes immediately without retiring the current writer', () => {
+    const saved: ComposerDraft[] = [];
+    const owner = createDraftSave((value) => saved.push(value));
+    owner.update(draft('before close'));
+    owner.flush();
+    owner.flush();
+    expect(saved).toEqual([draft('before close')]);
+    owner.update(draft('after cancelled close'));
+    owner.dispose();
+    expect(saved).toEqual([draft('before close'), draft('after cancelled close')]);
+  });
   it('debounces edits into the latest draft, including an accepted send clearing it', async () => {
     const saved: ComposerDraft[] = [];
     const owner = createDraftSave((value) => saved.push(value));

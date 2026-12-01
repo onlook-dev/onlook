@@ -121,6 +121,10 @@ export function usePromptRecall({ chat, attachments, canvas, take, draft, subscr
   );
 
   const saved = useRef<string | undefined>(undefined);
+  useEffect(() => studio().onDraftFlushRequested(({ requestId }) => {
+    writer.current?.flush();
+    studio().draftFlushed({ requestId });
+  }), []);
   const markSaved = useCallback((cwd: string, written: ComposerDraft) => {
     saved.current = savedKey(cwd, written);
   }, []);

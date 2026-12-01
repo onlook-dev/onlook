@@ -1,11 +1,12 @@
 import { takeComplaints } from '../testing/dom.js';
 import { afterEach, describe, expect, it } from 'bun:test';
-import { act, useEffect, useRef, useState } from 'react';
+import { act, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ChatComposerInput, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import type { AgentSkill, SkillAttachment } from '@studio/events';
 import { installBridge } from '../testing/bridge.js';
 import { useSkillComposer, type SkillComposerHandle } from './useSkillComposer.js';
+import { ComposerValue, type ComposerSource } from './ComposerValue.js';
 
 const SKILL: AgentSkill = { name: 'brand-voice', description: 'Tightens copy', agent: 'claude' };
 const ATTACHED: SkillAttachment = { ...SKILL, kind: 'skill' };
@@ -92,6 +93,38 @@ async function restoreDraftWithSkill(composer: Surface): Promise<void> {
 }
 
 describe('the inline skill token over a restored draft (ONL-2744)', () => {
+  it('chooses a skill against live source text after plain edits skip the parent', async () => {
+    installBridge({ telemetryEvent: () => {}, agentCommand: async () => ({ accepted: true }) });
+    takeComplaints();
+    let text = '';
+    let renders = 0;
+    let skill!: SkillComposerHandle;
+    let input!: ChatComposerInputHandle;
+    const listeners = new Set<() => void>();
+    const source: ComposerSource = {
+      getSnapshot: () => text,
+      subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+    const edit = (value: string): void => { text = value; for (const listener of listeners) listener(); };
+    function SourceComposer(): React.JSX.Element {
+      renders += 1;
+      const handle = useRef<ChatComposerInputHandle | null>(null);
+      skill = useSkillComposer({ text: '', source, input: handle, agent: 'claude', skills: [SKILL], heard: true, unavailable: false, disabled: false });
+      useEffect(() => { input = handle.current!; });
+      return <div ref={skill.composerRootRef}><ComposerValue source={source}>{(value) => <ChatComposerInput value={value} handleRef={handle} onChange={edit} />}</ComposerValue></div>;
+    }
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    await act(async () => { root = createRoot(container!); root.render(<SourceComposer />); });
+    const before = renders;
+    await step(() => edit('A newly written context'));
+    expect(renders).toBe(before);
+    await step(() => edit('A newly written context /brand-v'));
+    await step(() => skill.onTextChange(text));
+    await step(() => { skill.onKeyDown({ key: 'Enter', shiftKey: false, nativeEvent: {}, preventDefault: () => {}, stopPropagation: () => {} } as KeyboardEvent); });
+    expect(input.getValue().trimEnd()).toBe('A newly written context /brand-voice');
+    expect(tokens()).toHaveLength(1);
+  });
   it('stands exactly once, where the draft names the skill, and a later render leaves it in place', async () => {
     const composer = await mountComposer();
     await restoreDraftWithSkill(composer);

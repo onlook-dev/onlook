@@ -7,7 +7,7 @@ import { artifactChipId } from './draftRestore.js';
 import { useAttachments } from './useAttachments.js';
 import { usePromptRecall, type RecalledPayload } from './usePromptRecall.js';
 import { DRAFT_SAVE_DELAY } from './draftSave.js';
-import type { ComposerSource } from '@studio/chat-ui';
+import type { ComposerSource } from './ComposerValue.js';
 
 const restoreDecoder = stubImageDecoder();
 const revoked: string[] = [];
@@ -47,6 +47,8 @@ interface Chat {
 }
 
 interface Wiring {
+  flush: (requestId: number) => void;
+  flushed: number[];
   /** The `attachmentBytes` answers still in the air, by attachment id. */
   images: Map<string, Deferred<AttachmentBytes | null>>;
   /** The `artifactRead` answers still in the air, by artifact id. */
@@ -56,8 +58,13 @@ interface Wiring {
 }
 
 function wire(): Wiring {
-  const wiring: Wiring = { images: new Map(), sketches: new Map(), saves: [], removed: { frames: [], elements: [] } };
+  const wiring: Wiring = { flush: () => {}, flushed: [], images: new Map(), sketches: new Map(), saves: [], removed: { frames: [], elements: [] } };
   installBridge({
+    onDraftFlushRequested: (listener) => {
+      wiring.flush = (requestId) => listener({ requestId });
+      return () => { wiring.flush = () => {}; };
+    },
+    draftFlushed: ({ requestId }) => { wiring.flushed.push(requestId); },
     attachmentBytes: ({ id }) => {
       const held = deferred<AttachmentBytes | null>();
       wiring.images.set(id, held);
@@ -121,6 +128,21 @@ async function walkBack(hook: MountedHook<ChatProps, ChatSurface>, prompt: Retry
 const RECALLED: RetryPrompt = { text: 'make the header taller', attachments: [image('shot'), SKETCH] };
 
 describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
+  it('flushes the live draft before acknowledging a view close request', async () => {
+    const { hook, wiring, props } = await mount({ hasDraft: true, text: 'last keystroke' });
+    try {
+      expect(wiring.saves).toEqual([]);
+      wiring.flush(1);
+      expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'last keystroke', images: [] } }]);
+      expect(wiring.flushed).toEqual([1]);
+      await hook.rerender({ ...props, hasDraft: true, text: 'kept typing' });
+      wiring.flush(2);
+      expect(wiring.saves.at(-1)?.draft.text).toBe('kept typing');
+      expect(wiring.flushed).toEqual([1, 2]);
+    } finally {
+      await hook.unmount();
+    }
+  });
   it('suspends saving before synchronous recall changes reach text subscribers', async () => {
     const wiring = wire();
     let text = 'own draft';

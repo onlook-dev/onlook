@@ -48,6 +48,7 @@ import { composerControls } from './composerControls.js';
 import { planLimits } from './limitCopy.js';
 import { chatStrings } from './chatStrings.js';
 import { createChatSession, INITIAL_CHAT_SESSION } from './chatSession.js';
+import { ComposerValue } from './ComposerValue.js';
 import { chatPanelProps, modelMenuFooter, PANEL_ICONS, setupNarration } from './panelProps.js';
 import { composerStatusFor } from './composerStatus.js';
 import { connectionForChat } from './connectionForChat.js';
@@ -172,6 +173,7 @@ export function ChatRegion(): React.JSX.Element {
   const [model] = useState(() => createChatSession((state, textOnly) => { if (!textOnly) setChat(state); }));
   const composerValue = model.composer.current;
   const isComposerEmpty = useSyncExternalStore(model.composer.subscribe, () => model.composer.current === '');
+  const composerValueSlot = useCallback((render: (value: string) => ReactNode): ReactNode => <ComposerValue source={model.composer}>{render}</ComposerValue>, [model]);
   // Render state, or a return gated behind a submit waits for an unrelated keystroke (ONL-2519).
   const isSendInFlight = chat.send === 'sending';
   const sendRejected = chat.sendRejected;
@@ -231,8 +233,8 @@ export function ChatRegion(): React.JSX.Element {
       return [{id: artifactChipId(artifact), kind: 'artifact' as const, name: title, label: restoredLabels.get(artifact.artifactId) ?? title, artifactId: artifact.artifactId, ...(artifact.pagePath === undefined ? {} : {pagePath: artifact.pagePath})}];
     })];
   }, [chatCanvas, recall.artifacts, artifactTitles]);
-  const manualPayload = useLatestRef<ManualComposerDraft>({
-    prompt: { text: composerValue, attachments: [...attachments.refs(), ...(skillComposer.selected ? [skillComposer.selected] : [])] },
+  const manualPayload = useLatestRef({
+    attachments: [...attachments.refs(), ...(skillComposer.selected ? [skillComposer.selected] : [])],
     elements: [...elementSelections],
     selectedNodeIds: [...selectedNodeIds],
     artifacts: [...recall.artifacts],
@@ -240,7 +242,7 @@ export function ChatRegion(): React.JSX.Element {
   const manualDraft = useMemo(() => ({
     get current(): ManualComposerDraft {
       const payload = manualPayload.current;
-      return { ...payload, prompt: { ...payload.prompt, text: model.composer.current } };
+      return { elements: payload.elements, selectedNodeIds: payload.selectedNodeIds, artifacts: payload.artifacts, prompt: { attachments: payload.attachments, text: model.composer.current } };
     },
   }), [model, manualPayload]);
   // The same predicate the panel disables itself by; a looser one accepts chips into an input nobody can send from.
@@ -507,6 +509,7 @@ export function ChatRegion(): React.JSX.Element {
     });
   }, [model, commandSwitch, announcedSessionId, workspacePath, manualDraft, switchFacts, showToast]);
   useEffect(() => {
+    if (switchPhase !== 'request') return;
     const update = (): void => model.followDraft(switchPhase, manualDraft.current);
     update();
     return model.composer.subscribe(update);
@@ -1242,7 +1245,7 @@ export function ChatRegion(): React.JSX.Element {
           isPlaceholderShimmering: isStartingFresh,
           usage: { items: session.state.items, limits: planLimits(session.state.limits ?? []) },
           composerValue,
-          composerSource: model.composer,
+          composerValueSlot,
           attachments: composerAttachments,
           isComposerRestoring: recall.isRestoring,
           onRecallStart: () => {

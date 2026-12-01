@@ -11,7 +11,7 @@ import { SkillToken } from '@studio/chat-ui';
 import { announceComposerEdit, composerEditable, findSkillToken, removeSkillToken, selectSerialized, skillTokenValue } from './skillTokenDom.js';
 import { SkillSuggestions, type SkillCatalog } from './SkillSuggestions.js';
 import { studio } from '../bridge.js';
-import type { ComposerSource } from '@studio/chat-ui';
+import type { ComposerSource } from './ComposerValue.js';
 
 type SkillStanding = 'unheard' | 'present' | 'gone';
 
