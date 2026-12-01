@@ -54,6 +54,7 @@ export class TabStrip {
       if (tab.isWorking) summary.isWorking = true;
       if (tab.status !== undefined) summary.status = tab.status;
       if (tab.health !== undefined) summary.health = tab.health;
+      if (tab.lifecycle?.recovery !== undefined) summary.recovery = tab.lifecycle.recovery;
       if (tab.workspacePath !== undefined) summary.workspacePath = tab.workspacePath;
       return [summary];
     });

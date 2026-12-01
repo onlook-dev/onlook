@@ -3,6 +3,7 @@ import { WebContentsView, type WebContents } from 'electron';
 import { IPC_SEND } from '@studio/events';
 import { setPageLifecycleState } from '../canvas/cdp.js';
 import { forgetCodeDirty, hasUnsavedCode } from '../code/dirty.js';
+import { captureError } from '../errors/index.js';
 import { onceView } from '../ipc/bridge.js';
 import { forgetTelemetryRenderer, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { abandonSetupForRenderer } from '../telemetry/setup-step.js';
@@ -23,6 +24,7 @@ import { SpareKeeper } from './spare.js';
 import type { Owned, Tab } from './tab.js';
 import { unrefTimer } from './timers.js';
 import { viewPreferences, type TabWindow } from './window.js';
+import { TabViewLifecycle } from './view-lifecycle.js';
 
 export interface SpareView {
   id: string;
@@ -30,7 +32,7 @@ export interface SpareView {
   hasPainted?: true;
 }
 
-type Held = Owned<'view' | 'idle' | 'health'>;
+type Held = Owned<'view' | 'idle' | 'health' | 'lifecycle'>;
 
 const held = (tab: Tab): Held => tab as Held;
 
@@ -45,6 +47,7 @@ export interface ViewPoolPort {
   viewReleased(viewId: number): void;
   /** A view reported a health of its own, so a paint that failed is no longer the reason it is unwell. */
   healthReported(tab: Tab): void;
+  viewReplaced(tab: Tab): void;
   /** A Tab went cold: what was kept for showing its view goes before the view does. */
   viewDiscarded(tab: Tab): void;
   /** No Tab holds this worktree any more: what ran for it stops. */
@@ -155,14 +158,53 @@ export class TabViewPool {
   }
 
   /** The Tab's renderer from here on, watched for the ways a renderer fails. */
-  adopt(tab: Tab, view: WebContentsView): void {
+  adopt(tab: Tab, view: WebContentsView, ready = false): void {
+    tab.lifecycle?.close();
+    const lifecycle = new TabViewLifecycle(view.webContents.id, {
+      isCurrent: (owner) => this.book.tabById(tab.id) === tab && tab.view?.webContents.id === owner && !this.window.quitting && !this.window.window.isDestroyed(),
+      recreate: () => this.recreate(tab, lifecycle),
+      changed: () => {
+        if (this.book.tabById(tab.id) !== tab) return;
+        this.setHealth(tab, lifecycle.state.phase === 'live' ? undefined : 'gone');
+        this.port.healthReported(tab);
+        this.port.tabsChanged();
+      },
+      report: (failure, reason, attempts) => captureError(new Error(`tab view renderer gone: ${failure.reason}`), {
+        owner: 'ours', subsystem: 'tabs', exit_reason: failure.reason, exit_code: failure.exitCode,
+        retry_reason: reason, retry_attempts: attempts,
+      }),
+    }, ready);
+    held(tab).lifecycle = lifecycle;
+    this.bind(tab, view, lifecycle);
+  }
+
+  private bind(tab: Tab, view: WebContentsView, lifecycle: TabViewLifecycle): void {
     held(tab).view = view;
     this.port.viewPhase(tab, view.webContents.id, 'thawing');
-    this.observeHealth(tab, view);
+    this.observeHealth(tab, view, lifecycle);
+  }
+
+  private recreate(tab: Tab, lifecycle: TabViewLifecycle): number {
+    const previous = tab.view;
+    this.port.viewDiscarded(tab);
+    const view = this.newView(false);
+    view.setVisible(false);
+    this.bind(tab, view, lifecycle);
+    if (previous !== undefined) this.destroyView(previous);
+    this.port.viewReplaced(tab);
+    loadTab(view.webContents, birthFacts(tab.id, this.book.purposeOf(tab) === 'projects' ? 'projects' : 'parked'));
+    return view.webContents.id;
+  }
+
+  presentRecovery(): void {
+    const tab = this.book.selectedId === undefined ? undefined : this.book.tabById(this.book.selectedId);
+    this.window.showTabRecovery(tab?.lifecycle?.recovery ?? 'none');
   }
 
   /** The Tab's renderer is gone or dead; the Tab is cold until the next `adopt`. */
   release(tab: Tab): void {
+    tab.lifecycle?.close();
+    delete held(tab).lifecycle;
     if (tab.view !== undefined) this.port.viewPhase(tab, tab.view.webContents.id, 'frozen');
     delete held(tab).view;
     delete held(tab).health;
@@ -173,8 +215,12 @@ export class TabViewPool {
     else held(tab).health = health;
   }
 
-  private observeHealth(tab: Tab, view: WebContentsView): void {
+  private observeHealth(tab: Tab, view: WebContentsView, lifecycle: TabViewLifecycle): void {
     const contents = view.webContents;
+    onceView(contents, IPC_SEND.uiReady, () => lifecycle.ready(contents.id));
+    contents.once('destroyed', () => {
+      if (tab.view === view) lifecycle.close();
+    });
     const setHealth = (next: TabHealth | undefined): void => {
       if (next !== undefined) this.port.viewReleased(contents.id);
       if (next !== undefined) this.port.healthReported(tab);
@@ -185,9 +231,13 @@ export class TabViewPool {
     const workspaceProperties = () => {
       return tab.workspacePath === undefined ? {} : resolveWorkspaceTelemetryProperties(tab.workspacePath) ?? {};
     };
-    observeTabHealth(contents, { isLive: () => this.book.tabById(tab.id) === tab && tab.view === view, health: () => tab.health, setHealth, projectFields: workspaceProperties });
+    observeTabHealth(contents, {
+      isLive: () => lifecycle.accepts(contents.id), health: () => tab.health, setHealth, projectFields: workspaceProperties,
+      rendererGone: (reason, exitCode) => lifecycle.rendererGone(contents.id, reason, exitCode),
+    });
     contents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
       if (isMainFrame) {
+        if (!lifecycle.accepts(contents.id)) return;
         if (this.book.tabById(tab.id) === tab && tab.view === view) this.port.viewPhase(tab, contents.id, 'thawing');
         this.port.viewReleased(contents.id);
         forgetCodeDirty(contents.id);
@@ -197,7 +247,12 @@ export class TabViewPool {
 
   reload(id: string): void {
     const tab = this.book.tabById(id);
-    if (!tab || tab.health === undefined || tab.view === undefined) return;
+    if (!tab || tab.health === undefined) return;
+    if (tab.lifecycle?.recovery !== undefined) {
+      tab.lifecycle.reload();
+      return;
+    }
+    if (tab.view === undefined) return;
     logger.info('reloading a tab view', { health: tab.health });
     tab.view.webContents.reload();
   }
@@ -213,7 +268,7 @@ export class TabViewPool {
 
   cool(id: string): Promise<void> | undefined {
     const tab = this.book.tabById(id);
-    if (tab?.view === undefined || tab.idle !== undefined) return;
+    if (tab?.view === undefined || tab.idle !== undefined || tab.lifecycle?.recovery !== undefined) return;
     const view = tab.view;
     const canSleep = (): boolean => this.book.tabById(id) === tab && tab.view === view &&
       this.book.selectedId !== id && this.port.shownId() !== id && this.port.wakingId() !== id &&
@@ -281,6 +336,7 @@ export class TabViewPool {
 
   /** Never during teardown: the spare has no session, so quit must not wait on it (ONL-2254). */
   dispose(): void {
+    for (const tab of this.book.everyTab()) tab.lifecycle?.close();
     this.spare.dispose();
     this.cooling.dispose();
   }

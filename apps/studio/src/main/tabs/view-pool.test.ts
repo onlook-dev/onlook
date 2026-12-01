@@ -3,8 +3,10 @@ import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { IPC_EMIT, IPC_SEND } from '@studio/events';
 import * as pageLifecycle from '../canvas/cdp.js';
+import * as errors from '../errors/index.js';
 import { TabBook } from './book.js';
 import { SPARE_IDLE_MS } from './spare.js';
+import { TAB_FIRST_PAINT_TIMEOUT_MS } from './paint.js';
 import { SlotBook } from './slot-book.js';
 import type { Tab } from './tab.js';
 import { fromMainFrame, fromSubframe } from './test-support.js';
@@ -46,6 +48,7 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
     wakingId: () => wakingId,
     viewReleased: (viewId) => { log.push(`released:${String(viewId)}`); },
     healthReported: (tab) => { log.push(`health-reported:${tab.id}`); },
+    viewReplaced: () => undefined,
     viewDiscarded: (tab) => { log.push(`discarded:${tab.id}:view=${String(tab.view !== undefined)}:health=${String(tab.health)}`); },
     retire: (worktree) => { log.push(`retire:${worktree}`); },
     tabsChanged: () => { log.push('tabs-changed'); },
@@ -147,6 +150,146 @@ describe('the view pool watching a view\'s health', () => {
     contents!.emit('did-fail-load', {}, -105, 'NAME_NOT_RESOLVED', 'file:///x', true);
     expect(tab.health).toBeUndefined();
     expect(log).toEqual([]);
+  });
+});
+
+describe('recovering a tab renderer', () => {
+  const spies: { mockRestore(): void }[] = [];
+  afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
+
+  function recoveryRig() {
+    jest.useFakeTimers();
+    const subject = rig();
+    const initial = subject.enter('a', 7);
+    const replacements = [fakeView(8, subject.log), fakeView(9, subject.log), fakeView(10, subject.log)];
+    let next = 0;
+    const create = spyOn(subject.pool, 'newView').mockImplementation(() => replacements[next++]!.view);
+    const report = spyOn(errors, 'captureError').mockImplementation(() => undefined);
+    spies.push(create, report);
+    const fail = (contents = initial.contents!, reason = 'launch-failed'): void => {
+      contents.emit('render-process-gone', {}, { reason, exitCode: 18 });
+    };
+    const ready = (contents: ReturnType<typeof fakeView>['contents']): void => {
+      contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
+    };
+    return { ...subject, ...initial, replacements, create, report, fail, ready };
+  }
+
+  it('recreates a launch-failed renderer after backoff and accepts only its current ready acknowledgement', () => {
+    const { tab, contents, replacements, create, report, fail, ready } = recoveryRig();
+    expect(tab.lifecycle?.state.phase).toBe('creating');
+    fail();
+    expect(tab.lifecycle?.state.phase).toBe('retrying');
+    jest.advanceTimersByTime(499);
+    expect(create).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(tab.view).toBe(replacements[0]!.view);
+    expect(contents!.isDestroyed()).toBe(true);
+    ready(contents!);
+    contents!.emit('did-finish-load');
+    fail(contents!);
+    expect(tab.lifecycle?.state.phase).toBe('creating');
+    ready(replacements[0]!.contents);
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.health).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'recovered', retry_attempts: 1 });
+    jest.advanceTimersByTime(20_000);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops after two retries and leaves a failed tab that Reload recreates with a new budget', () => {
+    const { tab, pool, replacements, create, report, fail, ready } = recoveryRig();
+    fail();
+    jest.advanceTimersByTime(500);
+    fail(replacements[0]!.contents);
+    jest.advanceTimersByTime(1499);
+    expect(create).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(1);
+    fail(replacements[1]!.contents);
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+    ready(replacements[1]!.contents);
+    replacements[1]!.contents.emit('did-finish-load');
+    expect(tab.health).toBe('gone');
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+    jest.advanceTimersByTime(30_000);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'exhausted', retry_attempts: 2 });
+    pool.reload('a');
+    expect(tab.view).toBe(replacements[2]!.view);
+    ready(replacements[2]!.contents);
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.health).toBeUndefined();
+  });
+
+  it('closing the tab during backoff cancels recreation and ignores late results', () => {
+    const { tab, book, pool, create, report, fail, ready, contents } = recoveryRig();
+    fail();
+    const run = tab.lifecycle;
+    book.remove('a');
+    pool.destroyView(tab.view!);
+    ready(contents!);
+    jest.advanceTimersByTime(30_000);
+    expect(run?.state.phase).toBe('gone');
+    expect(create).not.toHaveBeenCalled();
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'cancelled', retry_attempts: 0 });
+  });
+
+  it('retries a startup crash but never automatically recreates a renderer that was already live', () => {
+    const { tab, contents, replacements, create, fail, ready } = recoveryRig();
+    fail(contents, 'crashed');
+    jest.advanceTimersByTime(500);
+    expect(create).toHaveBeenCalledTimes(1);
+    ready(replacements[0]!.contents);
+    fail(replacements[0]!.contents, 'crashed');
+    jest.advanceTimersByTime(30_000);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+  });
+
+  it('healthy tabs keep the same view and never schedule recreation or a recovery report', () => {
+    const { tab, contents, create, report, ready } = recoveryRig();
+    const view = tab.view;
+    ready(contents!);
+    contents!.emit('did-finish-load');
+    jest.advanceTimersByTime(30_000);
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.view).toBe(view);
+    expect(tab.health).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('a replacement that never reports ready ends in recovery rather than spinning forever', () => {
+    const { tab, create, report, fail } = recoveryRig();
+    fail();
+    jest.advanceTimersByTime(500 + TAB_FIRST_PAINT_TIMEOUT_MS);
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'exhausted', retry_attempts: 1 });
+  });
+
+  it('superseding a view during backoff cancels the old owner without affecting the replacement', () => {
+    const { tab, pool, create, fail, ready } = recoveryRig();
+    fail();
+    const old = tab.lifecycle;
+    const replacement = fakeView(50);
+    pool.adopt(tab, replacement.view);
+    ready(replacement.contents);
+    jest.advanceTimersByTime(30_000);
+    expect(old?.state.phase).toBe('gone');
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.view).toBe(replacement.view);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('disposing the pool cancels an outstanding retry', () => {
+    const { tab, pool, create, fail } = recoveryRig();
+    fail();
+    pool.dispose();
+    jest.advanceTimersByTime(30_000);
+    expect(tab.lifecycle?.state.phase).toBe('gone');
+    expect(create).not.toHaveBeenCalled();
   });
 });
 

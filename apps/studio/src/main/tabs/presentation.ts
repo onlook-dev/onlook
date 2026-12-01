@@ -480,7 +480,7 @@ export class TabPresentation {
       return tab;
     }
     const rekeyed = this.rekey(tab, spare.id);
-    this.views.adopt(rekeyed, spare.view);
+    this.views.adopt(rekeyed, spare.view, spare.hasPainted === true);
     // A spare the wake beat to its own paint is no warmer than a view built here.
     if (spare.hasPainted === true) {
       this.views.scheduleSpare();
@@ -752,6 +752,13 @@ export class TabPresentation {
   /** A view reported a health of its own, so a paint that failed is no longer the reason it is unwell. */
   healthReported(tab: Tab): void {
     this.dispatch({ type: 'paint-recovered', tab });
+  }
+
+  viewReplaced(tab: Tab): void {
+    if (tab.view === undefined || this.book.selectedId !== tab.id) return;
+    this.holdBack(tab);
+    this.revealWhenPainted(tab, tab.view);
+    this.present();
   }
 
   /** The Tab's view is about to be discarded: nothing kept for showing it outlives it. */

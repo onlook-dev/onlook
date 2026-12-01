@@ -45,7 +45,10 @@ export interface TabSeams {
  * port is filled, so the whole of who-calls-whom upward is the closures in this function.
  */
 export function composeTabs(seams: TabSeams): TabPieces {
-  const tabsChanged = (): void => pieces.strip.broadcast();
+  const tabsChanged = (): void => {
+    pieces.views.presentRecovery();
+    pieces.strip.broadcast();
+  };
   const activate = (id: string, method: TabSelectMethod, tookSpare?: boolean): void => pieces.activation.activate(id, method, tookSpare);
 
   const book = new TabBook(seams.saved);
@@ -71,6 +74,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     wakingId: () => pieces.activation.wakingTabId,
     viewReleased: (viewId) => pieces.opens.releaseProjectOpen(viewId),
     healthReported: (tab) => pieces.presentation.healthReported(tab),
+    viewReplaced: (tab) => pieces.presentation.viewReplaced(tab),
     viewDiscarded: (tab) => pieces.presentation.viewDiscarded(tab),
     retire: (worktree) => seams.retire(worktree),
     tabsChanged,
