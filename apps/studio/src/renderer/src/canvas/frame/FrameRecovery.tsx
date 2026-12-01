@@ -58,7 +58,7 @@ export function useRecoveryAsk(frameId: string): { ask: (request: RecoveryAskReq
   return { ask: (request) => { void send(request); }, sending, failed };
 }
 
-export function FrameRecovery({ frameId, url, detail, note, title, onRestart, scale = 1, showsActions = true }: {
+export function FrameRecovery({ frameId, url, detail, note, title, onRestart, scale = 1, showsActions = true, isSelected = false }: {
   frameId: string;
   url: string;
   detail: string;
@@ -67,18 +67,19 @@ export function FrameRecovery({ frameId, url, detail, note, title, onRestart, sc
   onRestart: () => void;
   scale?: number;
   showsActions?: boolean;
+  isSelected?: boolean;
 }): React.JSX.Element {
   const canAsk = useAgentStore(canSubmitPrompt);
   const restarting = useServerStore((state) => state.pending);
   const { ask, sending, failed } = useRecoveryAsk(frameId);
 
-  return <FrameRecoverySurface showsActions={showsActions} title={title} note={note} scale={scale} canAsk={canAsk} sending={sending} restarting={restarting} failed={failed} onAsk={() => ask({ text: t('frame.recovery.prompt', { url, reason: detail }) })} onRestart={() => {
+  return <FrameRecoverySurface showsActions={showsActions} isSelected={isSelected} title={title} note={note} scale={scale} canAsk={canAsk} sending={sending} restarting={restarting} failed={failed} onAsk={() => ask({ text: t('frame.recovery.prompt', { url, reason: detail }) })} onRestart={() => {
     studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
     onRestart();
   }} />;
 }
 
-export function FrameRecoverySurface({ showsActions = true, note, title, scale = 1, canAsk = true, sending = false, restarting = false, failed = false, onAsk, onRestart }: {
+export function FrameRecoverySurface({ showsActions = true, isSelected = false, note, title, scale = 1, canAsk = true, sending = false, restarting = false, failed = false, onAsk, onRestart }: {
   note?: string | undefined;
   title?: string | undefined;
   scale?: number;
@@ -89,6 +90,7 @@ export function FrameRecoverySurface({ showsActions = true, note, title, scale =
   onAsk: () => void;
   onRestart: () => void;
   showsActions?: boolean;
+  isSelected?: boolean;
 }): React.JSX.Element {
   return (
     <div className="frame-failure-cover" style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none' }} data-testid="frame-recovery">
@@ -97,7 +99,7 @@ export function FrameRecoverySurface({ showsActions = true, note, title, scale =
           <span className="frame-failure-glyph"><Icon icon={WindowGlyph} /></span>
           <Text type="label" color="secondary" justify="center" className="frame-failure-title">{title ?? t('frame.covers.nothing.title')}</Text>
           {note !== undefined && <Text type="supporting" color="secondary" justify="center" className="frame-failure-detail">{note}</Text>}
-          <VStack gap={2} align="center" className={`frame-failure-action nodrag nopan${showsActions ? '' : ' frame-failure-action-idle'}`} style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
+          <VStack gap={2} align="center" className={`frame-failure-action nodrag nopan${showsActions ? '' : ' frame-failure-action-idle'}${isSelected ? ' frame-failure-action-selected' : ''}`} style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
             <Button size="sm" variant="outline" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />
             <Button size="sm" variant="outline" label={t(restarting ? 'canvas.run.starting' : 'frame.recovery.restart')} isDisabled={restarting} onClick={onRestart} />
           </VStack>

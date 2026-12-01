@@ -617,6 +617,7 @@ export function FrameNode({
               note={serverCover === 'dead' && !pageCrashed ? undefined : recoveryDetail}
               title={recoveryTitle}
               showsActions={selected || isHovered || isFocused}
+              isSelected={selected}
               scale={scale}
               onRestart={recover}
             />

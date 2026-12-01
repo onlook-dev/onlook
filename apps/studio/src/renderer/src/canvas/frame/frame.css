@@ -80,6 +80,7 @@
     opacity: 0.6;
   }
 
+  .frame-failure-action-selected button,
   .frame-failure-action button:hover,
   .frame-failure-action button:focus-visible {
     opacity: 1;

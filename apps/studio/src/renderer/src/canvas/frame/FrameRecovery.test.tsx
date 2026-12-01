@@ -48,7 +48,7 @@ it('marks itself as the cover that keeps its action on a small Frame (ONL-3415)'
   expect(container!.querySelector('.frame-failure')?.classList.contains('frame-failure-recovery')).toBe(true);
 });
 
-it('keeps its title and holds its actions' place, hidden, until the Frame is hovered or selected', async () => {
+it('keeps its title and holds the place of its hidden actions until the Frame is hovered or selected', async () => {
   await mount(() => {}, 'Your app stopped', false);
   expect(container!.querySelector('.frame-failure-title')?.textContent).toBe('Your app stopped');
   expect(container!.querySelector('.frame-failure-action')?.classList.contains('frame-failure-action-idle')).toBe(true);
