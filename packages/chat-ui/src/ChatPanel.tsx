@@ -599,12 +599,12 @@ export function ChatPanel({
   const payloadVersion = useRef(composerEditVersion);
   const wasRestoring = useRef(isComposerRestoring);
   const synchronizeRecall = useCallback((text: string): void => {
-      if (walk.current && !isComposerRestoring && !wasRestoring.current &&
-        (composerEditVersion !== payloadVersion.current || text !== walk.current.entries[walk.current.index]?.text)) {
-        finishRecall('edit');
-      }
-      payloadVersion.current = composerEditVersion;
-      wasRestoring.current = isComposerRestoring;
+    if (walk.current && !isComposerRestoring && !wasRestoring.current &&
+      (composerEditVersion !== payloadVersion.current || text !== walk.current.entries[walk.current.index]?.text)) {
+      finishRecall('edit');
+    }
+    payloadVersion.current = composerEditVersion;
+    wasRestoring.current = isComposerRestoring;
   }, [composerEditVersion, isComposerRestoring, finishRecall]);
   const isConnected = connectionRemedyBusy === undefined && isComposerConnected(connection.status);
   const verdict = connectionVerdict(connection);
