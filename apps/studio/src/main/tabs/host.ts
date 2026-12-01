@@ -381,7 +381,6 @@ export function createTabHost(): TabHost {
     command: (command, source) => host?.handleCommand(command, source) ?? false,
     backgroundTab: (sourcePath) => host?.openBackground(sourcePath, 'agent'),
     settings: () => host?.revealSettings(),
-    navigate: (delta) => host?.navigate(delta),
   });
 
   registerTabIpc(host);
