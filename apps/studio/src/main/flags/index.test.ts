@@ -78,7 +78,7 @@ async function builtFlagOn(defaults: string[]): Promise<(key: FlagKey) => boolea
   return (await builtFlags(defaults)).flagOn;
 }
 
-test('sections is on for every build on the prototype branch (ONL-2661)', async () => {
+test('sections is on for every build unless STUDIO_FLAGS turns it off (ONL-2661)', async () => {
   expect(flagOn('sections')).toBe(true);
   expect((await builtFlagOn([]))('sections')).toBe(true);
   process.env['STUDIO_FLAGS'] = 'sections';

@@ -71,7 +71,3 @@ Run from the repo root. Bun is the package manager and script runner, Turborepo 
 - **Translation guides:** every run sends `translate/shared.md`, which applies to every language, then that language's own guide (`ja.md`, `zh-CN.md`) and the area's translator notes. A lesson from one language that others need too goes in `shared.md`. Changing a guide retranslates nothing until a run names the keys with `--redo`.
 - **Language:** a Mac set to a language in `SYSTEM_LOCALES` (`packages/i18n/src/locale.ts`) opens Onlook in it; any other opens in English. `STUDIO_LOCALE=ja` or `zh-CN` (or `pseudo`) forces one in any build.
 - **Renderer dev tools** live under `renderer/src/dev/`. Each is behind its own `STUDIO_*` environment variable and opens only through a hash main adds to the URL.
-
-## The `prototype` branch
-
-On `prototype`, read `PROTOTYPE.md` first: it is a design environment rebased onto `main` by hand, never merged into it, and work leaves it only as small PRs cut from `main`.
