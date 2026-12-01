@@ -40,7 +40,8 @@ import {
   type BlankClaim,
 } from './blank.js';
 import { createWorkspaceFromPlan } from './index.js';
-import type { GitResult } from './git.js';
+import * as workspaceGit from './git.js';
+import type { CommitRead, GitResult } from './git.js';
 import { knownProject, listWorkspaces, rememberProject, resetWorkspaceCache, workspacePathFor } from './store.js';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
 
@@ -545,7 +546,15 @@ describe('the boot sweep — marked buckets only', () => {
 });
 
 describe('the cut records its head (ONL-2351)', () => {
-  it('a clean cut queues workspace_created with head_matches true, the hashed identity, and no path', async () => {
+  const scenarios: { label: string; base?: CommitRead; head?: CommitRead; outcome: 'match' | 'mismatch' | 'read-failed'; error?: string }[] = [
+    { label: 'matching commits', outcome: 'match' },
+    { label: 'different commits', base: { kind: 'read', commit: 'different-base' }, outcome: 'mismatch', error: 'WorktreeHeadMismatchError' },
+    { label: 'a failed base read', base: { kind: 'failed', reason: 'command-failed' }, outcome: 'read-failed', error: 'WorktreeHeadReadError' },
+    { label: 'a timed-out head read', head: { kind: 'failed', reason: 'timed-out' }, outcome: 'read-failed', error: 'WorktreeHeadReadError' },
+    { label: 'both reads failing', base: { kind: 'failed', reason: 'missing-ref' }, head: { kind: 'failed', reason: 'not-a-repository' }, outcome: 'read-failed', error: 'WorktreeHeadReadError' },
+  ];
+
+  it.each(scenarios)('completes creation with $label and reports only its diagnostic', async (scenario) => {
     useOwnWorkspaceRoot('head-check');
     const savedKey = process.env['STUDIO_POSTHOG_KEY'];
     const savedState = process.env['STUDIO_STATE_ROOT'];
@@ -556,18 +565,38 @@ describe('the cut records its head (ONL-2351)', () => {
     setAppForTesting({ getPath: () => scratch, getVersion: () => '0.0.0-test', getLocale: () => 'en-US', isPackaged: false });
     const realFetch = globalThis.fetch;
     globalThis.fetch = (() => Promise.resolve(new Response('{"status":1}'))) as unknown as typeof fetch;
+    const realRead = workspaceGit.readCommit;
+    const readSpy = spyOn(workspaceGit, 'readCommit').mockImplementation((cwd, ref) => {
+      const override = ref === 'HEAD' ? scenario.head : scenario.base;
+      return override === undefined ? realRead(cwd, ref) : Promise.resolve(override);
+    });
     try {
       resetTelemetryForTesting();
       initTelemetry();
       const claim = await makeBlank();
       const [event] = peekQueueForTesting().filter((e) => e.event === 'workspace_created');
       expect(event).toBeDefined();
-      expect(event!.properties['head_matches']).toBe(true);
+      expect(event!.properties['head_check']).toBe(scenario.outcome);
+      expect(event!.properties['head_matches']).toBe(scenario.outcome === 'read-failed' ? null : scenario.outcome === 'match');
       expect(event!.properties['base_kind']).toBe('local-main');
       expect(typeof event!.properties['project_id']).toBe('string');
       expect(JSON.stringify(event!.properties)).not.toContain(claim.bucket.worktree);
-      expect(peekQueueForTesting().some((e) => e.event === '$exception')).toBe(false);
+      expect(JSON.stringify(event!.properties)).not.toContain(sh(claim.bucket.worktree, ['rev-parse', 'HEAD']));
+      expect(JSON.stringify(event!.properties)).not.toContain('different-base');
+      expect(existsSync(join(claim.bucket.worktree, 'index.html'))).toBe(true);
+      const errors = peekQueueForTesting().filter((entry) => entry.event === '$exception');
+      expect(errors.map((entry) => entry.properties['$exception_type'])).toEqual(scenario.error === undefined ? [] : [scenario.error]);
+      if (scenario.outcome === 'read-failed') {
+        const reasons = {
+          base_read_failure: scenario.base?.kind === 'failed' ? scenario.base.reason : null,
+          head_read_failure: scenario.head?.kind === 'failed' ? scenario.head.reason : null,
+        };
+        expect(event!.properties).toMatchObject(reasons);
+        expect(errors[0]!.properties).toMatchObject(reasons);
+        expect(errors[0]!.properties['$exception_message']).not.toContain('does not match');
+      }
     } finally {
+      readSpy.mockRestore();
       resetTelemetryForTesting();
       setAppForTesting(undefined);
       globalThis.fetch = realFetch;

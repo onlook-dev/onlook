@@ -29,7 +29,7 @@ import { capture, workspaceTelemetryProperties } from '../telemetry/index.js';
 import { captureError } from '../errors/index.js';
 import { log } from '../log/index.js';
 import { beginCreation } from '../github-import/telemetry.js';
-import { judgeWorktreeHead } from './head-check.js';
+import { judgeWorktreeHead, worktreeHeadError } from './head-check.js';
 import { initCopiedSource, planCopiedWorkspace, rollbackCopied } from './copy.js';
 import { copyGitFailure } from './creation-failure.js';
 import { copyEnvFiles } from './env-files.js';
@@ -47,7 +47,7 @@ import {
   removeWorktree,
   repoRoot,
   resolveBaseRef,
-  resolveCommit,
+  readCommit,
   resolveLocalBaseRef,
   worktreeHead,
   type GitResult,
@@ -198,7 +198,7 @@ export async function createWorkspaceFromPlan(
   onCutFailed?: (result: GitResult) => void,
 ): Promise<WorkspaceCreateResult> {
   // Resolved before the add: the ref can move while it runs.
-  const expectedCommit = await resolveCommit(plan.sourceRepoRoot, plan.baseRef);
+  const expectedCommit = await readCommit(plan.sourceRepoRoot, plan.baseRef);
 
   const added = await addWorktree({
     root: plan.sourceRepoRoot,
@@ -212,9 +212,9 @@ export async function createWorkspaceFromPlan(
     // `worktree add` propagates a failing `post-checkout` hook's code, so a non-zero exit can sit on a complete worktree (ONL-1871); a timed-out hook leaves contents nobody can vouch for.
     const healthy =
       !added.timedOut &&
-      expectedCommit !== undefined &&
+      expectedCommit.kind === 'read' &&
       existsSync(plan.workspacePath) &&
-      (await worktreeHead(plan.workspacePath)) === expectedCommit;
+      (await worktreeHead(plan.workspacePath)) === expectedCommit.commit;
 
     if (!healthy) {
       await removeWorktree(plan.sourceRepoRoot, plan.workspacePath);
@@ -235,18 +235,19 @@ export async function createWorkspaceFromPlan(
   // Runs on the success path too; a mismatch is recorded as ours and the user's flow continues (ONL-2351).
   const judged = judgeWorktreeHead({
     expectedCommit,
-    actualHead: await worktreeHead(plan.workspacePath),
+    actualHead: await readCommit(plan.workspacePath, 'HEAD'),
     baseRefSource: plan.baseRefSource,
   });
   const workspaceTelemetry = workspaceTelemetryProperties(plan.repoIdentity);
   logger.info('worktree cut', { project_id: workspaceTelemetry.project_id, ...judged });
   capture('workspace_created', { ...workspaceTelemetry, ...judged });
-  if (!judged.head_matches) {
-    captureError(new Error(`worktree head does not match the ${judged.base_kind} base`), {
+  const headError = worktreeHeadError(judged);
+  if (headError !== undefined) {
+    captureError(headError, {
       owner: 'ours',
       subsystem: 'workspace',
       ...workspaceTelemetry,
-      base_kind: judged.base_kind,
+      ...judged,
     });
   }
 
