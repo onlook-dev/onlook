@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
 import { Dialog } from './overlay/Dialog.js';
 import { GithubImportFlow, SETTINGS_FLOW_HEIGHT, SETTINGS_FLOW_WIDTH } from './github-import/GithubImport.js';
 import { dismissGithub, githubCommand } from './github-import/store.js';
@@ -42,6 +42,12 @@ import { useTipsShortcut } from './tips/TipsButton.js';
 import { useTipMoments } from './tips/moment.js';
 import { useShortcut } from './shortcuts/index.js';
 import { LAYER } from './overlay/layers.js';
+
+const CanvasSurface = memo(Canvas);
+const ChatSurface = memo(ChatRegion);
+const SidebarSurface = memo(Sidebar);
+const ArtifactsSurface = memo(ArtifactSidebar);
+const CodeSurface = memo(CodePanelSurface);
 
 export function App({
   restoredWorkspace,
@@ -162,7 +168,7 @@ export function App({
         >
           <RegionErrorBoundary region="canvas">
             <ReactFlowProvider>
-              <Canvas />
+              <CanvasSurface />
             </ReactFlowProvider>
           </RegionErrorBoundary>
         </Stack>
@@ -197,7 +203,7 @@ export function App({
           <RegionErrorBoundary region="sidebar" key={leftPanelView}
             fallbackStyle={{ flex: '1 1 auto', minWidth: 0, ...SURFACE, borderRight: HAIRLINE }}>
             <LeftPanelContent view={leftPanelView} width={left.size - 1}>
-              {isCode ? <CodePanelSurface /> : leftPanelView === 'artifacts' ? <ArtifactSidebar /> : <Sidebar />}
+              {isCode ? <CodeSurface /> : leftPanelView === 'artifacts' ? <ArtifactsSurface /> : <SidebarSurface />}
             </LeftPanelContent>
           </RegionErrorBoundary>
           {!leftHidden && <ResizeHandle
@@ -231,7 +237,7 @@ export function App({
             <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
               {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
               <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                <ChatRegion />
+                <ChatSurface />
               </div>
               <ExportPanel />
             </div>

@@ -975,6 +975,42 @@ describe('user mutations become ops', () => {
     expect(selection()).toEqual(['a']);
   });
 
+  it('repeated frame facts leave the canvas state and subscribers untouched', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    const state = useCanvasStore.getState();
+    const facts = state.overlay['a']!;
+    let notifications = 0;
+    const unsubscribe = useCanvasStore.subscribe(() => { notifications += 1; });
+    state.patchFrame('a', {});
+    state.patchFrame('a', { currentUrl: facts.currentUrl, title: facts.title });
+    state.patchFrame('a', { load: { ...facts.load }, canGoBack: facts.canGoBack, canGoForward: facts.canGoForward });
+    unsubscribe();
+    expect(useCanvasStore.getState()).toBe(state);
+    expect(notifications).toBe(0);
+  });
+
+  it('equivalent frame failures and targets are quiet but a new navigation still advances', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    const failure = { url: 'http://localhost:3000/a', code: -105, description: 'Unavailable' };
+    useCanvasStore.getState().patchFrame('a', {
+      load: { phase: 'failed', navigation: 1, failure },
+      target: { url: 'http://localhost:3000/b', seq: 1 },
+    });
+    const state = useCanvasStore.getState();
+    state.patchFrame('a', {
+      load: { phase: 'failed', navigation: 1, failure: { ...failure } },
+      target: { url: 'http://localhost:3000/b', seq: 1 },
+    });
+    expect(useCanvasStore.getState()).toBe(state);
+    state.patchFrame('a', { load: { phase: 'failed', navigation: 2, failure } });
+    expect(useCanvasStore.getState().overlay['a']!.load.navigation).toBe(2);
+    expect(useCanvasStore.getState()).not.toBe(state);
+    useCanvasStore.getState().patchFrame('a', { load: { phase: 'failed', navigation: 2, failure: { ...failure, code: -106 } } });
+    expect(frameNodes()[0]!.data.loadFailure?.code).toBe(-106);
+    useCanvasStore.getState().patchFrame('a', { target: { url: 'http://localhost:3000/b', seq: 2 } });
+    expect(frameNodes()[0]!.data.target?.seq).toBe(2);
+  });
+
   it('the address bar commit authors a set-home-url op AND navigates through the request; in-page browsing authors nothing', async () => {
     const wire = await connect(docOf([browserNode('a')], 1));
 
