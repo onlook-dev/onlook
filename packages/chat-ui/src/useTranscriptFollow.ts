@@ -25,6 +25,11 @@ export function openAtEndScrollTop(view: { scrollHeight: number; clientHeight: n
   return target > 0 ? target : null;
 }
 
+/** The view itself got shorter (the composer grew under it) while it sat at its end: that jump is instant, never the follow's glide. */
+export function shrankAtEnd(before: { offsetHeight: number; atEnd: boolean }, offsetHeight: number): boolean {
+  return before.atEnd && offsetHeight < before.offsetHeight;
+}
+
 export function isAwayFromBottom(geometry: ScrollGeometry): boolean {
   return distanceFromBottom(geometry) > BUTTON_THRESHOLD;
 }
@@ -95,8 +100,14 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
 
     // Native, not Astryx's shared `observeResize`: it keys one callback per element and `useStickyUserMessage` observes this same scroller and children, so one registration would drop the other's (ONL-2650).
     /* Measured too: a block that settles after its render (the next-task pictures) grows the transcript with no scroll and no render of this hook. */
+    let view = { offsetHeight: el.offsetHeight, atEnd: shouldRearmFollow(el) };
+    const noteView = (): void => {
+      view = { offsetHeight: el.offsetHeight, atEnd: shouldRearmFollow(el) };
+    };
+    el.addEventListener('scroll', noteView, { passive: true });
     const observer = new ResizeObserver(() => {
-      if (holdsEnd()) pinToEnd();
+      if (holdsEnd() || shrankAtEnd(view, el.offsetHeight)) pinToEnd();
+      noteView();
       measureRef.current();
     });
     observer.observe(el);
@@ -112,6 +123,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
       el.removeEventListener('pointerdown', release);
       el.removeEventListener('keydown', release);
       el.removeEventListener('scroll', repin);
+      el.removeEventListener('scroll', noteView);
       el.removeEventListener('load', repin, { capture: true });
       observer.disconnect();
       added.disconnect();
