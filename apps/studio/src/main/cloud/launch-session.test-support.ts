@@ -51,7 +51,7 @@ export async function exerciseLaunchSession(
   }) }));
   mock.module('../identity/ipc.js', () => ({
     clearAccountIdentity: () => { clearIdentity(); },
-    onIdentity: (listener: typeof signedIn) => { signedIn = listener; }, completeBrowserSignIn: () => {},
+    onIdentity: (listener: typeof signedIn) => { signedIn = listener; }, completeBrowserSignIn: () => {}, focusAfterSignIn: () => {},
   }));
   mock.module('../window/host.js', () => ({ everyRenderer: () => [] }));
   mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: (_channel: string, state: typeof states[number]) => { states.push(state); } }));
