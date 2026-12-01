@@ -8,6 +8,7 @@
   "frame.health.unreachable.tooltip": "{url} 没有响应。",
   "frame.recovery.ask": "让智能体修复",
   "frame.recovery.restart": "重新启动",
+  "frame.recovery.title": "此页面无法加载",
   "frame.recovery.prompt": "{url} 的预览无法正常工作：{reason}请找出原因并修复，好让我继续编辑。",
   "frame.recovery.sendFailed": "无法发送请求。请在项目对话中重试。",
   "frame.recovery.agentUnavailable": "在项目对话中连接智能体，即可请求修复。",

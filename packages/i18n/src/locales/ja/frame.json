@@ -8,6 +8,7 @@
   "frame.health.unreachable.tooltip": "{url} から応答がありません。",
   "frame.recovery.ask": "エージェントに修正を依頼",
   "frame.recovery.restart": "再起動",
+  "frame.recovery.title": "このページを読み込めません",
   "frame.recovery.prompt": "{url} のプレビューが動作していません：{reason} 原因を特定して修正し、引き続き編集できるようにしてください。",
   "frame.recovery.sendFailed": "リクエストを送信できませんでした。プロジェクトチャットでもう一度お試しください。",
   "frame.recovery.agentUnavailable": "修正を依頼するには、プロジェクトチャットでエージェントを接続してください。",
