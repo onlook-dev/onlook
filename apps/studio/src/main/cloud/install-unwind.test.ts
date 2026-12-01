@@ -38,6 +38,7 @@ mock.module('../identity/ipc.js', () => ({
   clearAccountIdentity: () => {},
   onIdentity: () => { identityObservers += 1; },
   completeBrowserSignIn: (identity: unknown) => identity,
+  focusAfterSignIn: () => {},
 }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: (channel: string, payload: unknown) => {
   if (channel === IPC_EMIT.onlookState) published.push(payload as OnlookState);

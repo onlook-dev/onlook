@@ -4,6 +4,23 @@ import { createAccountActions } from './account-actions.js';
 import { AUTH_PROVIDER_ERROR_CODES } from '@studio/events';
 
 describe('account actions', () => {
+  test.each(['sign-in', 'sign-out', 'delete-account'] as const)('disposal cancels a pending %s without applying its result', async (action) => {
+    const pending = held();
+    const applied: string[] = [];
+    const actions = createAccountActions({ hasSession: () => true,
+      signIn: pending.wait, signOut: pending.wait, deleteAccount: pending.wait,
+      clear: () => { applied.push('clear'); }, supersede: () => {},
+      recordCompletion: () => { applied.push('focus'); },
+    });
+    const result = action === 'sign-in' ? actions.signIn('email') : action === 'sign-out' ? actions.signOut() : actions.deleteAccount();
+    actions.dispose();
+    pending.open();
+    expect(await result).toEqual({ ok: false, code: 'superseded' });
+    expect(applied).toEqual([]);
+    expect(await actions.signIn('email')).toEqual({ ok: false, code: 'superseded' });
+    expect(await actions.signOut()).toEqual({ ok: false, code: 'superseded' });
+    expect(await actions.deleteAccount()).toEqual({ ok: false, code: 'superseded' });
+  });
   test.each([...AUTH_PROVIDER_ERROR_CODES])('returns only the bounded provider code %s from sign-in', async (code) => {
     const outcomes: unknown[] = [];
     const actions = createAccountActions({ hasSession: () => true,

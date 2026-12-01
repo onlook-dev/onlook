@@ -36,7 +36,7 @@ mock.module('@onlook/cloud-provider', () => ({
     };
   },
 }));
-mock.module('../identity/ipc.js', () => ({ clearAccountIdentity: () => {}, onIdentity: () => {}, completeBrowserSignIn: (identity: unknown) => identity }));
+mock.module('../identity/ipc.js', () => ({ clearAccountIdentity: () => {}, onIdentity: () => {}, completeBrowserSignIn: (identity: unknown) => identity, focusAfterSignIn: () => {} }));
 mock.module('../identity/store.js', () => ({ readIdentity: () => null, writeIdentity: (record: unknown) => record, clearIdentity: () => {} }));
 mock.module('../identity/picture.js', () => ({ resolvePicture: async () => null }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: (channel: string, payload: unknown) => {

@@ -89,7 +89,7 @@ async function fixture() {
   };
 }
 
-test('a real same-account session notification blip preserves a clone through its source path', async () => {
+test('a real same-account identity preserves a clone without a session notification', async () => {
   const flow = await fixture();
   try {
     await flow.invoke({ kind: 'status' });
@@ -100,7 +100,7 @@ test('a real same-account session notification blip preserves a clone through it
     expect(flow.signal().aborted).toBe(false);
     const before = flow.changes();
     flow.signIn();
-    expect(flow.changes() - before).toBe(2);
+    expect(flow.changes() - before).toBe(0);
     expect(flow.signal().aborted).toBe(false);
     expect((await flow.invoke({ kind: 'status' })).phase).toBe('cloning');
     flow.result.resolve({ ok: true, sourcePath: '/example/source' });
@@ -111,7 +111,7 @@ test('a real same-account session notification blip preserves a clone through it
   } finally { flow.dispose(); }
 });
 
-test('a real same-account session notification blip reuses the pending status answer', async () => {
+test('a real same-account identity reuses the pending status answer without a session notification', async () => {
   const flow = await fixture();
   try {
     const answer = deferred<Awaited<ReturnType<GithubBackend['status']>>>();
@@ -120,7 +120,7 @@ test('a real same-account session notification blip reuses the pending status an
     await Bun.sleep(0);
     const before = flow.changes();
     flow.signIn();
-    expect(flow.changes() - before).toBe(2);
+    expect(flow.changes() - before).toBe(0);
     const retry = flow.invoke({ kind: 'status' });
     await Bun.sleep(0);
     expect(flow.backend.status).toHaveBeenCalledTimes(1);

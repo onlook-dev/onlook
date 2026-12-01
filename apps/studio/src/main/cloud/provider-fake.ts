@@ -22,6 +22,7 @@ export function createFakeProvider(initial: FakeProviderOptions = {}) {
 
   const fake = {
     calls,
+    sessions: [] as boolean[],
     publisher,
     /** What `prepareSession` answers; `null` is a launch the provider will not open a session for. */
     prepared: { url: 'http://127.0.0.1:1' } as { url?: string } | null,
@@ -82,7 +83,7 @@ export function createFakeProvider(initial: FakeProviderOptions = {}) {
     fake.options = options;
     return {
       start() { calls.push('start'); },
-      setSession(signedIn) { publisher.publish({ session: signedIn ? 'signed-in' : 'signed-out' }); },
+      setSession(signedIn) { fake.sessions.push(signedIn); publisher.publish({ session: signedIn ? 'signed-in' : 'signed-out' }); },
       setProfile(profile) { publisher.publish({ profile }); },
       snapshot: publisher.snapshot,
       subscribe: publisher.subscribe,
