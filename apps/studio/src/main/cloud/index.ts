@@ -183,18 +183,18 @@ function syncProfile(): void {
   const url = identity?.pictureUrl;
   if (url === undefined || profile?.picture !== null) return;
   const owner = session.owner();
-  if (profileRequest.phase !== 'idle' && profileRequest.owner === owner && profileRequest.url === url) return;
+  if (profileRequest.phase === 'loading' && profileRequest.owner === owner && profileRequest.url === url) return;
   const request: ProfileRequest = { phase: 'loading', owner, url };
   profileRequest = request;
   // Unawaited by design: an avatar shows initials until the bytes land, and nothing waits on them.
   void resolvePicture(url).then((next) => {
-    if (profileRequest !== request || !session.current(owner) || sessionIdentity(providerState())?.pictureUrl !== url) return;
+    if (profileRequest !== request) return;
     profileRequest = { phase: 'settled', owner, url };
-    if (next === null) return;
+    if (next === null || !session.current(owner) || sessionIdentity(providerState())?.pictureUrl !== url) return;
     picture = { url, data: next };
     syncProfile();
   }, () => {
-    if (profileRequest === request && session.current(owner)) profileRequest = { phase: 'settled', owner, url };
+    if (profileRequest === request) profileRequest = { phase: 'settled', owner, url };
   });
 }
 
@@ -385,9 +385,9 @@ function discardInstall(started: readonly (() => void)[], installed: OnlookClien
   unsubscribeSignIn = undefined;
   unsubscribeTokens = undefined;
   initialized = false;
-  session.signOut();
   if (installed === undefined) return;
   client = createLocalOnlookClient();
+  session.signOut();
   // Asked before the publish below, which can throw through a provider half-loaded, and which would then leave this client open (ONL-2950).
   void closeRetired(installed);
   // The discarded client may already have published its own state, and a renderer holding that reads a session this launch does not have (ONL-2950).

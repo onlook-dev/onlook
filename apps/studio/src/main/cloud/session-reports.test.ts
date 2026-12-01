@@ -7,7 +7,7 @@ import { readIdentity, resetIdentityCache, writeIdentity } from '../identity/sto
 import { createFakeProvider } from './provider-fake.js';
 
 const provider = createFakeProvider({ session: true });
-const pictures: Array<{ url: string; finish(value: string | null): void }> = [];
+const pictures: Array<{ url: string; finish(value: string | null): void; fail(error: Error): void }> = [];
 const focus = mock(() => {});
 const restore = mock(() => {});
 const originalFocus = app.focus;
@@ -17,7 +17,7 @@ mock.module('../window/host.js', () => ({ everyRenderer: () => [], restoreAllMin
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: () => {} }));
 mock.module('../telemetry/index.js', () => ({ capture: () => {}, identifyPerson: () => {}, resetTelemetryIdentity: () => {} }));
 mock.module('../log/index.js', () => ({ log: () => ({ warn: () => {} }) }));
-mock.module('../identity/picture.js', () => ({ resolvePicture: (url: string) => new Promise<string | null>((finish) => { pictures.push({ url, finish }); }) }));
+mock.module('../identity/picture.js', () => ({ resolvePicture: (url: string) => new Promise<string | null>((finish, fail) => { pictures.push({ url, finish, fail }); }) }));
 
 const savedRoot = process.env['STUDIO_STATE_ROOT'];
 const root = mkdtempSync(join(tmpdir(), 'studio-session-reports-'));
@@ -47,9 +47,21 @@ test('launch and deferred token identities never focus or restart sync, and stal
   expect(restore).not.toHaveBeenCalled();
   expect(provider.publisher.snapshot().profile?.name).toBe('Updated name');
 
+  pictures.at(-1)!.finish(null);
+  await Promise.resolve();
+  const failedCount = pictures.length;
+  provider.setSession(true);
+  expect(pictures).toHaveLength(failedCount + 1);
+  const omittedPicture = pictures.at(-1)!;
+  report({ ...first, pictureUrl: undefined });
+  omittedPicture.finish('discarded-picture');
+  await Promise.resolve();
+  report(first);
+  expect(pictures).toHaveLength(failedCount + 2);
+  const firstPicture = pictures.at(-1)!;
+
   report(second);
   expect(provider.sessions).toEqual([true, false, true]);
-  const firstPicture = pictures.find((picture) => picture.url === first.pictureUrl)!;
   const secondPicture = pictures.find((picture) => picture.url === second.pictureUrl)!;
   firstPicture.finish('old-picture');
   await Promise.resolve();
@@ -59,6 +71,11 @@ test('launch and deferred token identities never focus or restart sync, and stal
   expect(provider.publisher.snapshot().profile?.picture).toBe('current-picture');
 
   report({ ...second, pictureUrl: 'https://example.test/new.png' });
+  pictures.at(-1)!.fail(new Error('picture unavailable'));
+  await Promise.resolve();
+  const rejectedCount = pictures.length;
+  provider.setSession(true);
+  expect(pictures).toHaveLength(rejectedCount + 1);
   const pending = pictures.at(-1)!;
   provider.setSession(false, 'signed-out');
   pending.finish('signed-out-picture');
