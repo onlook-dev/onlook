@@ -52,6 +52,23 @@ function streamEvent(seq: number, delta = '', sessionId = 'session'): StudioEven
 }
 
 describe('owned transcript reads', () => {
+  it('shares initial-prefix recovery with a same-session announcement', async () => {
+    const session = await mountSession();
+    try {
+      await act(async () => session.initial.settle(snapshot('session', 'codex')));
+      await act(async () => session.emit(streamEvent(4, 'C')));
+      await act(async () => session.announce({ sessionId: 'session', cwd: '/project' }));
+      await act(async () => session.emit(streamEvent(5, 'D')));
+      expect(session.requests).toEqual([{ sinceSeq: 0 }, { sinceSeq: 0 }]);
+      expect(session.current().state.lastSeq).toBe(0);
+      expect(session.current().state.items).toEqual([]);
+      await act(async () => session.reads[1]!.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1), streamEvent(2, 'A'), streamEvent(3, 'B'), streamEvent(4, 'C')], lastSeq: 4 }));
+      expect(session.current().state.items[0]).toMatchObject({ text: 'ABCD' });
+      expect(session.current().state.lastSeq).toBe(5);
+      expect(session.requests.length).toBe(2);
+    } finally { await session.close(); }
+  });
+
   it('repairs a gap before a live overlapping suffix reaches the transcript', async () => {
     const session = await mountSession();
     try {
