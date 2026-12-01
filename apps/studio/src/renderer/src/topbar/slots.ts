@@ -1,42 +1,39 @@
-import { createContext, useContext, useEffect, useEffectEvent, useRef } from 'react';
-import type { ChromeSlots } from '@studio/events';
+import { createContext, useContext, useEffect, useRef } from 'react';
+import type { ChromeSlots, ChromeSlotsPush } from '@studio/events';
 
 import { TAB_ID, isTabView } from '../tabIdentity.js';
 import { studio } from '../bridge.js';
 
 export const BlockedWindowBarContext = createContext(false);
+export const WindowBarPhaseContext = createContext<'thawing' | 'live'>('live');
 
-const publishers = new Map<object, ChromeSlots>();
-let revision = 0;
+type Publication = Pick<ChromeSlotsPush, 'slots' | 'phase'>;
+const publishers = new Map<object, Publication>();
 
-function publishSlots(fallback: ChromeSlots = {}): void {
-  revision += 1;
-  const slots = [...publishers.values()].at(-1) ?? fallback;
-  studio().chromeSlots({ tabId: TAB_ID, slots });
+function publishSlots(): void {
+  const publication = [...publishers.values()].at(-1) ?? { slots: {}, phase: 'thawing' };
+  studio().chromeSlots({ tabId: TAB_ID, ...publication });
 }
 
 /** `slots` is a dependency: an unmemoized object pushes across the process boundary on every render (ONL-2206). */
-export function useFillWindowBar(slots: ChromeSlots): void {
+export function useFillWindowBar(slots: ChromeSlots, phase: 'thawing' | 'live' = 'live'): void {
   const publisher = useRef<object>({}).current;
   const blocked = useContext(BlockedWindowBarContext);
+  const screenPhase = useContext(WindowBarPhaseContext);
+  const effectivePhase = screenPhase === 'thawing' ? screenPhase : phase;
   const effectiveSlots = blocked ? BLENDED_BAND : slots;
-  const fallbackOnRelease = useEffectEvent(() => blocked ? BLENDED_BAND : {});
   useEffect(() => {
     if (!isTabView) return;
-    publishers.delete(publisher);
-    publishers.set(publisher, effectiveSlots);
+    publishers.set(publisher, { slots: effectiveSlots, phase: effectivePhase });
     publishSlots();
-  }, [effectiveSlots, publisher]);
+  }, [effectiveSlots, effectivePhase, publisher]);
 
   useEffect(() => {
     if (!isTabView) return;
     return () => {
+      const wasOwner = [...publishers.keys()].at(-1) === publisher;
       publishers.delete(publisher);
-      const fallback = fallbackOnRelease();
-      const released = ++revision;
-      queueMicrotask(() => {
-        if (revision === released) publishSlots(fallback);
-      });
+      if (wasOwner) publishSlots();
     };
   }, [publisher]);
 }

@@ -335,6 +335,7 @@ void app.whenReady().then(() => {
   installPerfProbe();
   // Before the agent host, which consults the workspace registry on every `session.start` (ONL-1829).
   registerWorkspaceHandlers({
+    focusOpen: (viewId, workspacePath) => tabHost()?.focusProjectOpen(viewId, workspacePath) ?? false,
     reserveOpen: (viewId, workspacePath) => tabHost()?.reserveProjectOpen(viewId, workspacePath) ?? false,
     releaseOpen: (viewId, workspacePath) => tabHost()?.releaseProjectOpen(viewId, workspacePath),
   });

@@ -252,6 +252,10 @@ export class TabHost {
     return this.pieces.opens.takeDraftRequest(senderId);
   }
 
+  focusProjectOpen(viewId: number, workspacePath: string): boolean {
+    return this.pieces.opens.focusProjectOpen(viewId, workspacePath);
+  }
+
   reserveProjectOpen(viewId: number, workspacePath: string): boolean {
     return this.pieces.opens.reserveProjectOpen(viewId, workspacePath);
   }

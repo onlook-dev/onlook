@@ -31,7 +31,7 @@ import { openSettings } from './settings/settingsDialogStore.js';
 import { primeSettings, useSettingsStore } from './settings/store.js';
 import { ConsentGate } from './telemetry/Consent.js';
 import { noteGitStatusAssignment, primeGitStatus, watchOpenWorktree } from './git-status/store.js';
-import { BlendedWindowBar } from './topbar/slots.js';
+import { BlendedWindowBar, WindowBarPhaseContext } from './topbar/slots.js';
 import { WindowFrame } from './topbar/WindowFrame.js';
 import {
   beginCreate,
@@ -358,9 +358,11 @@ export function Root(): React.JSX.Element {
 
   return (
     <WindowFrame>
+      <WindowBarPhaseContext value={screen.kind === 'pending' || screen.kind === 'parked' ? 'thawing' : 'live'}>
       {AccessBoundary !== null && screen.kind !== 'parked'
         ? <ScreenLoadingBoundary hasProjectScaffold={BIRTH_PURPOSE === 'parked'}><AccessBoundary requiresSession={BIRTH_REQUIRES_SESSION}>{content}</AccessBoundary></ScreenLoadingBoundary>
         : content}
+      </WindowBarPhaseContext>
     </WindowFrame>
   );
 }

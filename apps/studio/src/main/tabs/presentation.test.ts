@@ -66,7 +66,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
       }),
       attach: mock(), spare: { schedule: mock() },
       followSettingsRequest: mock(), assign: mock(), expand: mock(), pushSlots: mock(), pushOnScreen: mock(),
-      slots: { forTab: mock(() => []) }, purposeOf: mock(() => 'parked'),
+      slots: { adopt: mock(), rekey: mock(), forTab: mock(() => []) }, purposeOf: mock(() => 'parked'),
       hasReachedProduct: mock(() => true), cooling: { touch: mock() }, persistWindows: mock(),
     });
     jest.advanceTimersByTime(150);

@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import type { WebContentsView } from 'electron';
-import { IPC_SEND } from '@studio/events';
+import { IPC_EMIT, IPC_SEND } from '@studio/events';
+import * as pageLifecycle from '../canvas/cdp.js';
 import { TabBook } from './book.js';
 import { SPARE_IDLE_MS } from './spare.js';
+import { SlotBook } from './slot-book.js';
 import type { Tab } from './tab.js';
 import { fromMainFrame, fromSubframe } from './test-support.js';
 import { TabViewPool, type ViewPoolPort } from './view-pool.js';
@@ -24,8 +26,9 @@ function fakeView(id: number, log: string[] = []) {
   return { view: view as unknown as WebContentsView, contents, bounds };
 }
 
-function rig() {
+function rig(onPhase?: ViewPoolPort['viewPhase']) {
   const log: string[] = [];
+  const phases: Parameters<ViewPoolPort['viewPhase']>[] = [];
   let shownId: string | undefined;
   let wakingId: string | undefined;
   const book = new TabBook(undefined);
@@ -38,6 +41,7 @@ function rig() {
     detach: () => { log.push('detach'); },
   };
   const port: ViewPoolPort = {
+    viewPhase: (...phase) => { phases.push(phase); onPhase?.(...phase); },
     shownId: () => shownId,
     wakingId: () => wakingId,
     viewReleased: (viewId) => { log.push(`released:${String(viewId)}`); },
@@ -55,7 +59,7 @@ function rig() {
     pool.adopt(tab, made.view);
     return { tab, contents: made.contents };
   };
-  return { book, pool, log, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
+  return { book, pool, log, phases, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
 }
 
 afterEach(() => { jest.useRealTimers(); });
@@ -158,6 +162,195 @@ describe('the view pool putting a Tab to sleep', () => {
     show(undefined);
     wake('a');
     expect(pool.cool('a')).toBeUndefined();
+    expect(tab.idle).toBeUndefined();
+  });
+});
+
+describe('the view pool lifecycle notification ownership', () => {
+  const lifecycleSpies: { mockRestore(): void }[] = [];
+
+  afterEach(() => {
+    for (const spy of lifecycleSpies.splice(0)) spy.mockRestore();
+  });
+
+  function deferred() {
+    let resolve = (): void => {};
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve: () => { resolve(); } };
+  }
+
+  function lifecycleRig(onPhase?: ViewPoolPort['viewPhase']) {
+    const subject = rig(onPhase);
+    const { tab, contents } = subject.enter('a', 7, '/p/a');
+    const transitions: string[] = [];
+    Object.assign(contents!, {
+      send: (channel: string, payload: { discarded: boolean; request: number }): void => {
+        expect(channel).toBe(IPC_EMIT.tabFrames);
+        transitions.push(payload.discarded ? 'discard' : 'remount');
+        contents!.ipc.emit(IPC_SEND.tabFramesApplied, fromMainFrame(contents!), payload.request);
+      },
+    });
+    const lifecycle = spyOn(pageLifecycle, 'setPageLifecycleState').mockImplementation(async (_contents, state) => {
+      transitions.push(state);
+    });
+    lifecycleSpies.push(lifecycle);
+    subject.phases.length = 0;
+    return { ...subject, tab, contents: contents!, transitions, lifecycle };
+  }
+
+  it('names the renderer being adopted and released, not another Tab’s renderer', () => {
+    const { pool, enter, phases } = rig();
+    const { tab } = enter('a', 7, '/p/a');
+    const other = enter('b', 8, '/p/b');
+    pool.release(tab);
+    expect(phases).toEqual([[tab, 7, 'thawing'], [other.tab, 8, 'thawing'], [tab, 7, 'frozen']]);
+  });
+
+  it('accepts current-owner slots during activation when wake overtakes an in-flight freeze', async () => {
+    const slots = new SlotBook();
+    const { pool, tab, lifecycle } = lifecycleRig((ownerTab, owner, phase) => {
+      if (phase === 'thawing') slots.adopt(ownerTab.id, owner);
+      else if (phase === 'frozen') slots.freeze(ownerTab.id, owner);
+      else slots.resume(ownerTab.id, owner);
+    });
+    const previous = { showFolder: true, rails: { left: false, right: false } };
+    const updated = { showFolder: true, rails: { left: true, right: true } };
+    expect(slots.record(tab.id, 7, previous)).toBe(true);
+    const freezing = deferred();
+    const frozen = deferred();
+    let accepted = false;
+    lifecycle.mockImplementation(async (_contents, phase) => {
+      if (phase === 'frozen') {
+        freezing.resolve();
+        await frozen.promise;
+      } else {
+        expect(slots.record(tab.id, 6, previous)).toBe(false);
+        accepted = slots.record(tab.id, 7, updated);
+      }
+    });
+    const sleeping = pool.cool(tab.id);
+    await freezing.promise;
+    const waking = pool.resume(tab);
+    frozen.resolve();
+    await Promise.all([sleeping, waking]);
+    expect(accepted).toBe(true);
+    expect(slots.forTab(tab.id, 'project', true)).toEqual(updated);
+  });
+
+  it('reports frozen only after the freeze completes and live only after Frame remount acknowledgement', async () => {
+    const { pool, tab, contents, phases, transitions, lifecycle } = lifecycleRig();
+    const freezing = deferred();
+    const frozen = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      transitions.push(state);
+      if (state === 'frozen') {
+        freezing.resolve();
+        await frozen.promise;
+      }
+    });
+    const sleeping = pool.cool('a');
+    await freezing.promise;
+    expect(phases).toEqual([]);
+    frozen.resolve();
+    await sleeping;
+    expect(phases).toEqual([[tab, 7, 'frozen']]);
+    const remounting = deferred();
+    let acknowledge = (): void => {};
+    Object.assign(contents, {
+      send: (_channel: string, payload: { request: number }): void => {
+        transitions.push('remount');
+        acknowledge = () => { contents.ipc.emit(IPC_SEND.tabFramesApplied, fromMainFrame(contents), payload.request); };
+        remounting.resolve();
+      },
+    });
+    const waking = pool.resume(tab);
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing']]);
+    await remounting.promise;
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing']]);
+    acknowledge();
+    await waking;
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing'], [tab, 7, 'live']]);
+    expect(transitions).toEqual(['discard', 'frozen', 'active', 'remount']);
+    expect(tab.idle).toBeUndefined();
+  });
+
+  it.each(['closed', 'replaced view', 'replaced Tab'] as const)('does not publish live when a delayed wake loses its %s owner', async (change) => {
+    const { book, pool, tab, phases, lifecycle } = lifecycleRig();
+    await pool.cool('a');
+    const activating = deferred();
+    const active = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      if (state === 'active') {
+        activating.resolve();
+        await active.promise;
+      }
+    });
+    const waking = pool.resume(tab);
+    await activating.promise;
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing']]);
+    if (change === 'closed') {
+      pool.teardown('a');
+      book.remove('a');
+    } else if (change === 'replaced view') {
+      pool.release(tab);
+      pool.adopt(tab, fakeView(8).view);
+    } else {
+      book.remove('a');
+      const replacement: Tab = { id: 'a', workspacePath: '/p/a', isWorking: false };
+      book.enter(replacement);
+      pool.adopt(replacement, tab.view!);
+    }
+    const beforeCompletion = [...phases];
+    active.resolve();
+    if (change === 'closed') await expect(waking).rejects.toThrow('tab closed while changing Frame lifetime');
+    else await waking;
+    expect(phases).toEqual(beforeCompletion);
+    expect(phases.some(([, , phase]) => phase === 'live')).toBe(false);
+    if (change === 'replaced view') expect(tab.view?.webContents.id).toBe(8);
+    if (change === 'replaced Tab') expect(book.tabById('a')).not.toBe(tab);
+  });
+
+  it('does not report an old owner frozen when its in-flight freeze completes after replacement', async () => {
+    const { pool, tab, phases, lifecycle } = lifecycleRig();
+    const freezing = deferred();
+    const frozen = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      if (state === 'frozen') {
+        freezing.resolve();
+        await frozen.promise;
+      }
+    });
+    const sleeping = pool.cool('a');
+    await freezing.promise;
+    pool.release(tab);
+    pool.adopt(tab, fakeView(8).view);
+    const beforeCompletion = [...phases];
+    frozen.resolve();
+    await sleeping;
+    expect(phases).toEqual(beforeCompletion);
+    expect(tab.view?.webContents.id).toBe(8);
+  });
+
+  it('keeps rapid resumes thawing until their shared wake finishes without duplicating the thaw', async () => {
+    const { pool, tab, phases, transitions, lifecycle } = lifecycleRig();
+    await pool.cool('a');
+    const activating = deferred();
+    const active = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      transitions.push(state);
+      if (state === 'active') {
+        activating.resolve();
+        await active.promise;
+      }
+    });
+    const first = pool.resume(tab);
+    await activating.promise;
+    const second = pool.resume(tab);
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing'], [tab, 7, 'thawing']]);
+    active.resolve();
+    await Promise.all([first, second]);
+    expect(phases.filter(([, , phase]) => phase === 'live')).toEqual([[tab, 7, 'live'], [tab, 7, 'live']]);
+    expect(transitions).toEqual(['discard', 'frozen', 'active', 'remount']);
     expect(tab.idle).toBeUndefined();
   });
 });

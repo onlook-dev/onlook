@@ -3,6 +3,7 @@ import {
   IPC_EMIT,
   MAX_PROJECT_TABS,
   selectedWorkspaceFor,
+  type ChromeSlotsPush,
   type TabPreview,
   type TabStatus,
   type TabSummary,
@@ -27,6 +28,7 @@ import { visibleWorktree } from './visible.js';
 
 /** The facts about the strip that live with other pieces. */
 export interface TabStripFacts {
+  chrome(): ChromeSlotsPush | undefined;
   isCreatingDraft(): boolean;
   reservedOpenCount(): number;
   canReopen(): boolean;
@@ -58,11 +60,13 @@ export class TabStrip {
     const selectedId = this.book.selectedId;
     const active = selectedId === undefined ? undefined : this.book.tabById(selectedId);
     const isCreatingDraft = this.facts.isCreatingDraft();
+    const chrome = this.facts.chrome();
     const base = {
       tabs,
-      canCreate: !isCreatingDraft && this.book.sourceForActive() !== undefined && tabs.filter((tab) => tab.purpose === 'project').length + this.facts.reservedOpenCount() < MAX_PROJECT_TABS,
+      canCreate: this.book.hasReachedProduct() && !isCreatingDraft && tabs.filter((tab) => tab.purpose === 'project').length + this.facts.reservedOpenCount() < MAX_PROJECT_TABS,
       isCreatingDraft,
       isHome: active === undefined || this.book.purposeOf(active) === 'projects',
+      ...(chrome !== undefined && chrome.tabId === selectedId ? { chrome } : {}),
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
     };
     return selectedId === undefined ? base : { ...base, activeId: selectedId };

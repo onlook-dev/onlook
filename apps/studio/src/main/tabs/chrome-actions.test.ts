@@ -3,22 +3,47 @@ import { IPC_EMIT, type ChromeSlotAction, type ChromeSlotsPush } from '@studio/e
 import { SlotBook } from './slot-book.js';
 import { seatedTabs } from './test-support.js';
 
+test('discarding a background renderer retains its last top-bar snapshot for thaw', () => {
+  const slots = new SlotBook();
+  const snapshot = { showFolder: true, rails: { left: true, right: false } };
+  slots.adopt('project', 1);
+  slots.record('project', 1, snapshot);
+  const host = seatedTabs({ slots, endWatch: () => {}, forgetWarm: () => {} });
+  host.slotsPhase({ id: 'project' }, 1, 'frozen');
+  host.viewDiscarded({ id: 'project' });
+  expect(slots.forTab('project', 'project', true)).toEqual(snapshot);
+});
+
+test('promoting a spare carries the logical tab snapshot to its new renderer identity', () => {
+  const slots = new SlotBook();
+  const snapshot = { showFolder: true, rails: { left: true, right: true } };
+  slots.adopt('project', 1);
+  slots.record('project', 1, snapshot);
+  const tab = { id: 'project', workspacePath: '/fixture/project', isWorking: false };
+  const host = seatedTabs({ slots, tabs: new Map([[tab.id, tab]]), order: [tab.id], cooling: { forget: () => {} } });
+  host.rekey(tab, 'replacement');
+  expect(slots.forTab('replacement', 'project', true)).toEqual(snapshot);
+});
+
 test('incoming chrome is recorded but cannot replace the outgoing band before the tab is revealed', () => {
   const pushes: ChromeSlotsPush[] = [];
   const tab = { id: 'incoming' };
+  const sender = { id: 90 };
+  const slots = new SlotBook();
+  slots.adopt(tab.id, sender.id);
   const host = seatedTabs({
     activeId: tab.id,
     visibleId: 'outgoing',
     tabFor: () => tab,
-    slots: new SlotBook(),
+    slots,
     cooling: { touch: () => {} },
     purposeOf: () => 'projects',
     hasReachedProduct: () => true,
     pushSlots: (push: ChromeSlotsPush) => { pushes.push(push); },
   });
-  host.handleSlots({}, { tabId: tab.id, slots: { blendsIntoScreen: true } });
-  host.handleSlots({}, { tabId: tab.id, slots: {} });
-  host.handleSlots({}, { tabId: tab.id, slots: { showFolder: true } });
+  host.handleSlots(sender, { tabId: tab.id, slots: { blendsIntoScreen: true } });
+  host.handleSlots(sender, { tabId: tab.id, slots: {} });
+  host.handleSlots(sender, { tabId: tab.id, slots: { showFolder: true } });
   expect(pushes).toEqual([]);
   host.visibleId = tab.id;
   host.publishVisibleSlots(tab);

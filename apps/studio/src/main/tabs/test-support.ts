@@ -38,6 +38,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
   reveal: ['presentation'], revealWhenPainted: ['presentation'], showLoading: ['presentation'], warm: ['presentation'], forgetWarm: ['presentation'],
   assign: ['presentation'], assignmentFrom: ['presentation'], publishVisibleSlots: ['presentation'], isTabShown: ['presentation'],
   handleSlots: ['presentation'], warmRestored: ['presentation'], freezeTab: ['presentation'], rekey: ['presentation'], holdBack: ['presentation'],
+  slotsPhase: ['presentation'], chromeForSelection: ['presentation'],
   dropCover: ['presentation'], viewDiscarded: ['presentation'], requestFirstPaint: ['presentation'], endWatch: ['presentation'],
   pushOnScreen: ['presence'], noteActiveProjectShown: ['presence'], onScreenFrom: ['presence'], presenceFor: ['presence'],
   activation: ['activation'], wakingId: ['activation'], activate: ['activation'],

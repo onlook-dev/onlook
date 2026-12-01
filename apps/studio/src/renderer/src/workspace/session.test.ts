@@ -41,7 +41,7 @@ const CAMERA = { x: 1, y: 2, zoom: 0.5 };
 /** Every step the session takes, in the order it took it, with each bridge answer held open. */
 function rig() {
   const steps: string[] = [];
-  const opens: { path: string; answer: Deferred<OpenProjectResult> }[] = [];
+  const opens: { path: string; background?: boolean; answer: Deferred<OpenProjectResult> }[] = [];
   const primes: Deferred<void>[] = [];
   const locations: { path: string; answer: Deferred<void> }[] = [];
   const restores: { path: string; answer: Deferred<void> }[] = [];
@@ -70,10 +70,10 @@ function rig() {
         return answer.promise;
       },
       bridge: () => ({
-        openProject: ({ workspacePath }) => {
+        openProject: ({ workspacePath, background }) => {
           steps.push(`ask main ${workspacePath}`);
           const answer = deferred<OpenProjectResult>();
-          opens.push({ path: workspacePath, answer });
+          opens.push({ path: workspacePath, ...(background === undefined ? {} : { background }), answer });
           return answer.promise;
         },
         locationSet: (location) => {
@@ -135,6 +135,64 @@ async function settleOpen(workspace: WorkspaceCreated, background = false): Prom
 }
 
 describe('opening a project', () => {
+  it('a focused reply keeps Projects open without preparing an editor', async () => {
+    const opened = openProject(A.workspacePath);
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await opened).toEqual({ kind: 'superseded' });
+    expect(phase()).toEqual({ kind: 'none' });
+    expect(covered()).toBe(false);
+    expect(useWorkspaceStore.getState().workspace).toBeNull();
+    expect(main.steps).toEqual(['ask main /ws/a']);
+    expect(main.primes).toEqual([]);
+    expect(main.locations).toEqual([]);
+    expect(main.announces).toEqual([]);
+  });
+
+  it('a focused reply settles back to the held Project without clearing its canvas', async () => {
+    await settleOpen(A);
+    main.steps.length = 0;
+    const opened = openProject(B.workspacePath);
+    main.opens[1]!.answer.settle({ ok: true, focused: true });
+    expect(await opened).toEqual({ kind: 'superseded' });
+    expect(phase()).toEqual({ kind: 'open', workspacePath: A.workspacePath });
+    expect(useWorkspaceStore.getState().workspace).toBe(A);
+    expect(main.steps).toEqual(['ask main /ws/b']);
+    expect(main.primes).toHaveLength(1);
+  });
+
+  it('a stale focused reply cannot settle a newer open', async () => {
+    const first = openProject(A.workspacePath);
+    const second = openProject(B.workspacePath);
+    const run = useWorkspaceStore.getState().run;
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await first).toEqual({ kind: 'superseded' });
+    expect(useWorkspaceStore.getState().run).toBe(run);
+    expect(phase()).toEqual({ kind: 'opening', covered: true, workspacePath: B.workspacePath });
+    expect(main.steps).toEqual(['ask main /ws/a', 'ask main /ws/b']);
+    main.opens[1]!.answer.settle(held(B));
+    await turn();
+    main.primes[0]!.settle();
+    expect(await second).toEqual({ kind: 'ready', workspace: B });
+  });
+
+  it('a focused reply after abandoning the run cannot reopen the session', async () => {
+    const opened = openProject(A.workspacePath);
+    abandonProject();
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await opened).toEqual({ kind: 'superseded' });
+    expect(phase()).toEqual({ kind: 'closing' });
+    expect(main.steps).toEqual(['ask main /ws/a']);
+  });
+
+  it('a routed open can be retried without joining its completed run', async () => {
+    const first = openProject(A.workspacePath);
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await first).toEqual({ kind: 'superseded' });
+    await settleOpen(A);
+    expect(main.opens).toHaveLength(2);
+    expect(phase()).toEqual({ kind: 'open', workspacePath: A.workspacePath });
+  });
+
   it('runs its steps in one order, from the ask to the announce', async () => {
     await settleOpen(A);
     expect(main.steps).toEqual([
@@ -367,6 +425,7 @@ describe('landing', () => {
 describe('restoring a background project', () => {
   it('opens and lands its canvas without selecting the project or announcing it', async () => {
     await settleOpen(A, true);
+    expect(main.opens[0]?.background).toBe(true);
     expect(main.steps).toEqual([
       'ask main /ws/a',
       'clear frames',

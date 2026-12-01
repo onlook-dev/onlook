@@ -1,6 +1,7 @@
 import { app, type WebContents, type WebContentsView } from 'electron';
 import { IPC_EMIT, IPC_SEND, type ChromeSlotsPush, type TabAssignment } from '@studio/events';
 import type { TabFreeze } from '../canvas/capture-view.js';
+import { hasOnlookSession } from '../cloud/access.js';
 import { readSmallExistingCanvasDoc } from '../canvas/fs-backend.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { onView, onceView } from '../ipc/bridge.js';
@@ -17,7 +18,7 @@ import { PREWARM_GAP_MS, PREWARM_READY_TIMEOUT_MS, prewarmQueue } from './prewar
 import { presentationStep } from './reveal.js';
 import { restoreCanvasEligibleAcrossAllPages, restoreWithinBudget } from './restore-budget.js';
 import { send } from './send.js';
-import { SlotBook } from './slot-book.js';
+import { SlotBook, slotsForSession } from './slot-book.js';
 import type { Owned, Tab } from './tab.js';
 import { unrefTimer } from './timers.js';
 import type { TabViewPool } from './view-pool.js';
@@ -494,7 +495,7 @@ export class TabPresentation {
     const from = tab.id;
     if (from === to) return tab;
     const moved = this.book.rekey(tab, to);
-    this.slots.forget(from);
+    this.slots.rekey(from, to);
     // Not carried over: the new id restarts its hour on the activation that warmed it.
     this.views.forgetCooling(from);
     projectCreations.rekey(from, to);
@@ -553,6 +554,13 @@ export class TabPresentation {
     this.window.pushSlots({ tabId: tab.id, slots: this.slots.forTab(tab.id, this.book.purposeOf(tab), this.book.hasReachedProduct()) });
   }
 
+  chromeForSelection(): ChromeSlotsPush | undefined {
+    const tab = this.book.selectedId === undefined ? undefined : this.book.tabById(this.book.selectedId);
+    if (tab === undefined) return undefined;
+    const slots = this.slots.forTab(tab.id, this.book.purposeOf(tab), this.book.hasReachedProduct());
+    return { tabId: tab.id, slots: slotsForSession(slots, hasOnlookSession()) };
+  }
+
   isTabShown(contentsId: number): boolean {
     const tab = this.book.tabForViewId(contentsId);
     return tab !== undefined && this.machine.shown === tab.id && !this.window.window.isDestroyed() && this.window.window.isVisible();
@@ -562,7 +570,7 @@ export class TabPresentation {
     const tab = this.book.tabFor(sender);
     // A renderer fills only its own tab's slots.
     if (!tab || tab.id !== push.tabId) return;
-    this.slots.record(tab.id, push.slots);
+    if (!this.slots.record(tab.id, sender.id, push.slots, push.phase)) return;
     this.views.noteActivity(tab.id);
     this.publishVisibleSlots(tab);
   }
@@ -731,6 +739,12 @@ export class TabPresentation {
     this.slots.forget(id);
   }
 
+  slotsPhase(tab: Tab, owner: number, phase: 'frozen' | 'thawing' | 'live'): void {
+    if (phase === 'thawing') this.slots.adopt(tab.id, owner);
+    else if (phase === 'frozen') this.slots.freeze(tab.id, owner);
+    else this.slots.resume(tab.id, owner);
+  }
+
   /** A view reported a health of its own, so a paint that failed is no longer the reason it is unwell. */
   healthReported(tab: Tab): void {
     this.dispatch({ type: 'paint-recovered', tab });
@@ -743,7 +757,6 @@ export class TabPresentation {
     this.forgetWarm(tab);
     this.forgetShown(tab.id);
     this.dispatch({ type: 'paint-recovered', tab });
-    this.forgetSlots(tab.id);
   }
 }
 
