@@ -615,6 +615,7 @@ export function FrameNode({
               url={recoveryUrl}
               detail={recoveryDetail}
               title={recoveryTitle}
+              showsActions={selected || isHovered || isFocused}
               scale={scale}
               onRestart={recover}
             />
