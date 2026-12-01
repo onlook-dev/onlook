@@ -11,6 +11,7 @@ import {
   classifyDescendants,
   classifyElectron,
   parsePs,
+  parseWindowsResources,
   ramBucket,
   summarizeResources,
   thermalState,
@@ -19,7 +20,8 @@ import {
   type PsRow,
   type ViewProcess,
 } from './resources.js';
-import { hostPlatform, isMac, isWindows } from '../env/platform.js';
+import { hostPlatform, isMac, isWindows, systemExecutable } from '../env/platform.js';
+import { createResourceReports } from './reports.js';
 
 const WINDOW_MS = 5 * 60_000;
 const FIRST_SAMPLE_MS = 60_000;
@@ -55,13 +57,23 @@ export function electronProcesses(): ElectronProcess[] {
   }));
 }
 
-/** Columns only: no command line is asked for, so none can leak; Windows has no `ps` and reports Electron's processes alone. */
 export function readPs(execute = execFile, platform: NodeJS.Platform = hostPlatform(), timeout = PS_LIMIT_MS): Promise<PsRow[]> {
-  if (isWindows(platform)) return Promise.resolve([]);
+  const windows = isWindows(platform);
+  const file = windows ? systemExecutable('WindowsPowerShell/v1.0/powershell.exe') : '/bin/ps';
+  const columns = 'ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,Name';
+  const args = windows
+    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Property ${columns} | Select-Object ${columns} | ConvertTo-Json -Compress`]
+    : ['-Ao', 'pid=,ppid=,rss=,time=,comm='];
   return new Promise((resolve, reject) => {
-    const child = execute('/bin/ps', ['-Ao', 'pid=,ppid=,rss=,time=,comm='], { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const child = execute(file, args, { timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
       if (error !== null) reject(Object.assign(error, { stderr }));
-      else resolve(parsePs(stdout).filter((row) => row.pid !== child.pid));
+      else {
+        try {
+          resolve((windows ? parseWindowsResources(stdout) : parsePs(stdout)).filter((row) => row.pid !== child.pid));
+        } catch (cause) {
+          reject(cause);
+        }
+      }
     });
   });
 }
@@ -104,14 +116,24 @@ export async function readResourceProcesses(readers = { readPs, viewProcesses, e
         .filter((metric) => [metric.serviceName, metric.name].some((label) => label?.startsWith(STARTER_SERVICE_PREFIX) === true))
         .map((metric) => metric.pid),
     );
-    const processes = [...classifyElectron(metrics, views), ...classifyDescendants(rows, process.pid, electronPids, starterPids)];
+    const processes = [...classifyElectron(metrics, views), ...classifyDescendants(rows, process.pid, electronPids, starterPids, views)];
     return { processes, views, syncMs: performance.now() - began };
   } catch (cause) {
     throw new ResourceSampleError(stage, cause);
   }
 }
 
-let samplingStarted = false;
+interface CpuBaseline {
+  cpu: ReadonlyMap<number, number>;
+  openedAt: number;
+}
+
+type SamplingState =
+  | { phase: 'idle' }
+  | { phase: 'reading' | 'waiting'; owner: symbol; baseline: CpuBaseline | undefined; stop(): void }
+  | { phase: 'stopped' };
+
+let samplingState: SamplingState = { phase: 'idle' };
 
 class ResourceSampleError extends Error {
   constructor(readonly stage: string, cause: unknown) {
@@ -134,52 +156,75 @@ export function reportResourceSampleFailure(error: unknown): void {
 }
 
 /** Telemetry on only: off, nothing is sampled. */
-export function startResourceSampling(readers?: Parameters<typeof readResourceProcesses>[0]): void {
-  if (samplingStarted || !currentTelemetryConfig().enabled) return;
-  samplingStarted = true;
+export function startResourceSampling(readers?: Parameters<typeof readResourceProcesses>[0]): () => void {
+  if (samplingState.phase === 'reading' || samplingState.phase === 'waiting') return samplingState.stop;
+  if (!currentTelemetryConfig().enabled) return () => undefined;
+  const owner = Symbol('resource-sampling');
   const windowMs = perfWindowOverride() ?? WINDOW_MS;
-  let cpuAtOpen = new Map<number, number>();
-  let openedAt = performance.now();
-  let baselineReady = false;
+  const reports = createResourceReports((summary) => capture('app_resources_sampled', summary));
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  const isCurrent = (): boolean => (samplingState.phase === 'reading' || samplingState.phase === 'waiting') && samplingState.owner === owner;
+  const stop = (): void => {
+    if (!isCurrent()) return;
+    samplingState = { phase: 'stopped' };
+    for (const timer of timers) clearTimeout(timer);
+    reports.stop();
+  };
 
-  const sample = async (): Promise<void> => {
-    const { processes, views, syncMs } = await readResourceProcesses(readers);
-    const began = performance.now();
-    if (!baselineReady) {
-      cpuAtOpen = new Map(processes.map((process) => [process.pid, process.cpuSeconds]));
-      openedAt = began;
-      baselineReady = true;
-      return;
+  const sample = async (boot = false): Promise<void> => {
+    if (samplingState.phase !== 'waiting' || samplingState.owner !== owner) return;
+    if (!currentTelemetryConfig().enabled) { stop(); return; }
+    const baseline = samplingState.baseline;
+    samplingState = { phase: 'reading', owner, baseline, stop };
+    try {
+      const { processes, views, syncMs } = await readResourceProcesses(readers ?? {
+        readPs: () => readPs(execFile, hostPlatform(), boot ? BOOT_PS_LIMIT_MS : PS_LIMIT_MS), viewProcesses, electronProcesses,
+      });
+      if (!isCurrent()) return;
+      if (!currentTelemetryConfig().enabled) { stop(); return; }
+      const began = performance.now();
+      const nextBaseline = { cpu: new Map(processes.map((process) => [process.pid, process.cpuSeconds])), openedAt: began };
+      if (baseline === undefined) {
+        samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
+        return;
+      }
+      const host = tabHost();
+      const summary = summarizeResources(processes, views, baseline.cpu, {
+        windowMs: began - baseline.openedAt,
+        openTabs: host?.openTabCount ?? 0,
+        webviews: views.filter((view) => view.kind === 'frame').length,
+        uptimeMin: process.uptime() / 60,
+        onBattery: onBattery(),
+        thermalState: thermalState(thermal()),
+        displayHz: displayHz(),
+        ramBucket: ramBucket(totalmem()),
+        instrumentMs: 0,
+      });
+      summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
+      reports.sample(summary, began);
+      samplingState = { phase: 'waiting', owner, baseline: nextBaseline, stop };
+    } catch (error) {
+      if (!isCurrent()) return;
+      samplingState = { phase: 'waiting', owner, baseline, stop };
+      reportResourceSampleFailure(error);
     }
-    const host = tabHost();
-    const summary = summarizeResources(processes, views, cpuAtOpen, {
-      windowMs: began - openedAt,
-      openTabs: host?.openTabCount ?? 0,
-      webviews: views.filter((view) => view.kind === 'frame').length,
-      uptimeMin: process.uptime() / 60,
-      onBattery: onBattery(),
-      thermalState: thermalState(thermal()),
-      displayHz: displayHz(),
-      ramBucket: ramBucket(totalmem()),
-      instrumentMs: 0,
-    });
-    summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
-    capture('app_resources_sampled', summary);
-    cpuAtOpen = new Map(processes.map((process) => [process.pid, process.cpuSeconds]));
-    openedAt = began;
   };
 
   const run = (): void => {
-    sample().catch(reportResourceSampleFailure);
+    void sample();
   };
 
-  void readResourceProcesses(readers ?? { readPs: () => readPs(execFile, hostPlatform(), BOOT_PS_LIMIT_MS), viewProcesses, electronProcesses }).then(({ processes }) => {
-    cpuAtOpen = new Map(processes.map((process) => [process.pid, process.cpuSeconds]));
-    openedAt = performance.now();
-    baselineReady = true;
-  }).catch(reportResourceSampleFailure);
-  setTimeout(() => {
+  samplingState = { phase: 'waiting', owner, baseline: undefined, stop };
+  electron.app.on('before-quit', stop);
+  void sample(true);
+  const first = setTimeout(() => {
+    if (!isCurrent()) return;
     run();
-    setInterval(run, windowMs).unref();
-  }, Math.min(FIRST_SAMPLE_MS, windowMs)).unref();
+    const interval = setInterval(run, windowMs);
+    interval.unref();
+    timers.push(interval);
+  }, Math.min(FIRST_SAMPLE_MS, windowMs));
+  first.unref();
+  timers.push(first);
+  return stop;
 }

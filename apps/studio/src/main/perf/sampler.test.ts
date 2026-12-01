@@ -60,8 +60,32 @@ describe('resource sample failures', () => {
     });
   }
 
-  it('does not execute ps on Windows and removes its own ps process from successful reads', async () => {
-    expect(await readPs(psCommand(new Error('must not execute')), 'win32')).toEqual([]);
+  it('reads Windows resource columns without command lines and removes its own probe', async () => {
+    const rows = [
+      { ProcessId: process.pid, ParentProcessId: 1, Name: 'Onlook.exe', WorkingSetSize: '104857600', KernelModeTime: '10000000', UserModeTime: '20000000' },
+      { ProcessId: 900001, ParentProcessId: process.pid, Name: 'CLAUDE.EXE', WorkingSetSize: '52428800', KernelModeTime: '10000000', UserModeTime: '40000000' },
+      { ProcessId: 900002, ParentProcessId: process.pid, Name: 'Onlook.exe', WorkingSetSize: '26214400', KernelModeTime: '0', UserModeTime: '20000000' },
+      { ProcessId: 900000, ParentProcessId: process.pid, Name: 'powershell.exe', WorkingSetSize: '10485760', KernelModeTime: '0', UserModeTime: '0' },
+    ];
+    const calls: string[][] = [];
+    const execute = ((file: string, args: string[], options: { windowsHide?: boolean }, callback: (error: null, stdout: string) => void) => {
+      expect(file.replaceAll('\\', '/')).toEndWith('/WindowsPowerShell/v1.0/powershell.exe');
+      expect(options.windowsHide).toBe(true);
+      calls.push(args);
+      queueMicrotask(() => callback(null, JSON.stringify(rows)));
+      return { pid: 900000 };
+    }) as unknown as typeof execFile;
+    const sampled = await readResourceProcesses({
+      readPs: () => readPs(execute, 'win32'),
+      viewProcesses: () => [{ pid: 900002, kind: 'frame' }],
+      electronProcesses: () => [{ pid: process.pid, type: 'Browser', residentKb: 102400, cpuSeconds: 3 }],
+    });
+    expect(sampled.processes.map((entry) => [entry.processClass, entry.residentKb])).toEqual([
+      ['browser', 102400], ['claude_cli', 51200], ['frame', 25600],
+    ]);
+    const script = calls[0]!.join(' ');
+    expect(script).toContain('WorkingSetSize');
+    expect(script).not.toMatch(/CommandLine|ExecutablePath/i);
     expect(await readPs(psCommand(null, '900000 1 10 0:01.00 /bin/ps\n900001 1 20 0:02.00 /bin/node'), 'darwin')).toEqual([
       { pid: 900001, ppid: 1, residentKb: 20, cpuSeconds: 2, exe: 'node' },
     ]);
@@ -163,9 +187,12 @@ describe('resource sample failures', () => {
       clockMs = 4000;
       repeats[0]!();
       await settle();
+      clockMs = 3_603_000;
+      repeats[0]!();
+      await settle();
       const recovered = peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled');
       expect(recovered).toHaveLength(2);
-      expect(recovered[1]?.properties).toMatchObject({ window_ms: 2000, total_cpu_pct: 100 });
+      expect(recovered[1]?.properties).toMatchObject({ sample_count: 2, window_ms: 3_601_000, total_cpu_pct_min: 0, total_cpu_pct_max: 100 });
     } finally {
       timeout.mockRestore();
       interval.mockRestore();

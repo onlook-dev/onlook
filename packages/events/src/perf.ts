@@ -70,7 +70,6 @@ export const SLOW_INTERACTION_COUNTS = [
   'loaf_blocking_ms',
   'style_layout_ms',
   'forced_style_layout_ms',
-  'top_script_ms',
   'frames_on_page',
   'js_heap_mb',
 ] as const;
@@ -78,7 +77,6 @@ export const SLOW_INTERACTION_COUNTS = [
 export type SlowInteraction = Record<(typeof SLOW_INTERACTION_COUNTS)[number], number> & {
   surface: InteractionSurface;
   input: InteractionInput;
-  top_script: ScriptCategory;
   agent_busy: boolean;
   other_tab_agent_busy: boolean;
   replay_recording: boolean;
@@ -148,6 +146,12 @@ export type ProcessClass = (typeof PROCESS_CLASSES)[number];
 
 type ClassFields = `${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`;
 
+export const RESOURCE_MEASURES = [
+  ...PROCESS_CLASSES.flatMap((processClass) => ['count', 'mb', 'cpu_pct'].map((field) => `${processClass}_${field}` as ClassFields)),
+  'total_mb', 'total_cpu_pct', 'tab_mb_max', 'tab_mb_median', 'open_tabs', 'webviews',
+] as const;
+export type ResourceMeasure = (typeof RESOURCE_MEASURES)[number];
+
 export const THERMAL_STATES = ['unknown', 'nominal', 'fair', 'serious', 'critical'] as const;
 export type ThermalState = (typeof THERMAL_STATES)[number];
 
@@ -155,7 +159,7 @@ export const RAM_BUCKETS = ['lte_8', 'lte_16', 'lte_32', 'lte_64', 'gt_64'] as c
 export type RamBucket = (typeof RAM_BUCKETS)[number];
 
 /** `*_mb` is resident size (`memory_measure`), not the footprint Activity Monitor shows; `*_cpu_pct` is the window's average share of one core. */
-export type AppResourcesSample = Record<ClassFields, number> & {
+export type AppResourcesReading = Record<ClassFields, number> & {
   memory_measure: 'resident';
   total_mb: number;
   total_cpu_pct: number;
@@ -172,6 +176,10 @@ export type AppResourcesSample = Record<ClassFields, number> & {
   instrument_ms: number;
 };
 
+export type AppResourcesSample = AppResourcesReading & Record<`${ResourceMeasure}_${'min' | 'max'}`, number> & {
+  sample_count: number;
+};
+
 export const GONE_REASONS = [
   'abnormal-exit',
   'killed',
@@ -185,6 +193,7 @@ export type GoneReason = (typeof GONE_REASONS)[number];
 
 export interface ProcessGone {
   process_class: ProcessClass;
+  utility_service?: 'dev_server' | 'machine_check' | 'network' | 'audio' | 'video_capture' | 'storage' | 'unknown';
   reason: GoneReason;
   exit_code: number;
 }

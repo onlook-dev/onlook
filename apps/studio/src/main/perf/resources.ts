@@ -1,4 +1,4 @@
-import type { AppResourcesSample, ProcessClass, RamBucket, ThermalState } from '@studio/events';
+import type { AppResourcesReading, ProcessClass, RamBucket, ThermalState } from '@studio/events';
 import { PROCESS_CLASSES, THERMAL_STATES } from '@studio/events';
 import { harnessRunning } from '../agent-host/harness.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
@@ -62,6 +62,33 @@ export function parsePs(output: string): PsRow[] {
   return rows;
 }
 
+export function parseWindowsResources(output: string): PsRow[] {
+  const parsed: unknown = JSON.parse(output.replace(/^\uFEFF/, ''));
+  if (parsed === null) return [];
+  const rows = Array.isArray(parsed) ? parsed : [parsed];
+  return rows.map((value: unknown) => {
+    if (value === null || typeof value !== 'object') throw new Error('Invalid resource process row');
+    const row = value as Record<string, unknown>;
+    const number = (key: string): number => {
+      const value = row[key];
+      if ((typeof value !== 'number' && typeof value !== 'string') || value === '') throw new Error('Invalid resource process count');
+      const count = Number(value);
+      if (!Number.isFinite(count) || count < 0) throw new Error('Invalid resource process count');
+      return count;
+    };
+    if (typeof row['Name'] !== 'string') throw new Error('Invalid resource process label');
+    const pid = number('ProcessId');
+    const ppid = number('ParentProcessId');
+    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) throw new Error('Invalid resource process id');
+    return {
+      pid, ppid,
+      residentKb: number('WorkingSetSize') / 1024,
+      cpuSeconds: (number('KernelModeTime') + number('UserModeTime')) / 10_000_000,
+      exe: row['Name'].split(/[\\/]/).pop()!.replace(/\.exe$/i, '').toLowerCase(),
+    };
+  });
+}
+
 function isStarter(process: Pick<ElectronProcess, 'serviceName' | 'name'>): boolean {
   return [process.serviceName, process.name].some((label) => label?.startsWith(STARTER_SERVICE_PREFIX) === true);
 }
@@ -76,7 +103,7 @@ export function classifyElectron(processes: readonly ElectronProcess[], views: r
     let processClass: ProcessClass;
     if (process.type === 'Browser') processClass = 'browser';
     else if (process.type === 'GPU') processClass = 'gpu';
-    else if (process.type === 'Tab') processClass = viewKind.get(process.pid) ?? 'other';
+    else if (viewKind.has(process.pid)) processClass = viewKind.get(process.pid)!;
     else if (process.type === 'Utility') processClass = isStarter(process) ? 'dev_server' : 'utility';
     else processClass = 'other';
     return { pid: process.pid, processClass, residentKb: process.residentKb, cpuSeconds: process.cpuSeconds };
@@ -89,9 +116,13 @@ export function classifyDescendants(
   mainPid: number,
   electronPids: ReadonlySet<number>,
   starterPids: ReadonlySet<number>,
+  views: readonly ViewProcess[] = [],
 ): Classified[] {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const viewKinds = new Map(views.map((view) => [view.pid, view.kind]));
   const labelOf = (row: PsRow): ProcessClass | undefined => {
+    const view = viewKinds.get(row.pid);
+    if (view !== undefined) return view;
     if (starterPids.has(row.pid)) return 'dev_server';
     const harness = harnessRunning(row.exe);
     if (harness !== undefined) return harness.processClass;
@@ -149,7 +180,7 @@ export function summarizeResources(
   views: readonly ViewProcess[],
   previousCpu: ReadonlyMap<number, number>,
   context: SampleContext,
-): AppResourcesSample {
+): AppResourcesReading {
   const seconds = Math.max(1, context.windowMs / 1000);
   const cpuPct = (process: Classified): number =>
     (Math.max(0, process.cpuSeconds - (previousCpu.get(process.pid) ?? 0)) / seconds) * 100;

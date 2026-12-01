@@ -1,5 +1,13 @@
 # Telemetry properties
 
+## Performance
+
+Typing summaries attribute Event Timing entries only to captured, non-composing keyboard interactions in the same measurement window. Pointer interactions and unmatched or retired entries do not enter the typing buckets. Slow interactions keep timing and layout measurements, without script attribution.
+
+Resource readings run every five minutes. The first reading is sent immediately; subsequent reports summarize up to twelve readings or one hour, with a partial report on shutdown. Existing memory, CPU, process-count, tab-count and webview-count fields hold medians; their `_min` and `_max` companions hold extrema. `sample_count` counts successful readings and `window_ms` sums their measured durations. Machine-state labels describe the latest reading. Windows reads process ids, parent ids, resident memory, cumulative CPU and executable basenames, never command lines or paths; only fixed process classes reach telemetry.
+
+Utility exits carry an allowlisted `utility_service`, never the raw service name. Canvas reports retain per-window p50, p95 and p99 frame intervals. Per-window percentiles do not reconstruct exact pooled percentiles across windows.
+
 ## Workspace properties
 
 Events about a Workspace carry two properties. Neither contains a repository name, URL, path or account id.

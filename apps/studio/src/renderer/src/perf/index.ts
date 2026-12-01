@@ -198,8 +198,6 @@ export async function initPerfTelemetry(): Promise<void> {
         loaf_blocking_ms: Math.round(loafs.blockingMs),
         style_layout_ms: Math.round(loafs.styleLayoutMs),
         forced_style_layout_ms: Math.round(loafs.forcedStyleLayoutMs),
-        top_script: loafs.topScript,
-        top_script_ms: Math.round(loafs.topScriptMs),
         frames_on_page: framesOnPage(),
         js_heap_mb: Math.round(jsHeapMb()),
       },
@@ -230,29 +228,23 @@ export async function initPerfTelemetry(): Promise<void> {
     }, SLOW_REPORT_DELAY_MS);
   };
 
-  const interactionObserver = new PerformanceObserver(
-    timed(chargeTyping, (list: PerformanceObserverEntryList) => {
-      for (const raw of list.getEntries() as ObservedEntry[]) {
-        const { interactionId, startTime, duration, processingStart, processingEnd } = raw;
-        if (!interactionId || startTime === undefined || duration === undefined) continue;
-        if (processingStart === undefined || processingEnd === undefined) continue;
-        const entry = { interactionId, startTime, duration, processingStart, processingEnd };
-        const inputCell = interactionCells.get(interactionId) ?? inputCells.get(startTime);
-        if (inputCell !== undefined) {
-          interactionCells.set(interactionId, inputCell);
-          if (interactionCells.size > PENDING_KEYSTROKES) interactionCells.delete(interactionCells.keys().next().value!);
-        }
-        noteSlow(raw, entry);
-        const cell = keystrokeCells.get(startTime) ?? typing.cellOf(interactionId);
-        if (cell !== undefined) {
-          typing.noteInteraction(cell, entry);
-          continue;
-        }
-        const surface = surfaceOf(raw.target);
-        if (isTypingSurface(surface)) typing.noteInteraction({ surface, agentBusy: agentBusy(), otherTabAgentBusy: inputCell?.otherTabAgentBusy ?? false }, entry);
+  const recordInteractions = timed(chargeTyping, (entries: readonly ObservedEntry[]) => {
+    for (const raw of entries) {
+      const { interactionId, startTime, duration, processingStart, processingEnd } = raw;
+      if (!interactionId || startTime === undefined || duration === undefined) continue;
+      if (processingStart === undefined || processingEnd === undefined) continue;
+      const entry = { interactionId, startTime, duration, processingStart, processingEnd };
+      const inputCell = interactionCells.get(interactionId) ?? inputCells.get(startTime);
+      if (inputCell !== undefined) {
+        interactionCells.set(interactionId, inputCell);
+        if (interactionCells.size > PENDING_KEYSTROKES) interactionCells.delete(interactionCells.keys().next().value!);
       }
-    }),
-  );
+      noteSlow(raw, entry);
+      const cell = raw.name?.startsWith('key') === true ? keystrokeCells.get(startTime) ?? typing.cellOf(interactionId) : undefined;
+      if (cell !== undefined) typing.noteInteraction(cell, entry);
+    }
+  });
+  const interactionObserver = new PerformanceObserver((list) => recordInteractions(list.getEntries() as ObservedEntry[]));
   interactionObserver.observe({ type: 'event', durationThreshold: EVENT_TIMING_FLOOR_MS, buffered: true } as PerformanceObserverInit);
   observers.push(interactionObserver);
 
@@ -313,6 +305,7 @@ export async function initPerfTelemetry(): Promise<void> {
   };
 
   const flush = (): void => {
+    recordInteractions(interactionObserver.takeRecords() as ObservedEntry[]);
     const began = performance.now();
     const elapsed = began - openedAt;
     const replayRecording = isReplayRecording();

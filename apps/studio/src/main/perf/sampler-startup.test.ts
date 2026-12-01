@@ -4,6 +4,7 @@ import * as childProcess from 'node:child_process';
 import { makeStateRoot } from '@studio/fixtures';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
 import { startResourceSampling } from './sampler.js';
+import { performance } from 'node:perf_hooks';
 
 it('uses a 15-second boot ps timeout and 5-second periodic timeouts with the default readers', async () => {
   const stateRoot = makeStateRoot({ name: 'sampling-startup' });
@@ -41,26 +42,38 @@ it('uses a 15-second boot ps timeout and 5-second periodic timeouts with the def
   Object.assign(electron.webContents, { getAllWebContents: contents });
   const settle = async (): Promise<void> => { for (let turn = 0; turn < 12; turn += 1) await Promise.resolve(); };
   const expectedCall = (timeout: number) => ({ file: '/bin/ps', args: ['-Ao', 'pid=,ppid=,rss=,time=,comm='], timeout });
+  let clockMs = 0;
+  const clock = spyOn(performance, 'now').mockImplementation(() => clockMs);
   try {
     startResourceSampling();
     await settle();
     expect(calls).toEqual([expectedCall(15_000)]);
     expect(starts).toHaveLength(1);
+    clockMs = 60_000;
     starts[0]!();
     await settle();
     expect(calls).toEqual([expectedCall(15_000), expectedCall(5_000)]);
     expect(repeats).toHaveLength(1);
+    clockMs = 360_000;
     repeats[0]!();
     await settle();
     expect(calls).toEqual([expectedCall(15_000), expectedCall(5_000), expectedCall(5_000)]);
     expect(metrics).toHaveBeenCalledTimes(3);
     expect(contents).toHaveBeenCalledTimes(3);
-    expect(peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled')).toHaveLength(2);
+    for (let sample = 2; sample <= 12; sample += 1) {
+      clockMs = 60_000 + sample * 300_000;
+      repeats[0]!();
+      await settle();
+    }
+    const reports = peekQueueForTesting().filter((event) => event.event === 'app_resources_sampled');
+    expect(reports).toHaveLength(2);
+    expect(reports[1]?.properties).toMatchObject({ sample_count: 12, window_ms: 3_600_000, browser_mb: 0, browser_mb_min: 0, browser_mb_max: 0 });
   } finally {
     timeout.mockRestore();
     interval.mockRestore();
     execute.mockRestore();
     display.mockRestore();
+    clock.mockRestore();
     for (const { target, key, descriptor } of originals) {
       if (descriptor === undefined) Reflect.deleteProperty(target, key);
       else Object.defineProperty(target, key, descriptor);
