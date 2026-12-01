@@ -7,6 +7,9 @@
     box-shadow: inset 0 0 0 var(--breath-edge) rgb(225 230 240 / 0.9);
   }
 
+  /* A frame whose page failed to load. The inner box is counter-scaled to
+     screen pixels, so these queries read how big the frame looks, not how big
+     it is: detail goes first, then the action, then the title. */
   .frame-failure {
     position: absolute;
     inset-block-start: 0;
@@ -14,7 +17,7 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: var(--spacing-1);
+    padding: var(--spacing-4);
     box-sizing: border-box;
     container-type: size;
     transform-origin: 0 0;
@@ -89,16 +92,38 @@
   }
 
   @container (max-width: 180px) or (max-height: 140px) {
-    .frame-failure-glyph,
-    .frame-failure-title,
-    .frame-failure-card > [role="alert"],
-    .frame-failure-action > :first-child:not(:last-child) {
+    .frame-failure:not(.frame-failure-recovery) .frame-failure-action {
       display: none;
     }
   }
 
-  @container (width < 88px) or (height < 36px) {
-    .frame-failure-action {
+  /* A recovery cover sheds its card instead, so the way back from a crashed
+     page stays on screen: its glyph, its ask and the ask's answer give up the
+     room (ONL-3415). */
+  @container ((max-width: 180px) or (max-height: 140px)) and (width > 64px) and (height > 12px) {
+    .frame-failure-recovery .frame-failure-glyph,
+    .frame-failure-recovery .frame-failure-card > [role="alert"],
+    .frame-failure-recovery .frame-failure-action > :first-child:not(:last-child) {
+      display: none;
+    }
+  }
+
+  @container (max-width: 110px) or (max-height: 84px) {
+    .frame-failure-title {
+      display: none;
+    }
+
+    /* Alone now, so the action takes the frame, less the hairline the padding keeps. */
+    .frame-failure-recovery .frame-failure-card {
+      margin: calc(var(--spacing-1) - var(--spacing-4));
+    }
+  }
+
+  /* This box is the frame less the padding above, so 64×12 is 96×44 on screen:
+     under it no button fits, and Reload in the selected frame's toolbar is the
+     way back (ONL-3415). */
+  @container (max-width: 64px) or (max-height: 12px) {
+    .frame-failure-recovery .frame-failure-action {
       display: none;
     }
   }

@@ -234,14 +234,17 @@ const TOOLBAR_DATA: FrameNodeData = {
   canGoForward: true,
 };
 
-function CompactRecoveryToolbar({ width, height, still }: { width: number; height: number; still: 'default' | 'hover' | 'focus' }): React.JSX.Element {
+type ToolbarStill = 'default' | 'hover' | 'focus' | 'healthy';
+
+function CompactRecoveryToolbar({ width, height, still }: { width: number; height: number; still: ToolbarStill }): React.JSX.Element {
   const webviewRef = useRef(null);
+  const healthy = still === 'healthy';
   return (
-    <Focused selector={still === 'default' ? undefined : '[data-testid="frame-reload"]'} hover={still === 'hover'}>
+    <Focused selector={still === 'focus' ? '[data-testid="frame-reload"]' : undefined} hover={still === 'hover'}>
       <div role="group" aria-label={`Selected compact Frame, ${still}`} style={{ width, background: 'var(--studio-ground)' }}>
-        <FrameToolbar frameId="recovery-toolbar" data={TOOLBAR_DATA} webviewRef={webviewRef} isAddressOccluded={false} compact isAccented hasControls onRefresh={noop} onAddressEditChange={noop} refreshNonce={0} />
-        <div style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
-          <FrameCover cover="page-crashed" actions={['restart']} width={width} height={height} url={HOME} homeUrl={HOME} onAction={noop} />
+        <FrameToolbar frameId="recovery-toolbar" data={healthy ? { ...TOOLBAR_DATA, health: 'live' } : TOOLBAR_DATA} webviewRef={webviewRef} isAddressOccluded={false} compact isAccented hasControls needsRecovery={!healthy} onRefresh={noop} onAddressEditChange={noop} refreshNonce={0} />
+        <div style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)', background: healthy ? 'white' : undefined }}>
+          {!healthy && <FrameCover cover="page-crashed" actions={['restart']} width={width} height={height} url={HOME} homeUrl={HOME} onAction={noop} />}
         </div>
       </div>
     </Focused>
@@ -253,11 +256,11 @@ const compactToolbarStories = RECOVERY_SIZES.filter(({ width }) => width <= 195)
   return {
     id: storyId,
     title: `Selected compact toolbar: ${title}`,
-    note: 'Reload stays available. Back and Forward stay hidden even when the page has history.',
+    note: 'Reload stays available while the page needs recovery; a healthy Frame keeps its name alone. Back and Forward stay hidden even when the page has history.',
     wide: true,
     render: () => (
       <HStack gap={6} align="start" data-testid={`${storyId}-matrix`} style={{ padding: 24, background: 'var(--studio-ground)' }}>
-        {(['default', 'hover', 'focus'] as const).map((still) => (
+        {(['default', 'hover', 'focus', 'healthy'] as const).map((still) => (
           <VStack key={still} gap={1} data-testid={`${storyId}-${still}`}>
             <Text size="sm" color="secondary">{still}</Text>
             <CompactRecoveryToolbar width={width} height={height} still={still} />

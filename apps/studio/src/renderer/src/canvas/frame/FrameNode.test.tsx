@@ -30,10 +30,10 @@ let resizeScale: number | undefined;
 mock.module('../NodeResizeHandles.jsx', () => ({ NodeResizeHandles: ({ scale }: { scale: number }) => { resizeScale = scale; return null; } }));
 mock.module('../InlineElementChat.jsx', () => ({ InlineElementChat: () => null }));
 let toolbarRenders = 0;
-mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data }: { onRefresh: (bypassCache: boolean) => void; onAddressEditChange: (isEditing: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean } }) => {
+mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data, needsRecovery }: { onRefresh: (bypassCache: boolean) => void; onAddressEditChange: (isEditing: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean }; needsRecovery: boolean }) => {
   toolbarRenders += 1;
   return <>
-    <button onClick={() => onRefresh(false)}>Refresh fixture</button>
+    <button data-needs-recovery={String(needsRecovery)} onClick={() => onRefresh(false)}>Refresh fixture</button>
     <button data-testid="frame-edit-fixture" onClick={() => onAddressEditChange(true)}>Edit fixture</button>
     {data.canGoBack && <button data-testid="frame-back-fixture">Back fixture</button>}
     {data.canGoForward && <button data-testid="frame-forward-fixture">Forward fixture</button>}
@@ -1443,6 +1443,20 @@ for (const coversOn of [false, true]) it(`Enter restarts the selected crashed Fr
   await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
   await loaded(replacement);
   expect(container.querySelector('[data-frame-health="live"]')).not.toBeNull();
+});
+
+for (const coversOn of [false, true]) it(`tells the toolbar only a Frame that needs recovery (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  const needsRecovery = () => container.querySelector('[data-needs-recovery]')?.getAttribute('data-needs-recovery');
+  expect(needsRecovery()).toBe('false');
+  await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+  expect(needsRecovery()).toBe('true');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  await loaded(guests.at(-1)!);
+  expect(needsRecovery()).toBe('false');
 });
 
 it('leaves Enter on a focused Frame toolbar button to its native activation', async () => {

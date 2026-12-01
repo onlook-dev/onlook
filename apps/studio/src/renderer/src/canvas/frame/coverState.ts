@@ -44,6 +44,11 @@ export function isAskableCover(cover: CoverState): cover is AskableCover {
   return ASKABLE.has(cover);
 }
 
+/** The one action a cover keeps once the Frame is too small for its card, and the reason the toolbar keeps Reload (ONL-3415). */
+export function recoveryAction(actions: readonly CoverAction[]): CoverAction | undefined {
+  return actions.find((action) => action === 'restart' || action === 'try-again');
+}
+
 function coverFor(shown: Exclude<FrameShown, { kind: 'page' | 'quote' }>, startedBy: StartDriver): CoverState | undefined {
   switch (shown.kind) {
     case 'starting':

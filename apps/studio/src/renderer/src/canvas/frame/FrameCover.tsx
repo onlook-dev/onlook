@@ -7,7 +7,7 @@ import { displayUrl, localPort } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import { SendArrowIcon, WindowGlyph } from '../../icons/glyphs.js';
 import { BreathingGround } from './BreathingGround.js';
-import type { CoverAction, CoverState } from './coverState.js';
+import { recoveryAction, type CoverAction, type CoverState } from './coverState.js';
 import { loadFailureCopy, type FrameLoadFailure } from './loadFailure.js';
 
 /** Read from the frame's size on screen; below `full` these are the container thresholds in `styles.css`. */
@@ -120,7 +120,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
   const body = showsBody && !askFailed ? bodyText(cover, url, homeUrl, failure) : undefined;
   const shown = actions.slice(0, band === 'short' ? 1 : undefined);
   const isSmall = band === 'title' || band === 'art';
-  const compactAction = actions.find((action) => action === 'restart' || action === 'try-again');
+  const compactAction = recoveryAction(actions);
   const grown = grow === 1 ? {} : { zoom: grow };
   const heading = <Heading level={HEADING[isSmall ? 'short' : band]} color="inherit" style={{ textWrap: 'balance' }}>{title}</Heading>;
   return (

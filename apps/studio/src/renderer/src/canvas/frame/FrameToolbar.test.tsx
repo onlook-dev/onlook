@@ -29,7 +29,12 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount(compact = false, onRefresh = () => {}, hasControls = true) {
+async function mount({ compact = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+  compact?: boolean;
+  hasControls?: boolean;
+  needsRecovery?: boolean;
+  onRefresh?: () => void;
+} = {}) {
   container = document.createElement('div');
   document.body.append(container);
   root = createRoot(container);
@@ -43,6 +48,7 @@ async function mount(compact = false, onRefresh = () => {}, hasControls = true) 
         compact={compact}
         isAccented={false}
         hasControls={hasControls}
+        needsRecovery={needsRecovery}
         onRefresh={onRefresh}
         onAddressEditChange={(isEditing) => phases.push(isEditing)}
         refreshNonce={0}
@@ -57,9 +63,9 @@ async function mount(compact = false, onRefresh = () => {}, hasControls = true) 
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
 
-it('keeps Reload reachable in a selected compact Frame toolbar', async () => {
+it('keeps Reload reachable in a selected compact Frame that needs recovery (ONL-3415)', async () => {
   let reloads = 0;
-  await mount(true, () => { reloads += 1; });
+  await mount({ compact: true, needsRecovery: true, onRefresh: () => { reloads += 1; } });
   const reload = container!.querySelector<HTMLButtonElement>('[data-testid="frame-reload"]');
   expect(reload).not.toBeNull();
   expect(container!.querySelector('[data-testid="frame-back"]')).toBeNull();
@@ -68,10 +74,16 @@ it('keeps Reload reachable in a selected compact Frame toolbar', async () => {
   expect(reloads).toBe(1);
 });
 
-it('does not add Reload to an unselected compact Frame toolbar', async () => {
-  await mount(true, () => {}, false);
-  expect(container!.querySelector('[data-testid="frame-reload"]')).toBeNull();
-});
+for (const { what, props } of [
+  { what: 'a healthy compact Frame', props: { compact: true } },
+  { what: 'an unselected compact Frame', props: { compact: true, hasControls: false, needsRecovery: true } },
+]) {
+  it(`leaves ${what} toolbar with its name and nothing else`, async () => {
+    await mount(props);
+    expect(container!.querySelector('[data-testid="frame-reload"]')).toBeNull();
+    expect(container!.querySelector('[data-testid="frame-url"]')).not.toBeNull();
+  });
+}
 
 /** This DOM reports a typed value to React on the key events around it, so a keystroke carries all three. */
 async function type(text: string) {
