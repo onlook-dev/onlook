@@ -2490,7 +2490,7 @@ describe('the agent writes the other canvas kinds (ONL-2486)', () => {
     await flushCanvas();
   });
 
-  it('reads what the user sees in a frame from the address it is heading to, as the canvas does (ONL-2960)', async () => {
+  it('reads what the user sees in a frame from the address it is heading to, a crashed page over a live server included (ONL-2960, ONL-3412)', async () => {
     const root = useOwnWorkspaceRoot('frame-shown-over');
     const worktree = join(root, 'repo', 'w');
     await openCanvasForProject(worktree);
@@ -2508,12 +2508,21 @@ describe('the agent writes the other canvas kinds (ONL-2486)', () => {
         docId: canvasDocIdFor(worktree),
         frames: [{ id: frameId, currentUrl: homeUrl, health: 'live', title: '', webContentsId: 11, ...more }],
       });
+    const pushCrashed = () =>
+      noteFramesForTesting(101, {
+        docId: canvasDocIdFor(worktree),
+        frames: [{ id: frameId, currentUrl: homeUrl, health: 'unreachable', title: '', webContentsId: 11, crashed: true }],
+      });
 
     push();
     expect(frameShownOver(worktree, frameId)).toEqual({ kind: 'page' });
     push({ targetUrl: 'http://localhost:4701/' });
     expect(frameShowsPage(worktree, frameId)).toBe(false);
     expect(frameShownOver(worktree, frameId)).toEqual({ kind: 'cover', cover: 'non-started' });
+
+    pushCrashed();
+    expect(frameShowsPage(worktree, frameId)).toBe(false);
+    expect(frameShownOver(worktree, frameId)).toEqual({ kind: 'crashed' });
 
     setFrameQuoteSource({
       view: () => ({ byFrame: { [frameId]: 'A bakery site' }, turnRunning: true }),

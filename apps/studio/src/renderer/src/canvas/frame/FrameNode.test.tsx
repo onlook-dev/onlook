@@ -1278,6 +1278,7 @@ for (const coversOn of [false, true]) it(`names a crashed page without blaming i
     expect(cover.textContent).toContain('Your page stopped');
     expect(cover.textContent).toContain('The page crashed. Restart to open it again.');
     expect(cover.textContent).not.toContain('Nothing answered');
+    expect(container.querySelector('webview')).toBeNull();
     const restart = [...cover.querySelectorAll('button')].find((button) => button.textContent === 'Restart')!;
     await pressRecoveryAction(restart);
     const replacement = guests.at(-1)!;

@@ -202,7 +202,7 @@ export function FrameNode({
   const unreachable = data.health === 'unreachable';
   const [failedGuest, setFailedGuest] = useState({ unreachable, attempt, target: data.target });
   if (failedGuest.unreachable !== unreachable) setFailedGuest({ unreachable, attempt, target: data.target });
-  const suspended = under.kind === 'unreachable' && (!failedGuest.unreachable || (failedGuest.attempt === attempt && failedGuest.target === data.target));
+  const suspended = (under.kind === 'unreachable' || under.kind === 'crashed') && (!failedGuest.unreachable || (failedGuest.attempt === attempt && failedGuest.target === data.target));
   // An arriving Frame flies without its page: a heavy load mid-flight stutters the film, so the guest mounts when it lands.
   const canMountGuest = serverCover === undefined && !discarded && !isArriving;
   const hasGuest = canMountGuest && !suspended;
