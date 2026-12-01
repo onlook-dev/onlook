@@ -82,7 +82,7 @@ export class TabWindow {
       send(this.chrome.webContents, IPC_EMIT.chromeWindowFocus, { isFocused });
       this.events.focusTold(isFocused);
     };
-    /* The band is transparent under macOS's window buttons, so a button redrawn for focus or size leaves its old pixels unless the band repaints too. */
+    /* The band is transparent under macOS's window buttons, so a button redrawn for focus leaves its old pixels unless the band repaints too; a resize already repaints it. */
     const repaintBand = (): void => {
       if (isMac() && !this.chrome.webContents.isDestroyed()) this.chrome.webContents.invalidate();
     };
@@ -104,7 +104,6 @@ export class TabWindow {
     this.window.on('resize', () => {
       this.layout();
       this.remember();
-      repaintBand();
     });
     this.window.on('move', () => this.remember());
     this.window.on('maximize', () => this.remember());
