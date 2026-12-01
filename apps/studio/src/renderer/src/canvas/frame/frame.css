@@ -77,6 +77,20 @@
   .frame-failure-action button {
     max-width: 100%;
     corner-shape: superellipse(1.5);
+    opacity: 0.6;
+  }
+
+  .frame-failure-action button:hover,
+  .frame-failure-action button:focus-visible {
+    opacity: 1;
+  }
+
+  .frame-failure-action-idle {
+    opacity: 0;
+  }
+
+  .frame-failure-recovery .frame-failure-glyph {
+    display: none;
   }
 
   .frame-failure-action button * {
@@ -100,7 +114,6 @@
   /* A recovery cover sheds its card instead, so the one way back from a
      crashed page keeps its place (ONL-3415). */
   @container ((max-width: 180px) or (max-height: 140px)) and (width >= 64px) and (height >= 12px) {
-    .frame-failure-recovery .frame-failure-glyph,
     .frame-failure-recovery .frame-failure-card > [role="alert"],
     .frame-failure-recovery .frame-failure-action > :first-child:not(:last-child) {
       display: none;
@@ -109,6 +122,14 @@
 
   @container (max-width: 110px) or (max-height: 84px) {
     .frame-failure-title {
+      display: none;
+    }
+
+    .frame-failure-recovery:has(.frame-failure-action-idle) .frame-failure-glyph {
+      display: grid;
+    }
+
+    .frame-failure-recovery .frame-failure-action-idle {
       display: none;
     }
 
@@ -123,6 +144,10 @@
   @container (width < 64px) or (height < 12px) {
     .frame-failure-recovery .frame-failure-action {
       display: none;
+    }
+
+    .frame-failure-recovery .frame-failure-glyph {
+      display: grid;
     }
   }
 

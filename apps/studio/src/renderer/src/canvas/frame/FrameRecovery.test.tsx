@@ -48,10 +48,10 @@ it('marks itself as the cover that keeps its action on a small Frame (ONL-3415)'
   expect(container!.querySelector('.frame-failure')?.classList.contains('frame-failure-recovery')).toBe(true);
 });
 
-it('keeps its title but hides its actions until the Frame is hovered or selected', async () => {
-  const buttons = await mount(() => {}, 'Your app stopped', false);
+it('keeps its title and holds its actions' place, hidden, until the Frame is hovered or selected', async () => {
+  await mount(() => {}, 'Your app stopped', false);
   expect(container!.querySelector('.frame-failure-title')?.textContent).toBe('Your app stopped');
-  expect(buttons).toEqual([]);
+  expect(container!.querySelector('.frame-failure-action')?.classList.contains('frame-failure-action-idle')).toBe(true);
 });
 
 it('offers both recovery actions and restarts only on a press', async () => {
