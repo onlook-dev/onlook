@@ -35,18 +35,20 @@ export function recordAgentSetupOpened(provider: Provider, entryPoint: EntryPoin
 export function recordAgentSetupStep(
   provider: Provider,
   step: Step,
-  opts: { entryPoint?: EntryPoint; outcome?: Outcome; browserChoice?: SetupStep['browser_choice']; reason?: SetupSkipReason; failure?: SetupFailureInput } = {},
+  opts: { entryPoint?: EntryPoint; outcome?: Outcome; browserChoice?: SetupStep['browser_choice']; reason?: SetupSkipReason; failure?: SetupFailureInput; operation?: SetupStep['setup_operation'] } = {},
 ): void {
   if (opts.entryPoint !== undefined && opts.entryPoint !== 'startup') lastEntryPoint[provider] = opts.entryPoint;
   const entryPoint = opts.entryPoint ?? lastEntryPoint[provider] ?? lastEntryPoint.claude ?? 'unknown';
   const outcome = opts.outcome === undefined ? {} : { outcome: opts.outcome };
   const browser = opts.browserChoice === undefined ? {} : { browser_choice: opts.browserChoice };
   const reason = opts.reason === undefined ? {} : { reason: opts.reason };
+  const operation = opts.operation === undefined ? {} : { setup_operation: opts.operation };
   const failure = step === 'fallback' ? classifySetupFailure({ outcome: opts.outcome, ...opts.failure }) : undefined;
   if (step === 'fallback' || step === 'connected' || step === 'install_started' || step === 'sign_in_started') rememberSetupFailure(provider, failure);
-  capture('agent_setup_step', { provider, harness: provider, step, entry_point: entryPoint, ...outcome, ...browser, ...reason, ...failure });
+  capture('agent_setup_step', { provider, harness: provider, step, entry_point: entryPoint, ...outcome, ...browser, ...reason, ...operation, ...failure });
   if (TERMINAL_STEPS.has(step)) delete attempts[provider];
-  else if (step === 'opened' || step === 'sign_in_started' || step === 'install_started' || step === 'verify_started' || attempts[provider] !== undefined) attempts[provider] = { ...attempts[provider], step, entryPoint };
+  // `restored` is nobody's attempt: a background restore must not become the last step an abandoned one is reported with.
+  else if (step !== 'restored' && (step === 'opened' || step === 'sign_in_started' || step === 'install_started' || step === 'verify_started' || attempts[provider] !== undefined)) attempts[provider] = { ...attempts[provider], step, entryPoint };
   if (step === 'connected') {
     const captured = capture('agent_setup_completed', {
       provider,
@@ -58,9 +60,16 @@ export function recordAgentSetupStep(
   }
 }
 
-export function recordCodexSetupState(status: string, message?: string, failure?: SetupFailureInput): void {
+export function recordCodexSetupState(
+  status: string,
+  opts: { message?: string; failure?: SetupFailureInput; operation?: SetupStep['setup_operation'] } = {},
+): void {
   if (status === 'failed' || status === 'broken' || status === 'outdated' || status === 'unsupported') {
-    recordAgentSetupStep('codex', 'fallback', { outcome: 'failed', failure: failure ?? { detail: status, error: message } });
+    recordAgentSetupStep('codex', 'fallback', {
+      outcome: 'failed',
+      failure: opts.failure ?? { detail: status, error: opts.message },
+      ...(opts.operation === undefined ? {} : { operation: opts.operation }),
+    });
   }
 }
 

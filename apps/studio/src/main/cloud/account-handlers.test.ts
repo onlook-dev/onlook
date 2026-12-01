@@ -19,7 +19,7 @@ let providerSignIn: () => Promise<void> = async () => {};
 const publisher = statePublisher({ revision: 1, session: 'signed-out', connection: 'idle', me: null, profile: null });
 
 mock.module('../identity/store.js', () => ({ readIdentity: () => null, writeIdentity: (identity: unknown) => identity }));
-mock.module('../identity/ipc.js', () => ({ clearAccountIdentity: () => {}, onIdentity: () => {}, completeBrowserSignIn: (identity: unknown) => identity }));
+mock.module('../identity/ipc.js', () => ({ clearAccountIdentity: () => {}, onIdentity: () => {}, completeBrowserSignIn: (identity: unknown) => identity, focusAfterSignIn: () => {} }));
 mock.module('../identity/picture.js', () => ({ resolvePicture: async () => null }));
 mock.module('../window/host.js', () => ({ everyRenderer: () => [] }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: () => {} }));

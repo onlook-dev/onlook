@@ -7,12 +7,13 @@ let refuseWrite = false;
 let resets = 0;
 const announced: StudioIdentity[] = [];
 const focus = mock(() => {});
+const restore = mock(() => {});
 const originalFocus = app.focus;
 app.focus = focus;
 afterAll(() => { app.focus = originalFocus; });
 mock.module('../telemetry/index.js', () => ({ identifyPerson: () => {}, resetTelemetryIdentity: () => { resets += 1; } }));
 mock.module('../tabs/sender.js', () => ({ requireStudioTabSender: () => {} }));
-mock.module('../window/host.js', () => ({ everyRenderer: () => [], restoreAllMinimized: () => {} }));
+mock.module('../window/host.js', () => ({ everyRenderer: () => [], restoreAllMinimized: restore }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: (_channel: string, identity: StudioIdentity) => {
   expect(persisted).toEqual(identity);
   announced.push(identity);
@@ -39,12 +40,15 @@ beforeEach(() => {
   resets = 0;
   announced.length = 0;
   focus.mockClear();
+  restore.mockClear();
 });
 
 test('provider metadata is persisted before Studio announces a completed sign-in', () => {
   expect(completeBrowserSignIn(person)).toEqual(person);
   expect(authState().identity).toEqual(person);
   expect(announced).toEqual([person]);
+  expect(focus).not.toHaveBeenCalled();
+  expect(restore).not.toHaveBeenCalled();
 });
 
 test('a provider still on the vendor\'s names is persisted and announced in the neutral ones', () => {

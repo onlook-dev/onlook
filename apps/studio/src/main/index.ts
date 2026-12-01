@@ -37,7 +37,8 @@ import { startResourceSampling } from './perf/sampler.js';
 import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
-import { registerCodexHost, startCodexBootPreCheck } from './codex/index.js';
+import { cancelCodexSetupForQuit, registerCodexHost, startCodexBootPreCheck } from './codex/index.js';
+import { codexAcquisitionFixture } from './codex/acquisition-fixture.js';
 import { registerOnboardingHandlers } from './onboarding/index.js';
 import { registerAppCommandHandlers } from './app-commands/index.js';
 import { registerTaskManagerHandlers } from './task-manager/window.js';
@@ -383,7 +384,11 @@ void app.whenReady().then(() => {
     open: (workspace) => tabHost()?.revealWorkspace(workspace) ?? false,
   });
   registerUpdaterHandlers();
-  registerCodexHost({ onState: (state) => noteCodexSetupChanged(state.status) });
+  const codexAcquire = codexAcquisitionFixture();
+  registerCodexHost({
+    onState: (state) => noteCodexSetupChanged(state.status),
+    ...(codexAcquire === undefined ? {} : { acquire: codexAcquire }),
+  });
   startCodexBootPreCheck();
   registerClaudeHost({ onState: (state, meta) => noteClaudeSetupChanged(state, meta) });
   registerTelemetryHandlers();
@@ -457,7 +462,7 @@ const quitTeardown = createQuitTeardown({
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
   // `flushAllDomains` here catches the debounced last window move; the chain's flush can be starved by the cap.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit],
+  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).

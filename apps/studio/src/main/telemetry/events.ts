@@ -941,11 +941,15 @@ export interface TelemetryEventMap {
       | 'fallback'
       | 'cancelled'
       | 'install_started'
+      /** A copy an earlier setup had was downloaded again with nobody watching (ONL-3405). */
+      | 'restored'
       | 'skipped';
     browser_choice?: 'default' | 'other';
     outcome?: AgentSetupOutcome;
     entry_point: 'onboarding' | 'editor' | 'settings' | 'startup' | 'unknown';
     reason?: SetupSkipReason;
+    /** Which ChatGPT runtime operation the step belongs to: validating the copy on disk, restoring a vanished one, or a download the designer asked for. */
+    setup_operation?: 'check' | 'restore' | 'install';
   };
 
   /** `setting: 'harness'` is the default agent itself moving; `'model'` is that harness's own model or effort default. `model` and `effort` ride only in the enumerated-id shape. */

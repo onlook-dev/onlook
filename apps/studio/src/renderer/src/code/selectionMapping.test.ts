@@ -11,8 +11,8 @@ afterEach(() => useSettingsStore.setState({ experimentalCodePanel: false }));
 describe('source request lifetime', () => {
   const evidence: ElementEvidence = { kind: 'element', id: 'source-pick', tag: 'div', domPath: '#hero',
     outerHtmlSnippet: '<div id="hero">Hello</div>', textContent: 'Hello', classes: [], frameUrl: 'http://localhost:3000/' };
-  const frame = { mountUrl: evidence.frameUrl, currentUrl: evidence.frameUrl, health: 'live' as const,
-    title: 'Page', canGoBack: false, canGoForward: false, sourceGeneration: 0 };
+  const frame = { mountUrl: evidence.frameUrl, currentUrl: evidence.frameUrl, load: { phase: 'ready' as const, navigation: 0 },
+    title: 'Page', canGoBack: false, canGoForward: false };
   beforeEach(() => useCanvasStore.setState({ leftPanelView: 'code', mode: 'design', hiddenRails: { left: false, right: false } }));
   afterEach(() => useCanvasStore.setState({ elementSelections: [], elementMappings: {}, overlay: {}, leftPanelView: 'designs', mode: 'design', hiddenRails: { left: false, right: false } }));
 
@@ -43,10 +43,22 @@ describe('source request lifetime', () => {
     let release: (() => void) | undefined;
     const answer = new Promise<void>((resolve) => { release = resolve; }).then(() => sourceRequestIsCurrent(evidence, 'source-frame', 0));
     expect(sourceRequestIsCurrent(evidence, 'source-frame', 0)).toBe(true);
-    useCanvasStore.getState().patchFrame('source-frame', { health: 'loading' });
-    useCanvasStore.getState().patchFrame('source-frame', { health: 'live' });
+    useCanvasStore.getState().noteFrameLoad('source-frame', { kind: 'did-start-navigation', isMainFrame: true, isInPlace: false });
+    useCanvasStore.getState().noteFrameLoad('source-frame', { kind: 'did-stop-loading', crashed: false, onMountUrl: false, mainFrameLoading: false });
     release?.();
     expect(await answer).toBe(false);
+  });
+
+  it('is current only for a settled Frame on the navigation the answer was captured from', () => {
+    useCanvasStore.setState({ elementSelections: [{ evidence, frameNodeId: 'source-frame', stale: false }], overlay: { 'source-frame': frame } });
+    for (const phase of ['starting', 'loading', 'failed', 'gone'] as const) {
+      useCanvasStore.getState().patchFrame('source-frame', { load: { phase, navigation: 0 } });
+      expect(sourceRequestIsCurrent(evidence, 'source-frame', 0, true)).toBe(false);
+    }
+    useCanvasStore.getState().patchFrame('source-frame', { load: { phase: 'ready', navigation: 0 } });
+    expect(sourceRequestIsCurrent(evidence, 'source-frame', 0, true)).toBe(true);
+    useCanvasStore.getState().patchFrame('source-frame', { load: { phase: 'ready', navigation: 1 } });
+    expect(sourceRequestIsCurrent(evidence, 'source-frame', 0, true)).toBe(false);
   });
 
   it('rejects an answer for evidence replaced by an error document', () => {

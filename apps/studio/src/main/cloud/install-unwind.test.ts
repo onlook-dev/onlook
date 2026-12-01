@@ -16,20 +16,23 @@ let closes = 0;
 
 mock.module('@onlook/cloud-provider', () => ({
   identity: {
-    enabled: () => true, configured: () => true, prepareSession: () => ({ url: 'http://127.0.0.1:1' }), hasSession: () => false,
+    enabled: () => true, configured: () => true, prepareSession: () => ({ url: 'http://127.0.0.1:1' }), hasSession: () => created >= 2,
     signIn: async () => RECORD, supersedeSignIn: () => {}, clearSession: () => {}, refreshSession: async () => {}, dispose: () => {},
     signInStep: () => null,
     onSignInProgress: () => () => { stopped.push('sign-in-progress'); },
     onSessionChanged: () => () => { stopped.push('session'); },
   },
-  // Everything a client needs exists; only the connection it opens last does not (ONL-2950).
   createOnlookClient: () => {
     created += 1;
     return {
-      start: () => { throw new Error('the socket refused'); },
+      start: () => { if (created === 1) throw new Error('the socket refused'); },
       close: async () => { closes += 1; },
       snapshot: () => state, subscribe: () => () => { stopped.push('state'); },
-      setSession: () => {}, setProfile: () => {}, signIn: async () => {}, signOut: async () => {},
+      setSession: (present: boolean) => {
+        if (!present) throw new Error('the retired session refused');
+        state.session = 'signed-in';
+      },
+      setProfile: () => { if (state.session === 'signed-in') throw new Error('profile refused'); }, signIn: async () => {}, signOut: async () => {},
       deleteAccount: async () => {}, teamCommand: async () => ({ ok: false, error: 'unavailable' }),
     };
   },
@@ -38,6 +41,7 @@ mock.module('../identity/ipc.js', () => ({
   clearAccountIdentity: () => {},
   onIdentity: () => { identityObservers += 1; },
   completeBrowserSignIn: (identity: unknown) => identity,
+  focusAfterSignIn: () => {},
 }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: (channel: string, payload: unknown) => {
   if (channel === IPC_EMIT.onlookState) published.push(payload as OnlookState);

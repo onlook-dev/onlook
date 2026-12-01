@@ -156,6 +156,7 @@
   "onboarding.setup.codex.outOfDate.body": "動作はしますが、Onlook は新しいバージョンを使用します。ダウンロードされるのは最新版です。",
   "onboarding.setup.codex.detail.unsupported": "{platform}/{arch} 向けの ChatGPT エージェントは公開されていません。",
   "onboarding.setup.codex.detail.metadata": "ChatGPT エージェントのリリースメタデータを読み取れませんでした。",
+  "onboarding.setup.codex.detail.download": "ChatGPT エージェントをダウンロードできませんでした。接続を確認して、もう一度お試しください。",
   "onboarding.setup.codex.detail.prepare": "ChatGPT エージェントのダウンロード先フォルダーを準備できませんでした。",
   "onboarding.setup.codex.detail.integrity": "ChatGPT エージェントのダウンロードが整合性チェックに失敗しました。",
   "onboarding.setup.codex.detail.unusable": "ダウンロードした ChatGPT エージェントは Onlook で使用できません。",
