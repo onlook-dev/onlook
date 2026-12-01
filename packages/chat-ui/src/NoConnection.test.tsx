@@ -17,6 +17,29 @@ describe('the connection remedy', () => {
     const html = renderToStaticMarkup(<NoConnection connection={{ status: 'cli_missing', harness: 'codex' }} strings={strings} onRemedy={() => {}} />);
     expect(html).toContain('chat-connection-remedy');
     expect(html).not.toContain('disabled=""');
+    expect(html).toContain(strings.connectionCodexMissingBody);
+  });
+
+  test('a failed restore keeps setup available alongside its safe reason', () => {
+    const reason = 'Download failed. Try again.';
+    const html = renderToStaticMarkup(<NoConnection connection={{ status: 'cli_missing', harness: 'codex', detail: reason }} strings={strings} onRemedy={() => {}} />);
+    expect(html).toContain(reason);
+    expect(html).toContain(strings.connectionCodexMissingAction);
+    expect(html).toContain('chat-connection-remedy');
+    expect(html).not.toContain('disabled=""');
+  });
+
+  test('a restore in progress keeps setup busy without showing an old failure', () => {
+    const html = renderToStaticMarkup(<NoConnection connection={{ status: 'cli_missing', harness: 'codex', detail: 'Previous failure' }} strings={strings} onRemedy={() => {}} remedyBusy="setUpCodex" />);
+    expect(html).toContain(strings.connectionCodexMissingAction);
+    expect(html).toContain('disabled=""');
+    expect(html).toContain('aria-busy="true"');
+    expect(html).not.toContain('Previous failure');
+  });
+
+  test('an empty setup reason keeps the normal setup explanation', () => {
+    const html = renderToStaticMarkup(<NoConnection connection={{ status: 'cli_missing', harness: 'codex', detail: '' }} strings={strings} onRemedy={() => {}} />);
+    expect(html).toContain(strings.connectionCodexMissingBody);
   });
 
   test.each(['setUpCodex', 'signInCodex'] as const)('%s stays visible and disabled while setup reports unknown', (remedy) => {
