@@ -22,6 +22,7 @@ function deviceId(value: unknown): number | null {
 export function createGpuTelemetry(timeoutMs = 5_000, now = Date.now) {
   let state: GpuPhase = { phase: 'idle', owner: 0 };
   let highPerformance = false;
+  let reportedState: string | undefined;
   const snapshot = (windowMs?: number): GpuProperties => {
     const attribution = windowMs === undefined ? 'point-in-time'
       : state.phase === 'ready' && state.observedAt <= now() - windowMs ? 'stable' : 'changed-or-unobserved';
@@ -39,9 +40,16 @@ export function createGpuTelemetry(timeoutMs = 5_000, now = Date.now) {
   const cancelRead = (): void => {
     if (state.phase === 'reading') clearTimeout(state.timer);
   };
+  const reportDistinct = (report: (facts: GpuProperties) => boolean | void): void => {
+    const facts = snapshot();
+    const identity = JSON.stringify([facts.gpu_info_phase, facts.gpu_high_performance_requested,
+      facts.gpu_device_count, facts.gpu_active_vendor_id, facts.gpu_active_device_id]);
+    if (identity === reportedState) return;
+    if (report(facts) !== false) reportedState = identity;
+  };
   return {
     snapshot,
-    refresh(read: () => Promise<unknown>, requested: boolean, report: (facts: GpuProperties) => void): void {
+    refresh(read: () => Promise<unknown>, requested: boolean, report: (facts: GpuProperties) => boolean | void): void {
       if (state.phase === 'stopped') return;
       cancelRead();
       highPerformance = requested;
@@ -51,7 +59,7 @@ export function createGpuTelemetry(timeoutMs = 5_000, now = Date.now) {
         if (!current()) return;
         cancelRead();
         state = { phase: 'failed', owner };
-        report(snapshot());
+        reportDistinct(report);
       };
       state = { phase: 'reading', owner, timer: setTimeout(fail, timeoutMs) };
       void Promise.resolve().then(() => current() ? read() : undefined).then((info) => {
@@ -66,7 +74,7 @@ export function createGpuTelemetry(timeoutMs = 5_000, now = Date.now) {
           gpu_active_vendor_id: deviceId(device?.['vendorId']),
           gpu_active_device_id: deviceId(device?.['deviceId']),
         } };
-        report(snapshot());
+        reportDistinct(report);
       }, fail);
     },
     stop(): void {

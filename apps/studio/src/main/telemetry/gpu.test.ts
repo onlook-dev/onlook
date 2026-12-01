@@ -10,7 +10,7 @@ const settle = async () => { await new Promise<void>((resolve) => setImmediate(r
 test('GPU telemetry exports only scalar ids, device count and the applied switch', async () => {
   const probe = createGpuTelemetry(5_000, () => 100);
   const reports: GpuProperties[] = [];
-  probe.refresh(async () => info(), true, (facts) => reports.push(facts));
+  probe.refresh(async () => info(), true, (facts) => { reports.push(facts); });
   expect(probe.snapshot().gpu_info_phase).toBe('reading');
   await settle();
   expect(reports).toEqual([{
@@ -37,6 +37,82 @@ test('GPU changes during an aggregated gesture window are not attributed to the 
   expect(probe.snapshot(300)).toMatchObject({ gpu_window_attribution: 'stable', gpu_active_vendor_id: 0x3333 });
 });
 
+test('GPU telemetry reports an unchanged GPU once while refreshing its observation time', async () => {
+  let at = 100;
+  const probe = createGpuTelemetry(5_000, () => at);
+  const reports: GpuProperties[] = [];
+  const report = (facts: GpuProperties) => { reports.push(facts); };
+  probe.refresh(async () => info(), true, report);
+  await settle();
+  at = 120;
+  probe.refresh(async () => ({ ...info(), machineModelName: 'different' }), true, report);
+  await settle();
+  expect(reports).toHaveLength(1);
+  expect(reports[0]?.gpu_observed_at_ms).toBe(100);
+  expect(probe.snapshot().gpu_observed_at_ms).toBe(120);
+  at = 130;
+  expect(probe.snapshot(20).gpu_window_attribution).toBe('changed-or-unobserved');
+});
+
+test.each([
+  { value: info(0x3333), requested: false },
+  { value: { gpuDevice: [{ active: false, vendorId: 0x2222, deviceId: 2 }, { active: true, vendorId: 0x1111, deviceId: 4 }] }, requested: false },
+  { value: { gpuDevice: [{ active: true, vendorId: 0x1111, deviceId: 3 }] }, requested: false },
+  { value: info(), requested: true },
+])('GPU telemetry reports each distinct state and a return to the prior state: %j', async ({ value, requested }) => {
+  const probe = createGpuTelemetry();
+  const reports: GpuProperties[] = [];
+  const report = (facts: GpuProperties) => { reports.push(facts); };
+  probe.refresh(async () => info(), false, report);
+  await settle();
+  probe.refresh(async () => value, requested, report);
+  await settle();
+  probe.refresh(async () => value, requested, report);
+  await settle();
+  expect(reports).toHaveLength(2);
+  probe.refresh(async () => info(), false, report);
+  await settle();
+  expect(reports).toHaveLength(3);
+  expect(reports[2]).toMatchObject({ gpu_info_phase: 'ready', gpu_high_performance_requested: false,
+    gpu_device_count: 2, gpu_active_vendor_id: 0x1111, gpu_active_device_id: 3 });
+});
+
+test('GPU telemetry reports repeated failures once and reports recovery', async () => {
+  const probe = createGpuTelemetry();
+  const reports: GpuProperties[] = [];
+  const report = (facts: GpuProperties) => { reports.push(facts); };
+  probe.refresh(async () => info(), false, report);
+  await settle();
+  probe.refresh(async () => null, false, report);
+  await settle();
+  probe.refresh(async () => { throw new Error('untrusted'); }, false, report);
+  await settle();
+  expect(reports.map((facts) => facts.gpu_info_phase)).toEqual(['ready', 'failed']);
+  probe.refresh(async () => info(), false, report);
+  await settle();
+  expect(reports.map((facts) => facts.gpu_info_phase)).toEqual(['ready', 'failed', 'ready']);
+});
+
+test('GPU telemetry reports an unchanged state after consent accepts it', async () => {
+  const probe = createGpuTelemetry();
+  const reports: GpuProperties[] = [];
+  let accepted = false;
+  const report = (facts: GpuProperties) => {
+    if (!accepted) return false;
+    reports.push(facts);
+    return true;
+  };
+  probe.refresh(async () => info(), false, report);
+  await settle();
+  expect(reports).toEqual([]);
+  accepted = true;
+  probe.refresh(async () => info(), false, report);
+  await settle();
+  probe.refresh(async () => info(), false, report);
+  await settle();
+  expect(reports).toHaveLength(1);
+});
+
 test.each([
   { gpuDevice: [] },
   { gpuDevice: [{ active: false, vendorId: 1, deviceId: 2 }] },
@@ -55,10 +131,10 @@ test.each(['resolve', 'reject'] as const)('a superseded GPU read cannot replace 
   const current = Promise.withResolvers<unknown>();
   const reports: GpuProperties[] = [];
   let reads = 0;
-  probe.refresh(() => { reads += 1; return stale.promise; }, false, (facts) => reports.push(facts));
+  probe.refresh(() => { reads += 1; return stale.promise; }, false, (facts) => { reports.push(facts); });
   await settle();
   expect(reads).toBe(1);
-  probe.refresh(() => { reads += 1; return current.promise; }, true, (facts) => reports.push(facts));
+  probe.refresh(() => { reads += 1; return current.promise; }, true, (facts) => { reports.push(facts); });
   await settle();
   expect(reads).toBe(2);
   if (outcome === 'resolve') stale.resolve(info());
@@ -86,11 +162,11 @@ test('stopping a GPU read ignores its late result and refuses new reads', async 
   const probe = createGpuTelemetry();
   const pending = Promise.withResolvers<unknown>();
   const reports: GpuProperties[] = [];
-  probe.refresh(() => pending.promise, false, (facts) => reports.push(facts));
+  probe.refresh(() => pending.promise, false, (facts) => { reports.push(facts); });
   await settle();
   probe.stop();
   pending.resolve(info());
-  probe.refresh(async () => info(), true, (facts) => reports.push(facts));
+  probe.refresh(async () => info(), true, (facts) => { reports.push(facts); });
   await settle();
   expect(reports).toEqual([]);
   expect(probe.snapshot().gpu_info_phase).toBe('stopped');
@@ -110,7 +186,7 @@ test('a timed-out GPU request cannot apply a late result', async () => {
   const probe = createGpuTelemetry(1);
   const pending = Promise.withResolvers<unknown>();
   const reports: GpuProperties[] = [];
-  probe.refresh(() => pending.promise, false, (facts) => reports.push(facts));
+  probe.refresh(() => pending.promise, false, (facts) => { reports.push(facts); });
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(probe.snapshot().gpu_info_phase).toBe('failed');
   pending.resolve(info());
