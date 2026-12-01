@@ -23,8 +23,9 @@ export interface SetupStep {
 }
 
 /** The script's own states. Whether the project is running now is the canvas run control's to say, not this section's. */
-type ScriptActivity = 'preparing' | 'installing' | 'starting' | 'failed';
-const ACTIVITY = new Set<ProjectSetupSnapshot['state']>(['preparing', 'installing', 'starting', 'failed']);
+const ACTIVITY = ['preparing', 'installing', 'starting', 'failed'] as const;
+type ScriptActivity = (typeof ACTIVITY)[number];
+const isScriptActivity = (state: ProjectSetupSnapshot['state']): state is ScriptActivity => (ACTIVITY as readonly string[]).includes(state);
 
 const TONE: Record<ScriptActivity, SetupTone> = {
   preparing: 'working', installing: 'working', starting: 'working', failed: 'waiting',
@@ -46,9 +47,8 @@ export function setupHeader(snapshot: ProjectSetupSnapshot | null, readFailed: b
   const isVerified = saved.revision === snapshot.verified?.revision;
   const detail = isVerified ? null
     : snapshot.verified === null ? 'projectSetup.unverified' : 'projectSetup.previousVerified';
-  if (ACTIVITY.has(snapshot.state)) {
-    const activity = snapshot.state as ScriptActivity;
-    return { state: snapshot.state, tone: TONE[activity], headline: HEADLINE[activity], detail };
+  if (isScriptActivity(snapshot.state)) {
+    return { state: snapshot.state, tone: TONE[snapshot.state], headline: HEADLINE[snapshot.state], detail };
   }
   return isVerified
     ? { state: snapshot.state, tone: 'done', headline: 'projectSetup.state.verified', detail }
