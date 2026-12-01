@@ -19,7 +19,7 @@ const originalFocus = app.focus;
 const savedRoot = process.env['STUDIO_STATE_ROOT'];
 mock.module('@onlook/cloud-provider', () => provider.module);
 mock.module('../window/host.js', () => ({ everyRenderer: () => [], restoreAllMinimized: () => {} }));
-mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: () => {} }));
+mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: () => {}, sendToRenderer: () => {} }));
 mock.module('../identity/picture.js', () => ({ resolvePicture: async () => null }));
 
 beforeAll(async () => {

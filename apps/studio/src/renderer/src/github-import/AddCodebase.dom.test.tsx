@@ -357,6 +357,39 @@ test('the top bar opens the connection view, credited to the top bar and not to 
   }
 });
 
+test('Connections keeps GitHub connected while one clone asks to reconnect', async () => {
+  const repository = { id: 1, fullName: 'team/website', private: false, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
+  await mount({ githubImport: () => Promise.resolve(disconnected) });
+  await act(async () => {
+    useGithubImport.setState({ state: { ...disconnected, connection: { status: 'connected', scopes: [], expiresAt: null }, repositories: [repository],
+      repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'reconnect' } });
+    root!.render(<GithubSettings />);
+  });
+  const row = document.querySelector<HTMLElement>('[data-testid="github-settings"]')!;
+  expect(row.textContent).toContain(t('github.manage'));
+  expect(row.textContent).toContain(t('github.connected'));
+  expect(row.textContent).not.toContain(t('github.reconnect'));
+});
+
+test('Reconnect after a rejected clone asks GitHub for a connection and keeps the list in place', async () => {
+  const repository = { id: 1, fullName: 'team/website', private: false, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
+  const rejected: GithubImportState = { ...disconnected, connection: { status: 'connected', scopes: [], expiresAt: null }, repositories: [repository],
+    repositoryId: 1, branches: ['main'], destination: '/clones', phase: 'failed', failure: 'access', recovery: 'reconnect' };
+  const answer = deferred<GithubImportState>();
+  const calls: GithubImportCommand[] = [];
+  await mount({ githubImport: (command) => { calls.push(command); return answer.promise; } });
+  await act(async () => {
+    useGithubImport.setState({ state: rejected });
+    root!.render(<GithubImportFlow entryPoint="projects" onClose={() => {}} onOpen={() => {}} />);
+  });
+  const reconnect = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === t('github.reconnect'));
+  expect(reconnect).toBeDefined();
+  await act(async () => { reconnect!.click(); });
+  expect(calls).toEqual([{ kind: 'start', entryPoint: 'projects' }]);
+  expect(document.querySelector('[data-testid="github-repo-1"]')).not.toBeNull();
+  await act(async () => { answer.settle(rejected); });
+});
+
 test('a submitted clone immediately shows progress and locks navigation and duplicates', async () => {
   const repository = { id: 1, fullName: 'team/website', private: false, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
   const connected: GithubImportState = { ...disconnected, connection: { status: 'connected', scopes: [], expiresAt: null }, repositories: [repository], repositoryId: 1, branches: ['main', 'design'], destination: '/clones' };

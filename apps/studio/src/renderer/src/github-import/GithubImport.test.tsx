@@ -58,6 +58,52 @@ test('a clone rejected after receiving credentials keeps its repository and offe
   expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(false);
 });
 
+test('a clone whose token GitHub rejected asks to reconnect while the account reads connected', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'reconnect' }} />);
+  expect(html).toContain(t('github.reconnect.body'));
+  expect(html).toContain(`>${t('github.reconnect')}<`);
+  expect(html).not.toContain(t('github.error.access'));
+  expect(html).not.toContain('data-testid="github-import-connect"');
+  /* The list keeps its own door to the repositories GitHub shares, since the note no longer holds it. */
+  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+});
+
+test('a repository the clone cannot reach keeps the access door and never asks to reconnect', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'access' }} />);
+  expect(html).toContain(t('github.error.access'));
+  expect(html).not.toContain(t('github.reconnect.body'));
+  expect(html).not.toContain(`>${t('github.reconnect')}<`);
+  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+});
+
+test('a clone the account change stopped says so on the connect screen the picker falls to', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connection: { status: 'disconnected' }, notice: 'account-changed' }} />);
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
+  /* The element a screen reader reads as news on its own, rather than a role written over a span. */
+  expect(document.querySelector('[data-testid="github-notice"]')?.tagName.toLowerCase()).toBe('output');
+  expect(html).toContain(t('github.connect'));
+});
+
+test('the same line follows the picker to the new account list, above the repositories', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], notice: 'account-changed' }} />);
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
+  /* It is news, not a failure: no clone error and no recovery button ride with it. */
+  expect(html).not.toContain(t('github.error.access'));
+  expect(html).not.toContain(`>${t('github.reconnect')}<`);
+  expect(document.querySelector('[data-testid="github-repo-1"]')).not.toBeNull();
+});
+
+test('a picker nobody left a clone behind in says nothing at all', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository] }} />);
+  expect(html).not.toContain('data-testid="github-notice"');
+  expect(html).not.toContain(t('github.accountChanged'));
+});
+
 test('a fresh connection offers one next step without recovery actions', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={DISCONNECTED} onFolder={noop} />);
   expect(html).toContain(t('github.connect'));

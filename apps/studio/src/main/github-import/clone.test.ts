@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from 'bun:test';
+import { afterAll, expect, spyOn, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -79,6 +79,19 @@ for (const failure of ['cancelled', 'disk', 'access', 'network', 'empty'] as con
   const result = await cloneRepository({ credential: credential(), repository: 'team/website', branch: 'main', parent, signal: controller.signal, progress: () => {} }, transport);
   expect(result).toEqual({ ok: false, failure });
   expect(await readdir(parent)).toEqual(['keep.txt']);
+});
+
+for (const [status, result] of [
+  [401, { ok: false, failure: 'access', recovery: 'reconnect' }],
+  [403, { ok: false, failure: 'access', recovery: 'access' }],
+  [500, { ok: false, failure: 'network' }],
+] as const) test(`GitHub answering ${status} to the account check stops the clone and says how to recover`, async () => {
+  const fetching = spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status }));
+  try {
+    const parent = await mkdtemp(join(root, `account-${status}-`));
+    expect(await cloneRepository({ credential: credential(), repository: 'team/website', branch: 'main', parent, signal: new AbortController().signal, progress: () => {} })).toEqual(result);
+    expect(await readdir(parent)).toEqual([]);
+  } finally { fetching.mockRestore(); }
 });
 
 test.skipIf(process.platform === 'win32')('a denied cleanup never claims the unfinished copy was removed', async () => {
