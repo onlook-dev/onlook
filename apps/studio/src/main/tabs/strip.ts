@@ -62,10 +62,11 @@ export class TabStrip {
     const isCreatingDraft = this.facts.isCreatingDraft();
     const chrome = this.facts.chrome();
     const isHome = active === undefined || this.book.purposeOf(active) === 'projects';
+    const underLimit = tabs.filter((tab) => tab.purpose === 'project').length + this.facts.reservedOpenCount() < MAX_PROJECT_TABS;
     const base = {
       tabs,
-      // Read from one selection snapshot, so the `+` cannot flip mid-switch; on Projects the menu offers New Blank Draft alone (ONL-3410).
-      canCreate: this.book.hasReachedProduct() && !isCreatingDraft && (isHome || this.book.sourceForActive() !== undefined) && tabs.filter((tab) => tab.purpose === 'project').length + this.facts.reservedOpenCount() < MAX_PROJECT_TABS,
+      // On Projects the `+` offers New Blank Draft alone; `sourceForActive()` reaches the registry off disk, so it goes last (ONL-3410).
+      canCreate: this.book.hasReachedProduct() && !isCreatingDraft && underLimit && (isHome || this.book.sourceForActive() !== undefined),
       isCreatingDraft,
       isHome,
       ...(chrome !== undefined && chrome.tabId === selectedId ? { chrome } : {}),
