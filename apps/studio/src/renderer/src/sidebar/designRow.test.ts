@@ -4,13 +4,14 @@ import {
   ARTIFACT_NODE_TYPE,
   FRAME_NODE_TYPE,
   IMAGE_NODE_TYPE,
+  SECTION_NODE_TYPE,
   TEXT_NODE_TYPE,
   type CanvasFlowNode,
 } from '../canvas/model.js';
 import { ImageGlyph, PlaygroundGlyph, TextGlyph, WindowGlyph } from '../icons/glyphs.js';
 import { artifactTag, canvasNodeLabel, canvasNodeLabeller } from '../nodeLabel.js';
 import { t } from '@studio/i18n';
-import { designRowFacts, designRowGlyph } from './designRow.js';
+import { designRowEmptyName, designRowFacts, designRowGlyph } from './designRow.js';
 
 const BOX = { position: { x: 0, y: 0 }, width: 100, height: 100 };
 
@@ -56,6 +57,22 @@ function imageNode(name: string): CanvasFlowNode {
     data: { imageId: 'blob-1', name, originalWidth: 10, originalHeight: 10 },
   };
 }
+
+function sectionNode(name: string): CanvasFlowNode {
+  return { id: 's', type: SECTION_NODE_TYPE, ...BOX, data: { name } };
+}
+
+describe('emptying a row’s name', () => {
+  test('a Section keeps the name it had, as it does on the Canvas', () => {
+    expect(designRowEmptyName(designRowFacts(sectionNode('Checkout')))).toBe('cancels');
+  });
+
+  test('every row that derives a name commits the empty one', () => {
+    for (const node of [frameNode('Pricing'), textNode('Spring sale', 'Hero copy'), imageNode('hero.png'), artifactNode('Sketch')]) {
+      expect(designRowEmptyName(designRowFacts(node))).toBe('commits');
+    }
+  });
+});
 
 describe('the glyph a row wears', () => {
   test('a served frame draws the window', () => {

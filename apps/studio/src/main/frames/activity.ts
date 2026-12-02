@@ -1,7 +1,9 @@
 import type { WebContents } from 'electron';
 import type { FrameIdleResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
-import { allFrameContents, RendererSharingSnapshot, watchRendererSharing } from './sharing.js';
+import { log } from '../log/index.js';
+import { everyWebContents } from './guests.js';
+import { rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
 import { whenGuestPainted } from './picture.js';
 
 export interface ActivityGuest {
@@ -9,6 +11,8 @@ export interface ActivityGuest {
   isLoading(): boolean;
   /** True while something else owns the guest's renderer, which a pause must not interrupt. */
   isBusy(): boolean;
+  /** True while the renderer may still be suspended, so a release that failed is retried (ONL-3455). */
+  isFrozen(): boolean;
   /** Undefined when the guest cannot be pictured now, which keeps a Frame the user can see awake (ONL-3396). */
   thumbnail(): Promise<string | undefined>;
   transition(paused: boolean): Promise<void>;
@@ -25,6 +29,7 @@ export function createFrameActivity(guest: ActivityGuest) {
   let pausedGeneration = 0;
   let thumbnail: string | undefined;
   let pictureRevision = 0;
+  let freezeRevision = 0;
   let pending = Promise.resolve();
 
   const isPaused = (): boolean => phase === 'paused' || phase === 'waking';
@@ -40,24 +45,30 @@ export function createFrameActivity(guest: ActivityGuest) {
       : { paused: true, pictureRevision, thumbnail };
   };
   const wake = async (): Promise<void> => {
+    const revision = freezeRevision;
+    const previous = phase;
     phase = 'waking';
     try {
       await guest.transition(false);
+      if (revision !== freezeRevision) return;
       phase = guest.isDestroyed() ? 'disposed' : 'awake';
       thumbnail = undefined;
     } catch (error) {
-      phase = guest.isDestroyed() ? 'disposed' : 'paused';
+      if (revision === freezeRevision) phase = guest.isDestroyed() ? 'disposed' : previous;
       throw error;
     }
   };
+  const mustWake = (): boolean => isPaused()
+    ? !wantsPause() || pausedGeneration !== generation || (seen && thumbnail === undefined)
+    : guest.isFrozen();
   const reconcile = async (): Promise<void> => {
+    const revision = freezeRevision;
     if (guest.isDestroyed()) { phase = 'disposed'; return; }
     if (cameraHolds()) return;
-    // A Frame back on screen with no picture wakes, and pauses again under the picture it can now be given (ONL-3396).
-    if (isPaused() && (!wantsPause() || pausedGeneration !== generation || (seen && thumbnail === undefined))) {
+    if (mustWake()) {
       await wake();
     }
-    if (guest.isDestroyed()) return;
+    if (revision !== freezeRevision || guest.isDestroyed()) return;
     if (moving || !wantsPause() || isPaused() || guest.isBusy()) return;
     const captureGeneration = generation;
     const captureMotionRevision = motionRevision;
@@ -67,17 +78,18 @@ export function createFrameActivity(guest: ActivityGuest) {
     try {
       image = seen ? await guest.thumbnail() : undefined;
     } finally {
-      phase = guest.isDestroyed() ? 'disposed' : 'awake';
+      if (revision === freezeRevision) phase = guest.isDestroyed() ? 'disposed' : 'awake';
     }
-    if ((seen && image === undefined) || guest.isDestroyed() || moving || !wantsPause() ||
+    if (revision !== freezeRevision || (seen && image === undefined) || guest.isDestroyed() || moving || !wantsPause() ||
       captureGeneration !== generation || captureMotionRevision !== motionRevision) return;
     phase = 'pausing';
     try {
       await guest.transition(true);
     } catch (error) {
-      phase = guest.isDestroyed() ? 'disposed' : 'awake';
+      if (revision === freezeRevision) phase = guest.isDestroyed() ? 'disposed' : 'awake';
       throw error;
     }
+    if (revision !== freezeRevision) return;
     if (guest.isDestroyed()) { phase = 'disposed'; return; }
     phase = 'paused';
     pausedGeneration = captureGeneration;
@@ -95,6 +107,11 @@ export function createFrameActivity(guest: ActivityGuest) {
 
   return {
     snapshot,
+    freezeLost: (): void => {
+      freezeRevision += 1;
+      phase = guest.isDestroyed() ? 'disposed' : 'awake';
+      thumbnail = undefined;
+    },
     refresh: (): Promise<void> => {
       generation += 1;
       return schedule();
@@ -122,6 +139,27 @@ export function createFrameActivity(guest: ActivityGuest) {
 }
 
 const activities = new WeakMap<WebContents, ReturnType<typeof createFrameActivity>>();
+const monitoredActivities = new Set<{
+  gone: () => boolean;
+  guests: GuestList;
+  observeSharing: (survey: SharingSurvey) => void;
+}>();
+
+/** Nothing yields inside this sweep, so Frames drawn from one guest list share one reading of it (ONL-3455). */
+export function checkFrameProcessSharing(surveyOf: SurveySource = sharingSurveys()): void {
+  for (const entry of [...monitoredActivities]) {
+    if (entry.gone()) {
+      monitoredActivities.delete(entry);
+      continue;
+    }
+    try {
+      entry.observeSharing(surveyOf(entry.guests));
+    } catch {
+      // This sweep runs in a frame listener, so one Frame nobody can judge must cost neither the Frames
+      // after it nor the Tab shells swept next (ONL-3455).
+    }
+  }
+}
 
 async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -134,31 +172,68 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-export function activityFor(guest: WebContents, allGuests: () => WebContents[] = allFrameContents): ReturnType<typeof createFrameActivity> {
+export function activityFor(guest: WebContents, allGuests: GuestList = everyWebContents): ReturnType<typeof createFrameActivity> {
   const existing = activities.get(guest);
   if (existing) return existing;
-  let debuggerRun: { phase: 'attached' | 'waking' | 'released' } = { phase: 'released' };
-  const ownsDebugger = (): boolean => debuggerRun.phase !== 'released';
-  let stopWatching = (): void => {};
+  interface FreezeOwner {
+    readonly id: number;
+    phase: 'attaching' | 'suspended-isolated' | 'suspended-shared' | 'resumed' | 'gone' | 'released';
+    stopWatching: () => void;
+  }
+  let freeze: FreezeOwner | undefined;
+  let freezes = 0;
+  const suspended = (owner: FreezeOwner | undefined): boolean => owner?.phase === 'suspended-isolated' || owner?.phase === 'suspended-shared';
   const isCapturing = (): boolean => {
     const host = guest.hostWebContents;
     return guest.isBeingCaptured() && !(host && !host.isDestroyed() && host.isBeingCaptured());
   };
-  const isolated = (snapshot = new RendererSharingSnapshot()): boolean => {
-    if (guest.isDestroyed() || isCapturing()) return false;
-    return snapshot.isolated(guest, allGuests);
+  const sharing = rendererSharing(guest, allGuests);
+  const isolated = (survey?: SharingSurvey): boolean => {
+    try {
+      if (guest.isDestroyed() || isCapturing()) return false;
+    } catch {
+      return false;
+    }
+    return sharing.isolated(survey);
   };
-  const detach = (): void => {
-    stopWatching();
-    if (!ownsDebugger()) return;
-    debuggerRun.phase = 'released';
-    if (!guest.isDestroyed() && guest.debugger.isAttached()) guest.debugger.detach();
+  const release = (owner = freeze): boolean => {
+    if (owner === undefined || freeze?.id !== owner.id) return true;
+    let refused = false;
+    if (owner.phase !== 'gone' && !guest.isDestroyed() && guest.debugger.isAttached()) {
+      try {
+        // Cleared first: the detach below reaches the listener on this stack, which must find no owner.
+        freeze = undefined;
+        guest.debugger.detach();
+      } catch {
+        // A renderer gone reads attached and throws here, but one still suspended is still frozen (ONL-3455).
+        refused = suspended(owner) && guest.debugger.isAttached();
+      }
+    }
+    if (refused) {
+      // The remembered sharing stands with it: a fresh edge every pass would schedule a wake every pass.
+      freeze = owner;
+      log('frames').warn('frame renderer kept its freeze');
+      return false;
+    }
+    freeze = undefined;
+    owner.phase = 'released';
+    owner.stopWatching();
+    return true;
+  };
+  /** The one transition a sharing observation makes: an unchanged reading schedules nothing (ONL-3455). */
+  const observeSharing = (survey: SharingSurvey): void => {
+    if (freeze === undefined || !suspended(freeze) || !activity.snapshot().paused) return;
+    const joined = !isolated(survey);
+    if (joined === (freeze.phase === 'suspended-shared')) return;
+    freeze.phase = joined ? 'suspended-shared' : 'suspended-isolated';
+    if (joined) void activity.refresh().catch(() => {});
   };
   const activity = createFrameActivity({
     isDestroyed: () => guest.isDestroyed(),
     isLoading: () => guest.isLoading(),
     // Both of `transition(true)`'s own conditions, so a pause that cannot succeed costs no capture.
     isBusy: () => guest.debugger.isAttached() || !isolated(),
+    isFrozen: () => suspended(freeze),
     thumbnail: async () => {
       if (guest.isDestroyed()) return undefined;
       // The pointer's hover state is in the picture, so without this a paused Frame shows a lit button
@@ -172,28 +247,37 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
     },
     transition: async (frozen) => {
       if (!frozen) {
-        if (!ownsDebugger()) return;
+        if (freeze === undefined) return;
         if (guest.isDestroyed() || !guest.debugger.isAttached()) {
-          debuggerRun.phase = 'released';
+          release();
           return;
         }
+        const owner = freeze;
+        let released = false;
         try {
           await within(guest.debugger.sendCommand('Debugger.disable'), 1500);
-          if (ownsDebugger() && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500);
+          if (freeze?.id !== owner.id) return;
+          owner.phase = 'resumed';
+          if (!guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500);
         } finally {
-          detach();
+          released = release(owner);
         }
+        if (!released) throw new Error('Frame renderer kept its freeze');
         return;
       }
-      if (guest.debugger.isAttached()) throw new Error('Frame debugger is busy');
+      if (freeze !== undefined || guest.debugger.isAttached()) throw new Error('Frame debugger is busy');
       if (!isolated()) throw new Error('Frame renderer is shared or capturing');
       guest.debugger.attach('1.3');
-      debuggerRun = { phase: 'attached' };
+      freezes += 1;
+      const id = freezes;
+      const owns = (): boolean => freeze?.id === id;
+      const owner: FreezeOwner = { id, stopWatching: () => {}, phase: 'attaching' };
+      freeze = owner;
       try {
         await within(guest.debugger.sendCommand('Debugger.enable'), 1500);
-        if (!ownsDebugger() || guest.isDestroyed()) throw new Error('Frame debugger detached');
+        if (!owns() || guest.isDestroyed()) throw new Error('Frame debugger detached');
         await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 0 }), 1500);
-        if (!ownsDebugger() || guest.isDestroyed()) throw new Error('Frame debugger detached');
+        if (!owns() || guest.isDestroyed()) throw new Error('Frame debugger detached');
         if (!isolated()) throw new Error('Frame renderer is shared or capturing');
         let confirm: () => void = () => {};
         let reject: (error: Error) => void = () => {};
@@ -202,10 +286,11 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
         const detached = (): void => { reject(new Error('Frame debugger detached')); };
         guest.debugger.on('message', message);
         guest.debugger.on('detach', detached);
+        owner.phase = 'suspended-isolated';
         try {
           await within(Promise.all([
             guest.debugger.sendCommand('Debugger.pause').then(() => {
-              if (ownsDebugger() && !guest.isDestroyed()) void guest.debugger.sendCommand('Runtime.evaluate', { expression: 'void 0' }).catch(() => {});
+              if (owns() && !guest.isDestroyed()) void guest.debugger.sendCommand('Runtime.evaluate', { expression: 'void 0' }).catch(() => {});
             }),
             paused,
           ]), 1500);
@@ -213,37 +298,42 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
           guest.debugger.removeListener('message', message);
           guest.debugger.removeListener('detach', detached);
         }
-        if (!ownsDebugger() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
-        const run = debuggerRun;
-        stopWatching = watchRendererSharing(snapshot => {
-          if (run !== debuggerRun || run.phase !== 'attached' || isolated(snapshot)) return;
-          run.phase = 'waking';
-          void activity.refresh().catch(() => {}).finally(() => {
-            if (run.phase === 'waking') run.phase = 'attached';
-          });
-        });
+        if (!owns() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
+        owner.stopWatching = watchRendererSharing(survey => {
+          if (owns()) observeSharing(survey);
+        }, allGuests);
       } catch (error) {
-        if (!guest.isDestroyed() && ownsDebugger() && guest.debugger.isAttached()) {
-          await within(guest.debugger.sendCommand('Debugger.disable'), 1500).catch(() => {});
-          if (ownsDebugger() && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500).catch(() => {});
+        if (!guest.isDestroyed() && owns() && guest.debugger.isAttached()) {
+          const resumed = await within(guest.debugger.sendCommand('Debugger.disable'), 1500).then(() => true, () => false);
+          if (resumed && owns()) owner.phase = 'resumed';
+          if (owns() && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500).catch(() => {});
         }
-        detach();
+        release(owner);
         throw error;
       }
     },
   });
   activities.set(guest, activity);
+  const monitored = { gone: () => guest.isDestroyed(), guests: allGuests, observeSharing };
+  monitoredActivities.add(monitored);
   guest.debugger.on('detach', () => {
-    if (!ownsDebugger()) return;
-    stopWatching();
-    debuggerRun.phase = 'released';
-    void activity.refresh().catch(() => {});
+    if (freeze === undefined) return;
+    freeze.phase = 'gone';
+    release();
+    activity.freezeLost();
   });
   guest.on('did-start-loading', () => { void activity.refresh().catch(() => {}); });
   guest.on('did-stop-loading', () => { void activity.refresh().catch(() => {}); });
+  // A renderer that is gone took its debugger with it, and no detach reaches the listener above (ONL-3455).
+  guest.on('render-process-gone', () => {
+    if (freeze !== undefined) freeze.phase = 'gone';
+    release();
+    activity.freezeLost();
+  });
   guest.on('destroyed', () => {
-    stopWatching();
-    void activity.refresh().catch(() => {});
+    release();
+    monitoredActivities.delete(monitored);
+    activity.freezeLost();
   });
   return activity;
 }

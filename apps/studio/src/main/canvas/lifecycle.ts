@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import { watchRendererSharing, RendererSharingSnapshot } from '../frames/sharing.js';
+import { sharingSurveys, watchRendererSharing, type RendererSharing, type SharingSurvey, type SurveySource } from '../frames/sharing.js';
 
 interface Attachment {
   state: { phase: 'attaching' | 'paused' | 'released' } | { phase: 'thawing'; done: Promise<void> };
@@ -12,7 +12,7 @@ interface Attachment {
 interface Suspension {
   contents: WebContents;
   attachment: Attachment;
-  isolated: (snapshot?: RendererSharingSnapshot) => boolean;
+  sharing: RendererSharing;
   thaw: () => Promise<void>;
 }
 
@@ -25,20 +25,27 @@ function forget(attachment: Attachment): void {
 }
 
 /** A renderer this cannot judge is one it must not leave paused. */
-function stillAlone(entry: Suspension, snapshot?: RendererSharingSnapshot): boolean {
+function stillAlone(entry: Suspension, survey?: SharingSurvey): boolean {
   if (entry.contents.isDestroyed()) return false;
   try {
-    return entry.isolated(snapshot);
+    return entry.sharing.isolated(survey);
   } catch {
     return false;
   }
 }
 
 /** A shell frozen while alone in its renderer can be joined later, and a paused process stalls whatever joins it (ONL-2894). */
-export function checkPageProcessSharing(): void {
-  const snapshot = new RendererSharingSnapshot();
+export function checkPageProcessSharing(surveyOf: SurveySource = sharingSurveys()): void {
   for (const entry of [...suspensions]) {
-    if (entry.attachment.holders > 0 || stillAlone(entry, snapshot)) continue;
+    let keep: boolean;
+    try {
+      keep = entry.attachment.holders > 0 || stillAlone(entry, surveyOf(entry.sharing.guests));
+    } catch {
+      // This sweep runs in a frame listener and in a transition's own `finally`, so one shell nobody can judge
+      // must cost neither the shells after it nor its caller's outcome; unjudged means thaw (ONL-3455).
+      keep = false;
+    }
+    if (keep) continue;
     suspensions.delete(entry);
     void entry.thaw().catch(() => {});
   }
@@ -55,7 +62,7 @@ async function bounded<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', isolated: (snapshot?: RendererSharingSnapshot) => boolean): Promise<void> {
+export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', sharing: RendererSharing): Promise<void> {
   const protocol = contents.debugger;
   let retained = pausedPages.get(contents);
   while (retained?.state.phase === 'thawing') {
@@ -116,12 +123,12 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       release();
       return;
     }
-    if (!isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     if (retained) return;
     await send('Page.setWebLifecycleState', { state });
     await send('Debugger.enable');
     await send('Animation.setPlaybackRate', { playbackRate: 0 });
-    if (!isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     let confirm: () => void = () => {};
     let reject: (error: Error) => void = () => {};
     const paused = new Promise<void>((resolve, fail) => { confirm = resolve; reject = fail; });
@@ -140,14 +147,14 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       protocol.removeListener('message', message);
       protocol.removeListener('detach', detached);
     }
-    if (!owns() || !isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!owns() || !sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     attachment.state = { phase: 'paused' };
     pausedPages.set(contents, attachment);
-    const suspension = { contents, attachment, isolated, thaw };
+    const suspension = { contents, attachment, sharing, thaw };
     suspensions.add(suspension);
-    attachment.stopWatching = watchRendererSharing(snapshot => {
-      if (attachment.holders === 0 && !stillAlone(suspension, snapshot)) void thaw();
-    });
+    attachment.stopWatching = watchRendererSharing((survey) => {
+      if (attachment.holders === 0 && !stillAlone(suspension, survey)) void thaw();
+    }, sharing.guests);
   } catch (error) {
     await thaw();
     throw error;

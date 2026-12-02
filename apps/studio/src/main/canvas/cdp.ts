@@ -13,7 +13,8 @@ import {
 import { messageOf } from '../errors/message.js';
 import { framesSession } from '../frames/partition.js';
 import { withFrameAwake } from '../frames/activity.js';
-import { allFrameContents, RendererSharingSnapshot } from '../frames/sharing.js';
+import { everyWebContents } from '../frames/guests.js';
+import { rendererSharing } from '../frames/sharing.js';
 import { measureSpan } from '../perf/probe.js';
 import { transitionPageLifecycle } from './lifecycle.js';
 import {
@@ -192,7 +193,7 @@ async function withGuest<T>(
 }
 
 export async function setPageLifecycleState(contents: WebContents, state: 'frozen' | 'active'): Promise<void> {
-  await transitionPageLifecycle(contents, state, (snapshot = new RendererSharingSnapshot()) => snapshot.isolated(contents, allFrameContents, 'contents'));
+  await transitionPageLifecycle(contents, state, rendererSharing(contents, everyWebContents, 'contents'));
 }
 
 export interface GuestCommandDeps {

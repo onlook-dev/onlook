@@ -36,6 +36,8 @@ export interface AgentBackend {
   readonly harness: SessionHarness;
   readonly events: readonly StudioEvent[];
   readonly isRestoringTranscript?: boolean;
+  /** How many leading rows came from the transcript unchanged, so a save appends under them (ONL-3441). */
+  readonly storedRows?: number;
   readonly isStreaming: boolean;
   readonly needsAttention?: boolean;
   readonly questionParkedSince?: number;

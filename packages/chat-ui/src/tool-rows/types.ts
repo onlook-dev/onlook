@@ -39,6 +39,10 @@ export interface ToolRowsStrings {
   commandsVerb: { running: string; done: string };
   /** `{count}` — how many steps a condensed run of tool calls took, e.g. `5 steps`. */
   stepsDone: string;
+  /** `{count}` and `{failed}` — a finished run where something failed, never fewer than two steps. */
+  stepsFailed: string;
+  /** `{count}` and `{failed}` — the same run while a later step is still going. */
+  stepsRunningFailed: string;
   /** `{count}` — the grouped-files remainder, e.g. `+2 more`. */
   overflow: string;
   /** `{count}` — a file detail's second line, e.g. `128 lines`. */
