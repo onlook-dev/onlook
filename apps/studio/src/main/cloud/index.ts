@@ -423,12 +423,13 @@ export async function disposeOnlook(): Promise<void> {
   session.dispose();
   account.dispose();
   launchSession?.dispose();
-  launchActivity?.dispose();
+  const activityFlushed = launchActivity?.dispose();
   supersedePending();
   unsubscribeTokens?.();
   unsubscribeState?.();
   unsubscribeSignIn?.();
   await client.close();
+  await activityFlushed;
 }
 
 function isSurveyAnswer(value: unknown): value is SurveyAnswer {
