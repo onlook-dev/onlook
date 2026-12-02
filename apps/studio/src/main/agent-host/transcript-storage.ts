@@ -8,15 +8,13 @@ import { EventImageRoots } from '../images/event-roots.js';
 import { canWriteStateFile, eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
 import type { SessionHarness } from './backend.js';
 import { isStoredHarness, STORED_HARNESSES } from './harness.js';
-import { transcriptKey, type ProjectTranscripts } from './transcript-protocol.js';
+import { hasAgentAnswer, transcriptKey, type ProjectTranscripts } from './transcript-protocol.js';
 import { appendJournal, compactCompletedBlocks, completedPrefix, readJournal, type JournalTransaction } from './transcript-journal.js';
 
 /** Unchanged on purpose: the journal rides beside the checkpoint so a build without it still reads the chat (ONL-3441). */
 const TRANSCRIPT_FILE_VERSION = 1;
 const PROJECT_QUARANTINE = /^[a-f0-9]{64}\.json\.corrupt-[a-f0-9-]+$/;
 const CORRUPT_JOURNAL: ReadonlySet<string> = new Set(['invalid transcript journal', 'transcript journal is out of sequence']);
-/** The journal is the only copy of its rows for a build that ignores it, so it never grows past this. */
-const JOURNAL_COMPACT_BYTES = 1 << 20;
 
 function transcriptProjectPaths(root: string, cwd: string): string[] {
   const path = transcriptFilePath(root, cwd);
@@ -340,6 +338,13 @@ export class TranscriptStorage {
     return folded;
   }
 
+  /** Answered here: handing a whole chat over to ask which runtime ran in it holds the window (ONL-3441). */
+  answered(cwd: string): SessionHarness[] {
+    this.initialise();
+    const project = this.loadProject(cwd);
+    return STORED_HARNESSES.filter(harness => hasAgentAnswer(project.byHarness[harness] ?? []));
+  }
+
   all(): Record<string, StudioEvent[]> {
     this.initialise();
     const result: Record<string, StudioEvent[]> = {};
@@ -427,8 +432,9 @@ export class TranscriptStorage {
     this.replaceRoots(cwd, harness, []);
     this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: 0, output: 0, held: 0 });
     // That record makes the clear durable but only hides the rows behind it; handing the Project's
-    // history to the checkpoint is what takes the cleared chat out of the file (ONL-3441).
-    this.checkpointProject(cwd, project, new Set([harness]));
+    // history to the checkpoint is what takes the cleared chat out of the file. Every drawer from
+    // scratch: the file this writes is the other chat's only copy once the journal goes (ONL-3441).
+    this.checkpointProject(cwd, project, new Set(STORED_HARNESSES));
     this.dirty.delete(cwd);
   }
 
@@ -556,7 +562,11 @@ export class TranscriptStorage {
       if (prefix.through === cursor.input && cursor.phase === 'ready' && prefix.stranded <= cursor.held) continue;
       due.push({ harness, output: cursor.output, prefix });
     }
-    if (due.length === 0) return;
+    // Records a fold could not absorb earlier: the save that answers next must not call them saved (ONL-3441).
+    if (due.length === 0) {
+      if ((this.journals.get(cwd)?.length ?? 0) > 0) this.checkpointProject(cwd, project, new Set());
+      return;
+    }
     // A whole drawer rewritten over records that already hold it goes to the checkpoint, which absorbs
     // the journal: appended, every launch's restore would add another copy of the chat (ONL-3441).
     if (due.some(entry => entry.output === 0) && (this.journals.get(cwd)?.length ?? 0) > 0) {
@@ -571,7 +581,10 @@ export class TranscriptStorage {
         output: entry.output + entry.prefix.events.length, held: entry.prefix.stranded,
       });
     }
-    if ((this.journals.get(cwd)?.length ?? 0) >= JOURNAL_COMPACT_BYTES) this.checkpointProject(cwd, project, new Set());
+    // A build that ignores the journal reads the checkpoint alone, so every record this save appends
+    // is folded into it before the save answers: a crash never leaves a completed row in the journal
+    // only. The record is what survives a crash between the two writes (ONL-3441).
+    this.checkpointProject(cwd, project, new Set());
   }
 
   /** Folds every journal into its checkpoint, so a clean quit leaves the whole chat in the one file. */

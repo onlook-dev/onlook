@@ -42,6 +42,7 @@ parent.on('message', (request: TranscriptRequest) => {
     let value: unknown;
     switch (operation.kind) {
       case 'read': value = storage.read(operation.cwd, operation.harness); break;
+      case 'answered': value = storage.answered(operation.cwd); break;
       case 'all': value = { transcripts: storage.all(), ...roots() }; break;
       case 'roots': value = roots(); break;
       case 'patch':

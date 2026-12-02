@@ -28,12 +28,17 @@ function persistence(): TranscriptClient {
   return client;
 }
 
+/** The tests' reader, and the last synchronous one: a session restores through `restoredTranscript` (ONL-3441). */
 export function readTranscript(cwd: string, harness: SessionHarness): StudioEvent[] {
   return persistence().read(projectPath(cwd), harness);
 }
 
 export function restoredTranscript(cwd: string, harness: SessionHarness): Promise<StudioEvent[]> {
   return persistence().readRestore(projectPath(cwd), harness);
+}
+
+export function answeredTranscripts(cwd: string): Promise<SessionHarness[]> {
+  return persistence().answered(projectPath(cwd));
 }
 
 export function writeTranscript(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0): void {
@@ -62,6 +67,7 @@ export function reopenProjectTranscripts(cwd: string): void {
   canonicalProjects.set(cwd, path);
 }
 
+/** The tests' reader for every Project at once; nothing in the app needs them all (ONL-3441). */
 export function readAllTranscripts(): Record<string, StudioEvent[]> {
   return persistence().all();
 }

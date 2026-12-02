@@ -4,6 +4,7 @@ import type { SessionHarness } from './backend.js';
 
 export type TranscriptOperation =
   | { kind: 'read'; cwd: string; harness: SessionHarness }
+  | { kind: 'answered'; cwd: string }
   | { kind: 'all' }
   | { kind: 'roots' }
   | { kind: 'patch'; cwd: string; harness: SessionHarness; start: number; events: StudioEvent[]; revision: number }
@@ -40,4 +41,9 @@ export interface ProjectTranscripts {
 
 export function transcriptKey(cwd: string, harness: SessionHarness): string {
   return `${cwd}::${harness}`;
+}
+
+/** `text.start`, not `text.end`: a Claude turn can end with its last block never closed. */
+export function hasAgentAnswer(events: readonly StudioEvent[]): boolean {
+  return events.some((event) => event.type === 'text.start' || event.type === 'tool.start');
 }

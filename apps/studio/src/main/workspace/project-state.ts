@@ -3,6 +3,7 @@ import { canClearProjectCaptures, clearProjectCaptures, reopenProjectCaptures } 
 import { forgetArchivedChats, readArchivedChats } from '../agent-host/chat-history.js';
 import { STORED_HARNESSES } from '../agent-host/harness.js';
 import { forgetProjectPreferences, reopenProjectPreferences } from '../agent-host/preferences.js';
+import { forgetProjectHarness } from '../agent-host/project-harness.js';
 import { forgetProjectOpened } from '../agent-host/project-opened.js';
 import { forgetProjectSessions, reopenProjectSessions, storedAppServerThread } from '../agent-host/sessions.js';
 import { forgetProjectTranscripts, reopenProjectTranscripts } from '../agent-host/transcript.js';
@@ -78,6 +79,7 @@ export function forgetProjectState(cwd: string, spellings = pathSpellings(cwd)):
     forgetProjectPreferences(spelling);
     forgetGitStatusRow(spelling);
     forgetProjectTranscripts(spelling);
+    forgetProjectHarness(spelling);
     forgetProjectSessions(spelling);
     for (const harness of STORED_HARNESSES) {
       forgetArchivedChats(spelling, harness);

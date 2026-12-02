@@ -10,12 +10,14 @@ import {
   makeWorkspaceRoot,
   restoreWorkspaceRoot,
 } from '@studio/fixtures';
-import type { WorkspaceCreated } from '@studio/events';
+import type { StudioEvent, WorkspaceCreated } from '@studio/events';
 import { MEASUREMENT_FIXTURES, row as fixtureRow } from '@studio/git-ui/measurement-fixtures';
 import { readComposerDraft, resetComposerDraftsCache, writeComposerDraft } from '../drafts/state.js';
 import { defaultPreference, preferenceFor, rememberDefault, rememberModelChoice, resetPreferencesCache } from '../agent-host/preferences.js';
 import { archiveChat, readArchivedChats, resetChatHistoryCache } from '../agent-host/chat-history.js';
 import { capturePath, openCapture } from '../agent-host/appserver/capture.js';
+import { selectedHarness } from '../agent-host/appserver/index.js';
+import { prefetchProjectHarness, projectHarness } from '../agent-host/project-harness.js';
 import { gitStatusRowFor, resetGitStatusCache, writeGitStatusRow } from '../git-status/store.js';
 import { flushAllDomains } from '../state/store.js';
 import { flushLocation, readWindows, resetLocationCache, setLocation, writeWindows } from '../location/state.js';
@@ -42,6 +44,7 @@ import { importWorktreeAt } from './import.js';
 import { type RemoveProjectDeps, teardownProject } from './remove.js';
 import { forgetProjectState } from './project-state.js';
 import {
+  knownProject,
   listWorkspaces,
   forgetProject,
   rememberProject,
@@ -751,6 +754,28 @@ describe('the stores a Remove forgets', () => {
     expect(readComposerDraft(worktree).text).toBe('fresh');
   });
 
+  it('does not hand a Project registered where a removed one ran the runtime that answered there', async () => {
+    useOwnWorkspaceRoot('reregistered-harness');
+    const worktree = workspacePathFor('fixture/app', 'teal-skylark');
+    mkdirSync(worktree, { recursive: true });
+    remember({ workspacePath: worktree });
+    writeTranscript(worktree, 'appserver', [
+      { type: 'text.start', blockId: 'b1', sessionId: 's', cwd: worktree, eventId: 'e1', seq: 1, ts: 0 },
+      { type: 'text.end', blockId: 'b1', text: 'an answer', sessionId: 's', cwd: worktree, eventId: 'e2', seq: 2, ts: 0 },
+    ] as StudioEvent[]);
+    await flushTranscripts();
+    await prefetchProjectHarness(worktree);
+    expect(projectHarness(worktree)).toBe('codex');
+
+    forgetProjectState(worktree);
+    forgetProject(worktree);
+    remember({ workspacePath: worktree });
+    // The chats that answered are gone, so the Project registered here now follows the default.
+    await prefetchProjectHarness(worktree);
+    expect(projectHarness(worktree)).toBe(selectedHarness());
+    expect(knownProject(worktree)?.harness).toBeUndefined();
+  });
+
   it('reopens a deterministic copied bucket after rollback before it was ever registered', async () => {
     useOwnWorkspaceRoot('same-path-copy-rollback');
     const repoIdentity = 'copied/rollback-feedback';
@@ -893,7 +918,7 @@ describe('the stores a Remove forgets', () => {
     expect(readTranscript(worktree, 'claude')[0]).toMatchObject({ text: 'new conversation' });
     expect(readTranscript(canonical, 'appserver')[0]).toMatchObject({ text: 'new codex conversation' });
     expect(readTranscript(sibling, 'claude')[0]).toMatchObject({ text: 'sibling' });
-    expect(readFileSync(`${transcriptFilePath(stateRoot(), canonical)}l`, 'utf8')).toContain('new conversation');
+    expect(readFileSync(transcriptFilePath(stateRoot(), canonical), 'utf8')).toContain('new conversation');
   });
 
   it('allows removing and re-importing a linked worktree at its original path', async () => {

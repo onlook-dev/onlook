@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -256,9 +256,9 @@ test('real append failure remains pending and retries without acknowledging lost
   const client = new TranscriptClient(root, workerUrl, (error) => failures.push(error));
   client.write(cwd, 'claude', rows(3));
   await client.flush();
+  // The fold absorbed the first save's record, so the journal the next one needs is in the way.
   const path = `${transcriptFilePath(root, cwd)}l`;
-  const before = readFileSync(path, 'utf8');
-  rmSync(path);
+  assert.equal(existsSync(path), false);
   mkdirSync(path);
   client.write(cwd, 'claude', rows(4));
   await assert.rejects(client.flush());
@@ -266,7 +266,6 @@ test('real append failure remains pending and retries without acknowledging lost
   assert.equal(client.status().pendingProjects, 1);
   assert.ok(failures.length > 0);
   rmSync(path, { recursive: true });
-  writeFileSync(path, before);
   try {
     await client.flush();
     assert.equal(client.status().pendingProjects, 0);

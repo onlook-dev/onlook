@@ -198,8 +198,12 @@ export class EventLog {
   private readonly streamedBlocks = new Map<string, { kind: BlockKind; firstDelta: number; text: string }>();
 
   private readonly toolCalls = new Map<string, ToolCall>();
-  /** Names and outcomes only, kept past a turn's pruning so a late announce is answered the same either side of one (ONL-3441). */
-  private readonly terminalToolCalls = new Map<string, { name: string; outcome: ToolStatus | 'sign-in' }>();
+  /**
+   * Names and outcomes only, kept past a turn's pruning so a late announce is answered the same either
+   * side of one. `settled` is false for the cancellation a restore assumes for a row left open, which
+   * the session may still replace with what really became of the call (ONL-3441).
+   */
+  private readonly terminalToolCalls = new Map<string, { name: string; outcome: ToolStatus | 'sign-in'; settled: boolean }>();
   readonly unmappedTypes = new Map<string, number>();
 
   private readonly openBlocks = new Map<string, string>();
@@ -324,8 +328,9 @@ export class EventLog {
     }
     // A row persisted open would spin forever; nothing in this session ends it.
     for (const [toolCallId, { name, kind }] of open) {
-      // Named before its row, which is what carries the name into the terminal registry (ONL-3441).
-      this.noteTerminalCall(toolCallId, 'canceled', name);
+      // Named before its row, which is what carries the name into the terminal registry. Unsettled:
+      // nothing ended this call, so a session that replays it still says what became of it (ONL-3441).
+      this.noteTerminalCall(toolCallId, 'canceled', name, false);
       this.push({
         type: 'tool.end',
         toolCallId,
@@ -337,8 +342,8 @@ export class EventLog {
   }
 
   /** Every terminal row, however it reached the log: restored, synthesised by a restore, or written by `endTool` (ONL-3441). */
-  private noteTerminalCall(toolCallId: string, outcome: ToolStatus | 'sign-in', name?: string): void {
-    this.terminalToolCalls.set(toolCallId, { name: name ?? this.toolName(toolCallId) ?? 'unknown', outcome });
+  private noteTerminalCall(toolCallId: string, outcome: ToolStatus | 'sign-in', name?: string, settled = true): void {
+    this.terminalToolCalls.set(toolCallId, { name: name ?? this.toolName(toolCallId) ?? 'unknown', outcome, settled });
   }
 
   /** An open block holds its chunks and reaches no transcript, so nothing that stops a turn may leave one open (ONL-3441). */
@@ -689,7 +694,7 @@ export class EventLog {
   }
 
   hasEnded(toolCallId: string): boolean {
-    return this.terminalToolCalls.has(toolCallId) || this.toolCalls.get(toolCallId)?.phase === 'ending';
+    return this.terminalToolCalls.get(toolCallId)?.settled === true || this.toolCalls.get(toolCallId)?.phase === 'ending';
   }
 
   toolName(toolCallId: string): string | undefined {
@@ -717,20 +722,27 @@ export class EventLog {
     },
   ): boolean {
     const call = this.toolCalls.get(toolCallId);
-    const outcome = this.terminalToolCalls.get(toolCallId)?.outcome;
+    const terminal = this.terminalToolCalls.get(toolCallId);
     const gathering = call?.phase === 'provisional' || call?.phase === 'active';
     // A row the chat already shows never starts again: a later announce only refreshes it (ONL-3441).
-    if (call !== undefined || outcome !== undefined) {
-      if (outcome === 'sign-in') return false;
+    if (call !== undefined || terminal !== undefined) {
+      if (terminal?.outcome === 'sign-in') return false;
       if (opts.provisional) return false;
-      // No status from a late announcer (it downgrades `in_progress` to `pending`), except the
-      // first real one after a provisional row, and never after `tool.end` (it resurrects a canceled row).
-      const claimsLifecycle = call?.phase === 'provisional';
+      // No status from a late announcer (it downgrades `in_progress` to `pending`), except the first real
+      // one after a provisional row, and the one that takes a row back off a restore's assumed cancellation.
+      const claimsLifecycle = call?.phase === 'provisional' || terminal?.settled === false;
       const refreshed = this.presentTool(name, input);
       if (gathering) {
         this.toolCalls.set(toolCallId, { ...call, phase: 'active', startedAt: call.startedAt ?? Date.now(), input, presentation: refreshed });
         if (FRAME_INSPECTION_TOOLS.has(refreshed.name)) this.tallyCounts.attemptedFrameInspection = true;
         if (this.toolCallKinds.has(toolCallId)) this.classifyToolCall(toolCallId, refreshed.name);
+      } else if (terminal?.settled === false) {
+        // Running again, in the row the chat already shows: what ends it is what the session saw happen.
+        this.toolCalls.set(toolCallId, {
+          phase: 'active', name: terminal.name, approvalOnly: opts.approvalOnly ?? false,
+          input, presentation: refreshed, startedAt: Date.now(), waitedMs: 0,
+        });
+        this.terminalToolCalls.delete(toolCallId);
       }
       this.noteSubagentCall(toolCallId, opts.parentToolUseId ?? opts.agentId);
       this.push({
@@ -784,8 +796,9 @@ export class EventLog {
     // Terminal-once: after a deny the SDK synthesizes a `tool_result` that would map to `failed` over `denied`.
     const call = this.toolCalls.get(toolCallId);
     if (call?.phase === 'ended' || call?.phase === 'ending') return;
-    if (call === undefined && this.terminalToolCalls.has(toolCallId)) return;
-    const name = call?.name ?? 'unknown';
+    // A restore's assumed cancellation is the exception: what really became of the call lands over it.
+    if (call === undefined && this.hasEnded(toolCallId)) return;
+    const name = call?.name ?? this.toolName(toolCallId) ?? 'unknown';
     if (call !== undefined) this.toolCalls.set(toolCallId, { ...call, phase: 'ending' });
     let signInMessage: string | undefined;
     try {

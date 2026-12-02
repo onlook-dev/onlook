@@ -179,6 +179,16 @@ export class TranscriptClient {
     }
   }
 
+  /** Which saved chats an agent answered in, as an answer rather than as the chats themselves (ONL-3441). */
+  async answered(cwd: string): Promise<SessionHarness[]> {
+    try {
+      return await this.post({ kind: 'answered', cwd }) as SessionHarness[];
+    } catch (error) {
+      this.unreadable(cwd, error);
+      return [];
+    }
+  }
+
   /** The restored rows are the saved rows, so the save that follows them appends (ONL-3441). */
   private adopted(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored: number): Snapshot | undefined {
     if (stored <= 0 || stored > events.length) return undefined;

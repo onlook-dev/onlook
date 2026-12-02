@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { readWithoutJournal } from './checkpoint-reader.test-support.js';
 import { EventLog } from './event-log.js';
 import { TranscriptClient } from './transcript-client.js';
 import type { TranscriptOperation, TranscriptRoots } from './transcript-protocol.js';
@@ -286,6 +287,35 @@ it('keeps a prompt sent mid-reply when nothing ever ends that reply', async () =
   expect(foldSessionState(saved).items.map(item => item.kind)).toEqual(['assistant-text', 'user']);
 });
 
+it('hands a force-quit chat to a build that reads only the checkpoint', async () => {
+  const path = transcriptFilePath(root, canonicalPath(project));
+  const log = new EventLog({ sessionId: 'killed', cwd: project, emit: event => {
+    if (event.type !== 'text.delta' && event.type !== 'thinking.delta') writeTranscript(project, 'claude', log.events, log.storedRows);
+  } });
+  log.push({ type: 'turn.started', turnId: 't1' });
+  log.push({ type: 'message.user', turnId: 't1', text: 'Make the header sticky.' });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  for (let index = 0; index < 50; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  log.push({ type: 'text.end', blockId: 'b1', text: '' });
+  log.push({ type: 'tool.start', toolCallId: 'c1', name: 'Edit', kind: 'edit', title: 'Edit', status: 'in_progress', input: { file_path: join(project, 'header.tsx') }, source: 'assistant' });
+  log.push({ type: 'tool.end', toolCallId: 'c1', status: 'completed', result: 'one line changed' });
+  log.push({ type: 'message.user', turnId: 't2', text: 'And the footer.' });
+  log.push({ type: 'text.start', blockId: 'b2' });
+  for (let index = 0; index < 50; index += 1) log.push({ type: 'text.delta', blockId: 'b2', delta: 'more ' });
+  // Acknowledged, and then the app is killed: no clean quit, with a reply still streaming.
+  await flushTranscripts();
+
+  const seen = readWithoutJournal(path);
+  // Every finished row, and nothing of the reply still streaming: its chunks were never durable.
+  expect(seen.map(event => event.type)).toEqual([
+    'turn.started', 'message.user', 'text.start', 'text.end', 'tool.start', 'tool.end', 'message.user',
+  ]);
+  expect(seen.filter(event => event.type === 'text.delta')).toEqual([]);
+  expect(seen.at(3)).toMatchObject({ type: 'text.end', text: 'word '.repeat(50) });
+  expect(seen.at(-1)).toMatchObject({ type: 'message.user', text: 'And the footer.' });
+  expect(foldSessionState(seen).items.map(item => item.kind)).toEqual(['user', 'assistant-text', 'tools', 'user']);
+});
+
 it('appends to the chat a launch opened instead of rewriting it', async () => {
   const path = transcriptFilePath(root, canonicalPath(project));
   const first = new EventLog({ sessionId: 'first', cwd: project, emit: event => {
@@ -312,11 +342,13 @@ it('appends to the chat a launch opened instead of rewriting it', async () => {
   } });
   second.restore(restored);
   expect(second.storedRows).toBe(restored.length);
+  // The save a restore makes, the way the open does it.
+  writeTranscript(project, 'claude', second.events, second.storedRows);
+  await flushTranscripts();
+  // Opening the chat rewrote nothing: the saved file is byte for byte what the launch read.
+  expect(readFileSync(path, 'utf8')).toBe(checkpoint);
   second.push({ type: 'message.user', turnId: 't21', text: 'One more change.' });
   await flushTranscripts();
-  // Opening the chat rewrote nothing: the checkpoint is byte for byte what the launch read.
-  expect(readFileSync(path, 'utf8')).toBe(checkpoint);
-  expect(readFileSync(`${path}l`, 'utf8').trim().split('\n')).toHaveLength(1);
   resetTranscriptCache();
   const saved = readTranscript(project, 'claude');
   expect(saved).toHaveLength(81);

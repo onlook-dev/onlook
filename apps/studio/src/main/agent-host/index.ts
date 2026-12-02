@@ -213,13 +213,17 @@ import { saveAttachment } from '../images/save-attachment.js';
 import type { AgentBackend, BackendState, ModelPick } from './backend.js';
 import { SessionMap } from './session-map.js';
 import { codexRoot, createAppServerSession, selectedHarness } from './appserver/index.js';
-import { bindProjectHarness, hasAgentAnswer, projectHarness } from './project-harness.js';
+import { bindProjectHarness, prefetchProjectHarness, projectHarness } from './project-harness.js';
+import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
 import { devSwitches } from '../env/dev-switches.js';
 
 const logger = log('agent-host');
 
 const CODEX_REFUSED: AgentConnection = { status: 'unauthenticated', harness: 'codex' };
+
+/** A restore reaches the chat in sends this size: one send of a long chat holds the window while it is serialised (ONL-3441). */
+const RESTORED_ROWS_PER_SEND = 1_000;
 
 /** A `replaced` stop keeps the pen loaded: the view stays open, and it reads a draft once per landing, so one written now is never read back (ONL-2294). */
 // `revived` is the only stop the user did not ask for, so it is the only one a pending setup outlives (ONL-3343).
@@ -399,7 +403,6 @@ export class AgentHost {
       }
       return;
     }
-    if (own !== undefined) this.flushRestoration(own);
     if (!own?.isRestoringTranscript) noteSetupEvent(event);
     if (own !== undefined && event.type === 'session.settings' && event.connectors !== undefined) {
       if (event.connectors === null) this.connectorInventories.delete(own);
@@ -413,7 +416,11 @@ export class AgentHost {
       if (properties !== undefined) capture('connector_tool_used', properties);
     }
     this.notifications.observe(event, own);
-    views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
+    // Into the restore's own sends while one is still crossing: a session pushes its first live row in the
+    // same task as the restore, and the chat must not show it above the conversation it continues (ONL-3441).
+    const restoring = own === undefined ? undefined : this.restorations.get(own);
+    if (restoring !== undefined) restoring.push(event);
+    else views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
     if (event.cwd !== undefined) {
       this.frameQuotes.observe(event.cwd, event);
       if (event.type === 'permission.requested') noteSetupParked(event.cwd, 1);
@@ -441,11 +448,22 @@ export class AgentHost {
     if (!streamedChunk && !own?.isRestoringTranscript) scheduleGc();
   }
 
+  /** Sends what fits and comes back for the rest, so no one send holds the window with a whole conversation. */
   private flushRestoration(own: AgentBackend): void {
     const events = this.restorations.get(own);
     if (events === undefined) return;
+    if (this.superseded.has(own)) {
+      this.restorations.delete(own);
+      return;
+    }
+    if (events.length > RESTORED_ROWS_PER_SEND) {
+      views.routeTo(own.cwd, IPC_EMIT.agentEvents, events.splice(0, RESTORED_ROWS_PER_SEND));
+      setImmediate(() => {
+        if (this.restorations.get(own) === events) this.flushRestoration(own);
+      });
+      return;
+    }
     this.restorations.delete(own);
-    if (this.superseded.has(own)) return;
     views.routeTo(own.cwd, IPC_EMIT.agentEvents, events);
     writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     scheduleGc();
@@ -888,6 +906,7 @@ export class AgentHost {
     if (this.probeRun.phase === 'stopped') return this.machine;
     if (!probeIsInvited()) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
+      await prefetchProjectHarness(cwd);
       const harness = projectHarness(cwd);
       let connection: AgentConnection;
       try {
@@ -1378,6 +1397,8 @@ export class AgentHost {
     // Here, not in `projects:open`: two entries skip that channel (ONL-1913).
     noteWorkspaceOpened(cwd);
 
+    // Before the choice, so a Project from before the Harness field reads its history off this thread (ONL-3441).
+    await prefetchProjectHarness(cwd);
     const harness = storedHarness(projectHarness(cwd));
     await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
 
@@ -2045,6 +2066,7 @@ export function diagnosticArtifactTool(request: DebugArtifactToolRequest): Promi
 
 /** A fresh start clears the stored transcript (ONL-1913), so cooling asks this before it frees anything (ONL-2210). */
 export async function sessionResumable(cwd: string): Promise<boolean> {
+  await prefetchProjectHarness(cwd);
   const harness = storedHarness(projectHarness(cwd));
   if (harness === 'appserver') return storedAppServerThread(cwd) !== undefined;
   const plan = await planSession(cwd);
