@@ -87,6 +87,23 @@ describe('owned transcript reads', () => {
     } finally { await session.close(); }
   });
 
+  it('reads again when another live gap arrives beyond the snapshot watermark', async () => {
+    const session = await mountSession();
+    try {
+      await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+      await act(async () => session.emit(streamEvent(3, 'B')));
+      await act(async () => session.emit(streamEvent(5, 'D')));
+      await act(async () => session.reads[1]!.settle({ ...snapshot('session', 'codex'), events: [streamEvent(2, 'A'), streamEvent(3, 'B')], lastSeq: 3 }));
+      expect(session.requests).toEqual([{ sinceSeq: 0 }, { sinceSeq: 1 }, { sinceSeq: 3 }]);
+      expect(session.current().state.items[0]).toMatchObject({ text: 'AB' });
+      await act(async () => session.emit(streamEvent(4, 'C')));
+      await act(async () => session.reads[2]!.settle({ ...snapshot('session', 'codex'), events: [streamEvent(4, 'C'), streamEvent(5, 'D')], lastSeq: 5 }));
+      expect(session.current().state.items[0]).toMatchObject({ text: 'ABCD' });
+      expect(session.current().state.lastSeq).toBe(5);
+      expect(session.requests.length).toBe(3);
+    } finally { await session.close(); }
+  });
+
   it('releases a rejected gap read and ignores a delayed answer after a reset', async () => {
     const session = await mountSession();
     try {
@@ -180,33 +197,61 @@ it('ignores a shown presence answer after cleanup', async () => {
 
 it('cancels a pending visible flush on a host tab switch and ignores its stale callbacks', async () => {
   let nextFrame = 0;
+  let nextTimer = 0;
   let reads = 0;
   const frames = new Map<number, FrameRequestCallback>();
+  const timers = new Map<ReturnType<typeof setTimeout>, () => void>();
   const originalFrame = globalThis.requestAnimationFrame;
   const originalCancel = globalThis.cancelAnimationFrame;
+  const originalTimeout = globalThis.setTimeout;
+  const originalClear = globalThis.clearTimeout;
   globalThis.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
   globalThis.cancelAnimationFrame = id => { frames.delete(id); };
-  const session = await mountSession();
+  globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== 50) return originalTimeout(callback, delay, ...args);
+    const id = --nextTimer as unknown as ReturnType<typeof setTimeout>;
+    timers.set(id, () => callback(...args));
+    return id;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((id: Parameters<typeof clearTimeout>[0]) => {
+    if (!timers.delete(id as unknown as ReturnType<typeof setTimeout>)) originalClear(id);
+  }) as typeof clearTimeout;
+  let mounted: Awaited<ReturnType<typeof mountSession>> | undefined;
   try {
+    const session = await mountSession();
+    mounted = session;
     await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+    await act(async () => [...frames.values()].forEach(callback => callback(0)));
     await act(async () => session.emit({ ...streamEvent(2), get delta() { reads += 1; return 'Held'; } }));
     const stale = [...frames.values()];
+    const staleTimers = [...timers.values()];
+    const scheduled = { frames: [...frames.keys()], timers: [...timers.keys()] };
+    await act(async () => session.show({ isOnScreen: true }));
+    expect({ frames: [...frames.keys()], timers: [...timers.keys()] }).toEqual(scheduled);
     await act(async () => session.show({ isOnScreen: false }));
-    await act(async () => stale.forEach(callback => callback(0)));
+    await act(async () => { stale.forEach(callback => callback(0)); staleTimers.forEach(callback => callback()); });
     expect(reads).toBe(0);
     expect(frames.size).toBe(0);
+    expect(timers.size).toBe(0);
     await act(async () => {
       session.show({ isOnScreen: true });
       stale.forEach(callback => callback(0));
+      staleTimers.forEach(callback => callback());
     });
     expect(reads).toBe(0);
-    await act(async () => [...frames.values()].forEach(callback => callback(0)));
+    await act(async () => [...timers.values()].forEach(callback => callback()));
     expect(reads).toBe(1);
+    expect(frames.size).toBe(0);
+    expect(timers.size).toBe(0);
     expect(session.current().state.items[0]).toMatchObject({ text: 'Held' });
   } finally {
-    await session.close();
-    globalThis.requestAnimationFrame = originalFrame;
-    globalThis.cancelAnimationFrame = originalCancel;
+    try { await mounted?.close(); }
+    finally {
+      globalThis.requestAnimationFrame = originalFrame;
+      globalThis.cancelAnimationFrame = originalCancel;
+      globalThis.setTimeout = originalTimeout;
+      globalThis.clearTimeout = originalClear;
+    }
   }
 });
 

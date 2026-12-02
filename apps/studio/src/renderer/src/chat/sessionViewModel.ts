@@ -1,4 +1,4 @@
-import { createSessionProjection, emptyState, type SessionState, type StudioEvent } from '@studio/events';
+import { createSessionProjection, emptyState, type AgentSnapshot, type SessionState, type StudioEvent } from '@studio/events';
 
 interface Read {
   id: number;
@@ -7,6 +7,7 @@ interface Read {
 }
 
 type Admission = { phase: 'ready' } | { phase: 'reading'; request: Read; pending: StudioEvent[] };
+type Completion = { phase: 'stale' | 'ready' } | { phase: 'reading'; request: Read };
 
 export class SessionViewModel {
   private projection = createSessionProjection();
@@ -63,19 +64,26 @@ export class SessionViewModel {
     return this.admission.phase === 'reading' && this.admission.request.id === gap?.id ? gap : undefined;
   }
 
-  finish(request: Read, sessionId: string | undefined, events: readonly StudioEvent[]): boolean {
-    if (this.admission.phase !== 'reading' || this.admission.request.id !== request.id) return false;
-    if (request.sessionId !== undefined && sessionId !== request.sessionId) return false;
+  finish(request: Read, snapshot?: Pick<AgentSnapshot, 'sessionId' | 'events' | 'lastSeq'>): Completion {
+    if (this.admission.phase !== 'reading' || this.admission.request.id !== request.id) return { phase: 'stale' };
+    if (snapshot && request.sessionId !== undefined && snapshot.sessionId !== request.sessionId) return { phase: 'stale' };
     const pending = this.admission.pending;
     this.admission = { phase: 'ready' };
-    const currentSession = request.sessionId ?? pending.at(-1)?.sessionId ?? sessionId;
+    const currentSession = request.sessionId ?? pending.at(-1)?.sessionId ?? snapshot?.sessionId;
     if (currentSession !== this.sessionId) this.reset(currentSession);
     const merged = new Map<number, StudioEvent>();
-    for (const event of [...events, ...pending]) {
+    for (const event of [...(snapshot?.events ?? []), ...pending]) {
       if (event.sessionId === currentSession && event.seq > this.state.lastSeq) merged.set(event.seq, event);
     }
-    this.apply([...merged.values()].sort((first, second) => first.seq - second.seq));
-    return true;
+    const ordered = [...merged.values()].sort((first, second) => first.seq - second.seq);
+    if (!snapshot) {
+      this.apply(ordered);
+      return { phase: 'ready' };
+    }
+    const throughSeq = snapshot.sessionId === currentSession ? snapshot.lastSeq : this.state.lastSeq;
+    this.apply(ordered.filter(event => event.seq <= throughSeq));
+    const next = this.append(ordered.filter(event => event.seq > throughSeq));
+    return next ? { phase: 'reading', request: next } : { phase: 'ready' };
   }
 
   private apply(events: readonly StudioEvent[]): void {

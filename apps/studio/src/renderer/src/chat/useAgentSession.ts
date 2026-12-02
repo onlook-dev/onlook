@@ -127,7 +127,7 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   const [sessionCwd, setSessionCwd] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    let presence: 'unknown' | 'shown' | 'hidden' | 'disposed' = 'unknown';
+    let presence: 'shown' | 'hidden' | 'disposed' = 'hidden';
     const model = new SessionViewModel();
     const pending: StudioEvent[] = [];
     const answers: (() => void)[] = [];
@@ -158,14 +158,13 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
     document.addEventListener('visibilitychange', scheduler.visibilityChanged);
     const onScreen = mirror({
       name: ['chat', 'tab presence read'],
-      read: async () => {
-        try { return await studio().tabOnScreen(); }
-        finally { if (presence === 'unknown') presence = 'hidden'; }
-      },
+      read: async () => await studio().tabOnScreen(),
       subscribe: (listener) => studio().onTabOnScreen(listener),
       apply: ({ isOnScreen }) => {
         if (presence === 'disposed') return;
-        presence = isOnScreen ? 'shown' : 'hidden';
+        const next = isOnScreen ? 'shown' : 'hidden';
+        if (presence === next) return;
+        presence = next;
         scheduler.visibilityChanged();
       },
     });
@@ -178,13 +177,15 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
         if (disposed) return undefined;
         answers.push(() => {
           reads.delete(request.id);
-          if (!model.finish(request, snapshot.sessionId, snapshot.events)) model.finish(request, request.sessionId, []);
+          const completed = model.finish(request, snapshot);
+          if (completed.phase === 'stale') model.finish(request);
+          else if (completed.phase === 'reading') void read(completed.request);
         });
         scheduler.schedule();
         return snapshot;
       } catch {
         if (!disposed) {
-          answers.push(() => { reads.delete(request.id); model.finish(request, request.sessionId, []); });
+          answers.push(() => { reads.delete(request.id); model.finish(request); });
           scheduler.schedule();
         }
         return undefined;
