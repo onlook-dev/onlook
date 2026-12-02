@@ -5,6 +5,14 @@ import { capture } from '../telemetry/index.js';
 
 const NETWORK_CODE = /^net::(ERR_[A-Z0-9_]+)/;
 const AUTHORIZATION_CODE = /\bOSStatus(?: error)?\s+(-6000[56])\b/i;
+const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE']);
+
+/** The updater's retry and its failure owner read one predicate, so a socket drop cannot be transient to one and ours to the other (ONL-3385). */
+export function updateSocketFailure(error: unknown): boolean {
+  const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  if (typeof code === 'string' && SOCKET_CODES.has(code)) return true;
+  return error instanceof Error && error.message === 'socket hang up';
+}
 
 export function updateAuthorizationDenied(error: unknown): boolean {
   if (error !== null && typeof error === 'object' && 'code' in error && (error.code === -60005 || error.code === '-60005')) return true;
@@ -27,6 +35,7 @@ export function updateFailureOwner(error: unknown): ErrorOwner {
   if (updateAuthorizationDenied(error) || AUTHORIZATION_CODE.test(messageOf(error))) return 'environment';
   if (/^Code signature at URL .+ did not pass validation\b/i.test(messageOf(error))) return 'environment';
   if (NETWORK_CODE.test(messageOf(error))) return 'environment';
+  if (updateSocketFailure(error)) return 'environment';
   if (messageOf(error).startsWith('Cannot update while running on a read-only volume.')) return 'environment';
   return failureOwner(error);
 }
