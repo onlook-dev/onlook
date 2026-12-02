@@ -92,6 +92,7 @@ describe('native Frame lifecycle', () => {
     const owner = { id: 3446, mainFrame: {}, isDestroyed: () => false, isBeingCaptured: () => false } as unknown as WebContents;
     Object.assign(test.guest, { id: 3445, getType: () => 'webview', hostWebContents: owner });
     const handlers = new Map<string, Parameters<typeof electron.ipcMain.handle>[1]>();
+    const snapshots = spyOn(test.activity, 'snapshot');
     const registration = spyOn(electron.ipcMain, 'handle').mockImplementation((channel, handler) => { handlers.set(channel, handler); });
     const lookup = spyOn(electron.webContents, 'fromId').mockImplementation(id => id === 3445 ? test.guest : undefined);
     setViewSource({ all: () => [owner], active: () => owner });
@@ -99,11 +100,16 @@ describe('native Frame lifecycle', () => {
       registerFrameHandlers();
       const handler = handlers.get(IPC_INVOKE.frameIdle)!;
       const event = { sender: owner, senderFrame: owner.mainFrame } as Electron.IpcMainInvokeEvent;
-      const request = (pictureRevision: number, idle = true): Promise<FrameIdleResult> => handler(event, { webContentsId: 3445, idle, pictureRevision } satisfies FrameIdleRequest);
+      const request = (pictureRevision: number, idle = true, moving = false): Promise<FrameIdleResult> => handler(event, { webContentsId: 3445, idle, moving, pictureRevision } satisfies FrameIdleRequest);
       expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
       expect(await request(1)).toEqual({ paused: true, pictureRevision: 1 });
       expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      const pausedCommands = [...test.commands];
+      for (let index = 0; index < 12; index += 1) expect(await request(1, true, index % 2 === 0)).toEqual({ paused: true, pictureRevision: 1 });
+      expect(test.commands).toEqual(pausedCommands);
+      expect(test.captures()).toBe(1);
       const lookups = lookup.mock.calls.length;
+      expect(snapshots).not.toHaveBeenCalled();
       const commands = [...test.commands];
       const captures = test.captures();
       for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(await request(invalid)).toEqual({ paused: false });
@@ -115,10 +121,12 @@ describe('native Frame lifecycle', () => {
       await Bun.sleep(0);
       reject(new Error('wake failed'));
       expect(await waking).toEqual(knownRevision === 1 ? { paused: true, pictureRevision: 1 } : { paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      expect(snapshots).toHaveBeenCalledTimes(1);
     } finally {
       await test.activity.setIdle(false);
       lookup.mockRestore();
       registration.mockRestore();
+      snapshots.mockRestore();
       setViewSource(undefined);
     }
   });
@@ -181,8 +189,7 @@ describe('native Frame lifecycle', () => {
       const first = test.activity.snapshot(0);
       expect(first).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
       for (let index = 0; index < 12; index += 1) {
-        await test.activity.setIdle(true, index % 2 === 0);
-        expect(test.activity.snapshot(first.pictureRevision)).toEqual({ paused: true, pictureRevision: 1 });
+        expect(await test.activity.setIdle(true, index % 2 === 0, true, first.pictureRevision)).toEqual({ paused: true, pictureRevision: 1 });
       }
       expect(test.captures()).toBe(1);
       await test.activity.setIdle(false);

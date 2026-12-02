@@ -97,13 +97,13 @@ export function createFrameActivity(guest: ActivityGuest) {
       generation += 1;
       return schedule();
     },
-    async setIdle(value: boolean, cameraMoving = false, onScreen = true): Promise<FrameIdleResult> {
+    async setIdle(value: boolean, cameraMoving = false, onScreen = true, knownPictureRevision?: number): Promise<FrameIdleResult> {
       idle = value;
       seen = onScreen;
       if (cameraMoving && !moving) motionRevision += 1;
       moving = cameraMoving;
       await schedule();
-      return snapshot();
+      return snapshot(knownPictureRevision);
     },
     async withAwake<T>(run: () => Promise<T>): Promise<T> {
       holds += 1;

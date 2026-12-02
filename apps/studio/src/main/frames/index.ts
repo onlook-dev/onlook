@@ -40,8 +40,7 @@ export function registerFrameHandlers(): void {
     if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return { paused: false };
     const activity = activityFor(guest);
     try {
-      await activity.setIdle(req.idle, req.moving, req.seen);
-      return activity.snapshot(req.pictureRevision ?? 0);
+      return await activity.setIdle(req.idle, req.moving, req.seen, req.pictureRevision ?? 0);
     } catch {
       return activity.snapshot(req.pictureRevision ?? 0);
     }
