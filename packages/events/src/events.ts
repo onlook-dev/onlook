@@ -326,7 +326,7 @@ export type StudioEvent =
       parentToolUseId?: string;
     })
   | (EventBase & { type: 'text.delta'; blockId: string; delta: string })
-  | (EventBase & { type: 'text.end'; blockId: string; text: string })
+  | (EventBase & { type: 'text.end'; blockId: string; text: string; untilTurnEnd?: true })
 
   | (EventBase & {
       type: 'thinking.start';

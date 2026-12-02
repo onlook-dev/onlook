@@ -18,6 +18,7 @@ import { ownerOf } from '../window/host.js';
 import { FRAMES_PARTITION, framesSession, installFrameSessionPolicies } from './partition.js';
 import { activityFor, checkFrameProcessSharing } from './activity.js';
 import { calmOutsidePages } from './motion.js';
+import { sharingSurveys } from './sharing.js';
 import { checkPageProcessSharing } from '../canvas/lifecycle.js';
 import { createArtifactSnapshotter } from '../artifacts/canvas-snapshot.js';
 import { frameBindings } from './bindings.js';
@@ -213,8 +214,10 @@ export function watchArtifactGuest(
 
 /** Paused frame guests and paused tab shells both stall whoever joins their renderer (ONL-2894). */
 function checkProcessSharing(): void {
-  checkFrameProcessSharing();
-  checkPageProcessSharing();
+  // Both sweeps judge against the same pages, so they share one reading of them (ONL-3455).
+  const surveyOf = sharingSurveys();
+  checkFrameProcessSharing(surveyOf);
+  checkPageProcessSharing(surveyOf);
 }
 
 export function installFramePolicies(): void {

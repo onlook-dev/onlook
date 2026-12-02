@@ -119,6 +119,7 @@ export function PageRow({
           label={t('sidebar.pages.renameLabel')}
           name={facts.name}
           testId="sidebar-page-rename"
+          emptyName="cancels"
           onCommit={onCommitRename}
           onCancel={onCancelRename}
         />
