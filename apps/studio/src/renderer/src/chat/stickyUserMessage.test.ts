@@ -10,6 +10,7 @@ let frames: Map<number, FrameRequestCallback>;
 let cleanup: (() => void) | undefined;
 let restore: () => void;
 let mutationOptions: MutationObserverInit | undefined;
+let scrollerElement: HTMLElement | undefined;
 
 beforeEach(() => {
   observed = new Set();
@@ -41,18 +42,34 @@ beforeEach(() => {
 afterEach(() => {
   cleanup?.();
   cleanup = undefined;
+  scrollerElement?.remove();
+  scrollerElement = undefined;
   restore();
 });
 
 function fixture(firstRow = '<div data-role="user"></div>') {
   const scroller = document.createElement('div');
+  scrollerElement = scroller;
+  document.body.appendChild(scroller);
   scroller.innerHTML = `<div><div data-testid="chat-transcript"><div>${firstRow}<div data-role="user"></div><div data-role="user"></div></div></div></div>`;
-  const inner = scroller.querySelector('[data-testid="chat-transcript"]')!.firstElementChild!;
+  const inner = scroller.querySelector('[data-testid="chat-transcript"]')!.firstElementChild! as HTMLElement;
+  Object.defineProperties(inner, {
+    offsetParent: { get: () => scroller },
+    offsetTop: { get: () => 0 },
+    clientTop: { get: () => 0 },
+  });
   const rows = [...inner.children] as HTMLElement[];
   const tops = [0, 200, 400];
   const reads = [0, 0, 0];
   let onRead = (): void => {};
   for (const [index, row] of rows.entries()) {
+    const anchor = document.createElement('div');
+    row.before(anchor);
+    Object.defineProperties(anchor, {
+      offsetParent: { get: () => scroller },
+      offsetHeight: { get: () => 0 },
+      offsetTop: { get: () => { onRead(); reads[index]!++; return tops[index]!; } },
+    });
     Object.defineProperties(row, {
       offsetParent: { get: () => scroller },
       offsetHeight: { get: () => 32 },
@@ -84,7 +101,7 @@ it('measures every row before changing any pin style, even after earlier content
   beforeRead(() => { expect(rows.map(row => row.getAttribute('style'))).toEqual(styles); });
   tops[1] = 220;
   resize([{ target: rows[0] }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
-  expect(rows[1]!.style.top).toBe('48px');
+  expect(rows[1]!.style.top).toBe('8px');
   expect(mutationOptions?.attributeFilter).toEqual(['class', 'style', 'hidden', 'open', 'data-state', 'data-chat-pin', 'data-role']);
 });
 
@@ -93,8 +110,8 @@ it('scrolls within the current pin without releasing and remeasuring the pinned 
   expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
   reads.fill(0);
   scroll(280);
-  expect(rows[1]!.style.position).toBe('relative');
-  expect(rows[1]!.style.top).toBe('88px');
+  expect(rows[1]!.style.position).toBe('sticky');
+  expect(rows[1]!.style.top).toBe('8px');
   expect(reads[1]).toBe(0);
   scroll(440);
   expect(rows[2]!.hasAttribute('data-stuck')).toBe(true);
@@ -138,8 +155,8 @@ it('keeps the pinned offset when streaming below it only changes container heigh
   reads.fill(0);
   resize([container, { target: rows[2] }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
   expect(reads[1]).toBe(0);
-  expect(rows[1]!.style.position).toBe('relative');
-  expect(rows[1]!.style.top).toBe('68px');
+  expect(rows[1]!.style.position).toBe('sticky');
+  expect(rows[1]!.style.top).toBe('8px');
 });
 
 it('remeasures the pinned offset when the container width changes', () => {
@@ -148,6 +165,39 @@ it('remeasures the pinned offset when the container width changes', () => {
   reads.fill(0);
   resize([{ target: scroller, contentRect: { width: 280 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
   expect(reads[1]).toBe(1);
+});
+
+it('includes flex gap and both margins when remeasuring a sticky row from its preceding sibling', () => {
+  const { inner, rows, scroller } = fixture();
+  inner.style.rowGap = '64px';
+  (rows[1]!.previousElementSibling as HTMLElement).style.marginBlockEnd = '12px';
+  rows[1]!.style.marginBlockStart = '4px';
+  resize([{ target: scroller, contentRect: { width: 280 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(rows[0]!.hasAttribute('data-stuck')).toBe(true);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+});
+
+it('reads a first sticky row from its following sibling without clearing sticky positioning', () => {
+  const { inner, rows, scroll, scroller } = fixture();
+  rows[0]!.previousElementSibling!.remove();
+  inner.style.rowGap = '168px';
+  scroll(20);
+  const position = rows[0]!.style.position;
+  resize([{ target: scroller, contentRect: { width: 280 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(position).toBe('sticky');
+  expect(rows[0]!.style.position).toBe('sticky');
+  expect(rows[0]!.style.getPropertyValue('--stuck')).toBe('0.7');
+});
+
+it('uses the containing padding and margin when the sticky row has no siblings', () => {
+  const { inner, rows, scroll, scroller } = fixture();
+  inner.replaceChildren(rows[0]!);
+  inner.style.paddingBlockStart = '16px';
+  rows[0]!.style.marginBlockStart = '4px';
+  scroll(20);
+  resize([{ target: scroller, contentRect: { width: 280 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(rows[0]!.style.position).toBe('sticky');
+  expect(rows[0]!.style.getPropertyValue('--stuck')).toBe('0.2');
 });
 
 it('updates push-out after a later assistant resizes without remeasuring the pin', () => {
@@ -165,8 +215,8 @@ it('updates push-out after a later assistant resizes without remeasuring the pin
   expect(reads[1]).toBe(0);
   tops[2] = 430;
   resize([{ target: assistant }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
-  expect(rows[1]!.style.position).toBe('relative');
-  expect(rows[1]!.style.top).toBe('68px');
+  expect(rows[1]!.style.position).toBe('sticky');
+  expect(rows[1]!.style.top).toBe('8px');
   expect(reads[1]).toBe(0);
 });
 

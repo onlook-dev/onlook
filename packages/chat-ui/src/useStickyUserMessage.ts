@@ -64,7 +64,7 @@ function isCleared(row: HTMLElement): boolean {
   return row.style.position === '' && !row.hasAttribute('data-stuck');
 }
 
-function flowTop(row: HTMLElement, scroller: HTMLElement): number {
+function unshiftedTop(row: HTMLElement, scroller: HTMLElement): number {
   let top = 0;
   let node: HTMLElement | null = row;
   while (node !== null && node !== scroller) {
@@ -72,6 +72,30 @@ function flowTop(row: HTMLElement, scroller: HTMLElement): number {
     node = node.offsetParent as HTMLElement | null;
   }
   return top - (row.style.position === 'relative' ? Number.parseFloat(row.style.top) || 0 : 0);
+}
+
+function flowTop(row: HTMLElement, scroller: HTMLElement): number {
+  if (row.style.position !== 'sticky') return unshiftedTop(row, scroller);
+  const parent = row.parentElement;
+  if (!parent) return unshiftedTop(row, scroller);
+  const rowStyle = getComputedStyle(row);
+  const parentStyle = getComputedStyle(parent);
+  const gap = Number.parseFloat(parentStyle.rowGap) || 0;
+  const previous = row.previousElementSibling;
+  if (previous instanceof HTMLElement) {
+    return unshiftedTop(previous, scroller) + previous.offsetHeight + gap
+      + (Number.parseFloat(getComputedStyle(previous).marginBlockEnd) || 0)
+      + (Number.parseFloat(rowStyle.marginBlockStart) || 0);
+  }
+  const next = row.nextElementSibling;
+  if (next instanceof HTMLElement) {
+    return unshiftedTop(next, scroller) - row.offsetHeight - gap
+      - (Number.parseFloat(getComputedStyle(next).marginBlockStart) || 0)
+      - (Number.parseFloat(rowStyle.marginBlockEnd) || 0);
+  }
+  return unshiftedTop(parent, scroller) + parent.clientTop
+    + (Number.parseFloat(parentStyle.paddingBlockStart) || 0)
+    + (Number.parseFloat(rowStyle.marginBlockStart) || 0);
 }
 
 /** A tapped task takes no height in flow and shows only while pinned (ONL-2899). */
@@ -130,8 +154,8 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
           if (row.style.zIndex !== OTHER_ROW) row.style.zIndex = OTHER_ROW;
           continue;
         }
-        const position = 'relative';
-        const top = `${String((plan.lift ?? 0) + PIN_TOP - (tops[i] as number))}px`;
+        const position = plan.lift === null ? 'sticky' : 'relative';
+        const top = plan.lift === null ? `${String(PIN_TOP)}px` : `${String(plan.lift + PIN_TOP - (tops[i] as number))}px`;
         if (row.style.position !== position) row.style.position = position;
         if (row.style.top !== top) row.style.top = top;
         if (row.style.zIndex !== PINNED_ROW) row.style.zIndex = PINNED_ROW;
