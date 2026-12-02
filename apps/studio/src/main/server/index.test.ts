@@ -1545,7 +1545,7 @@ describe('N projects measured concurrently (ONL-2204)', () => {
     host.dispose();
   });
 
-  it("a background project's server dying is measured with no report and no refocus", async () => {
+  it("a hidden project's server is measured immediately when it becomes visible", async () => {
     const world = makeWorld('background-dies');
     const other = join(world.root, 'blog', 'main');
     mkdirSync(other, { recursive: true });
@@ -1564,9 +1564,12 @@ describe('N projects measured concurrently (ONL-2204)', () => {
     await host.openProject(other);
 
     machine.listeners.delete(3000);
+    await Bun.sleep(10);
+    expect(serverBookEntries(world.worktree)[0]?.ports[0]?.measured).toBe('live');
+    await host.openProject(world.worktree);
     await waitFor(
       () => serverBookEntries(world.worktree)[0]?.ports[0]?.measured === 'dead',
-      "A's own monitor to notice on its own",
+      "A's monitor to refresh on visibility",
     );
     host.dispose();
   });
@@ -1763,7 +1766,7 @@ describe('the wire is addressed per project (ONL-2266)', () => {
     return made;
   }
 
-  it("a background project's own measurement still reaches its own views", async () => {
+  it("a revealed project's measurement still reaches its own views", async () => {
     const world = makeWorld('background-measures-to-own-views');
     const other = join(world.root, 'blog', 'main');
     mkdirSync(other, { recursive: true });
@@ -1772,6 +1775,7 @@ describe('the wire is addressed per project (ONL-2266)', () => {
 
     machine.listeners.delete(3000);
 
+    await host.openProject(world.worktree);
     await waitFor(
       () => lastFor(addressed, world.worktree)?.entries[0]?.status === 'stopped',
       "A's death to reach A's own views",

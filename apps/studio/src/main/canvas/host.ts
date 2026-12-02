@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { createLatestWriter } from '../state/latest-writer.js';
+import { invalidateImageGc } from '../images/gc-epoch.js';
 import { webContents } from 'electron';
 import { artifactStore } from '../artifacts/instance.js';
 import { prepareArtifactPlacements } from '../artifacts/copy.js';
@@ -207,6 +208,7 @@ export interface CanvasHost {
   discard(): void;
   /** Both stacks: an undo moves its entry onto the redo stack, and a redo puts the node back on the canvas (ONL-2486). */
   historyImageIds(): Set<string>;
+  documentImageIds(): Set<string>;
   /** A revision the disk refused is in no file, and `close()` evicts the slot that held it (ONL-2486). */
   unflushedImageIds(): Set<string>;
 }
@@ -262,6 +264,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
   }
 
   function notify(key: string): void {
+    invalidateImageGc();
     const listeners = observers.get(key);
     if (listeners) for (const listener of listeners) listener(pagedSnapshot(key));
   }
@@ -720,6 +723,12 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
       activeKey = undefined;
     },
 
+    documentImageIds: () => {
+      const ids = new Set<string>();
+      for (const slot of documents.values()) for (const id of imageIdsInCanvasDocument(slot.doc)) ids.add(id);
+      return ids;
+    },
+
     historyImageIds: () => {
       const ids = new Set<string>();
       for (const slot of documents.values()) {
@@ -780,6 +789,10 @@ export function canvasImageIds(): CanvasImageRoots {
   for (const id of host.historyImageIds()) roots.ids.add(id);
   for (const id of host.unflushedImageIds()) roots.ids.add(id);
   return roots;
+}
+
+export function liveCanvasImageIds(): CanvasImageRoots {
+  return { ids: new Set([...host.documentImageIds(), ...host.historyImageIds(), ...host.unflushedImageIds()]), complete: true };
 }
 
 export function applyCanvasOps(

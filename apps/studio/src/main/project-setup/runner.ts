@@ -125,6 +125,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   };
   const ownershipOf = async (port: number, folder: string, signal: AbortSignal): Promise<ServerOwnership> => verifiesFor(await identityOf(port, folder, signal), folder);
   const handles = new Map<string, Set<ProcessHandle>>();
+  const exitListeners = new Set<(cwd: string, port: number) => void>();
   const phases = new Map<string, RunPhase>();
   const reconnected = new Map<string, Set<ReconnectedEndpoint>>();
   const reservedPorts = new Map<number, ActiveRun>();
@@ -200,7 +201,13 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const handle: ProcessHandle = { child, output: '', stderr: '', spawnedAt: Date.now(), exit: undefined, error: undefined, done: Promise.resolve(), closed: Promise.resolve(), version, termination: { state: 'live' }, safeCommand: redactSetupOutput(server?.start ?? command, env), ...(server ? { server, folder: canonicalPath(containedPath(cwd, server.cwd)) } : {}) };
     handle.done = new Promise((done) => {
       child.once('error', (error) => { handle.error = error.message; done(); });
-      child.once('exit', (code, signal) => { handle.exit = { code, signal }; done(); });
+      child.once('exit', (code, signal) => {
+        handle.exit = { code, signal };
+        if (server) for (const listener of exitListeners) {
+          try { listener(cwd, server.port); } catch { logger.warn('server exit listener failed'); }
+        }
+        done();
+      });
     });
     handle.closed = new Promise((closed) => { child.once('close', () => closed()); });
     const collect = (chunk: Buffer) => { handle.output = (handle.output + chunk.toString()).slice(-32768); };
@@ -688,6 +695,10 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   };
   return {
     read,
+    onExit(listener: (cwd: string, port: number) => void): () => void { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
+    watchesPort(cwd: string, port: number): boolean {
+      return [...handles.get(store.key(cwd)) ?? []].some(handle => handle.server?.port === port && handle.exit === undefined && handle.error === undefined);
+    },
     /** Unmerged: a live in-flight failure would otherwise sit over the stored record's invalid marker, which the approval predicate reads (ONL-2499). */
     readStored(cwd: string): ProjectSetupSnapshot {
       allowed(cwd);
@@ -799,12 +810,14 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       reconnected.delete(cwd);
     },
     async dispose() {
+      exitListeners.clear();
       await Promise.all([...new Set([...handles.keys(), ...reconnected.keys(), ...phases.keys()])].map((cwd) => {
         cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
         return stop(cwd, undefined, false).then(() => { reconnected.delete(cwd); });
       }));
     },
     disposeNow() {
+      exitListeners.clear();
       for (const cwd of new Set([...handles.keys(), ...reconnected.keys(), ...phases.keys()])) cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
       for (const phase of phases.values()) pendingRun(phase)?.controller.abort();
       reconnected.clear();

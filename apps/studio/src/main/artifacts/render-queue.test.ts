@@ -1,7 +1,7 @@
 import { expect, it } from 'bun:test';
 import { createArtifactRenderQueue } from './render-queue.js';
 
-it('shares two rendering slots across preview and PDF demand, releasing them on errors', async () => {
+it('serializes preview and PDF demand through one renderer, releasing it on errors', async () => {
   const queue = createArtifactRenderQueue();
   const releases: (() => void)[] = [];
   let active = 0;
@@ -14,13 +14,13 @@ it('shares two rendering slots across preview and PDF demand, releasing them on 
     if (index === 1) throw new Error('printing refused');
     return index;
   }).catch(() => -1));
-  expect(releases).toHaveLength(2);
+  expect(releases).toHaveLength(1);
   for (let index = 0; index < 5; index += 1) {
     releases[index]();
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   expect(await Promise.all(jobs)).toEqual([0, -1, 2, 3, 4]);
-  expect(peak).toBe(2);
+  expect(peak).toBe(1);
 });
 
 it('does not open queued contents when its renderer or revision has gone away', async () => {

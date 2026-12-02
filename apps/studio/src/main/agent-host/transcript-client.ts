@@ -1,4 +1,5 @@
 import type { StudioEvent } from '@studio/events';
+import type { ImageSweep } from '../images/gc-worker.js';
 import { MessageChannel, receiveMessageOnPort, Worker } from 'node:worker_threads';
 import type { SessionHarness } from './backend.js';
 import { STORED_HARNESSES } from './harness.js';
@@ -17,6 +18,9 @@ interface Snapshot {
 const SHUTDOWN_DEADLINE_MS = 800;
 
 export class TranscriptClient {
+  async collectImages(request: ImageSweep): Promise<void> {
+    await this.post({ kind: 'collect-images', request });
+  }
   private readonly root: string;
   private readonly workerUrl: URL;
   private readonly report: (error: string) => void;

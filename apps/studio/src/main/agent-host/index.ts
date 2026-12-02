@@ -68,7 +68,6 @@ import {
   applyAgentRenamePage,
   applyAgentReorderFrame,
   applyAgentReorderPage,
-  canvasImageIds,
   captureAgentFrame,
   readAgentFrame,
   clipAgentFramePictures,
@@ -195,7 +194,7 @@ import {
   setArchiveRootsProvider,
   setCanvasRootsProvider,
   setDraftRootsProvider,
-  setLiveRootsProvider,
+  setImageGcIdleProvider,
   settlePending,
 } from '../images/store.js';
 import { splitAttachments } from './prompt-content.js';
@@ -212,6 +211,9 @@ import { harnessStoredAs, STORED_HARNESSES } from './harness.js';
 import { saveAttachment } from '../images/save-attachment.js';
 import type { AgentBackend, BackendState, ModelPick } from './backend.js';
 import { SessionMap } from './session-map.js';
+import { IdleProcesses } from './idle-process.js';
+import { invalidateImageGc } from '../images/gc-epoch.js';
+import { liveCanvasImageIds } from '../canvas/index.js';
 import { codexRoot, createAppServerSession, selectedHarness } from './appserver/index.js';
 import { bindProjectHarness, prefetchProjectHarness, projectHarness } from './project-harness.js';
 import { hasAgentAnswer } from './transcript-protocol.js';
@@ -316,6 +318,14 @@ export class AgentHost {
   private readonly intents = projectMap<{ wanted: boolean; generation: number }>('agent.intent');
   private generation = 0;
   private readonly lifecycle = createKeyedQueue<string>();
+  private readonly idleProcesses = new IdleProcesses<AgentBackend>(
+    (session) => this.lifecycle.run(projectKey(session.cwd), async () => {
+      if (this.sessions.get(session.cwd) === session && !session.isStreaming && !session.isTurnLive && !session.needsAttention) await this.stopSession(session.cwd, 'revived', true);
+    }),
+    (cwd) => this.lifecycle.run(projectKey(cwd), async () => { if (this.isWanted(cwd)) await this.startSession(cwd); }),
+    10 * 60_000,
+    (error) => logger.error('idle agent teardown failed', { error }),
+  );
   private readonly workingFrames = projectMap<WorkingFrames>('agent.working-frames');
   private readonly artifactReporters = projectMap<ArtifactToolReport>('agent.artifact-reporter');
   /** A prompt waiting in main; it becomes a `message.user` row only once it is sent (ONL-2294). */
@@ -340,16 +350,17 @@ export class AgentHost {
     private readonly checkClaudeConnection: (signal: AbortSignal) => Promise<AgentConnection> = (signal) => probeConnection(2_500, signal),
   ) {
     for (const session of this.sessions.values()) {
+      this.idleProcesses.adopt(projectKey(session.cwd), session);
       if (session.isStreaming) this.busySessions.add(projectKey(session.cwd));
     }
     // One root set over every live session, never re-pointed per start (ONL-2226).
-    setLiveRootsProvider(() => this.sessions.values().flatMap((session) => session.events));
     // Beside it, and not per session: `stopSession` releases the holds a cooled tab's un-sent attachment had (ONL-2207).
     setDraftRootsProvider(() => draftImageIds());
+    setImageGcIdleProvider(() => this.sessions.values().every(session => !session.isStreaming && !session.isTurnLive));
     // An archived chat is no longer in any transcript, so the sweep would take its blobs (ONL-2198).
     setArchiveRootsProvider(() => archivedImageIds());
     // Every document on disk, so one chat message in project B cannot collect project A's reference images (ONL-2486).
-    setCanvasRootsProvider(() => canvasImageIds());
+    setCanvasRootsProvider(() => liveCanvasImageIds());
     setFrameQuoteSource({
       view: (cwd) => this.frameQuotes.view(cwd),
       guestLoaded: (cwd, frameId) => this.frameQuotes.guestLoaded(cwd, frameId),
@@ -445,7 +456,8 @@ export class AgentHost {
     }
     // After the route: a release pushes its own rows, and they must land behind this one (ONL-2294).
     if (own !== undefined) this.observeTurn(event, own);
-    if (!streamedChunk && !own?.isRestoringTranscript) scheduleGc();
+    if (!streamedChunk && !own?.isRestoringTranscript) invalidateImageGc();
+    if (event.type === 'turn.ended' && !own?.isRestoringTranscript) scheduleGc();
   }
 
   /** Sends what fits and comes back for the rest, so no one send holds the window with a whole conversation. */
@@ -1082,6 +1094,7 @@ export class AgentHost {
   private async restartIfStale(cwd: string | undefined): Promise<AgentBackend | undefined> {
     if (cwd === undefined) return undefined;
     const key = projectKey(cwd);
+    await this.idleProcesses.resume(key);
     const inFlight = this.restarting.get(key);
     if (inFlight !== undefined) {
       await inFlight;
@@ -1708,6 +1721,7 @@ export class AgentHost {
     const own: { current?: AgentBackend } = {};
     const publishState = this.makeEmitState(cwd, sessionId, sessionWorkingFrames);
     const emitState = (state: BackendState): void => {
+      if (own.current !== undefined) this.idleProcesses.activity(projectKey(cwd), own.current);
       if (own.current !== undefined && !this.superseded.has(own.current)) this.notifications.update(own.current, state);
       publishState(state);
     };
@@ -1721,6 +1735,7 @@ export class AgentHost {
     const adopt = (backend: AgentBackend): void => {
       own.current = backend;
       this.sessions.set(backend);
+      this.idleProcesses.adopt(projectKey(cwd), backend);
       sessionId.current = backend.id;
       this.emitSession({ sessionId: backend.id, cwd: backend.cwd });
       backend.open();
@@ -1837,6 +1852,7 @@ export class AgentHost {
     });
     own.current = session;
     this.sessions.set(session);
+    this.idleProcesses.adopt(projectKey(cwd), session);
     sessionId.current = session.id;
     // Closed over by the callbacks above, which cannot fire before this line.
     const ref: AgentSessionRef = {
@@ -1885,7 +1901,8 @@ export class AgentHost {
     this.pens.delete(projectKey(cwd));
   }
 
-  private async stopSession(cwd: string, stop: SessionStop): Promise<void> {
+  private async stopSession(cwd: string, stop: SessionStop, idle = false): Promise<void> {
+    if (!idle) this.idleProcesses.forget(projectKey(cwd));
     this.artifactReporters.delete(projectKey(cwd));
     const session = this.sessions.get(cwd);
     if (session === undefined) {
@@ -1932,6 +1949,7 @@ export class AgentHost {
   }
 
   async dispose(): Promise<void> {
+    this.idleProcesses.dispose();
     this.stopProbe('stopped');
     const cwds = new Set([
       ...this.sessions.values().map((session) => projectKey(session.cwd)),

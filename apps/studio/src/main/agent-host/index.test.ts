@@ -2744,7 +2744,7 @@ describe('a new chat keeps the conversation and starts fresh (ONL-2198)', () => 
     await agent.command({ type: 'session.start', cwd }, cwd);
     made[0]?.push(imageRow(cwd, registered.image.id));
     await agent.command({ type: 'session.newChat' }, cwd);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(registered.image.id)).not.toBeNull();
   });

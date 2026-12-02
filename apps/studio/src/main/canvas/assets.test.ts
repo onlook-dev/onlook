@@ -259,7 +259,7 @@ describe('every document on disk, open or not', () => {
   });
 
   for (const format of ['bare', 'enveloped'] as const) {
-    it(`preserves every blob when a ${format} document has a future inline schema`, () => {
+    it(`preserves every blob when a ${format} document has a future inline schema`, async () => {
       const root = useOwnRoots(`future-inline-${format}`);
       const project = join(root, 'repo', 'project');
       const kept = registerFor(project, PNG);
@@ -274,13 +274,13 @@ describe('every document on disk, open or not', () => {
 
       expect(storedCanvasImageIds().complete).toBe(false);
       expect([...storedCanvasImageIds().ids]).toEqual([]);
-      gcSweep();
+      await gcSweep();
       expect(readImage(kept)).not.toBeNull();
       expect(readImage(orphan)).not.toBeNull();
 
       rmSync(path);
       expect(storedCanvasImageIds().complete).toBe(true);
-      gcSweep();
+      await gcSweep();
       expect(readImage(kept)).toBeNull();
       expect(readImage(orphan)).toBeNull();
     });
@@ -429,7 +429,7 @@ describe('the sweep against the canvas', () => {
     setCanvasRootsProvider(() => canvasImageIds());
 
     releaseAllPending(project);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(named)).not.toBeNull();
     expect(readImage(orphan)).toBeNull();
@@ -448,7 +448,7 @@ describe('the sweep against the canvas', () => {
     await settle();
 
     expect([...storedCanvasImageIds().ids]).toEqual([]);
-    gcSweep();
+    await gcSweep();
     expect(readImage(kept)).not.toBeNull();
   });
 
@@ -465,7 +465,7 @@ describe('the sweep against the canvas', () => {
     await settle();
 
     expect([...storedCanvasImageIds().ids]).toEqual([]);
-    gcSweep();
+    await gcSweep();
 
     expect((await redoAgentCanvas(project)).ok).toBe(true);
     expect(storedImageId((await canvasSnapshotFor(project)).doc, 'im_1')).toBe(kept);
@@ -478,13 +478,13 @@ describe('the sweep against the canvas', () => {
     const inFlight = registerFor(project, PNG);
     setCanvasRootsProvider(() => canvasImageIds());
 
-    gcSweep();
+    await gcSweep();
     expect(readImage(inFlight)).not.toBeNull();
 
     await openCanvasForProject(project);
     await applyCanvasOps('user', createOn(imageNode('im_1', inFlight)), project);
     settlePending(project, [inFlight]);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(inFlight)).not.toBeNull();
   });
@@ -504,7 +504,7 @@ describe('the sweep against the canvas', () => {
     expect(refused.ok).toBe(false);
 
     releaseAllPending(project);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(written)).toBeNull();
   });
@@ -518,15 +518,15 @@ describe('the sweep against the canvas', () => {
     setCanvasRootsProvider(() => canvasImageIds());
     releaseAllPending(project);
 
-    gcSweep();
+    await gcSweep();
     expect(readImage(shared)).not.toBeNull();
 
     rmSync(canvasDocPath(first.docId));
-    gcSweep();
+    await gcSweep();
     expect(readImage(shared)).not.toBeNull();
 
     rmSync(canvasDocPath(second.docId));
-    gcSweep();
+    await gcSweep();
     expect(readImage(shared)).toBeNull();
   });
 
@@ -540,7 +540,7 @@ describe('the sweep against the canvas', () => {
     releaseAllPending(closed);
 
     await openCanvasForProject(busy);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(kept)).not.toBeNull();
   });
@@ -555,7 +555,7 @@ describe('the sweep against the canvas', () => {
 
     chmodSync(canvasDocPath(doc.docId), 0o000);
     try {
-      gcSweep();
+      await gcSweep();
     } finally {
       chmodSync(canvasDocPath(doc.docId), 0o600);
     }
@@ -574,7 +574,7 @@ describe('the sweep against the canvas', () => {
 
     const path = canvasDocPath(doc.docId);
     renameSync(path, `${path}.corrupt-2026-09-30T00-00-00-000Z`);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(kept)).not.toBeNull();
     expect(readImage(orphan)).toBeNull();
@@ -594,7 +594,7 @@ describe('the sweep against the canvas', () => {
       join(canvasDir(), `${randomUUID()}.json.corrupt-2026-09-30T00-00-00-000Z`),
       '{ not json at all',
     );
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(kept)).not.toBeNull();
     expect(readImage(orphan)).toBeNull();
@@ -625,7 +625,7 @@ describe('the sweep against the canvas', () => {
     }
 
     expect(readdirSync(canvasDir())).toEqual([]);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(kept)).not.toBeNull();
     expect(readImage(orphan)).toBeNull();
@@ -641,7 +641,7 @@ describe('the sweep against the canvas', () => {
     releaseAllPending(project);
 
     clearWorkspaceImages(session);
-    gcSweep();
+    await gcSweep();
     expect(readImage(kept)).not.toBeNull();
 
     clearWorkspaceImages(project);

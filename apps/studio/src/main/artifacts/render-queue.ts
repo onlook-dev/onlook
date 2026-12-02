@@ -1,10 +1,10 @@
-import { ARTIFACT_PREVIEW_CONCURRENCY, ARTIFACT_RENDER_QUEUE_LIMIT } from './preview-cache.js';
+import { ARTIFACT_RENDER_QUEUE_LIMIT } from './preview-cache.js';
 
 export function createArtifactRenderQueue() {
   const queue: (() => Promise<void>)[] = [];
   let running = 0;
   function drain(): void {
-    while (running < ARTIFACT_PREVIEW_CONCURRENCY && queue.length > 0) {
+    while (running < 1 && queue.length > 0) {
       const task = queue.shift()!;
       running += 1;
       void task().finally(() => { running -= 1; drain(); });

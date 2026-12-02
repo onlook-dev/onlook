@@ -1,6 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import type { TranscriptReply, TranscriptRequest, TranscriptRoots } from './transcript-protocol.js';
 import { TranscriptStorage, TRANSCRIPT_SAVE_DELAY_MS } from './transcript-storage.js';
+import { sweepStoredImages } from '../images/gc-worker.js';
 
 const parent = parentPort;
 if (parent === null) throw new Error('transcript worker requires a parent');
@@ -41,6 +42,7 @@ parent.on('message', (request: TranscriptRequest) => {
     const operation = request.operation;
     let value: unknown;
     switch (operation.kind) {
+      case 'collect-images': value = sweepStoredImages(operation.request, storage.roots(), storage.rootsComplete()); break;
       case 'read': value = storage.read(operation.cwd, operation.harness); break;
       case 'answered': value = storage.answered(operation.cwd); break;
       case 'all': value = { transcripts: storage.all(), ...roots() }; break;

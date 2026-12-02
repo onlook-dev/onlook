@@ -90,6 +90,7 @@ interface PortReading {
 }
 
 export interface StarterControl {
+  onExit?(listener: (cwd: string, port: number) => void): () => void;
   portFor(worktreePath: string): number | undefined;
   running(): readonly string[];
   stop(worktreePath: string): Promise<void>;
@@ -101,7 +102,7 @@ export interface StarterControl {
 export type AwaitRunningOutcome = 'running' | 'timed-out';
 
 export interface ServerHostDeps {
-  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'>;
+  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'> & Partial<Pick<ProjectSetupService, 'onExit' | 'watchesPort'>>;
   emit(worktreePath: string, state: ServerBookState): void;
   starter?: StarterControl;
   isBlankProject?: (worktreePath: string) => boolean;
@@ -174,6 +175,19 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   });
   const retainedStarters = new Set<string>();
   let activeWorktree: string | undefined;
+  const childExited = (cwd: string, port: number): void => {
+    for (const [worktree, seats] of workspaces) {
+      if (normalizePath(worktree) !== normalizePath(cwd)) continue;
+      for (const seat of seats.values()) if (seat.monitor.state?.port === port) seat.monitor.childExited();
+    }
+  };
+  const exitSubscription = deps.starter?.onExit?.(childExited);
+  const setupExitSubscription = deps.setup?.onExit?.(childExited);
+
+  function activate(worktree: string | undefined): void {
+    activeWorktree = worktree;
+    for (const [path, seats] of workspaces) for (const seat of seats.values()) seat.monitor.setVisible(path === worktree);
+  }
   const lanes = createKeyedQueue<string | undefined>();
 
   const pendings = new Map<string, ServerMachine>();
@@ -328,6 +342,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     let lastIdentity: ListenerIdentity | undefined;
     let currentMeasurement = () => false;
     const monitor = new ServerMonitor({
+      owned: () => (deps.starter?.onExit !== undefined && deps.starter.portFor(worktreePath) === watchedPort) ||
+        (watchedPort !== undefined && deps.setup?.watchesPort?.(worktreePath, watchedPort) === true),
       ...(deps.timing === undefined ? {} : { timing: deps.timing }),
       ...(deps.delay === undefined ? {} : { delay: deps.delay }),
       probe: (port) => {
@@ -387,6 +403,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       observers: new Set(),
     };
     seats.set(entry.id, seat);
+    monitor.setVisible(worktreePath === activeWorktree);
     return seat;
   }
 
@@ -494,7 +511,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         }
         const existing = workspaces.get(worktreePath);
         if (existing !== undefined) {
-          activeWorktree = worktreePath;
+          activate(worktreePath);
           broadcastFor(worktreePath);
           return;
         }
@@ -506,7 +523,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
           pendings.delete(normalizePath(worktreePath));
           if (activeWorktree === worktreePath) activeWorktree = undefined;
         });
-        activeWorktree = worktreePath;
+        activate(worktreePath);
         pendingIfAny(worktreePath)?.reset(false);
 
         await Promise.all(
@@ -577,7 +594,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       const target = activeWorktree;
       return chain(target, async () => {
         if (activeWorktree !== target) return;
-        activeWorktree = undefined;
+        activate(undefined);
         broadcastFor(target);
       });
     },
@@ -749,6 +766,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         teardownSlot(seats);
       }
       workspaces.clear();
+      exitSubscription?.();
+      setupExitSubscription?.();
       registrations.clear();
       pendings.clear();
       starterSpawns.clear();
@@ -797,6 +816,8 @@ export function registerServerBook(options: { starter?: StarterControl } = {}): 
   host = createServerHost({
     setup: {
       read: (cwd) => projectSetupService().read(cwd),
+      onExit: (listener) => projectSetupService().onExit(listener),
+      watchesPort: (cwd, port) => projectSetupService().watchesPort(cwd, port),
       run: (cwd, action) => projectSetupService().run(cwd, action),
       ownsPort: (cwd, port) => projectSetupService().ownsPort(cwd, port),
       serverIdsForPorts: (cwd, ports) => projectSetupService().serverIdsForPorts(cwd, ports),

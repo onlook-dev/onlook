@@ -20,6 +20,41 @@ function countingFetcher(answer: ImageBytes | null): {
 }
 
 describe('createImageCache', () => {
+  it('releases image URLs across repeated project switches without retaining old entries', async () => {
+    const { fetch: fetchBytes } = countingFetcher({ bytes: PNG_BYTES, mediaType: 'image/png' });
+    const cache = createImageCache(fetchBytes);
+    for (let project = 0; project < 40; project += 1) {
+      const ref = { id: `project-${String(project)}` };
+      const url = await cache.resolve(ref);
+      expect(cache.peek(ref)).toBe(url);
+      cache.clear();
+      expect(cache.peek(ref)).toBeUndefined();
+      await expect(fetch(url!)).rejects.toThrow();
+    }
+  });
+
+  it('revokes the least recently used URL and clears in-flight reads on a project switch', async () => {
+    const { fetch: fetchBytes } = countingFetcher({ bytes: PNG_BYTES, mediaType: 'image/png' });
+    const cache = createImageCache(fetchBytes, 2);
+    const first = await cache.resolve({ id: 'first' });
+    await cache.resolve({ id: 'second' });
+    await cache.resolve({ id: 'third' });
+    expect(cache.peek({ id: 'first' })).toBeUndefined();
+    await expect(fetch(first!)).rejects.toThrow();
+    cache.clear();
+    expect(cache.peek({ id: 'third' })).toBeUndefined();
+  });
+
+  it('does not publish a read that finishes after clear', async () => {
+    let finish!: (bytes: ImageBytes) => void;
+    const cache = createImageCache(() => new Promise((resolve) => { finish = resolve; }));
+    const pending = cache.resolve(REF);
+    cache.clear();
+    finish({ bytes: PNG_BYTES, mediaType: 'image/png' });
+    expect(await pending).toBeNull();
+    expect(cache.peek(REF)).toBeUndefined();
+  });
+
   it('keeps a saved image id readable through a fresh cache', async () => {
     const storedRef: ImageRef = {
       id: '86167e6864c9/0ae352d0-e43d-411e-a495-08504588094e',

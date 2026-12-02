@@ -1,4 +1,4 @@
-import { canonicalPath } from '../lib/canonical-path.js';
+import { canonicalProjectPath } from '../lib/canonical-path.js';
 
 declare const PROJECT_KEY: unique symbol;
 
@@ -6,5 +6,5 @@ declare const PROJECT_KEY: unique symbol;
 export type ProjectKey = string & { readonly [PROJECT_KEY]: true };
 
 export function projectKey(worktree: string): ProjectKey {
-  return canonicalPath(worktree) as ProjectKey;
+  return canonicalProjectPath(worktree) as ProjectKey;
 }

@@ -1,7 +1,6 @@
-import { BrowserWindow } from 'electron';
 import { artifactPageUrl, type ArtifactPreviewRequest } from '@studio/events';
-import { artifactsSession } from './session.js';
-import { watchArtifactGuest } from '../frames/index.js';
+import { withOffscreenContents } from './offscreen.js';
+export { artifactPreviewPreferences } from './offscreen.js';
 import { artifactStore } from './instance.js';
 import type { ArtifactStore } from './adapter.js';
 import { artifactRenderQueue } from './render-queue.js';
@@ -24,47 +23,18 @@ export async function artifactPreviewPageAvailable(store: Pick<ArtifactStore, 'r
   return await store.readPage(request.artifactId, request.pagePath) !== null;
 }
 
-export function artifactPreviewPreferences(scale: 1 | 2 = 1): Electron.WebPreferences {
-  return {
-    session: artifactsSession(),
-    sandbox: true,
-    contextIsolation: true,
-    nodeIntegration: false,
-    nodeIntegrationInSubFrames: false,
-    webSecurity: true,
-    webviewTag: false,
-    backgroundThrottling: false,
-    offscreen: { deviceScaleFactor: scale },
-  };
-}
-
 export async function withArtifactPageContents<Result>(request: ArtifactPreviewRequest, render: (contents: Electron.WebContents) => Promise<Result>, timeoutMs = 8_000, scale: 1 | 2 = 1): Promise<Result> {
   if (!await artifactPreviewPageAvailable(artifactStore(), request)) throw new Error('preview page unavailable');
-  const window = new BrowserWindow({
-    ...ARTIFACT_PREVIEW_SIZE,
-    useContentSize: true,
-    show: false,
-    webPreferences: artifactPreviewPreferences(scale),
-  });
-  const contents = window.webContents;
-  watchArtifactGuest(contents);
   const url = new URL(artifactPageUrl(request.artifactId, request.pagePath)).href;
-  contents.on('will-navigate', (event, destination) => { if (destination !== url) event.preventDefault(); });
-  contents.on('will-redirect', (event, destination) => { if (destination !== url) event.preventDefault(); });
-  contents.on('will-frame-navigate', (event) => { if (event.isMainFrame && event.url !== url) event.preventDefault(); });
-  try {
-    return await withArtifactRenderDeadline(
-      (async () => {
-        await contents.loadURL(url);
-        await contents.executeJavaScript(PAGE_SETTLED_SCRIPT);
-        const result = await render(contents);
-        if (contents.getURL() !== url) throw new Error('preview navigation changed');
-        return result;
-      })(), timeoutMs,
-    );
-  } finally {
-    if (!window.isDestroyed()) window.destroy();
-  }
+  return withOffscreenContents(`artifact-${String(scale)}x`, ARTIFACT_PREVIEW_SIZE, url, timeoutMs, async (contents, active) => {
+    await contents.loadURL(url);
+    if (!active()) throw new Error('preview expired');
+    await contents.executeJavaScript(PAGE_SETTLED_SCRIPT);
+    if (!active()) throw new Error('preview expired');
+    const result = await render(contents);
+    if (!active() || contents.getURL() !== url) throw new Error('preview navigation changed');
+    return result;
+  });
 }
 
 export function captureArtifactPreview(request: ArtifactPreviewRequest, wanted: () => boolean = () => true): Promise<string> {
