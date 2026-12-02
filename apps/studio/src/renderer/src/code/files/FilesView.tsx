@@ -1,6 +1,5 @@
 import { LEFT_PANEL_HEADER } from '../../panels/headerGeometry.js';
 import { lazy, memo, Suspense, useCallback, useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { defaultRangeExtractor, useVirtualizer } from '@tanstack/react-virtual';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Item } from '@astryxdesign/core/Item';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
@@ -51,8 +50,12 @@ export interface FilesViewProps {
 }
 
 const ROW = { minHeight: 26, paddingInline: 'var(--spacing-2)' } as const;
-/** The rendered row's own height, which an estimate has to match or the scrollable height drifts as rows are measured (ONL-3450). */
+/** Every row's own height, which the window below is arithmetic over; the acceptance run measures a real row against it (ONL-3450). */
 const ROW_HEIGHT = 36;
+const OVERSCAN = 6;
+/** Enough rows for a panel's worth before the first measurement, so the tree's first paint is not empty. */
+const FIRST_ROWS = Math.ceil(600 / ROW_HEIGHT) + OVERSCAN * 2;
+type RowWindow = { first: number; last: number };
 const GLYPH = { width: 14, height: 14, flexShrink: 0 } as const;
 type TreePosition = Pick<React.AriaAttributes, 'aria-level' | 'aria-posinset' | 'aria-setsize'>;
 
@@ -361,8 +364,9 @@ const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen
   scrollerRef: React.RefObject<HTMLDivElement | null>;
 }): React.JSX.Element {
   const treeRef = useRef<HTMLDivElement | null>(null);
-  const [scrollMargin, setScrollMargin] = useState(0);
+  const [shown, setShown] = useState<RowWindow>({ first: 0, last: Math.min(rows.length, FIRST_ROWS) });
   const [focusedPath, setFocusedPath] = useState<string | null>(null);
+  const count = rows.length;
   const focusedIndex = useMemo(() => rows.findIndex((row) => row.path === focusedPath), [rows, focusedPath]);
   const positions = useMemo(() => {
     const parents: string[] = [];
@@ -385,27 +389,36 @@ const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen
     const tree = treeRef.current;
     const scroller = scrollerRef.current;
     if (tree === null || scroller === null) return;
-    const measure = (): void => setScrollMargin(tree.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
+    // The tree's own offset inside the scroller, which the heading above it sets and scrolling cannot change,
+    // so a scroll step reads scrollTop and nothing that costs layout.
+    let margin = 0;
+    const measure = (): void => {
+      margin = tree.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    };
+    const update = (): void => {
+      const first = Math.max(0, Math.floor((scroller.scrollTop - margin) / ROW_HEIGHT) - OVERSCAN);
+      const last = Math.min(count, first + Math.ceil(scroller.clientHeight / ROW_HEIGHT) + OVERSCAN * 2);
+      setShown((held) => (held.first === first && held.last === last ? held : { first, last }));
+    };
     measure();
-    const observer = new ResizeObserver(measure);
+    update();
+    const observer = new ResizeObserver(() => { measure(); update(); });
     observer.observe(scroller);
-    return () => observer.disconnect();
-  }, [scrollerRef]);
-  const virtualizer = useVirtualizer({
-    count: rows.length,
-    getScrollElement: () => scrollerRef.current,
-    getItemKey: (index) => rows[index]?.path ?? index,
-    estimateSize: () => ROW_HEIGHT,
-    overscan: 6,
-    scrollMargin,
-    initialRect: { width: 0, height: 600 },
-    rangeExtractor: (range) => {
-      const visible = defaultRangeExtractor(range);
-      if (focusedIndex === -1) return visible;
-      return [...new Set([...visible, focusedIndex - 1, focusedIndex, focusedIndex + 1])]
-        .filter((index) => index >= 0 && index < rows.length).sort((first, second) => first - second);
-    },
-  });
+    scroller.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', update);
+    };
+  }, [scrollerRef, count]);
+  const indices = useMemo(() => {
+    const visible: number[] = [];
+    for (let index = shown.first; index < shown.last; index += 1) visible.push(index);
+    if (focusedIndex === -1) return visible;
+    // The focused row and its neighbours stay mounted, so Tab walks the list instead of leaving it.
+    const held = [focusedIndex - 1, focusedIndex, focusedIndex + 1]
+      .filter((index) => index >= 0 && index < count && (index < shown.first || index >= shown.last));
+    return held.length === 0 ? visible : [...visible, ...held].sort((first, second) => first - second);
+  }, [shown, focusedIndex, count]);
   return (
     <div ref={treeRef} data-testid="code-files-tree" role="tree" aria-label={label}
       onFocusCapture={(event) => {
@@ -415,13 +428,13 @@ const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPath(null);
       }}
-      style={{ position: 'relative', height: virtualizer.getTotalSize(), flexShrink: 0 }}>
-      {virtualizer.getVirtualItems().map((virtualRow) => {
-        const row = rows[virtualRow.index];
+      style={{ position: 'relative', height: count * ROW_HEIGHT, flexShrink: 0 }}>
+      {indices.map((index) => {
+        const row = rows[index];
         if (row === undefined) return null;
         return (
-          <div key={row.path} ref={virtualizer.measureElement} data-index={virtualRow.index}
-            style={{ position: 'absolute', top: 0, insetInline: 0, transform: `translateY(${String(virtualRow.start - scrollMargin)}px)` }}>
+          <div key={row.path} data-index={index}
+            style={{ position: 'absolute', top: index * ROW_HEIGHT, insetInline: 0 }}>
           {row.kind === 'file' ? (
               <FileRow
                 key={row.path}
@@ -431,14 +444,14 @@ const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen
                 isOpen={row.path === openPath}
                 testId="code-files-file"
                 onOpen={onOpen}
-                treePosition={positions.get(virtualRow.index)}
+                treePosition={positions.get(index)}
               />
             ) : (
               <Item
                 key={row.path}
                 as="div"
                 role="treeitem"
-                {...positions.get(virtualRow.index)}
+                {...positions.get(index)}
                 tabIndex={0}
                 aria-expanded={row.isOpen === true}
                 label={row.label}

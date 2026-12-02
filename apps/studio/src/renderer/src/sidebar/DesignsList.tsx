@@ -373,7 +373,7 @@ const DesignListItem = memo(function DesignListItem({ row, label, phase, reserve
 
 /** The current page's objects: the top level front first, each Section followed by what it holds (ONL-2488, ONL-2661). */
 export function DesignsList(): React.JSX.Element {
-  const selectDesigns = useMemo(createDesignsProjectionSelector, []);
+  const selectDesigns = useMemo(() => createDesignsProjectionSelector(), []);
   const { rows, stack, reservesCaret, selectedId } = useCanvasStore(selectDesigns);
   const artifacts = useArtifactListing((state) => state.records);
   const artifactTitles = useMemo(() => new Map((artifacts ?? []).map((artifact) => [artifact.id, artifact.title])), [artifacts]);

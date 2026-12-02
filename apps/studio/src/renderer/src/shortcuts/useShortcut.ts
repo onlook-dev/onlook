@@ -154,7 +154,7 @@ export function useShortcut(
   useEffect(() => {
     if (!enabled) return;
 
-    dispatcher ??= createShortcutDispatcher(window, document);
+    if (dispatcher === undefined) dispatcher = createShortcutDispatcher(window, document);
     return dispatcher.subscribe(
       { keys: entry.keys, allowRepeat, suppressInEditable, capture },
       (event) => handlerRef.current(event),
