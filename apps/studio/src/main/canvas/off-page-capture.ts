@@ -13,6 +13,24 @@ const NEXT: Partial<Record<CapturePhase, Partial<Record<CaptureEvent, CapturePha
 };
 
 const CANCELLED = 'FRAME_CAPTURE_CANCELLED: the Frame or Page changed during the fresh screenshot. Request a new capture.';
+export const CANCELLED_BY_TURN = 'FRAME_CAPTURE_CANCELLED: the turn was cancelled, so the fresh screenshot stopped.';
+const WAITED = 'FRAME_CAPTURE_BUSY: other fresh screenshots of this project were still running, so this one never started. Ask again.';
+const TIMEOUT = 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading or rendering in time.';
+const NO_WINDOW = 'Onlook could not open a hidden page for the fresh screenshot.';
+
+/** One sentence for every failure is wrong about most of them, so each rendering phase says what it was doing (ONL-3400). */
+const FAILED_WHILE: Record<'loading' | 'painting' | 'capturing', string> = {
+  loading: 'The fresh page could not be loaded. Check that the Frame’s server is running and its saved URL is reachable.',
+  painting: 'The fresh page loaded but did not finish rendering.',
+  capturing: 'The fresh page could not be turned into an image.',
+};
+
+/** A failure that names itself; anything else is described by the phase it happened in. */
+export class OffPageCaptureFailure extends Error {
+  constructor(readonly reason: string) {
+    super(reason);
+  }
+}
 
 export interface OffPageCaptureSurface {
   load(): Promise<void>;
@@ -23,14 +41,24 @@ export interface OffPageCaptureSurface {
 
 type PagedSnapshot = { doc: CanvasDoc | null; currentPageId: string | undefined };
 
-export async function withOffPageCapture(snapshot: PagedSnapshot, frameId: string, observe: (listener: (snapshot: PagedSnapshot) => void) => () => void, render: (signal: AbortSignal) => Promise<FrameCaptureResult>): Promise<FrameCaptureResult> {
+export async function withOffPageCapture(snapshot: PagedSnapshot, frameId: string, observe: (listener: (snapshot: PagedSnapshot) => void) => () => void, render: (signal: AbortSignal) => Promise<FrameCaptureResult>, turnSignal?: AbortSignal): Promise<FrameCaptureResult> {
   const owner = new AbortController();
   const identity = offPageCaptureIdentity(snapshot, frameId);
-  const stop = observe(latest => { if (offPageCaptureIdentity(latest, frameId) !== identity) owner.abort(); });
+  const stop = observe(latest => { if (offPageCaptureIdentity(latest, frameId) !== identity) owner.abort(CANCELLED); });
+  const turnCancelled = (): void => owner.abort(CANCELLED_BY_TURN);
+  turnSignal?.addEventListener('abort', turnCancelled, { once: true });
+  if (turnSignal?.aborted === true) turnCancelled();
   try {
     const result = await render(owner.signal);
-    return owner.signal.aborted ? { ok: false, reason: CANCELLED } : result;
-  } finally { stop(); }
+    return owner.signal.aborted ? { ok: false, reason: cancelledReason(owner.signal) } : result;
+  } finally {
+    stop();
+    turnSignal?.removeEventListener('abort', turnCancelled);
+  }
+}
+
+function cancelledReason(signal: AbortSignal): string {
+  return signal.reason === CANCELLED_BY_TURN ? CANCELLED_BY_TURN : CANCELLED;
 }
 
 export function offPageCaptureIdentity(snapshot: PagedSnapshot, frameId: string): string {
@@ -51,9 +79,10 @@ export function offPageCaptureDimensions(node: CanvasNode): { width: number; hei
 export function createOffPageCaptures() {
   const queue = createKeyedQueue<string>();
   return {
-    run(key: string, signal: AbortSignal, open: (id: string) => OffPageCaptureSurface, timeoutMs = 10_000): Promise<FrameCaptureResult> {
+    run(key: string, signal: AbortSignal, open: (id: string) => OffPageCaptureSurface, timeoutMs = 10_000, queueWaitMs = 30_000): Promise<FrameCaptureResult> {
       const owner = { id: randomUUID(), phase: 'queued' as CapturePhase };
       let surface: OffPageCaptureSurface | undefined;
+      let deadline: ReturnType<typeof setTimeout> | undefined;
       const transition = (event: CaptureEvent): boolean => {
         const next = NEXT[owner.phase]?.[event];
         if (next === undefined) return false;
@@ -69,14 +98,22 @@ export function createOffPageCaptures() {
           catch {}
           finally { resolve(result); }
         };
-        const cancel = (): void => finish('cancel', { ok: false, reason: CANCELLED });
-        const deadline = setTimeout(() => finish('fail', { ok: false, reason: 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading or rendering in time.' }), timeoutMs);
+        const cancel = (): void => finish('cancel', { ok: false, reason: cancelledReason(signal) });
+        const expire = (reason: string, milliseconds: number): void => {
+          clearTimeout(deadline);
+          deadline = setTimeout(() => finish('fail', { ok: false, reason }), milliseconds);
+        };
+        // The wait behind other captures is bounded apart from rendering, so a queued request neither
+        // spends another's time nor opens a window it is already too late to use (ONL-3400).
+        expire(WAITED, queueWaitMs);
         signal.addEventListener('abort', cancel, { once: true });
         if (signal.aborted) { cancel(); return; }
         const render = async (): Promise<void> => {
           if (!transition('start')) return;
+          expire(TIMEOUT, timeoutMs);
+          try { surface = open(owner.id); }
+          catch { finish('fail', { ok: false, reason: NO_WINDOW }); return; }
           try {
-            surface = open(owner.id);
             if (owner.phase !== 'loading') { surface.dispose(); return; }
             await surface.load();
             if (!transition('loaded')) return;
@@ -84,8 +121,8 @@ export function createOffPageCaptures() {
             if (!transition('painted')) return;
             const pngBase64 = await surface.capture();
             finish('captured', { ok: true, pngBase64, source: 'fresh-page' });
-          } catch {
-            finish('fail', { ok: false, reason: 'The fresh page could not be loaded or captured. Check that the Frame’s server is running and its saved URL is reachable.' });
+          } catch (error) {
+            finish('fail', { ok: false, reason: failureReason(error, owner.phase) });
           }
         };
         void queue.run(key, async () => { await Promise.race([render(), completion]); });
@@ -93,4 +130,9 @@ export function createOffPageCaptures() {
       return completion;
     },
   };
+}
+
+function failureReason(error: unknown, phase: CapturePhase): string {
+  if (error instanceof OffPageCaptureFailure) return error.reason;
+  return phase === 'painting' || phase === 'capturing' ? FAILED_WHILE[phase] : FAILED_WHILE.loading;
 }

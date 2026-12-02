@@ -151,7 +151,7 @@ export interface CanvasToolSinks {
   onRemoveFrame: (request: { frameId: string }) => Promise<RemoveOutcome>;
   onRemoveFrames: (request: { frameIds: string[] }) => Promise<RemoveFramesOutcome>;
   onEvaluateInFrame: (request: { frameId: string; script: string }) => Promise<EvaluateResult>;
-  onCaptureFrame: (request: { frameId: string; mode?: 'live-only' }) => Promise<FrameCaptureResult>;
+  onCaptureFrame: (request: { frameId: string; mode?: 'live-only'; signal?: AbortSignal }) => Promise<FrameCaptureResult>;
   onReadFrame: (request: { frameId: string; scope: 'view' | 'page' }) => Promise<{ ok: true; text: string } | { ok: false; reason: string }>;
   onUndoCanvas: () => Promise<CanvasHistoryOutcome>;
   onRedoCanvas: () => Promise<CanvasHistoryOutcome>;
@@ -1361,17 +1361,19 @@ export function captureFrameTool(
 ): CaptureFrameTool {
   return tool(
     CAPTURE_FRAME_TOOL_NAME,
-    'Take a screenshot of what a frame is currently rendering, so you can SEE the result of ' +
-      'an edit. On another Canvas Page, captures a fresh load of the saved URL at the saved ' +
-      'dimensions without switching the user’s Page or camera. It is labelled fresh, not live ' +
-      'state. Off-page captures cannot run setup_script, read_frame or evaluate_in_frame. Use it for ' +
-      'layout, spacing, overflow ' +
-      'and visual regressions — things the DOM will not tell you. Captures whatever page the ' +
+    'Screenshot a frame, so you can SEE the result of an edit rather than inferring it from the ' +
+      'code. On the Canvas Page the user is looking at, you get what the frame is rendering right ' +
+      'now. A frame on any other Page is not loaded, so Onlook instead loads that frame’s saved ' +
+      'URL again, out of sight, at the frame’s saved size and screenshots that: a fresh page, not ' +
+      'the state the frame was left in, and setup_script, read_frame and evaluate_in_frame stay ' +
+      'unavailable there. Either way the user’s Page and camera stay where they are. Use it for ' +
+      'layout, spacing, overflow and visual regressions — things the DOM will not tell you. ' +
+      'Captures whatever page the ' +
       'frame shows: your dev server, a LAN or tailnet address, or an external site. When the ' +
       'page needs to be in a state first, pass setup_script rather than calling ' +
       'evaluate_in_frame before this: the user sees one step instead of two.',
     captureFrameSchema,
-    async (args) => {
+    async (args, extra) => {
       const setup =
         args.setup_script === undefined
           ? undefined
@@ -1379,7 +1381,12 @@ export function captureFrameTool(
       if (setup !== undefined && !setup.ok) {
         return failure(`Onlook did not capture: the setup script could not run: ${setup.reason}`);
       }
-      const outcome = await onCaptureFrame({ frameId: args.frame_id, ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const }) });
+      const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+      const outcome = await onCaptureFrame({
+        frameId: args.frame_id,
+        ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const }),
+        ...(signal === undefined ? {} : { signal }),
+      });
       const shown = frameShownWords(outcome.shown, CLEAR_FRAME_QUOTE_TOOL_NAME, covers);
       const withShown = (text: string): string => (shown === undefined ? text : `${text} ${shown}`);
       const setupWords = setup === undefined

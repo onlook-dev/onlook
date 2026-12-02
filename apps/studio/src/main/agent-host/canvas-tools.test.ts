@@ -487,6 +487,19 @@ describe('a sink that said no is an error result (ONL-2304)', () => {
     expect(JSON.stringify(live.content)).not.toContain('Fresh load');
   });
 
+  it('hands the turn’s cancel signal to the capture (ONL-3400)', async () => {
+    const turn = new AbortController();
+    let seen: AbortSignal | undefined;
+    const definition = captureFrameTool(async ({ signal }) => { seen = signal; return { ok: true, pngBase64: 'QUJD' }; }, noSetup);
+    await definition.handler({ frame_id: 'frame-1' } as never, { signal: turn.signal } as never);
+    expect(seen).toBe(turn.signal);
+    expect(seen?.aborted).toBe(false);
+    turn.abort();
+    expect(seen?.aborted).toBe(true);
+    await outcome(definition, { frame_id: 'frame-1' });
+    expect(seen).toBeUndefined();
+  });
+
   it('does not capture off-page when a setup script cannot run', async () => {
     let captures = 0;
     const result = await outcome(captureFrameTool(async () => { captures += 1; return { ok: true, pngBase64: 'QUJD', source: 'fresh-page' }; }, async () => ({ ok: false, reason: 'Live reads, evaluation and setup scripts are unavailable off-page. Use capture_frame without setup_script for a fresh screenshot.' })), { frame_id: 'frame-1', setup_script: 'scrollTo(0, 100)' });

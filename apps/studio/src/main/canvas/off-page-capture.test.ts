@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { BrowserNode, CanvasDoc, FrameCaptureResult } from '@studio/events';
-import { createOffPageCaptures, offPageCaptureDimensions, offPageCaptureIdentity, withOffPageCapture, type OffPageCaptureSurface } from './off-page-capture.js';
+import { createOffPageCaptures, OffPageCaptureFailure, offPageCaptureDimensions, offPageCaptureIdentity, withOffPageCapture, type OffPageCaptureSurface } from './off-page-capture.js';
 
 function deferred<Value>() {
   let resolve!: (value: Value) => void;
@@ -122,6 +122,73 @@ describe('fresh off-page capture ownership', () => {
     pending.resolve();
     await Promise.resolve();
     expect(test.calls).toEqual(['dispose']);
+  });
+
+  it('bounds the wait behind a stuck page on its own and opens no window once past it', async () => {
+    const test = fixture();
+    const began = deferred<void>();
+    test.surface.load = async () => { began.resolve(); return new Promise(() => {}); };
+    const stuck = test.captures.run('project', test.owner.signal, test.open);
+    await began.promise;
+    const opened: string[] = [];
+    const waiting = Array.from({ length: 10 }, () => test.captures.run('project', new AbortController().signal, id => { opened.push(id); return test.surface; }, 10_000, 5));
+    for (const result of await Promise.all(waiting)) expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('FRAME_CAPTURE_BUSY') });
+    expect(opened).toEqual([]);
+    test.owner.abort();
+    await stuck;
+  });
+
+  it('gives a request that waited its whole rendering deadline', async () => {
+    const test = fixture();
+    const held = deferred<void>();
+    const first = test.captures.run('project', test.owner.signal, () => ({ ...test.surface, load: () => held.promise }));
+    const second = test.captures.run('project', new AbortController().signal, test.open, 40, 10_000);
+    setTimeout(() => held.resolve(), 80);
+    expect(await first).toMatchObject({ ok: true });
+    expect(await second).toMatchObject({ ok: true });
+  });
+
+  it('cancels an owned capture when the agent turn is cancelled, and says so', async () => {
+    const turn = new AbortController();
+    const test = fixture();
+    const began = deferred<void>();
+    test.surface.load = async () => { began.resolve(); return new Promise(() => {}); };
+    const result = withOffPageCapture({ doc, currentPageId: 'home' }, frame.id, () => () => {},
+      signal => test.captures.run('project', signal, test.open), turn.signal);
+    await began.promise;
+    turn.abort();
+    expect(await result).toMatchObject({ ok: false, reason: expect.stringContaining('turn was cancelled') });
+    expect(test.calls.at(-1)).toBe('dispose');
+  });
+
+  it('opens no window for a capture whose turn was already cancelled', async () => {
+    const turn = new AbortController();
+    turn.abort();
+    const test = fixture();
+    const result = await withOffPageCapture({ doc, currentPageId: 'home' }, frame.id, () => () => {},
+      signal => test.captures.run('project', signal, test.open), turn.signal);
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('turn was cancelled') });
+    expect(test.ids).toEqual([]);
+  });
+
+  it('names the phase that failed instead of blaming the server every time', async () => {
+    const expected = { load: 'server is running', paint: 'finish rendering', capture: 'into an image' } as const;
+    for (const step of ['load', 'paint', 'capture'] as const) {
+      const test = fixture();
+      test.surface[step] = async () => { throw new Error('page unavailable'); };
+      expect(await test.run()).toMatchObject({ ok: false, reason: expect.stringContaining(expected[step]) });
+    }
+  });
+
+  it('passes a named failure through in its own words', async () => {
+    const test = fixture();
+    test.surface.capture = async () => { throw new OffPageCaptureFailure('The fresh page rendered at a different size.'); };
+    expect(await test.run()).toEqual({ ok: false, reason: 'The fresh page rendered at a different size.' });
+  });
+
+  it('says a window could not be opened rather than blaming the page', async () => {
+    const test = fixture();
+    expect(await test.captures.run('project', test.owner.signal, () => { throw new Error('window unavailable'); })).toMatchObject({ ok: false, reason: expect.stringContaining('hidden page') });
   });
 
   it('handles failure in each rendering phase and cleanup only once', async () => {

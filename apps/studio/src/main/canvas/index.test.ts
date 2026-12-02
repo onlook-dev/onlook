@@ -3603,12 +3603,35 @@ describe('the agent reaches every page (ONL-2488)', () => {
     });
     try {
       expect(await captureAgentFrame(worktree, made.node.id)).toEqual({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
-      const withSetup = await captureAgentFrame(worktree, made.node.id, undefined, 'live-only');
+      const withSetup = await captureAgentFrame(worktree, made.node.id, undefined, { mode: 'live-only' });
       expect(withSetup.ok).toBe(false);
       if (!withSetup.ok) expect(withSetup.reason).toContain('setup scripts are unavailable off-page');
       expect(capture).toHaveBeenCalledTimes(1);
       expect((await canvasPagedSnapshotFor(worktree)).currentPageId).toBe(elsewhere.page.id);
       expect((await listAgentFrames(worktree)).map((frame) => frame.id)).toContain(made.node.id);
+    } finally { capture.mockRestore(); }
+  });
+
+  it('cancels a fresh off-page capture when the agent turn is cancelled (ONL-3400)', async () => {
+    const { worktree, docId } = await project('agent-capture-turn-cancelled');
+    const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
+    if (!made.ok) throw new Error(made.reason);
+    const elsewhere = await applyAgentCreatePage(worktree, { name: 'Settings' });
+    if (!elsewhere.ok) throw new Error(elsewhere.reason);
+    await setCanvasCurrentPage(docId, elsewhere.page.id);
+
+    const turn = new AbortController();
+    const cancelled: boolean[] = [];
+    const capture = spyOn(offPageCapture, 'captureOffPageFrame').mockImplementation(async (_node, _cwd, signal) => {
+      turn.abort();
+      cancelled.push(signal.aborted);
+      return { ok: true, pngBase64: 'late pixels', source: 'fresh-page' };
+    });
+    try {
+      const result = await captureAgentFrame(worktree, made.node.id, undefined, { signal: turn.signal });
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.reason).toContain('turn was cancelled');
+      expect(cancelled).toEqual([true]);
     } finally { capture.mockRestore(); }
   });
 });
