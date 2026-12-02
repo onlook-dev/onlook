@@ -208,6 +208,8 @@ export function PagesList(): React.JSX.Element | null {
   };
 
   const commitRename = (pageId: string, name: string): void => {
+    name = name.trim();
+    if (name.length === 0) return;
     // Before the op, while the page is still one `setCurrentPage` accepts: the leave restores the destination's camera (ONL-2488).
     const next = currentAfterRename(doc, pageId, name, currentPageId);
     if (next !== null) setCurrentPage(next, 'vacated');

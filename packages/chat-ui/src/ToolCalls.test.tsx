@@ -9,7 +9,7 @@ const asked = [{ question: 'Which fix?', header: 'Fix', options: [{ label: 'Skip
 const toolLines = Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: id, done: id }])) as ToolLineStrings;
 const strings = {
   toolVerbs: new Proxy({}, { get: () => ({ running: 'x', done: 'x' }) }),
-  toolRows: new Proxy({}, { get: () => 'x' }),
+  toolRows: { stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' } },
   toolLines,
   responseDuration: '{seconds}s',
   responseDurationLong: '{minutes}m {seconds}s',
@@ -46,6 +46,50 @@ describe('a settled question sits where it was asked, above the tools that ran a
 });
 
 describe('runs of steps condense into their own activity', () => {
+  it('exposes failed steps without opening the activity', () => {
+    const markup = draw([
+      call('failed', 'mcp__studio__create_frame', { status: 'failed', displayStatus: 'failed' }),
+      lookedOver,
+    ]);
+    expect(markup).toContain('Ran 2 steps, 1 failed');
+    expect(markup).toContain('data-status="error"');
+    expect(markup).toContain('aria-expanded="false"');
+  });
+
+  it('keeps failures visible while a later step runs', () => {
+    expect(draw([
+      call('failed', 'Bash', { status: 'failed', displayStatus: 'failed', input: { command: 'exit 1' } }),
+      call('running', 'Bash', { status: 'in_progress', displayStatus: 'in_progress', input: { command: 'echo ready' } }),
+    ])).toContain('Running 2 steps, 1 failed');
+  });
+
+  it('does not count a stopped step as a failure', () => {
+    expect(draw([call('stopped', 'Bash', { status: 'canceled', displayStatus: 'canceled' })])).not.toContain('1 failed');
+  });
+
+  it('counts each grouped file, including failures beyond the visible file-name cap', () => {
+    expect(draw(Array.from({ length: 6 }, (_, index) => call(`read-${index}`, 'Read', {
+      kind: 'read', input: { file_path: `src/file-${index}.tsx` },
+      status: index >= 4 ? 'failed' : 'completed', displayStatus: index >= 4 ? 'failed' : 'completed',
+    })))).toContain('Ran 6 steps, 2 failed');
+  });
+
+  it('never coalesces a failed read into a successful edit', () => {
+    expect(draw([
+      call('read', 'Read', { kind: 'read', input: { file_path: 'src/Header.tsx' }, status: 'failed', displayStatus: 'failed' }),
+      call('edit', 'Edit', { kind: 'edit', input: { file_path: 'src/Header.tsx' } }),
+    ])).toContain('Ran 2 steps, 1 failed');
+  });
+
+  it('keeps approval requests outside the collapsed steps', () => {
+    const markup = draw([lookedOver, call('approval', 'Bash', {
+      status: 'pending', displayStatus: 'awaiting_approval', input: { command: 'echo ready' },
+      permission: { requestId: 'approval-request', options: [] },
+    })]);
+    expect(markup).toContain('aria-expanded="false"');
+    expect(markup).toContain('data-testid="permission-request"');
+  });
+
   it('a question splits the runs, and each run is running or done on its own', () => {
     const answered = call('ask', 'AskUserQuestion', { answeredQuestions: { questions: asked, answers: { 'Which fix?': 'Skip scripts' } } });
     const running = { status: 'in_progress', displayStatus: 'in_progress' } as Partial<ToolCallView>;

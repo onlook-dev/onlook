@@ -1,11 +1,26 @@
 import { describe, expect, it } from 'bun:test';
 import './testing/dom.js';
 import { mountHook } from './testing/mountHook.js';
-import { PENDING_NAME_MS, usePendingName, usePendingNames } from './RenameField.js';
+import { PENDING_NAME_MS, settlePendingName, usePendingName, usePendingNames } from './RenameField.js';
 
 const later = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('a name shown before its save lands', () => {
+  it('ignores an expired or acknowledged request after it was superseded', () => {
+    const state = { phase: 'pending' as const, requestId: 2, name: 'Latest', until: 100 };
+    expect(settlePendingName(state, 1)).toBe(state);
+    expect(settlePendingName(state, 2)).toEqual({ phase: 'saved' });
+    expect(settlePendingName({ phase: 'saved' }, 2)).toEqual({ phase: 'saved' });
+  });
+  it('never holds an empty or whitespace-only rename', async () => {
+    const hook = await mountHook((saved: string) => usePendingName(saved), 'Home' as string);
+    await hook.settle(() => hook.current[1](''));
+    expect(hook.current[0]).toBe('Home');
+    await hook.settle(() => hook.current[1]('   '));
+    expect(hook.current[0]).toBe('Home');
+    await hook.unmount();
+  });
+
   it('shows the saved name until a rename is held', async () => {
     const hook = await mountHook((saved: string) => usePendingName(saved), 'Home' as string);
     expect(hook.current[0]).toBe('Home');
@@ -67,4 +82,3 @@ describe('several names held at once', () => {
     await hook.unmount();
   });
 });
-

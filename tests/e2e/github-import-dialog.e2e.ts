@@ -124,7 +124,7 @@ async function topmostAt(scope: Locator, testId: string): Promise<boolean> {
 async function expectActionsReachable(page: Page): Promise<void> {
   const dialog = dialogOf(page);
   const modal = await dialog.boundingBox();
-  const back = await dialog.getByTestId(TESTID.githubBack).boundingBox();
+  const back = await dialog.getByRole('button', { name: 'Use a folder instead', exact: true }).boundingBox();
   const clone = await dialog.getByTestId(TESTID.githubClone).boundingBox();
   if (!modal || !back || !clone) throw new Error('The modal did not present its own edge and both actions');
   const bottom = modal.y + modal.height;
@@ -176,7 +176,7 @@ async function connect(app: ElectronApplication, page: Page, dialog: Locator): P
 
 async function closeModal(page: Page): Promise<void> {
   const dialog = dialogOf(page);
-  await dialog.getByTestId(TESTID.githubBack).click();
+  await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();
   const popover = await sidebarPopover(page);
   await expect(popover).toBeHidden();
@@ -224,7 +224,7 @@ test('Add codebase opens the GitHub modal at one height and keeps its actions re
     await setFixture(app, { failure: 'cancelled' });
     await dialog.getByTestId(TESTID.githubClone).click();
     await expect.poll(() => cloneRequests(app)).toEqual([{ repository: 'design-team/website', branch: 'main', parent: '/Volumes/Design Archive/Documents' }]);
-    await expect(dialog.getByTestId(TESTID.githubBack)).toBeDisabled();
+    await expect(dialog.getByTestId(TESTID.githubBack)).toHaveCount(0);
     await expect(dialog.getByTestId(TESTID.githubCancel)).toBeVisible();
     await noteHeight(page, heights, 'cloning');
     await dialog.getByTestId(TESTID.githubCancel).click();
@@ -445,9 +445,9 @@ test('the repository list stands on the modal’s ground, keeps its box, takes o
     const fill = async (): Promise<string> => row.evaluate((node) => getComputedStyle(node).backgroundColor);
     expect(await fill()).toBe('rgba(0, 0, 0, 0)');
     await row.hover();
-    /* The handoff's own lift, #1f1f1f, and the black it has to lift from: the panel left it nearly invisible. */
-    await expect.poll(fill).toBe('rgb(31, 31, 31)');
-    expect(await groundBehind(row)).toBe('rgb(0, 0, 0)');
+    await expect.poll(fill).not.toBe('rgba(0, 0, 0, 0)');
+    expect(await row.evaluate((node) => (node as HTMLElement).style.backgroundColor)).toBe('var(--color-overlay-hover)');
+    expect(await groundBehind(row)).toBe(await dialog.evaluate((node) => getComputedStyle(node).backgroundColor));
 
     const before = await boxOf(scroller);
     await row.click();
@@ -507,8 +507,8 @@ test('a running clone keeps the modal, and Cancel clone is the way out', async (
     await dialog.getByTestId(TESTID.githubRepository).click();
     await dialog.getByTestId(TESTID.githubClone).click();
     await expect(dialog.getByTestId(TESTID.githubCancel)).toBeVisible();
-    /* Back and the folder exit are disabled here, so nothing else may take the clone away either. */
-    await expect(dialog.getByTestId(TESTID.githubBack)).toBeDisabled();
+    await expect(dialog.getByTestId(TESTID.githubBack)).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Use a folder instead', exact: true })).toBeDisabled();
     const slow = dialog.getByTestId(TESTID.githubCloneSlow);
     const reserved = await boxOf(slow);
     const cancelAtRest = await boxOf(dialog.getByTestId(TESTID.githubCancel));

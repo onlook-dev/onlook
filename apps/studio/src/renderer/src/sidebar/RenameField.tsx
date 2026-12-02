@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { DESIGN_LEADING_12 } from '../panels/rowGeometry.js';
 
@@ -33,15 +33,6 @@ export interface RenameFieldProps {
   onCancel: () => void;
 }
 
-/**
- * The panel's inline rename field, shared by the Designs rows and the Pages
- * rows. A NATIVE input because the library's `TextInput` brings its own border,
- * background and 28px control height, taller than the 23px row it sits in.
- *
- * Mounted only while its row is renaming, so `useState(name)` seeds the draft
- * fresh at every edit. Blur ABANDONS rather than commits — committing on blur
- * renames on a stray click elsewhere.
- */
 export function RenameField({
   label,
   name,
@@ -50,6 +41,14 @@ export function RenameField({
   onCancel,
 }: RenameFieldProps): React.JSX.Element {
   const [draft, setDraft] = useState(name);
+  const phase = useRef<'editing' | 'closed'>('editing');
+  const finish = (action: 'commit' | 'cancel'): void => {
+    if (phase.current !== 'editing') return;
+    phase.current = 'closed';
+    const next = draft.trim();
+    if (action === 'commit' && next.length > 0) onCommit(next);
+    else onCancel();
+  };
   return (
     <input
       aria-label={label}
@@ -64,10 +63,9 @@ export function RenameField({
       }}
       onKeyDown={(event) => {
         const action = renameFieldAction(event.key);
-        if (action === 'commit') onCommit(draft);
-        if (action === 'cancel') onCancel();
+        if (action !== null) finish(action);
       }}
-      onBlur={onCancel}
+      onBlur={() => finish('cancel')}
       data-testid={testId}
       style={RENAME_INPUT_STYLE}
     />

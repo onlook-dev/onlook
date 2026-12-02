@@ -103,16 +103,21 @@ export function ToolCalls({
   };
   const activity = (steps: (typeof nodes)[number][], rows: ReactNode[]): ReactNode => {
     const isRunning = steps.some((node) => 'status' in node && node.status === 'running');
+    const count = steps.reduce((total, node) => total + (node.kind === 'grouped-commands' ? node.items.length : node.kind === 'grouped-files' ? node.fileNames.length + node.overflow : 1), 0);
+    const failed = steps.reduce((total, node) => total + ('failedCount' in node && node.failedCount !== undefined ? node.failedCount : 'status' in node && node.status === 'error' ? 1 : 0), 0);
     const current = [...steps].reverse().find((node) => 'status' in node && node.status === 'running');
-    const headline = isRunning && current !== undefined
+    const headline = failed > 0
+      ? { verb: fill(isRunning ? rowStrings.stepsRunningFailed : rowStrings.stepsFailed, { count, failed }) }
+      : isRunning && current !== undefined
       ? headlineOf(current)
-      : steps.length === 1 ? headlineOf(steps[0]!) : { verb: fill(rowStrings.stepsDone, { count: steps.length }) };
+      : steps.length === 1 ? headlineOf(steps[0]!) : { verb: fill(rowStrings.stepsDone, { count }) };
     return (
       <ToolActivity
         key={`activity-${steps[0]!.key}`}
         label={<RowSentence verb={headline.verb} {...(headline.target !== undefined ? { target: headline.target } : {})} />}
         labelKey={`${headline.verb}|${headline.target ?? ''}`}
         isRunning={isRunning}
+        status={failed > 0 ? 'error' : isRunning ? 'running' : 'completed'}
         chevronIcon={chevronIcon}
       >
         {rows}
