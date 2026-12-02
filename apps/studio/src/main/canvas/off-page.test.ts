@@ -26,35 +26,15 @@ function workspace(name: string): string {
 
 interface CaptureWindowFakeOptions {
   whileLoading?: () => void;
-  attachFails?: boolean;
   image?: { empty?: boolean; width?: number; height?: number };
   url?: string;
 }
 
 /** One `BrowserWindow` a capture may ask for, recording every method the capture calls on the window itself. */
 function captureWindowFake(options: CaptureWindowFakeOptions = {}) {
-  const { whileLoading = () => {}, attachFails = false, image = {}, url = frame.content.homeUrl } = options;
+  const { whileLoading = () => {}, image = {}, url = frame.content.homeUrl } = options;
   const calls: string[] = [];
-  const dialogsAnswered: unknown[] = [];
-  let listener: ((event: unknown, method: string, params?: unknown) => void) | undefined;
-  let attached = false;
-  const inspector = {
-    attach: (): void => {
-      if (attachFails) throw new Error('another client is already attached');
-      attached = true;
-    },
-    isAttached: (): boolean => attached,
-    detach: (): void => { attached = false; calls.push('detach'); },
-    on: (_event: 'message', next: (event: unknown, method: string, params?: unknown) => void): void => { listener = next; },
-    removeListener: (): void => { listener = undefined; },
-    sendCommand: async (method: string, params?: unknown): Promise<unknown> => {
-      calls.push(method);
-      if (method === 'Page.handleJavaScriptDialog') dialogsAnswered.push(params);
-      return undefined;
-    },
-  };
   const contents = {
-    debugger: inspector,
     isDestroyed: () => false,
     setZoomFactor: () => undefined,
     on: () => undefined,
@@ -62,8 +42,6 @@ function captureWindowFake(options: CaptureWindowFakeOptions = {}) {
     setWebRTCIPHandlingPolicy: () => undefined,
     getURL: () => url,
     loadURL: async (): Promise<void> => {
-      // The page greets the capture with an alert; nothing may put its window on screen.
-      listener?.({}, 'Page.javascriptDialogOpening', { type: 'alert', message: 'hello' });
       whileLoading();
       await Promise.resolve();
     },
@@ -85,12 +63,12 @@ function captureWindowFake(options: CaptureWindowFakeOptions = {}) {
     isMinimized: () => false,
     restore: () => void calls.push('restore'),
   };
-  return { calls, dialogsAnswered, window: window as unknown as Electron.BrowserWindow };
+  return { calls, window: window as unknown as Electron.BrowserWindow };
 }
 
 const pixels = Buffer.from('pixels').toString('base64');
 
-it('answers a page’s dialog through the debugger and never shows the capture window', async () => {
+it('leaves a page’s own dialog to Chromium and never shows the capture window', async () => {
   const root = workspace('off-page-dialog');
   const fake = captureWindowFake();
   let options: Electron.BrowserWindowConstructorOptions | undefined;
@@ -103,22 +81,6 @@ it('answers a page’s dialog through the debugger and never shows the capture w
   expect(result).toEqual({ ok: true, pngBase64: pixels, source: 'fresh-page' });
   expect(options).toMatchObject({ show: false, focusable: false, width: frame.width, height: frame.height });
   expect(options?.webPreferences).toMatchObject({ disableDialogs: true });
-  expect(fake.dialogsAnswered).toEqual([{ accept: false }]);
-  for (const call of ['show', 'showInactive', 'focus', 'moveTop', 'restore']) expect(fake.calls).not.toContain(call);
-  expect(fake.calls).toContain('Page.enable');
-  expect(fake.calls.filter(call => call === 'destroy')).toHaveLength(1);
-  expect(fake.calls.indexOf('detach')).toBeLessThan(fake.calls.indexOf('destroy'));
-});
-
-it('still captures with the window hidden when its debugger refuses to attach', async () => {
-  const root = workspace('off-page-attach-refused');
-  const fake = captureWindowFake({ attachFails: true });
-
-  const result = await captureOffPageFrame(frame, root, new AbortController().signal, () => fake.window);
-
-  expect(result).toEqual({ ok: true, pngBase64: pixels, source: 'fresh-page' });
-  expect(fake.dialogsAnswered).toEqual([]);
-  expect(fake.calls).not.toContain('Page.enable');
   for (const call of ['show', 'showInactive', 'focus', 'moveTop', 'restore']) expect(fake.calls).not.toContain(call);
   expect(fake.calls.filter(call => call === 'destroy')).toHaveLength(1);
 });

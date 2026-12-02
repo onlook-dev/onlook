@@ -5,12 +5,10 @@ import { artifactsSession } from '../artifacts/session.js';
 import { manifestPagePath } from '../artifacts/manifest.js';
 import { frameCaptureAllows, registerFrameCapture } from '../frames/capture.js';
 import { framesSession } from '../frames/partition.js';
-import { log } from '../log/index.js';
 import { markAuxiliaryWindow } from '../window/host.js';
 import { PAGE_SETTLED_SCRIPT } from './page-settled.js';
 import { createOffPageCaptures, OffPageCaptureFailure, offPageCaptureDimensions } from './off-page-capture.js';
 
-const logger = log('canvas');
 const captures = createOffPageCaptures();
 
 type CaptureWindowOpener = (options: Electron.BrowserWindowConstructorOptions) => Electron.BrowserWindow;
@@ -50,7 +48,6 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
     // Beside Studio's own windows, never in front of them: a hidden window must not parent a dialog or answer a window command (ONL-3400).
     markAuxiliaryWindow(window);
     const contents = window.webContents;
-    const dialogs = silenceDialogs(contents);
     const release = node.kind === 'browser' ? registerFrameCapture(contents, { id, worktreePath, signal }) : () => {};
     const allowed = (destination: string): boolean => node.kind === 'artifact' ? destination === url : frameCaptureAllows(contents, destination);
     return {
@@ -65,7 +62,6 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
         const blocked = (destination: string, isMainFrame: boolean): boolean => isMainFrame ? !allowed(destination) : node.kind === 'artifact' && !destination.startsWith(`${ARTIFACT_SCHEME}://`);
         contents.on('will-redirect', (event, destination, _inPlace, isMainFrame) => { if (blocked(destination, isMainFrame)) event.preventDefault(); });
         contents.on('will-frame-navigate', event => { if (blocked(event.url, event.isMainFrame)) event.preventDefault(); });
-        await dialogs.ready;
         if (node.kind === 'artifact') {
           const manifest = await artifactStore().readManifest(node.content.artifactId);
           const pagePath = manifest === undefined ? undefined : manifestPagePath(manifest, node.content.pagePath);
@@ -89,7 +85,6 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
         return image.toPNG().toString('base64');
       },
       dispose: () => {
-        dialogs.release();
         release();
         if (!window.isDestroyed()) window.destroy();
       },
@@ -97,26 +92,3 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
   });
 }
 
-/** A page's own alert, confirm or prompt is answered through the debugger, so a dialog never waits for anyone (ONL-3400). */
-function silenceDialogs(contents: Electron.WebContents): { ready: Promise<void>; release: () => void } {
-  const inspector = contents.debugger;
-  const answer = (_event: Electron.Event, method: string, params?: unknown): void => {
-    if (method !== 'Page.javascriptDialogOpening') return;
-    const beforeUnload = (params as { type?: string } | undefined)?.type === 'beforeunload';
-    void inspector.sendCommand('Page.handleJavaScriptDialog', { accept: beforeUnload }).catch(() => {});
-  };
-  try { inspector.attach('1.3'); }
-  catch {
-    logger.warn('a fresh screenshot could not attach its debugger; dialogs are left to disableDialogs');
-    return { ready: Promise.resolve(), release: () => {} };
-  }
-  inspector.on('message', answer);
-  return {
-    ready: inspector.sendCommand('Page.enable').then(() => undefined, () => undefined),
-    release: () => {
-      inspector.removeListener('message', answer);
-      try { if (inspector.isAttached()) inspector.detach(); }
-      catch {}
-    },
-  };
-}
