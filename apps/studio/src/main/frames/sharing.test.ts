@@ -14,10 +14,17 @@ it('walks each contents once per sweep even when a host includes its guests', ()
     } as unknown as WebContents;
   });
   const source = (): WebContents[] => { reads += 1; return guests; };
-  const snapshot = new RendererSharingSnapshot();
-  for (const guest of guests) expect(snapshot.isolated(guest, source)).toBe(true);
-  expect(reads).toBe(1);
-  expect(traversals).toBe(12);
+  const stops = guests.map(guest => watchRendererSharing(snapshot => { expect(snapshot.isolated(guest, source)).toBe(true); }));
+  try {
+    checkRendererSharing();
+    expect(reads).toBe(1);
+    expect(traversals).toBe(12);
+    checkRendererSharing();
+    expect(reads).toBe(2);
+    expect(traversals).toBe(24);
+  } finally {
+    for (const stop of stops) stop();
+  }
   const joined = { ...guests[0], mainFrame: { framesInSubtree: guests[0]!.mainFrame.framesInSubtree } } as WebContents;
   guests.push(joined);
   expect(new RendererSharingSnapshot().isolated(guests[0]!, source)).toBe(true);

@@ -1,8 +1,12 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import type { WebContents } from 'electron';
+import electron, { type WebContents } from 'electron';
+import { IPC_INVOKE, type FrameIdleRequest, type FrameIdleResult } from '@studio/events';
 import { activityFor, createFrameActivity, withFrameAwake } from './activity.js';
 import { checkRendererSharing as checkFrameProcessSharing } from './sharing.js';
+import { installFramePolicies, registerFrameHandlers } from './index.js';
+import { setViewSource } from '../window/host.js';
+import { transitionPageLifecycle } from '../canvas/lifecycle.js';
 
 let nextFrameId = 1;
 
@@ -83,6 +87,87 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
 }
 
 describe('native Frame lifecycle', () => {
+  it('suppresses acknowledged pictures through the registered idle IPC handler', async () => {
+    const test = nativeRig();
+    const owner = { id: 3446, mainFrame: {}, isDestroyed: () => false, isBeingCaptured: () => false } as unknown as WebContents;
+    Object.assign(test.guest, { id: 3445, getType: () => 'webview', hostWebContents: owner });
+    const handlers = new Map<string, Parameters<typeof electron.ipcMain.handle>[1]>();
+    const registration = spyOn(electron.ipcMain, 'handle').mockImplementation((channel, handler) => { handlers.set(channel, handler); });
+    const lookup = spyOn(electron.webContents, 'fromId').mockImplementation(id => id === 3445 ? test.guest : undefined);
+    setViewSource({ all: () => [owner], active: () => owner });
+    try {
+      registerFrameHandlers();
+      const handler = handlers.get(IPC_INVOKE.frameIdle)!;
+      const event = { sender: owner, senderFrame: owner.mainFrame } as Electron.IpcMainInvokeEvent;
+      const request = (pictureRevision: number, idle = true): Promise<FrameIdleResult> => handler(event, { webContentsId: 3445, idle, pictureRevision } satisfies FrameIdleRequest);
+      expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      expect(await request(1)).toEqual({ paused: true, pictureRevision: 1 });
+      expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(await request(invalid)).toEqual({ paused: false });
+      const reject = test.defer('Debugger.disable');
+      const waking = request(0, false);
+      await Bun.sleep(0);
+      reject(new Error('wake failed'));
+      expect(await waking).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+    } finally {
+      await test.activity.setIdle(false);
+      lookup.mockRestore();
+      registration.mockRestore();
+      setViewSource(undefined);
+    }
+  });
+
+  it('installed topology events wake joined Frame and tab renderers before navigation', async () => {
+    const events = new EventEmitter();
+    const appOn = electron.app.on;
+    electron.app.on = events.on.bind(events) as typeof appOn;
+    const session = Object.assign(new EventEmitter(), {
+      setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {},
+      setDevicePermissionHandler: () => {}, setDisplayMediaRequestHandler: () => {},
+      webRequest: { onBeforeRequest: () => {} },
+    }) as unknown as Electron.Session;
+    const partition = spyOn(electron.session, 'fromPartition').mockReturnValue(session);
+    const host = Object.assign(new EventEmitter(), { id: 3447, getType: () => 'window' });
+    const pictured = nativeRig(3448);
+    const offscreen = nativeRig(3449);
+    const shell = nativeRig(3450);
+    const newborn = nativeRig(0);
+    const registry = [pictured.guest, offscreen.guest, shell.guest, newborn.guest];
+    pictured.registry.push(newborn.guest);
+    offscreen.registry.push(newborn.guest);
+    const contents = spyOn(electron.webContents, 'getAllWebContents').mockReturnValue(registry);
+    try {
+      installFramePolicies();
+      events.emit('web-contents-created', {}, host);
+      for (const event of ['frame-created', 'did-frame-navigate', 'did-attach-webview', 'render-process-gone']) expect(host.listenerCount(event)).toBeGreaterThan(0);
+      await pictured.activity.setIdle(true);
+      await offscreen.activity.setIdle(true, false, false);
+      await transitionPageLifecycle(shell.guest, 'frozen', () => !registry.some(guest => guest === newborn.guest && newborn.frames[0]!.osProcessId === 3450));
+      host.emit('frame-created');
+      expect(pictured.frozen()).toBe(true);
+      newborn.frames[0]!.osProcessId = 3448;
+      host.emit('did-attach-webview', {}, newborn.guest);
+      await pictured.activity.setIdle(true);
+      expect(pictured.frozen()).toBe(false);
+      newborn.frames[0]!.osProcessId = 3449;
+      host.emit('render-process-gone');
+      await offscreen.activity.setIdle(true, false, false);
+      expect(offscreen.frozen()).toBe(false);
+      newborn.frames[0]!.osProcessId = 3450;
+      host.emit('did-attach-webview', {}, newborn.guest);
+      await Bun.sleep(0);
+      expect(shell.attached()).toBe(false);
+    } finally {
+      await pictured.activity.setIdle(false);
+      await offscreen.activity.setIdle(false);
+      await transitionPageLifecycle(shell.guest, 'active', () => true);
+      host.removeAllListeners();
+      events.removeAllListeners();
+      contents.mockRestore();
+      partition.mockRestore();
+      electron.app.on = appOn;
+    }
+  });
   it('sends an unchanged paused picture only once per acknowledged revision', async () => {
     const test = nativeRig();
     try {
