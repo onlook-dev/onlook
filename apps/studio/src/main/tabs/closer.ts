@@ -163,6 +163,16 @@ export class TabCloser {
       this.book.setWorkspace(tab, undefined);
       // The same retirement as a delete: this is the common close, one tab open (ONL-2209).
       if (decision.stopSession && decision.retire !== undefined) this.port.retire(decision.retire);
+      if (tab.lifecycle?.recovery !== undefined) {
+        const view = tab.view;
+        this.views.release(tab);
+        this.presentation.viewDiscarded(tab);
+        this.views.destroyView(view);
+        this.book.select(undefined);
+        this.port.activate(id, 'tab_closed');
+        this.book.persist();
+        return;
+      }
       this.port.tabsChanged();
       this.book.persist();
       send(tab.view.webContents, IPC_EMIT.chromeActionForwarded, { tabId: id, slot: 'folder', closing: true });

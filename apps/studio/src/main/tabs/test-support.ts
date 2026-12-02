@@ -32,7 +32,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
   sourceForActive: ['book'], createFromFor: ['book'], nextTabId: ['book'], persistWindows: ['book', 'persist'],
   window: ['window'], chrome: ['window'], body: ['window', 'bodyBounds'], isQuitting: ['window'], raiseChrome: ['window'], attach: ['window'],
   layout: ['window'], expand: ['window'], pushSlots: ['window'],
-  cooling: ['views'], spare: ['views'], newView: ['views'], destroyView: ['views'], observeHealth: ['views'], reload: ['views'],
+  cooling: ['views'], spare: ['views'], newView: ['views'], destroyView: ['views'], observeHealth: ['views'], adopt: ['views'], reload: ['views'],
   resume: ['views'], cool: ['views'], teardown: ['views'], everyRenderer: ['views'], takeSpare: ['views'], scheduleSpare: ['views'],
   slots: ['presentation'], cover: ['presentation', 'coverRig'], presenting: ['presentation', 'deadlineTimer'], present: ['presentation'],
   reveal: ['presentation'], revealWhenPainted: ['presentation'], showLoading: ['presentation'], warm: ['presentation'], forgetWarm: ['presentation'],
@@ -62,7 +62,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the suites reach private state by name, as they did on the single class.
 export function seatedTabs(seats: Record<string, unknown> = {}): any {
   const seams: TabSeams = {
-    window: (events) => Object.assign(Object.create(TabWindow.prototype) as TabWindow, { events }),
+    window: (events) => Object.assign(Object.create(TabWindow.prototype) as TabWindow, { events, tabRecovery: 'none' }),
     saved: undefined,
     confirmClose: async () => true,
     retire: () => undefined,

@@ -6,6 +6,7 @@ import { TabCloser, type TabCloserPort } from './closer.js';
 import type { TabPresentation } from './presentation.js';
 import type { Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
+import { TabViewLifecycle } from './view-lifecycle.js';
 
 function rig(options: { confirm?: boolean; flushDraft?: TabCloserPort['flushDraft'] } = {}) {
   const log: string[] = [];
@@ -46,6 +47,26 @@ function rig(options: { confirm?: boolean; flushDraft?: TabCloserPort['flushDraf
 }
 
 describe('closing a Tab', () => {
+  it('closing the last failed project cancels its retry and opens Projects with a new renderer', () => {
+    const { book, closer, enter, log } = rig();
+    const tab = enter('a', 7, '/p/a');
+    book.select('a');
+    const lifecycle = new TabViewLifecycle(7, {
+      isCurrent: () => true, recreate: () => 8, changed: () => undefined, report: () => undefined,
+    });
+    Object.assign(tab, { lifecycle });
+    lifecycle.rendererGone(7, 'launch-failed', 18);
+    const pieces = closer as unknown as { views: TabViewPool; presentation: TabPresentation };
+    Object.assign(pieces.views, { release: () => { lifecycle.close(); } });
+    Object.assign(pieces.presentation, { viewDiscarded: () => undefined });
+    closer.close('a');
+    expect(lifecycle.state.phase).toBe('gone');
+    expect(tab.workspacePath).toBeUndefined();
+    expect(log).toContain('destroy:7');
+    expect(log).toContain('activate:a:tab_closed');
+    expect(log.some((entry) => entry.startsWith('send:'))).toBe(false);
+  });
+
   it('a background Tab: forgets what was kept for it, destroys its view, stops its session, tells the strip, persists', () => {
     const { book, closer, log, enter, show } = rig();
     enter('home', 1);
