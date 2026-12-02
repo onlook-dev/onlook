@@ -20,7 +20,7 @@ import { TurnNotifications } from '../turn-notifications.js';
 import { AppServerSession, type AppServerSessionOptions, type SessionTransport } from './session.js';
 import { inertToolSinks } from './tools.js';
 import type { TransportHandlers } from './transport.js';
-import { DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
+import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../../project-setup/state.js';
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
@@ -2238,6 +2238,41 @@ describe('AppServerSession — destructive project file deletion approval', () =
       expect(wire.answered).toMatchObject([{ id: 2606, result: { success: decision === 'allow_once' } }]);
     });
   }
+});
+
+describe('AppServerSession — Stop reaches a tool that is still working (ONL-3400)', () => {
+  test('a capture running when the user stops sees its signal aborted, and the next turn starts on a fresh one', async () => {
+    const held: (() => void)[] = [];
+    const seen: (AbortSignal | undefined)[] = [];
+    const { wire, session } = await openedSession(HANDSHAKE, {
+      tools: {
+        ...inertToolSinks(),
+        onCaptureFrame: async ({ signal }) => {
+          seen.push(signal);
+          await new Promise<void>((resolve) => held.push(resolve));
+          return { ok: false as const, reason: 'stopped' };
+        },
+      },
+    });
+    const call = (id: number): void => wire.ask('item/tool/call', id, {
+      threadId: 'thread-1', turnId: 'turn-1', callId: `capture_${String(id)}`,
+      tool: CAPTURE_FRAME_TOOL_NAME, arguments: { frame_id: 'frame-1' },
+    });
+
+    call(3400);
+    await until(() => seen.length === 1);
+    expect(seen[0]?.aborted).toBe(false);
+
+    await session.interrupt();
+
+    expect(seen[0]?.aborted).toBe(true);
+    call(3401);
+    await until(() => seen.length === 2);
+    expect(seen[1]?.aborted).toBe(false);
+    expect(seen[1]).not.toBe(seen[0]);
+    for (const release of held.splice(0)) release();
+    await until(() => wire.answered.length === 2);
+  });
 });
 
 describe('AppServerSession — a declined host tool ends denied (ONL-2304)', () => {
