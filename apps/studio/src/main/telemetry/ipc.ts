@@ -39,7 +39,6 @@ import {
   CHAT_TYPING_COUNTS,
   INTERACTION_INPUTS,
   INTERACTION_SURFACES,
-  SCRIPT_CATEGORIES,
   SLOW_INTERACTION_COUNTS,
   type CanvasPanSummary,
   type ChatTypingSummary,
@@ -195,14 +194,14 @@ function typingSummary(properties: unknown): ChatTypingSummary | undefined {
 
 function slowInteraction(properties: unknown): SlowInteraction | undefined {
   if (!isRecord(properties)) return undefined;
-  const { surface, input, top_script, agent_busy, other_tab_agent_busy, replay_recording } = properties;
-  if (!oneOf(INTERACTION_SURFACES, surface) || !oneOf(INTERACTION_INPUTS, input) || !oneOf(SCRIPT_CATEGORIES, top_script)) {
+  const { surface, input, agent_busy, other_tab_agent_busy, replay_recording } = properties;
+  if (!oneOf(INTERACTION_SURFACES, surface) || !oneOf(INTERACTION_INPUTS, input)) {
     return undefined;
   }
   if (typeof agent_busy !== 'boolean' || typeof other_tab_agent_busy !== 'boolean' || typeof replay_recording !== 'boolean') return undefined;
   const counts = pickCounts(properties, SLOW_INTERACTION_COUNTS);
   if (counts === undefined) return undefined;
-  return { ...counts, surface, input, top_script, agent_busy, other_tab_agent_busy, replay_recording };
+  return { ...counts, surface, input, agent_busy, other_tab_agent_busy, replay_recording };
 }
 
 function panSummary(properties: unknown): CanvasPanSummary | undefined {

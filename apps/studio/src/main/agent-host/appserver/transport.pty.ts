@@ -92,7 +92,7 @@ function endGroup(pid: number): void {
 after(() => {
   for (const pid of [...groups]) endGroup(pid);
   // `-ww` because the default truncates to the terminal, which would hide a survivor.
-  const survivors = execFileSync('ps', ['-A', '-ww', '-o', 'command='], { encoding: 'utf8' })
+  const survivors = execFileSync('ps', ['-A', '-ww', '-o', 'command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
     .split('\n')
     .filter((line) => line.includes(FAKE));
   rmSync(workDir, { recursive: true, force: true });
