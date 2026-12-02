@@ -104,6 +104,18 @@ test('a Claude setup the login shell points at is kept, not replaced', () => {
   expect(pinClaudeConfigDir({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: own })).toEqual({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: own });
 });
 
+test('the directory Onlook pinned is never read back as one the person chose', () => {
+  pinClaudeConfigDirForHost();
+  expect(process.env['CLAUDE_CONFIG_DIR']).toBe(join(onlook, 'claude'));
+
+  // The login-shell capture inherits Onlook's own pin, so both readers see it where a chosen directory would be.
+  expect(claudeConfigLocation()).toEqual({ place: 'onlook', dir: join(onlook, 'claude') });
+  expect(claudeConfigLocation({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: join(onlook, 'claude') })).toEqual({
+    place: 'onlook',
+    dir: join(onlook, 'claude'),
+  });
+});
+
 test('a record from a newer Onlook is honoured rather than retaken or overwritten', () => {
   writeHomeClaudeSetup(home);
   mkdirSync(onlook, { recursive: true });
