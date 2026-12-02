@@ -1,5 +1,8 @@
 import { memo, useCallback, useMemo, type CSSProperties, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { scheduleFrameReload } from './frame/reloadRequests.js';
+import { CanvasNotice } from './CanvasNotice.js';
+import { NOTICE_RISE_MS, showStageNotice } from '../notifications/stageNotice.js';
 import type { RunIntent } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
 import { useFrameZoomStyle } from './frame/useFrameZoomStyle.js';
@@ -603,6 +606,15 @@ export function Canvas({
   useShortcut('canvas.bring-to-front', () => stackSelected('front'));
   useShortcut('canvas.send-to-back', () => stackSelected('back'));
 
+  useShortcut('canvas.reload-frames', () => {
+    const { nodes, selectedNodeIds } = useCanvasStore.getState();
+    const selected = new Set(selectedNodeIds);
+    const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
+    if (frameIds.length === 0) return;
+    scheduleFrameReload(frameIds, NOTICE_RISE_MS);
+    showStageNotice('toolbar', frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
+  });
+
   useShortcut('canvas.duplicate-frame', () => {
     useCanvasStore.getState().duplicateSelectedFrame();
   });
@@ -891,6 +903,7 @@ export function Canvas({
               the canvas's own news, and the canvas is where the user was looking (ONL-2486). */}
           <CanvasRefusalBand />
           <ImageRefusalBand />
+          <CanvasNotice place="toolbar" />
           <CanvasToolbar
             /* Display only: `tool` stays untouched, so releasing Space restores the user's choice. */
             tool={isSpacePanning ? 'pan' : tool}

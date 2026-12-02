@@ -72,6 +72,7 @@ import { useFrameScroll } from './useFrameScroll.js';
 import { useCameraMotion } from '../cameraMotion.js';
 import { isGestureInFlight, useFramePicker } from './useFramePicker.js';
 import { FrameRecovery, useRecoveryAsk } from './FrameRecovery.js';
+import { onFrameReloadRequest } from './reloadRequests.js';
 import { useServerStore } from '../../server/store.js';
 import { useStartUnderWay } from '../../server/useStartUnderWay.js';
 import { studio } from '../../bridge.js';
@@ -169,7 +170,7 @@ export function FrameNode({
     }),
   );
   const isChromeCompactNow = useFlowStore((state) =>
-    isChromeCompact((width ?? 0) * state.transform[2]),
+    isChromeCompact((width ?? 0) * state.transform[2], selected),
   );
   const discarded = useTabFrames((state) => state.discarded);
   const discardEpoch = useTabFrames((state) => state.epoch);
@@ -213,6 +214,7 @@ export function FrameNode({
   const isDead = coversOn ? under.kind === 'load-failed' || under.kind === 'unreachable' || under.kind === 'crashed' : older.isDead;
   const canAsk = useAgentStore(canSubmitPrompt);
   const pageCrashed = under.kind === 'crashed';
+  const recoveryTitle = t(pageCrashed ? 'frame.covers.pageCrashed.title' : serverCover === undefined ? 'frame.covers.nothing.title' : SERVER_COVER_TITLE[serverCover], { port: urlPort(recoveryUrl) });
   const recoveryDetail = t(pageCrashed ? 'frame.covers.pageCrashed.body' : serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
   const recoveryAsk = useRecoveryAsk(id);
 
@@ -252,6 +254,7 @@ export function FrameNode({
     },
     [remountGuest, currentUrl],
   );
+  useEffect(() => onFrameReloadRequest((ids) => { if (ids.has(id)) refreshGuest(false); }), [id, refreshGuest]);
 
   const guestInstance = `${mountNonce}:${guestEpoch}:${discardEpoch}:${attachUrl ?? ''}`;
 
@@ -614,7 +617,10 @@ export function FrameNode({
               frameId={id}
               url={recoveryUrl}
               detail={recoveryDetail}
-              {...(pageCrashed ? { title: t('frame.covers.pageCrashed.title') } : {})}
+              note={serverCover === 'dead' && !pageCrashed ? undefined : recoveryDetail}
+              title={recoveryTitle}
+              showsActions={selected || isHovered || isFocused}
+              isSelected={selected}
               scale={scale}
               onRestart={recover}
             />
@@ -730,6 +736,14 @@ const SERVER_COVER_COPY: Record<FrameServerCover, StringKey> = {
   container: 'frame.cover.container',
 };
 
+const SERVER_COVER_TITLE: Record<FrameServerCover, StringKey> = {
+  'non-started': 'frame.covers.notStarted.title',
+  dead: 'frame.covers.stopped.title',
+  'users-own': 'frame.covers.ownServer.title',
+  occupied: 'frame.covers.portTaken.title',
+  container: 'frame.covers.container.title',
+};
+
 
 export function FrameLoadingLabel({ scale = 1 }: { scale?: number }): React.JSX.Element {
   return (
@@ -746,4 +760,12 @@ export function FrameLoadingLabel({ scale = 1 }: { scale?: number }): React.JSX.
       </div>
     </Center>
   );
+}
+
+function urlPort(url: string): string {
+  try {
+    return new URL(url).port;
+  } catch {
+    return '';
+  }
 }
