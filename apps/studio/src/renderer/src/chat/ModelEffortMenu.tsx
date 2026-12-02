@@ -1,15 +1,16 @@
-import { useId, useRef } from 'react';
+import { useRef } from 'react';
 import type { HarnessId } from '@studio/events';
 import { Button, type ButtonProps } from '@astryxdesign/core/Button';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Submenu } from '../menu/Submenu.jsx';
-import { MenuHeading, MenuRow } from '../menu/composerMenuRow.js';
+import { MENU_ITEM_STYLE, MenuHeading, MenuRow } from '../menu/composerMenuRow.js';
 import { t } from '@studio/i18n';
 import { MENU_PANEL } from '../menu/surface.js';
 import { usePopoverMenu } from '../menu/usePopoverMenu.js';
 import type { ComposerModelRow } from './composerControls.js';
 import type { ComposerPermissionControl } from './composerControls.js';
 import { PermissionRow } from './PermissionRow.js';
+import { modelMarkIcon } from '../icons/glyphs.js';
 
 const POPOUT_ITEM_STYLE = { minWidth: 110 } as const;
 
@@ -42,7 +43,6 @@ export function ModelEffortMenu({
   agentAction?: ComposerAgentAction;
 }): React.JSX.Element {
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  const consequenceId = useId();
 
   const menu = usePopoverMenu({ hasSubmenus: true });
 
@@ -127,9 +127,12 @@ export function ModelEffortMenu({
             );
           })}
           {agentAction === undefined ? null : (
-            <div role="group" aria-describedby={agentAction.ready ? consequenceId : undefined} style={modelRows.length > 0 ? { borderBlockStart: 'var(--border-width) solid var(--color-border)', marginBlockStart: 'var(--spacing-1)', paddingBlockStart: 'var(--spacing-1)' } : undefined}>
+            <div role="group" style={modelRows.length > 0 ? { borderBlockStart: 'var(--border-width) solid var(--color-border)', marginBlockStart: 'var(--spacing-1)', paddingBlockStart: 'var(--spacing-1)' } : undefined}>
               <MenuRow
                 label={t(agentAction.ready ? 'chat.error.useOther' : 'chat.error.setUpOther', { other: t(agentAction.harness === 'codex' ? 'agent.name.codex' : 'agent.name.claude') })}
+                {...(agentAction.ready ? { description: t('chat.composer.agent.consequence') } : {})}
+                icon={modelMarkIcon(agentAction.harness)}
+                style={{ ...MENU_ITEM_STYLE, cursor: agentAction.isDisabled ? 'default' : 'pointer' }}
                 isSelected={false}
                 isDisabled={agentAction.isDisabled}
                 testId="chat-switch-agent"
@@ -140,9 +143,6 @@ export function ModelEffortMenu({
                   agentAction.onClick();
                 }}
               />
-              {agentAction.ready && <div id={consequenceId} style={{ maxWidth: 240, padding: 'var(--spacing-2)', color: 'var(--color-text-gray)', fontSize: 'var(--text-supporting-size)' }}>
-                {t('chat.composer.agent.consequence')}
-              </div>}
             </div>
           )}
           {permission?.label === undefined ? null : <PermissionRow control={permission} />}

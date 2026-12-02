@@ -211,7 +211,7 @@ export function SubmittedAttachments({
           // `contents`: the accent scope re-points the pill's colours without adding a box to the row.
           <span
             key={nextFrameKey(seenFrameNames, attachment.name)}
-            {...(isFrameArtifact?.(attachment.name) ? { 'data-accent': 'artifact' } : {})}
+            data-accent={isFrameArtifact?.(attachment.name) ? 'artifact' : 'canvas'}
             style={{ display: 'contents' }}
           >
           <AttachmentPill

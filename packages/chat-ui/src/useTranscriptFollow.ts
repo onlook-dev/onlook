@@ -25,6 +25,11 @@ export function openAtEndScrollTop(view: { scrollHeight: number; clientHeight: n
   return target > 0 ? target : null;
 }
 
+/** A view that shortened at its end, as when the composer grows, re-pins at once rather than gliding. */
+export function shrankAtEnd(before: { offsetHeight: number; atEnd: boolean }, offsetHeight: number): boolean {
+  return before.atEnd && offsetHeight < before.offsetHeight;
+}
+
 export function isAwayFromBottom(geometry: ScrollGeometry): boolean {
   return distanceFromBottom(geometry) > BUTTON_THRESHOLD;
 }
@@ -46,6 +51,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   const isAwayRef = useRef(false);
   const lastCountRef = useRef(messageCount);
   const lastHeightsRef = useRef<{ scrollHeight: number; offsetHeight: number } | null>(null);
+  const measureRef = useRef<() => void>(() => {});
 
   /** Entry is a MODE, not a one-shot pin: the transcript arrives a beat after mount and keeps growing, and a single pin leaves the library to animate every later growth. */
   const isEnteringRef = useRef(true);
@@ -93,11 +99,23 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     el.addEventListener('load', repin, { capture: true });
 
     // Native, not Astryx's shared `observeResize`: it keys one callback per element and `useStickyUserMessage` observes this same scroller and children, so one registration would drop the other's (ONL-2650).
+    /* Measured too: a block that settles after render grows the transcript with no scroll or render here. */
+    let view = { offsetHeight: el.offsetHeight, atEnd: shouldRearmFollow(el) };
+    const noteView = (): void => {
+      view = { offsetHeight: el.offsetHeight, atEnd: shouldRearmFollow(el) };
+    };
+    el.addEventListener('scroll', noteView, { passive: true });
     const observer = new ResizeObserver(() => {
-      if (holdsEnd()) pinToEnd();
+      if (holdsEnd() || shrankAtEnd(view, el.offsetHeight)) pinToEnd();
+      noteView();
+      measureRef.current();
     });
     observer.observe(el);
     for (const child of Array.from(el.children)) observer.observe(child);
+    const added = new MutationObserver((records) => {
+      for (const record of records) for (const node of Array.from(record.addedNodes)) if (node instanceof Element) observer.observe(node);
+    });
+    added.observe(el, { childList: true });
 
     return () => {
       el.removeEventListener('wheel', release);
@@ -105,8 +123,10 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
       el.removeEventListener('pointerdown', release);
       el.removeEventListener('keydown', release);
       el.removeEventListener('scroll', repin);
+      el.removeEventListener('scroll', noteView);
       el.removeEventListener('load', repin, { capture: true });
       observer.disconnect();
+      added.disconnect();
     };
   }, [pinToEnd, holdsEnd]);
 
@@ -138,6 +158,9 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     setIsAway(away);
     if (!away) setHasNewMessages(false);
   }, []);
+  useLayoutEffect(() => {
+    measureRef.current = measure;
+  }, [measure]);
 
   useEffect(() => {
     const el = scrollerRef.current;

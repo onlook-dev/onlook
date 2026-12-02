@@ -7,7 +7,7 @@ import { CloseSmallIcon, GlyphLoadingCircle, ReloadIcon } from '../../icons/glyp
 import { CHORD_HEIGHT, CHORD_WIDTH, ChordCap } from '../ChordCap.js';
 import { StatusDot } from '../StatusDot.js';
 import { t } from '@studio/i18n';
-import { RenameField } from '../../RenameField.js';
+import { RenameField, usePendingName } from '../../RenameField.js';
 import {
   CLOSE_SIZE,
   DIVIDER,
@@ -155,6 +155,7 @@ export function Tab({
     hasChord: chord !== undefined,
   });
   const isChordShown = slot === 'chord';
+  const [shownName, holdName] = usePendingName(tab.name);
   const isControlShown = slot === 'reload' || slot === 'close';
   // Only `done` is cleared by looking: the host drops it on activation. `waiting` is a condition — sitting on a tab is not answering it.
   // Working shows as the spinner in the close slot; the dot keeps done and waiting (ONL-2593).
@@ -238,11 +239,11 @@ export function Tab({
 
       {isEditing ? (
         <RenameField
-          initialValue={tab.name}
+          initialValue={shownName}
           label={t('tabs.rename')}
           testId={`tab-rename-${tab.id}`}
           style={FIELD_METRICS}
-          onCommit={onCommitRename}
+          onCommit={(name) => { holdName(name); onCommitRename(name); }}
           onCancel={onCancelRename}
         />
       ) : (
@@ -259,7 +260,7 @@ export function Tab({
             crest="var(--color-text-primary)"
             phase={phase}
           >
-            {tab.name}
+            {shownName}
           </ShimmerText>
         </span>
       )}

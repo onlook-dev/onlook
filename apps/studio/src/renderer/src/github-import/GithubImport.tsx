@@ -2,14 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Dialog, DialogHeader } from '../overlay/Dialog.js';
 import { Icon } from '@astryxdesign/core/Icon';
+import { IconButton } from '@astryxdesign/core/IconButton';
 import { ProgressBar } from '@astryxdesign/core/ProgressBar';
 import { HStack, Layout, LayoutContent, LayoutFooter, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import type { GithubEntryPoint, GithubImportCommand, GithubImportState } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
+import { sentenceParts } from '@studio/chat-ui';
+import './github-import.css';
 import { capable } from '../capabilities.js';
-import { CAP_GLYPH } from '../icons/capGlyph.js';
-import { GithubIcon } from '../icons/glyphs.js';
+import { CAP_GLYPH_ON_LABEL } from '../icons/capGlyph.js';
+import { CloseIcon, GithubIcon } from '../icons/glyphs.js';
 import { useFlag } from '../flags/store.js';
 import { SettingsRow, SettingsSection } from '../settings/rows.js';
 import { cloningNow, dismissGithub, githubCommand, primeGithub, useGithubImport } from './store.js';
@@ -32,10 +35,14 @@ export const SETTINGS_FLOW_HEIGHT = 'min(280px, calc(100vh - 120px))';
 export const FLOW_BOX: React.CSSProperties = { display: 'flex', flexDirection: 'column', flex: '1 1 auto', minHeight: 0 };
 const CENTRED: React.CSSProperties = { textAlign: 'center' };
 const BODY_BOX: React.CSSProperties = { display: 'flex', flexDirection: 'column', minHeight: '100%' };
-const BODY_STATE: React.CSSProperties = { flex: '1 1 0', minHeight: 0, padding: 20, overflowY: 'auto' };
-const FOOTER_BUTTON: React.CSSProperties = { minHeight: 40, height: 'auto', padding: '8px 15px', fontSize: 16, transition: 'none', cursor: 'default' };
-const DISABLED_COMMIT: React.CSSProperties = { ...FOOTER_BUTTON, backgroundColor: '#2a2a2a', color: '#6a6a6a', opacity: 1 };
-const LIST_ACTION: React.CSSProperties = { height: 32, paddingInline: 12, fontSize: 14, transition: 'none', cursor: 'default' };
+const BODY_STATE: React.CSSProperties = { flex: '1 1 0', minHeight: 0, padding: 'var(--spacing-5)', overflowY: 'auto' };
+/** The header's own box, so the corner cross centres on the title's line rather than on a guessed offset. */
+const HEADER_PAD = 16;
+const HEADER_TYPE = 16;
+const HEADER_LINE = 20;
+const HEADER_HEIGHT = HEADER_PAD * 2 + HEADER_LINE;
+const FOOTER_BUTTON: React.CSSProperties = { transition: 'none' };
+const DISABLED_COMMIT: React.CSSProperties = { ...FOOTER_BUTTON, backgroundColor: 'var(--color-background-gray)', color: 'var(--color-text-disabled)', opacity: 1 };
 
 export interface GithubImportViewProps {
   state: GithubImportState;
@@ -129,10 +136,16 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
         {...buttonProgress(recoveryCommand.kind)} onClick={() => onCommand(recoveryCommand)} />}
     </VStack> : null;
   /* At the end of the list, where someone who read every row and did not find theirs is already looking. */
-  const listOpen = <HStack justify="between" gap={3} style={{ padding: '12px 12px 4px', flexWrap: 'wrap' }} data-testid="github-list-actions">
-    <Button label={t('github.refresh')} variant="secondary" style={LIST_ACTION} {...buttonProgress('repositories')} onClick={() => onCommand({ kind: 'repositories' })} />
-    {!noteRecoversAccess && <Button label={t('github.access')} variant="secondary" style={LIST_ACTION} {...buttonProgress('access')} onClick={() => onCommand({ kind: 'access' })} />}
-  </HStack>;
+  const listLink = (slot: string): React.ReactNode => {
+    const kind = slot === 'refresh' ? 'repositories' : 'access';
+    return <button key={slot} type="button" className="github-inline-link" disabled={pending(kind)}
+      data-testid={slot === 'refresh' ? 'github-refresh' : 'github-select-repositories'}
+      onClick={() => onCommand({ kind })}>{t(slot === 'refresh' ? 'github.missing.refresh' : 'github.missing.select')}</button>;
+  };
+  const listOpen = <div style={{ paddingTop: 10, fontSize: 12, color: 'var(--color-text-secondary)' }} data-testid="github-list-actions">
+    {sentenceParts(t(noteRecoversAccess ? 'github.missingRefreshOnly' : 'github.missing'), noteRecoversAccess ? ['refresh'] : ['refresh', 'select'])
+      .map((part, index) => 'text' in part ? <span key={index}>{part.text}</span> : listLink(part.slot))}
+  </div>;
   const body = screen === 'connect' ? <ConnectionBody prompt={prompt} notice={notice} buttonProgress={buttonProgress} isWaiting={pending('begin')} style={{ ...BODY_STATE, ...CENTRED }} onCommand={onCommand} />
   : screen === 'cloning' ? <VStack gap={3} align="center" justify="center" style={{ ...BODY_STATE, ...CENTRED }}>
     <Text type="body">{t('github.cloning')}</Text>
@@ -150,7 +163,7 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
     <Text type="body" style={{ textWrap: 'balance', maxWidth: 420 }}>{t('github.existing', { repository: repo?.fullName ?? '' })}</Text>
     <Text type="supporting" style={{ overflowWrap: 'anywhere' }}>{existing}</Text>
   </VStack> : <>
-    {(notice ?? failureNote) && <VStack gap={2} align="start" style={{ padding: '12px 20px 0', flexShrink: 0 }}>{notice}{failureNote}</VStack>}
+    {(notice ?? failureNote) && <VStack gap={2} align="start" style={{ padding: 'var(--spacing-3) var(--spacing-5) 0', flexShrink: 0 }}>{notice}{failureNote}</VStack>}
     <RepositoryPicker repositories={visible} repositoryId={target?.id} locked={cloning} query={query} onQuery={setQuery}
       onSelect={selectRepository}
       empty={listed ? t('github.noMatch') : <Text type="supporting">{t('github.empty')}</Text>}
@@ -164,20 +177,25 @@ export function GithubImportView({ state, pendingCommands = [], progressCommands
       onClick={() => target !== undefined && !blocked && onCommand({ kind: 'clone', repositoryId: target.id, branch, entryPoint })} data-testid="github-clone" />;
 
   /* Every control in the flow carries its own arrow: a button's own `cursor` outranks the one the flow sets around it. */
-  return <div style={{ ...FLOW_BOX, background: '#000', border: '0.5px solid #3a3a3a', borderRadius: 10, overflow: 'hidden', userSelect: 'none', WebkitUserSelect: 'none', cursor: 'default' }} data-testid="github-import-flow">
-    <h2 style={{ margin: 0, padding: '18px 20px', fontSize: 19, fontWeight: 400, lineHeight: 1.2, color: '#f2f2f2', borderBottom: '0.5px solid #2c2c2c', flexShrink: 0 }}>
+  return <div style={{ ...FLOW_BOX, position: 'relative', overflow: 'hidden', userSelect: 'none', WebkitUserSelect: 'none', cursor: 'default' }} data-testid="github-import-flow">
+    <h2 style={{ margin: 0, padding: `${String(HEADER_PAD)}px 56px ${String(HEADER_PAD)}px 20px`, fontSize: HEADER_TYPE, fontWeight: 400, lineHeight: `${String(HEADER_LINE)}px`, color: 'var(--color-text-primary)', borderBottom: '0.5px solid var(--color-border)', flexShrink: 0 }}>
       {t('github.import')}
     </h2>
     <div style={{ display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0 }} data-testid="github-import-body">{body}</div>
     <HStack justify="between" align="center" gap={3} width="100%" data-testid="github-import-actions"
-      style={{ padding: 20, borderTop: '0.5px solid #2c2c2c', flexShrink: 0, boxSizing: 'border-box', flexWrap: 'wrap' }}>
+      style={{ padding: 'var(--spacing-5)', borderTop: '0.5px solid var(--color-border)', flexShrink: 0, boxSizing: 'border-box', flexWrap: 'wrap' }}>
           <HStack gap={2} style={{ flexWrap: 'wrap' }}>
-            <Button label={t('github.back')} variant="secondary" style={FOOTER_BUTTON} isDisabled={cloning}
-              onClick={() => duplicate ? onCommand({ kind: 'list' }) : onClose()} data-testid="github-back" />
+            {duplicate && <Button label={t('github.back')} variant="secondary" style={FOOTER_BUTTON} isDisabled={cloning}
+              onClick={() => onCommand({ kind: 'list' })} data-testid="github-back" />}
             {onFolder && <Button label={t('github.folder')} variant="secondary" style={FOOTER_BUTTON} isDisabled={cloning} onClick={onFolder} />}
           </HStack>
           {commit}
     </HStack>
+    {/* Last in the tab order so the dialog's first focus stays on the flow's own action; drawn in the header's corner. */}
+    <div style={{ position: 'absolute', top: 0, insetInlineEnd: 14, height: HEADER_HEIGHT, display: 'flex', alignItems: 'center' }}>
+      <IconButton label={t('github.close')} icon={<Icon icon={CloseIcon} color="inherit" />} variant="ghost" size="sm"
+        isDisabled={cloning} onClick={onClose} data-testid="github-close" />
+    </div>
   </div>;
 }
 
@@ -197,7 +215,7 @@ function ConnectionBody({ prompt, notice, buttonProgress, isWaiting, style, onCo
     <Text type="supporting" style={{ textWrap: 'balance', maxWidth: 360 }} role={notice !== null ? undefined : prompt.alert ? 'alert' : 'status'}>{t(prompt.message)}</Text>
     {/* The mark belongs to connecting an account, not to checking again or to asking an organization. */}
     {action && <Button label={t(action.label)} variant="primary" style={FOOTER_BUTTON}
-      {...(action.command.kind === 'start' ? { icon: <Icon icon={GithubIcon} color="inherit" style={CAP_GLYPH} /> } : {})}
+      {...(action.command.kind === 'start' ? { icon: <Icon icon={GithubIcon} color="inherit" style={CAP_GLYPH_ON_LABEL} /> } : {})}
       {...buttonProgress(action.command.kind)} isDisabled={isWaiting || buttonProgress(action.command.kind).isDisabled}
       onClick={() => onCommand(action.command)} />}
     <HStack gap={2}>

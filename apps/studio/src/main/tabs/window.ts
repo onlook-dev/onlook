@@ -49,6 +49,7 @@ export class TabWindow {
   private readonly chrome: WebContentsView;
   private readonly events: TabWindowEvents;
   private extent: ChromeExtent = { kind: 'band' };
+  private tabRecovery: 'none' | 'retrying' | 'failed' = 'none';
   private bodyBounds: Electron.Rectangle = { x: 0, y: WINDOW_BAR_HEIGHT, width: 0, height: 0 };
   private captionFill: string | undefined;
   private isQuitting = false;
@@ -82,14 +83,22 @@ export class TabWindow {
       send(this.chrome.webContents, IPC_EMIT.chromeWindowFocus, { isFocused });
       this.events.focusTold(isFocused);
     };
+    /* The band is transparent under macOS's window buttons, which leave old pixels on a focus change. */
+    const repaintBand = (): void => {
+      if (isMac() && !this.chrome.webContents.isDestroyed()) this.chrome.webContents.invalidate();
+    };
     this.window.on('focus', () => {
       pushFocus(true);
       this.events.focusChanged(true);
+      repaintBand();
     });
     this.window.on('blur', () => {
       pushFocus(false);
       this.events.focusChanged(false);
+      repaintBand();
     });
+    this.window.on('enter-full-screen', repaintBand);
+    this.window.on('leave-full-screen', repaintBand);
     this.chrome.webContents.on('did-finish-load', () => pushFocus(this.window.isFocused()));
     restOnNewDocument(this.chrome.webContents, () => this.expand({ kind: 'band' }));
 
@@ -148,7 +157,7 @@ export class TabWindow {
   private place(): void {
     const { width, height } = this.window.getContentBounds();
     // From the extent, not the band: a resize with a popover open would shrink the chrome out from under it.
-    this.chrome.setBounds({ x: 0, y: 0, width, height: chromeHeightFor(this.extent, height) });
+    this.chrome.setBounds({ x: 0, y: 0, width, height: chromeHeightFor(this.tabRecovery === 'none' ? this.extent : { kind: 'full' }, height) });
     this.bodyBounds = {
       x: 0,
       y: WINDOW_BAR_HEIGHT,
@@ -166,6 +175,13 @@ export class TabWindow {
     this.extent = extent;
     this.layout();
     return { height: this.chrome.getBounds().height };
+  }
+
+  showTabRecovery(phase: 'none' | 'retrying' | 'failed'): void {
+    if (this.tabRecovery === phase || this.window.isDestroyed()) return;
+    this.tabRecovery = phase;
+    this.layout();
+    if (phase !== 'none') this.raiseChrome();
   }
 
   attach(view: WebContentsView, index?: number): void {

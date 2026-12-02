@@ -60,8 +60,8 @@ describe('the shared status dot (ONL-2455)', () => {
   });
 
   it('lets a surface outside the tab vocabulary name the dot itself (ONL-2499)', () => {
-    const named = renderToStaticMarkup(<StatusDot testId="probe" status="done" label={t('projectSetup.state.running')} />);
-    expect(dot(named, 'probe')).toContain(`aria-label="${t('projectSetup.state.running')}"`);
+    const named = renderToStaticMarkup(<StatusDot testId="probe" status="done" label={t('projectSetup.state.verified')} />);
+    expect(dot(named, 'probe')).toContain(`aria-label="${t('projectSetup.state.verified')}"`);
     expect(dot(named, 'probe')).not.toContain(t('tabs.status.done'));
   });
 

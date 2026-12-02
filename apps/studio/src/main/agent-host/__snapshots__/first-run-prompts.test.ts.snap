@@ -1181,6 +1181,46 @@ Take down the quote a frame or an artifact shows, when what it describes will no
   "additionalProperties": false
 }
 
+## create_section
+
+Add a named section behind objects on the canvas. Enclose frames and artifacts to group them. Moving a section with move_frame or move_frames also moves its enclosed objects. Resizing or removing a section leaves its objects unchanged.
+
+{
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The section name, for example Venue tile explorations."
+    },
+    "x": {
+      "type": "number"
+    },
+    "y": {
+      "type": "number"
+    },
+    "width": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "height": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "page_id": {
+      "description": "The page to put it on, exactly as list_pages reported its id. Omit it and the object lands on the page the user is currently looking at, or — with beside or copy_of — on the page that object lives on. An id naming no page, a divider, or a page other than the anchor’s is refused rather than placed somewhere else.",
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "name",
+    "x",
+    "y"
+  ],
+  "additionalProperties": false
+}
+
 ## move_frame
 
 Move or resize a frame on the Onlook canvas. Use it to arrange frames the user asked to compare, or to give one a phone-sized viewport. Prefer beside to land next to a specific frame; give x/y only when the arrangement itself is the point — x grows to the right and y grows downward. The result reports whether the frame now overlaps another on the same page. With quote, it also puts the brief of a page you are about to build over the frame.
