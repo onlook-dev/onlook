@@ -32,7 +32,8 @@ export function recordingSinks(): { sinks: StudioToolSinks; calls: string[] } {
     onReorderPage: refuse('reorder_page'),
     onDeletePage: refuse('delete_page'),
     onMoveNodesToPage: refuse('move_nodes_to_page'),
-    onCreateFrame: refuse('create_frame'),
+    /* create_section shares this sink, telling itself apart by its kind. */
+    onCreateFrame: (...args) => refuse((args[0] as { kind?: string } | undefined)?.kind === 'section' ? 'create_section' : 'create_frame')(...args),
     onClearFrameQuote: refuse('clear_frame_quote'),
     onMoveFrame: refuse('move_frame'),
     onMoveFrames: refuse('move_frames'),
@@ -77,6 +78,7 @@ const TOOL_ARGUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
   clear_frame_quote: { frame_id: 'f1' },
   reorder_frame: { frame_id: 'f1', position: 'front' },
   create_text: { text: 'Harness Check' },
+  create_section: { name: 'Harness Section', x: 0, y: 0 },
   set_text: { text_id: 't1', text: 'Updated Harness Check' },
   create_image: { path: 'fixture.png' },
   remove_frame: { frame_id: 'f1' },

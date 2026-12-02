@@ -191,7 +191,7 @@ function RecoverySample({ surface, still, width, height }: { surface: RecoverySu
     <Focused selector={interaction ? selector : undefined} hover={still === 'hover'}>
       <div role="group" aria-label={`${surface}, ${still}`} data-recovery-still={still} style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
         {surface === 'legacy' ? (
-          <FrameRecoverySurface title={t('frame.covers.pageCrashed.title')} detail={t('frame.covers.pageCrashed.body')} canAsk={still !== 'unavailable'} restarting={still === 'pending'} failed={still === 'failed'} onAsk={noop} onRestart={noop} />
+          <FrameRecoverySurface title={t('frame.covers.pageCrashed.title')} note={t('frame.covers.pageCrashed.body')} canAsk={still !== 'unavailable'} restarting={still === 'pending'} failed={still === 'failed'} onAsk={noop} onRestart={noop} />
         ) : (
           <FrameCover cover={surface === 'cover-crash' ? 'page-crashed' : 'nothing'} actions={surface === 'cover-crash' ? ['restart'] : ['try-again', 'ask-agent']} width={width} height={height} url={HOME} homeUrl={HOME} isAsking={still === 'disabled'} askFailed={still === 'error'} onAction={noop} />
         )}
@@ -311,7 +311,7 @@ export const FRAME_COVERS: Category = {
       title: `Crashed page recovery, ${id}`,
       render: () => (
         <div style={{ position: 'relative', width: 640, height: 400 }}>
-          <FrameRecoverySurface {...props} title={t('frame.covers.pageCrashed.title')} detail={t('frame.covers.pageCrashed.body')} onAsk={noop} onRestart={noop} />
+          <FrameRecoverySurface {...props} title={t('frame.covers.pageCrashed.title')} note={t('frame.covers.pageCrashed.body')} onAsk={noop} onRestart={noop} />
         </div>
       ),
     })),

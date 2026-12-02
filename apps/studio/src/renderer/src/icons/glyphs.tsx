@@ -36,6 +36,7 @@ import { IconPlayground } from '@central-icons-react/round-outlined-radius-1-str
 import { IconStopCircle } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconStopCircle';
 import { IconFolder1 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconFolder1';
 import { IconProjects } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconProjects';
+import { IconArrowLeft } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconArrowLeft';
 import { IconSidebarSimpleLeftSquare } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconSidebarSimpleLeftSquare';
 import { IconSidebarSimpleRightSquare } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconSidebarSimpleRightSquare';
 import { IconLayoutAlignLeft } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconLayoutAlignLeft';
@@ -154,6 +155,8 @@ export const FolderIcon = glyph(IconFolder1, 'FolderIcon');
 
 /** The band's left cluster and its rail toggles (ONL-2236). Open is the square with a divider; closed is the filled align bar. */
 export const ProjectsIcon = glyph(IconProjects, 'ProjectsIcon');
+export const NavBackIcon = glyph(IconArrowLeft, 'NavBackIcon');
+export const NavForwardIcon = glyph(IconArrowRight, 'NavForwardIcon');
 export const RailLeftOpenIcon = glyph(IconSidebarSimpleLeftSquare, 'RailLeftOpenIcon');
 export const RailRightOpenIcon = glyph(IconSidebarSimpleRightSquare, 'RailRightOpenIcon');
 export const RailLeftClosedIcon = glyph(IconLayoutAlignLeft, 'RailLeftClosedIcon');

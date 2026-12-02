@@ -407,7 +407,7 @@ describe('explicit agent requests from Project settings', () => {
     expect(selectProjectSetupSnapshot(useProjectSetupStore.getState())).toBe(snapshot);
   });
 
-  it('asks for a first script on a project with none, and for nothing on a working one', async () => {
+  it('asks for a first script on a project with none, for a redo on a settled one, and for nothing mid-run', async () => {
     let calls = 0;
     const bridge = { projectSetupAsk: async () => { calls += 1; return { ok: true } as const; } };
     useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: { saved: null, verified: null, state: 'idle', failure: null } }, ask: 'idle' });
@@ -416,7 +416,10 @@ describe('explicit agent requests from Project settings', () => {
     expect(useProjectSetupStore.getState().ask).toBe('sent');
     useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: setupSnapshot('running') }, ask: 'idle' });
     await askProjectSetup(bridge);
-    expect(calls).toBe(1);
+    expect(calls).toBe(2);
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: setupSnapshot('installing') }, ask: 'idle' });
+    await askProjectSetup(bridge);
+    expect(calls).toBe(2);
     expect(useProjectSetupStore.getState().ask).toBe('idle');
   });
 });

@@ -14,12 +14,6 @@ export interface SetupHeader {
   detail: StringKey | null;
 }
 
-export interface SetupRunAction {
-  label: StringKey;
-  press: 'start' | 'stop';
-  isDisabled: boolean;
-}
-
 export interface SetupStep {
   id: string;
   kind: 'prepare' | 'install' | 'server';
@@ -28,16 +22,18 @@ export interface SetupStep {
   server?: { cwd: string; port: number };
 }
 
-const TONE: Record<ProjectSetupSnapshot['state'], SetupTone> = {
-  idle: null, preparing: 'working', installing: 'working', starting: 'working',
-  running: 'done', stopping: 'working', failed: 'waiting',
+/** The script's own states. Whether the project is running now is the canvas run control's to say, not this section's. */
+const ACTIVITY = ['preparing', 'installing', 'starting', 'failed'] as const;
+type ScriptActivity = (typeof ACTIVITY)[number];
+const isScriptActivity = (state: ProjectSetupSnapshot['state']): state is ScriptActivity => (ACTIVITY as readonly string[]).includes(state);
+
+const TONE: Record<ScriptActivity, SetupTone> = {
+  preparing: 'working', installing: 'working', starting: 'working', failed: 'waiting',
 };
 
-const HEADLINE: Record<ProjectSetupSnapshot['state'], StringKey> = {
-  idle: 'projectSetup.state.idle', preparing: 'projectSetup.state.preparing',
-  installing: 'projectSetup.state.installing', starting: 'projectSetup.state.starting',
-  running: 'projectSetup.state.running', stopping: 'projectSetup.state.stopping',
-  failed: 'projectSetup.state.failed',
+const HEADLINE: Record<ScriptActivity, StringKey> = {
+  preparing: 'projectSetup.state.preparing', installing: 'projectSetup.state.installing',
+  starting: 'projectSetup.state.starting', failed: 'projectSetup.state.failed',
 };
 
 export function setupHeader(snapshot: ProjectSetupSnapshot | null, readFailed: boolean): SetupHeader {
@@ -51,24 +47,12 @@ export function setupHeader(snapshot: ProjectSetupSnapshot | null, readFailed: b
   const isVerified = saved.revision === snapshot.verified?.revision;
   const detail = isVerified ? null
     : snapshot.verified === null ? 'projectSetup.unverified' : 'projectSetup.previousVerified';
-  const headline = snapshot.state === 'idle' && !isVerified ? 'projectSetup.state.unverified' : HEADLINE[snapshot.state];
-  return { state: snapshot.state, tone: TONE[snapshot.state], headline, detail };
-}
-
-/**
- * A script that does not exist cannot be run, so the footer offers nothing to press. `isServerLive`
- * is the canvas control's own fact: without it the dialog offers Start beside a toolbar offering
- * Stop, because a server the agent started leaves the saved setup idle (ONL-2499).
- */
-export function setupRunAction(snapshot: ProjectSetupSnapshot | null, isServerLive: boolean): SetupRunAction | null {
-  if (snapshot === null || snapshot.saved === null) return null;
-  const isStopping = snapshot.state === 'stopping';
-  if (snapshot.state === 'running' || isStopping) {
-    return { label: 'projectSetup.stop', press: 'stop', isDisabled: isStopping };
+  if (isScriptActivity(snapshot.state)) {
+    return { state: snapshot.state, tone: TONE[snapshot.state], headline: HEADLINE[snapshot.state], detail };
   }
-  const isSettled = snapshot.state === 'idle' || snapshot.state === 'failed';
-  if (isSettled && isServerLive) return { label: 'projectSetup.stop', press: 'stop', isDisabled: false };
-  return { label: 'projectSetup.run', press: 'start', isDisabled: !isSettled };
+  return isVerified
+    ? { state: snapshot.state, tone: 'done', headline: 'projectSetup.state.verified', detail }
+    : { state: snapshot.state, tone: null, headline: 'projectSetup.state.unverified', detail };
 }
 
 /** The failure the saved script left, which is also the one the agent can be asked to fix. */

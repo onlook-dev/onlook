@@ -85,7 +85,8 @@ describe('a submitted frame chip', () => {
     expect(html.indexOf('Home')).toBeGreaterThan(html.lastIndexOf('data-accent="artifact"'));
   });
 
-  it('stays on the default accent when the app does not answer', () => {
-    expect(markup()).not.toContain('data-accent');
+  it('takes the canvas accent when the app does not say it is an artifact', () => {
+    expect(markup()).toContain('data-accent="canvas"');
+    expect(markup()).not.toContain('data-accent="artifact"');
   });
 });
