@@ -19,7 +19,7 @@ import {
   cancelClaudeLoginForQuit,
   ClaudeHost,
   registerClaudeHost,
-  startClaudeBootPreCheck,
+  checkClaudeSetup,
   type ClaudeHostOptions,
   type ClaudeProofHook,
   type ClaudeStateMeta,
@@ -279,7 +279,7 @@ describe('the registered Claude proof host', () => {
       onState: () => { hijacked = true; },
     } as ClaudeHostOptions);
     expect(proof().current()).toMatchObject({ status: 'idle', browsers: BROWSERS });
-    startClaudeBootPreCheck();
+    await checkClaudeSetup({ fresh: true });
     await settle();
     expect(proof().current()?.status).toBe('signed-out');
     expect(statuses(fixture)).toEqual(['checking', 'signed-out']);
@@ -1059,11 +1059,16 @@ describe('ClaudeHost sign-in', () => {
 });
 
 describe('the Claude child environment', () => {
+  const originalHome = process.env['HOME'];
   beforeEach(() => {
+    // A home with no Claude setup: an install that already has one keeps it, which these cases are not about.
+    process.env['HOME'] = mkdtempSync(join(tmpdir(), 'studio-claude-home-'));
     resetClaudeEnvForTests();
     recordLinesForTesting();
   });
   afterEach(() => {
+    if (originalHome === undefined) delete process.env['HOME'];
+    else process.env['HOME'] = originalHome;
     resetClaudeEnvForTests();
     resetLogForTesting();
   });
@@ -1093,10 +1098,11 @@ describe('the Claude child environment', () => {
     });
   });
 
-  it('with no process value the shell’s CLAUDE_CONFIG_DIR is left alone', () => {
+  it("keeps the Claude setup a login shell points at, and names Onlook's own when nothing else does", () => {
+    // Replacing a directory the person pointed Claude at themselves would sign them out of it (ONL-3438).
     const captured = { PATH: '/usr/bin', CLAUDE_CONFIG_DIR: '/Users/someone/.claude' };
     expect(pinClaudeConfigDir(captured, {})).toEqual(captured);
-    expect(pinClaudeConfigDir({ PATH: '/usr/bin' }, {})).toEqual({ PATH: '/usr/bin' });
+    expect(pinClaudeConfigDir({ PATH: '/usr/bin' }, {})).toEqual({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: join(stateRoot, 'claude') });
   });
 
   it('STUDIO_CLAUDE_BIN replaces the binary path and warns once', () => {
