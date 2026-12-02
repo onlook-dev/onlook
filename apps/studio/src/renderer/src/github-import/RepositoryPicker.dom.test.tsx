@@ -35,11 +35,11 @@ afterEach(async () => {
 
 test('the keyboard’s row lights for the list’s own focus, and not for a row that was pressed', async () => {
   await mount();
-  expect(row(1).style.background).toBe('transparent');
+  expect(row(1).style.backgroundColor).toBe('transparent');
   await act(async () => { listbox().focus(); });
-  const reading = row(1).style.background;
+  const reading = row(1).style.backgroundColor;
   expect(reading).not.toBe('transparent');
   /* A pressed row takes focus itself, and the row the arrow keys are on is nowhere near the pointer. */
   await act(async () => { row(3).focus(); });
-  expect(row(1).style.background).toBe('transparent');
+  expect(row(1).style.backgroundColor).toBe('transparent');
 });

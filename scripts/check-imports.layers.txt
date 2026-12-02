@@ -129,9 +129,6 @@ apps/studio/src/renderer/src/panels/LeftPanelContent.tsx → apps/studio/src/ren
 apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/agent/store.ts
 apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/canvas/model.ts
 apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/canvas/store.ts
-apps/studio/src/renderer/src/project-setup/ProjectSetupSection.tsx → apps/studio/src/renderer/src/canvas/model.ts
-apps/studio/src/renderer/src/project-setup/ProjectSetupSection.tsx → apps/studio/src/renderer/src/canvas/store.ts
-apps/studio/src/renderer/src/project-setup/ProjectSetupSection.tsx → apps/studio/src/renderer/src/server/store.ts
 apps/studio/src/renderer/src/project-setup/runControl.ts → apps/studio/src/renderer/src/server/runFeedbackStore.ts
 apps/studio/src/renderer/src/project-setup/runControl.ts → apps/studio/src/renderer/src/server/store.ts
 apps/studio/src/renderer/src/project-setup/store.ts → apps/studio/src/renderer/src/server/runFeedbackStore.ts

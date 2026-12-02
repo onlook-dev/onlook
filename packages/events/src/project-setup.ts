@@ -103,6 +103,11 @@ export type ProjectSetupAskResult = { ok: true } | { ok: false; reason: 'busy' |
 
 const IN_FLIGHT = new Set<ProjectSetupSnapshot['state']>(['preparing', 'installing', 'starting', 'stopping']);
 
+/** A saved script with nothing in flight can be rebuilt from scratch; main sends the redo as a fresh setup ask, with the first-run prompt. */
+export function canRedoProjectSetup(snapshot: ProjectSetupSnapshot): boolean {
+  return snapshot.saved !== null && !IN_FLIGHT.has(snapshot.state) && projectSetupAskKind(snapshot) === null;
+}
+
 /**
  * What this project's agent can be asked for: the first script, or a fix for the failure the saved
  * one left. A failure from another revision, or one a run in flight has not replaced yet, says

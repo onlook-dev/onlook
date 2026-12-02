@@ -126,7 +126,7 @@ const RECOVERY_STORIES =
       render: () => (
         <Focused selector={state === 'focus' || state === 'hover' ? 'button' : undefined} hover={state === 'hover'}>
           <div style={{ position: 'relative', width: state === 'compact' ? 240 : 480, height: state === 'compact' ? 260 : 380, border: 'var(--border-width) solid var(--color-border)', borderRadius: 'var(--radius-element)', overflow: 'hidden' }}>
-            <FrameRecoverySurface detail="Nothing answered at localhost:3000." canAsk={state !== 'unavailable'} sending={state === 'sending'} restarting={state === 'restarting'} failed={state === 'failed'} onAsk={noop} onRestart={noop} />
+            <FrameRecoverySurface note="Nothing answered at localhost:3000." canAsk={state !== 'unavailable'} sending={state === 'sending'} restarting={state === 'restarting'} failed={state === 'failed'} onAsk={noop} onRestart={noop} />
           </div>
         </Focused>
       ),

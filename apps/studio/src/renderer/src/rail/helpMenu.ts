@@ -16,6 +16,7 @@ const ITEMS: readonly HelpMenuItem[] = [
   { action: 'requestFeature', label: 'rail.help.requestFeature' },
   { action: 'shortcuts', label: 'rail.help.shortcuts' },
   { action: 'tour', label: 'rail.help.tour' },
+  { action: 'settings', label: 'settings.nav' },
 ];
 
 /** One list for both doors: the rail's foot and the canvas's floating control open the same menu. */
