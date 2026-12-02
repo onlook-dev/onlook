@@ -62,7 +62,7 @@ export class TabOpener {
       ({ id, view } = spare);
     }
     const tab: Tab = { id, isWorking: false };
-    this.views.adopt(tab, view);
+    this.views.adopt(tab, view, spare?.hasPainted === true);
     if (holdsBack) this.presentation.holdBack(tab);
     this.book.enter(tab);
     this.window.layout();

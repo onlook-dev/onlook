@@ -9,6 +9,9 @@ import { ToolFileRow } from './tool-rows/ToolFileRow.js';
 import { ToolGroupedCommands } from './tool-rows/ToolGroupedCommands.js';
 import { ToolGroupedFiles } from './tool-rows/ToolGroupedFiles.js';
 import { ToolRow } from './tool-rows/ToolRow.js';
+import { ToolActivity } from './tool-rows/ToolActivity.js';
+import { RowSentence } from './tool-rows/RowSentence.js';
+import { fill } from './fill.js';
 import { ImageThumbnail, type ResolveImage } from './ImageThumbnail.js';
 import { AnsweredQuestions } from './AnsweredQuestions.js';
 import { DismissedQuestions } from './DismissedQuestions.js';
@@ -52,7 +55,7 @@ export function ToolCalls({
   const rowStrings = strings.toolRows;
 
   const say = (verb: keyof typeof strings.toolVerbs, running: boolean): string =>
-    running ? strings.toolVerbs[verb].running : strings.toolVerbs[verb].done;
+    running ? (strings.toolVerbs[verb]?.running ?? '') : (strings.toolVerbs[verb]?.done ?? '');
 
   const imagesByCall = new Map(
     calls.filter((c) => c.images && c.images.length > 0).map((c) => [c.toolCallId, c.images ?? []]),
@@ -72,11 +75,56 @@ export function ToolCalls({
       </HStack>
     ) : null;
 
+  const headlineOf = (node: (typeof nodes)[number]): { verb: string; target?: string } => {
+    const running = 'status' in node && node.status === 'running';
+    if (node.kind === 'file') return { verb: say(node.verb, running), target: node.fileName };
+    if (node.kind === 'grouped-files') return { verb: say(node.verb, running), target: node.fileNames.join(', ') };
+    if (node.kind === 'grouped-commands') {
+      return { verb: running ? rowStrings.commandsVerb.running : rowStrings.commandsVerb.done, target: fill(rowStrings.commandCount, { count: node.items.length }) };
+    }
+    if (node.kind === 'row') return { verb: node.sentence ?? say(node.verb, running), ...(node.target != null ? { target: node.target } : {}) };
+    return { verb: '' };
+  };
+  const condense = (rows: ReactNode[]): ReactNode[] => {
+    const out: ReactNode[] = [];
+    let run: number[] = [];
+    const flush = (): void => {
+      if (run.length > 0) out.push(activity(run.map((i) => nodes[i]!), run.map((i) => rows[i])));
+      run = [];
+    };
+    nodes.forEach((node, i) => {
+      if (node.kind === 'answered' || node.kind === 'dismissed') {
+        flush();
+        out.push(rows[i]);
+      } else run.push(i);
+    });
+    flush();
+    return out;
+  };
+  const activity = (steps: (typeof nodes)[number][], rows: ReactNode[]): ReactNode => {
+    const isRunning = steps.some((node) => 'status' in node && node.status === 'running');
+    const current = [...steps].reverse().find((node) => 'status' in node && node.status === 'running');
+    const headline = isRunning && current !== undefined
+      ? headlineOf(current)
+      : steps.length === 1 ? headlineOf(steps[0]!) : { verb: fill(rowStrings.stepsDone, { count: steps.length }) };
+    return (
+      <ToolActivity
+        key={`activity-${steps[0]!.key}`}
+        label={<RowSentence verb={headline.verb} {...(headline.target !== undefined ? { target: headline.target } : {})} />}
+        labelKey={`${headline.verb}|${headline.target ?? ''}`}
+        isRunning={isRunning}
+        chevronIcon={chevronIcon}
+      >
+        {rows}
+      </ToolActivity>
+    );
+  };
+
   return (
     /* Astryx's message wrapper is `align-items: flex-start`; without the width
        the approval box ends at its longest label. */
     <VStack gap={2} width="100%">
-      {nodes.map((node) => {
+      {condense(nodes.map((node) => {
         if (node.kind === 'answered') {
           return <AnsweredQuestions key={node.key} toolCallId={node.key} questions={node.questions} answers={node.answers} />;
         }
@@ -139,7 +187,7 @@ export function ToolCalls({
         ) : (
           <Fragment key={node.key}>{row}</Fragment>
         );
-      })}
+      }))}
       {(() => {
         const rendered = new Set(nodes.map((n) => n.key));
         const leftover = calls

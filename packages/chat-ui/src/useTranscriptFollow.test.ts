@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  shrankAtEnd,
   distanceFromBottom,
   isAwayFromBottom,
   openAtEndScrollTop,
@@ -46,5 +47,20 @@ describe('openAtEndScrollTop', () => {
     expect(openAtEndScrollTop({ scrollHeight: 300, clientHeight: 400 })).toBeNull();
     expect(openAtEndScrollTop({ scrollHeight: 0, clientHeight: 0 })).toBeNull();
     expect(openAtEndScrollTop({ scrollHeight: 400, clientHeight: 400 })).toBeNull();
+  });
+});
+
+describe('a view that gets shorter under the reader', () => {
+  it('jumps to its end at once when the reader was already there, as when picks grow the composer', () => {
+    expect(shrankAtEnd({ offsetHeight: 600, atEnd: true }, 520)).toBe(true);
+  });
+
+  it('leaves a reader who had scrolled up where they were', () => {
+    expect(shrankAtEnd({ offsetHeight: 600, atEnd: false }, 520)).toBe(false);
+  });
+
+  it('is no jump when the view grows or holds its size', () => {
+    expect(shrankAtEnd({ offsetHeight: 520, atEnd: true }, 600)).toBe(false);
+    expect(shrankAtEnd({ offsetHeight: 600, atEnd: true }, 600)).toBe(false);
   });
 });

@@ -1,8 +1,8 @@
 {
-  "notifications.event.finished": "{name} 已完成",
-  "notifications.event.failed": "{name} 失败",
-  "notifications.event.question": "{name} 有个问题",
-  "notifications.event.approval": "{name} 等待批准",
+  "notifications.event.finished": "你的智能体已在 {name} 中完成",
+  "notifications.event.failed": "你的智能体在 {name} 中遇到了问题",
+  "notifications.event.question": "你的智能体在 {name} 中有个问题",
+  "notifications.event.approval": "你的智能体在 {name} 中需要你的确认",
   "notifications.open": "打开",
   "notifications.title": "通知",
   "notifications.description": "其他项目完成或需要你处理时，发送静默通知提醒你。",
@@ -15,5 +15,9 @@
   "notifications.snooze": "7 天后提醒我",
   "notifications.dismiss": "以后再说",
   "notifications.dismissed": "可以随时在“设置”中更改后台通知。",
-  "notifications.saveFailed": "无法保存通知设置，请重试。"
+  "notifications.saveFailed": "无法保存通知设置，请重试。",
+  "notifications.dismissNotice": "关闭",
+  "notifications.action.view": "查看",
+  "notifications.action.answer": "回答",
+  "notifications.action.review": "审阅"
 }

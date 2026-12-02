@@ -24,14 +24,14 @@ function utilityService(...names: (string | undefined)[]): NonNullable<ProcessGo
   return 'unknown';
 }
 
-export function installProcessCrashHooks(target = electron.app): void {
+export function installProcessCrashHooks(target = electron.app, defersStartupCrash = (id: number) => tabHost()?.defersStartupCrash(id) === true): void {
   if (installed) return;
   installed = true;
   target.on('render-process-gone', (_event, contents, details) => {
     const reason = goneReason(details.reason);
     if (reason === undefined) return;
     const processClass: ProcessClass = contents.getType() === 'webview' ? 'frame' : tabHost()?.isBandContents(contents.id) === true ? 'band' : 'tab';
-    void recordProcessExit({ process_class: processClass, reason, exit_code: details.exitCode });
+    void recordProcessExit({ process_class: processClass, reason, exit_code: details.exitCode }, processClass === 'tab' && reason === 'crashed' && defersStartupCrash(contents.id));
   });
   target.on('child-process-gone', (_event, details) => {
     const reason = goneReason(details.reason);

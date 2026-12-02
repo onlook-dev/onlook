@@ -116,6 +116,8 @@ const bridge: StudioChromeBridge = {
     push({ ...state, tabs, activeId: state.activeId === tabId ? tabs.at(-1)?.id : state.activeId, canCreate: tabs.length < MAX_PROJECT_TABS });
   },
   reopenTab: () => undefined,
+  navBack: () => undefined,
+  navForward: () => undefined,
   newDraft: () => undefined,
   newTab: () => {
     created += 1;
