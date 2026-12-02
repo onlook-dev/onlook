@@ -29,7 +29,8 @@ const IDLE_SHARE = 0.5;
 
 const SAMPLE_MS = 250;
 
-/** The ticket's budget, measured from the deletion; each sample costs `SAMPLE_MS`, so this admits four. */
+/** The ticket's budget, measured from the last node leaving the canvas; a sample costs `SAMPLE_MS` plus two
+    process reads, so this admits three of them. A pin during the removals is caught by the bounds there. */
 const SETTLE_MS = 1000;
 
 /** Nothing here may wait on the app without a bound: a wedged app answers neither CDP nor its own metrics. */
@@ -98,7 +99,8 @@ async function mainCpuShare(pid: number, ms: number): Promise<number> {
   return ((await cpuSeconds(pid)) - before) / ((Date.now() - started) / 1000);
 }
 
-/** How long the main process took to come back under `IDLE_SHARE`, or undefined while it is still pinned. */
+/** How long until one sample reads under `IDLE_SHARE`, or undefined while it is still pinned. One window can
+    catch the trough of a sawtooth, so the caller holds it to the same share over a longer one as well. */
 async function msUntilIdle(pid: number, limitMs: number): Promise<number | undefined> {
   const started = Date.now();
   do {
@@ -231,6 +233,14 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
       expect(idleAfter!).toBeLessThanOrEqual(SETTLE_MS);
       // It came down; the loop's signature was never coming down, so hold it to idle a while longer.
       expect(await mainCpuShare(pid, 2_000)).toBeLessThan(IDLE_SHARE);
+      // Every reading above rewards a quiet main, and a fleet that stopped pausing is quiet too: without this,
+      // giving up on pausing would pass as a fix for the pin (ONL-3455). Not asserted once a single Frame is
+      // left: the canvas then fits to it, and a Frame big enough to read stays awake by design (ONL-3396).
+      const left = standing - take;
+      if (left > 1) {
+        await expect.poll(() => pausedGuests(app), { timeout: 60_000, intervals: [500] })
+          .toBeGreaterThanOrEqual(Math.ceil(left / 2));
+      }
     }
 
     expect(await frameIds(page)).toHaveLength(1);
