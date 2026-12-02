@@ -265,7 +265,7 @@ export interface ChatPanelProps {
 }
 
 const FULL_WIDTH_GHOST = { maxWidth: '100%' } as const;
-const FINISHED_ROW = { contentVisibility: 'auto', containIntrinsicSize: 'auto 100px' } as const;
+const FINISHED_ROW = { containIntrinsicSize: 'auto 100px' } as const;
 const FINISHED_REPLY = { ...FULL_WIDTH_GHOST, ...FINISHED_ROW } as const;
 const PIN_AFTER_REPLY = { position: 'relative', marginBlockStart: 'calc(var(--spacing-3) - var(--spacing-2))' } as const;
 const FOOTER_AFTER_CARD = { marginBlockStart: 'calc(var(--spacing-1) / -2)' } as const;
@@ -1460,6 +1460,7 @@ const TranscriptRow = memo(function TranscriptRow({
           sender="assistant"
           data-testid="chat-message"
           data-role="assistant"
+          className={item.isStreaming ? undefined : 'chat-finished-row'}
           style={item.isStreaming ? FULL_WIDTH_GHOST : FINISHED_REPLY}
         >
           <ChatMessageBubble
@@ -1494,7 +1495,7 @@ const TranscriptRow = memo(function TranscriptRow({
 
     case 'assistant-thinking':
       return (
-        <ChatMessage sender="assistant" data-testid="chat-message" data-role="assistant" data-kind="thinking" style={item.isStreaming ? undefined : FINISHED_ROW}>
+        <ChatMessage sender="assistant" data-testid="chat-message" data-role="assistant" data-kind="thinking" className={item.isStreaming ? undefined : 'chat-finished-row'} style={item.isStreaming ? undefined : FINISHED_ROW}>
           <ChatMessageBubble variant="ghost">
             <VStack gap={1}>
               <span style={{ color: SHIMMER_CREST }}>
@@ -1529,8 +1530,9 @@ const TranscriptRow = memo(function TranscriptRow({
     case 'tools': {
       const calls = drawnCalls(item.calls, inSetupTurn, toolLineContext(strings, canvasNameOf));
       if (calls.length === 0 && card === null) return null;
+      const isFinished = item.calls.every(call => isTerminalToolStatus(call.status) && (!call.permission || call.permission.stale));
       return (
-        <ChatMessage sender="assistant" data-testid="chat-message" data-role="assistant" style={item.calls.every(call => isTerminalToolStatus(call.status) && (!call.permission || call.permission.stale)) ? FINISHED_ROW : undefined}>
+        <ChatMessage sender="assistant" data-testid="chat-message" data-role="assistant" className={isFinished ? 'chat-finished-row' : undefined} style={isFinished ? FINISHED_ROW : undefined}>
           {calls.length > 0 ? (
             <ToolCalls
               calls={calls}
