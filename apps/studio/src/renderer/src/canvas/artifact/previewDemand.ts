@@ -113,8 +113,11 @@ export function createPreviewDemand(
       entryBytes -= dropped?.blob.size ?? 0;
       entry.picture = undefined;
       // Told, then released: an object URL revoked before its listener repaints dies under an <img> still loading it.
-      for (const listener of entry.listeners) listener(shown(entry.request, READING));
-      release(dropped);
+      try {
+        for (const listener of entry.listeners) listener(shown(entry.request, READING));
+      } finally {
+        release(dropped);
+      }
     }
   }
 
@@ -136,8 +139,11 @@ export function createPreviewDemand(
         if (fallback !== undefined) { fallback.owners += 1; entryBytes += fallback.blob.size; }
       }
     }
-    for (const listener of added === undefined ? entry.listeners : [added]) listener(shown(entry.request, entry.state));
-    release(dropped);
+    try {
+      for (const listener of added === undefined ? entry.listeners : [added]) listener(shown(entry.request, entry.state));
+    } finally {
+      release(dropped);
+    }
   }
 
   function changed(): void {
@@ -405,17 +411,21 @@ export function createPreviewDemand(
           lifecycle.bytes -= held.blob.size;
         }
       }
-      const dropped: string[] = [];
+      const dropped = new Map<string, Picture>();
       for (const [key, held] of pictures) {
         if (held.request.artifactId !== artifactId) continue;
         pictures.delete(key);
         pictureBytes -= held.picture.blob.size;
-        release(held.picture);
-        dropped.push(key);
+        dropped.set(key, held.picture);
       }
       // Always, even with nothing held here: a deleted artifact's own picture may still be on disk from an earlier launch.
       changed();
-      for (const key of dropped) announce(key);
+      // Told, then released: an object URL revoked before its listener repaints dies under an <img> still loading it.
+      try {
+        for (const key of dropped.keys()) announce(key);
+      } finally {
+        for (const picture of dropped.values()) release(picture);
+      }
       resetEntries(artifactId);
     },
     retain(artifactIds: readonly string[]): void {
@@ -430,9 +440,10 @@ export function createPreviewDemand(
         for (const held of lifecycle.saved.values()) drop(held.request.artifactId);
         for (const pending of lifecycle.pending.values()) drop(pending.request.artifactId);
       }
-      // Nothing to converge once the catalog is ready and the listing took nothing away: every listing
-      // calls this, and each write rebuilds the whole saved set.
+      // Nothing new to save once the catalog is ready and the listing took nothing away; a listing is still
+      // when a write that failed gets another go.
       if (absent.size === 0 && lifecycle.phase !== 'ready') changed();
+      writer?.resume();
       for (const artifactId of absent) this.forget(artifactId);
     },
     retry(request: ArtifactPreviewRequest): void {
@@ -443,8 +454,11 @@ export function createPreviewDemand(
       entry.picture = undefined;
       entry.state = READING;
       entry.operation = { phase: 'queued' };
-      send(entry);
-      release(dropped);
+      try {
+        send(entry);
+      } finally {
+        release(dropped);
+      }
       if (entry.listeners.size > 0) queue.add(entry);
       drain();
     },

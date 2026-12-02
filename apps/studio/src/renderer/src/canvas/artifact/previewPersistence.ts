@@ -7,7 +7,7 @@ export type PreviewStorage = {
 };
 export type PreviewSchedule = {
   idle(callback: () => void): () => void;
-  pagehide(callback: () => void): () => void;
+  pagehide(callback: () => void): void;
 };
 
 export const previewSchedule: PreviewSchedule = {
@@ -17,7 +17,6 @@ export const previewSchedule: PreviewSchedule = {
   },
   pagehide(callback) {
     window.addEventListener('pagehide', callback);
-    return () => window.removeEventListener('pagehide', callback);
   },
 };
 

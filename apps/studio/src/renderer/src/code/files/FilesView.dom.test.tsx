@@ -18,8 +18,14 @@ it('never shows "No matches" on the way to results a search did find', async () 
   document.body.appendChild(container);
   const root = createRoot(container);
   let sawEmpty = false;
-  const watcher = new MutationObserver(() => {
-    if (container.querySelector('[data-testid="code-files-empty"]') !== null) sawEmpty = true;
+  // The records, not the live DOM: a re-query only catches the flash if the callback lands between the two commits.
+  const watcher = new MutationObserver((records) => {
+    for (const record of records) {
+      for (const added of record.addedNodes) {
+        if (!(added instanceof HTMLElement)) continue;
+        if (added.matches('[data-testid="code-files-empty"]') || added.querySelector('[data-testid="code-files-empty"]') !== null) sawEmpty = true;
+      }
+    }
   });
   try {
     await act(async () => root.render(view({})));
@@ -33,6 +39,22 @@ it('never shows "No matches" on the way to results a search did find', async () 
     expect(sawEmpty).toBe(false);
   } finally {
     watcher.disconnect();
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it('draws no line about the search beside the tree, which it would displace', async () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  try {
+    // A search reported with nothing typed yet: the tree is what the panel is showing, and it owns the scroller.
+    await act(async () => root.render(view({ query: '', isSearching: true })));
+    expect(container.querySelector('[data-testid="code-files-tree"]')).not.toBeNull();
+    expect(container.textContent).not.toContain(t('code.files.searching'));
+    expect(container.querySelector('[data-testid="code-files-empty"]')).toBeNull();
+  } finally {
     await act(async () => root.unmount());
     container.remove();
   }

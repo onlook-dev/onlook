@@ -56,7 +56,7 @@ function scheduler() {
   const pagehide = new Set<() => void>();
   const schedule: PreviewSchedule = {
     idle: (callback) => { idle.add(callback); return () => { idle.delete(callback); }; },
-    pagehide: (callback) => { pagehide.add(callback); return () => { pagehide.delete(callback); }; },
+    pagehide: (callback) => { pagehide.add(callback); },
   };
   return {
     schedule, idle, pagehide,

@@ -17,7 +17,7 @@ function persistence(saved: readonly SavedPreview[] = []) {
   const pagehide = new Set<() => void>();
   const schedule: PreviewSchedule = {
     idle: (callback) => { idle.add(callback); return () => { idle.delete(callback); }; },
-    pagehide: (callback) => { pagehide.add(callback); return () => { pagehide.delete(callback); }; },
+    pagehide: (callback) => { pagehide.add(callback); },
   };
   const storage: PreviewStorage = {
     load: async () => pictures,
@@ -812,43 +812,42 @@ it('keeps an undecoded durable page as a held fallback across a content edit wit
   expect(resources.revoked).toEqual([image]);
 });
 
-it('tells a listener its picture is gone before revoking the URL it is still showing', async () => {
-  const resources = managedImages();
-  const demand = createDemand(async () => ready, undefined, undefined, resources.images);
+/** A newer read of the same page takes the page's own claim on the first picture, leaving one entry its only owner. */
+async function soleOwner(resources: ReturnType<typeof managedImages>) {
+  const updated: ArtifactPreviewResult = { outcome: 'ready', image: 'data:image/png;base64,dHdv' };
+  let reads = 0;
+  const demand = createDemand(async () => (++reads === 1 ? ready : updated), undefined, undefined, resources.images);
   const liveWhenTold: boolean[] = [];
   const stop = demand.watch(request, (state) => {
     if (state.outcome === 'reading') liveWhenTold.push(!resources.revoked.includes(resources.created[0]!));
   });
   await tick();
-  expect(demand.peek(request)).toEqual({ outcome: 'ready', image: resources.created[0] });
+  const unwatch = demand.watch({ ...request, updatedAt: 'two' }, () => {});
+  await tick();
+  expect(resources.created).toHaveLength(2);
+  expect(resources.revoked).toEqual([]);
   liveWhenTold.length = 0;
+  return { demand, liveWhenTold, stop: () => { unwatch(); stop(); demand.retain([]); } };
+}
+
+it('tells a listener its picture is gone before revoking the URL it is still showing', async () => {
+  const resources = managedImages();
+  const { demand, liveWhenTold, stop } = await soleOwner(resources);
 
   demand.invalidate(request.artifactId);
-  expect(liveWhenTold).toEqual([true]);
-  expect(resources.revoked).toEqual([]);
 
-  demand.retain([]);
   expect(resources.revoked).toEqual([resources.created[0]!]);
+  expect(liveWhenTold).toEqual([true]);
   stop();
 });
 
 it('keeps a retried page readable until its listener has been told the read restarted', async () => {
   const resources = managedImages();
-  let reads = 0;
-  const demand = createDemand(async () => {
-    reads += 1;
-    return reads === 1 ? ready : { outcome: 'unavailable' };
-  }, undefined, undefined, resources.images);
-  const liveWhenTold: boolean[] = [];
-  const stop = demand.watch(request, (state) => {
-    if (state.outcome === 'reading') liveWhenTold.push(!resources.revoked.includes(resources.created[0]!));
-  });
-  await tick();
-  liveWhenTold.length = 0;
+  const { demand, liveWhenTold, stop } = await soleOwner(resources);
 
   demand.retry(request);
+
+  expect(resources.revoked).toEqual([resources.created[0]!]);
   expect(liveWhenTold).toEqual([true]);
-  await tick();
-  expect(demand.peek(request).outcome).toBe('unavailable');
-  stop(); demand.retain([]);
+  stop();
 });
