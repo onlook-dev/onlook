@@ -1289,6 +1289,79 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
 
   const connection = (host: AgentHost) => host.snapshot({}, undefined).connection;
 
+  test('a first-run connection read does not start Claude before a choice', async () => {
+    process.env['STUDIO_FIRST_RUN'] = '1';
+    const host = new AgentHost(false);
+    expect((await host.probe()).status).toBe('unknown');
+    await host.dispose();
+  });
+
+  test("a restored Project's own read does not start Claude before the launch reaches the product", async () => {
+    process.env['STUDIO_FIRST_RUN'] = '1';
+    process.env['STUDIO_HARNESS'] = 'claude';
+    // No pinned verdict: the injected connection check is then the only thing that can answer.
+    delete process.env['STUDIO_AGENT_PROBE'];
+    let probes = 0;
+    const host = new AgentHost(false, new SessionMap(), undefined, undefined, async () => {
+      probes += 1;
+      return { status: 'ok' };
+    });
+    const project = mkdtempSync(join(tmpdir(), 'studio-restored-project-'));
+    workspaceDirs.push(project);
+
+    expect((await host.probe({}, project)).status).toBe('unknown');
+    expect((await host.probe({ fresh: true }, project)).status).toBe('unknown');
+
+    expect(probes).toBe(0);
+    await host.dispose();
+  });
+
+  test('quit cancels the owned probe and ignores its late result', async () => {
+    process.env['STUDIO_HARNESS'] = 'claude';
+    const pending = Promise.withResolvers<AgentConnection>();
+    let signal: AbortSignal | undefined;
+    const host = new AgentHost(false, new SessionMap(), undefined, undefined, (ownedSignal) => {
+      signal = ownedSignal;
+      return pending.promise;
+    });
+    const probing = host.probe({ fresh: true });
+    await Promise.resolve();
+    expect(signal?.aborted).toBe(false);
+    await host.dispose();
+    expect(signal?.aborted).toBe(true);
+    pending.resolve({ status: 'ok' });
+    await probing;
+    expect(connection(host).status).toBe('unknown');
+    expect((await host.probe({ fresh: true })).status).toBe('unknown');
+    await host.noteHarnessDefaultChanged();
+    expect((await host.probe({ fresh: true })).status).toBe('unknown');
+  });
+
+  test('a superseded probe cannot publish or clear its replacement', async () => {
+    process.env['STUDIO_HARNESS'] = 'claude';
+    const first = Promise.withResolvers<AgentConnection>();
+    const second = Promise.withResolvers<AgentConnection>();
+    const signals: AbortSignal[] = [];
+    const host = new AgentHost(false, new SessionMap(), undefined, undefined, (signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? first.promise : second.promise;
+    });
+    const stale = host.probe({ fresh: true });
+    await Promise.resolve();
+    const replacement = host.noteHarnessDefaultChanged();
+    await Promise.resolve();
+    expect(signals[0]?.aborted).toBe(true);
+    first.resolve({ status: 'error' });
+    await stale;
+    expect(connection(host).status).toBe('unknown');
+    const joined = host.probe();
+    expect(signals).toHaveLength(2);
+    second.resolve({ status: 'ok' });
+    await Promise.all([replacement, joined]);
+    expect(connection(host).status).toBe('ok');
+    await host.dispose();
+  });
+
   async function probed(probe: AgentConnectionStatus, map = new SessionMap()): Promise<AgentHost> {
     process.env['STUDIO_AGENT_PROBE'] = probe;
     const host = new AgentHost(false, map);
