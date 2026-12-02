@@ -13,9 +13,11 @@ const { noteOnlookSession } = await import('../cloud/access.js');
 const { completeOnboarding, resetOnboardingCache } = await import('../onboarding/state.js');
 const { resetIdentityCache, writeIdentity } = await import('../identity/store.js');
 const { resetSettingsCache } = await import('../settings/state.js');
-const { cancelClaudeLoginForQuit, registerClaudeHost } = await import('../claude/index.js');
+const { cancelClaudeLoginForQuit, checkClaudeSetup, registerClaudeHost } = await import('../claude/index.js');
 const { setViewSource } = await import('../window/host.js');
 const { disposeAgentHost, registerAgentHost } = await import('./index.js');
+const { launchChecks } = await import('./launch-checks.js');
+type LaunchChecks = ReturnType<typeof launchChecks>;
 
 const invokes = new Map<string, Parameters<typeof ipcMain.handle>[1]>();
 const registrations = spyOn(ipcMain, 'handle').mockImplementation((channel, listener) => {
@@ -35,7 +37,8 @@ const probeAtLaunch = (): Promise<AgentConnection> =>
 const claudeStatusAtLaunch = (): Promise<ClaudeSetupState> =>
   invokes.get(IPC_INVOKE.claudeStatus)!(event, {}) as Promise<ClaudeSetupState>;
 
-function launch(): void {
+/** The hosts and the launch checks `main/index.ts` wires, in the order it runs them. */
+function launch(): LaunchChecks {
   registerClaudeHost({
     env: () => {
       claudeReads += 1;
@@ -47,7 +50,11 @@ function launch(): void {
     },
     browsers: () => [],
   });
-  registerAgentHost({ isDev: false });
+  const host = registerAgentHost({ isDev: false });
+  return launchChecks(async () => {
+    await host.probe().catch(() => undefined);
+    await checkClaudeSetup({ fresh: true, cause: 'boot' }).catch(() => undefined);
+  });
 }
 
 beforeEach(() => {
@@ -86,32 +93,61 @@ afterAll(() => {
   registrations.mockRestore();
 });
 
-test('an onboarded install launching signed out starts no agent for its passive reads or its quit', async () => {
-  noteOnlookSession('signed-out');
-  launch();
+/** The record a build that signs people in has once they have. */
+function signIn(): void {
+  noteOnlookSession('signed-in');
+  writeIdentity({ email: 'someone@example.test', source: 'provider', subject: 'account-1' });
+}
 
+test('an onboarded install launching signed out starts no agent for its own checks, its passive reads or its quit', async () => {
+  noteOnlookSession('signed-out');
+  const checks = launch();
+
+  await checks.note();
   expect((await claudeStatusAtLaunch()).status).toBe('idle');
   expect((await probeAtLaunch()).status).toBe('unknown');
   expect((await probeAtLaunch()).status).toBe('unknown');
 
+  checks.stop();
   await disposeAgentHost();
   expect(claudeReads).toBe(0);
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('signing in lets the same passive read reach the connection check', async () => {
-  noteOnlookSession('signed-in');
-  writeIdentity({ email: 'someone@example.test', source: 'provider', subject: 'account-1' });
-  launch();
+test('a launch that signs in afterwards runs its checks then, and only once', async () => {
+  noteOnlookSession('signed-out');
+  const checks = launch();
 
+  await checks.note();
+  expect(claudeReads).toBe(0);
+  expect((await probeAtLaunch()).status).toBe('unknown');
+
+  signIn();
+  await checks.note();
+
+  expect(claudeReads).toBe(1);
   expect((await probeAtLaunch()).status).toBe('ok');
+
+  await checks.note();
+  expect(claudeReads).toBe(1);
+});
+
+test('a quit before the launch signs in keeps the checks from ever starting', async () => {
+  noteOnlookSession('signed-out');
+  const checks = launch();
+
+  checks.stop();
+  signIn();
+  await checks.note();
+
   expect(claudeReads).toBe(0);
 });
 
 test('a signed-in launch with no account record yet still starts nothing', async () => {
   noteOnlookSession('signed-in');
-  launch();
+  const checks = launch();
 
+  await checks.note();
   expect((await probeAtLaunch()).status).toBe('unknown');
   expect(claudeReads).toBe(0);
 });

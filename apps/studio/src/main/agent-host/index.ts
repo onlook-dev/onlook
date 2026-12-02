@@ -279,9 +279,9 @@ interface ProbeRunning {
 
 type ProbeRun = { phase: 'idle' } | ProbeRunning | { phase: 'stopped' };
 
-/** A Project-less read that nobody asked for waits for `hasReachedProduct()` (ONL-3438). */
-function probeIsInvited(req: AgentProbeRequest, cwd: string | undefined): boolean {
-  return cwd !== undefined || req.fresh === true || hasReachedProduct();
+/** Only a Project's own read runs before the launch has reached the product (ONL-3438). */
+function probeIsInvited(cwd: string | undefined): boolean {
+  return cwd !== undefined || hasReachedProduct();
 }
 
 /** A stored `'default'` is no choice: older builds persisted it as a model. */
@@ -851,7 +851,7 @@ export class AgentHost {
 
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
     if (this.probeRun.phase === 'stopped') return this.machine;
-    if (!probeIsInvited(req, cwd)) return this.machine;
+    if (!probeIsInvited(cwd)) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
       const harness = projectHarness(cwd);
       let connection: AgentConnection;

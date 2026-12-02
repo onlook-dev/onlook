@@ -21,6 +21,7 @@ export function scrubStudioSession(env: Env): Env {
   return envWithout(env, STUDIO_SESSION_VARS);
 }
 
+/** The sign-in is keyed by this directory, so changing it signs the person out of the bundled CLI (ONL-3438). */
 export function pinClaudeConfigDir(env: Env, processEnv?: NodeJS.ProcessEnv): Env {
   const dir = readEnvSwitch('CLAUDE_CONFIG_DIR', processEnv);
   return { ...env, CLAUDE_CONFIG_DIR: dir || join(stateRoot(), 'claude') };

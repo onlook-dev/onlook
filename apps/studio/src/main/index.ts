@@ -20,8 +20,9 @@ import { flushCanvas, registerCanvasHandlers } from './canvas/index.js';
 import { installArtifacts } from './artifacts/index.js';
 import { artifactSchemeRegistration } from './artifacts/protocol.js';
 import { installThumbnailProtocol, registerThumbnailScheme } from './canvas/thumbnail/protocol.js';
-import { cancelClaudeLoginForQuit, recheckClaudeAfterUnauthenticated, registerClaudeHost } from './claude/index.js';
+import { cancelClaudeLoginForQuit, checkClaudeSetup, recheckClaudeAfterUnauthenticated, registerClaudeHost } from './claude/index.js';
 import { initializeClaudeEnvironment } from './claude/env.js';
+import { launchChecks, type LaunchChecks } from './agent-host/launch-checks.js';
 import { primeUserEnv, userEnv } from './env/shell-env.js';
 import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
@@ -99,6 +100,7 @@ const processStartedAt = Date.now();
 reportStateFaultsTo(log('state'));
 const bootLog = log('boot');
 let runningLaunch: ReturnType<typeof trackRunningLaunch>;
+let launchAgentChecks: LaunchChecks | undefined;
 const identity = buildIdentity(OFFICIAL_BUILD);
 app.setName(OFFICIAL_BUILD ? (app.isPackaged ? identity.appId : 'Onlook Development') : identity.productName);
 
@@ -416,7 +418,18 @@ void app.whenReady().then(() => {
   });
   app.on('did-become-active', () => gitStatusCadence()?.focused());
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
-  registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
+  const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
+  // The launch's own checks, and nothing agent-related before the person is signed in with an agent chosen (ONL-3438).
+  // Probed before the Claude pre-check: both spawn the same binary, and the probe's grace aborts a cold extract (ONL-2186).
+  launchAgentChecks = launchChecks(async () => {
+    await agentHost.probe().catch(() => undefined);
+    await checkClaudeSetup({ fresh: true, cause: 'boot' }).catch(() => undefined);
+  });
+  const noteLaunchChecks = (): void => {
+    void launchAgentChecks?.note();
+  };
+  onAccountSessionChanged(noteLaunchChecks);
+  noteLaunchChecks();
   installFramePolicies();
   registerFrameHandlers();
   // Before the menu, which reads its state synchronously; the other order leaves Check for Updates enabled and doing nothing.
@@ -459,7 +472,7 @@ const quitTeardown = createQuitTeardown({
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
   // `flushAllDomains` here catches the debounced last window move; the chain's flush can be starved by the cap.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
+  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
