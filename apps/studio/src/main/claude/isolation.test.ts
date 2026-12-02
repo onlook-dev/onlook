@@ -5,11 +5,13 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { AgentHost } from '../agent-host/index.js';
 import { claudeBinaryPath } from '../agent-host/cli-path.js';
-import { initializeClaudeEnvironment, pinClaudeConfigDir } from './env.js';
+import { pinClaudeConfigDirForHost, resetClaudeConfigPlaceForTests } from './config-dir.js';
+import { pinClaudeConfigDir } from './env.js';
+import { HOME_CLAUDE_CONFIG, HOME_CLAUDE_SETTINGS, writeHomeClaudeSetup } from './test-support.js';
 import { planSession, rememberSession, resetSessionsCache } from '../agent-host/sessions.js';
 import { cancelClaudeLoginForQuit, checkClaudeSetup, registerClaudeHost } from './index.js';
 
-const keys = ['HOME', 'STUDIO_STATE_ROOT', 'STUDIO_FIRST_RUN', 'STUDIO_HARNESS', 'CLAUDE_CONFIG_DIR'] as const;
+const keys = ['HOME', 'USERPROFILE', 'STUDIO_STATE_ROOT', 'STUDIO_FIRST_RUN', 'STUDIO_HARNESS', 'CLAUDE_CONFIG_DIR'] as const;
 const saved = new Map<string, string | undefined>();
 let root: string;
 let home: string;
@@ -20,12 +22,15 @@ beforeEach(() => {
   home = join(root, 'home');
   mkdirSync(home);
   process.env['HOME'] = home;
+  process.env['USERPROFILE'] = home;
   process.env['STUDIO_STATE_ROOT'] = join(root, 'onlook');
   process.env['STUDIO_FIRST_RUN'] = '1';
   delete process.env['STUDIO_HARNESS'];
   delete process.env['CLAUDE_CONFIG_DIR'];
+  resetClaudeConfigPlaceForTests();
   resetSessionsCache();
 });
+
 
 afterEach(() => {
   cancelClaudeLoginForQuit();
@@ -38,7 +43,7 @@ afterEach(() => {
 
 test('signed-out agent host registration, passive reads and quit leave a clean home untouched', async () => {
   let starts = 0;
-  initializeClaudeEnvironment();
+  pinClaudeConfigDirForHost();
   registerClaudeHost({ env: async () => { starts += 1; throw new Error('unexpected agent startup'); }, browsers: () => [] });
   const agent = new AgentHost(false);
   expect((await checkClaudeSetup()).status).toBe('idle');
@@ -50,7 +55,7 @@ test('signed-out agent host registration, passive reads and quit leave a clean h
 });
 
 test('Claude session metadata and child processes share the Onlook configuration directory', async () => {
-  initializeClaudeEnvironment();
+  pinClaudeConfigDirForHost();
   const project = join(root, 'project');
   mkdirSync(project);
   const cwd = realpathSync(project);
@@ -69,20 +74,30 @@ test('Claude session metadata and child processes share the Onlook configuration
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('the bundled Claude CLI writes only Onlook state and leaves an existing Claude setup untouched', () => {
+test('signed-out agent host registration, passive reads and quit leave an existing Claude setup untouched', async () => {
+  writeHomeClaudeSetup(home);
+  let starts = 0;
+  pinClaudeConfigDirForHost();
+  registerClaudeHost({ env: async () => { starts += 1; throw new Error('unexpected agent startup'); }, browsers: () => [] });
+  const agent = new AgentHost(false);
+  expect((await checkClaudeSetup()).status).toBe('idle');
+  expect((await agent.probe()).status).toBe('unknown');
+  await agent.dispose();
+  cancelClaudeLoginForQuit();
+  expect(starts).toBe(0);
+  expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe(HOME_CLAUDE_CONFIG);
+  expect(readFileSync(join(home, '.claude', 'settings.json'), 'utf8')).toBe(HOME_CLAUDE_SETTINGS);
+  expect(readdirSync(home).sort()).toEqual(['.claude', '.claude.json']);
+});
+
+test('the bundled Claude CLI writes only Onlook state and leaves the home directory empty', () => {
   const personal = join(home, '.claude');
-  mkdirSync(personal);
-  const config = '{"personal":"unchanged"}\n';
-  const settings = '{"permissions":{"deny":[]}}\n';
-  writeFileSync(join(home, '.claude.json'), config);
-  writeFileSync(join(personal, 'settings.json'), settings);
   const bin = claudeBinaryPath();
   expect(bin).toBeDefined();
   const env = pinClaudeConfigDir({
     HOME: home,
     USERPROFILE: home,
     PATH: process.env['PATH'] ?? '',
-    CLAUDE_CONFIG_DIR: personal,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
   }, {});
@@ -92,8 +107,6 @@ test('the bundled Claude CLI writes only Onlook state and leaves an existing Cla
   expect(JSON.parse(result.stdout).loggedIn).toBe(false);
   expect(env['CLAUDE_CONFIG_DIR']).toBe(join(root, 'onlook', 'claude'));
   expect(existsSync(env['CLAUDE_CONFIG_DIR']!)).toBe(true);
-  expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe(config);
-  expect(readFileSync(join(personal, 'settings.json'), 'utf8')).toBe(settings);
-  expect(readdirSync(home).sort()).toEqual(['.claude', '.claude.json']);
-  expect(readdirSync(personal)).toEqual(['settings.json']);
+  expect(existsSync(personal)).toBe(false);
+  expect(readdirSync(home)).toEqual([]);
 }, 25_000);

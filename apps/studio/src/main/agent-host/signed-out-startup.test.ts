@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, readdirSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ipcMain } from 'electron';
@@ -14,6 +14,8 @@ const { completeOnboarding, resetOnboardingCache } = await import('../onboarding
 const { resetIdentityCache, writeIdentity } = await import('../identity/store.js');
 const { resetSettingsCache } = await import('../settings/state.js');
 const { cancelClaudeLoginForQuit, checkClaudeSetup, registerClaudeHost } = await import('../claude/index.js');
+const { resetClaudeConfigPlaceForTests } = await import('../claude/config-dir.js');
+const { HOME_CLAUDE_CONFIG, writeHomeClaudeSetup } = await import('../claude/test-support.js');
 const { setViewSource } = await import('../window/host.js');
 const { disposeAgentHost, registerAgentHost } = await import('./index.js');
 const { agentLaunchChecks } = await import('./launch-checks.js');
@@ -26,7 +28,7 @@ const registrations = spyOn(ipcMain, 'handle').mockImplementation((channel, list
 const tab = Object.assign(new EventEmitter(), { id: 71, mainFrame: {}, isDestroyed: () => false, send: () => undefined }) as unknown as Electron.WebContents;
 const event = { sender: tab, senderFrame: tab.mainFrame } as Electron.IpcMainInvokeEvent;
 
-const keys = ['HOME', 'STUDIO_STATE_ROOT', 'STUDIO_FIRST_RUN', 'STUDIO_ONBOARDING', 'STUDIO_HARNESS', 'STUDIO_AGENT_PROBE', 'CLAUDE_CONFIG_DIR'] as const;
+const keys = ['HOME', 'USERPROFILE', 'STUDIO_STATE_ROOT', 'STUDIO_FIRST_RUN', 'STUDIO_ONBOARDING', 'STUDIO_HARNESS', 'STUDIO_AGENT_PROBE', 'CLAUDE_CONFIG_DIR'] as const;
 const saved = new Map<string, string | undefined>();
 let home: string;
 let claudeReads: number;
@@ -72,6 +74,7 @@ beforeEach(() => {
   home = join(root, 'home');
   mkdirSync(home);
   process.env['HOME'] = home;
+  process.env['USERPROFILE'] = home;
   process.env['STUDIO_STATE_ROOT'] = join(root, 'onlook');
   // A verdict without a child: a probe that runs at all is then the only thing that can answer `ok`.
   process.env['STUDIO_AGENT_PROBE'] = 'ok';
@@ -79,6 +82,7 @@ beforeEach(() => {
   claudeReads = 0;
   codexChecks = [];
   invokes.clear();
+  resetClaudeConfigPlaceForTests();
   resetOnboardingCache();
   resetSettingsCache();
   resetIdentityCache();
@@ -125,6 +129,23 @@ test('an onboarded install launching signed out starts no agent for its own chec
   expect(readdirSync(home)).toEqual([]);
 });
 
+test('an onboarded install that already has a Claude setup starts nothing while signed out either', async () => {
+  writeHomeClaudeSetup(home);
+  noteOnlookSession('signed-out');
+  const checks = launch();
+
+  await checks.note();
+  expect((await claudeStatusAtLaunch()).status).toBe('idle');
+  expect((await probeAtLaunch()).status).toBe('unknown');
+
+  checks.stop();
+  await disposeAgentHost();
+  expect(claudeReads).toBe(0);
+  expect(readFileSync(join(home, '.claude.json'), 'utf8')).toBe(HOME_CLAUDE_CONFIG);
+  expect(readdirSync(home).sort()).toEqual(['.claude', '.claude.json']);
+  expect(readdirSync(join(home, '.claude'))).toEqual(['settings.json']);
+});
+
 test('a launch that signs in afterwards runs its checks then, in order, and only once', async () => {
   noteOnlookSession('signed-out');
   const checks = launch();
@@ -165,6 +186,25 @@ test('a quit part-way through the checks stops the steps it has not reached', as
     bin: () => {
       claudeReads += 1;
       checks.stop();
+      return undefined;
+    },
+    browsers: () => [],
+  });
+
+  await checks.note();
+
+  expect(claudeReads).toBe(1);
+  expect(codexChecks).toEqual([]);
+  host.cancel(true);
+});
+
+test('a sign-out part-way through the checks stops the steps it has not reached', async () => {
+  signIn();
+  const checks = launch();
+  const host = registerClaudeHost({
+    bin: () => {
+      claudeReads += 1;
+      noteOnlookSession('signed-out');
       return undefined;
     },
     browsers: () => [],

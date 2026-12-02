@@ -29,7 +29,8 @@ export function agentLaunchChecks(
       if (phase !== 'waiting' || !reached()) return;
       phase = 'started';
       for (const step of ordered) {
-        if (phase !== 'started') return;
+        // Asked again per step: a sign-out part-way through must not start the step after it.
+        if (phase !== 'started' || !reached()) return;
         await step().catch(() => undefined);
       }
     },

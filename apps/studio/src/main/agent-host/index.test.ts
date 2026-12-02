@@ -1296,6 +1296,26 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
     await host.dispose();
   });
 
+  test("a restored Project's own read does not start Claude before the launch reaches the product", async () => {
+    process.env['STUDIO_FIRST_RUN'] = '1';
+    process.env['STUDIO_HARNESS'] = 'claude';
+    // No pinned verdict: the injected connection check is then the only thing that can answer.
+    delete process.env['STUDIO_AGENT_PROBE'];
+    let probes = 0;
+    const host = new AgentHost(false, new SessionMap(), undefined, undefined, async () => {
+      probes += 1;
+      return { status: 'ok' };
+    });
+    const project = mkdtempSync(join(tmpdir(), 'studio-restored-project-'));
+    workspaceDirs.push(project);
+
+    expect((await host.probe({}, project)).status).toBe('unknown');
+    expect((await host.probe({ fresh: true }, project)).status).toBe('unknown');
+
+    expect(probes).toBe(0);
+    await host.dispose();
+  });
+
   test('quit cancels the owned probe and ignores its late result', async () => {
     process.env['STUDIO_HARNESS'] = 'claude';
     const pending = Promise.withResolvers<AgentConnection>();

@@ -21,7 +21,7 @@ import { installArtifacts } from './artifacts/index.js';
 import { artifactSchemeRegistration } from './artifacts/protocol.js';
 import { installThumbnailProtocol, registerThumbnailScheme } from './canvas/thumbnail/protocol.js';
 import { cancelClaudeLoginForQuit, checkClaudeSetup, recheckClaudeAfterUnauthenticated, registerClaudeHost } from './claude/index.js';
-import { initializeClaudeEnvironment } from './claude/env.js';
+import { pinClaudeConfigDirForHost } from './claude/config-dir.js';
 import { agentLaunchChecks, type LaunchChecks } from './agent-host/launch-checks.js';
 import { primeUserEnv, userEnv } from './env/shell-env.js';
 import { hostPlatform } from './env/platform.js';
@@ -395,7 +395,7 @@ void app.whenReady().then(() => {
     onState: (state) => noteCodexSetupChanged(state.status),
     ...(codexAcquire === undefined ? {} : { acquire: codexAcquire }),
   });
-  initializeClaudeEnvironment();
+  pinClaudeConfigDirForHost();
   registerClaudeHost({ onState: (state, meta) => noteClaudeSetupChanged(state, meta) });
   registerTelemetryHandlers();
   registerDevErrorHook();

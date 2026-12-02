@@ -1,3 +1,6 @@
+import { mkdirSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 
 interface Opened {
@@ -26,12 +29,21 @@ mock.module('@anthropic-ai/claude-agent-sdk', () => ({
 
 const { probeConnection } = await import('./connection.js');
 
+const { resetClaudeConfigPlaceForTests } = await import('../claude/config-dir.js');
+
 const saved = new Map<string, string | undefined>();
-const keys = ['STUDIO_AGENT_PROBE', 'CLAUDE_CONFIG_DIR'] as const;
+const keys = ['HOME', 'USERPROFILE', 'STUDIO_STATE_ROOT', 'STUDIO_AGENT_PROBE', 'CLAUDE_CONFIG_DIR'] as const;
 
 beforeEach(() => {
   for (const key of keys) saved.set(key, process.env[key]);
   for (const key of keys) delete process.env[key];
+  // The child environment resolves a configuration directory, which reads the home directory it is given.
+  const root = mkdtempSync(join(tmpdir(), 'studio-connection-cancel-'));
+  process.env['HOME'] = join(root, 'home');
+  process.env['USERPROFILE'] = process.env['HOME'];
+  process.env['STUDIO_STATE_ROOT'] = join(root, 'onlook');
+  mkdirSync(process.env['HOME']);
+  resetClaudeConfigPlaceForTests();
   opened.length = 0;
 });
 

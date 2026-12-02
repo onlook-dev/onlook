@@ -2,4 +2,4 @@
 '@studio/app': patch
 ---
 
-Claude starts when you choose it and keeps its files in Onlook.
+Claude starts only when you choose it, and leaves your home folder untouched until then.

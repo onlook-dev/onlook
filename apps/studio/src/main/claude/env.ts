@@ -3,9 +3,7 @@ import { type Env, userEnv } from '../env/shell-env.js';
 import { log } from '../log/index.js';
 import { envWithout } from '../env/child.js';
 import { readSwitch } from '../env/dev-switches.js';
-import { readEnvSwitch } from '../env/switch.js';
-import { join } from 'node:path';
-import { stateRoot } from '../state/root.js';
+import { claudeConfigDir, resetClaudeConfigPlaceForTests } from './config-dir.js';
 
 const logger = log('claude');
 
@@ -21,14 +19,10 @@ export function scrubStudioSession(env: Env): Env {
   return envWithout(env, STUDIO_SESSION_VARS);
 }
 
-/** The sign-in is keyed by this directory, so changing it signs the person out of the bundled CLI (ONL-3438). */
+/** The sign-in is keyed by this directory, so a setup the person already has is left to resolve its own (ONL-3438). */
 export function pinClaudeConfigDir(env: Env, processEnv?: NodeJS.ProcessEnv): Env {
-  const dir = readEnvSwitch('CLAUDE_CONFIG_DIR', processEnv);
-  return { ...env, CLAUDE_CONFIG_DIR: dir || join(stateRoot(), 'claude') };
-}
-
-export function initializeClaudeEnvironment(): void {
-  process.env['CLAUDE_CONFIG_DIR'] = pinClaudeConfigDir({})['CLAUDE_CONFIG_DIR'];
+  const dir = claudeConfigDir(env, processEnv);
+  return dir === undefined ? envWithout(env, ['CLAUDE_CONFIG_DIR']) : { ...env, CLAUDE_CONFIG_DIR: dir };
 }
 
 export async function claudeChildEnv(): Promise<Env> {
@@ -63,4 +57,5 @@ export function openExternalForClaude(open: OpenExternal, env?: NodeJS.ProcessEn
 
 export function resetClaudeEnvForTests(): void {
   warnedAboutBin = false;
+  resetClaudeConfigPlaceForTests();
 }

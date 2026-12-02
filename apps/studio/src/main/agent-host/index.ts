@@ -279,9 +279,12 @@ interface ProbeRunning {
 
 type ProbeRun = { phase: 'idle' } | ProbeRunning | { phase: 'stopped' };
 
-/** Only a Project's own read runs before the launch has reached the product (ONL-3438). */
-function probeIsInvited(cwd: string | undefined): boolean {
-  return cwd !== undefined || hasReachedProduct();
+/**
+ * A restored Tab asks for its own Project's connection while the sign-in prompt is still up, so
+ * carrying a cwd is no invitation: the launch has to have reached the product either way (ONL-3438).
+ */
+function probeIsInvited(): boolean {
+  return hasReachedProduct();
 }
 
 /** A stored `'default'` is no choice: older builds persisted it as a model. */
@@ -851,7 +854,7 @@ export class AgentHost {
 
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
     if (this.probeRun.phase === 'stopped') return this.machine;
-    if (!probeIsInvited(cwd)) return this.machine;
+    if (!probeIsInvited()) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
       const harness = projectHarness(cwd);
       let connection: AgentConnection;

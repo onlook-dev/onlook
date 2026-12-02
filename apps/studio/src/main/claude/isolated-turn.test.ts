@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { verifyClaudeTurn, verifyScratchSettledForTests } from '../agent-host/claude-verify.js';
 import { stateRoot } from '../state/root.js';
+import { resetClaudeConfigPlaceForTests } from './config-dir.js';
 import { pinClaudeConfigDir } from './env.js';
 
 const ANSWER = 'OK';
@@ -70,10 +71,12 @@ beforeEach(() => {
   process.env['STUDIO_STATE_ROOT'] = join(root, 'onlook');
   delete process.env['STUDIO_AGENT_VERIFY'];
   delete process.env['CLAUDE_CONFIG_DIR'];
+  resetClaudeConfigPlaceForTests();
 });
 
 afterEach(async () => {
   await verifyScratchSettledForTests();
+  resetClaudeConfigPlaceForTests();
   for (const key of keys) {
     const value = saved.get(key);
     if (value === undefined) delete process.env[key];

@@ -1059,11 +1059,16 @@ describe('ClaudeHost sign-in', () => {
 });
 
 describe('the Claude child environment', () => {
+  const originalHome = process.env['HOME'];
   beforeEach(() => {
+    // A home with no Claude setup: an install that already has one keeps it, which these cases are not about.
+    process.env['HOME'] = mkdtempSync(join(tmpdir(), 'studio-claude-home-'));
     resetClaudeEnvForTests();
     recordLinesForTesting();
   });
   afterEach(() => {
+    if (originalHome === undefined) delete process.env['HOME'];
+    else process.env['HOME'] = originalHome;
     resetClaudeEnvForTests();
     resetLogForTesting();
   });
@@ -1093,9 +1098,10 @@ describe('the Claude child environment', () => {
     });
   });
 
-  it('keeps bundled Claude state in Onlook instead of a shell-selected personal profile', () => {
+  it("keeps the Claude setup a login shell points at, and names Onlook's own when nothing else does", () => {
+    // Replacing a directory the person pointed Claude at themselves would sign them out of it (ONL-3438).
     const captured = { PATH: '/usr/bin', CLAUDE_CONFIG_DIR: '/Users/someone/.claude' };
-    expect(pinClaudeConfigDir(captured, {})).toEqual({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: join(stateRoot, 'claude') });
+    expect(pinClaudeConfigDir(captured, {})).toEqual(captured);
     expect(pinClaudeConfigDir({ PATH: '/usr/bin' }, {})).toEqual({ PATH: '/usr/bin', CLAUDE_CONFIG_DIR: join(stateRoot, 'claude') });
   });
 
