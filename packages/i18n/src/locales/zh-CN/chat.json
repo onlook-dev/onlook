@@ -323,6 +323,8 @@
   "chat.tool.row.canceled": "——已停止",
   "chat.tool.row.commandCount": "{count} 条命令",
   "chat.tool.row.stepsDone": "已运行 {count} 个步骤",
+  "chat.tool.row.stepsFailed": "已运行 {count} 个步骤，{failed} 个失败",
+  "chat.tool.row.stepsRunningFailed": "正在运行 {count} 个步骤，{failed} 个失败",
   "chat.tool.row.commandsRan.running": "正在运行{target}",
   "chat.tool.row.commandsRan.done": "已运行{target}",
   "chat.tool.row.overflow": "还有 {count} 个",
