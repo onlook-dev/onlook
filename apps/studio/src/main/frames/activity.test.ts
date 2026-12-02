@@ -87,7 +87,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
 }
 
 describe('native Frame lifecycle', () => {
-  it('suppresses acknowledged pictures through the registered idle IPC handler', async () => {
+  it.each([0, 1])('suppresses acknowledged pictures through the registered idle IPC handler after a failed revision %i wake', async knownRevision => {
     const test = nativeRig();
     const owner = { id: 3446, mainFrame: {}, isDestroyed: () => false, isBeingCaptured: () => false } as unknown as WebContents;
     Object.assign(test.guest, { id: 3445, getType: () => 'webview', hostWebContents: owner });
@@ -103,12 +103,18 @@ describe('native Frame lifecycle', () => {
       expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
       expect(await request(1)).toEqual({ paused: true, pictureRevision: 1 });
       expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      const lookups = lookup.mock.calls.length;
+      const commands = [...test.commands];
+      const captures = test.captures();
       for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(await request(invalid)).toEqual({ paused: false });
+      expect(lookup.mock.calls.length).toBe(lookups);
+      expect(test.commands).toEqual(commands);
+      expect(test.captures()).toBe(captures);
       const reject = test.defer('Debugger.disable');
-      const waking = request(0, false);
+      const waking = request(knownRevision, false);
       await Bun.sleep(0);
       reject(new Error('wake failed'));
-      expect(await waking).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      expect(await waking).toEqual(knownRevision === 1 ? { paused: true, pictureRevision: 1 } : { paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
     } finally {
       await test.activity.setIdle(false);
       lookup.mockRestore();
