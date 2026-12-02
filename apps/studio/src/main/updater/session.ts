@@ -4,7 +4,7 @@ import { isDiskFull } from '@studio/events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gt } from 'semver';
 import { log } from '../log/index.js';
-import { reportUpdateFailure, updateAuthorizationDenied, updateHttpStatus, type UpdateFailureStage } from './check.js';
+import { reportUpdateFailure, updateAuthorizationDenied, updateHttpStatus, updateSocketFailure, type UpdateFailureStage } from './check.js';
 import type { UpdateMachine } from './machine.js';
 import { capture } from '../telemetry/index.js';
 import { isWindows } from '../env/platform.js';
@@ -16,6 +16,7 @@ interface UpdateRun {
   phase: RunPhase;
   requested: boolean;
   error?: Error;
+  percent: number;
   cancellation: CancellationToken;
 }
 type SessionState = { phase: 'idle' } | { phase: 'running'; run: UpdateRun } | { phase: 'disposed' };
@@ -24,9 +25,8 @@ function retryable(error: unknown): boolean {
   if (isDiskFull(error) || updateAuthorizationDenied(error)) return false;
   const status = updateHttpStatus(error);
   if (status !== undefined) return status >= 500 && status <= 599;
-  const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
-  if (typeof code === 'string' && ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE'].includes(code)) return true;
-  return error instanceof Error && (/^net::ERR_(?:CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|CONNECTION_TIMED_OUT|TIMED_OUT|NETWORK_CHANGED|CONTENT_LENGTH_MISMATCH)\b/.test(error.message) || error.message === 'socket hang up');
+  if (updateSocketFailure(error)) return true;
+  return error instanceof Error && /^net::ERR_(?:CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|CONNECTION_TIMED_OUT|TIMED_OUT|NETWORK_CHANGED|CONTENT_LENGTH_MISMATCH)\b/.test(error.message);
 }
 
 export interface NativeStageEmitter {
@@ -92,7 +92,10 @@ export function createUpdateSession(
     if (!refusedVersion || run.requested) machine.upToDate();
   };
   const progress = (info: { percent: number }): void => {
-    if (currentRun()?.phase === 'downloading') machine.downloading(Math.round(info.percent));
+    const run = currentRun();
+    if (run?.phase !== 'downloading') return;
+    run.percent = Math.max(run.percent, Math.round(info.percent));
+    machine.downloading(run.percent);
   };
   const downloaded = (info: { version: string }): void => {
     const run = currentRun();
@@ -151,7 +154,7 @@ export function createUpdateSession(
       }
       if (machine.isStaging() || machine.current().restarting) return;
       updater.autoInstallOnAppQuit = !refusedVersion;
-      const run: UpdateRun = { phase: 'checking', requested, cancellation: new CancellationToken() };
+      const run: UpdateRun = { phase: 'checking', requested, percent: 0, cancellation: new CancellationToken() };
       state = { phase: 'running', run };
       capture('update_check_started', { requested });
       const prior = machine.current();

@@ -86,7 +86,7 @@ function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => P
 }
 
 describe('the real updater event sequence', () => {
-  for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT (-118)', 'net::ERR_CONTENT_LENGTH_MISMATCH (-1)', 'socket hang up']) {
+  for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_CONNECTION_ABORTED', 'net::ERR_NETWORK_CHANGED', 'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT (-118)', 'net::ERR_CONTENT_LENGTH_MISMATCH (-1)', 'socket hang up']) {
     it(`finishes an interrupted update download after ${message}`, async () => {
       const delays: number[] = [];
       const test = fixture(true, async (delay) => { delays.push(delay); });
@@ -111,26 +111,50 @@ describe('the real updater event sequence', () => {
     });
   }
 
-  it('bounds reset retries and releases the run for a later successful check', async () => {
-    const delays: number[] = [];
-    const test = fixture(true, async (delay) => { delays.push(delay); });
+  for (const code of ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE']) {
+    it(`bounds ${code} retries and releases the run for a later successful check`, async () => {
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => { delays.push(delay); });
+      let attempts = 0;
+      test.updater.downloadUpdate = async () => {
+        attempts += 1;
+        const error = Object.assign(new Error('connection lost'), { code });
+        test.updater.emit('error', error);
+        throw error;
+      };
+      await test.session.check();
+      expect(attempts).toBe(3);
+      expect(delays).toEqual([1000, 2000]);
+      expect(test.reports.map((report) => report.stage)).toEqual(['download']);
+      test.updater.downloadUpdate = async () => {
+        test.updater.emit('update-downloaded', { version: test.updater.version });
+        return [];
+      };
+      await test.session.check();
+      test.nativeUpdater.emit('update-downloaded');
+      expect(test.machine.current().status).toBe('downloaded');
+    });
+  }
+
+  it('never reports a download percent that goes backwards across a retry', async () => {
+    const test = fixture(true, async () => {});
     let attempts = 0;
     test.updater.downloadUpdate = async () => {
       attempts += 1;
-      const error = Object.assign(new Error('connection lost'), { code: 'ECONNRESET' });
-      test.updater.emit('error', error);
-      throw error;
-    };
-    await test.session.check();
-    expect(attempts).toBe(3);
-    expect(delays).toEqual([1000, 2000]);
-    expect(test.reports.map((report) => report.stage)).toEqual(['download']);
-    test.updater.downloadUpdate = async () => {
+      test.updater.emit('download-progress', { percent: attempts === 1 ? 64 : 3 });
+      if (attempts === 1) {
+        const error = new Error('net::ERR_CONTENT_LENGTH_MISMATCH (-1)');
+        test.updater.emit('error', error);
+        throw error;
+      }
+      test.updater.emit('download-progress', { percent: 97 });
       test.updater.emit('update-downloaded', { version: test.updater.version });
       return [];
     };
     await test.session.check();
     test.nativeUpdater.emit('update-downloaded');
+    const percents = test.seen.flatMap((state) => state.status === 'downloading' ? [state.percent] : []);
+    expect(percents).toEqual([64, 64, 97]);
     expect(test.machine.current().status).toBe('downloaded');
   });
 
@@ -149,6 +173,20 @@ describe('the real updater event sequence', () => {
       expect(test.reports).toHaveLength(1);
     });
   }
+
+  it('does not retry a signature rejection that carries its code instead of its message', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      throw Object.assign(new Error('New version 1.2.3 is not signed by the application owner: certificate mismatch'), { code: 'ERR_UPDATER_INVALID_SIGNATURE' });
+    };
+    await test.session.check();
+    expect(attempts).toBe(1);
+    expect(delays).toEqual([]);
+    expect(test.reports).toHaveLength(1);
+  });
 
   it('fails a checksum mismatch at once even when a truncated download was retried', async () => {
     const delays: number[] = [];
