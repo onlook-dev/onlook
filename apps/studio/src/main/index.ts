@@ -33,7 +33,7 @@ import { capabilities } from './cloud/capabilities.js';
 import { diagnosticsPort } from './diagnostics/gate.js';
 import { registerDiagnosticsHandlers } from './diagnostics/index.js';
 import { installPerfProbe } from './perf/probe.js';
-import { startResourceSampling } from './perf/sampler.js';
+import { refreshResourceSampling, stopResourceSampling } from './perf/sampler.js';
 import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
@@ -64,7 +64,7 @@ import { githubImportBackend, registerGithubImportHandlers } from './github-impo
 import { initAutoUpdater, registerUpdaterHandlers } from './updater/index.js';
 import { offerMoveToApplications } from './updater/location.js';
 import { beginTurnSeenQuit } from './telemetry/turn-seen.js';
-import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, noteAppShown, prepareTelemetry, receiveOpenLink, receiveWebAttribution, setCrashContextRecorder, setPreviewDiagnosticsRestorer, shutdownTelemetry } from './telemetry/index.js';
+import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, noteAppShown, onTelemetryIdentityChanged, prepareTelemetry, receiveOpenLink, receiveWebAttribution, setCrashContextRecorder, setPreviewDiagnosticsRestorer, shutdownTelemetry } from './telemetry/index.js';
 import { restoreProjectPreviewDiagnostics } from './workspace/preview-diagnostics.js';
 import { registerAttributionLinks } from './telemetry/attribution-links.js';
 import { checkSetupAbandoned } from './telemetry/setup-step.js';
@@ -177,7 +177,7 @@ function finishBoot(bootOutcome: FilledScreenOutcome, show: () => void): void {
   const headless = devSwitches.agentHeadless !== undefined;
   if (!headless) show();
   noteAppShown({ startupMs: Date.now() - processStartedAt, bootOutcome });
-  startResourceSampling();
+  refreshResourceSampling();
   void initializeOnlook();
   if (headless) return;
   void providerIdentity.refreshSession();
@@ -463,7 +463,7 @@ const quitTeardown = createQuitTeardown({
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
   // `flushAllDomains` here catches the debounced last window move; the chain's flush can be starved by the cap.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
+  synchronous: [stopResourceSampling, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
@@ -477,6 +477,10 @@ const quitTeardown = createQuitTeardown({
       });
     }).finally(() => app.quit());
   },
+});
+
+onTelemetryIdentityChanged(() => {
+  if (!quitTeardown.hasRun) refreshResourceSampling();
 });
 
 app.on('before-quit', (event) => {

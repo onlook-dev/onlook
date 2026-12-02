@@ -57,9 +57,14 @@ export function isAuxiliaryWindow(window: object | undefined): boolean {
 
 const studioWindows = (): BaseWindow[] => BaseWindow.getAllWindows().filter((window) => !auxiliaryWindows.has(window));
 
-export function dialogParent(): BaseWindow | undefined {
+/** The Studio window a dialog or a window command belongs to; an auxiliary window is never it, however the window list is ordered. */
+export function frontmostStudioWindow(): BaseWindow | undefined {
   const focused = BaseWindow.getFocusedWindow();
   return focused !== null && !auxiliaryWindows.has(focused) ? focused : studioWindows()[0];
+}
+
+export function dialogParent(): BaseWindow | undefined {
+  return frontmostStudioWindow();
 }
 
 /** `webContents.getAllWebContents()` would also return the canvas frames' webview guests. */
