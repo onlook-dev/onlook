@@ -397,6 +397,7 @@ export class AgentSession {
   }
 
   get isRestoringTranscript(): boolean { return this.log.isRestoringTranscript; }
+  get storedRows(): number { return this.log.storedRows; }
 
   /** Before the first live push, and only once the caller has confirmed the session resumes (ONL-2125). */
   restoreTranscript(rows: readonly StudioEvent[]): void {

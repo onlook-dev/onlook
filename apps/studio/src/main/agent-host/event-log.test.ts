@@ -1046,3 +1046,51 @@ describe('the wait a turn spends holding a question (ONL-2295)', () => {
     expect(log.turnWaitedMs).toBe(0);
   });
 });
+
+it('keeps a tool-call update that arrives while the call is ending', () => {
+  const emitted: StudioEvent[] = [];
+  let announceWhileEnding = false;
+  const log: EventLog = new EventLog({
+    sessionId: 'ending', cwd: CWD, emit: event => emitted.push(event),
+    onToolFailed: () => {
+      // Called from inside the terminal row's own write, which is the only moment the call is ending.
+      if (announceWhileEnding) log.ensureToolStart('call', 'Bash', { command: 'npm run build --verbose' }, 'in_progress', { source: 'assistant' });
+      return undefined;
+    },
+  });
+  log.beginTurn();
+  log.ensureToolStart('call', 'Bash', { command: 'npm run build' }, 'in_progress', { source: 'assistant' });
+  announceWhileEnding = true;
+  log.endTool('call', 'failed', { errorMessage: 'exit 1' });
+  const updates = log.events.filter(event => event.type === 'tool.update');
+  expect(updates).toHaveLength(1);
+  expect(JSON.stringify(updates[0])).toContain('--verbose');
+  // It refreshes the row and nothing else: no second lifecycle status, no second terminal row.
+  expect(updates[0]).not.toHaveProperty('status');
+  expect(log.events.filter(event => event.type === 'tool.start')).toHaveLength(1);
+  expect(log.events.filter(event => event.type === 'tool.end')).toHaveLength(1);
+  expect(log.openToolCalls()).toEqual([]);
+  const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+  expect(calls).toMatchObject([{ toolCallId: 'call', status: 'failed' }]);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('answers a late tool-call update the same way before and after a turn starts', () => {
+  const rowsAfterEnd = (startNextTurn: boolean): StudioEvent[] => {
+    const log = new EventLog({ sessionId: 'late', cwd: CWD, emit: () => {} });
+    log.beginTurn();
+    log.ensureToolStart('call', 'Write', { file_path: '/tmp/example.txt', content: 'first body' }, 'in_progress', { source: 'assistant' });
+    log.endTool('call', 'completed');
+    const settled = log.events.length;
+    if (startNextTurn) log.beginTurn();
+    expect(log.hasEnded('call')).toBe(true);
+    log.ensureToolStart('call', 'Write', { file_path: '/tmp/example.txt', content: 'late body' }, 'in_progress', { source: 'assistant' });
+    // The file body never survives the announce, whichever side of the turn it lands on.
+    expect(JSON.stringify(log.events)).not.toContain('late body');
+    const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+    expect(calls).toMatchObject([{ toolCallId: 'call', status: 'completed' }]);
+    return log.events.slice(settled).map(row => ({ ...row, ts: 0, seq: 0, eventId: 'e' } as StudioEvent));
+  };
+  expect(rowsAfterEnd(false).map(row => row.type)).toEqual(['tool.update']);
+  expect(rowsAfterEnd(true)).toEqual(rowsAfterEnd(false));
+});

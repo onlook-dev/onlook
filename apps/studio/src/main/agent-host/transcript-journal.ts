@@ -70,29 +70,58 @@ export function appendJournal(path: string, length: number, record: Omit<Journal
   return length + bytes.length;
 }
 
-export function completedPrefix(events: readonly StudioEvent[], from: number): { through: number; events: StudioEvent[] } {
-  const open = new Set<string>();
-  const text = new Map<string, string>();
+export interface CompletedRows {
+  /** How far the events were consumed into settled rows; a row after it can still move. */
+  through: number;
+  /** Rows nothing can move: the chat's own durable prefix. */
+  events: StudioEvent[];
+  /** The rows after it, written so a completed row is durable while a block above it is open. */
+  provisional: StudioEvent[];
+  /** How many of those are completed rows rather than the open blocks' own text. */
+  stranded: number;
+}
+
+export function completedPrefix(events: readonly StudioEvent[], from: number): CompletedRows {
+  const open = new Map<string, { start: StudioEvent; text: string }>();
   const rows: StudioEvent[] = [];
   let through = from;
   let count = 0;
+  let lastSeq = 0;
   for (let index = from; index < events.length; index += 1) {
     let event = events[index]!;
-    if (event.type === 'text.start' || event.type === 'thinking.start') open.add(event.blockId);
+    lastSeq = Math.max(lastSeq, event.seq);
+    if (event.type === 'text.start' || event.type === 'thinking.start') open.set(event.blockId, { start: event, text: '' });
     if (event.type === 'text.delta' || event.type === 'thinking.delta') {
-      text.set(event.blockId, (text.get(event.blockId) ?? '') + event.delta);
+      const block = open.get(event.blockId);
+      if (block !== undefined) block.text += event.delta;
       continue;
     }
     if (event.type === 'text.end' || event.type === 'thinking.end') {
+      const block = open.get(event.blockId);
+      event = { ...event, text: event.text || block?.text || '' };
       open.delete(event.blockId);
-      event = { ...event, text: event.text || text.get(event.blockId) || '' };
-      text.delete(event.blockId);
     }
     rows.push(event);
     if (open.size === 0) { through = index + 1; count = rows.length; }
   }
+  const provisional = rows.slice(count);
+  // Every open block's own start row sits here too, and it is no more durable than its chunks.
+  const stranded = provisional.length - open.size;
+  // The open block's text as a finished row, so the rows behind it keep the order they will settle in.
+  for (const [blockId, block] of open) {
+    provisional.push({
+      type: block.start.type === 'thinking.start' ? 'thinking.end' : 'text.end',
+      blockId,
+      text: block.text,
+      sessionId: block.start.sessionId,
+      ...(block.start.cwd === undefined ? {} : { cwd: block.start.cwd }),
+      ...(block.start.eventId === undefined ? {} : { eventId: `${block.start.eventId}-held` }),
+      seq: ++lastSeq,
+      ts: block.start.ts,
+    } as StudioEvent);
+  }
   rows.length = count;
-  return { through, events: rows };
+  return { through, events: rows, provisional, stranded };
 }
 
 export function compactCompletedBlocks(events: readonly StudioEvent[]): StudioEvent[] {

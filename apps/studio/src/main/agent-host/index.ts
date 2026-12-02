@@ -188,7 +188,7 @@ import {
   seedPreference,
   usableAllowRules,
 } from './preferences.js';
-import { clearTranscript, readTranscript, releaseTranscript, writeTranscript } from './transcript.js';
+import { clearTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
 import {
   releaseAllPending,
   scheduleGc,
@@ -412,7 +412,7 @@ export class AgentHost {
     }
     // Not on a streamed chunk: only a completed block is durable, so a per-chunk save writes nothing (ONL-3441).
     const streamedChunk = event.type === 'text.delta' || event.type === 'thinking.delta';
-    if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) writeTranscript(own.cwd, own.harness, own.events);
+    if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     if (own !== undefined && hasAgentAnswer([event])) bindProjectHarness(own.cwd, own.harness);
     // An empty report means "told us nothing", not "no models" (ONL-2115).
     if (own !== undefined && event.type === 'session.settings' && event.models?.length) {
@@ -429,7 +429,7 @@ export class AgentHost {
     this.restorations.delete(own);
     if (this.superseded.has(own)) return;
     views.routeTo(own.cwd, IPC_EMIT.agentEvents, events);
-    writeTranscript(own.cwd, own.harness, own.events);
+    writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     scheduleGc();
   }
 
@@ -1368,7 +1368,9 @@ export class AgentHost {
     const allowRules = held.length === 0 ? {} : { allowRules: held };
 
     // A transcript beside a fresh session shows a conversation the agent has no memory of (ONL-1913).
-    const restored = plan.kind === 'resume' ? readTranscript(cwd, 'claude') : [];
+    const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude') : [];
+    // The read left this thread, so the Tab may have closed while it ran (ONL-2264).
+    if (!this.isWanted(cwd)) return;
     if (plan.kind === 'fresh') {
       clearTranscript(cwd, 'claude');
       // GC, not a workspace-wide delete: the other runtime's drawer may reference blobs here (ONL-2124).
@@ -1669,7 +1671,8 @@ export class AgentHost {
 
     // No transcript clear: only `thread/resume` knows whether the stored rows are honest (ONL-2124).
     if (plan.kind === 'appserver') {
-      const restoredAppServer = readTranscript(cwd, 'appserver');
+      const restoredAppServer = await restoredTranscript(cwd, 'appserver');
+      if (!this.isWanted(cwd)) return;
 
       const appserver = createAppServerSession({
         cwd,

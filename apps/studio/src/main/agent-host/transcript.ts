@@ -32,13 +32,17 @@ export function readTranscript(cwd: string, harness: SessionHarness): StudioEven
   return persistence().read(projectPath(cwd), harness);
 }
 
-export function writeTranscript(cwd: string, harness: SessionHarness, events: readonly StudioEvent[]): void {
+export function restoredTranscript(cwd: string, harness: SessionHarness): Promise<StudioEvent[]> {
+  return persistence().readRestore(projectPath(cwd), harness);
+}
+
+export function writeTranscript(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0): void {
   const path = projectPath(cwd);
   const generation = projectGenerations.get(path) ?? 0;
   const owner = writers.get(events);
   if (owner !== undefined && (owner.cwd !== path || owner.generation !== generation)) return;
   writers.set(events, { cwd: path, generation });
-  persistence().write(path, harness, events);
+  persistence().write(path, harness, events, stored);
 }
 
 export function clearTranscript(cwd: string, harness: SessionHarness, continuingSource?: readonly StudioEvent[]): void {

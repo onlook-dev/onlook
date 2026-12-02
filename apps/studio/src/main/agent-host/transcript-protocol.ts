@@ -10,7 +10,7 @@ export type TranscriptOperation =
   | { kind: 'clear'; cwd: string; harness: SessionHarness }
   | { kind: 'forget'; cwd: string }
   | { kind: 'reopen'; cwd: string }
-  | { kind: 'flush' };
+  | { kind: 'flush'; settle?: boolean };
 
 export interface TranscriptRequest {
   id: number;

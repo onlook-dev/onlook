@@ -268,6 +268,7 @@ export class AppServerSession implements AgentBackend {
   }
 
   get isRestoringTranscript(): boolean { return this.log.isRestoringTranscript; }
+  get storedRows(): number { return this.log.storedRows; }
   get isStreaming(): boolean {
     return this.streaming;
   }

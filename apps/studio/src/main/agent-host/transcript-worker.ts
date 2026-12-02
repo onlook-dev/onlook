@@ -20,10 +20,10 @@ function failure(error: unknown): string {
   return error instanceof Error ? error.message : 'transcript persistence failed';
 }
 
-function flush(): Record<string, number> {
+function flush(settle = false): Record<string, number> {
   if (publication.phase === 'scheduled') clearTimeout(publication.timer);
   publication = { phase: 'idle' };
-  const revisions = storage.flush();
+  const revisions = settle ? storage.settle() : storage.flush();
   parent?.postMessage({ kind: 'persisted', revisions, imageRoots: storage.roots(), version: rootVersion } satisfies TranscriptReply);
   return revisions;
 }
@@ -60,7 +60,7 @@ parent.on('message', (request: TranscriptRequest) => {
       case 'clear': storage.clear(operation.cwd, operation.harness); rootVersion += 1; inventory(); break;
       case 'forget': storage.forget(operation.cwd); rootVersion += 1; inventory(); break;
       case 'reopen': storage.reopen(operation.cwd); inventory(); break;
-      case 'flush': value = flush(); break;
+      case 'flush': value = flush(operation.settle === true); break;
     }
     reply = { kind: 'reply', id: request.id, ok: true, value };
   } catch (error) {

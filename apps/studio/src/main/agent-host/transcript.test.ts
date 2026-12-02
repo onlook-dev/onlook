@@ -1,13 +1,14 @@
 import { afterAll, afterEach, beforeEach, expect, it } from 'bun:test';
 import { foldSessionState, type StudioEvent } from '@studio/events';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { EventLog } from './event-log.js';
 import { TranscriptClient } from './transcript-client.js';
 import type { TranscriptOperation, TranscriptRoots } from './transcript-protocol.js';
-import { clearTranscript, flushTranscripts, forgetProjectTranscripts, readAllTranscripts, readTranscript, reopenProjectTranscripts, resetTranscriptCache, transcriptRootsComplete, writeTranscript } from './transcript.js';
+import { TranscriptStorage, transcriptFilePath } from './transcript-storage.js';
+import { clearTranscript, flushTranscripts, forgetProjectTranscripts, readAllTranscripts, readTranscript, reopenProjectTranscripts, resetTranscriptCache, restoredTranscript, transcriptRootsComplete, writeTranscript } from './transcript.js';
 
 let root: string;
 let project: string;
@@ -263,4 +264,98 @@ it('leaves future shared source bytes unchanged on reads, saves, clear and reset
   clearTranscript(project, 'claude');
   resetTranscriptCache();
   expect(readFileSync(source, 'utf8')).toBe(bytes);
+});
+
+it('keeps a prompt sent mid-reply when nothing ever ends that reply', async () => {
+  const log = new EventLog({ sessionId: 'killed', cwd: project, emit: event => {
+    if (event.type !== 'text.delta' && event.type !== 'thinking.delta') writeTranscript(project, 'claude', log.events, log.storedRows);
+  } });
+  log.push({ type: 'turn.started', turnId: 't1' });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  for (let index = 0; index < 50; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  log.push({ type: 'message.user', turnId: 't1', text: 'Also widen the header.' });
+  for (let index = 0; index < 50; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  // Everything durable by now: the reply never ends, because the app goes away here.
+  await flushTranscripts();
+  resetTranscriptCache();
+  const saved = readTranscript(project, 'claude');
+  expect(saved.find(event => event.type === 'message.user')).toMatchObject({ text: 'Also widen the header.' });
+  expect(saved.filter(event => event.type === 'text.delta')).toEqual([]);
+  expect(saved.map(event => event.type)).toEqual(['turn.started', 'text.start', 'message.user', 'text.end']);
+  expect(saved.at(-1)).toMatchObject({ type: 'text.end', text: 'word '.repeat(50) });
+  expect(foldSessionState(saved).items.map(item => item.kind)).toEqual(['assistant-text', 'user']);
+});
+
+it('appends to the chat a launch opened instead of rewriting it', async () => {
+  const path = transcriptFilePath(root, canonicalPath(project));
+  const first = new EventLog({ sessionId: 'first', cwd: project, emit: event => {
+    if (event.type !== 'text.delta') writeTranscript(project, 'claude', first.events, first.storedRows);
+  } });
+  for (let turn = 1; turn <= 20; turn += 1) {
+    first.push({ type: 'message.user', turnId: `t${String(turn)}`, text: 'An earlier prompt.' });
+    first.push({ type: 'text.start', blockId: `b${String(turn)}` });
+    first.push({ type: 'text.delta', blockId: `b${String(turn)}`, delta: 'An earlier answer. ' });
+    first.push({ type: 'text.end', blockId: `b${String(turn)}`, text: '' });
+    first.push({ type: 'turn.ended', turnId: `t${String(turn)}` });
+  }
+  await flushTranscripts();
+  // A clean quit folds the journal into the checkpoint, so the whole chat is in the one file.
+  resetTranscriptCache();
+  expect(existsSync(`${path}l`)).toBe(false);
+  const restored = await restoredTranscript(project, 'claude');
+  expect(restored).toHaveLength(80);
+  const checkpoint = readFileSync(path, 'utf8');
+
+  const second = new EventLog({ sessionId: 'second', cwd: project, emit: event => {
+    if (second.isRestoringTranscript || event.type === 'text.delta') return;
+    writeTranscript(project, 'claude', second.events, second.storedRows);
+  } });
+  second.restore(restored);
+  expect(second.storedRows).toBe(restored.length);
+  second.push({ type: 'message.user', turnId: 't21', text: 'One more change.' });
+  await flushTranscripts();
+  // Opening the chat rewrote nothing: the checkpoint is byte for byte what the launch read.
+  expect(readFileSync(path, 'utf8')).toBe(checkpoint);
+  expect(readFileSync(`${path}l`, 'utf8').trim().split('\n')).toHaveLength(1);
+  resetTranscriptCache();
+  const saved = readTranscript(project, 'claude');
+  expect(saved).toHaveLength(81);
+  expect(saved.at(-1)).toMatchObject({ type: 'message.user', text: 'One more change.' });
+  // The rows the launch read are the rows still saved, stamps included: nothing was written over them.
+  expect(saved.slice(0, 80)).toEqual(restored);
+});
+
+it('folds a chat saved in the old format off the thread the chat runs on', async () => {
+  const path = transcriptFilePath(root, canonicalPath(project));
+  const old: StudioEvent[] = [];
+  const add = (event: Record<string, unknown>): void => {
+    old.push({ sessionId: 'old', seq: old.length + 1, eventId: `e${String(old.length + 1)}`, ts: old.length + 1, ...event } as unknown as StudioEvent);
+  };
+  for (let turn = 1; turn <= 40; turn += 1) {
+    add({ type: 'message.user', turnId: `t${String(turn)}`, text: 'An earlier prompt.' });
+    add({ type: 'text.start', blockId: `b${String(turn)}` });
+    for (let chunk = 0; chunk < 100; chunk += 1) add({ type: 'text.delta', blockId: `b${String(turn)}`, delta: 'word ' });
+    add({ type: 'text.end', blockId: `b${String(turn)}`, text: '' });
+  }
+  mkdirSync(join(root, 'transcripts'), { recursive: true });
+  writeFileSync(path, `${JSON.stringify({ version: 1, data: { cwd: canonicalPath(project), byHarness: { claude: old } } })}\n`);
+
+  const restored = await restoredTranscript(project, 'claude');
+  expect(old).toHaveLength(40 * 103);
+  expect(restored).toHaveLength(120);
+  expect(restored.filter(event => event.type === 'text.delta')).toEqual([]);
+  expect(restored.find(event => event.type === 'text.end')).toMatchObject({ text: 'word '.repeat(100) });
+  const log = new EventLog({ sessionId: 'updated', cwd: project, emit: event => {
+    if (log.isRestoringTranscript || event.type === 'text.delta') return;
+    writeTranscript(project, 'claude', log.events, log.storedRows);
+  } });
+  log.restore(restored);
+  // Nothing left to convert on this thread: the rows arrived folded, so the next save appends.
+  expect(log.storedRows).toBe(restored.length);
+  log.push({ type: 'message.user', turnId: 't41', text: 'One more change.' });
+  await flushTranscripts();
+  resetTranscriptCache();
+  expect(readTranscript(project, 'claude')).toHaveLength(121);
+  expect((JSON.parse(readFileSync(path, 'utf8')) as { version: number }).version).toBe(1);
+  expect(new TranscriptStorage(root).read(canonicalPath(project), 'claude')).toHaveLength(121);
 });

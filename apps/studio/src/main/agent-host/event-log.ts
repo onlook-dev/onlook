@@ -186,6 +186,8 @@ export class EventLog {
   readonly events: StudioEvent[] = [];
   readonly sessionId: string;
   readonly cwd: string;
+  /** How many leading rows the transcript already holds, so a save appends under them. */
+  storedRows = 0;
 
   private readonly emit: (event: StudioEvent) => void;
   private readonly presentation: EventPresentation;
@@ -197,6 +199,8 @@ export class EventLog {
   private readonly streamedBlocks = new Map<string, { kind: BlockKind; firstDelta: number; text: string }>();
 
   private readonly toolCalls = new Map<string, ToolCall>();
+  /** Names and outcomes only, kept past a turn's pruning so a late announce is answered the same either side of one (ONL-3441). */
+  private readonly terminalToolCalls = new Map<string, { name: string; outcome: ToolStatus | 'sign-in' }>();
   readonly unmappedTypes = new Map<string, number>();
 
   private readonly openBlocks = new Map<string, string>();
@@ -262,7 +266,11 @@ export class EventLog {
   /** Rows are restamped (a foreign sessionId wipes the renderer's buffer, a low seq reads as seen) and emitted (ONL-2124, ONL-2125). */
   restore(rows: readonly StudioEvent[]): void {
     this.restoring = true;
-    try { this.restoreRows(compactCompletedBlocks(rows)); }
+    const folded = compactCompletedBlocks(rows);
+    // Only rows that came back as they were saved: a fold drops some, so the save that follows has to
+    // rewrite the chat rather than append to it (ONL-3441).
+    this.storedRows = folded.length === rows.length ? rows.length : 0;
+    try { this.restoreRows(folded); }
     finally { this.restoring = false; }
   }
 
@@ -298,7 +306,10 @@ export class EventLog {
       }
       if (full.type === 'text.end' || full.type === 'thinking.end') blocks.delete(full.blockId);
       if (full.type === 'tool.start') open.set(full.toolCallId, { name: full.name, kind: full.kind });
-      if (full.type === 'tool.end') open.delete(full.toolCallId);
+      if (full.type === 'tool.end') {
+        open.delete(full.toolCallId);
+        this.terminalToolCalls.set(full.toolCallId, { name: toolNames.get(full.toolCallId) ?? 'unknown', outcome: full.status });
+      }
       if (full.type === 'message.user' && full.delivery !== undefined && full.messageId !== undefined) unsettled.add(full.messageId);
       if (full.type === 'message.delivery') unsettled.delete(full.messageId);
     }
@@ -666,12 +677,11 @@ export class EventLog {
   }
 
   hasEnded(toolCallId: string): boolean {
-    const phase = this.toolCalls.get(toolCallId)?.phase;
-    return phase === 'ended' || phase === 'ending';
+    return this.terminalToolCalls.has(toolCallId) || this.toolCalls.get(toolCallId)?.phase === 'ending';
   }
 
   toolName(toolCallId: string): string | undefined {
-    return this.toolCalls.get(toolCallId)?.name;
+    return this.toolCalls.get(toolCallId)?.name ?? this.terminalToolCalls.get(toolCallId)?.name;
   }
 
   addWaited(toolCallId: string, ms: number): void {
@@ -695,16 +705,18 @@ export class EventLog {
     },
   ): boolean {
     const call = this.toolCalls.get(toolCallId);
-    if (call === undefined && this.events.some((event) => event.type === 'tool.end' && event.toolCallId === toolCallId)) return false;
-    if (call !== undefined) {
-      if (call.phase === 'ending') return false;
-      if (call.phase === 'ended' && call.outcome === 'sign-in') return false;
+    const outcome = call?.phase === 'ended' ? call.outcome : call === undefined ? this.terminalToolCalls.get(toolCallId)?.outcome : undefined;
+    // A row the chat already shows never starts again: whatever phase the call is in, and whether or
+    // not a turn began since, a later announce only refreshes that row (ONL-3441).
+    if (call !== undefined || outcome !== undefined) {
+      if (outcome === 'sign-in') return false;
       if (opts.provisional) return false;
       // No status from a late announcer (it downgrades `in_progress` to `pending`), except the
       // first real one after a provisional row, and never after `tool.end` (it resurrects a canceled row).
-      const claimsLifecycle = call.phase === 'provisional';
+      const claimsLifecycle = call?.phase === 'provisional';
       const refreshed = this.presentTool(name, input);
-      if (call.phase !== 'ended') {
+      // Only a call still gathering its input takes the announce; one whose outcome is decided keeps it.
+      if (call?.phase === 'provisional' || call?.phase === 'active') {
         this.toolCalls.set(toolCallId, { ...call, phase: 'active', startedAt: call.startedAt ?? Date.now(), input, presentation: refreshed });
         if (FRAME_INSPECTION_TOOLS.has(refreshed.name)) this.tallyCounts.attemptedFrameInspection = true;
         if (this.toolCallKinds.has(toolCallId)) this.classifyToolCall(toolCallId, refreshed.name);
@@ -717,7 +729,9 @@ export class EventLog {
         input,
         title: refreshed.title,
         target: refreshed.target,
-        fileChanges: call.phase === 'ended' ? toolFileChanges(name, input, this.cwd) : this.fileChangesFor(toolCallId, name, input),
+        fileChanges: call?.phase === 'provisional' || call?.phase === 'active'
+          ? this.fileChangesFor(toolCallId, name, input)
+          : toolFileChanges(name, input, this.cwd),
       });
       return false;
     }
@@ -761,7 +775,7 @@ export class EventLog {
     // Terminal-once: after a deny the SDK synthesizes a `tool_result` that would map to `failed` over `denied`.
     const call = this.toolCalls.get(toolCallId);
     if (call?.phase === 'ended' || call?.phase === 'ending') return;
-    if (call === undefined && this.events.some(event => event.type === 'tool.end' && event.toolCallId === toolCallId)) return;
+    if (call === undefined && this.terminalToolCalls.has(toolCallId)) return;
     const name = call?.name ?? 'unknown';
     if (call !== undefined) this.toolCalls.set(toolCallId, { ...call, phase: 'ending' });
     let signInMessage: string | undefined;
@@ -791,6 +805,7 @@ export class EventLog {
       });
     } finally {
       this.toolCalls.set(toolCallId, { phase: 'ended', name, approvalOnly: call?.approvalOnly ?? false, outcome: signInMessage === undefined ? status : 'sign-in' });
+      this.terminalToolCalls.set(toolCallId, { name, outcome: signInMessage === undefined ? status : 'sign-in' });
       this.fileChanges.delete(toolCallId);
       for (const [slot, block] of this.toolBlocks) if (block.toolCallId === toolCallId) this.toolBlocks.delete(slot);
     }

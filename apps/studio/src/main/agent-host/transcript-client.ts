@@ -164,6 +164,32 @@ export class TranscriptClient {
     }
   }
 
+  /**
+   * The restored rows are the saved rows, so the save that follows them appends instead of
+   * rewriting the chat the launch just read (ONL-3441).
+   */
+  private adopt(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored: number): Snapshot | undefined {
+    if (stored <= 0 || stored > events.length) return undefined;
+    const snapshot: Snapshot = {
+      cwd, harness, events: events.slice(0, stored), source: events,
+      phase: 'ready', revision: 0, delivery: Promise.resolve(),
+    };
+    this.snapshots.set(transcriptKey(cwd, harness), snapshot);
+    return snapshot;
+  }
+
+  /** Off the calling thread: a chat saved by an older build is folded and rewritten here, not there (ONL-3441). */
+  async readRestore(cwd: string, harness: SessionHarness): Promise<StudioEvent[]> {
+    const cached = this.snapshots.get(transcriptKey(cwd, harness));
+    if (cached !== undefined) return cached.events.slice();
+    try {
+      return (await this.post({ kind: 'read', cwd, harness }) as StudioEvent[]).slice();
+    } catch (error) {
+      if (error instanceof Error && error.message.includes('newer')) this.readOnly.add(cwd);
+      return [];
+    }
+  }
+
   all(): Record<string, StudioEvent[]> {
     let result: Record<string, StudioEvent[]> = {};
     try {
@@ -193,7 +219,7 @@ export class TranscriptClient {
     return this.imageRootIds;
   }
 
-  write(cwd: string, harness: SessionHarness, events: readonly StudioEvent[]): void {
+  write(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0): void {
     if (this.lifecycle.phase !== 'accepting' || this.sealed.has(cwd) || this.retired.has(events)) return;
     let ready = true;
     try {
@@ -203,7 +229,7 @@ export class TranscriptClient {
       this.failed(error instanceof Error ? error.message : 'transcript worker could not start');
     }
     const key = transcriptKey(cwd, harness);
-    const held = this.snapshots.get(key);
+    const held = this.snapshots.get(key) ?? this.adopt(cwd, harness, events, stored);
     if (held !== undefined && held.source !== events) this.retired.add(held.source);
     const previous = held?.events ?? [];
     let start = previous.length;
@@ -274,12 +300,12 @@ export class TranscriptClient {
     this.sealed.delete(cwd);
   }
 
-  async flush(): Promise<void> {
+  async flush(settle = false): Promise<void> {
     if (this.worker === undefined && this.dirty.size === 0) return;
     const promised = new Map(this.dirty);
     try {
       const deliveries = Promise.all([...this.snapshots.values()].map(snapshot => snapshot.delivery));
-      const [, drained] = await Promise.all([deliveries, this.post({ kind: 'flush' })]);
+      const [, drained] = await Promise.all([deliveries, this.post({ kind: 'flush', settle })]);
       let revisions = drained as Record<string, number>;
       let resynced = false;
       for (const [key, snapshot] of this.snapshots) {
@@ -292,7 +318,7 @@ export class TranscriptClient {
         resynced = true;
         if (this.snapshots.get(key) === snapshot && snapshot.revision === revision) snapshot.phase = 'ready';
       }
-      if (resynced) revisions = await this.post({ kind: 'flush' }) as Record<string, number>;
+      if (resynced) revisions = await this.post({ kind: 'flush', settle }) as Record<string, number>;
       for (const [cwd, revision] of Object.entries(revisions)) {
         if ((this.dirty.get(cwd) ?? Infinity) <= revision) this.dirty.delete(cwd);
         this.readOnly.delete(cwd);
@@ -309,7 +335,7 @@ export class TranscriptClient {
   }
 
   reset(): void {
-    if (this.worker !== undefined || this.dirty.size > 0) this.sync({ kind: 'flush' });
+    if (this.worker !== undefined || this.dirty.size > 0) this.sync({ kind: 'flush', settle: true });
     this.lifecycle = { phase: 'closed' };
     const worker = this.worker;
     this.worker = undefined;
@@ -334,7 +360,7 @@ export class TranscriptClient {
       timer = setTimeout(() => reject(new Error(`transcript shutdown timed out after ${String(SHUTDOWN_DEADLINE_MS)} ms`)), SHUTDOWN_DEADLINE_MS);
     });
     try {
-      await Promise.race([this.flush(), deadline]);
+      await Promise.race([this.flush(true), deadline]);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'transcript shutdown failed';
       failure = new Error(`${message} (${String(this.dirty.size)} undrained Projects, ${String(this.pending.size)} pending requests)`);
