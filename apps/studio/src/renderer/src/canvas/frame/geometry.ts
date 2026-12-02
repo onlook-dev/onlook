@@ -50,9 +50,10 @@ export function leadingControlSurplus(frame: { canGoBack: boolean; canGoForward:
 
 // Tuned by eye, not derived from `ADDRESS_MAX_WIDTH`: the derived 406 cost a 1512 frame its controls until zoom 0.27.
 const CHROME_COMPACT_BELOW = 300;
+const SELECTED_CHROME_COMPACT_BELOW = 160;
 
-export function isChromeCompact(frameScreenWidth: number): boolean {
-  return frameScreenWidth < CHROME_COMPACT_BELOW;
+export function isChromeCompact(frameScreenWidth: number, isSelected = false): boolean {
+  return frameScreenWidth < (isSelected ? SELECTED_CHROME_COMPACT_BELOW : CHROME_COMPACT_BELOW);
 }
 
 const CHROME_BAR_HEIGHT = 24;

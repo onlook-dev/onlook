@@ -32,6 +32,8 @@ export interface TabStripFacts {
   isCreatingDraft(): boolean;
   reservedOpenCount(): number;
   canReopen(): boolean;
+  canGoBack(): boolean;
+  canGoForward(): boolean;
 }
 
 /** What the strip shows: one chip per Tab, what each says, and the telling of every renderer when any of it moves. */
@@ -54,6 +56,7 @@ export class TabStrip {
       if (tab.isWorking) summary.isWorking = true;
       if (tab.status !== undefined) summary.status = tab.status;
       if (tab.health !== undefined) summary.health = tab.health;
+      if (tab.lifecycle?.recovery !== undefined) summary.recovery = tab.lifecycle.recovery;
       if (tab.workspacePath !== undefined) summary.workspacePath = tab.workspacePath;
       return [summary];
     });
@@ -71,6 +74,8 @@ export class TabStrip {
       isHome,
       ...(chrome !== undefined && chrome.tabId === selectedId ? { chrome } : {}),
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
+      ...(this.facts.canGoBack() ? { canGoBack: true as const } : {}),
+      ...(this.facts.canGoForward() ? { canGoForward: true as const } : {}),
     };
     return selectedId === undefined ? base : { ...base, activeId: selectedId };
   }

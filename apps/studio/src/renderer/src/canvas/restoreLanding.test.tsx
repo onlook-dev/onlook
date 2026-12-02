@@ -66,6 +66,9 @@ const agentSnapshot = (cwd: string | undefined, hasUserMessage: boolean): Partia
   onCanvasRejected: () => () => {},
   onAgentWorkingFrames: () => () => {},
   onCanvasFrameQuotes: () => () => {},
+  navPageVisited() {},
+  navPagesGone() {},
+  onNavGoToPage: () => () => {},
   onAgentSession: (listener: (info: { sessionId?: string; cwd?: string }) => void) => {
     main.sessionListeners.push(listener);
     return () => {

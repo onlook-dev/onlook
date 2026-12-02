@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { EventEmitter } from 'node:events';
 import type { WebContentsView } from 'electron';
 import { composeTabs } from './compose.js';
 import type { Tab } from './tab.js';
@@ -12,7 +13,7 @@ function composed() {
   const pieces = composeTabs({
     window: (given) => {
       events = given;
-      return Object.assign(Object.create(TabWindow.prototype) as TabWindow, { events: given, window: { isDestroyed: () => false }, detach: () => undefined });
+      return Object.assign(Object.create(TabWindow.prototype) as TabWindow, { events: given, tabRecovery: 'none', window: { isDestroyed: () => false }, detach: () => undefined });
     },
     saved: undefined,
     confirmClose: async () => true,
@@ -69,7 +70,7 @@ describe('the composition', () => {
     watch(pieces.presentation, 'viewDiscarded');
     watch(pieces.strip, 'broadcast');
     const closed: number[] = [];
-    const view = { webContents: { id: 7, isDestroyed: () => false, close: () => { closed.push(7); }, on: () => undefined } } as unknown as WebContentsView;
+    const view = { webContents: Object.assign(new EventEmitter(), { id: 7, ipc: new EventEmitter(), isDestroyed: () => false, close: () => { closed.push(7); } }) } as unknown as WebContentsView;
     const tab: Tab = { id: 'a', workspacePath: '/p/a', isWorking: false };
     pieces.book.enter(tab);
     pieces.views.adopt(tab, view);
