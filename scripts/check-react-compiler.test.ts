@@ -5,6 +5,7 @@ import {
   compiledSources,
   countBailouts,
   formatBaseline,
+  oneLine,
   parseBaseline,
   prunedBaseline,
   scan,
@@ -42,6 +43,15 @@ describe('a bail-out key', () => {
     expect(parseBaseline('')).toEqual(new Map());
     expect(() => parseBaseline(`${KEY}\n`)).toThrow('count');
   });
+
+  it('sums a key written twice, so a duplicated line loses no count', () => {
+    expect(parseBaseline(`${KEY} | 1\n${KEY} | 2\n`)).toEqual(new Map([[KEY, 3]]));
+  });
+
+  it('keeps a reason on one line and free of the field separator', () => {
+    expect(oneLine('Cannot read | the ref\n  during render')).toBe('Cannot read / the ref during render');
+    expect(parseBaseline(`a | f | Throw | ${oneLine('broke | here')} | 1\n`).size).toBe(1);
+  });
 });
 
 describe('the baseline', () => {
@@ -50,15 +60,21 @@ describe('the baseline', () => {
     expect(compare([REFS, REFS], new Map([[KEY, 2]]))).toEqual([]);
   });
 
-  it('refuses a bail-out it does not list, once per key', () => {
+  it('refuses a bail-out it does not list, once per key, and says how often it happens', () => {
     const violations = compare([REFS, { ...REFS, line: 12 }], new Map());
     expect(kinds(violations)).toEqual(['new']);
+    expect(violations[0]).toMatchObject({ found: 2 });
   });
 
   it('refuses a second bail-out of the same kind in a file it already lists', () => {
     const violations = compare([REFS, { ...REFS, line: 88 }], new Map([[KEY, 1]]));
     expect(kinds(violations)).toEqual(['more']);
     expect(violations[0]).toMatchObject({ listed: 1, found: 2 });
+  });
+
+  it('names the first occurrence the baseline does not cover, not the one already listed', () => {
+    const violations = compare([REFS, { ...REFS, line: 88 }, { ...REFS, line: 99 }], new Map([[KEY, 1]]));
+    expect(violations[0]).toMatchObject({ kind: 'more', bailout: { line: 88 } });
   });
 
   it('refuses a bail-out in another function of a file it already lists', () => {

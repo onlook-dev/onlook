@@ -30,7 +30,6 @@ const BAILED = new Set(['CompileError', 'CompileDiagnostic', 'CompileSkip', 'Pip
 export interface Bailout {
   readonly file: string;
   readonly line: number;
-  /** The function that keeps its renders, so a second bail-out elsewhere in the file is its own line. */
   readonly fn: string;
   readonly category: string;
   readonly reason: string;
@@ -64,7 +63,6 @@ export function bailoutKey(bailout: Bailout): string {
   return [bailout.file, bailout.fn, bailout.category, bailout.reason].join(FIELD);
 }
 
-/** How many bail-outs each key stands for: without the count, a second one of the same kind hides behind the first. */
 export type Baseline = ReadonlyMap<string, number>;
 
 export function countBailouts(bailouts: readonly Bailout[]): Map<string, number> {
@@ -85,14 +83,15 @@ export function parseBaseline(text: string): Map<string, number> {
     if (fields.length !== 4 || !Number.isInteger(count) || count < 1) {
       throw new Error(`check-react-compiler: ${BASELINE} holds a line that is not 'file | function | category | reason | count': ${line}`);
     }
-    counts.set(fields.join(FIELD), count);
+    // Summed, not set: a merge that duplicates a line would otherwise drop a count.
+    const key = fields.join(FIELD);
+    counts.set(key, (counts.get(key) ?? 0) + count);
   }
   return counts;
 }
 
 export function formatBaseline(baseline: Baseline): string {
   return [...baseline]
-    .filter(([, count]) => count > 0)
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
     .map(([key, count]) => `${key}${FIELD}${String(count)}\n`)
     .join('');
@@ -104,30 +103,30 @@ function readBaseline(): Baseline {
 }
 
 export type Violation =
-  | { readonly kind: 'new'; readonly bailout: Bailout }
+  | { readonly kind: 'new'; readonly bailout: Bailout; readonly found: number }
   | { readonly kind: 'more'; readonly bailout: Bailout; readonly listed: number; readonly found: number }
   | { readonly kind: 'stale'; readonly key: string }
   | { readonly kind: 'fewer'; readonly key: string; readonly listed: number; readonly found: number };
 
 export function compare(bailouts: readonly Bailout[], baseline: Baseline): Violation[] {
-  const found = countBailouts(bailouts);
-  const first = new Map<string, Bailout>();
+  const occurrences = new Map<string, { readonly first: Bailout; readonly all: Bailout[] }>();
   for (const bailout of bailouts) {
     const key = bailoutKey(bailout);
-    if (!first.has(key)) first.set(key, bailout);
+    const held = occurrences.get(key);
+    if (held === undefined) occurrences.set(key, { first: bailout, all: [bailout] });
+    else held.all.push(bailout);
   }
+  const byKey = (left: string, right: string): number => (left < right ? -1 : left > right ? 1 : 0);
   const violations: Violation[] = [];
-  for (const key of [...found.keys()].sort()) {
-    const bailout = first.get(key);
-    const count = found.get(key) ?? 0;
+  for (const [key, { first, all }] of [...occurrences].sort(([left], [right]) => byKey(left, right))) {
     const listed = baseline.get(key) ?? 0;
-    if (bailout === undefined) continue;
-    if (listed === 0) violations.push({ kind: 'new', bailout });
-    else if (count > listed) violations.push({ kind: 'more', bailout, listed, found: count });
+    if (listed === 0) violations.push({ kind: 'new', bailout: first, found: all.length });
+    // Named by the first occurrence the baseline does not cover, which is the one to go and read.
+    else if (all.length > listed) violations.push({ kind: 'more', bailout: all[listed] ?? first, listed, found: all.length });
   }
-  for (const key of [...baseline.keys()].sort()) {
+  for (const key of [...baseline.keys()].sort(byKey)) {
     const listed = baseline.get(key) ?? 0;
-    const count = found.get(key) ?? 0;
+    const count = occurrences.get(key)?.all.length ?? 0;
     if (count === 0) violations.push({ kind: 'stale', key });
     else if (count < listed) violations.push({ kind: 'fewer', key, listed, found: count });
   }
@@ -171,12 +170,7 @@ interface FunctionSpan {
 function nameOf(node: Node, parent: Node | null): string | undefined {
   if ((node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression') && node.id) return node.id.name;
   if (parent?.type === 'VariableDeclarator' && parent.id.type === 'Identifier') return parent.id.name;
-  if (
-    (parent?.type === 'ObjectProperty' || parent?.type === 'ClassProperty' || parent?.type === 'ClassMethod' || parent?.type === 'ObjectMethod') &&
-    parent.key.type === 'Identifier'
-  ) {
-    return parent.key.name;
-  }
+  if ((parent?.type === 'ObjectProperty' || parent?.type === 'ClassProperty') && parent.key.type === 'Identifier') return parent.key.name;
   if ((node.type === 'ClassMethod' || node.type === 'ObjectMethod') && node.key.type === 'Identifier') return node.key.name;
   return undefined;
 }
@@ -201,26 +195,37 @@ async function functionSpans(code: string, file: string): Promise<FunctionSpan[]
   return spans;
 }
 
-/** The innermost function the compiler's location sits in; an arrow inside a hook is the one that bailed. */
-function nameAt(spans: readonly FunctionSpan[], index: number): string {
+/** The innermost function containing the compiler's location. */
+function nameAt(spans: readonly FunctionSpan[], index: number): string | undefined {
   let held: FunctionSpan | undefined;
   for (const span of spans) {
     if (index < span.start || index > span.end) continue;
     if (held === undefined || span.end - span.start < held.end - held.start) held = span;
   }
-  return held?.name ?? '(anonymous)';
+  return held?.name;
+}
+
+/** One line, no `|`: the baseline's fields are split on it, and a line it cannot parse fails every later run. */
+export function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').replaceAll('|', '/').trim().slice(0, 140);
 }
 
 function diagnostic(event: CompilerEvent, file: string, spans: readonly FunctionSpan[]): Bailout {
   const detail = event.detail ?? {};
   const options = detail.options ?? detail;
   const text = options.reason ?? options.description ?? detail.reason ?? event.kind;
+  const index = event.fnLoc?.start?.index;
+  const fn = index === undefined ? undefined : nameAt(spans, index);
+  // A name that silently became '(anonymous)' would merge every bail-out in the file back into one key.
+  if (fn === undefined) {
+    throw new Error(`check-react-compiler: ${file} reported ${event.kind} at a location no function covers; the compiler's event shape changed`);
+  }
   return {
     file,
     line: event.fnLoc?.start?.line ?? 0,
-    fn: nameAt(spans, event.fnLoc?.start?.index ?? -1),
+    fn,
     category: options.category ?? (event.kind === 'CompileSkip' ? 'Skip' : event.kind),
-    reason: text.replace(/\s+/g, ' ').replaceAll('|', '/').trim().slice(0, 140),
+    reason: oneLine(text),
   };
 }
 
@@ -241,16 +246,15 @@ export async function scan(files: readonly string[]): Promise<Scan> {
           [plugin, { target: '19', logger: { logEvent: (_file: unknown, event: CompilerEvent) => events.push(event) } }],
         ],
       });
+      const bailed = events.filter((event) => BAILED.has(event.kind));
+      // Only where something bailed.
+      const spans = bailed.length === 0 ? [] : await functionSpans(code, file);
+      compiled += events.filter((event) => event.kind === 'CompileSuccess').length;
+      for (const event of bailed) bailouts.push(diagnostic(event, file, spans));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      bailouts.push({ file, line: 0, fn: '(whole file)', category: 'Throw', reason: message.split('\n')[0]?.slice(0, 140) ?? '' });
-      continue;
+      bailouts.push({ file, line: 0, fn: '(whole file)', category: 'Throw', reason: oneLine(message.split('\n')[0] ?? '') });
     }
-    const bailed = events.filter((event) => BAILED.has(event.kind));
-    // Parsed only where something bailed: the names cost nothing on the files that compile.
-    const spans = bailed.length === 0 ? [] : await functionSpans(code, file);
-    compiled += events.filter((event) => event.kind === 'CompileSuccess').length;
-    for (const event of bailed) bailouts.push(diagnostic(event, file, spans));
   }
   return { files: files.length, compiled, bailouts };
 }
@@ -273,7 +277,12 @@ async function scanInParallel(files: readonly string[]): Promise<Scan> {
       run(process.execPath, [self, `--shard=${String(index)}/${String(total)}`], {
         cwd: repoRoot,
         maxBuffer: 64 * 1024 * 1024,
-      }).then(({ stdout }) => JSON.parse(stdout) as Scan),
+      }).then(
+        ({ stdout }) => JSON.parse(stdout) as Scan,
+        (error: unknown) => {
+          throw new Error(`check-react-compiler: shard ${String(index)} of ${String(total)} failed: ${error instanceof Error ? error.message : String(error)}`);
+        },
+      ),
     ),
   );
   return {
@@ -292,11 +301,10 @@ if (import.meta.main) {
     process.stdout.write(JSON.stringify(await scan(part)));
   } else {
     const found = await scanInParallel(files);
-    const counts = countBailouts(found.bailouts);
 
-    // Drops a baseline line whose bail-out is gone and lowers one that happens less often; it never raises one.
     if (process.argv.includes('--prune-baseline')) {
-      writeFileSync(join(repoRoot, BASELINE), formatBaseline(prunedBaseline(readBaseline(), counts)));
+      const pruned = prunedBaseline(readBaseline(), countBailouts(found.bailouts));
+      writeFileSync(join(repoRoot, BASELINE), formatBaseline(pruned));
     }
 
     const violations = compare(found.bailouts, readBaseline());
@@ -326,7 +334,7 @@ if (import.meta.main) {
         if (violation.kind === 'more') {
           console.log(`    happens ${String(violation.found)} time(s) there; ${BASELINE} lists ${String(violation.listed)}, and only shrinks`);
         } else {
-          console.log(`    not in ${BASELINE}, which only shrinks`);
+          console.log(`    not in ${BASELINE}, which only shrinks; it happens ${String(violation.found)} time(s)`);
         }
       }
       process.exitCode = 1;
