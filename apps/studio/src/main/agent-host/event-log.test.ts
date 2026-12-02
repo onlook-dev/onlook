@@ -8,39 +8,56 @@ const CWD = '/tmp/studio-workspace';
 
 afterEach(() => jest.useRealTimers());
 
-it('coalesces streamed chunks before publication and releases completed deltas', () => {
-  jest.useFakeTimers();
+it('publishes every streamed chunk at once and releases completed deltas', () => {
   const emitted: StudioEvent[] = [];
   const log = new EventLog({ sessionId: 'stream', cwd: CWD, emit: (event) => emitted.push(event) });
   log.push({ type: 'text.start', blockId: 'b1' });
   for (let index = 0; index < 1_000; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
-  jest.advanceTimersByTime(32);
-  expect(emitted.filter((event) => event.type === 'text.delta')).toHaveLength(2);
+  expect(emitted.filter((event) => event.type === 'text.delta')).toHaveLength(1_000);
   log.push({ type: 'text.end', blockId: 'b1', text: 'word '.repeat(1_000) });
   expect(log.events.filter((event) => event.type === 'text.delta')).toHaveLength(0);
-  expect(emitted.map((event) => event.seq)).toEqual([1, 2, 3, 4]);
+  expect(log.events.map((event) => event.type)).toEqual(['text.start', 'text.end']);
   expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
 });
 
-it('flushes a pending block before a boundary and ignores its stale timer', () => {
+it('holds no streamed chunk behind a timer, first or subsequent', () => {
   jest.useFakeTimers();
   const emitted: StudioEvent[] = [];
-  const log = new EventLog({ sessionId: 'stream', cwd: CWD, emit: (event) => emitted.push(event) });
+  const log = new EventLog({ sessionId: 'visible', cwd: CWD, emit: event => emitted.push(event) });
   log.push({ type: 'text.start', blockId: 'b1' });
-  log.push({ type: 'text.delta', blockId: 'b1', delta: 'first' });
-  log.push({ type: 'text.delta', blockId: 'b1', delta: 'second' });
+  let text = '';
+  for (let index = 0; index < 200; index += 1) {
+    const published = emitted.length;
+    const delta = `chunk${String(index)} `;
+    log.push({ type: 'text.delta', blockId: 'b1', delta });
+    text += delta;
+    // Visible the moment it arrives: no timer has run, and the chunk is already the published text.
+    expect(emitted.slice(published)).toMatchObject([{ type: 'text.delta', delta }]);
+    expect(foldSessionState(emitted).items).toMatchObject([{ kind: 'assistant-text', text }]);
+  }
   log.push({ type: 'session.error', message: 'stopped' });
-  jest.advanceTimersByTime(100);
-  expect(emitted.map((event) => event.type)).toEqual(['text.start', 'text.delta', 'text.delta', 'session.error']);
+  const published = emitted.length;
+  jest.advanceTimersByTime(10_000);
+  expect(emitted).toHaveLength(published);
+  expect(emitted.map(event => event.type).slice(-2)).toEqual(['text.delta', 'session.error']);
+  expect(emitted.map(event => event.seq)).toEqual(Array.from({ length: published }, (_, index) => index + 1));
 });
 
-it('publishes the first response chunk synchronously without delaying the first visible text', () => {
+it('publishes an interleaved thinking and text stream in arrival order', () => {
   const emitted: StudioEvent[] = [];
-  const log = new EventLog({ sessionId: 'leading', cwd: CWD, emit: event => emitted.push(event) });
-  log.push({ type: 'text.start', blockId: 'b1' });
-  log.push({ type: 'text.delta', blockId: 'b1', delta: 'Visible now' });
-  expect(foldSessionState(emitted).items).toMatchObject([{ kind: 'assistant-text', text: 'Visible now' }]);
-  log.push({ type: 'text.end', blockId: 'b1', text: 'Visible now' });
+  const log = new EventLog({ sessionId: 'interleaved', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'thinking.start', blockId: 'b1' });
+  log.push({ type: 'text.start', blockId: 'b2' });
+  for (let index = 0; index < 50; index += 1) {
+    log.push({ type: 'thinking.delta', blockId: 'b1', delta: 'why ' });
+    log.push({ type: 'text.delta', blockId: 'b2', delta: 'what ' });
+  }
+  expect(emitted.filter(event => event.type === 'thinking.delta' || event.type === 'text.delta')).toHaveLength(100);
+  log.push({ type: 'thinking.end', blockId: 'b1', text: '' });
+  log.push({ type: 'text.end', blockId: 'b2', text: '' });
+  expect(log.events.map(event => event.type)).toEqual(['thinking.start', 'text.start', 'thinking.end', 'text.end']);
+  expect(log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'why '.repeat(50) });
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
 });
 
 it('restores a long streamed session with identical transcript content and no completed deltas', () => {

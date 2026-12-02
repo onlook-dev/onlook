@@ -188,8 +188,8 @@ export class EventLog {
   private restoring = false;
   private seq = 0;
   private eventCounter = 0;
-  private publication: { phase: 'idle' } | { phase: 'pending'; event: StudioEvent & { delta: string }; timer: ReturnType<typeof setTimeout> } = { phase: 'idle' };
-  private readonly streamedBlocks = new Map<string, { phase: 'waiting' | 'streaming'; kind: BlockKind; firstDelta: number; text: string }>();
+  /** `firstDelta` is where this block's rows start, so ending it folds them without rescanning the session. */
+  private readonly streamedBlocks = new Map<string, { kind: BlockKind; firstDelta: number; text: string }>();
 
   private readonly toolCalls = new Map<string, ToolCall>();
   readonly unmappedTypes = new Map<string, number>();
@@ -234,7 +234,6 @@ export class EventLog {
   }
 
   get lastSeq(): number {
-    this.flushDelta();
     return this.seq;
   }
 
@@ -251,7 +250,6 @@ export class EventLog {
   get isRestoringTranscript(): boolean { return this.restoring; }
 
   since(sinceSeq?: number): StudioEvent[] {
-    this.flushDelta();
     if (sinceSeq == null) return [...this.events];
     return this.events.filter((e) => e.seq > sinceSeq);
   }
@@ -321,16 +319,6 @@ export class EventLog {
     }
     this.watchdog.observe(event);
     this.observeForTally(event);
-    if (event.type === 'text.delta' || event.type === 'thinking.delta') {
-      const pending = this.publication;
-      if (pending.phase === 'pending' && pending.event.type === event.type && 'blockId' in pending.event && pending.event.blockId === event.blockId) {
-        pending.event.delta += event.delta;
-        const block = this.streamedBlocks.get(event.blockId);
-        if (block !== undefined) block.text += event.delta;
-        return pending.event;
-      }
-    }
-    this.flushDelta();
     if (event.type === 'text.end' || event.type === 'thinking.end') {
       const block = this.streamedBlocks.get(event.blockId);
       if (block !== undefined) {
@@ -359,30 +347,16 @@ export class EventLog {
     } as StudioEvent;
     this.events.push(full);
     if (full.type === 'text.start' || full.type === 'thinking.start') {
-      this.streamedBlocks.set(full.blockId, { phase: 'waiting', kind: full.type === 'text.start' ? 'text' : 'thinking', firstDelta: this.events.length, text: '' });
+      this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', firstDelta: this.events.length, text: '' });
     }
     if (full.type === 'text.delta' || full.type === 'thinking.delta') {
       const block = this.streamedBlocks.get(full.blockId);
-      const leading = block?.phase !== 'streaming';
-      if (block === undefined) this.streamedBlocks.set(full.blockId, { phase: 'streaming', kind: full.type === 'text.delta' ? 'text' : 'thinking', firstDelta: this.events.length - 1, text: full.delta });
+      if (block === undefined) this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.delta' ? 'text' : 'thinking', firstDelta: this.events.length - 1, text: full.delta });
       else block.text += full.delta;
-      if (block !== undefined) block.phase = 'streaming';
-      if (leading) { this.emit(full); return full; }
-      const pending = { phase: 'pending' as const, event: full, timer: setTimeout(() => {
-        if (this.publication === pending) this.flushDelta();
-      }, 32) };
-      pending.timer.unref();
-      this.publication = pending;
-    } else this.emit(full);
+    }
+    // Every chunk publishes inside the push that produced it: nothing streamed is ever held (ONL-3441).
+    this.emit(full);
     return full;
-  }
-
-  private flushDelta(): void {
-    const pending = this.publication;
-    if (pending.phase === 'idle') return;
-    this.publication = { phase: 'idle' };
-    clearTimeout(pending.timer);
-    this.emit(pending.event);
   }
 
   get isTurnLive(): boolean {
@@ -628,7 +602,7 @@ export class EventLog {
     const blockId = this.openBlocks.get(slot);
     if (blockId !== undefined && this.streamedBlocks.has(blockId) && this.blockKinds.get(slot) === 'text') {
       this.push({ type: 'text.end', blockId, text: '', untilTurnEnd: true });
-    } else this.flushDelta();
+    }
     this.openBlocks.delete(slot);
     this.blockKinds.delete(slot);
     this.toolBlocks.delete(slot);

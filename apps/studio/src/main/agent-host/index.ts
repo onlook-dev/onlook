@@ -408,7 +408,9 @@ export class AgentHost {
         }
       }
     }
-    if (own !== undefined && !own.isRestoringTranscript) writeTranscript(own.cwd, own.harness, own.events);
+    // Not on a streamed chunk: only a completed block is durable, so a per-chunk save writes nothing (ONL-3441).
+    const streamedChunk = event.type === 'text.delta' || event.type === 'thinking.delta';
+    if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) writeTranscript(own.cwd, own.harness, own.events);
     if (own !== undefined && hasAgentAnswer([event])) bindProjectHarness(own.cwd, own.harness);
     // An empty report means "told us nothing", not "no models" (ONL-2115).
     if (own !== undefined && event.type === 'session.settings' && event.models?.length) {
@@ -416,7 +418,7 @@ export class AgentHost {
     }
     // After the route: a release pushes its own rows, and they must land behind this one (ONL-2294).
     if (own !== undefined) this.observeTurn(event, own);
-    if (event.type !== 'text.delta' && event.type !== 'thinking.delta' && !own?.isRestoringTranscript) scheduleGc();
+    if (!streamedChunk && !own?.isRestoringTranscript) scheduleGc();
   }
 
   private flushRestoration(own: AgentBackend): void {
