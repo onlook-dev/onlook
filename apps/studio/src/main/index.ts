@@ -22,7 +22,7 @@ import { artifactSchemeRegistration } from './artifacts/protocol.js';
 import { installThumbnailProtocol, registerThumbnailScheme } from './canvas/thumbnail/protocol.js';
 import { cancelClaudeLoginForQuit, checkClaudeSetup, recheckClaudeAfterUnauthenticated, registerClaudeHost } from './claude/index.js';
 import { initializeClaudeEnvironment } from './claude/env.js';
-import { launchChecks, type LaunchChecks } from './agent-host/launch-checks.js';
+import { agentLaunchChecks, type LaunchChecks } from './agent-host/launch-checks.js';
 import { primeUserEnv, userEnv } from './env/shell-env.js';
 import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
@@ -39,7 +39,7 @@ import { startResourceSampling } from './perf/sampler.js';
 import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
-import { cancelCodexSetupForQuit, registerCodexHost } from './codex/index.js';
+import { cancelCodexSetupForQuit, checkCodexSetup, registerCodexHost } from './codex/index.js';
 import { codexAcquisitionFixture } from './codex/acquisition-fixture.js';
 import { registerOnboardingHandlers } from './onboarding/index.js';
 import { registerAppCommandHandlers } from './app-commands/index.js';
@@ -101,6 +101,8 @@ reportStateFaultsTo(log('state'));
 const bootLog = log('boot');
 let runningLaunch: ReturnType<typeof trackRunningLaunch>;
 let launchAgentChecks: LaunchChecks | undefined;
+/** Asked again whenever the account session or the agent choice changes (ONL-3438). */
+let noteLaunchChecks: () => void = () => undefined;
 const identity = buildIdentity(OFFICIAL_BUILD);
 app.setName(OFFICIAL_BUILD ? (app.isPackaged ? identity.appId : 'Onlook Development') : identity.productName);
 
@@ -359,7 +361,7 @@ void app.whenReady().then(() => {
   });
   registerGithubImportHandlers();
   // The handlers the renderer asks at mount register before the window: a later registration races a fast load.
-  registerOnboardingHandlers();
+  registerOnboardingHandlers({ onCompleted: () => noteLaunchChecks() });
   registerIdentityHandlers();
   registerOnlookHandlers();
   registerLocationHandlers();
@@ -420,12 +422,12 @@ void app.whenReady().then(() => {
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
   const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
   // The launch's own checks, and nothing agent-related before the person is signed in with an agent chosen (ONL-3438).
-  // Probed before the Claude pre-check: both spawn the same binary, and the probe's grace aborts a cold extract (ONL-2186).
-  launchAgentChecks = launchChecks(async () => {
-    await agentHost.probe().catch(() => undefined);
-    await checkClaudeSetup({ fresh: true, cause: 'boot' }).catch(() => undefined);
+  launchAgentChecks = agentLaunchChecks({
+    probe: () => agentHost.probe(),
+    checkClaude: () => checkClaudeSetup({ fresh: true, cause: 'boot' }),
+    checkCodex: () => checkCodexSetup(),
   });
-  const noteLaunchChecks = (): void => {
+  noteLaunchChecks = (): void => {
     void launchAgentChecks?.note();
   };
   onAccountSessionChanged(noteLaunchChecks);

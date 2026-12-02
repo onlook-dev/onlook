@@ -16,8 +16,8 @@ const { resetSettingsCache } = await import('../settings/state.js');
 const { cancelClaudeLoginForQuit, checkClaudeSetup, registerClaudeHost } = await import('../claude/index.js');
 const { setViewSource } = await import('../window/host.js');
 const { disposeAgentHost, registerAgentHost } = await import('./index.js');
-const { launchChecks } = await import('./launch-checks.js');
-type LaunchChecks = ReturnType<typeof launchChecks>;
+const { agentLaunchChecks } = await import('./launch-checks.js');
+type LaunchChecks = ReturnType<typeof agentLaunchChecks>;
 
 const invokes = new Map<string, Parameters<typeof ipcMain.handle>[1]>();
 const registrations = spyOn(ipcMain, 'handle').mockImplementation((channel, listener) => {
@@ -30,6 +30,8 @@ const keys = ['HOME', 'STUDIO_STATE_ROOT', 'STUDIO_FIRST_RUN', 'STUDIO_ONBOARDIN
 const saved = new Map<string, string | undefined>();
 let home: string;
 let claudeReads: number;
+/** One entry per Codex pre-check, holding the Claude reads it followed. */
+let codexChecks: number[];
 
 /** What the renderer asks for at launch, through the channels main registers. */
 const probeAtLaunch = (): Promise<AgentConnection> =>
@@ -37,7 +39,10 @@ const probeAtLaunch = (): Promise<AgentConnection> =>
 const claudeStatusAtLaunch = (): Promise<ClaudeSetupState> =>
   invokes.get(IPC_INVOKE.claudeStatus)!(event, {}) as Promise<ClaudeSetupState>;
 
-/** The hosts and the launch checks `main/index.ts` wires, in the order it runs them. */
+/**
+ * The hosts and the launch checks `main/index.ts` wires. Codex is counted rather than registered:
+ * its own pre-check reaches for an installation, which a unit test must not acquire.
+ */
 function launch(): LaunchChecks {
   registerClaudeHost({
     env: () => {
@@ -51,9 +56,13 @@ function launch(): LaunchChecks {
     browsers: () => [],
   });
   const host = registerAgentHost({ isDev: false });
-  return launchChecks(async () => {
-    await host.probe().catch(() => undefined);
-    await checkClaudeSetup({ fresh: true, cause: 'boot' }).catch(() => undefined);
+  return agentLaunchChecks({
+    probe: () => host.probe(),
+    checkClaude: () => checkClaudeSetup({ fresh: true, cause: 'boot' }),
+    checkCodex: () => {
+      codexChecks.push(claudeReads);
+      return Promise.resolve();
+    },
   });
 }
 
@@ -68,6 +77,7 @@ beforeEach(() => {
   process.env['STUDIO_AGENT_PROBE'] = 'ok';
   for (const key of ['STUDIO_FIRST_RUN', 'STUDIO_ONBOARDING', 'STUDIO_HARNESS', 'CLAUDE_CONFIG_DIR']) delete process.env[key];
   claudeReads = 0;
+  codexChecks = [];
   invokes.clear();
   resetOnboardingCache();
   resetSettingsCache();
@@ -111,10 +121,11 @@ test('an onboarded install launching signed out starts no agent for its own chec
   checks.stop();
   await disposeAgentHost();
   expect(claudeReads).toBe(0);
+  expect(codexChecks).toEqual([]);
   expect(readdirSync(home)).toEqual([]);
 });
 
-test('a launch that signs in afterwards runs its checks then, and only once', async () => {
+test('a launch that signs in afterwards runs its checks then, in order, and only once', async () => {
   noteOnlookSession('signed-out');
   const checks = launch();
 
@@ -127,9 +138,12 @@ test('a launch that signs in afterwards runs its checks then, and only once', as
 
   expect(claudeReads).toBe(1);
   expect((await probeAtLaunch()).status).toBe('ok');
+  // Codex follows Claude: the entry records the Claude reads behind it.
+  expect(codexChecks).toEqual([1]);
 
   await checks.note();
   expect(claudeReads).toBe(1);
+  expect(codexChecks).toEqual([1]);
 });
 
 test('a quit before the launch signs in keeps the checks from ever starting', async () => {
@@ -141,6 +155,26 @@ test('a quit before the launch signs in keeps the checks from ever starting', as
   await checks.note();
 
   expect(claudeReads).toBe(0);
+  expect(codexChecks).toEqual([]);
+});
+
+test('a quit part-way through the checks stops the steps it has not reached', async () => {
+  signIn();
+  const checks = launch();
+  const host = registerClaudeHost({
+    bin: () => {
+      claudeReads += 1;
+      checks.stop();
+      return undefined;
+    },
+    browsers: () => [],
+  });
+
+  await checks.note();
+
+  expect(claudeReads).toBe(1);
+  expect(codexChecks).toEqual([]);
+  host.cancel(true);
 });
 
 test('a signed-in launch with no account record yet still starts nothing', async () => {

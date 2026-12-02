@@ -404,6 +404,10 @@ export function codexSetupStatus(): CodexSetupStatus | undefined {
   return host?.current().status;
 }
 
+export function checkCodexSetup(): Promise<void> {
+  return host?.preCheck() ?? Promise.resolve();
+}
+
 export function cancelCodexSetupForQuit(): void {
   host?.cancelForQuit();
 }
