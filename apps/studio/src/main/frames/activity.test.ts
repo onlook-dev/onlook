@@ -5,9 +5,12 @@ import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAw
 
 let nextFrameId = 1;
 
-function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
+function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebContents[]) {
   let attached = false;
   let frozen = false;
+  let destroyed = false;
+  let disposed = false;
+  let lostDebugger = false;
   let failFreeze = false;
   let captured = false;
   let hostCaptured = false;
@@ -16,8 +19,8 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
   let captures = 0;
   const commands: string[] = [];
   const debuggerPort = Object.assign(new EventEmitter(), {
-    isAttached: () => attached,
-    attach: () => { attached = true; },
+    isAttached: () => attached && !lostDebugger,
+    attach: () => { attached = true; lostDebugger = false; },
     detach: () => { attached = false; frozen = false; debuggerPort.emit('detach'); },
     sendCommand: async (method: string, params?: { playbackRate: number }) => {
       const command = method === 'Animation.setPlaybackRate' ? `Animation:${params?.playbackRate}` : method;
@@ -37,12 +40,11 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
   const image = { isEmpty: () => false, getSize: () => size, toDataURL: () => 'thumbnail', resize: (dimensions: { width: number; height: number }) => { resized = dimensions; return { toDataURL: () => 'thumbnail' }; } };
   const frames = [{ osProcessId: pid, detached: false, frameTreeNodeId: nextFrameId++ }];
   const guest = Object.assign(new EventEmitter(), {
-    isDestroyed: () => false,
+    isDestroyed: () => destroyed,
     isLoading: () => false,
     isBeingCaptured: () => captured,
     hostWebContents: { isDestroyed: () => false, isBeingCaptured: () => hostCaptured },
     getOSProcessId: () => pid,
-    mainFrame: { framesInSubtree: frames },
     executeJavaScriptInIsolatedWorld: async () => { trace.push('painted'); return true; },
     sendInputEvent: (event: { type: string }) => { trace.push(event.type); },
     capturePage: async () => {
@@ -53,12 +55,29 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
     },
     debugger: debuggerPort,
   }) as unknown as WebContents;
-  const registry = [guest];
+  // A getter, not an `Object.assign` field: assign would copy the value and never throw (ONL-3455).
+  Object.defineProperty(guest, 'mainFrame', {
+    get: () => {
+      if (disposed) throw new Error('Render frame was disposed before WebFrameMain could be accessed');
+      return { framesInSubtree: frames };
+    },
+  });
+  const registry = shared ?? [];
+  registry.push(guest);
   const activity = activityFor(guest, () => registry);
   return {
     guest, debuggerPort, commands, activity, registry, frames, trace,
     attached: () => attached,
     captures: () => captures,
+    /** Electron's teardown order: the frame tree goes before `destroyed` reaches a listener. */
+    disposeFrameTree: () => { disposed = true; },
+    loseDebugger: () => { lostDebugger = true; },
+    destroy: () => {
+      destroyed = true;
+      const at = registry.indexOf(guest);
+      if (at >= 0) registry.splice(at, 1);
+      (guest as unknown as EventEmitter).emit('destroyed');
+    },
     offscreen: () => { offscreen = true; },
     onscreen: () => { offscreen = false; },
     resized: () => resized,
@@ -338,6 +357,154 @@ describe('native Frame lifecycle', () => {
       expect(test.commands).toEqual(originalCommands);
     });
   }
+});
+
+describe('a Frame leaving a canvas of paused Frames', () => {
+  /** Frames on one Canvas see each other through one guest list, which `nativeRig` alone does not model. */
+  function fleet(count: number) {
+    const registry: WebContents[] = [];
+    return Array.from({ length: count }, (_value, index) => nativeRig(900 + index, undefined, registry));
+  }
+
+  async function settle(): Promise<void> {
+    await Bun.sleep(600);
+  }
+
+  it('leaves every other paused Frame paused and pictured', async () => {
+    const frames = fleet(6);
+    const leaving = frames[3]!;
+    const staying = frames.filter((frame) => frame !== leaving);
+    try {
+      for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
+      const commandsBefore = staying.map((frame) => frame.commands.length);
+      const capturesBefore = staying.map((frame) => frame.captures());
+
+      leaving.disposeFrameTree();
+      checkFrameProcessSharing();
+      await settle();
+      leaving.destroy();
+      await settle();
+
+      for (const [index, frame] of staying.entries()) {
+        expect(frame.activity.snapshot()).toMatchObject({ paused: true, thumbnail: 'thumbnail' });
+        expect(frame.frozen()).toBe(true);
+        expect(frame.commands.length).toBe(commandsBefore[index]!);
+        expect(frame.captures()).toBe(capturesBefore[index]!);
+      }
+    } finally {
+      for (const frame of staying) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
+  it('leaves the rest paused when all but one are deleted in rapid succession', async () => {
+    const frames = fleet(8);
+    const survivor = frames[0]!;
+    try {
+      for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
+      const commandsBefore = survivor.commands.length;
+
+      for (const frame of frames.slice(1)) {
+        frame.disposeFrameTree();
+        frame.destroy();
+      }
+      checkFrameProcessSharing();
+      await settle();
+
+      expect(survivor.activity.snapshot()).toMatchObject({ paused: true });
+      expect(survivor.frozen()).toBe(true);
+      expect(survivor.commands.length).toBe(commandsBefore);
+    } finally {
+      await survivor.activity.setIdle(false).catch(() => undefined);
+      survivor.destroy();
+    }
+  });
+
+  it('still wakes a Frame whose renderer another guest actually joins', async () => {
+    const frames = fleet(3);
+    const [joined, , leaving] = frames;
+    try {
+      for (const frame of frames) await frame.activity.setIdle(true);
+      leaving!.disposeFrameTree();
+      frames[1]!.frames.push({ osProcessId: 900, detached: false, frameTreeNodeId: nextFrameId++ });
+      checkFrameProcessSharing();
+      await settle();
+
+      expect(joined!.activity.snapshot()).toEqual({ paused: false });
+      expect(joined!.frozen()).toBe(false);
+      expect(frames[1]!.activity.snapshot()).toMatchObject({ paused: true });
+    } finally {
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
+  it('schedules one refresh for a sharing change, not one per check', async () => {
+    const frames = fleet(2);
+    const [paused, joiner] = frames;
+    try {
+      await paused!.activity.setIdle(true);
+      const refresh = spyOn(paused!.activity, 'refresh');
+      try {
+        joiner!.frames.push({ osProcessId: 900, detached: false, frameTreeNodeId: nextFrameId++ });
+        for (let check = 0; check < 12; check += 1) checkFrameProcessSharing();
+        expect(refresh).toHaveBeenCalledTimes(1);
+      } finally {
+        refresh.mockRestore();
+      }
+    } finally {
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
+  it('stops watching sharing when the debugger is already gone before the wake', async () => {
+    const test = nativeRig(931);
+    try {
+      for (let cycle = 0; cycle < 3; cycle += 1) {
+        await test.activity.setIdle(true);
+        test.loseDebugger();
+        await test.activity.setIdle(false);
+      }
+      test.destroy();
+      await Bun.sleep(50);
+      const refresh = spyOn(test.activity, 'refresh');
+      try {
+        await settle();
+        expect(refresh).not.toHaveBeenCalled();
+      } finally {
+        refresh.mockRestore();
+      }
+    } finally {
+      test.destroy();
+    }
+  });
+
+  it('stops watching sharing when the renderer process is gone', async () => {
+    const test = nativeRig(932);
+    try {
+      await test.activity.setIdle(true);
+      test.loseDebugger();
+      (test.guest as unknown as EventEmitter).emit('render-process-gone');
+      test.disposeFrameTree();
+      await Bun.sleep(50);
+      const refresh = spyOn(test.activity, 'refresh');
+      try {
+        await settle();
+        expect(refresh).not.toHaveBeenCalled();
+      } finally {
+        refresh.mockRestore();
+      }
+    } finally {
+      test.destroy();
+    }
+  });
 });
 
 function rig() {

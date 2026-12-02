@@ -2,7 +2,7 @@ import type { WebContents } from 'electron';
 import electron from 'electron';
 import type { FrameIdleResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
-import { watchRendererSharing } from './sharing.js';
+import { rendererIsolated, watchRendererSharing } from './sharing.js';
 import { whenGuestPainted } from './picture.js';
 
 export interface ActivityGuest {
@@ -95,11 +95,15 @@ export function createFrameActivity(guest: ActivityGuest) {
 }
 
 const activities = new WeakMap<WebContents, ReturnType<typeof createFrameActivity>>();
-const monitoredActivities = new Set<{ activity: ReturnType<typeof createFrameActivity>; isolated: () => boolean }>();
+const monitoredActivities = new Set<{ gone: () => boolean; observeSharing: () => void }>();
 
 export function checkFrameProcessSharing(): void {
-  for (const entry of monitoredActivities) {
-    if (entry.activity.snapshot().paused && !entry.isolated()) void entry.activity.refresh().catch(() => {});
+  for (const entry of [...monitoredActivities]) {
+    if (entry.gone()) {
+      monitoredActivities.delete(entry);
+      continue;
+    }
+    entry.observeSharing();
   }
 }
 
@@ -117,29 +121,41 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T> {
 export function activityFor(guest: WebContents, allGuests: () => WebContents[] = () => electron.webContents.getAllWebContents()): ReturnType<typeof createFrameActivity> {
   const existing = activities.get(guest);
   if (existing) return existing;
-  let ownsDebugger = false;
-  let stopWatching = (): void => {};
+  // One freeze owns this Frame's debugger and its sharing watch at a time; `undefined` means it owns neither,
+  // so a watch can never outlive the freeze that armed it (ONL-3455).
+  let freeze: { readonly id: number; stopWatching: () => void } | undefined;
+  let freezes = 0;
+  let shared = false;
   const isCapturing = (): boolean => {
     const host = guest.hostWebContents;
     return guest.isBeingCaptured() && !(host && !host.isDestroyed() && host.isBeingCaptured());
   };
   const isolated = (): boolean => {
-    if (guest.isDestroyed() || isCapturing()) return false;
     try {
-      const pid = guest.getOSProcessId();
-      if (pid <= 0) return false;
-      const ownFrames = new Set(guest.mainFrame.framesInSubtree.map((frame) => frame.frameTreeNodeId));
-      return allGuests().every((contents) => contents === guest || contents.isDestroyed() ||
-        contents.mainFrame.framesInSubtree.every((frame) => frame.detached || ownFrames.has(frame.frameTreeNodeId) || frame.osProcessId !== pid));
+      if (guest.isDestroyed() || isCapturing()) return false;
     } catch {
       return false;
     }
+    return rendererIsolated(guest, allGuests);
   };
-  const detach = (): void => {
-    stopWatching();
-    if (!ownsDebugger) return;
-    ownsDebugger = false;
+  const release = (): void => {
+    const owner = freeze;
+    if (owner === undefined) return;
+    freeze = undefined;
+    shared = false;
+    owner.stopWatching();
     if (!guest.isDestroyed() && guest.debugger.isAttached()) guest.debugger.detach();
+  };
+  /** The one transition a sharing observation makes: an unchanged reading schedules nothing (ONL-3455). */
+  const observeSharing = (): void => {
+    if (freeze === undefined || !activity.snapshot().paused) {
+      shared = false;
+      return;
+    }
+    const joined = !isolated();
+    if (joined === shared) return;
+    shared = joined;
+    if (joined) void activity.refresh().catch(() => {});
   };
   const activity = createFrameActivity({
     isDestroyed: () => guest.isDestroyed(),
@@ -159,28 +175,31 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
     },
     transition: async (frozen) => {
       if (!frozen) {
-        if (!ownsDebugger) return;
+        if (freeze === undefined) return;
         if (guest.isDestroyed() || !guest.debugger.isAttached()) {
-          ownsDebugger = false;
+          release();
           return;
         }
         try {
           await within(guest.debugger.sendCommand('Debugger.disable'), 1500);
-          if (ownsDebugger && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500);
+          if (freeze !== undefined && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500);
         } finally {
-          detach();
+          release();
         }
         return;
       }
-      if (guest.debugger.isAttached()) throw new Error('Frame debugger is busy');
+      if (freeze !== undefined || guest.debugger.isAttached()) throw new Error('Frame debugger is busy');
       if (!isolated()) throw new Error('Frame renderer is shared or capturing');
       guest.debugger.attach('1.3');
-      ownsDebugger = true;
+      freezes += 1;
+      const id = freezes;
+      const owns = (): boolean => freeze?.id === id;
+      freeze = { id, stopWatching: () => {} };
       try {
         await within(guest.debugger.sendCommand('Debugger.enable'), 1500);
-        if (!ownsDebugger || guest.isDestroyed()) throw new Error('Frame debugger detached');
+        if (!owns() || guest.isDestroyed()) throw new Error('Frame debugger detached');
         await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 0 }), 1500);
-        if (!ownsDebugger || guest.isDestroyed()) throw new Error('Frame debugger detached');
+        if (!owns() || guest.isDestroyed()) throw new Error('Frame debugger detached');
         if (!isolated()) throw new Error('Frame renderer is shared or capturing');
         let confirm: () => void = () => {};
         let reject: (error: Error) => void = () => {};
@@ -192,7 +211,7 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
         try {
           await within(Promise.all([
             guest.debugger.sendCommand('Debugger.pause').then(() => {
-              if (ownsDebugger && !guest.isDestroyed()) void guest.debugger.sendCommand('Runtime.evaluate', { expression: 'void 0' }).catch(() => {});
+              if (owns() && !guest.isDestroyed()) void guest.debugger.sendCommand('Runtime.evaluate', { expression: 'void 0' }).catch(() => {});
             }),
             paused,
           ]), 1500);
@@ -200,36 +219,36 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
           guest.debugger.removeListener('message', message);
           guest.debugger.removeListener('detach', detached);
         }
-        if (!ownsDebugger || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
-        let waking = false;
-        stopWatching = watchRendererSharing(() => {
-          if (waking || isolated()) return;
-          waking = true;
-          void activity.refresh().catch(() => {}).finally(() => { waking = false; });
-        });
+        if (!owns() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
+        shared = false;
+        freeze.stopWatching = watchRendererSharing(observeSharing);
       } catch (error) {
-        if (!guest.isDestroyed() && ownsDebugger && guest.debugger.isAttached()) {
+        if (!guest.isDestroyed() && owns() && guest.debugger.isAttached()) {
           await within(guest.debugger.sendCommand('Debugger.disable'), 1500).catch(() => {});
-          if (ownsDebugger && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500).catch(() => {});
+          if (owns() && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500).catch(() => {});
         }
-        detach();
+        release();
         throw error;
       }
     },
   });
   activities.set(guest, activity);
-  const monitored = { activity, isolated };
+  const monitored = { gone: () => guest.isDestroyed(), observeSharing };
   monitoredActivities.add(monitored);
   guest.debugger.on('detach', () => {
-    if (!ownsDebugger) return;
-    stopWatching();
-    ownsDebugger = false;
+    if (freeze === undefined) return;
+    release();
     void activity.refresh().catch(() => {});
   });
   guest.on('did-start-loading', () => { void activity.refresh().catch(() => {}); });
   guest.on('did-stop-loading', () => { void activity.refresh().catch(() => {}); });
+  // A renderer that is gone took its debugger with it, and no detach reaches the listener above (ONL-3455).
+  guest.on('render-process-gone', () => {
+    release();
+    void activity.refresh().catch(() => {});
+  });
   guest.on('destroyed', () => {
-    stopWatching();
+    release();
     monitoredActivities.delete(monitored);
     void activity.refresh().catch(() => {});
   });

@@ -1,5 +1,23 @@
-import { expect, it } from 'bun:test';
-import { watchRendererSharing } from './sharing.js';
+import { describe, expect, it } from 'bun:test';
+import { rendererIsolated, watchRendererSharing, type SharingContents, type SharingSubject } from './sharing.js';
+
+let nextNodeId = 1;
+
+interface TestFrame { osProcessId: number; detached: boolean; frameTreeNodeId: number }
+
+function contents(pid: number, count = 1) {
+  const framesInSubtree: TestFrame[] = Array.from({ length: count }, () => ({ osProcessId: pid, detached: false, frameTreeNodeId: nextNodeId++ }));
+  return { isDestroyed: () => false, getOSProcessId: () => pid, mainFrame: { framesInSubtree } };
+}
+
+/** Electron throws on a disposed frame tree while `isDestroyed()` still reads false. */
+function midTeardown(pid = 0): SharingSubject & SharingContents {
+  return {
+    isDestroyed: () => false,
+    getOSProcessId: () => pid,
+    get mainFrame(): never { throw new Error('Render frame was disposed before WebFrameMain could be accessed'); },
+  };
+}
 
 it('retains independent sharing checks and stops checking released renderers', async () => {
   let calls = 0;
@@ -23,4 +41,76 @@ it('retains independent sharing checks and stops checking released renderers', a
     stopFirst();
     stopSecond();
   }
+});
+
+it('keeps checking the other renderers when one check throws', async () => {
+  let reached = 0;
+  const stopThrowing = watchRendererSharing(() => { throw new Error('renderer went away'); });
+  const stopCounting = watchRendererSharing(() => { reached += 1; });
+  try {
+    const deadline = Date.now() + 1500;
+    while (reached < 2 && Date.now() < deadline) await Bun.sleep(20);
+    expect(reached).toBeGreaterThanOrEqual(2);
+  } finally {
+    stopThrowing();
+    stopCounting();
+  }
+});
+
+it('starts checking again after every watcher has been released', async () => {
+  let calls = 0;
+  const stopFirst = watchRendererSharing(() => { calls += 1; });
+  stopFirst();
+  const stopSecond = watchRendererSharing(() => { calls += 1; });
+  try {
+    const deadline = Date.now() + 1500;
+    while (calls === 0 && Date.now() < deadline) await Bun.sleep(20);
+    expect(calls).toBeGreaterThan(0);
+  } finally {
+    stopSecond();
+  }
+});
+
+describe('renderer isolation', () => {
+  it('reports a renderer nobody else holds as isolated', () => {
+    const subject = contents(501);
+    expect(rendererIsolated(subject, () => [subject, contents(502)])).toBe(true);
+  });
+
+  it('reports a renderer another guest joined as shared', () => {
+    const subject = contents(503);
+    const joiner = contents(504);
+    joiner.mainFrame.framesInSubtree[0]!.osProcessId = 503;
+    expect(rendererIsolated(subject, () => [subject, joiner])).toBe(false);
+  });
+
+  // The bug: one guest mid teardown made every paused Frame read as shared and woke them all (ONL-3455).
+  it('reports a renderer isolated while another guest is mid teardown', () => {
+    const subject = contents(505);
+    expect(rendererIsolated(subject, () => [subject, midTeardown()])).toBe(true);
+  });
+
+  it('reports a renderer shared when its own frame tree cannot be read', () => {
+    const subject = midTeardown(506);
+    expect(rendererIsolated(subject, () => [subject])).toBe(false);
+  });
+
+  it('reports a renderer with no process yet as shared', () => {
+    const subject = contents(0);
+    expect(rendererIsolated(subject, () => [subject])).toBe(false);
+  });
+
+  it('ignores its own frames reported inside another tree', () => {
+    const subject = contents(507);
+    const host = contents(508);
+    host.mainFrame.framesInSubtree.push(...subject.mainFrame.framesInSubtree);
+    expect(rendererIsolated(subject, () => [subject, host])).toBe(true);
+  });
+
+  it('ignores a detached frame left in another tree', () => {
+    const subject = contents(509);
+    const other = contents(510);
+    other.mainFrame.framesInSubtree.push({ osProcessId: 509, detached: true, frameTreeNodeId: nextNodeId++ });
+    expect(rendererIsolated(subject, () => [subject, other])).toBe(true);
+  });
 });

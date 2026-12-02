@@ -89,7 +89,9 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
     attachment.owned = false;
   };
   const thaw = (): Promise<void> => {
-    attachment.thawing ??= (async (): Promise<void> => {
+    const running = attachment.thawing;
+    if (running !== undefined) return running;
+    const work = (async (): Promise<void> => {
       try {
         if (!owns()) return;
         await send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
@@ -99,7 +101,12 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
         release();
       }
     })().catch(() => {});
-    return attachment.thawing;
+    // Cleared on settle, so the wait below never observes a thaw that already finished (ONL-3455).
+    const settled: Promise<void> = work.finally(() => {
+      if (attachment.thawing === settled) attachment.thawing = undefined;
+    });
+    attachment.thawing = settled;
+    return settled;
   };
   // Nothing above may yield after the read that found no thaw, or a sweep thaws under this call (ONL-2894).
   attachment.holders += 1;
