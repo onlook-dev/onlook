@@ -114,7 +114,12 @@ export function checkFrameProcessSharing(): void {
       survey = surveyRenderers(entry.guests);
       surveys.set(entry.guests, survey);
     }
-    entry.observeSharing(survey);
+    try {
+      entry.observeSharing(survey);
+    } catch {
+      // This sweep runs in a frame listener, so one Frame nobody can judge must cost neither the Frames
+      // after it nor the Tab shells swept next (ONL-3455).
+    }
   }
 }
 
@@ -158,7 +163,13 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
     freeze = undefined;
     shared = false;
     owner.stopWatching();
-    if (!guest.isDestroyed() && guest.debugger.isAttached()) guest.debugger.detach();
+    if (!guest.isDestroyed() && guest.debugger.isAttached()) {
+      try {
+        guest.debugger.detach();
+      } catch {
+        // A renderer already gone still reads attached, and its detach throws into whatever called this (ONL-3455).
+      }
+    }
   };
   /** The one transition a sharing observation makes: an unchanged reading schedules nothing (ONL-3455). */
   const observeSharing = (survey?: SharingSurvey): void => {

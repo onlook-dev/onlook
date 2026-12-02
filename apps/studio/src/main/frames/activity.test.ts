@@ -12,6 +12,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   let disposed = false;
   let lostDebugger = false;
   let failFreeze = false;
+  let detachFails = false;
   let captured = false;
   let hostCaptured = false;
   let confirmPause = true;
@@ -21,7 +22,12 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   const debuggerPort = Object.assign(new EventEmitter(), {
     isAttached: () => attached && !lostDebugger,
     attach: () => { attached = true; lostDebugger = false; },
-    detach: () => { attached = false; frozen = false; debuggerPort.emit('detach'); },
+    detach: () => {
+      if (detachFails) throw new Error('Debugger is not attached to the target');
+      attached = false;
+      frozen = false;
+      debuggerPort.emit('detach');
+    },
     sendCommand: async (method: string, params?: { playbackRate: number }) => {
       const command = method === 'Animation.setPlaybackRate' ? `Animation:${params?.playbackRate}` : method;
       commands.push(command);
@@ -71,7 +77,18 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
     captures: () => captures,
     /** Electron's teardown order: the frame tree goes before `destroyed` reaches a listener. */
     disposeFrameTree: () => { disposed = true; },
+    /** A readable tree whose record is gone: every field on it throws, as Electron's does. */
+    disposeFrameRecord: () => {
+      const dead = {} as (typeof frames)[number];
+      for (const field of ['detached', 'frameTreeNodeId', 'osProcessId'] as const) {
+        Object.defineProperty(dead, field, {
+          get: (): never => { throw new Error('Render frame was disposed before WebFrameMain could be accessed'); },
+        });
+      }
+      frames[0] = dead;
+    },
     loseDebugger: () => { lostDebugger = true; },
+    detachThrows: () => { detachFails = true; },
     destroy: () => {
       destroyed = true;
       const at = registry.indexOf(guest);
@@ -371,7 +388,7 @@ describe('a Frame leaving a canvas of paused Frames', () => {
   }
 
   it('leaves every other paused Frame paused and pictured', async () => {
-    const frames = fleet(6);
+    const frames = fleet(20);
     const leaving = frames[3]!;
     const staying = frames.filter((frame) => frame !== leaving);
     try {
@@ -399,8 +416,36 @@ describe('a Frame leaving a canvas of paused Frames', () => {
     }
   });
 
+  it('leaves the rest paused when five are deleted at once', async () => {
+    const frames = fleet(20);
+    const leaving = frames.slice(8, 13);
+    const staying = frames.filter((frame) => !leaving.includes(frame));
+    try {
+      for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
+      const commandsBefore = staying.map((frame) => frame.commands.length);
+      const capturesBefore = staying.map((frame) => frame.captures());
+
+      for (const frame of leaving) frame.disposeFrameTree();
+      checkFrameProcessSharing();
+      for (const frame of leaving) frame.destroy();
+      await settle();
+
+      for (const [index, frame] of staying.entries()) {
+        expect(frame.activity.snapshot()).toMatchObject({ paused: true });
+        expect(frame.frozen()).toBe(true);
+        expect(frame.commands.length).toBe(commandsBefore[index]!);
+        expect(frame.captures()).toBe(capturesBefore[index]!);
+      }
+    } finally {
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
   it('leaves the rest paused when all but one are deleted in rapid succession', async () => {
-    const frames = fleet(8);
+    const frames = fleet(20);
     const survivor = frames[0]!;
     try {
       for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
@@ -421,6 +466,46 @@ describe('a Frame leaving a canvas of paused Frames', () => {
         await frame.activity.setIdle(false).catch(() => undefined);
         frame.destroy();
       }
+    }
+  });
+
+  it('sweeps past a Frame whose frame record nobody can read', async () => {
+    const frames = fleet(4);
+    const leaving = frames[1]!;
+    const staying = frames.filter((frame) => frame !== leaving);
+    try {
+      for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
+      const commandsBefore = staying.map((frame) => frame.commands.length);
+
+      leaving.disposeFrameRecord();
+      expect(() => { checkFrameProcessSharing(); }).not.toThrow();
+      await settle();
+
+      for (const [index, frame] of staying.entries()) {
+        expect(frame.activity.snapshot()).toMatchObject({ paused: true });
+        expect(frame.commands.length).toBe(commandsBefore[index]!);
+      }
+    } finally {
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
+  it('releases a crashed Frame whose debugger still reads attached', async () => {
+    const test = nativeRig(933);
+    try {
+      await test.activity.setIdle(true);
+      expect(test.attached()).toBe(true);
+      test.detachThrows();
+      test.disposeFrameTree();
+      expect(() => { (test.guest as unknown as EventEmitter).emit('render-process-gone'); }).not.toThrow();
+      await settle();
+
+      expect(test.activity.snapshot()).toEqual({ paused: false });
+    } finally {
+      test.destroy();
     }
   });
 

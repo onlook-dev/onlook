@@ -67,8 +67,14 @@ export function watchRendererSharing(check: () => void): () => void {
 function joinsProcess(frames: readonly SharingFrame[] | undefined, pid: number, own: ReadonlySet<number>): boolean {
   // A tree nobody can read holds no renderer, so it is no evidence of sharing (ONL-3455).
   if (frames === undefined) return false;
-  return frames.some((frame) =>
-    !frame.detached && !own.has(frame.frameTreeNodeId) && frame.osProcessId === pid);
+  return frames.some((frame) => {
+    try {
+      return !frame.detached && !own.has(frame.frameTreeNodeId) && frame.osProcessId === pid;
+    } catch {
+      // A record whose frame went away mid-read is no evidence either, and must not end the walk (ONL-3455).
+      return false;
+    }
+  });
 }
 
 /** One reading of every renderer, so judging N subjects walks each frame tree once rather than N times (ONL-3455). */

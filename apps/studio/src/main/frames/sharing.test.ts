@@ -113,6 +113,19 @@ describe('renderer isolation', () => {
     expect(rendererIsolated(subject, () => [subject, other])).toBe(true);
   });
 
+  it('reports a renderer isolated when another tree holds a record nobody can read', () => {
+    const subject = contents(515);
+    const other = contents(516);
+    const disposed = {} as TestFrame;
+    for (const field of ['detached', 'frameTreeNodeId', 'osProcessId'] as const) {
+      Object.defineProperty(disposed, field, {
+        get: (): never => { throw new Error('Render frame was disposed before WebFrameMain could be accessed'); },
+      });
+    }
+    other.mainFrame.framesInSubtree.push(disposed);
+    expect(rendererIsolated(subject, () => [subject, other])).toBe(true);
+  });
+
   it('reads each frame tree once however many renderers one survey judges', () => {
     let reads = 0;
     const watched = (pid: number) => {
