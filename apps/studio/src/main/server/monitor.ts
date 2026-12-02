@@ -43,7 +43,7 @@ export class ServerMonitor {
 
   /** Re-checked after every await: a superseded loop must not feed the machine. */
   private generation = 0;
-  private phase: 'inactive' | 'monitoring' | 'paused' = 'inactive';
+  private phase: 'inactive' | 'monitoring' | 'paused' | 'exiting' = 'inactive';
   private visibility: 'visible' | 'hidden' = 'visible';
   private readonly owned: () => boolean;
 
@@ -90,13 +90,14 @@ export class ServerMonitor {
     const next = visible ? 'visible' : 'hidden';
     if (this.visibility === next) return;
     this.visibility = next;
-    if (this.phase !== 'inactive') this.drive(true);
+    if (this.phase !== 'inactive' && this.phase !== 'exiting') this.drive(true);
   }
 
   childExited(): void {
     if (this.phase === 'inactive') return;
     const port = this.machine.current().port;
     if (port === undefined) return;
+    this.phase = 'exiting';
     const generation = ++this.generation;
     this.cancelDelay?.();
     this.cancelDelay = undefined;
@@ -105,8 +106,11 @@ export class ServerMonitor {
       const identity = answered ? await this.identify(port).catch(() => undefined) : undefined;
       if (generation !== this.generation) return;
       this.machine.childExited({ answered, ...(answered ? { ownership: this.adjudicate(identity), pid: identity?.pid } : {}) });
-      if (answered) this.drive();
-    }).catch((error: unknown) => { logger.error('child exit probe failed', { error }); });
+      this.drive();
+    }).catch((error: unknown) => {
+      logger.error('child exit probe failed', { error });
+      if (generation === this.generation) this.drive();
+    });
   }
 
   stop(announce = true): void {
@@ -114,7 +118,7 @@ export class ServerMonitor {
     this.cancelDelay?.();
     this.cancelDelay = undefined;
     this.machine.reset(announce);
-    if (!announce) this.phase = 'inactive';
+    this.phase = announce ? 'paused' : 'inactive';
   }
 
   private drive(immediate = false): void {
@@ -123,6 +127,7 @@ export class ServerMonitor {
     this.cancelDelay?.();
     this.cancelDelay = undefined;
     void this.run(generation, immediate).catch((error: unknown) => {
+      if (generation === this.generation) this.phase = 'paused';
       logger.error('monitor poll loop ended on an error', { error });
     });
   }
@@ -130,7 +135,7 @@ export class ServerMonitor {
   private async run(generation: number, immediate = false): Promise<void> {
     for (;;) {
       const next = this.machine.nextPoll();
-      if (next === undefined) return;
+      if (next === undefined) { if (generation === this.generation) this.phase = 'paused'; return; }
       const status = this.machine.current().status;
       if ((status === 'running' || status === 'stopped' || status === 'stop-failed') &&
         (this.visibility === 'hidden' || (status === 'running' && this.owned()))) { this.phase = 'paused'; return; }

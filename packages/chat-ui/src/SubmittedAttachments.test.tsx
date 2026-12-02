@@ -66,6 +66,12 @@ function imageMarkup(name?: string): string {
 }
 
 describe('a submitted image chip (ONL-2549)', () => {
+  it('shows a cached preview immediately on remount', () => {
+    const resolveImage = Object.assign(() => Promise.resolve('blob:ready'), { peek: () => 'blob:ready' });
+    const html = renderToStaticMarkup(<SubmittedAttachments attachments={[{ id: 'image', mediaType: 'image/png' }]} resolveImage={resolveImage} imageLabel="Image" imageAlt="Page preview" imageUnavailable="Image unavailable" />);
+    expect(html).toContain('src="blob:ready"');
+  });
+
   it('names the image its composer named, rather than the generic label', () => {
     const html = imageMarkup('reference.png');
     expect(html).toContain('reference.png');

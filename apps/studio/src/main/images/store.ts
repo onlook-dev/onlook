@@ -207,7 +207,7 @@ export function clearWorkspaceImages(cwd: string, options: { strict?: boolean } 
   }
 }
 
-type Collection = { phase: 'idle' } | { phase: 'scheduled'; timer: ReturnType<typeof setTimeout> } | { phase: 'scanning'; done: Promise<void> };
+type Collection = { phase: 'idle' } | { phase: 'scheduled'; timer: ReturnType<typeof setTimeout> } | { phase: 'scanning' };
 let collection: Collection = { phase: 'idle' };
 
 export async function gcSweep(): Promise<void> {
@@ -231,7 +231,7 @@ export function scheduleGc(): void {
   const scheduled = { phase: 'scheduled' as const, timer: setTimeout(() => {
     if (collection !== scheduled) return;
     const done = gcSweep();
-    const scanning = { phase: 'scanning' as const, done };
+    const scanning = { phase: 'scanning' as const };
     collection = scanning;
     void done.catch((error: unknown) => { log('images').error('image cleanup skipped', { error }); }).finally(() => {
       if (collection === scanning) collection = { phase: 'idle' };

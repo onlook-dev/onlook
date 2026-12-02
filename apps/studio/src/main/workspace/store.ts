@@ -22,7 +22,11 @@ import { devSwitches } from '../env/dev-switches.js';
 import { wslProject, wslWorktreePath, wslWorktreeRoot } from '../env/wsl.js';
 
 const availability = new Map<string, boolean>();
-let availabilityRun = 0;
+let availabilityRun: { phase: 'idle' | 'refreshing'; version: number } = { phase: 'idle', version: 0 };
+
+function invalidateAvailability(): void {
+  availabilityRun = { phase: 'idle', version: availabilityRun.version + 1 };
+}
 
 function cachedExists(path: string): boolean {
   const cached = availability.get(path);
@@ -32,11 +36,15 @@ function cachedExists(path: string): boolean {
   return exists;
 }
 
-export async function refreshWorkspaceAvailability(): Promise<boolean> {
-  const run = ++availabilityRun;
+export async function refreshWorkspaceAvailability(probe: (path: string) => Promise<boolean> = (path) => access(path).then(() => true, () => false)): Promise<boolean> {
+  const run = { phase: 'refreshing' as const, version: availabilityRun.version + 1 };
+  availabilityRun = run;
   const paths = new Set(Object.values(domain.read().workspaces).flatMap(record => [record.workspacePath, record.sourcePath, record.sourceRepoRoot]));
-  const results = await Promise.all([...paths].map(async path => [path, await access(path).then(() => true, () => false)] as const));
+  let results: (readonly [string, boolean])[];
+  try { results = await Promise.all([...paths].map(async path => [path, await probe(path)] as const)); }
+  catch (error) { if (availabilityRun === run) invalidateAvailability(); throw error; }
   if (run !== availabilityRun) return false;
+  availabilityRun = { phase: 'idle', version: run.version };
   let changed = false;
   for (const [path, exists] of results) {
     if (availability.get(path) !== exists) changed = true;
@@ -157,7 +165,7 @@ export const normalizePath = canonicalPath;
 export function rememberProject(
   workspace: WorkspaceCreated & Partial<Pick<ProjectRecord, 'createdAt' | 'lastOpenedAt'>>,
 ): void {
-  availabilityRun += 1;
+  invalidateAvailability();
   for (const path of [workspace.workspacePath, workspace.sourcePath, workspace.sourceRepoRoot]) availability.delete(path);
   const isNew = locate(domain.read().workspaces, workspace.workspacePath) === undefined;
   const now = new Date().toISOString();
@@ -545,7 +553,7 @@ export function setWorkspaceArchived(repoIdentity: string, archived: boolean): v
 }
 
 export function resetWorkspaceCache(): void {
-  availabilityRun += 1;
+  invalidateAvailability();
   availability.clear();
   domain.reset();
 }

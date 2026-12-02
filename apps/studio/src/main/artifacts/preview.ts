@@ -3,21 +3,11 @@ import { withOffscreenContents } from './offscreen.js';
 export { artifactPreviewPreferences } from './offscreen.js';
 import { artifactStore } from './instance.js';
 import type { ArtifactStore } from './adapter.js';
-import { artifactRenderQueue } from './render-queue.js';
-import { ImageCaptureError } from '../canvas/image-export.js';
+import { offscreenRenderQueue } from './render-queue.js';
+export { withArtifactRenderDeadline } from './render-deadline.js';
 import { PAGE_SETTLED_SCRIPT } from '../canvas/page-settled.js';
 
 export const ARTIFACT_PREVIEW_SIZE = { width: 1000, height: 625 };
-
-export async function withArtifactRenderDeadline<Result>(render: Promise<Result>, timeoutMs: number): Promise<Result> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      render,
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new ImageCaptureError('timeout')), timeoutMs); }),
-    ]);
-  } finally { clearTimeout(timer); }
-}
 
 export async function artifactPreviewPageAvailable(store: Pick<ArtifactStore, 'readPage'>, request: ArtifactPreviewRequest): Promise<boolean> {
   return await store.readPage(request.artifactId, request.pagePath) !== null;
@@ -38,7 +28,7 @@ export async function withArtifactPageContents<Result>(request: ArtifactPreviewR
 }
 
 export function captureArtifactPreview(request: ArtifactPreviewRequest, wanted: () => boolean = () => true): Promise<string> {
-  return artifactRenderQueue.run(wanted, () => withArtifactPageContents(request, async (contents) => {
+  return offscreenRenderQueue.run(wanted, () => withArtifactPageContents(request, async (contents) => {
     const image = await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
     if (image.isEmpty()) throw new Error('empty preview');
     return image.resize(ARTIFACT_PREVIEW_SIZE).toDataURL();

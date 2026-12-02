@@ -273,7 +273,12 @@ export class ServerMachine {
   }
 
   childExited(observation: Observation): void {
-    if (this.status !== 'running' && this.status !== 'stopping') return;
+    if (this.status === 'starting' && !observation.answered) {
+      this.set('stopped');
+      this.recovery = { phase: 'inactive' };
+      return;
+    }
+    if (this.status !== 'starting' && this.status !== 'running' && this.status !== 'stopping' && this.status !== 'stop-failed') return;
     if (this.status === 'running') this.failures = this.timing.runningFailures - 1;
     this.observed(observation);
     this.recovery = { phase: 'inactive' };

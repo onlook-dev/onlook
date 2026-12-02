@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { HStack } from '@astryxdesign/core/Layout';
 import type { ElementEvidence, FrameAttachment, ImageRef, PromptAttachment, SkillAttachment } from '@studio/events';
 import { artifactTitleLabels } from '@studio/events';
 import { AttachmentPill } from './AttachmentPill.js';
 
 import { ImagePreview } from './ImagePreview.js';
-import type { ResolveImage } from './ImageThumbnail.js';
+import { useResolvedImage, type ResolveImage } from './ImageThumbnail.js';
 
 export function isSkillAttachment(attachment: PromptAttachment): attachment is SkillAttachment {
   return 'kind' in attachment && attachment.kind === 'skill';
@@ -62,19 +62,7 @@ function SubmittedImage({
   alt: string;
   unavailableLabel: string;
 }): React.JSX.Element {
-  const [url, setUrl] = useState<string | null | undefined>(undefined);
-
-  useEffect(() => {
-    let alive = true;
-    if (resolve) {
-      void resolve(image).then((resolved) => {
-        if (alive) setUrl(resolved);
-      });
-    }
-    return () => {
-      alive = false;
-    };
-  }, [image, resolve]);
+  const url = useResolvedImage(image, resolve);
 
   return (
     <ImagePreview url={url} alt={alt} unavailableLabel={unavailableLabel}>

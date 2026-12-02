@@ -685,6 +685,76 @@ describe('AgentHost with two live sessions (ONL-2243)', () => {
   });
 });
 
+describe('idle backends retain their conversation', () => {
+  test('a prompt during idle close preserves snapshots and resumes the saved session exactly once', async () => {
+    const [cwd] = registerWorkspaces('idle-resume', ['project']) as [string];
+    let finish!: () => void;
+    const closing = new Promise<void>((resolve) => { finish = resolve; });
+    const first = fakeSession(cwd, 'claude', { onClose: () => closing });
+    first.push(row('message.user', cwd, 1));
+    first.session.eventsSince = () => [...first.session.events];
+    const map = new SessionMap();
+    map.set(first.session);
+    rememberSession(cwd, 'saved-idle-session');
+    const replacements: ReturnType<typeof fakeSession>[] = [];
+    const host = new AgentHost(false, map, () => {
+      expect(storedClaudeSession(cwd)).toBe('saved-idle-session');
+      const replacement = fakeSession(cwd);
+      replacements.push(replacement);
+      return replacement.session;
+    }, undefined, undefined, 5);
+    try {
+      await Bun.sleep(20);
+      expect(first.closed()).toBe(true);
+      expect(host.snapshot({}, cwd)).toMatchObject({ sessionId: first.session.id, hasUserMessage: true, events: first.session.events });
+      const prompting = host.command({ type: 'prompt', text: 'Continue the conversation.' }, cwd);
+      await Promise.resolve();
+      expect(replacements).toHaveLength(0);
+      finish();
+      expect(await prompting).toEqual({ accepted: true });
+      expect(replacements).toHaveLength(1);
+      expect(replacements[0]!.prompts).toEqual(['Continue the conversation.']);
+      expect(first.prompts).toEqual([]);
+    } finally { finish(); await host.dispose(); }
+  });
+
+  test('model controls restart an idle backend without a prompt', async () => {
+    const [cwd] = registerWorkspaces('idle-model', ['project']) as [string];
+    const first = fakeSession(cwd);
+    const replacement = fakeSession(cwd);
+    const map = new SessionMap();
+    map.set(first.session);
+    const host = new AgentHost(false, map, () => replacement.session, undefined, undefined, 5);
+    try {
+      await Bun.sleep(20);
+      expect(first.closed()).toBe(true);
+      expect(await host.command({ type: 'session.setModel', model: 'sonnet' }, cwd)).toMatchObject({ accepted: true });
+      expect(replacement.setModelCalls).toEqual(['sonnet']);
+    } finally { await host.dispose(); }
+  });
+
+  test('closing the Project during idle teardown cancels a waiting prompt restart', async () => {
+    const [cwd] = registerWorkspaces('idle-cancel', ['project']) as [string];
+    let finish!: () => void;
+    const closing = new Promise<void>((resolve) => { finish = resolve; });
+    const first = fakeSession(cwd, 'claude', { onClose: () => closing });
+    const map = new SessionMap();
+    map.set(first.session);
+    let starts = 0;
+    const host = new AgentHost(false, map, () => { starts += 1; return fakeSession(cwd).session; }, undefined, undefined, 5);
+    try {
+      await Bun.sleep(20);
+      const prompting = host.command({ type: 'prompt', text: 'Continue.' }, cwd);
+      const releasing = host.releaseWorkspace(cwd);
+      finish();
+      await releasing;
+      expect(await prompting).toEqual({ accepted: false });
+      expect(starts).toBe(0);
+      expect(map.size).toBe(0);
+    } finally { finish(); await host.dispose(); }
+  });
+});
+
 describe("a project's starts and stops resolve to the latest intent (ONL-2264)", () => {
   test('a release landing while a start is still planning leaves no session, and the backend is never made', async () => {
     const [cwd] = registerWorkspaces('start-then-release', ['w']) as [string];

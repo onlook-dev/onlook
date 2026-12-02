@@ -12,7 +12,7 @@ export class IdleProcesses<Process extends IdleProcess> {
     state: { phase: 'running' } | { phase: 'idle'; timer: ReturnType<typeof setTimeout> } | { phase: 'stopping'; done: Promise<void> } | { phase: 'stopped' } | { phase: 'restarting'; done: Promise<void> };
   }>();
 
-  constructor(private readonly stop: (process: Process) => Promise<void>, private readonly start: (cwd: string) => Promise<void>, private readonly idleMs = 10 * 60_000, private readonly report: (error: unknown) => void = () => undefined) {}
+  constructor(private readonly stop: (process: Process) => Promise<boolean | void>, private readonly start: (cwd: string) => Promise<void>, private readonly idleMs = 10 * 60_000, private readonly report: (error: unknown) => void = () => undefined) {}
 
   adopt(key: string, process: Process): void {
     this.forget(key);
@@ -32,13 +32,16 @@ export class IdleProcesses<Process extends IdleProcess> {
     const timer = setTimeout(() => {
       if (this.entries.get(key) !== owner || owner.state.phase !== 'idle') return;
       if (process.isStreaming || process.isTurnLive || process.needsAttention) { owner.state = { phase: 'running' }; return; }
-      const done = Promise.resolve().then(() => this.stop(process));
+      const done = Promise.resolve().then(() => this.stop(process)).then((stopped) => {
+        if (this.entries.get(key) !== owner) return;
+        if (stopped !== false) owner.process = undefined;
+        if (owner.state !== stopping) return;
+        owner.state = { phase: stopped === false ? 'running' : 'stopped' };
+        if (stopped === false) this.activity(key, process);
+      });
       const stopping = { phase: 'stopping' as const, done };
       owner.state = stopping;
-      void done.then(() => {
-        if (this.entries.get(key) === owner) owner.process = undefined;
-        if (this.entries.get(key) === owner && owner.state === stopping) owner.state = { phase: 'stopped' };
-      }, (error: unknown) => {
+      void done.catch((error: unknown) => {
         if (this.entries.get(key) === owner) owner.process = undefined;
         if (this.entries.get(key) === owner && owner.state === stopping) owner.state = { phase: 'stopped' };
         this.report(error);
@@ -54,12 +57,18 @@ export class IdleProcesses<Process extends IdleProcess> {
     if (owner.state.phase === 'idle') {
       clearTimeout(owner.state.timer);
       owner.state = { phase: 'running' };
+      if (owner.process !== undefined) this.activity(key, owner.process);
       return;
     }
     if (owner.state.phase === 'restarting') return owner.state.done;
-    const stopped = owner.state.phase === 'stopping' ? owner.state.done : Promise.resolve();
+    const stopped = owner.state.phase === 'stopping' ? owner.state.done.catch(() => undefined) : Promise.resolve();
     const done = stopped.then(async () => {
       if (this.entries.get(key) !== owner) return;
+      if (owner.process !== undefined) {
+        owner.state = { phase: 'running' };
+        this.activity(key, owner.process);
+        return;
+      }
       await this.start(owner.cwd);
       if (this.entries.get(key) === owner) owner.state = { phase: 'stopped' };
     }).catch((error: unknown) => {

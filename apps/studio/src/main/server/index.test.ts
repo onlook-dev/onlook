@@ -98,6 +98,41 @@ function lastFor(addressed: Addressed[], worktree: string): ServerBookState | un
 }
 
 describe('saved setup direct controls', () => {
+  it('routes owned child exits to the hidden Project and unsubscribes on disposal', async () => {
+    for (const owner of ['starter', 'setup'] as const) {
+      const world = makeWorld(`exit-subscription-${owner}`);
+      const other = join(world.root, 'other');
+      mkdirSync(other);
+      const machine = { listeners: new Map([[49000, { pid: 30201, cwd: world.worktree }]]) };
+      let exited: ((cwd: string, port: number) => void) | undefined;
+      let unsubscribed = 0;
+      const onExit = (listener: (cwd: string, port: number) => void): (() => void) => {
+        exited = listener;
+        return () => { unsubscribed += 1; };
+      };
+      const starter: StarterControl = { onExit, portFor: () => 49000, running: () => [world.worktree], stop: async () => {}, isPresent: () => false, spawn: async () => 49000 };
+      const { host } = makeHost(world, machine, owner === 'starter' ? { starter } : { setup: {
+        onExit, read: () => ({ saved: null, verified: null, failure: null, state: 'running' }),
+        run: async () => { throw new Error('unexpected setup request'); }, ownsPort: () => true,
+        serverIdsForPorts: () => [], watchesPort: () => true,
+      } });
+      try {
+        await host.openProject(world.worktree);
+        await host.report(world.worktree, world.worktree, 49000);
+        await waitFor(() => host.snapshotFor(world.worktree).entries[0]?.status === 'running', 'owned server running');
+        await host.openProject(other);
+        machine.listeners.clear();
+        exited?.(other, 49000);
+        exited?.(world.worktree, 49001);
+        await immediately();
+        expect(host.snapshotFor(world.worktree).entries[0]?.status).toBe('running');
+        exited?.(world.worktree, 49000);
+        await waitFor(() => host.snapshotFor(world.worktree).entries[0]?.status === 'stopped', 'hidden owned child stopped');
+      } finally { host.dispose(); }
+      expect(unsubscribed).toBe(1);
+    }
+  });
+
   it('does not attribute a different endpoint dying to an earlier Stop', async () => {
     const world = makeWorld('independent-stop-diagnostics');
     const folder = join(world.worktree, 'api');

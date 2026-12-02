@@ -4,9 +4,8 @@ export interface OffscreenResource {
 }
 
 export function createOffscreenOwner<Resource extends OffscreenResource>(create: (key: string) => Resource, idleMs = 30_000) {
-  type State = { phase: 'torn-down' } | { phase: 'idle'; key: string; resource: Resource; timer: ReturnType<typeof setTimeout> } | { phase: 'busy'; key: string; resource: Resource; id: number };
+  type State = { phase: 'torn-down' } | { phase: 'idle'; key: string; resource: Resource; timer: ReturnType<typeof setTimeout> } | { phase: 'busy'; key: string; resource: Resource };
   let state: State = { phase: 'torn-down' };
-  let nextId = 0;
   const destroy = (): void => {
     const previous = state;
     state = { phase: 'torn-down' };
@@ -22,7 +21,7 @@ export function createOffscreenOwner<Resource extends OffscreenResource>(create:
       if (state.phase === 'idle' && (state.key !== key || state.resource.isDestroyed())) destroy();
       if (state.phase === 'idle') clearTimeout(state.timer);
       const resource = state.phase === 'idle' ? state.resource : create(key);
-      const owner = { phase: 'busy' as const, key, resource, id: ++nextId };
+      const owner = { phase: 'busy' as const, key, resource };
       state = owner;
       return {
         resource,

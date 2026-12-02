@@ -100,14 +100,15 @@ export function NextTaskPicture({ picture, read }: { picture: Picture; read: Pic
 let appLoads: PictureLoads | undefined;
 
 export function appPictureLoads(): PictureLoads {
-  appLoads ??= createPictureLoads({ resolve: resolveImage, peek: peekImage });
+  appLoads ??= createPictureLoads({ resolve: resolveImage, peek: peekImage, retain: resolveImage.retain, subscribeClear: resolveImage.subscribe });
   return appLoads;
 }
 
 export function useNextTaskPictures(loads: PictureLoads, items: readonly TranscriptItem[], isStreaming: boolean): NextTaskPictures {
   const cards = useMemo(() => placeNextTasks(items, isStreaming), [items, isStreaming]);
-  useEffect(() => loads.track(clipsToTrack(cards)), [loads, cards]);
   const version = useSyncExternalStore(loads.subscribe, loads.version);
+  useEffect(() => loads.track(clipsToTrack(cards)), [loads, cards, version]);
+  useEffect(() => () => loads.track([]), [loads]);
   return useMemo(
     () => ({
       draw: (task) => (task.picture === undefined ? null : <NextTaskPicture picture={task.picture} read={loads.read} />),

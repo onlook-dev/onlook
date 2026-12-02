@@ -485,7 +485,10 @@ void app.whenReady().then(() => {
   registerGitStatusCadence({ check: (worktreePath, opts) => gitStatus.check(worktreePath, opts) });
   // Two sources: the window events stop once the app is views in a `BaseWindow`, and the app-level pair is macOS-only (ONL-2206, ONL-2222).
   app.on('browser-window-focus', (_event, window) => {
-    if (!isAuxiliaryWindow(window)) gitStatusCadence()?.focused();
+    if (!isAuxiliaryWindow(window)) {
+      gitStatusCadence()?.focused();
+      void refreshWorkspaceAvailability().then((changed) => { if (changed) broadcastWorkspacesChanged(); });
+    }
   });
   app.on('browser-window-blur', (_event, window) => {
     if (!isAuxiliaryWindow(window)) gitStatusCadence()?.blurred();

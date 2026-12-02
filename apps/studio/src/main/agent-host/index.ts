@@ -318,14 +318,7 @@ export class AgentHost {
   private readonly intents = projectMap<{ wanted: boolean; generation: number }>('agent.intent');
   private generation = 0;
   private readonly lifecycle = createKeyedQueue<string>();
-  private readonly idleProcesses = new IdleProcesses<AgentBackend>(
-    (session) => this.lifecycle.run(projectKey(session.cwd), async () => {
-      if (this.sessions.get(session.cwd) === session && !session.isStreaming && !session.isTurnLive && !session.needsAttention) await this.stopSession(session.cwd, 'revived', true);
-    }),
-    (cwd) => this.lifecycle.run(projectKey(cwd), async () => { if (this.isWanted(cwd)) await this.startSession(cwd); }),
-    10 * 60_000,
-    (error) => logger.error('idle agent teardown failed', { error }),
-  );
+  private readonly idleProcesses: IdleProcesses<AgentBackend>;
   private readonly workingFrames = projectMap<WorkingFrames>('agent.working-frames');
   private readonly artifactReporters = projectMap<ArtifactToolReport>('agent.artifact-reporter');
   /** A prompt waiting in main; it becomes a `message.user` row only once it is sent (ONL-2294). */
@@ -348,7 +341,26 @@ export class AgentHost {
     ) => AgentBackend,
     private readonly onClaudeUnauthenticated: (cause: 'signed-out' | 'rejected') => void = () => undefined,
     private readonly checkClaudeConnection: (signal: AbortSignal) => Promise<AgentConnection> = (signal) => probeConnection(2_500, signal),
+    idleMs = 10 * 60_000,
   ) {
+    this.idleProcesses = new IdleProcesses<AgentBackend>(
+      (session) => this.lifecycle.run(projectKey(session.cwd), async () => {
+        if (this.sessions.get(session.cwd) !== session || session.isStreaming || session.isTurnLive || session.needsAttention) return false;
+        this.superseded.add(session);
+        this.notifications.cancel(session);
+        await session.close();
+        return true;
+      }),
+      (cwd) => this.lifecycle.run(projectKey(cwd), async () => {
+        if (!this.isWanted(cwd)) return;
+        const previous = this.sessions.get(cwd);
+        if (previous !== undefined && !this.superseded.has(previous)) return;
+        this.sessions.delete(cwd);
+        await this.startSession(cwd);
+      }),
+      idleMs,
+      (error) => logger.error('idle agent teardown failed', { error }),
+    );
     for (const session of this.sessions.values()) {
       this.idleProcesses.adopt(projectKey(session.cwd), session);
       if (session.isStreaming) this.busySessions.add(projectKey(session.cwd));
@@ -1159,6 +1171,7 @@ export class AgentHost {
   }
 
   async command(command: ClientCommand, cwd: string | undefined): Promise<AgentCommandAcceptance> {
+    if (cwd !== undefined && command.type !== 'session.stop' && command.type !== 'session.start') await this.idleProcesses.resume(projectKey(cwd));
     const session = cwd === undefined ? undefined : this.sessions.get(cwd);
     const harness = session?.harness ?? 'claude';
     switch (command.type) {
@@ -1721,6 +1734,7 @@ export class AgentHost {
     const own: { current?: AgentBackend } = {};
     const publishState = this.makeEmitState(cwd, sessionId, sessionWorkingFrames);
     const emitState = (state: BackendState): void => {
+      if (own.current !== undefined && this.superseded.has(own.current)) return;
       if (own.current !== undefined) this.idleProcesses.activity(projectKey(cwd), own.current);
       if (own.current !== undefined && !this.superseded.has(own.current)) this.notifications.update(own.current, state);
       publishState(state);
@@ -1901,8 +1915,8 @@ export class AgentHost {
     this.pens.delete(projectKey(cwd));
   }
 
-  private async stopSession(cwd: string, stop: SessionStop, idle = false): Promise<void> {
-    if (!idle) this.idleProcesses.forget(projectKey(cwd));
+  private async stopSession(cwd: string, stop: SessionStop): Promise<void> {
+    this.idleProcesses.forget(projectKey(cwd));
     this.artifactReporters.delete(projectKey(cwd));
     const session = this.sessions.get(cwd);
     if (session === undefined) {

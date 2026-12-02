@@ -25,20 +25,25 @@ function list(path: string): string[] {
   catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
 }
 
-export function sweepStoredImages(request: ImageSweep, transcriptRoots: readonly string[], complete: boolean): number {
+export function sweepStoredImages(request: ImageSweep, transcripts: () => { roots: readonly string[]; complete: boolean }): number {
   const signal = new Int32Array(request.signal);
   const current = (): boolean => Atomics.load(signal, 0) === request.version;
-  if (!complete || !current()) return 0;
+  if (!current()) return 0;
   const blobs = join(request.root, 'image-blobs');
   const candidates = list(blobs).filter(name => /^[a-f0-9]{12}$/.test(name)).flatMap(directory =>
     list(join(blobs, directory)).filter(name => /^[a-f0-9-]{36}$/.test(name)).map(file => ({ directory, file })));
-  const roots = new Set([...request.roots, ...transcriptRoots]);
+  if (candidates.length === 0 || !current()) return 0;
+  const transcript = transcripts();
+  if (!transcript.complete || !current()) return 0;
+  const roots = new Set([...request.roots, ...transcript.roots]);
   for (const [name, version] of [['transcripts', 2], ['chat-history', 1], ['composer-drafts', 1]] as const) {
+    if (!current()) return 0;
     const saved = readStateFile(join(request.root, `${name}.json`), version);
     if (saved.kind === 'future') return 0;
     if (saved.kind === 'data') storedIds(saved.data, roots);
   }
   for (const name of list(request.canvasDir)) {
+    if (!current()) return 0;
     if (!(name.endsWith('.json') || /\.json\.corrupt-/.test(name)) || name.endsWith('.log.json')) continue;
     let parsed: unknown;
     try { parsed = JSON.parse(readFileSync(join(request.canvasDir, name), 'utf8')) as unknown; }

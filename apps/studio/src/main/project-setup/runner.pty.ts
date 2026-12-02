@@ -638,7 +638,8 @@ describe('saved setup shell lifetime', () => {
   it('re-reports existing listeners without another install or process launch', async () => {
     const item = await fixture();
     try {
-      assert.equal((await item.service.run(item.project, { action: 'start' })).ok, true);
+      const initial = await item.service.run(item.project, { action: 'start' });
+      assert.equal(initial.ok, true, JSON.stringify(initial));
       const installLog = readFileSync(join(item.project, 'install.log'), 'utf8');
       const reused = await item.service.run(item.project, { action: 'start' });
       assert.equal(reused.ok, true, JSON.stringify(reused));

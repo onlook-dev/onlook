@@ -31,29 +31,3 @@ export function thumbnailTextAtlas(placements: readonly ThumbnailTextPlacement[]
     html: `<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:"><style>@font-face{font-family:Inter;src:url(data:font/woff2;base64,${font})}html,body{margin:0;background:transparent;overflow:hidden}body{font-family:Inter,sans-serif;font-weight:400;color:#fff;line-height:${String(CANVAS_TEXT_LINE_HEIGHT)};white-space:pre-wrap;overflow-wrap:anywhere}</style>${labels.join('')}`,
   };
 }
-
-export interface ThumbnailTextPage<Image> {
-  render: (active: () => boolean) => Promise<Image>;
-  destroy: () => void;
-}
-
-export async function withThumbnailTextPage<Image>(create: () => ThumbnailTextPage<Image>, timeoutMs: number): Promise<Image> {
-  const deadline = Date.now() + timeoutMs - 50;
-  const page = create();
-  let active = true;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    if (Date.now() >= deadline) throw new Error('text preview timeout');
-    const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => { active = false; reject(new Error('text preview timeout')); }, deadline - Date.now());
-    });
-    return await Promise.race([
-      page.render(() => active && Date.now() < deadline),
-      timeout,
-    ]);
-  } finally {
-    active = false;
-    clearTimeout(timer);
-    page.destroy();
-  }
-}

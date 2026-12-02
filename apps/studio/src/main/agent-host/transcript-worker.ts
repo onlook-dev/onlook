@@ -42,7 +42,7 @@ parent.on('message', (request: TranscriptRequest) => {
     const operation = request.operation;
     let value: unknown;
     switch (operation.kind) {
-      case 'collect-images': value = sweepStoredImages(operation.request, storage.roots(), storage.rootsComplete()); break;
+      case 'collect-images': value = sweepStoredImages(operation.request, () => ({ roots: storage.roots(), complete: storage.rootsComplete() })); break;
       case 'read': value = storage.read(operation.cwd, operation.harness); break;
       case 'answered': value = storage.answered(operation.cwd); break;
       case 'all': value = { transcripts: storage.all(), ...roots() }; break;
