@@ -1,7 +1,8 @@
 import { expect, it } from 'bun:test';
+import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { writeAtomicFile, writeAtomicFileAsync } from './fs-atomic.js';
 
 it('an interrupted asynchronous write leaves the previous complete file valid', async () => {
@@ -16,3 +17,15 @@ it('an interrupted asynchronous write leaves the previous complete file valid', 
   expect(JSON.parse(readFileSync(path, 'utf8')).data).toBe('recovered');
   expect(statSync(path).mode & 0o777).toBe(0o600);
 });
+
+it('verifies crash safety, post-write cancellation and partial history recovery in real Node processes', () => {
+  const child = spawnSync('node', [
+    '--import', resolve(import.meta.dirname, '../../../../tests/apparatus/node-test-preload.ts'), '--test', '--test-timeout=15000',
+    'apps/studio/src/main/fs-atomic.pty.ts', 'apps/studio/src/main/canvas/log.pty.ts',
+  ], { cwd: resolve(import.meta.dirname, '../../../..'), encoding: 'utf8', timeout: 25_000 });
+  if (child.error) throw child.error;
+  if (child.status !== 0) throw new Error(`${child.stdout}\n${child.stderr}`);
+  expect(child.stdout).toContain('aborting an asynchronous save after its temporary write preserves the previous document');
+  expect(child.stdout).toContain('killing an asynchronous writer before rename preserves the previous document');
+  expect(child.stdout).toContain('the same Canvas log owner recovers from a partial append rejection');
+}, 30_000);
