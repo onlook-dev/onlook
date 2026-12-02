@@ -1,14 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 export const PENDING_NAME_MS = 3000;
 
-type Held = Readonly<Record<string, { name: string; until: number }>>;
+export type PendingNameState = { phase: 'saved' } | { phase: 'pending'; requestId: number; name: string; until: number };
+type Held = Readonly<Record<string, PendingNameState>>;
 
-function without(held: Held, ids: readonly string[]): Held {
-  if (ids.length === 0) return held;
-  const next = { ...held };
-  for (const id of ids) delete next[id];
-  return next;
+export function settlePendingName(state: PendingNameState, requestId: number): PendingNameState {
+  return state.phase === 'pending' && state.requestId === requestId ? { phase: 'saved' } : state;
 }
 
 /** Committed names shown at once, each handed back when its saved name catches up, its item goes, or the rename never lands. */
@@ -16,28 +14,42 @@ export function usePendingNames(
   saved: Readonly<Record<string, string>>,
 ): [heldName: (id: string) => string | undefined, hold: (id: string, name: string) => void] {
   const [held, setHeld] = useState<Held>({});
+  const version = useRef(0);
   useEffect(() => {
-    const ids = Object.keys(held);
-    if (ids.length === 0) return;
+    const pending = Object.entries(held).filter((entry): entry is [string, Extract<PendingNameState, { phase: 'pending' }>] => entry[1].phase === 'pending');
+    if (pending.length === 0) return;
     const now = Date.now();
-    const settled = ids.filter((id) => {
+    const settled = pending.filter(([id, state]) => {
       const current = saved[id];
-      return current === undefined || current.trim() === held[id]!.name.trim() || now >= held[id]!.until;
+      return current === undefined || current.trim() === state.name.trim() || now >= state.until;
+    });
+    const settle = (entries: typeof pending): void => setHeld((latest) => {
+      const next = { ...latest };
+      for (const [id, owner] of entries) {
+        const state = settlePendingName(latest[id] ?? { phase: 'saved' }, owner.requestId);
+        if (state.phase === 'saved') delete next[id];
+        else next[id] = state;
+      }
+      return next;
     });
     if (settled.length > 0) {
-      setHeld((latest) => without(latest, settled));
+      settle(settled);
       return;
     }
-    const soonest = Math.min(...ids.map((id) => held[id]!.until));
+    const soonest = Math.min(...pending.map(([, state]) => state.until));
     const timer = setTimeout(() => {
-      const at = Date.now();
-      setHeld((latest) => without(latest, Object.keys(latest).filter((id) => latest[id]!.until <= at)));
+      settle(pending.filter(([, state]) => state.until <= Date.now()));
     }, Math.max(0, soonest - now));
     return () => clearTimeout(timer);
   }, [held, saved]);
-  const heldName = useCallback((id: string) => held[id]?.name, [held]);
+  const heldName = useCallback((id: string) => {
+    const state = held[id];
+    return state?.phase === 'pending' ? state.name : undefined;
+  }, [held]);
   const hold = useCallback((id: string, name: string) => {
-    setHeld((latest) => ({ ...latest, [id]: { name, until: Date.now() + PENDING_NAME_MS } }));
+    if (name.trim().length === 0) return;
+    const requestId = ++version.current;
+    setHeld((latest) => ({ ...latest, [id]: { phase: 'pending', requestId, name, until: Date.now() + PENDING_NAME_MS } }));
   }, []);
   return [heldName, hold];
 }

@@ -396,6 +396,7 @@ export const CHANNELS = {
     onlookState: { name: 'onlook:state', payload: of<OnlookState>(), tab: 'onOnlookState' },
     artifactChanged: { name: 'artifact:changed', payload: of<{ artifactId: ArtifactId }>(), tab: 'onArtifactChanged' },
     agentEvent: { name: 'agent:event', payload: of<StudioEvent>(), tab: 'onAgentEvent' },
+    agentEvents: { name: 'agent:events', payload: of<StudioEvent[]>() },
     /** Host-owned; deriving it from events flickers around an interrupt. */
     agentState: { name: 'agent:state', payload: of<AgentStateEvent>(), tab: 'onAgentState' },
     agentWorkingFrames: { name: 'agent:workingFrames', payload: of<AgentWorkingFramesEvent>(), tab: 'onAgentWorkingFrames' },

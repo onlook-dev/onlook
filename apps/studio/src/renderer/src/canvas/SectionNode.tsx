@@ -48,7 +48,7 @@ export function SectionNode({ id, data, selected }: NodeProps<SectionFlowNode>):
           fontSize: 'var(--font-size-sm)', fontWeight: 500, lineHeight: DESIGN_LEADING_12,
         }}>
           {isRenaming ? <div className="nodrag nopan" style={{ display: 'flex' }}>
-            <RenameField name={shownName} label={t('canvas.section.rename')} testId="canvas-section-rename"
+            <RenameField name={shownName} label={t('canvas.section.rename')} testId="canvas-section-rename" emptyName="cancels"
               onCommit={(value) => { setPendingName(value); useCanvasStore.getState().renameFrame(id, value); setIsRenaming(false); }}
               onCancel={() => setIsRenaming(false)} />
           </div> : <button type="button" className="canvas-section-name" data-testid="canvas-section-name"

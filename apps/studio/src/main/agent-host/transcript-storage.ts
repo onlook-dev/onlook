@@ -1,18 +1,22 @@
 import type { StudioEvent } from '@studio/events';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { readFileSync, readdirSync, renameSync } from 'node:fs';
+import { readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { EventImageRoots } from '../images/event-roots.js';
 import { canWriteStateFile, eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
 import type { SessionHarness } from './backend.js';
 import { isStoredHarness, STORED_HARNESSES } from './harness.js';
-import { transcriptKey, type ProjectTranscripts } from './transcript-protocol.js';
+import { hasAgentAnswer, transcriptKey, type ProjectTranscripts } from './transcript-protocol.js';
+import { appendJournal, compactCompletedBlocks, completedPrefix, readJournal, type JournalTransaction } from './transcript-journal.js';
 
-export const TRANSCRIPT_FILE_VERSION = 1;
+/** Unchanged on purpose: the journal rides beside the checkpoint so a build without it still reads the chat (ONL-3441). */
+const TRANSCRIPT_FILE_VERSION = 1;
 const PROJECT_QUARANTINE = /^[a-f0-9]{64}\.json\.corrupt-[a-f0-9-]+$/;
+const CORRUPT_JOURNAL: ReadonlySet<string> = new Set(['invalid transcript journal', 'transcript journal is out of sequence']);
 
-export function transcriptProjectPaths(root: string, cwd: string): string[] {
+function transcriptProjectPaths(root: string, cwd: string): string[] {
   const path = transcriptFilePath(root, cwd);
   const directory = join(root, 'transcripts');
   let names: string[];
@@ -22,7 +26,7 @@ export function transcriptProjectPaths(root: string, cwd: string): string[] {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [path];
     throw error;
   }
-  return [path, ...names.filter(name => name.startsWith(`${basename(path)}.corrupt-`) && PROJECT_QUARANTINE.test(name))
+  return [path, `${path}l`, ...names.filter(name => name.startsWith(`${basename(path)}.corrupt-`) && PROJECT_QUARANTINE.test(name))
     .map(name => join(directory, name))];
 }
 export const TRANSCRIPT_SAVE_DELAY_MS = 1_500;
@@ -52,7 +56,22 @@ function projectFrom(value: unknown): ProjectTranscripts {
     const rows = data.byHarness[harness];
     if (rows !== undefined) byHarness[harness] = eventsFrom(rows);
   }
-  return { cwd: data.cwd, byHarness };
+  return { cwd: data.cwd, byHarness, ...(typeof data.journalId === 'string' ? { journalId: data.journalId } : {}) };
+}
+
+export function canForgetProjectTranscripts(root: string, cwd: string): boolean {
+  try {
+    if (!transcriptProjectPaths(root, cwd).filter(path => !path.endsWith('.jsonl')).every(path => canWriteStateFile(path, TRANSCRIPT_FILE_VERSION))) return false;
+    let project: ProjectTranscripts = { cwd, byHarness: {} };
+    try {
+      const file = readStateFile(transcriptFilePath(root, cwd), TRANSCRIPT_FILE_VERSION);
+      if (file.kind === 'data') project = projectFrom(file.data);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && !(error instanceof Error && error.message.startsWith('invalid transcript'))) throw error;
+    }
+    readJournal(`${transcriptFilePath(root, cwd)}l`, project);
+    return true;
+  } catch { return false; }
 }
 
 function recoverProjectFile(path: string): ReturnType<typeof readStateFile> {
@@ -146,6 +165,11 @@ export class TranscriptStorage {
   private readonly projects = new Map<string, ProjectTranscripts>();
   private readonly dirty = new Map<string, number>();
   private readonly sealed = new Set<string>();
+  private readonly journals = new Map<string, { phase: 'ready'; length: number } | { phase: 'retry'; length: number; record: Omit<JournalTransaction, 'version'> }>();
+  /** `held` counts the rows written past an open block, which the next record replaces. */
+  private readonly cursors = new Map<string, { phase: 'ready' | 'resync'; input: number; output: number; held: number }>();
+  private readonly imageRoots = new Map<string, EventImageRoots>();
+  private readonly converted = new Set<string>();
   private loaded = false;
 
   constructor(root: string) {
@@ -158,8 +182,26 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     const file = recoverProjectFile(path);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
-    const project = file.kind === 'missing' ? { cwd, byHarness: {} } : projectFrom(file.data);
+    const stored = (): ProjectTranscripts => file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data);
+    let project = stored();
     if (project.cwd !== cwd) throw new Error('transcript ownership mismatch');
+    let length = 0;
+    try {
+      length = readJournal(`${path}l`, project);
+    } catch (error) {
+      // Unreadable content only: a newer journal and an I/O failure both stay the caller's problem.
+      if (!(error instanceof SyntaxError) && !(error instanceof Error && CORRUPT_JOURNAL.has(error.message))) throw error;
+      // Quarantined beside the Project's own bytes, so unreadable records cost the chat its newest
+      // blocks rather than every block the checkpoint still holds (ONL-3441).
+      renameSync(`${path}l`, `${path}.corrupt-${randomUUID()}`);
+      project = stored();
+    }
+    this.journals.set(cwd, { phase: 'ready', length });
+    for (const harness of STORED_HARNESSES) {
+      const length = project.byHarness[harness]?.length ?? 0;
+      this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: length, output: length, held: 0 });
+      this.replaceRoots(cwd, harness, project.byHarness[harness] ?? []);
+    }
     this.projects.set(cwd, project);
     return project;
   }
@@ -181,7 +223,7 @@ export class TranscriptStorage {
         if (file.kind !== 'data') continue;
         const project = projectFrom(file.data);
         if (transcriptFilePath(this.root, project.cwd) !== path) throw new Error('transcript filename ownership mismatch');
-        this.projects.set(project.cwd, project);
+        this.loadProject(project.cwd);
       } catch {
         continue;
       }
@@ -193,10 +235,7 @@ export class TranscriptStorage {
     this.initialise();
     const source = join(this.root, 'transcripts.json');
     const legacy = readStateFile(source, 2);
-    if (legacy.kind === 'missing') {
-      this.retireTombstones();
-      return;
-    }
+    if (legacy.kind === 'missing') { this.retireTombstones(); return; }
     if (legacy.kind === 'future') return;
     if (legacy.version !== 1 && legacy.version !== 2) throw new Error('unsupported legacy transcript version');
     const data = legacy.data as { byWorkspace?: unknown } | null;
@@ -234,21 +273,34 @@ export class TranscriptStorage {
         const stored = existing.kind === 'missing' ? undefined : projectFrom(existing.data);
         if (stored !== undefined && stored.cwd !== cwd) throw new Error('transcript migration ownership mismatch');
         const current = this.projects.get(cwd) ?? stored;
-        const project: ProjectTranscripts = { cwd, byHarness: { ...current?.byHarness } };
+        const project: ProjectTranscripts = { cwd, byHarness: { ...current?.byHarness }, ...(current?.journalId === undefined ? {} : { journalId: current.journalId }) };
         for (const harness of STORED_HARNESSES) {
           const rows = legacyProject.byHarness[harness];
           if (rows !== undefined) project.byHarness[harness] = mergeEvents(rows, current?.byHarness[harness] ?? []);
         }
         this.projects.set(cwd, project);
-        if (!isDeepStrictEqual(stored, project) && !writeStateFile(path, TRANSCRIPT_FILE_VERSION, project)) {
-          complete = false;
-          continue;
+        if (!isDeepStrictEqual(current, project)) {
+          for (const harness of STORED_HARNESSES) {
+            this.cursors.set(transcriptKey(cwd, harness), { phase: 'resync', input: 0, output: 0, held: 0 });
+            this.replaceRoots(cwd, harness, project.byHarness[harness] ?? []);
+          }
+        }
+        if (isDeepStrictEqual(stored, project)) continue;
+        const checkpoint = { ...project, journalId: randomUUID() };
+        if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, checkpoint)) { complete = false; continue; }
+        this.projects.set(cwd, checkpoint);
+        for (const harness of STORED_HARNESSES) {
+          const length = checkpoint.byHarness[harness]?.length ?? 0;
+          this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: length, output: length, held: 0 });
+          this.replaceRoots(cwd, harness, checkpoint.byHarness[harness] ?? []);
         }
         const verified = readStateFile(path, TRANSCRIPT_FILE_VERSION);
         if (verified.kind !== 'data') throw new Error('transcript migration destination did not persist');
-        if (!isDeepStrictEqual(projectFrom(verified.data), project)) {
+        if (!isDeepStrictEqual(projectFrom(verified.data), checkpoint)) {
           throw new Error('transcript migration verification mismatch');
         }
+        rmSync(`${path}l`, { force: true });
+        this.journals.set(cwd, { phase: 'ready', length: 0 });
       } catch (error) {
         complete = false;
         failure = error;
@@ -271,7 +323,26 @@ export class TranscriptStorage {
 
   read(cwd: string, harness: SessionHarness): StudioEvent[] {
     this.initialise();
-    return this.loadProject(cwd).byHarness[harness] ?? [];
+    const project = this.loadProject(cwd);
+    const stored = project.byHarness[harness];
+    if (stored === undefined) return [];
+    const folded = compactCompletedBlocks(stored);
+    if (folded.length === stored.length) return stored;
+    // Folded and saved here rather than in the chat's own thread, so the next launch has nothing
+    // left to convert (ONL-3441).
+    project.byHarness[harness] = folded;
+    this.replaceRoots(cwd, harness, folded);
+    this.cursors.set(transcriptKey(cwd, harness), { phase: 'resync', input: 0, output: 0, held: 0 });
+    this.converted.add(cwd);
+    this.dirty.set(cwd, this.dirty.get(cwd) ?? 0);
+    return folded;
+  }
+
+  /** Answered here: handing a whole chat over to ask which runtime ran in it holds the window (ONL-3441). */
+  answered(cwd: string): SessionHarness[] {
+    this.initialise();
+    const project = this.loadProject(cwd);
+    return STORED_HARNESSES.filter(harness => hasAgentAnswer(project.byHarness[harness] ?? []));
   }
 
   all(): Record<string, StudioEvent[]> {
@@ -297,18 +368,31 @@ export class TranscriptStorage {
         return (error as NodeJS.ErrnoException).code === 'ENOENT';
       }
       for (const name of names) {
+        if (/^[a-f0-9]{64}\.jsonl$/.test(name) && !names.includes(name.slice(0, -1))) return false;
         if (PROJECT_QUARANTINE.test(name)) return false;
         if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
         const path = join(this.root, 'transcripts', name);
         const file = readStateFile(path, TRANSCRIPT_FILE_VERSION);
-        if (file.kind !== 'data' || file.version !== TRANSCRIPT_FILE_VERSION) return false;
+        if (file.kind !== 'data' || file.version < 1) return false;
         const project = projectFrom(file.data);
         if (transcriptFilePath(this.root, project.cwd) !== path) return false;
+        readJournal(`${path}l`, project);
       }
       return true;
     } catch {
       return false;
     }
+  }
+
+  roots(): string[] {
+    this.initialise();
+    return [...new Set([...this.imageRoots.values()].flatMap(roots => [...roots.ids]))];
+  }
+
+  private replaceRoots(cwd: string, harness: SessionHarness, events: readonly StudioEvent[]): void {
+    const roots = new EventImageRoots();
+    roots.append(events);
+    this.imageRoots.set(transcriptKey(cwd, harness), roots);
   }
 
   patch(cwd: string, harness: SessionHarness, start: number, rows: StudioEvent[], revision: number): void {
@@ -318,9 +402,20 @@ export class TranscriptStorage {
     const current = project.byHarness[harness] ?? [];
     if (!Number.isInteger(start) || start < 0 || start > current.length) throw new Error('transcript suffix is out of sequence');
     const suffix = eventsFrom(rows);
+    const appended = start === current.length;
     current.length = start;
     for (const event of suffix) current.push(event);
     project.byHarness[harness] = current;
+    const key = transcriptKey(cwd, harness);
+    if (appended && this.imageRoots.has(key)) this.imageRoots.get(key)!.append(suffix);
+    else this.replaceRoots(cwd, harness, current);
+    const cursor = this.cursors.get(key);
+    if (cursor !== undefined && start < cursor.input) {
+      cursor.phase = 'resync';
+      cursor.input = 0;
+      cursor.output = 0;
+      cursor.held = 0;
+    }
     this.dirty.set(cwd, revision);
   }
 
@@ -330,12 +425,16 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     if (recoverProjectFile(path).kind === 'future') throw new Error('newer transcript Project is read-only');
     const project = this.loadProject(cwd);
-    const byHarness = { ...project.byHarness, [harness]: [] };
     this.pruneLegacy(cwd, harness);
-    if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, byHarness })) {
-      throw new Error('newer transcript Project is read-only');
-    }
-    project.byHarness = byHarness;
+    this.prepareJournal(cwd, project);
+    this.append(cwd, { cwd, journalId: project.journalId, harness, start: 0, events: [] });
+    project.byHarness[harness] = [];
+    this.replaceRoots(cwd, harness, []);
+    this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: 0, output: 0, held: 0 });
+    // That record makes the clear durable but only hides the rows behind it; handing the Project's
+    // history to the checkpoint is what takes the cleared chat out of the file. Every drawer from
+    // scratch: the file this writes is the other chat's only copy once the journal goes (ONL-3441).
+    this.checkpointProject(cwd, project, new Set(STORED_HARNESSES));
     this.dirty.delete(cwd);
   }
 
@@ -375,12 +474,17 @@ export class TranscriptStorage {
   forget(cwd: string): void {
     this.initialise();
     const paths = transcriptProjectPaths(this.root, cwd);
-    if (!paths.every(path => canWriteStateFile(path, TRANSCRIPT_FILE_VERSION))) throw new Error('newer transcript Project is read-only');
+    if (!canForgetProjectTranscripts(this.root, cwd)) throw new Error('newer transcript Project is read-only');
     this.pruneLegacy(cwd);
     this.sealed.add(cwd);
     this.projects.delete(cwd);
+    this.journals.delete(cwd);
+    this.converted.delete(cwd);
+    for (const harness of STORED_HARNESSES) this.cursors.delete(transcriptKey(cwd, harness));
+    for (const harness of STORED_HARNESSES) this.imageRoots.delete(transcriptKey(cwd, harness));
     this.dirty.delete(cwd);
     for (const path of paths) {
+      if (path.endsWith('.jsonl')) { rmSync(path, { force: true }); continue; }
       if (!eraseStateFile(path, TRANSCRIPT_FILE_VERSION)) throw new Error('transcript forget refused');
     }
   }
@@ -391,10 +495,7 @@ export class TranscriptStorage {
     let failure: unknown;
     for (const [cwd, revision] of this.dirty) {
       try {
-        const project = this.projects.get(cwd);
-        if (project === undefined) throw new Error('missing pending transcript');
-        const path = transcriptFilePath(this.root, cwd);
-        if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, project)) throw new Error('newer transcript Project is read-only');
+        this.persistProject(cwd);
         this.dirty.delete(cwd);
         revisions[cwd] = revision;
       } catch (error) {
@@ -408,5 +509,127 @@ export class TranscriptStorage {
       return revisions;
     }
     return revisions;
+  }
+
+  private append(cwd: string, record: Omit<JournalTransaction, 'version'>): void {
+    const path = `${transcriptFilePath(this.root, cwd)}l`;
+    let owner = this.journals.get(cwd) ?? { phase: 'ready' as const, length: 0 };
+    if (owner.phase === 'retry') {
+      owner = { phase: 'ready', length: appendJournal(path, owner.length, owner.record) };
+      this.journals.set(cwd, owner);
+    }
+    this.journals.set(cwd, { phase: 'retry', length: owner.length, record });
+    const length = appendJournal(path, owner.length, record);
+    this.journals.set(cwd, { phase: 'ready', length });
+  }
+
+  private prepareJournal(cwd: string, project: ProjectTranscripts): void {
+    const path = transcriptFilePath(this.root, cwd);
+    const file = readStateFile(path, TRANSCRIPT_FILE_VERSION);
+    if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
+    if (file.kind === 'missing') {
+      if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, { cwd, journalId: project.journalId, byHarness: {} })) throw new Error('newer transcript Project is read-only');
+      return;
+    }
+    const checkpoint = projectFrom(file.data);
+    if (checkpoint.cwd !== cwd) throw new Error('transcript ownership mismatch');
+    // Written without one by a build that ignores the journal, so the records beside it name an epoch
+    // that file no longer claims: the Project earns a new one before the next record (ONL-3441).
+    if (checkpoint.journalId === undefined) {
+      this.checkpointProject(cwd, project, new Set());
+      return;
+    }
+    project.journalId = checkpoint.journalId;
+  }
+
+  private persistProject(cwd: string): void {
+    const project = this.projects.get(cwd);
+    if (project === undefined) throw new Error('missing pending transcript');
+    this.prepareJournal(cwd, project);
+    // The chat was folded on the way out of this thread, so the file it came from is rewritten once.
+    if (this.converted.has(cwd)) {
+      this.checkpointProject(cwd, project, new Set(STORED_HARNESSES));
+      this.converted.delete(cwd);
+      return;
+    }
+    const due: Array<{ harness: SessionHarness; output: number; prefix: ReturnType<typeof completedPrefix> }> = [];
+    for (const harness of STORED_HARNESSES) {
+      const events = project.byHarness[harness];
+      if (events === undefined) continue;
+      const cursor = this.cursors.get(transcriptKey(cwd, harness)) ?? { phase: 'ready' as const, input: 0, output: 0, held: 0 };
+      const prefix = completedPrefix(events, cursor.input);
+      // Rows above the cursor only ever arrive, so a count that has not grown means nothing new (ONL-3441).
+      if (prefix.through === cursor.input && cursor.phase === 'ready' && prefix.stranded <= cursor.held) continue;
+      due.push({ harness, output: cursor.output, prefix });
+    }
+    // Records a fold could not absorb earlier: the save that answers next must not call them saved (ONL-3441).
+    if (due.length === 0) {
+      if ((this.journals.get(cwd)?.length ?? 0) > 0) this.checkpointProject(cwd, project, new Set());
+      return;
+    }
+    // A whole drawer rewritten over records that already hold it goes to the checkpoint, which absorbs
+    // the journal: appended, every launch's restore would add another copy of the chat (ONL-3441).
+    if (due.some(entry => entry.output === 0) && (this.journals.get(cwd)?.length ?? 0) > 0) {
+      this.checkpointProject(cwd, project, new Set(due.map(entry => entry.harness)));
+      return;
+    }
+    for (const entry of due) {
+      // The next record starts under the rows past an open block and writes them again settled (ONL-3441).
+      this.append(cwd, { cwd, journalId: project.journalId, harness: entry.harness, start: entry.output, events: [...entry.prefix.events, ...entry.prefix.provisional] });
+      this.cursors.set(transcriptKey(cwd, entry.harness), {
+        phase: 'ready', input: entry.prefix.through,
+        output: entry.output + entry.prefix.events.length, held: entry.prefix.stranded,
+      });
+    }
+    // A build that ignores the journal reads the checkpoint alone, so every record this save appends
+    // is folded into it before the save answers: a crash never leaves a completed row in the journal
+    // only. The record is what survives a crash between the two writes (ONL-3441).
+    this.checkpointProject(cwd, project, new Set());
+  }
+
+  /** Folds every journal into its checkpoint, so a clean quit leaves the whole chat in the one file. */
+  settle(): Record<string, number> {
+    const revisions = this.flush();
+    let failure: unknown;
+    for (const [cwd, project] of this.projects) {
+      if ((this.journals.get(cwd)?.length ?? 0) === 0 || this.sealed.has(cwd)) continue;
+      // One Project at a time, like a flush: a file this one cannot write leaves the rest unfolded.
+      try { this.checkpointProject(cwd, project, new Set()); }
+      catch (error) { failure = error; }
+    }
+    if (failure !== undefined && Object.keys(revisions).length === 0) throw failure;
+    return revisions;
+  }
+
+  /** Both drawers, because one journal serves the Project: a drawer left out of the checkpoint loses its history. */
+  private checkpointProject(cwd: string, project: ProjectTranscripts, rewriting: ReadonlySet<SessionHarness>): void {
+    const byHarness: ProjectTranscripts['byHarness'] = {};
+    const marks = new Map<SessionHarness, { input: number; output: number; held: number }>();
+    for (const harness of STORED_HARNESSES) {
+      const events = project.byHarness[harness];
+      if (events === undefined) continue;
+      const cursor = this.cursors.get(transcriptKey(cwd, harness)) ?? { phase: 'ready' as const, input: 0, output: 0, held: 0 };
+      // Equal marks on a settled drawer mean no row was ever dropped from it, so it is already stored as it stands.
+      const settled = !rewriting.has(harness) && cursor.phase === 'ready' && cursor.output === cursor.input && cursor.held === 0
+        ? { through: cursor.input, events: events.slice(0, cursor.input), provisional: [], stranded: 0 }
+        : completedPrefix(events, 0);
+      // It absorbs the journal, so it carries what the journal carried, held rows included.
+      byHarness[harness] = [...settled.events, ...settled.provisional];
+      marks.set(harness, { input: settled.through, output: settled.events.length, held: settled.stranded });
+    }
+    const path = transcriptFilePath(this.root, cwd);
+    const checkpoint: ProjectTranscripts = { cwd, byHarness, journalId: randomUUID() };
+    if (!writeStateFile(path, TRANSCRIPT_FILE_VERSION, checkpoint)) throw new Error('newer transcript Project is read-only');
+    // Read back before the journal goes: it is the only other copy of what the checkpoint now owns.
+    const verified = readStateFile(path, TRANSCRIPT_FILE_VERSION);
+    const stored = verified.kind === 'data' ? projectFrom(verified.data) : undefined;
+    if (stored === undefined || stored.journalId !== checkpoint.journalId ||
+      STORED_HARNESSES.some(harness => (stored.byHarness[harness]?.length ?? 0) !== (byHarness[harness]?.length ?? 0))) {
+      throw new Error('transcript checkpoint did not persist');
+    }
+    rmSync(`${path}l`, { force: true });
+    this.journals.set(cwd, { phase: 'ready', length: 0 });
+    project.journalId = checkpoint.journalId;
+    for (const [harness, mark] of marks) this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', ...mark });
   }
 }
