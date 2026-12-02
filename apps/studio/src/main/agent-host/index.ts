@@ -122,6 +122,7 @@ import { setProjectHarness, workspaceOrigin } from '../workspace/store.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
 import { codexSetupStatus } from '../codex/index.js';
 import { pinnedHarness, readOnboardingState } from '../onboarding/state.js';
+import { hasReachedProduct } from '../onboarding/reached.js';
 import { broadcastSettingsChanged } from '../settings/changed.js';
 import { probeConnection, probeMemo } from './connection.js';
 import { canvasHistorySinks } from './canvas-history-sinks.js';
@@ -130,7 +131,6 @@ import { holdStartForProof, installLandingProofHook } from './landing-proof.js';
 import { deriveClaudeConnection, marksSessionsStale, sameConnection } from './claude-connection.js';
 import { overlayMove, WorkingFrames, type FrameChangeWords } from './working-frames.js';
 import { probeCodexConnection } from './codex-connection.js';
-import { shareInFlight, type InFlight } from './single-flight.js';
 import { recordProjectOpened } from './project-opened.js';
 import {
   recordAgentError,
@@ -270,6 +270,23 @@ function backendState(session: AgentBackend | undefined): BackendState {
   };
 }
 
+/** Its own owner: a result or a cancel applies only while this object is still `probeRun`. */
+interface ProbeRunning {
+  phase: 'running';
+  abort: AbortController;
+  promise: Promise<AgentConnection>;
+}
+
+type ProbeRun = { phase: 'idle' } | ProbeRunning | { phase: 'stopped' };
+
+/**
+ * A restored Tab asks for its own Project's connection while the sign-in prompt is still up, so
+ * carrying a cwd is no invitation: the launch has to have reached the product either way (ONL-3438).
+ */
+function probeIsInvited(): boolean {
+  return hasReachedProduct();
+}
+
 /** A stored `'default'` is no choice: older builds persisted it as a model. */
 export function startModel(requested: string | undefined, stored: string | undefined): string | undefined {
   const model = requested ?? stored;
@@ -282,7 +299,7 @@ export class AgentHost {
   private machine: AgentConnection = { status: 'unknown' };
   private readonly machineByHarness = new Map<SessionHarness, AgentConnection>();
   private readonly own = projectMap<{ cwd: string; harness: SessionHarness; connection: AgentConnection }>('agent.connection');
-  private readonly probing: InFlight<AgentConnection> = {};
+  private probeRun: ProbeRun = { phase: 'idle' };
   /** Kept apart from `machine`, which sessions and the setup machines overwrite. */
   private probed: AgentConnection | undefined;
   private claudeSetup: ClaudeSetupStatus = 'idle';
@@ -316,6 +333,7 @@ export class AgentHost {
       onState: (state: BackendState) => void,
     ) => AgentBackend,
     private readonly onClaudeUnauthenticated: (cause: 'signed-out' | 'rejected') => void = () => undefined,
+    private readonly checkClaudeConnection: (signal: AbortSignal) => Promise<AgentConnection> = (signal) => probeConnection(2_500, signal),
   ) {
     for (const session of this.sessions.values()) {
       if (session.isStreaming) this.busySessions.add(projectKey(session.cwd));
@@ -867,6 +885,8 @@ export class AgentHost {
   }
 
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
+    if (this.probeRun.phase === 'stopped') return this.machine;
+    if (!probeIsInvited()) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
       const harness = projectHarness(cwd);
       let connection: AgentConnection;
@@ -888,15 +908,29 @@ export class AgentHost {
   private async probeMachine(req: AgentProbeRequest, runtimeOfAsker?: SessionHarness): Promise<AgentConnection> {
     this.machine = probeMemo(this.machine, req);
     if (this.machine.status !== 'unknown') return this.machine;
-    return shareInFlight(this.probing, async () => {
-      const runtime = runtimeOfAsker ?? this.defaultHarness();
-      const result = await (runtime === 'appserver'
-        ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
-        : probeConnection());
-      this.probed = result;
-      this.emitMachine(result, runtime);
-      return result;
-    });
+    // A run starts from `idle` alone: `running` joins it and `stopped` is final.
+    if (this.probeRun.phase === 'running') return this.probeRun.promise;
+    if (this.probeRun.phase !== 'idle') return this.machine;
+    const abort = new AbortController();
+    const run: ProbeRunning = {
+      phase: 'running',
+      abort,
+      promise: Promise.resolve().then(async () => {
+        if (abort.signal.aborted) return this.machine;
+        const runtime = runtimeOfAsker ?? this.defaultHarness();
+        const result = await (runtime === 'appserver'
+          ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
+          : this.checkClaudeConnection(abort.signal));
+        if (this.probeRun !== run) return this.machine;
+        this.probed = result;
+        this.emitMachine(result, runtime);
+        return result;
+      }).finally(() => {
+        if (this.probeRun === run) this.probeRun = { phase: 'idle' };
+      }),
+    };
+    this.probeRun = run;
+    return run.promise;
   }
 
   // Unlike codex, a live Claude session never reports its own `ok`, so no verdict here yields to one.
@@ -918,12 +952,17 @@ export class AgentHost {
   }
 
   async noteHarnessDefaultChanged(): Promise<void> {
-    if (this.sessions.size > 0) return;
+    if (this.probeRun.phase === 'stopped' || this.sessions.size > 0) return;
     this.probed = undefined;
     this.machine = { status: 'unknown' };
-    // Cleared with the memo, or `shareInFlight` hands back the previous default's probe.
-    this.probing.current = undefined;
+    this.stopProbe('idle');
     await this.probe();
+  }
+
+  private stopProbe(phase: 'idle' | 'stopped'): void {
+    const previous = this.probeRun;
+    this.probeRun = { phase };
+    if (previous.phase === 'running') previous.abort.abort();
   }
 
   private intend(cwd: string, wanted: boolean): { key: ProjectKey; generation: number } {
@@ -1629,9 +1668,12 @@ export class AgentHost {
         markFrame(frameId);
         return evaluateInAgentFrame(cwd, frameId, script);
       },
-      onCaptureFrame: ({ frameId }) => {
+      onCaptureFrame: ({ frameId, mode, signal }) => {
         markFrame(frameId);
-        return captureAgentFrame(cwd, frameId);
+        return captureAgentFrame(cwd, frameId, undefined, {
+          ...(mode === undefined ? {} : { mode }),
+          ...(signal === undefined ? {} : { signal }),
+        });
       },
       onReadFrame: ({ frameId, scope }) => {
         markFrame(frameId);
@@ -1869,6 +1911,7 @@ export class AgentHost {
   }
 
   async dispose(): Promise<void> {
+    this.stopProbe('stopped');
     const cwds = new Set([
       ...this.sessions.values().map((session) => projectKey(session.cwd)),
       ...this.lifecycle.keys(),

@@ -1,4 +1,4 @@
-import { app, BaseWindow, type WebContents } from 'electron';
+import { app, type WebContents } from 'electron';
 import { handle, on } from '../ipc/bridge.js';
 import {
   APP_COMMAND_ORDER,
@@ -22,7 +22,7 @@ import {
 import { log } from '../log/index.js';
 import { capture } from '../telemetry/index.js';
 import { isStudioChromeSender } from '../ipc/roles.js';
-import { activeContents } from '../window/host.js';
+import { activeContents, frontmostStudioWindow } from '../window/host.js';
 import { isResetAvailable, resetStudio } from '../reset/index.js';
 import { requestCloseActiveTab, requestSettingsView, requestTabCommand } from '../tabs/signals.js';
 import { sendToRenderer } from '../tabs/broadcast.js';
@@ -65,7 +65,7 @@ function appAppCommandDeps(): AppCommandDeps {
     isCheckable: () => presentation(updateState().status).menu.enabled,
     showAbout: () => app.showAboutPanel(),
     toggleFullScreen: () => {
-      const window = BaseWindow.getFocusedWindow() ?? BaseWindow.getAllWindows()[0];
+      const window = frontmostStudioWindow();
       window?.setFullScreen(!window.isFullScreen());
     },
     openTaskManager,

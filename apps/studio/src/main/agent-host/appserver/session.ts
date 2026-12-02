@@ -178,6 +178,8 @@ export class AppServerSession implements AgentBackend {
   >();
   private readonly dismissing = new Set<string>();
   private readonly runTool?: (tool: string, args: unknown) => Promise<DynamicToolResult>;
+  /** The signal a running tool holds; a Stop aborts it and arms a fresh one for whatever comes next (ONL-3400). */
+  private toolCancels = new AbortController();
   private readonly toolTitles: Record<string, string>;
   private transport?: SessionTransport;
   private skills: AgentSkill[] = [];
@@ -237,7 +239,7 @@ export class AppServerSession implements AgentBackend {
     this.opts = options;
     this.cwd = options.cwd;
     this.model = options.model;
-    this.runTool = options.tools ? appServerToolRunner(options.tools) : undefined;
+    this.runTool = options.tools ? appServerToolRunner(options.tools, () => this.toolCancels.signal) : undefined;
     this.toolTitles = options.tools ? appServerToolTitles(options.tools) : {};
     this.log = new EventLog({
       sessionId: this.id,
@@ -583,6 +585,7 @@ export class AppServerSession implements AgentBackend {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.cancelRunningTools();
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
     this.settleParked();
@@ -609,9 +612,18 @@ export class AppServerSession implements AgentBackend {
     }).catch(() => {});
   }
 
+  private cancelRunningTools(): void {
+    const running = this.toolCancels;
+    this.toolCancels = new AbortController();
+    running.abort();
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.cancelRunningTools();
+    // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
+    this.toolCancels.abort();
     this.connectors?.close();
     this.connectorSignIn?.close();
     this.steersInFlight.clear();

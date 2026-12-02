@@ -147,7 +147,8 @@ export function draftImageIds(): Set<string> {
   return ids;
 }
 
-export function resetComposerDraftsCache(): void {
-  domain.reset();
+export function resetComposerDraftsCache(): Promise<void> {
+  const flushed = domain.reset();
   removedProjects.clear();
+  return flushed;
 }
