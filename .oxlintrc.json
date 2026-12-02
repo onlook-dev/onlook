@@ -25,7 +25,14 @@
     {
       // The React Compiler's own diagnostics, on the sources it compiles; the five
       // at the end warn while the repository still breaks them (ONL-3452).
-      "files": ["apps/studio/src/renderer/**", "packages/chat-ui/src/**", "packages/git-ui/src/**", "packages/onboarding-ui/src/**"],
+      "files": [
+        "apps/studio/src/renderer/**",
+        "packages/chat-ui/src/**",
+        "packages/events/src/**",
+        "packages/git-ui/src/**",
+        "packages/i18n/src/**",
+        "packages/onboarding-ui/src/**"
+      ],
       "rules": {
         "react-hooks-js/config": "error",
         "react-hooks-js/error-boundaries": "error",

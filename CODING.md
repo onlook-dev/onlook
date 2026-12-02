@@ -2,7 +2,7 @@
 
 ## Stack
 
-Electron. A TypeScript monorepo on Turborepo; Bun installs and runs scripts, and the app runs on Electron's Node. React 19 and React Flow; Astryx and StyleX, no Tailwind. Typed IPC in `packages/events`. The Claude Agent SDK and Codex's app-server behind one `AgentBackend`. PostHog for analytics. Electron, the Agent SDK, Astryx and StyleX are pinned to exact versions, and a bump is a deliberate, tested change. Replacing any part of the stack is discussed in an issue before a PR.
+Electron. A TypeScript monorepo on Turborepo; Bun installs and runs scripts, and the app runs on Electron's Node. React 19, compiled by the React Compiler, and React Flow; Astryx and StyleX, no Tailwind. Typed IPC in `packages/events`. The Claude Agent SDK and Codex's app-server behind one `AgentBackend`. PostHog for analytics. Electron, the Agent SDK, Astryx and StyleX are pinned to exact versions, and a bump is a deliberate, tested change. Replacing any part of the stack is discussed in an issue before a PR.
 
 ## Guardrails
 
@@ -10,6 +10,7 @@ Breaking one of these usually fails silently.
 
 - `apps/studio` runtime `dependencies` hold only unbundleable externals; everything else, workspace packages included, is a `devDependency` Vite bundles. Adding one means checking `asarUnpack`.
 - SDK imports stay inside `main/agent-host` (`check:imports`).
+- The React Compiler rewrites the renderer, the lab beside it and the packages they bundle, and `studioReact()` in `apps/studio/build/react.ts` is where both builds get React, so a component is rewritten the same way in each. Its rules run on those same sources (`check:lint`), and a function it cannot compile is listed in `scripts/check-react-compiler.baseline.txt`, one `file | category | reason` per line, under the import baseline's rules: the list only shrinks, and `bun run check:react-compiler --prune-baseline` drops the lines that are gone. Hand-written `useMemo`, `useCallback` and `memo` stay where they are (ONL-3452).
 - Renderer code imports along its layers, and the list of imports that do not only shrinks (`check:imports`; Structure, Renderer layers).
 - A file that writes a class from a component sheet imports that sheet, and the list of files that do not only shrinks (`check:imports`; Structure, Component sheets).
 - Every rendered string is `t()` from the catalog, one JSON file per key prefix under `packages/i18n/src/locales/en/`; a key is removed with the last thing that renders it. `check:strings` finds only orphaned and misfiled keys; whether a rendered string went through the catalog at all is for review to catch.

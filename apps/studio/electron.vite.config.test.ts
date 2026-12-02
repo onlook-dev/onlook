@@ -199,7 +199,7 @@ async function probeBundle(plugins: readonly unknown[], id: string): Promise<str
       resolveId: (source: string) => (source === 'react-compiler-probe' ? id : null),
       load: (loaded: string) => (loaded === id ? PROBE_COMPONENT : null),
     }, ...plugins as InlineConfig['plugins']],
-    build: { ssr: true, write: false, minify: false, rollupOptions: {
+    build: { write: false, minify: false, rollupOptions: {
       input: 'react-compiler-probe', external: ['react', /^react\//], output: { format: 'es' },
     } },
   }) as Rollup.RollupOutput;
@@ -208,18 +208,30 @@ async function probeBundle(plugins: readonly unknown[], id: string): Promise<str
   return chunk.code;
 }
 
+function pluginsNamed(plugins: unknown, matches: (name: string) => boolean): { name?: string; config?: unknown }[] {
+  return ((plugins ?? []) as unknown[]).flat()
+    .filter((plugin): plugin is { name: string } => matches((plugin as { name?: string } | null)?.name ?? ''));
+}
+
 test('the React Compiler memoizes first-party sources, and nothing in a dependency or the other targets', async () => {
   const config = created();
-  const reactPlugins = (config.renderer?.plugins ?? []).flat()
-    .filter((plugin) => (plugin as { name?: string } | null)?.name?.startsWith('vite:react') === true);
+  const reactPlugins = pluginsNamed(config.renderer?.plugins, (name) => name.startsWith('vite:react'));
   expect(reactPlugins.length).toBeGreaterThan(0);
   expect(await probeBundle(reactPlugins, join(root, 'apps/studio/src/renderer/src/probe.tsx'))).toContain('react/compiler-runtime');
   expect(await probeBundle(reactPlugins, join(root, 'packages/chat-ui/src/probe.tsx'))).toContain('react/compiler-runtime');
   expect(await probeBundle(reactPlugins, join(root, 'node_modules/probe-package/probe.tsx'))).not.toContain('react/compiler-runtime');
   for (const surface of ['main', 'preload'] as const) {
-    const names = (config[surface]?.plugins ?? []).flat().map((plugin) => (plugin as { name?: string } | null)?.name);
-    expect(names.filter((name) => name?.startsWith('vite:react') === true)).toEqual([]);
+    expect(pluginsNamed(config[surface]?.plugins, (name) => name.startsWith('vite:react'))).toEqual([]);
   }
+});
+
+// The dev server pre-bundles what the page will import; the compiler's runtime only appears after Babel,
+// so the dependency scan never sees it and a late discovery reloads every view mid-session (ONL-2960).
+test('the renderer pre-bundles the compiler runtime instead of discovering it on the first transform', () => {
+  const config = created();
+  const contributed = pluginsNamed(config.renderer?.plugins, (name) => name === 'studio-react-compiler-runtime')
+    .map((plugin) => (plugin.config as () => { optimizeDeps: { include: string[] } })());
+  expect(contributed.flatMap((entry) => entry.optimizeDeps.include)).toContain('react/compiler-runtime');
 });
 
 test('all build targets correct only the misleading annotations in zod prose', async () => {
