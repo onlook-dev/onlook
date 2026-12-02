@@ -68,7 +68,7 @@ export class TabHost {
   }
 
   defersStartupCrash(webContentsId: number): boolean {
-    return this.pieces.book.tabForViewId(webContentsId)?.lifecycle?.defersStartupCrash(webContentsId) === true;
+    return this.pieces.book.defersStartupCrash(webContentsId);
   }
 
   expand(extent: ChromeExtent): ChromeExtentApplied {
