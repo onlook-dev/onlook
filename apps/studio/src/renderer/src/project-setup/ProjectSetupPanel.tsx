@@ -1,7 +1,8 @@
-import { projectSetupAskKind, type ProjectSetupAskKind, type ProjectSetupFailure, type ProjectSetupSnapshot, type TabStatus } from '@studio/events';
+import { canRedoProjectSetup, projectSetupAskKind, type ProjectSetupAskKind, type ProjectSetupFailure, type ProjectSetupSnapshot } from '@studio/events';
 import { Button } from '@astryxdesign/core/Button';
+import { Card } from '@astryxdesign/core/Card';
+import { Divider } from '@astryxdesign/core/Divider';
 import { CodeBlock } from '@astryxdesign/core/CodeBlock';
-import { Heading } from '@astryxdesign/core/Heading';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Token } from '@astryxdesign/core/Token';
@@ -9,10 +10,17 @@ import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { StatusDot } from '../chrome/StatusDot.js';
 import { STATUS_DOT_SIZE } from '../chrome/tabs/geometry.js';
 import { t, type StringKey } from '@studio/i18n';
-import { setupFailure, setupHeader, setupRunAction, setupSteps, type SetupHeader, type SetupStep } from './state.js';
+import { setupFailure, setupHeader, setupSteps, type SetupHeader, type SetupStep } from './state.js';
 import type { AskState } from './store.js';
 
-const ASK: Record<ProjectSetupAskKind, { label: StringKey; status: Record<Exclude<AskState, 'idle'>, StringKey> }> = {
+const ASK: Record<ProjectSetupAskKind | 'redo', { label: StringKey; status: Record<Exclude<AskState, 'idle'>, StringKey> }> = {
+  redo: {
+    label: 'projectSetup.ask.redo',
+    status: {
+      sending: 'projectSetup.ask.setup.sending', sent: 'projectSetup.ask.setup.sent',
+      busy: 'projectSetup.ask.setup.busy', unavailable: 'projectSetup.ask.setup.unavailable',
+    },
+  },
   setup: {
     label: 'projectSetup.ask.setup',
     status: {
@@ -34,16 +42,12 @@ const STAGE: Record<ProjectSetupFailure['stage'], StringKey> = {
   start: 'projectSetup.stage.start', ready: 'projectSetup.stage.ready', stop: 'projectSetup.stage.stop',
 };
 
-const STEP_STATUS: Record<TabStatus, StringKey> = {
-  working: 'projectSetup.step.working', done: 'projectSetup.step.done', waiting: 'projectSetup.step.waiting',
-};
 
 /** Above the longest script a step is expected to carry, so the toggle appears only on a genuinely long one. */
 const SCRIPT_COLLAPSE_LINES = 14;
 
 /** Drops the dot onto the baseline of the line beside it, which the header and a step row set differently. */
-const HEADER_DOT_TOP = 15;
-const STEP_DOT_TOP = 11;
+const HEADER_DOT_TOP = 7;
 
 function stepLabel(step: SetupStep): string {
   if (step.kind === 'prepare') return t('projectSetup.preparation');
@@ -83,38 +87,6 @@ function ChipRow({ label, paths, testId }: { label: string; paths: readonly stri
   </VStack>;
 }
 
-/** A step main has not reached yet: the rail's own ink, so the sequence keeps its spine without a fourth status ink. */
-function StepNode({ step }: { step: SetupStep }): React.JSX.Element {
-  const testId = `${stepTestId(step)}-status`;
-  if (step.tone === null) {
-    return <span data-testid={testId} style={{
-      width: STATUS_DOT_SIZE, height: STATUS_DOT_SIZE, borderRadius: '50%',
-      background: 'var(--color-border-emphasized)',
-    }} />;
-  }
-  return <StatusDot testId={testId} gap={0} status={step.tone} label={t(STEP_STATUS[step.tone])} />;
-}
-
-/** The rail's column and the content column, so anything below the sequence keeps the steps' left edge. */
-const STEP_GRID: React.CSSProperties = {
-  display: 'grid', gridTemplateColumns: `${String(STATUS_DOT_SIZE)}px 1fr`,
-  columnGap: 'var(--spacing-3)', minWidth: 0,
-};
-
-function StepRow({ step, isFirst, isLast, children }: {
-  step: SetupStep; isFirst: boolean; isLast: boolean; children: React.ReactNode;
-}): React.JSX.Element {
-  const rail = 'var(--color-border)';
-  return <div style={STEP_GRID}>
-    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-      <div style={{ width: 1, height: STEP_DOT_TOP, background: isFirst ? 'transparent' : rail }} />
-      <StepNode step={step} />
-      <div style={{ flex: 1, width: 1, background: isLast ? 'transparent' : rail }} />
-    </div>
-    <VStack gap={2} style={{ minWidth: 0, paddingBottom: isLast ? 0 : 'var(--spacing-4)' }}>{children}</VStack>
-  </div>;
-}
-
 function FailureBlock({ failure }: { failure: ProjectSetupFailure }): React.JSX.Element {
   return <VStack gap={2} data-testid="project-setup-failure" style={{ minWidth: 0 }}>
     <Text weight="medium" size="sm">{t('projectSetup.failure', { stage: t(STAGE[failure.stage]) })}</Text>
@@ -146,67 +118,73 @@ export interface ProjectSetupPanelProps {
   snapshot: ProjectSetupSnapshot | null;
   readFailed?: boolean;
   ask?: AskState;
-  /** The canvas run control's own fact, so the two surfaces cannot offer opposite presses (ONL-2499). */
-  isServerLive?: boolean;
-  onRun: (press: 'start' | 'stop') => void;
   onAsk: () => void;
 }
 
-/** A plain heading, never `DialogHeader`: that one stamps the enclosing modal's title id onto a section (ONL-2499). */
-function SectionHeader({ header }: { header: SetupHeader }): React.JSX.Element {
-  return <div style={STEP_GRID}>
-    <HeaderDot header={header} />
-    <VStack gap={0} style={{ minWidth: 0 }}>
-      <Heading level={2}>{t(header.headline)}</Heading>
-      {header.detail === null ? null
-        : <Text type="body" size="sm" color="secondary">{t(header.detail)}</Text>}
-    </VStack>
-  </div>;
+/** Global settings' geometry, restated: features do not import each other. */
+const PANE: React.CSSProperties = {
+  width: '100%', maxWidth: 600, minWidth: 0,
+  ['--text-body-leading' as string]: 'var(--studio-settings-leading)',
+  ['--text-supporting-leading' as string]: 'var(--studio-settings-leading)',
+};
+const ROW: React.CSSProperties = { paddingBlock: 'var(--spacing-3)', paddingInline: 'var(--spacing-5)', minWidth: 0 };
+
+/** Plain text, never `DialogHeader`, which stamps the modal's title id onto a section (ONL-2499). */
+function StatusRow({ header, actions }: { header: SetupHeader; actions: React.ReactNode }): React.JSX.Element {
+  return <HStack gap={4} vAlign="center" justify="between" style={ROW}>
+    <HStack gap={3} vAlign="start" style={{ flex: '1 1 auto', minWidth: 0 }}>
+      <HeaderDot header={header} />
+      <VStack gap={0.5} style={{ minWidth: 0 }}>
+        <Text type="body">{t(header.headline)}</Text>
+        {header.detail === null ? null : <Text type="supporting">{t(header.detail)}</Text>}
+      </VStack>
+    </HStack>
+    {actions === null ? null : <HStack gap={2} style={{ flex: '0 0 auto' }}>{actions}</HStack>}
+  </HStack>;
 }
 
-export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', isServerLive = false, onRun, onAsk }: ProjectSetupPanelProps): React.JSX.Element {
+/** Running and stopping belong to the canvas run control; this section is the setup script alone. */
+export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', onAsk }: ProjectSetupPanelProps): React.JSX.Element {
   const header = setupHeader(snapshot, readFailed);
   const steps = snapshot === null ? [] : setupSteps(snapshot);
   const install = snapshot?.saved?.definition.install;
   const failure = setupFailure(snapshot);
-  const run = setupRunAction(snapshot, isServerLive);
-  const askKind = snapshot === null ? null : projectSetupAskKind(snapshot);
-  return <VStack gap={4} style={{ minWidth: 0 }} data-testid="project-setup-panel" data-setup-state={header.state}>
-    <SectionHeader header={header} />
-    {(snapshot?.portMoves ?? []).map((move) => <div key={move.from} style={STEP_GRID}>
-      <div />
-      <Text size="sm" color="secondary" role="status" data-testid="project-setup-port-moved">{t('projectSetup.portMoved', move)}</Text>
-    </div>)}
-    {/* A changed heading is not announced; this line is. */}
-    <VisuallyHidden><Text role="status" data-testid="project-setup-status-text">{t(header.headline)}</Text></VisuallyHidden>
-    {steps.map((step, index) => <StepRow key={`${step.kind}-${step.id}`} step={step}
-      isFirst={index === 0} isLast={index === steps.length - 1}>
+  const askKind = snapshot === null ? null : projectSetupAskKind(snapshot) ?? (canRedoProjectSetup(snapshot) ? 'redo' : null);
+  const actions = askKind === null ? null : <Button label={t(ASK[askKind].label)} variant={askKind === 'redo' ? 'secondary' : 'primary'}
+    isDisabled={ask === 'sending'} onClick={onAsk} data-testid={askKind === 'redo' ? 'project-setup-redo' : 'project-setup-ask'} />;
+  const rows: React.ReactNode[] = [<StatusRow key="status" header={header} actions={actions} />];
+  if (askKind !== null && ask !== 'idle') {
+    rows.push(<div key="ask" style={ROW}>
+      <Text type="supporting" role="status" data-testid="project-setup-ask-status">{t(ASK[askKind].status[ask])}</Text>
+    </div>);
+  }
+  for (const move of snapshot?.portMoves ?? []) {
+    rows.push(<div key={`port-${move.from}`} style={ROW}>
+      <Text type="supporting" role="status" data-testid="project-setup-port-moved">{t('projectSetup.portMoved', move)}</Text>
+    </div>);
+  }
+  for (const step of steps) {
+    rows.push(<VStack key={`${step.kind}-${step.id}`} gap={2} style={ROW}>
       <ScriptBlock label={stepLabel(step)} script={step.script} testId={stepTestId(step)} />
-      {step.kind === 'install' && install !== undefined ? <>
+      {step.kind === 'install' && install !== undefined ? <HStack gap={6} wrap="wrap">
         <ChipRow label={t('projectSetup.installInputs')} paths={install.inputs} testId="project-setup-install-inputs" />
         <ChipRow label={t('projectSetup.installOutputs')} paths={install.outputs} testId="project-setup-install-outputs" />
-      </> : null}
-      {step.server === undefined ? null : <Text size="xsm" color="secondary" style={{ overflowWrap: 'anywhere' }}>
+      </HStack> : null}
+      {step.server === undefined ? null : <Text type="supporting" style={{ overflowWrap: 'anywhere' }}>
         {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
       </Text>}
-    </StepRow>)}
-    {failure === null ? null : <div style={STEP_GRID}>
-      <div />
-      <FailureBlock failure={failure} />
-    </div>}
-    {run === null && askKind === null ? null : <div style={STEP_GRID}>
-      <div />
-      <VStack gap={2}>
-        <HStack hAlign="end" gap={2}>
-          {run === null ? null : <Button label={t(run.label)} variant={askKind === null ? 'primary' : 'secondary'}
-            isDisabled={run.isDisabled} onClick={() => { onRun(run.press); }} data-testid="project-setup-run" />}
-          {askKind === null ? null : <Button label={t(ASK[askKind].label)} variant="primary"
-            isDisabled={ask === 'sending'} onClick={onAsk} data-testid="project-setup-ask" />}
-        </HStack>
-        {askKind !== null && ask !== 'idle'
-          ? <Text size="xsm" color="secondary" role="status" data-testid="project-setup-ask-status">{t(ASK[askKind].status[ask])}</Text>
-          : null}
-      </VStack>
-    </div>}
+    </VStack>);
+  }
+  if (failure !== null) rows.push(<div key="failure" style={ROW}><FailureBlock failure={failure} /></div>);
+  return <VStack gap={2} style={PANE} data-testid="project-setup-panel" data-setup-state={header.state}>
+    <VStack gap={0.5}>
+      <Text type="body" size="lg" color="secondary">{t('projectSetup.section')}</Text>
+      <Text type="supporting">{t('projectSetup.section.description')}</Text>
+    </VStack>
+    {/* A changed heading is not announced; this line is. */}
+    <VisuallyHidden><Text role="status" data-testid="project-setup-status-text">{t(header.headline)}</Text></VisuallyHidden>
+    <Card padding={0}>
+      <VStack gap={0}>{rows.flatMap((row, index) => index === 0 ? [row] : [<Divider key={`divider-${String(index)}`} />, row])}</VStack>
+    </Card>
   </VStack>;
 }

@@ -34,6 +34,61 @@
     corner-shape: superellipse(1.5);
   }
 
+  .canvas-notice-clip {
+    overflow: hidden;
+    padding-inline: var(--spacing-4);
+    padding-block: var(--spacing-4) var(--spacing-2);
+    margin-block: calc(-1 * var(--spacing-4)) calc(-1 * var(--spacing-2));
+  }
+
+  .canvas-notice {
+    padding: var(--spacing-1-5) var(--spacing-3);
+    border: 0.5px solid var(--color-border);
+    border-radius: var(--radius-element);
+    corner-shape: superellipse(1.5);
+    background-color: var(--color-background-popover);
+    box-shadow: var(--shadow-med);
+    color: var(--color-text-primary);
+    font-size: var(--text-supporting-size);
+    line-height: var(--text-supporting-leading);
+    white-space: nowrap;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-1);
+    will-change: transform;
+    animation: canvas-notice-rise 160ms cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  .canvas-notice-clip[data-place='mode-band'] {
+    padding-block: 0 var(--spacing-4);
+    margin-block: 0;
+  }
+
+  .canvas-notice-clip[data-place='mode-band'] .canvas-notice {
+    animation-name: canvas-notice-drop;
+  }
+
+  @keyframes canvas-notice-drop {
+    from { transform: translateY(calc(-100% - var(--spacing-2))); }
+  }
+
+  .canvas-notice[data-has-action='true'] {
+    padding-block: var(--spacing-1);
+    padding-inline-end: var(--spacing-1);
+  }
+
+  .canvas-notice-body {
+    padding-inline-end: var(--spacing-1);
+  }
+
+  @keyframes canvas-notice-rise {
+    from { transform: translateY(calc(100% + var(--spacing-2))); }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .canvas-notice { animation: none; }
+  }
+
   /* The bubble's corner curve at the toolbar's own radii: smoother, no rounder. */
   .canvas-toolbar,
   .canvas-toolbar * {

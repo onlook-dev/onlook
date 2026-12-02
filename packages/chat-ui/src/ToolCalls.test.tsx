@@ -11,6 +11,8 @@ const strings = {
   toolVerbs: new Proxy({}, { get: () => ({ running: 'x', done: 'x' }) }),
   toolRows: new Proxy({}, { get: () => 'x' }),
   toolLines,
+  responseDuration: '{seconds}s',
+  responseDurationLong: '{minutes}m {seconds}s',
   questionSheet: { next: 'Next', send: 'Send', dismiss: 'Dismiss', step: '{at} of {total}', ownWords: 'Own words', dismissedOne: 'Question dismissed', dismissedMany: 'Questions dismissed' },
 } as unknown as ChatStrings;
 
@@ -26,7 +28,7 @@ function draw(calls: ToolCallView[]): string {
 
 function sitsAbove(markup: string, record: string): boolean {
   const at = markup.indexOf(`data-testid="${record}"`);
-  const row = markup.indexOf('data-testid="tool-row"');
+  const row = markup.indexOf('data-testid="tool-activity"');
   return at !== -1 && row !== -1 && at < row;
 }
 
@@ -40,5 +42,22 @@ describe('a settled question sits where it was asked, above the tools that ran a
   it('a dismissal', () => {
     const dismissed = call('ask', 'AskUserQuestion', { status: 'canceled', displayStatus: 'canceled', dismissedQuestions: asked });
     expect(sitsAbove(draw([dismissed, lookedOver]), 'question-dismissed')).toBe(true);
+  });
+});
+
+describe('runs of steps condense into their own activity', () => {
+  it('a question splits the runs, and each run is running or done on its own', () => {
+    const answered = call('ask', 'AskUserQuestion', { answeredQuestions: { questions: asked, answers: { 'Which fix?': 'Skip scripts' } } });
+    const running = { status: 'in_progress', displayStatus: 'in_progress' } as Partial<ToolCallView>;
+    const markup = draw([
+      call('a1', 'mcp__studio__list_frames'), call('a2', 'mcp__studio__list_pages'),
+      answered,
+      call('b1', 'mcp__studio__list_frames'), call('b2', 'mcp__studio__list_pages', running),
+    ]);
+    expect([...markup.matchAll(/data-testid="tool-activity" data-running="(\w+)"/g)].map((m) => m[1])).toEqual(['false', 'true']);
+  });
+
+  it('a lone step is its own activity, so a second step never changes the row', () => {
+    expect(draw([lookedOver])).toContain('data-testid="tool-activity"');
   });
 });

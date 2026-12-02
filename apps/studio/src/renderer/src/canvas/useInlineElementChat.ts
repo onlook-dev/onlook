@@ -23,7 +23,7 @@ import {
   type InlinePlacement,
 } from './inlinePlacement.js';
 import { selectionFrameIds, type GatherRefusal } from './selection.js';
-import { useCanvasStore, type CanvasTool } from './store.js';
+import { useCanvasStore, type CanvasState, type CanvasTool } from './store.js';
 import { sendTelemetry } from './telemetry.js';
 import { studio } from '../bridge.js';
 
@@ -503,9 +503,16 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
     };
   }, []);
 
-  return useCallback(() => {
-    // With no surface open, a pane click leaves the element selection alone.
-    if (useCanvasStore.getState().inlineChat === null) return;
-    dismissInlineChat('click-away');
+  return useCallback((event?: { shiftKey?: boolean }) => {
+    if (paneClickClearsPicks(useCanvasStore.getState(), event?.shiftKey === true)) dismissInlineChat('click-away');
   }, []);
+}
+
+/** A plain click on the canvas lets go of the picks, bubble or not; Shift is how picks are gathered, so it lets go of nothing. */
+export function paneClickClearsPicks(
+  state: Pick<CanvasState, 'inlineChat' | 'elementSelections'>,
+  shiftHeld: boolean,
+): boolean {
+  if (shiftHeld) return false;
+  return state.inlineChat !== null || state.elementSelections.length > 0;
 }

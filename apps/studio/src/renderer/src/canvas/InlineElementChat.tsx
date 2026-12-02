@@ -69,6 +69,15 @@ function exitStyle(exit: InlineChatExit): CSSProperties {
   return { '--inline-bubble-exit': `${String(INLINE_CHAT_EXIT_MS[exit])}ms` } as CSSProperties;
 }
 
+/** A press on the bubble or a pick keeps it; one in the chat panel closes it but keeps the picks as the composer's context; anywhere else clears them (ONL-2744). */
+export function inlinePressOutcome(target: EventTarget | null, type: string): 'keep' | 'yield' | 'dismiss' {
+  if (!(target instanceof Element)) return 'dismiss';
+  if (target.closest('[data-testid="inline-element-anchor"]') !== null) return 'keep';
+  if (target.closest('.react-flow__node') !== null && type === 'pointerdown') return 'keep';
+  if (target.closest('[data-testid="chat-region"]') !== null) return 'yield';
+  return 'dismiss';
+}
+
 export function InlineElementChat({
   record,
   box,
@@ -144,11 +153,9 @@ export function InlineElementChat({
   useEffect(() => {
     if (isLeaving) return;
     const onPress = (event: Event): void => {
-      const target = event.target;
-      if (target instanceof Element && target.closest('[data-testid="inline-element-anchor"]') !== null) return;
-      // A press on a Frame or Artifact is a pick: the bubble moves to the new element instead of closing (ONL-2744).
-      if (target instanceof Element && target.closest('.react-flow__node') !== null && event.type === 'pointerdown') return;
-      dismissInlineChat('click-away');
+      const outcome = inlinePressOutcome(event.target, event.type);
+      if (outcome === 'yield') useCanvasStore.getState().closeInlineChat('click-away');
+      else if (outcome === 'dismiss') dismissInlineChat('click-away');
     };
     document.addEventListener('pointerdown', onPress, true);
     document.addEventListener('contextmenu', onPress, true);
