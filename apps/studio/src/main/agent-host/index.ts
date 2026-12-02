@@ -122,6 +122,7 @@ import { setProjectHarness, workspaceOrigin } from '../workspace/store.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
 import { codexSetupStatus } from '../codex/index.js';
 import { pinnedHarness, readOnboardingState } from '../onboarding/state.js';
+import { hasReachedProduct } from '../onboarding/reached.js';
 import { broadcastSettingsChanged } from '../settings/changed.js';
 import { probeConnection, probeMemo } from './connection.js';
 import { canvasHistorySinks } from './canvas-history-sinks.js';
@@ -267,6 +268,15 @@ function backendState(session: AgentBackend | undefined): BackendState {
       : { questionParkedSince: session.questionParkedSince }),
     turnWaitedMs: session?.turnWaitedMs ?? 0,
   };
+}
+
+/**
+ * What may start a connection check. A Project's own read and an explicit recheck are
+ * asked for; a Project-less passive read waits until the launch has reached the product,
+ * so a signed-out one starts no agent whatever the install has onboarded before (ONL-3438).
+ */
+function probeIsInvited(req: AgentProbeRequest, cwd: string | undefined): boolean {
+  return cwd !== undefined || req.fresh === true || hasReachedProduct();
 }
 
 /** A stored `'default'` is no choice: older builds persisted it as a model. */
@@ -840,7 +850,7 @@ export class AgentHost {
 
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
     if (this.probeRun.phase === 'stopped') return this.machine;
-    if (cwd === undefined && !req.fresh && !readOnboardingState().hasOnboarded) return this.machine;
+    if (!probeIsInvited(req, cwd)) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
       const harness = projectHarness(cwd);
       let connection: AgentConnection;
