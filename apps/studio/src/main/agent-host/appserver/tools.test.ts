@@ -93,6 +93,15 @@ describe('the declaration codex receives', () => {
     expect(calls).toEqual([{ verb: 'set', input }, { verb: 'set', input }]);
   });
 
+  it('hands a running tool the turn’s cancel signal when one is given (ONL-3400)', async () => {
+    const seen: (AbortSignal | undefined)[] = [];
+    const configured = sinks({ onCaptureFrame: ({ signal }) => { seen.push(signal); return Promise.resolve({ ok: true, pngBase64: 'QUJD' } as never); } });
+    const turn = new AbortController();
+    await appServerToolRunner(configured, () => turn.signal)(CAPTURE_FRAME_TOOL_NAME, { frame_id: 'f1' });
+    await appServerToolRunner(configured)(CAPTURE_FRAME_TOOL_NAME, { frame_id: 'f1' });
+    expect(seen).toEqual([turn.signal, undefined]);
+  });
+
   it('runs all six artifact verbs through the same scoped reporter as Claude', async () => {
     const calls: string[] = [];
     const configured = sinks({ onArtifact: async (verb) => {
