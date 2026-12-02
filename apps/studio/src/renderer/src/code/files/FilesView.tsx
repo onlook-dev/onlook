@@ -23,6 +23,7 @@ import { suggestedFiles } from './suggested.js';
 import { treeRows } from './tree.js';
 import type { TreeRow } from './tree.js';
 import { useAnimationVisibility } from '../../perf/useAnimationVisibility.js';
+import { useLatestRef } from '../../useLatestRef.js';
 import './files.css';
 
 const SyntaxSnippet = lazy(() => import('./SyntaxSnippet.js'));
@@ -86,6 +87,8 @@ export const FilesView = memo(function FilesView({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const animationRef = useAnimationVisibility<HTMLDivElement>();
+  const onOpenRef = useLatestRef(onOpen);
+  const openFile = useCallback((path: string, line?: number) => onOpenRef.current(path, line), [onOpenRef]);
   const deferred = useDeferredValue(useMemo(() => ({ query, names, contents }), [query, names, contents]));
   const suggestedId = useId();
   const [isSuggestedOpen, setSuggestedOpen] = useState(true);
@@ -268,15 +271,34 @@ export const FilesView = memo(function FilesView({
       )}
 
       {isSearch ? (
-        <VStack gap={0}>
-          {scopedNames.length > 0 && <Group label={t('code.files.group.names')} />}
-          {scopedNames.map((path) => (
+        <SearchResults query={deferred.query} names={scopedNames} contents={scopedContents} onOpen={openFile} />
+      ) : (
+        <VStack gap={1}>
+          <Group label={projectLabel} />
+          <VirtualFilesTree rows={rows} openPath={openPath} onOpen={openFile} toggle={toggle} label={projectLabel} scrollerRef={scrollerRef} />
+        </VStack>
+      )}
+      </VStack>
+    </VStack>
+  );
+});
+
+const SearchResults = memo(function SearchResults({ query, names, contents, onOpen }: {
+  query: string;
+  names: readonly string[];
+  contents: readonly CodeSearchFileMatches[];
+  onOpen: FilesViewProps['onOpen'];
+}): React.JSX.Element {
+  return (
+    <VStack gap={0}>
+          {names.length > 0 && <Group label={t('code.files.group.names')} />}
+          {names.map((path) => (
             <Item
               key={path}
               as="div"
               role="button"
               tabIndex={0}
-              label={<Highlighted text={fileName(path)} query={deferred.query} />}
+              label={<Highlighted text={fileName(path)} query={query} />}
               description={path}
               startContent={<FileTypeIcon path={path} />}
               data-testid="code-files-name"
@@ -288,8 +310,8 @@ export const FilesView = memo(function FilesView({
               style={ROW}
             />
           ))}
-          {scopedContents.length > 0 && <Group label={t('code.files.group.lines')} />}
-          {scopedContents.map((file) => (
+          {contents.length > 0 && <Group label={t('code.files.group.lines')} />}
+          {contents.map((file) => (
             <VStack key={file.path} gap={0} className="code-search-file" data-testid="code-search-file">
               <HStack align="center" gap={2} className="code-search-file-heading">
                 <FileTypeIcon path={file.path} />
@@ -312,22 +334,14 @@ export const FilesView = memo(function FilesView({
                 >
                   <span className="code-search-line-number">{String(line.line)}</span>
                   <span className="code-search-line-content">
-                    <Suspense fallback={<Highlighted text={line.text.trimStart()} query={deferred.query} />}>
-                      <SyntaxSnippet path={file.path} text={line.text.trimStart()} query={deferred.query} />
+                    <Suspense fallback={<Highlighted text={line.text.trimStart()} query={query} />}>
+                      <SyntaxSnippet path={file.path} text={line.text.trimStart()} query={query} />
                     </Suspense>
                   </span>
                 </button>
               ))}
             </VStack>
           ))}
-        </VStack>
-      ) : (
-        <VStack gap={1}>
-          <Group label={projectLabel} />
-          <VirtualFilesTree rows={rows} openPath={openPath} onOpen={onOpen} toggle={toggle} label={projectLabel} scrollerRef={scrollerRef} />
-        </VStack>
-      )}
-      </VStack>
     </VStack>
   );
 });

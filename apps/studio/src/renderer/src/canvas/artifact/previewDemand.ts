@@ -60,6 +60,12 @@ export function createPreviewDemand(
     if (picture.owners === 0) images.revoke(picture.image);
   }
 
+  function clearEntryPicture(entry: Entry): void {
+    entryBytes -= entry.picture?.blob.size ?? 0;
+    release(entry.picture);
+    entry.picture = undefined;
+  }
+
   function cancel(operation: Operation): void {
     operation.phase = 'cancelled';
     release(operation.picture);
@@ -104,9 +110,7 @@ export function createPreviewDemand(
       cancel(entry.operation);
       queue.delete(entry);
       entries.delete(key);
-      entryBytes -= entry.picture?.blob.size ?? 0;
-      release(entry.picture);
-      entry.picture = undefined;
+      clearEntryPicture(entry);
       for (const listener of entry.listeners) listener(shown(entry.request, READING));
     }
   }
@@ -275,9 +279,7 @@ export function createPreviewDemand(
       entries.delete(key);
       queue.delete(entry);
       cancel(entry.operation);
-      entryBytes -= entry.picture?.blob.size ?? 0;
-      release(entry.picture);
-      entry.picture = undefined;
+      clearEntryPicture(entry);
     }
   }
 
@@ -383,9 +385,7 @@ export function createPreviewDemand(
           cancel(held.operation);
           queue.delete(held);
           if (entries.get(key) === held) entries.delete(key);
-          entryBytes -= held.picture?.blob.size ?? 0;
-          release(held.picture);
-          held.picture = undefined;
+          clearEntryPicture(held);
         }
         releaseRestore(request);
         trim();
@@ -434,9 +434,7 @@ export function createPreviewDemand(
     retry(request: ArtifactPreviewRequest): void {
       const entry = entries.get(keyOf(request));
       if (entry === undefined || entry.operation.phase !== 'settled') return;
-      entryBytes -= entry.picture?.blob.size ?? 0;
-      release(entry.picture);
-      entry.picture = undefined;
+      clearEntryPicture(entry);
       entry.state = READING;
       entry.operation = { phase: 'queued' };
       send(entry);
