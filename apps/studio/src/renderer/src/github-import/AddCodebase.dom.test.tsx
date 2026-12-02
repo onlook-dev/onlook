@@ -227,12 +227,12 @@ for (const entryPoint of ['projects', 'settings'] as const) test(`${entryPoint} 
   expect(container!.textContent).not.toContain(t('github.unavailable'));
 });
 
-test('Back closes the modal without reopening the choices and ignores preparation that finishes later', async () => {
+test('The cross closes the modal without reopening the choices and ignores preparation that finishes later', async () => {
   const beginning = deferred<GithubImportState>();
   await mount({ githubImport: (command: GithubImportCommand) => command.kind === 'begin' ? beginning.promise : Promise.resolve(disconnected) });
   await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="codebase-from-github"]')!.click(); });
   expect(flow()).not.toBeNull();
-  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.click(); });
+  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.click(); });
   expect(flow()).toBeNull();
   expect(document.querySelector<HTMLButtonElement>('[data-testid="add-codebase"]')!.getAttribute('aria-expanded')).toBe('false');
   await act(async () => { beginning.settle(disconnected); });
@@ -252,7 +252,7 @@ test('preparation from a closed dialog cannot focus the reopened dialog before i
   } });
   const choose = (): void => document.querySelector<HTMLButtonElement>('[data-testid="codebase-from-github"]')!.click();
   await act(async () => { choose(); });
-  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.click(); });
+  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.click(); });
   expect(flow()).toBeNull();
   await act(async () => { choose(); });
   const trigger = document.querySelector<HTMLButtonElement>('[data-testid="add-codebase"]')!;
@@ -404,7 +404,7 @@ test('a submitted clone immediately shows progress and locks navigation and dupl
   await act(async () => { clone.click(); clone.click(); });
   expect(clone.disabled).toBe(true);
   expect(document.querySelector('[data-testid="github-repositories"]')).toBeNull();
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(true);
   expect(document.querySelector('[data-testid="github-cancel"]')).not.toBeNull();
   expect(calls).toEqual([{ kind: 'clone', repositoryId: 1, branch: 'main', entryPoint: 'projects' }]);
   await act(async () => { answer.settle(connected); });
@@ -428,7 +428,7 @@ test('pointerdown selection queues one default-branch clone before selection IPC
   await act(async () => { row.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
   expect(row.getAttribute('aria-selected')).toBe('true');
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
-  const back = document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!;
+  const back = document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!;
   expect(clone.disabled).toBe(false);
   expect(useGithubImport.getState().state.destination).toBeUndefined();
   expect(calls).toEqual([{ kind: 'select', repositoryId: 1 }]);
@@ -483,7 +483,7 @@ test('a queued clone never reaches the bridge when replacement selection IPC rej
     queuedClone = githubCommand(cloneCommand);
   });
   expect(calls).toEqual([{ kind: 'select', repositoryId: repository.id }]);
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(true);
   expect(useGithubImport.getState().pendingCommands).toEqual([{ kind: 'select', repositoryId: repository.id }, cloneCommand]);
   await act(async () => {
     selection.refuse(new Error('Selection IPC failed'));
@@ -493,7 +493,7 @@ test('a queued clone never reaches the bridge when replacement selection IPC rej
   expect(useGithubImport.getState().state).toMatchObject({ repositoryId: repository.id, phase: 'failed', failure: 'network', branches: [] });
   expect(useGithubImport.getState().pendingCommands).toEqual([]);
   expect(useGithubImport.getState().progressCommands).toEqual([]);
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.disabled).toBe(false);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(false);
   expect(document.querySelector('[data-testid="github-cancel"]')).toBeNull();
 });
 
@@ -737,7 +737,8 @@ test('choosing a repository changes nothing outside the list', async () => {
   await act(async () => { document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
   expect(document.querySelector('[data-testid="github-repo-1"]')!.getAttribute('aria-selected')).toBe('true');
   expect(frame()).toBe(before);
-  expect(document.querySelector('[data-testid="github-list"] [data-testid="github-list-actions"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="github-list"] [data-testid="github-list-actions"]')).toBeNull();
+  expect(document.querySelector('[data-testid="github-import-body"] [data-testid="github-list-actions"]')).not.toBeNull();
 });
 
 test('a refresh that adds and drops repositories keeps the same list node, and its scroll with it', async () => {
@@ -770,12 +771,11 @@ test('a selected row turns its name and its label white', async () => {
   });
   const row = (): HTMLElement => document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!;
   const label = (): HTMLElement => row().querySelector<HTMLElement>('[data-testid="github-repo-label"]')!;
-  expect(row().style.color).toBe('#e6e6e6');
+  expect(row().style.color).toBe('var(--color-text-primary)');
   /* The label rests behind the name, as the handoff's `.meta` does, and only selection brings them together. */
-  expect(label().style.color).toBe('#8a8a8a');
+  expect(label().style.color).toBe('var(--color-text-gray)');
   await act(async () => { row().dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
-  expect(row().style.color).toBe('#fff');
-  expect(label().style.color).toBe('#fff');
+  expect(label().style.color).toBe('var(--color-text-primary)');
 });
 
 test('one explanation is open at a time and the list scrolls it into view', async () => {

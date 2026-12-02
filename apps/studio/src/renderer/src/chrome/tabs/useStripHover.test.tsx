@@ -31,4 +31,15 @@ describe('the hovered tab the strip holds', () => {
     expect(hook.current[0]).toBeUndefined();
     await hook.unmount();
   });
+
+  it('drops it when the window loses focus, since leaving the app sends no mouseleave', async () => {
+    const hook = await mountHook(({ focused }: { focused: boolean }) => useStripHover(STRIP, focused), { focused: true });
+    await hook.settle(() => hook.current[1]('other'));
+    expect(hook.current[0]).toBe('other');
+    await hook.rerender({ focused: false });
+    expect(hook.current[0]).toBeUndefined();
+    await hook.rerender({ focused: true });
+    expect(hook.current[0]).toBeUndefined();
+    await hook.unmount();
+  });
 });

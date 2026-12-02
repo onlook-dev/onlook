@@ -105,7 +105,7 @@ export function AddCodebase({ entryPoint, onFolder, onOpen, isPrimary = true, is
       {githubEnabled && <Item className="composer-menu-item" label={t('codebase.github')} startContent={<Icon icon={GithubIcon} size="sm" color="inherit" />}
         onClick={chooseGithub} data-testid="codebase-from-github" />}
     </VStack>, { placement: 'below', alignment: 'center' })}
-    <Dialog isOpen={isGithubOpen && githubEnabled} purpose={isCloning ? 'required' : 'form'} padding={0} width={GITHUB_FLOW_WIDTH} maxHeight={GITHUB_FLOW_HEIGHT}
+    <Dialog isOpen={isGithubOpen && githubEnabled} purpose={isCloning ? 'required' : 'info'} padding={0} width={GITHUB_FLOW_WIDTH} maxHeight={GITHUB_FLOW_HEIGHT}
       style={{ height: GITHUB_FLOW_HEIGHT }} aria-label={t('github.import')} data-testid="add-codebase-dialog"
       onOpenChange={(value) => { if (!value) { dismissGithub(); closeGithub(); } }}>
       {isGithubOpen && <div ref={content} style={FLOW_BOX}>

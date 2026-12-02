@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   CHROME_MIN_ZOOM,
   frameLocalFromGuest,
+  isChromeCompact,
   guestPointFrom,
   isAddressUnderModeSwitch,
   isChromeVisible,
@@ -321,4 +322,11 @@ describe('the frame name centred on the frame', () => {
     expect(leadingControlSurplus({ canGoBack: false, canGoForward: true })).toBe(1);
     expect(leadingControlSurplus({ canGoBack: true, canGoForward: true })).toBe(2);
   });
+});
+
+it('keeps a selected Frame\u2019s controls down to a narrower width than an unselected one', () => {
+  expect(isChromeCompact(200)).toBe(true);
+  expect(isChromeCompact(200, true)).toBe(false);
+  expect(isChromeCompact(150, true)).toBe(true);
+  expect(isChromeCompact(320)).toBe(false);
 });

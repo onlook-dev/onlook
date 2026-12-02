@@ -7,6 +7,7 @@ const STRINGS: ToolRowsStrings = {
   failedSuffix: ' — failed',
   canceledSuffix: ' — stopped',
   commandCount: '{count} commands',
+  stepsDone: 'Ran {count} steps',
   commandsVerb: { running: 'Running {target}', done: 'Ran {target}' },
   overflow: '+{count} more',
   lineCount: '{count} lines',

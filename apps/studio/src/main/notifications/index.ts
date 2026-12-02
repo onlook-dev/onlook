@@ -6,7 +6,7 @@ import { notificationSettings, saveNotificationSettings } from '../settings/stat
 import { broadcastSettingsChanged, settingsState } from '../settings/changed.js';
 import { capture } from '../telemetry/index.js';
 import { t } from '@studio/i18n';
-import { notificationLine } from '@studio/i18n/notifications';
+import { notificationLine, noticeName } from '@studio/i18n/notifications';
 import { log } from '../log/index.js';
 import { proofSwitchOn } from '../diagnostics/gate.js';
 import { notificationPresenter, setNotifierFactory, type NotificationPresenter } from './presenter.js';
@@ -93,7 +93,7 @@ function deliver(notice: TabNotice, destination: 'toast' | 'notification', annou
   announce();
   remember(notice);
   try {
-    const notification = notificationPresenter({ id: notice.id, title: t('app.name'), body: notificationLine(notice.kind, notice.repository ?? notice.name), silent: true });
+    const notification = notificationPresenter({ id: notice.id, title: t('app.name'), body: notificationLine(notice.kind, noticeName(notice)), silent: true });
     native.set(notice.id, notification);
     notification.once('click', () => openNotice(notice.id, 'notification'));
     notification.once('show', () => {
