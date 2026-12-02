@@ -8,6 +8,7 @@ import type { PostHog } from 'posthog-js/dist/module.no-external';
 import type { AppLike } from '../telemetry/index.js';
 import { observeTabHealth } from '../tabs/observe-health.js';
 import type { TabHealth } from '../tabs/health.js';
+import { registerStudioChromeSender } from '../ipc/roles.js';
 
 const { resetIdentityCache } = await import('../identity/store.js');
 const { flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } = await import('../telemetry/index.js');
@@ -131,7 +132,7 @@ it('process crash hooks observe startup exits before performance sampling and in
   expect(target.listenerCount('render-process-gone')).toBe(1);
   target.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 3 });
   target.emit('child-process-gone', {}, { type: 'Utility', reason: 'oom', exitCode: 1 });
-  target.emit('render-process-gone', {}, { id: 99, getType: () => 'window' }, { reason: 'crashed', exitCode: 2 });
+  target.emit('render-process-gone', {}, { id: 99, isDestroyed: () => false, getType: () => 'window' }, { reason: 'crashed', exitCode: 2 });
   await flush();
   const events = [...postedEvents, ...peekQueueForTesting()];
   expect(events.filter(({ event }) => event === 'crash_detected')).toEqual([]);
@@ -139,9 +140,45 @@ it('process crash hooks observe startup exits before performance sampling and in
   expect(events.filter(({ event }) => event === '$exception').map(({ properties }) => [properties['$exception_type'], properties['process_type']])).toEqual([['NativeProcessCrash', 'gpu'], ['NativeProcessCrash', 'utility'], ['NativeProcessCrash', 'renderer']]);
 });
 
+it.each(['frame', 'tab', 'band'] as const)('reports a %s exit after its contents are destroyed without calling native methods', async (kind) => {
+  const target = new EventEmitter();
+  let phase: 'live' | 'destroyed' = 'live';
+  let typeReads = 0;
+  const contents = Object.assign(new EventEmitter(), {
+    isDestroyed: () => phase === 'destroyed',
+    getType: () => {
+      if (phase === 'destroyed') throw new Error('Object has been destroyed');
+      typeReads += 1;
+      return kind === 'frame' ? 'webview' : 'window';
+    },
+  });
+  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0]);
+  target.emit('web-contents-created', {}, contents);
+  if (kind === 'band') registerStudioChromeSender(contents);
+  phase = 'destroyed';
+  contents.emit('destroyed');
+  expect(() => target.emit('render-process-gone', {}, contents, { reason: 'crashed', exitCode: 2 })).not.toThrow();
+  await flush();
+  const events = [...postedEvents, ...peekQueueForTesting()];
+  expect(events.filter(({ event }) => event === 'process_gone').map(({ properties }) => properties['process_class'])).toEqual([kind]);
+  expect(events.filter(({ event }) => event === '$exception')).toHaveLength(kind === 'frame' ? 0 : 1);
+  expect(typeReads).toBe(1);
+});
+
+it('records a late exit whose contents were already destroyed when observation began', async () => {
+  const target = new EventEmitter();
+  const contents = { isDestroyed: () => true, getType: () => { throw new Error('Object has been destroyed'); } };
+  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0]);
+  target.emit('web-contents-created', {}, contents);
+  expect(() => target.emit('render-process-gone', {}, contents, { reason: 'crashed', exitCode: 2 })).not.toThrow();
+  await flush();
+  const events = [...postedEvents, ...peekQueueForTesting()];
+  expect(events.filter(({ event }) => event === 'process_gone').map(({ properties }) => properties['process_class'])).toEqual(['other']);
+});
+
 it.each(['crashed', 'integrity-failure', 'oom'] as const)('a tab %s produces one native exception while health and recovery still update', async (reason) => {
   const target = new EventEmitter();
-  const contents = Object.assign(new EventEmitter(), { id: 99, getType: () => 'window' });
+  const contents = Object.assign(new EventEmitter(), { id: 99, isDestroyed: () => false, getType: () => 'window' });
   let health: TabHealth | undefined;
   installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0]);
   observeTabHealth(contents, {
@@ -173,7 +210,7 @@ it.each(['crashed', 'integrity-failure', 'oom'] as const)('a tab %s produces one
 
 it.each(['abnormal-exit', 'launch-failed'] as const)('a tab %s still reports an exception', async (reason) => {
   const target = new EventEmitter();
-  const contents = Object.assign(new EventEmitter(), { id: 99, getType: () => 'window' });
+  const contents = Object.assign(new EventEmitter(), { id: 99, isDestroyed: () => false, getType: () => 'window' });
   installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0]);
   observeTabHealth(contents, {
     isLive: () => true,

@@ -11,6 +11,65 @@ afterAll(cleanupTempFixtures);
 const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'sleep 10', port: 48001 }] };
 
 describe('setup runner failures and state', () => {
+  it('finishes a superseded stop after the project is forgotten without reading its registration again', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    let registered = true;
+    const state = createSetupState(() => root);
+    const service = createProjectSetupService({ state, allowed: () => registered, report: async () => undefined });
+    const forgotten = service.forget(project).then(() => { registered = false; });
+    const stopped = service.run(project, { action: 'stop' });
+    const outcomes = await Promise.allSettled([forgotten, stopped]);
+    expect(outcomes[0]!.status).toBe('fulfilled');
+    expect(outcomes[1]!.status).toBe('fulfilled');
+    expect(state.read(project)).toEqual(emptyRecord());
+    expect(() => service.read(project)).toThrow(t('projectSetup.failure.unregistered'));
+    expect(() => service.readStored(project)).toThrow(t('projectSetup.failure.unregistered'));
+    expect(() => service.save(project, definition, null)).toThrow(t('projectSetup.failure.unregistered'));
+    await expect(service.run(project, { action: 'start' })).rejects.toThrow(t('projectSetup.failure.unregistered'));
+    await service.dispose();
+  });
+
+  it('keeps a superseded stop snapshot separate from a newly registered setup at the same path', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    const service = createProjectSetupService({ state: createSetupState(() => root), report: async () => undefined });
+    const forgotten = service.forget(project).then(() => service.save(project, definition, null));
+    const stopped = service.run(project, { action: 'stop' });
+    const saved = await forgotten;
+    expect(saved.ok).toBe(true);
+    expect((await stopped).snapshot.saved).toBeNull();
+    expect(service.read(project).saved).toEqual(saved.snapshot.saved);
+    await service.dispose();
+  });
+
+  it('cancels a pending environment read before forgetting and ignores its late result', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    const state = createSetupState(() => root);
+    let release: (env: NodeJS.ProcessEnv) => void = () => undefined;
+    const held = new Promise<NodeJS.ProcessEnv>((resolve) => { release = resolve; });
+    let changes = 0;
+    let registered = true;
+    const service = createProjectSetupService({
+      state, allowed: () => registered, env: () => held,
+      changed: () => { changes += 1; }, report: async () => undefined,
+    });
+    service.save(project, definition, null);
+    const started = service.run(project, { action: 'start' });
+    await Promise.resolve();
+    await service.forget(project);
+    registered = false;
+    const retiredChanges = changes;
+    expect((await started).ok).toBe(false);
+    release(process.env);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(changes).toBe(retiredChanges);
+    expect(state.read(project)).toEqual(emptyRecord());
+    await service.dispose();
+  });
+
   it('does not recover a retired server file for a setup that uses its own server', async () => {
     const project = makeGitRepo({ name: 'independent-server', remote: false }).path;
     writeFileSync(join(project, 'server.mjs'), 'export const ready = true;\n');
