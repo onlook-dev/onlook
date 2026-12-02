@@ -19,6 +19,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
   let confirmPause = true;
   let deferred: { state: string; work: Promise<void> } | undefined;
   let captures = 0;
+  let frameWalks = 0;
   const commands: string[] = [];
   const debuggerPort = Object.assign(new EventEmitter(), {
     isAttached: () => attached,
@@ -59,11 +60,12 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }) {
     debugger: debuggerPort,
   }) as unknown as WebContents;
   const registry = [guest];
-  const activity = activityFor(guest, () => registry);
+  const activity = activityFor(guest, () => { frameWalks += 1; return registry; });
   return {
     guest, debuggerPort, commands, activity, registry, frames, trace,
     attached: () => attached,
     captures: () => captures,
+    frameWalks: () => frameWalks,
     offscreen: () => { offscreen = true; },
     onscreen: () => { offscreen = false; },
     resized: () => resized,
@@ -105,9 +107,12 @@ describe('native Frame lifecycle', () => {
       expect(await request(1)).toEqual({ paused: true, pictureRevision: 1 });
       expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
       const pausedCommands = [...test.commands];
+      const pausedFrameWalks = test.frameWalks();
+      expect(pausedFrameWalks).toBeGreaterThan(0);
       for (let index = 0; index < 12; index += 1) expect(await request(1, true, index % 2 === 0)).toEqual({ paused: true, pictureRevision: 1 });
       expect(test.commands).toEqual(pausedCommands);
       expect(test.captures()).toBe(1);
+      expect(test.frameWalks()).toBe(pausedFrameWalks);
       const lookups = lookup.mock.calls.length;
       expect(snapshots).not.toHaveBeenCalled();
       const commands = [...test.commands];
