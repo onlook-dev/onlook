@@ -34,8 +34,10 @@ export function createFrameActivity(guest: ActivityGuest) {
     (!isPaused() || (thumbnail !== undefined && pausedGeneration === generation));
   const snapshot = (knownPictureRevision?: number): FrameIdleResult => {
     if (!isPaused()) return { paused: false };
-    const revision = knownPictureRevision === undefined ? {} : { pictureRevision };
-    return thumbnail === undefined || knownPictureRevision === pictureRevision ? { paused: true, ...revision } : { paused: true, ...revision, thumbnail };
+    if (knownPictureRevision === undefined) return thumbnail === undefined ? { paused: true } : { paused: true, thumbnail };
+    return thumbnail === undefined || knownPictureRevision === pictureRevision
+      ? { paused: true, pictureRevision }
+      : { paused: true, pictureRevision, thumbnail };
   };
   const wake = async (): Promise<void> => {
     phase = 'waking';
