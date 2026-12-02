@@ -301,6 +301,11 @@ export interface TelemetryEventMap {
     // Its own property, not folded into `startup_ms`, which measures from process start (ONL-2950).
     flag_wait_ms?: number;
   };
+  app_boot_completed: {
+    boot_outcome: 'reported' | 'timeout' | 'renderer-gone';
+    window_shown_ms: number;
+    ui_ready_ms: number;
+  };
 
   app_closed: {
     duration_ms: number;

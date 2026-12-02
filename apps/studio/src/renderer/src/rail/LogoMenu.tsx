@@ -104,12 +104,13 @@ export function LogoMenu(): React.JSX.Element {
     placement: 'end',
     hasSubmenus: true,
   });
+  const { triggerRef } = menu;
 
   return (
     <>
       <Tooltip content={t('rail.logoMenu.tooltip')} placement="end" isEnabled={!menu.isOpen}>
         <IconButton
-          ref={menu.triggerRef}
+          ref={triggerRef}
           variant="ghost"
           size="lg"
           label={t('rail.mark')}

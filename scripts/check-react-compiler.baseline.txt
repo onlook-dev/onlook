@@ -1,0 +1,47 @@
+apps/studio/src/renderer/src/ParkedScreen.tsx | Rail | Todo | (BuildHIR::lowerExpression) Expected Identifier, got ConditionalExpression key in ObjectExpression | 1
+apps/studio/src/renderer/src/agent-setup/SetupDialogHost.tsx | SetupDialogHost | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/canvas/artifact/ArtifactExportMenu.tsx | useArtifactExport | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/canvas/artifact/ArtifactList.tsx | ArtifactCard | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
+apps/studio/src/renderer/src/canvas/artifact/ArtifactLivePage.tsx | ArtifactLivePage | Todo | Support value blocks (conditional, logical, optional chaining, etc) within a try/catch statement | 1
+apps/studio/src/renderer/src/canvas/artifact/ArtifactTextEditor.tsx | ArtifactTextEditor | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/canvas/artifact/ArtifactTitle.tsx | ArtifactTitle | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
+apps/studio/src/renderer/src/canvas/artifact/ExportPanel.tsx | ExportPanel | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/canvas/artifact/MarqueeText.tsx | MarqueeText | Immutability | Cannot access variable before it is declared | 1
+apps/studio/src/renderer/src/canvas/artifact/useArtifactTextEditing.ts | useArtifactTextEditing | Refs | Cannot access refs during render | 3
+apps/studio/src/renderer/src/canvas/frame/BreathingGround.tsx | BreathingGround | Todo | (BuildHIR::lowerExpression) Expected Identifier, got TSAsExpression key in ObjectExpression | 2
+apps/studio/src/renderer/src/canvas/frame/FrameNode.tsx | FrameNode | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/canvas/frame/FrameRecovery.tsx | useRecoveryAsk | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/canvas/frame/useFrameIdle.ts | useFrameIdle | Todo | Support value blocks (conditional, logical, optional chaining, etc) within a try/catch statement | 1
+apps/studio/src/renderer/src/canvas/frame/useFramePicker.ts | useFramePicker | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/canvas/frame/useFrameScroll.ts | useFrameScroll | Todo | (BuildHIR::lowerExpression) Support UpdateExpression where argument is a global | 1
+apps/studio/src/renderer/src/canvas/frame/useFrameWebview.ts | useFrameWebview | Todo | (BuildHIR::lowerExpression) Handle UpdateExpression to variables captured within lambdas. | 1
+apps/studio/src/renderer/src/canvas/gestureWindowSeats.ts | useWindowEventSeat | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/canvas/text/TextNode.tsx | useTextEditing | Immutability | This value cannot be modified | 1
+apps/studio/src/renderer/src/canvas/toolPreview/ToolPreviewPopover.tsx | ToolPreviewPopover | Immutability | Cannot access variable before it is declared | 1
+apps/studio/src/renderer/src/chat/ChatRegion.tsx | ChatRegion | Suppression | React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled | 2
+apps/studio/src/renderer/src/chat/NotificationSoundMenu.tsx | NotificationSoundMenu | Refs | Cannot access refs during render | 2
+apps/studio/src/renderer/src/chat/TouchedFilesCard.tsx | TouchedFilesCard | UseMemo | Expected the first argument to be an inline function expression | 1
+apps/studio/src/renderer/src/chat/useAgentSession.ts | useAgentSession | Todo | (BuildHIR::lowerExpression) Handle UpdateExpression to variables captured within lambdas. | 1
+apps/studio/src/renderer/src/chat/useAttachments.ts | useAttachments | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 2
+apps/studio/src/renderer/src/chat/usePermissionControl.ts | usePermissionControl | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/chat/usePromptRecall.ts | usePromptRecall | UseMemo | Expected the first argument to be an inline function expression | 1
+apps/studio/src/renderer/src/chat/useSkillComposer.tsx | useSkillComposer | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 2
+apps/studio/src/renderer/src/chrome/expansion.ts | useChromeExpansion | Refs | Cannot access refs during render | 2
+apps/studio/src/renderer/src/chrome/tabs/TabPreviewCard.tsx | TabPreviewCard | Todo | (BuildHIR::node.lowerReorderableExpression) Expression type `BinaryExpression` cannot be safely reordered | 1
+apps/studio/src/renderer/src/cloud/TeamsDialog.tsx | TeamsDialog | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/cloud/useAccountAction.ts | useAccountAction | Todo | (BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause | 1
+apps/studio/src/renderer/src/code/pathMotion.ts | usePathPresence | Immutability | This value cannot be modified | 1
+apps/studio/src/renderer/src/dev/showroom/chatFiles.tsx | FilesSkills | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/dev/showroom/color.tsx | useFamilies | Todo | (BuildHIR::lowerExpression) Handle ??= operators in AssignmentExpression | 1
+apps/studio/src/renderer/src/fan/FannedPreview.tsx | FannedPreview | Refs | Cannot access refs during render | 2
+apps/studio/src/renderer/src/projects/DiscoveredWorktrees.tsx | DiscoveredWorktrees | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
+apps/studio/src/renderer/src/reorder/DropLine.tsx | DropLine | Todo | (BuildHIR::lowerExpression) Expected Identifier, got ConditionalExpression key in ObjectExpression | 1
+apps/studio/src/renderer/src/sidebar/DesignsList.tsx | DesignRow | Todo | (BuildHIR::lowerExpression) Expected Identifier, got TSAsExpression key in ObjectExpression | 4
+apps/studio/src/renderer/src/sidebar/PagesList.tsx | PageRow | Todo | (BuildHIR::lowerExpression) Expected Identifier, got TSAsExpression key in ObjectExpression | 2
+apps/studio/src/renderer/src/sidebar/TipGrowth.tsx | TipGrowth | Refs | Cannot access refs during render | 1
+apps/studio/src/renderer/src/task-manager/TaskManager.tsx | Totals | UseMemo | Expected the first argument to be an inline function expression | 1
+apps/studio/src/renderer/src/tips/PromptDetail.tsx | PromptDetail | Suppression | React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled | 1
+apps/studio/src/renderer/src/topbar/slots.ts | useFillWindowBar | Refs | Cannot access refs during render | 4
+packages/chat-ui/src/MorphGlyph.tsx | MorphGlyph | Suppression | React Compiler has skipped optimizing this component because one or more React ESLint rules were disabled | 1
+packages/git-ui/src/GitStatusPill.tsx | DropdownControl | Todo | (BuildHIR::lowerStatement) Handle TryStatement without a catch clause | 1
+packages/git-ui/src/GitStatusPill.tsx | GitStatusPill | Refs | Cannot access refs during render | 13

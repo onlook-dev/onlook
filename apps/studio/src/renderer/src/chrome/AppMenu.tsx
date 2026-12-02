@@ -74,6 +74,7 @@ export function AppMenuView({
     // Full window: the menu's light dismiss only sees a click that lands in this page.
     expansion: { claim: () => expansion.claim({ kind: 'full' }), release: expansion.release },
   });
+  const { triggerRef } = menu;
   const hover = useHoverExpansion();
   const [pointer, setPointer] = useState<'rest' | 'hover' | 'press'>('rest');
   const [isFocusVisible, setIsFocusVisible] = useState(false);
@@ -94,7 +95,7 @@ export function AppMenuView({
         onOpenChange={hover.onOpenChange}
       >
         <button
-          ref={menu.triggerRef}
+          ref={triggerRef}
           type="button"
           aria-label={t('rail.logoMenu.label')}
           aria-haspopup="menu"
