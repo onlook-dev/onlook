@@ -38,7 +38,7 @@ export function createPreviewDemand(
   type RestoreOwner = { retired: Set<string>; retained?: Set<string> };
   type Restoring = { request: ArtifactPreviewRequest; operation: Operation };
   type Catalog = { phase: 'ready'; saved: Map<string, SavedPreview>; bytes: number; pending: Map<string, Restoring> };
-  type Lifecycle = { phase: 'cold' | 'loading'; owner: RestoreOwner } | Catalog | { phase: 'disposed' };
+  type Lifecycle = { phase: 'cold' | 'loading'; owner: RestoreOwner } | Catalog;
   const entries = new Map<string, Entry>();
   const pictures = new Map<string, { request: ArtifactPreviewRequest; picture: Picture; order: number }>();
   const queue = new Set<Entry>();
@@ -52,7 +52,6 @@ export function createPreviewDemand(
   let pictureBytes = 0;
   let entryBytes = 0;
   const cancelled = (operation: Operation): boolean => operation.phase === 'cancelled';
-  const disposed = (): boolean => lifecycle.phase === 'disposed';
 
   function release(picture: Picture | undefined): void {
     if (picture === undefined) return;
@@ -110,8 +109,12 @@ export function createPreviewDemand(
       cancel(entry.operation);
       queue.delete(entry);
       entries.delete(key);
-      clearEntryPicture(entry);
+      const dropped = entry.picture;
+      entryBytes -= dropped?.blob.size ?? 0;
+      entry.picture = undefined;
+      // Told, then released: an object URL revoked before its listener repaints dies under an <img> still loading it.
       for (const listener of entry.listeners) listener(shown(entry.request, READING));
+      release(dropped);
     }
   }
 
@@ -123,16 +126,18 @@ export function createPreviewDemand(
   }
 
   function send(entry: Entry, added?: (state: PreviewState) => void): void {
+    let dropped: Picture | undefined;
     if (entry.state.outcome !== 'ready') {
       const fallback = pictures.get(pageKeyOf(entry.request))?.picture;
       if (entry.picture !== fallback) {
         entryBytes -= entry.picture?.blob.size ?? 0;
-        release(entry.picture);
+        dropped = entry.picture;
         entry.picture = fallback;
         if (fallback !== undefined) { fallback.owners += 1; entryBytes += fallback.blob.size; }
       }
     }
     for (const listener of added === undefined ? entry.listeners : [added]) listener(shown(entry.request, entry.state));
+    release(dropped);
   }
 
   function changed(): void {
@@ -208,8 +213,7 @@ export function createPreviewDemand(
     if (storage === undefined || lifecycle.phase !== 'cold') return;
     const owner = lifecycle.owner;
     lifecycle = { phase: 'loading', owner };
-    void Promise.resolve().then(() => disposed() ? [] : storage.load()).then((saved) => {
-      if (disposed()) return;
+    void Promise.resolve().then(() => storage.load()).then((saved) => {
       const catalog: Catalog = { phase: 'ready', saved: new Map(), bytes: 0, pending: new Map() };
       for (const held of saved.slice(-LIMIT).reverse()) {
         if (!(held?.blob instanceof Blob) || held.blob.type !== 'image/png' ||
@@ -226,7 +230,6 @@ export function createPreviewDemand(
       lifecycle = catalog;
       for (const held of pictures.values()) keepSaved(held.request, held.picture.blob);
     }).catch(() => {}).finally(() => {
-      if (disposed()) return;
       if (lifecycle.phase === 'loading') lifecycle = { phase: 'ready', saved: new Map(), bytes: 0, pending: new Map() };
       for (const entry of entries.values()) if (entry.listeners.size > 0) hydrate(entry.request);
       for (const cover of covers) hydrate(cover.request);
@@ -284,7 +287,7 @@ export function createPreviewDemand(
   }
 
   function drain(): void {
-    while (!disposed() && running < 2 && queue.size > 0) {
+    while (running < 2 && queue.size > 0) {
       const entry = queue.values().next().value!;
       queue.delete(entry);
       if (entry.listeners.size === 0) continue;
@@ -323,7 +326,6 @@ export function createPreviewDemand(
     peek(request: ArtifactPreviewRequest): PreviewState { return shown(request, entries.get(keyOf(request))?.state ?? READING); },
     poster: posterOf,
     cover(request: ArtifactPreviewRequest, listener: () => void): () => void {
-      if (disposed()) return () => {};
       const cover = { request, listener };
       covers.add(cover);
       hydrate(request);
@@ -363,7 +365,6 @@ export function createPreviewDemand(
       };
     },
     watch(request: ArtifactPreviewRequest, listener: (state: PreviewState) => void): () => void {
-      if (disposed()) return () => {};
       const key = keyOf(request);
       let entry = entries.get(key);
       if (entry === undefined) {
@@ -412,6 +413,7 @@ export function createPreviewDemand(
         release(held.picture);
         dropped.push(key);
       }
+      // Always, even with nothing held here: a deleted artifact's own picture may still be on disk from an earlier launch.
       changed();
       for (const key of dropped) announce(key);
       resetEntries(artifactId);
@@ -428,33 +430,23 @@ export function createPreviewDemand(
         for (const held of lifecycle.saved.values()) drop(held.request.artifactId);
         for (const pending of lifecycle.pending.values()) drop(pending.request.artifactId);
       }
+      // Nothing to converge once the catalog is ready and the listing took nothing away: every listing
+      // calls this, and each write rebuilds the whole saved set.
+      if (absent.size === 0 && lifecycle.phase !== 'ready') changed();
       for (const artifactId of absent) this.forget(artifactId);
-      changed();
     },
     retry(request: ArtifactPreviewRequest): void {
       const entry = entries.get(keyOf(request));
       if (entry === undefined || entry.operation.phase !== 'settled') return;
-      clearEntryPicture(entry);
+      const dropped = entry.picture;
+      entryBytes -= dropped?.blob.size ?? 0;
+      entry.picture = undefined;
       entry.state = READING;
       entry.operation = { phase: 'queued' };
       send(entry);
+      release(dropped);
       if (entry.listeners.size > 0) queue.add(entry);
       drain();
-    },
-    dispose(): void {
-      writer?.dispose();
-      if (lifecycle.phase === 'ready') for (const pending of lifecycle.pending.values()) cancel(pending.operation);
-      lifecycle = { phase: 'disposed' };
-      for (const asking of askingHeld.values()) cancel(asking.operation);
-      askingHeld.clear();
-      for (const entry of entries.values()) { cancel(entry.operation); release(entry.picture); entry.picture = undefined; }
-      entries.clear();
-      queue.clear();
-      covers.clear();
-      for (const held of pictures.values()) release(held.picture);
-      pictures.clear();
-      pictureBytes = 0;
-      entryBytes = 0;
     },
   };
 }

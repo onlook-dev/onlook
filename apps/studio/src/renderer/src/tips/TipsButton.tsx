@@ -1,6 +1,6 @@
 import { Button } from '@astryxdesign/core/Button';
 import { mergeRefs } from '@astryxdesign/core/utils';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { useShortcut } from '../shortcuts/useShortcut.js';
 import { t } from '@studio/i18n';
 import { GlyphTips } from '../icons/glyphs.js';
@@ -39,9 +39,11 @@ export function TipsButton({
 }): React.JSX.Element {
   const hasOpened = useTipsStore((s) => s.hasOpened);
   const visibilityRef = useAnimationVisibility<HTMLSpanElement>();
+  const bloomRef = useRef<HTMLSpanElement | null>(null);
   const animationRef = useCallback((ring: HTMLSpanElement | null) => {
-    if (ring === null || !(ring.previousElementSibling instanceof HTMLElement)) return;
-    return startTipsShimmer(ring, ring.previousElementSibling);
+    const bloom = bloomRef.current;
+    if (ring === null || bloom === null) return;
+    return startTipsShimmer(ring, bloom);
   }, []);
   const ringRef = useMemo(() => mergeRefs(visibilityRef, animationRef), [visibilityRef, animationRef]);
   return (
@@ -76,10 +78,10 @@ export function TipsButton({
       {hasOpened ? null : (
         <>
           {/* Behind the pill: the bloom swells past its edge while the lights run. */}
-          <span className="tips-pill-bloom" aria-hidden="true" />
+          <span ref={bloomRef} className="tips-pill-bloom" aria-hidden="true" />
           <span ref={ringRef} className="tips-pill-ring" aria-hidden="true">
             <span className="tips-pill-light" />
-            <span className="tips-pill-light is-counter" />
+            <span className="tips-pill-light" />
           </span>
         </>
       )}

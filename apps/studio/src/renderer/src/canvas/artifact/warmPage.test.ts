@@ -18,7 +18,7 @@ function demandFor(read: Parameters<typeof createPreviewDemand>[0]) {
   demands.push(demand);
   return demand;
 }
-afterEach(() => { for (const demand of demands.splice(0)) demand.dispose(); });
+afterEach(() => { for (const demand of demands.splice(0)) demand.retain([]); });
 
 const PAGES: CanvasDoc['pages'] = {
   one: { id: 'one', name: 'One', order: 0 },

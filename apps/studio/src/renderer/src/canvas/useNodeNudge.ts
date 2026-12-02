@@ -18,6 +18,8 @@ const DIRECTION: Record<string, readonly [number, number]> = {
 /** Arrow keys move the selected nodes a pixel, ⇧ ten, as in a design tool. */
 export function useNodeNudge(): void {
   useEffect(() => {
+    // Capture phase, and its own listener: ⌘Z or Delete mid-burst would act on a document that has not
+    // seen the nudge yet, and the shared shortcut dispatcher can bubble before the listener below.
     const flushBeforeKeyDown = (event: KeyboardEvent): void => {
       if (DIRECTION[event.key] === undefined && !MODIFIERS.has(event.key)) useCanvasStore.getState().flushNudges();
     };

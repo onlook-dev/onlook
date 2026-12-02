@@ -89,7 +89,9 @@ export const FilesView = memo(function FilesView({
   const animationRef = useAnimationVisibility<HTMLDivElement>();
   const onOpenRef = useLatestRef(onOpen);
   const openFile = useCallback((path: string, line?: number) => onOpenRef.current(path, line), [onOpenRef]);
-  const deferred = useDeferredValue(useMemo(() => ({ query, names, contents }), [query, names, contents]));
+  // One deferred object, never a field beside it: "No matches" read from this render while the results
+  // were still a render behind, so a query that matches flashed its empty state first.
+  const deferred = useDeferredValue(useMemo(() => ({ query, names, contents, isSearching }), [query, names, contents, isSearching]));
   const suggestedId = useId();
   const [isSuggestedOpen, setSuggestedOpen] = useState(true);
   const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map());
@@ -105,7 +107,7 @@ export const FilesView = memo(function FilesView({
     componentFile,
     ...(relatedFiles === undefined ? {} : { related: relatedFiles }),
   }), [inScope, mappedFile, componentFile, relatedFiles]);
-  const nothingFound = isSearch && !isSearching && scopedNames.length === 0 && scopedContents.length === 0;
+  const nothingFound = isSearch && !deferred.isSearching && scopedNames.length === 0 && scopedContents.length === 0;
 
   const toggle = useCallback((path: string, isOpen: boolean): void => {
     setOverrides((current) => {
@@ -217,7 +219,7 @@ export const FilesView = memo(function FilesView({
       </HStack>
 
       <VStack ref={scrollerRef} gap={0} data-testid="code-files-content" style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative' }}>
-      {isSearching && (
+      {deferred.isSearching && (
         <Text type="supporting" color="secondary" style={{ padding: 'var(--spacing-2)' }}>
           {t('code.files.searching')}
         </Text>
@@ -381,15 +383,19 @@ const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen
     if (tree === null || scroller === null) return;
     const measure = (): void => setScrollMargin(tree.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop);
     measure();
+    // The tree too, not the scroller alone: anything above the tree inside the scroller moves it without resizing the scroller.
     const observer = new ResizeObserver(measure);
     observer.observe(scroller);
+    observer.observe(tree);
     return () => observer.disconnect();
   }, [scrollerRef]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollerRef.current,
     getItemKey: (index) => rows[index]?.path ?? index,
-    estimateSize: () => 32,
+    // The row's own height: every row is measured, so an estimate above it shrinks the scrollable
+    // height row by row as the list is scrolled, and the thumb drifts under the pointer.
+    estimateSize: () => ROW.minHeight,
     overscan: 6,
     scrollMargin,
     initialRect: { width: 0, height: 600 },

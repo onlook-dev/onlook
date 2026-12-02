@@ -326,7 +326,7 @@ it('restores page images on a renderer reload and forgets deleted artifacts', as
   const deletedCover = afterDeletion.cover(request, () => {});
   await tick();
   expect(afterDeletion.peek(request)).toEqual({ outcome: 'reading' });
-  cover(); deletedCover(); first.dispose(); reloaded.dispose(); afterDeletion.dispose();
+  cover(); deletedCover(); first.retain([]); reloaded.retain([]); afterDeletion.retain([]);
 });
 
 it('does not replace the shared fallback with an older request that finishes late', async () => {
@@ -447,7 +447,7 @@ it('publishes a decoded object URL immediately without waiting for an idle Blob 
   expect(Object.keys(picture).sort()).toEqual(['blob', 'request']);
   expect(picture.blob.type).toBe('image/png');
   expect(await picture.blob.text()).toBe('foo');
-  stop(); demand.dispose();
+  stop(); demand.retain([]);
   expect(resources.revoked).toEqual(resources.created);
 });
 
@@ -465,7 +465,7 @@ it('coalesces a burst of ready pages into one idle snapshot of Blobs', async () 
   expect(saved.writes[0]!.every((picture) => picture.blob instanceof Blob)).toBe(true);
   saved.hide();
   expect(saved.writes).toHaveLength(1);
-  stops.forEach((stop) => stop()); demand.dispose();
+  stops.forEach((stop) => stop()); demand.retain([]);
 });
 
 it('cancels an unobserved decode without publishing or leaking its object URL', async () => {
@@ -481,7 +481,7 @@ it('cancels an unobserved decode without publishing or leaking its object URL', 
   expect(states).toEqual(['reading']);
   expect(demand.poster(request)).toBeUndefined();
   expect(resources.revoked).toEqual(resources.created);
-  demand.dispose();
+  demand.retain([]);
   expect(resources.revoked).toHaveLength(1);
 });
 
@@ -503,7 +503,7 @@ it('fences an invalidated decode while the replacement request owns the same pag
   await tick();
   expect(demand.poster(replacement)).toBe(image);
   expect(resources.revoked).toEqual([resources.created[0]!]);
-  first(); second(); demand.dispose();
+  first(); second(); demand.retain([]);
   expect(resources.revoked).toEqual(resources.created);
 });
 
@@ -521,7 +521,7 @@ it('keeps a shared held decode until its last cover releases it', async () => {
   expect(reads).toBe(1);
   expect(demand.poster(request)).toBe(resources.created[0]);
   expect(resources.revoked).toEqual([]);
-  second(); demand.forget(request.artifactId); demand.dispose();
+  second(); demand.forget(request.artifactId); demand.retain([]);
   expect(resources.revoked).toEqual(resources.created);
 });
 
@@ -543,7 +543,7 @@ it('retires a released held decode without clearing the replacement held owner',
   decodes[1]!();
   await tick();
   expect(demand.poster(request)).toBe(resources.created[1]);
-  second(); third(); demand.dispose();
+  second(); third(); demand.retain([]);
   expect(resources.revoked).toEqual(resources.created);
 });
 
@@ -556,7 +556,7 @@ it('settles decode failures and releases both render queue slots', async () => {
   await tick();
   expect(requests.map((input) => demand.peek(input).outcome)).toEqual(['unavailable', 'unavailable', 'ready']);
   expect(resources.revoked).toEqual(resources.created.slice(0, 2));
-  stops.forEach((stop) => stop()); demand.dispose();
+  stops.forEach((stop) => stop()); demand.retain([]);
   expect(resources.revoked).toEqual(resources.created);
 });
 
@@ -574,7 +574,7 @@ it('does not revoke an older ready entry when its shared page fallback is replac
   expect(resources.revoked).toEqual([]);
   demand.invalidate(request.artifactId);
   expect(resources.revoked).toEqual([original!]);
-  stop(); release(); demand.dispose();
+  stop(); release(); demand.retain([]);
   expect(resources.revoked).toEqual(resources.created);
 });
 
@@ -593,7 +593,7 @@ it('does not restore or persist an artifact deleted while durable reload was pen
   expect(resources.created).toEqual([]);
   saved.hide();
   expect(saved.writes).toEqual([[]]);
-  cover(); demand.dispose();
+  cover(); demand.retain([]);
 });
 
 it('never overwrites a newer ready page with a reload picture still decoding', async () => {
@@ -613,22 +613,22 @@ it('never overwrites a newer ready page with a reload picture still decoding', a
   await tick();
   expect(demand.poster(replacement)).toBe(image);
   expect(resources.revoked).toEqual([resources.created[0]!]);
-  stop(); cover(); demand.dispose();
+  stop(); cover(); demand.retain([]);
 });
 
-it('cancels queued and decoding operations on disposal and releases each URL once', async () => {
+it('cancels queued and decoding operations when the listing drops every artifact, releasing each URL once', async () => {
   const decodes: (() => void)[] = [];
   const resources = managedImages(() => new Promise<void>((resolve) => decodes.push(resolve)));
   let reads = 0;
   const demand = createDemand(async () => { reads += 1; return ready; }, undefined, undefined, resources.images);
-  const stops = [0, 1, 2].map((index) => demand.watch({ ...request, pagePath: `pages/dispose-${index}.html` }, () => {}));
+  const stops = [0, 1, 2].map((index) => demand.watch({ ...request, pagePath: `pages/dropped-${index}.html` }, () => {}));
   await tick();
-  demand.dispose();
+  demand.retain([]);
   decodes.forEach((decode) => decode());
   await tick();
   expect(reads).toBe(2);
   expect(resources.revoked).toEqual(resources.created);
-  stops.forEach((stop) => stop()); demand.dispose();
+  stops.forEach((stop) => stop());
   expect(resources.revoked).toHaveLength(2);
 });
 
@@ -647,7 +647,7 @@ it('bounds idle persistence by Blob bytes instead of object URL length', async (
   const pictures = saved.writes[0]!;
   expect(pictures.map((picture) => picture.request)).toEqual(requests.slice(1));
   expect(pictures.reduce((bytes, picture) => bytes + picture.blob.size, 0)).toBe(4 * 1024 * 1024);
-  stops.forEach((stop) => stop()); demand.dispose();
+  stops.forEach((stop) => stop()); demand.retain([]);
 });
 
 it('revokes an evicted URL only after its entry and shared page both let go', async () => {
@@ -659,7 +659,7 @@ it('revokes an evicted URL only after its entry and shared page both let go', as
     stop();
   }
   expect(resources.revoked).toEqual(resources.created.slice(0, 4));
-  demand.dispose();
+  demand.retain([]);
   expect(new Set(resources.revoked).size).toBe(100);
   expect(resources.revoked).toHaveLength(100);
 });
@@ -676,7 +676,7 @@ it('cancels a read before dispatch and lets a later watch own a fresh attempt', 
   await tick();
   expect(reads).toBe(1);
   expect(demand.peek(request).outcome).toBe('ready');
-  again(); demand.dispose();
+  again(); demand.retain([]);
 });
 
 it('does not remember a synchronous held-bridge refusal as a permanent miss', async () => {
@@ -692,7 +692,7 @@ it('does not remember a synchronous held-bridge refusal as a permanent miss', as
   await tick();
   expect(reads).toBe(2);
   expect(demand.poster(request)).toBe(resources.created[0]);
-  first(); second(); demand.dispose();
+  first(); second(); demand.retain([]);
 });
 
 it('loads durable Blobs only on demand and decodes only the requested page', async () => {
@@ -723,7 +723,7 @@ it('loads durable Blobs only on demand and decodes only the requested page', asy
   expect(resources.created).toHaveLength(2);
   expect(saved.writes[0]!.map((held) => held.request)).toEqual([requests[1]!, requests[2]!, requests[0]!, fresh]);
   expect(saved.writes[0]!.every((held) => held.blob instanceof Blob)).toBe(true);
-  first(); stop(); demand.dispose();
+  first(); stop(); demand.retain([]);
 });
 
 it('does not decode a loaded page whose demand was released before the catalog arrived', async () => {
@@ -744,7 +744,7 @@ it('does not decode a loaded page whose demand was released before the catalog a
   expect(loads).toBe(1);
   expect(demand.poster(request)).toBe(resources.created[0]);
   expect(resources.created).toHaveLength(1);
-  again(); demand.dispose();
+  again(); demand.retain([]);
 });
 
 it('lets a replacement restore decode keep ownership when a cancelled decode settles late', async () => {
@@ -766,7 +766,7 @@ it('lets a replacement restore decode keep ownership when a cancelled decode set
   decodes[1]!();
   await tick();
   expect(demand.poster(request)).toBe(resources.created[1]);
-  second(); third(); demand.dispose();
+  second(); third(); demand.retain([]);
   expect(resources.revoked).toEqual(resources.created);
 });
 
@@ -788,7 +788,7 @@ it('resumes a deferred snapshot after a pending catalog load without dropping un
   saved.hide();
   expect(saved.writes[0]!.map((held) => held.request)).toEqual([untouched, request]);
   expect(resources.created).toHaveLength(1);
-  stop(); demand.dispose();
+  stop(); demand.retain([]);
 });
 
 it('keeps an undecoded durable page as a held fallback across a content edit without promoting its revision', async () => {
@@ -808,6 +808,47 @@ it('keeps an undecoded durable page as a held fallback across a content edit wit
   await tick();
   expect(demand.peek(next)).toEqual({ outcome: 'unavailable', image });
   expect(demand.poster(next)).toBeUndefined();
-  cover(); stop(); demand.dispose();
+  cover(); stop(); demand.retain([]);
   expect(resources.revoked).toEqual([image]);
+});
+
+it('tells a listener its picture is gone before revoking the URL it is still showing', async () => {
+  const resources = managedImages();
+  const demand = createDemand(async () => ready, undefined, undefined, resources.images);
+  const liveWhenTold: boolean[] = [];
+  const stop = demand.watch(request, (state) => {
+    if (state.outcome === 'reading') liveWhenTold.push(!resources.revoked.includes(resources.created[0]!));
+  });
+  await tick();
+  expect(demand.peek(request)).toEqual({ outcome: 'ready', image: resources.created[0] });
+  liveWhenTold.length = 0;
+
+  demand.invalidate(request.artifactId);
+  expect(liveWhenTold).toEqual([true]);
+  expect(resources.revoked).toEqual([]);
+
+  demand.retain([]);
+  expect(resources.revoked).toEqual([resources.created[0]!]);
+  stop();
+});
+
+it('keeps a retried page readable until its listener has been told the read restarted', async () => {
+  const resources = managedImages();
+  let reads = 0;
+  const demand = createDemand(async () => {
+    reads += 1;
+    return reads === 1 ? ready : { outcome: 'unavailable' };
+  }, undefined, undefined, resources.images);
+  const liveWhenTold: boolean[] = [];
+  const stop = demand.watch(request, (state) => {
+    if (state.outcome === 'reading') liveWhenTold.push(!resources.revoked.includes(resources.created[0]!));
+  });
+  await tick();
+  liveWhenTold.length = 0;
+
+  demand.retry(request);
+  expect(liveWhenTold).toEqual([true]);
+  await tick();
+  expect(demand.peek(request).outcome).toBe('unavailable');
+  stop(); demand.retain([]);
 });

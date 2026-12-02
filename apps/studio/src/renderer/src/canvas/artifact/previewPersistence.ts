@@ -22,7 +22,7 @@ export const previewSchedule: PreviewSchedule = {
 };
 
 export function createPreviewWriter(storage: PreviewStorage, snapshot: () => SavedPreview[], schedule: PreviewSchedule) {
-  type State = { phase: 'clean' | 'retry' | 'disposed' } |
+  type State = { phase: 'clean' | 'retry' } |
     { phase: 'scheduled'; cancel: () => void } | { phase: 'writing'; version: number };
   let state: State = { phase: 'clean' };
   let version = 0;
@@ -44,20 +44,15 @@ export function createPreviewWriter(storage: PreviewStorage, snapshot: () => Sav
     }
   }
 
-  const stopPagehide = schedule.pagehide(flush);
+  schedule.pagehide(flush);
   function changed(): void {
-    if (state.phase === 'disposed' || state.phase === 'scheduled') return;
+    if (state.phase === 'scheduled') return;
     state = { phase: 'scheduled', cancel: schedule.idle(flush) };
   }
 
   return {
     changed,
     resume(): void { if (state.phase === 'retry') changed(); },
-    dispose(): void {
-      flush();
-      state = { phase: 'disposed' };
-      stopPagehide();
-    },
   };
 }
 

@@ -1,65 +1,83 @@
+import '../../testing/dom.js';
 import { expect, it, spyOn } from 'bun:test';
-import * as React from 'react';
-import type { ContextMenu } from '@astryxdesign/core/ContextMenu';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import type { CanvasDoc } from '@studio/events';
 
 import { useCanvasStore } from '../store.js';
 import { CanvasNodeMenu } from './CanvasNodeMenu.js';
 
-function menu(isOpen: boolean) {
-  const changes: unknown[] = [];
-  const spies = [
-    spyOn(React, 'useState').mockImplementation(() => [isOpen, (next: unknown) => { changes.push(next); }]),
-    spyOn(React, 'useRef').mockImplementation(() => ({ current: null })),
-    spyOn(React, 'useEffect').mockImplementation(() => {}),
-    spyOn(React, 'useInsertionEffect').mockImplementation(() => {}),
-  ];
+const NODE_ID = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
+
+const doc = (): CanvasDoc => ({
+  schemaVersion: 1,
+  docId: 'canvas-node-menu',
+  revision: 1,
+  pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 } },
+  nodes: {
+    [NODE_ID]: {
+      id: NODE_ID, pageId: 'pg_main', kind: 'browser', name: 'Frame 01',
+      x: 0, y: 0, width: 1280, height: 800, order: 0, content: { homeUrl: 'http://localhost:3000/' },
+    },
+  },
+});
+
+function openMenu(trigger: Element): void {
+  trigger.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 40 }));
+}
+
+const items = (): Element[] => [...document.querySelectorAll('[role="menuitem"]')];
+
+async function mounted(run: (trigger: Element) => Promise<void>): Promise<void> {
+  const previous = { doc: useCanvasStore.getState().doc, selectedNodeIds: useCanvasStore.getState().selectedNodeIds };
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
   try {
-    const element = CanvasNodeMenu({ nodeId: 'frame', children: <span data-testid="trigger" /> }) as React.ReactElement<React.ComponentProps<typeof ContextMenu>>;
-    return { props: element.props, changes };
+    useCanvasStore.setState({ doc: doc(), selectedNodeIds: [NODE_ID] });
+    await act(async () => root.render(
+      <CanvasNodeMenu nodeId={NODE_ID} readZoom={() => 1}><span data-testid="trigger" /></CanvasNodeMenu>,
+    ));
+    const trigger = container.querySelector('[data-testid="trigger"]');
+    if (trigger === null) throw new Error('The node menu rendered no trigger');
+    await run(trigger);
   } finally {
-    for (const spy of spies) spy.mockRestore();
+    await act(async () => root.unmount());
+    container.remove();
+    useCanvasStore.setState(previous);
   }
 }
 
-it('mounts node menu contents only while open, including after reopening', () => {
-  for (const isOpen of [false, true, false, true]) {
-    const { props } = menu(isOpen);
-    if (isOpen) {
-      expect(React.isValidElement(props.menuContent)).toBe(true);
-      expect((props.menuContent as React.ReactElement<{ nodeId: string; isMenuOpen: boolean }>).props).toEqual({
-        nodeId: 'frame', isMenuOpen: true,
-      });
-    } else {
-      expect(props.menuContent).toBeNull();
+it('holds no menu items until the menu is opened, and drops them again on every close', async () => {
+  await mounted(async (trigger) => {
+    expect(items()).toHaveLength(0);
+    for (const round of [1, 2]) {
+      await act(async () => openMenu(trigger));
+      expect(items().length, `round ${String(round)} opened`).toBeGreaterThan(0);
+      await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(items(), `round ${String(round)} closed`).toHaveLength(0);
     }
-    expect(props.menuWidth).toBe(200);
-    expect(React.isValidElement(props.children)).toBe(true);
-  }
+  });
 });
 
-it('claims an unselected node on opening, preserves an existing multi-selection, and never selects on closing', () => {
-  const previousIds = useCanvasStore.getState().selectedNodeIds;
-  const previousSelect = useCanvasStore.getState().selectFrame;
+it('claims an unselected node on opening, preserves an existing multi-selection, and never selects on closing', async () => {
   const select = spyOn(useCanvasStore.getState(), 'selectFrame').mockImplementation(() => {});
   try {
-    useCanvasStore.setState({ selectedNodeIds: ['other'] });
-    const opened = menu(false);
-    opened.props.onOpenChange?.(true);
-    expect(opened.changes).toEqual([true]);
-    expect(select).toHaveBeenCalledWith('frame', false);
-    select.mockClear();
+    await mounted(async (trigger) => {
+      useCanvasStore.setState({ selectedNodeIds: ['other'] });
+      await act(async () => openMenu(trigger));
+      expect(select).toHaveBeenCalledWith(NODE_ID, false);
 
-    useCanvasStore.setState({ selectedNodeIds: ['frame', 'other'] });
-    menu(false).props.onOpenChange?.(true);
-    expect(select).not.toHaveBeenCalled();
-    expect(useCanvasStore.getState().selectedNodeIds).toEqual(['frame', 'other']);
+      select.mockClear();
+      await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(select).not.toHaveBeenCalled();
 
-    const closed = menu(true);
-    closed.props.onOpenChange?.(false);
-    expect(closed.changes).toEqual([false]);
-    expect(select).not.toHaveBeenCalled();
+      useCanvasStore.setState({ selectedNodeIds: [NODE_ID, 'other'] });
+      await act(async () => openMenu(trigger));
+      expect(select).not.toHaveBeenCalled();
+      expect(useCanvasStore.getState().selectedNodeIds).toEqual([NODE_ID, 'other']);
+    });
   } finally {
     select.mockRestore();
-    useCanvasStore.setState({ selectedNodeIds: previousIds, selectFrame: previousSelect });
   }
 });

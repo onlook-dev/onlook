@@ -83,8 +83,6 @@ it('takes one latest snapshot at idle and cancels that idle on pagehide', async 
   await tick();
   scheduled.hide();
   expect(writes).toHaveLength(1);
-  writer.dispose();
-  expect(scheduled.pagehide.size).toBe(0);
 });
 
 it('starts a deletion write at pagehide even while an older snapshot is still committing', async () => {
@@ -105,7 +103,6 @@ it('starts a deletion write at pagehide even while an older snapshot is still co
   await tick();
   scheduled.hide();
   expect(writes).toHaveLength(2);
-  writer.dispose();
 });
 
 it('keeps failed persistence dirty for pagehide without retry polling', async () => {
@@ -127,7 +124,6 @@ it('keeps failed persistence dirty for pagehide without retry polling', async ()
   scheduled.hide();
   expect(attempts).toBe(2);
   expect(writes).toEqual([[picture]]);
-  writer.dispose();
 });
 
 it('does not let a completed older write consume a newly scheduled change', async () => {
@@ -147,14 +143,12 @@ it('does not let a completed older write consume a newly scheduled change', asyn
   expect(scheduled.idle.size).toBe(1);
   scheduled.flush();
   expect(writes).toEqual([[picture], []]);
-  writer.dispose();
   completions[1]!();
   await tick();
   expect(scheduled.idle.size).toBe(0);
-  expect(scheduled.pagehide.size).toBe(0);
 });
 
-it('retains pending data after a synchronous storage refusal and flushes once on disposal', () => {
+it('retains pending data after a synchronous storage refusal and flushes once at pagehide', () => {
   const scheduled = scheduler();
   let calls = 0;
   const writes: (readonly SavedPreview[])[] = [];
@@ -168,11 +162,10 @@ it('retains pending data after a synchronous storage refusal and flushes once on
     },
   }, () => [picture], scheduled.schedule);
   writer.changed(); scheduled.flush();
-  writer.dispose(); writer.dispose(); writer.changed(); scheduled.hide();
+  scheduled.hide(); scheduled.hide();
   expect(calls).toBe(2);
   expect(writes).toEqual([[picture]]);
   expect(scheduled.idle.size).toBe(0);
-  expect(scheduled.pagehide.size).toBe(0);
 });
 
 it.each(['resolve', 'reject'] as const)('ignores an older write %s while the newer version is still writing', async (outcome) => {
@@ -198,7 +191,6 @@ it.each(['resolve', 'reject'] as const)('ignores an older write %s while the new
   expect(writes.map((write) => write.pictures)).toEqual([[picture], [], []]);
   writes[2]!.resolve();
   await tick();
-  writer.dispose();
 });
 
 it('opens IDB only when used, shares opening, and restores stored Blobs', async () => {
@@ -238,7 +230,6 @@ it('starts a pagehide transaction synchronously once IDB is open', async () => {
   expect(fixture.transactions.map((transaction) => transaction.mode)).toEqual(['readonly', 'readwrite']);
   fixture.transactions[1]!.oncomplete!();
   await tick();
-  writer.dispose();
 });
 
 it.each(['onversionchange', 'onclose'] as const)('does not reuse a closed IDB connection after %s', async (event) => {
