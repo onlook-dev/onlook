@@ -1,16 +1,43 @@
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { basename, join } from 'node:path';
+import { afterAll, afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import type { AppLike } from './index.js';
 
 const { resetIdentityCache } = await import('../identity/store.js');
 const { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } = await import('../log/index.js');
 const { capture, flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } =
   await import('./index.js');
-const { batchGrant, enforceCap, outboxDir, pendingBatches, readBatch, removeBatch, resetOutboxForTesting, writeBatch } = await import('./outbox.js');
+const { batchGrant, enforceCap, outboxDir, pendingBatches, pendingBatchesAsync, readBatch, removeBatch, resetOutboxForTesting, writeBatch } = await import('./outbox.js');
 
 const GRANT = 'a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6';
+
+it('lists startup batches asynchronously in the same capture order', async () => {
+  mkdirSync(outboxDir(), { recursive: true });
+  writeFileSync(join(outboxDir(), 'b.json'), '{}');
+  writeFileSync(join(outboxDir(), 'a.json'), '{}');
+  writeFileSync(join(outboxDir(), 'ignored.tmp'), '');
+  expect(await pendingBatchesAsync()).toEqual(pendingBatches());
+  expect((await pendingBatchesAsync()).map((path) => path.split(/[\\/]/).at(-1))).toEqual(['a.json', 'b.json']);
+});
+
+it('keeps the original outbox root when an asynchronous directory read finishes after the root changes', async () => {
+  const directory = outboxDir();
+  const listing = Promise.withResolvers<string[]>();
+  const readDirectory = spyOn(fsPromises, 'readdir').mockImplementation((() => listing.promise) as unknown as typeof fsPromises.readdir);
+  try {
+    const pending = pendingBatchesAsync();
+    expect(readDirectory).toHaveBeenCalledWith(directory);
+    process.env['STUDIO_STATE_ROOT'] = makeRoot('replacement');
+    expect(outboxDir()).not.toBe(directory);
+    listing.resolve(['b.json', 'ignored.tmp', 'a.json']);
+    expect(await pending).toEqual([join(directory, 'a.json'), join(directory, 'b.json')]);
+  } finally {
+    listing.resolve([]);
+    readDirectory.mockRestore();
+  }
+});
 
 const made: string[] = [];
 
@@ -221,6 +248,51 @@ describe('write-ahead', () => {
 });
 
 describe('overlapping flushes', () => {
+  it('keeps capture order and saved event identity when startup enumeration finishes during a flush', async () => {
+    const listing = Promise.withResolvers<string[]>();
+    const readDirectory = spyOn(fsPromises, 'readdir').mockImplementation((() => listing.promise) as unknown as typeof fsPromises.readdir);
+    const sending = Promise.withResolvers<void>();
+    try {
+      initTelemetry();
+      answers = ['offline'];
+      await flush();
+      const savedPaths = pendingBatches();
+      expect(savedPaths).toHaveLength(1);
+      const saved = readBatch(savedPaths[0]!);
+      expect(saved).toBeDefined();
+
+      posted = [];
+      globalThis.fetch = ((_url: string, init: { body: string }) => {
+        posted.push(JSON.parse(init.body));
+        return posted.length === 1
+          ? sending.promise.then(() => new Response('{"status":1}'))
+          : Promise.resolve(new Response('{"status":1}'));
+      }) as unknown as typeof fetch;
+      capture('frame_tool_armed', {});
+      const flushing = flush();
+      const paths = pendingBatches();
+      expect(paths).toHaveLength(2);
+      const fresh = readBatch(paths[1]!);
+      expect(fresh?.map((event) => event.event)).toEqual(['frame_tool_armed']);
+      if (saved === undefined || fresh === undefined) throw new Error('Persisted batches are missing');
+
+      listing.resolve(savedPaths.map((path) => basename(path)));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(posted.map((request) => request.batch)).toEqual([saved]);
+
+      sending.resolve();
+      await flushing;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(posted.map((request) => request.batch)).toEqual([saved, fresh]);
+      expect(pendingBatches()).toEqual([]);
+    } finally {
+      listing.resolve([]);
+      sending.resolve();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      readDirectory.mockRestore();
+    }
+  });
+
   it('a third caller arriving mid-pass still gets its own batch sent (ONL-2343 review)', async () => {
     initTelemetry();
     let release = (): void => {};

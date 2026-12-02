@@ -1,6 +1,7 @@
 import { useCallback, useMemo } from 'react';
 import { scheduleFrameReload } from './frame/reloadRequests.js';
 import { CanvasNotice } from './CanvasNotice.js';
+import { CanvasReady } from './CanvasReady.js';
 import { NOTICE_RISE_MS, showStageNotice } from '../notifications/stageNotice.js';
 import type { RunIntent } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
@@ -407,6 +408,7 @@ export function Canvas({
   useSelectionMappingRequest();
   // In the store, not `useNodesState`: a guest's load and a user's drag would race two copies.
   const nodes = useCanvasStore((state) => state.nodes);
+  const docId = useCanvasStore((state) => state.doc?.docId ?? null);
   const onNodesChange = useCanvasStore((state) => state.onNodesChange);
   const hoverNode = useCanvasStore((state) => state.hoverNode);
   const tool = useCanvasStore((state) => state.tool);
@@ -831,6 +833,7 @@ export function Canvas({
       >
         {/* No `<Background>`: it paints its own full-bleed fill over the container (ONL-1814). */}
         <SnapGuides />
+        <CanvasReady key={docId} docId={docId} nodes={nodes} />
         <NodeMeasure />
         <DuplicateDragPreviews />
         <ResizeReadout />

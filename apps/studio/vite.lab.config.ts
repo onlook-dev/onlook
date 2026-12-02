@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
-import react from '@vitejs/plugin-react';
+import { studioReact } from './build/react.js';
 
 // Plain Vite, not electron-vite: a "web" mode in `electron.vite.config.ts` would
 // put the design lab in the path of every real build.
@@ -13,7 +13,7 @@ export default defineConfig({
   resolve: {
     alias: { '@renderer': resolve(import.meta.dirname, 'src/renderer/src') },
   },
-  plugins: [react()],
+  plugins: [studioReact()],
   // The lab draws the cloud build: its bridge already stubs a signed-in account, so the account slot renders.
   define: { 'import.meta.env.RENDERER_VITE_ONLOOK_CLOUD': JSON.stringify('true') },
   server: {

@@ -79,6 +79,7 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
   /* The list grows the menu upward, so rows slide under a pointer that never moved; they take no hover until it does. */
   const [shifted, setShifted] = useState(false);
   const { parts, capture } = useExpandMotion(expanded);
+  const { label: labelRef, summary: summaryRef, chevron: chevronRef, list: motionListRef } = parts;
   const toggle = (): void => { capture(); setShifted(true); setExpanded(!expanded); };
   /* `useListFocus` consumes Escape whether or not it is given somewhere to send it, and the popover's own dismissal skips a consumed key (ONL-3181). */
   const { listRef, handleKeyDown } = useListFocus<HTMLDivElement>({ itemSelector: '[role="menuitem"]:not([inert] *)', onEscape: onDismiss });
@@ -113,14 +114,14 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
         })}
         <div style={{ margin: '10px var(--spacing-2)', height: 1, background: 'var(--color-overlay-pressed)' }} />
         {inventory?.unavailable ? <div role="status" style={{ ...DETAIL_TEXT, padding: 'var(--spacing-2)', color: GRAY }}>{t('chat.connectors.unavailable')}</div> : (
-          <Item as="div" {...(others.length > 0 ? { role: 'menuitem', tabIndex: -1, onClick: toggle, className: 'composer-menu-item', 'aria-expanded': expanded } : {})} label={<span ref={parts.label} data-testid="chat-connectors-other-label" style={{ ...NAME, ...(expanded ? { color: `var(--menu-detail-color, ${GRAY})` } : {}) }}>{t('chat.connectors.menu.other')}</span>} endContent={loading ? <span aria-label={t('chat.connectors.menu.loading')} data-testid="chat-connectors-loading"><Spinner size="sm" shade="subtle" /></span> : <span style={{ ...DETAIL_TEXT, display: 'flex', alignItems: 'center', gap: 2, color: `var(--menu-detail-color, ${GRAY})` }}>
-            <span ref={parts.summary} aria-hidden={expanded || undefined} style={{ display: 'flex', alignItems: 'center', gap: 2, visibility: expanded ? 'hidden' : undefined }}><Fading data-testid="chat-connectors-hint" style={{ maxWidth: hintMax }}>{hint}</Fading>{more !== undefined && <span data-testid="chat-connectors-more" style={{ whiteSpace: 'nowrap', marginInlineStart: 2 }}>{more}</span>}</span>
-            {others.length > 0 && <span ref={parts.chevron} style={{ display: 'inline-flex', transform: expanded ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span>}
+          <Item as="div" {...(others.length > 0 ? { role: 'menuitem', tabIndex: -1, onClick: toggle, className: 'composer-menu-item', 'aria-expanded': expanded } : {})} label={<span ref={labelRef} data-testid="chat-connectors-other-label" style={{ ...NAME, ...(expanded ? { color: `var(--menu-detail-color, ${GRAY})` } : {}) }}>{t('chat.connectors.menu.other')}</span>} endContent={loading ? <span aria-label={t('chat.connectors.menu.loading')} data-testid="chat-connectors-loading"><Spinner size="sm" shade="subtle" /></span> : <span style={{ ...DETAIL_TEXT, display: 'flex', alignItems: 'center', gap: 2, color: `var(--menu-detail-color, ${GRAY})` }}>
+            <span ref={summaryRef} aria-hidden={expanded || undefined} style={{ display: 'flex', alignItems: 'center', gap: 2, visibility: expanded ? 'hidden' : undefined }}><Fading data-testid="chat-connectors-hint" style={{ maxWidth: hintMax }}>{hint}</Fading>{more !== undefined && <span data-testid="chat-connectors-more" style={{ whiteSpace: 'nowrap', marginInlineStart: 2 }}>{more}</span>}</span>
+            {others.length > 0 && <span ref={chevronRef} style={{ display: 'inline-flex', transform: expanded ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span>}
           </span>} data-testid="chat-connectors-other" style={{ paddingInline: 'var(--spacing-2)' }} />
         )}
       </div>
       {/* Shut, the rows stay laid out at no height, so opening the list never changes the menu's width (ONL-3193). */}
-      {others.length > 0 && <div ref={parts.list} inert={!expanded} style={{ flex: '0 1 auto', minHeight: 0, ...(expanded ? { overflowY: 'auto' } : { height: 0, overflow: 'hidden', visibility: 'hidden' }) }} data-testid="chat-connectors-list" data-expanded={expanded ? 'true' : undefined}>{others.map((server) => {
+      {others.length > 0 && <div ref={motionListRef} inert={!expanded} style={{ flex: '0 1 auto', minHeight: 0, ...(expanded ? { overflowY: 'auto' } : { height: 0, overflow: 'hidden', visibility: 'hidden' }) }} data-testid="chat-connectors-list" data-expanded={expanded ? 'true' : undefined}>{others.map((server) => {
         const interactive = known && connectorRowAction(server) !== undefined;
         const recent = recentIds?.has(server.id) === true;
         return <Fragment key={server.id}><Item
