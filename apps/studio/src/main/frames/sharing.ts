@@ -64,26 +64,51 @@ export function watchRendererSharing(check: () => void): () => void {
   };
 }
 
-function joinsProcess(other: SharingContents, pid: number, own: ReadonlySet<number>): boolean {
-  try {
-    if (other.isDestroyed()) return false;
-    return other.mainFrame.framesInSubtree.some((frame) =>
-      !frame.detached && !own.has(frame.frameTreeNodeId) && frame.osProcessId === pid);
-  } catch {
-    // A disposed frame tree holds no renderer, so it is no evidence of sharing: reading it as
-    // shared woke every paused Frame at once when one Frame was deleted (ONL-3455).
-    return false;
-  }
+function joinsProcess(frames: readonly SharingFrame[] | undefined, pid: number, own: ReadonlySet<number>): boolean {
+  // A tree nobody can read holds no renderer, so it is no evidence of sharing (ONL-3455).
+  if (frames === undefined) return false;
+  return frames.some((frame) =>
+    !frame.detached && !own.has(frame.frameTreeNodeId) && frame.osProcessId === pid);
 }
 
-/** A renderer this cannot judge for itself is one it must not leave paused. */
+/** One reading of every renderer, so judging N subjects walks each frame tree once rather than N times (ONL-3455). */
+export interface SharingSurvey {
+  isolated(subject: SharingSubject): boolean;
+}
+
+export function surveyRenderers(all: () => readonly SharingContents[]): SharingSurvey {
+  const everyContents = all();
+  const trees = new Map<SharingContents, readonly SharingFrame[] | undefined>();
+  const framesOf = (contents: SharingContents): readonly SharingFrame[] | undefined => {
+    if (trees.has(contents)) return trees.get(contents);
+    let frames: readonly SharingFrame[] | undefined;
+    try {
+      frames = contents.isDestroyed() ? undefined : contents.mainFrame.framesInSubtree;
+    } catch {
+      frames = undefined;
+    }
+    trees.set(contents, frames);
+    return frames;
+  };
+  return {
+    // A renderer this cannot judge for itself is one it must not leave paused, unlike another's above.
+    isolated(subject) {
+      let pid: number;
+      let own: ReadonlySet<number>;
+      try {
+        pid = subject.getOSProcessId();
+        const frames = framesOf(subject);
+        if (frames === undefined) return false;
+        own = new Set(frames.map((frame) => frame.frameTreeNodeId));
+      } catch {
+        return false;
+      }
+      if (pid <= 0) return false;
+      return !everyContents.some((other) => other !== subject && joinsProcess(framesOf(other), pid, own));
+    },
+  };
+}
+
 export function rendererIsolated(subject: SharingSubject, all: () => readonly SharingContents[]): boolean {
-  try {
-    const pid = subject.getOSProcessId();
-    if (pid <= 0) return false;
-    const own = new Set(subject.mainFrame.framesInSubtree.map((frame) => frame.frameTreeNodeId));
-    return !all().some((other) => other !== subject && joinsProcess(other, pid, own));
-  } catch {
-    return false;
-  }
+  return surveyRenderers(all).isolated(subject);
 }

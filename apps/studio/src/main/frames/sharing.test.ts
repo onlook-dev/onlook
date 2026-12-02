@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { rendererIsolated, watchRendererSharing, type SharingContents, type SharingSubject } from './sharing.js';
+import { rendererIsolated, surveyRenderers, watchRendererSharing, type SharingSubject } from './sharing.js';
 
 let nextNodeId = 1;
 
@@ -11,7 +11,7 @@ function contents(pid: number, count = 1) {
 }
 
 /** Electron throws on a disposed frame tree while `isDestroyed()` still reads false. */
-function midTeardown(pid = 0): SharingSubject & SharingContents {
+function midTeardown(pid = 0): SharingSubject {
   return {
     isDestroyed: () => false,
     getOSProcessId: () => pid,
@@ -84,7 +84,6 @@ describe('renderer isolation', () => {
     expect(rendererIsolated(subject, () => [subject, joiner])).toBe(false);
   });
 
-  // The bug: one guest mid teardown made every paused Frame read as shared and woke them all (ONL-3455).
   it('reports a renderer isolated while another guest is mid teardown', () => {
     const subject = contents(505);
     expect(rendererIsolated(subject, () => [subject, midTeardown()])).toBe(true);
@@ -112,5 +111,17 @@ describe('renderer isolation', () => {
     const other = contents(510);
     other.mainFrame.framesInSubtree.push({ osProcessId: 509, detached: true, frameTreeNodeId: nextNodeId++ });
     expect(rendererIsolated(subject, () => [subject, other])).toBe(true);
+  });
+
+  it('reads each frame tree once however many renderers one survey judges', () => {
+    let reads = 0;
+    const watched = (pid: number) => {
+      const plain = contents(pid);
+      return { ...plain, get mainFrame() { reads += 1; return plain.mainFrame; } };
+    };
+    const everyContents = [watched(511), watched(512), watched(513), watched(514)];
+    const survey = surveyRenderers(() => everyContents);
+    for (const subject of everyContents) expect(survey.isolated(subject)).toBe(true);
+    expect(reads).toBe(everyContents.length);
   });
 });

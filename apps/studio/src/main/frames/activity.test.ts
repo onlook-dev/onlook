@@ -392,7 +392,7 @@ describe('a Frame leaving a canvas of paused Frames', () => {
         expect(frame.captures()).toBe(capturesBefore[index]!);
       }
     } finally {
-      for (const frame of staying) {
+      for (const frame of frames) {
         await frame.activity.setIdle(false).catch(() => undefined);
         frame.destroy();
       }
@@ -417,8 +417,10 @@ describe('a Frame leaving a canvas of paused Frames', () => {
       expect(survivor.frozen()).toBe(true);
       expect(survivor.commands.length).toBe(commandsBefore);
     } finally {
-      await survivor.activity.setIdle(false).catch(() => undefined);
-      survivor.destroy();
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
     }
   });
 
