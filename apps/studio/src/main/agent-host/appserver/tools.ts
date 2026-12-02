@@ -92,7 +92,7 @@ export function toContentItems(result: unknown): DynamicToolContentItem[] {
   return items;
 }
 
-/** `cancels` is the running turn's signal, so a Stop reaches a tool that is still working (ONL-3400). */
+/** `cancels` is the signal a running tool holds, so a Stop reaches a tool that is still working (ONL-3400). */
 export function appServerToolRunner(
   sinks: StudioToolSinks,
   cancels: () => AbortSignal | undefined = () => undefined,

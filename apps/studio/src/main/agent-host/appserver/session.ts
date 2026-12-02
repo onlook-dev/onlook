@@ -629,6 +629,8 @@ export class AppServerSession implements AgentBackend {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
     this.cancelRunningTools();
+    // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
+    this.toolCancels.abort();
     this.connectors?.close();
     this.connectorSignIn?.close();
     this.steersInFlight.clear();

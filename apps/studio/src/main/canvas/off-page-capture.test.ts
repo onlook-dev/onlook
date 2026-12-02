@@ -117,7 +117,7 @@ describe('fresh off-page capture ownership', () => {
     const test = fixture();
     const pending = deferred<void>();
     test.surface.load = () => pending.promise;
-    const result: FrameCaptureResult = await test.captures.run('project', test.owner.signal, test.open, 10);
+    const result: FrameCaptureResult = await test.captures.run('project', test.owner.signal, test.open, { timeoutMs: 10 });
     expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('TIMEOUT') });
     pending.resolve();
     await Promise.resolve();
@@ -131,18 +131,21 @@ describe('fresh off-page capture ownership', () => {
     const stuck = test.captures.run('project', test.owner.signal, test.open);
     await began.promise;
     const opened: string[] = [];
-    const waiting = Array.from({ length: 10 }, () => test.captures.run('project', new AbortController().signal, id => { opened.push(id); return test.surface; }, 10_000, 5));
+    const waiting = Array.from({ length: 10 }, () => test.captures.run('project', new AbortController().signal, id => { opened.push(id); return test.surface; }, { queueWaitMs: 5 }));
     for (const result of await Promise.all(waiting)) expect(result).toMatchObject({ ok: false, reason: expect.stringContaining('FRAME_CAPTURE_BUSY') });
-    expect(opened).toEqual([]);
     test.owner.abort();
     await stuck;
+    // Each expired request still takes its turn in the queue; the one behind them all proves they have.
+    const behind = fixture();
+    expect(await test.captures.run('project', new AbortController().signal, behind.open)).toMatchObject({ ok: true });
+    expect(opened).toEqual([]);
   });
 
   it('gives a request that waited its whole rendering deadline', async () => {
     const test = fixture();
     const held = deferred<void>();
     const first = test.captures.run('project', test.owner.signal, () => ({ ...test.surface, load: () => held.promise }));
-    const second = test.captures.run('project', new AbortController().signal, test.open, 40, 10_000);
+    const second = test.captures.run('project', new AbortController().signal, test.open, { timeoutMs: 40 });
     setTimeout(() => held.resolve(), 80);
     expect(await first).toMatchObject({ ok: true });
     expect(await second).toMatchObject({ ok: true });

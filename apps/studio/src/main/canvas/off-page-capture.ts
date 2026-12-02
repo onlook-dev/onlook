@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { resolveNodePageId, type CanvasDoc, type CanvasNode, type FrameCaptureResult } from '@studio/events';
+import { resolveNodePageId, type CanvasNode, type CanvasNodeId, type FrameCaptureResult } from '@studio/events';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
+import type { CanvasPagedSnapshot } from './host.js';
 
 type CapturePhase = 'queued' | 'loading' | 'painting' | 'capturing' | 'completed' | 'failed' | 'cancelled';
 type CaptureEvent = 'start' | 'loaded' | 'painted' | 'captured' | 'fail' | 'cancel';
@@ -13,9 +14,9 @@ const NEXT: Partial<Record<CapturePhase, Partial<Record<CaptureEvent, CapturePha
 };
 
 const CANCELLED = 'FRAME_CAPTURE_CANCELLED: the Frame or Page changed during the fresh screenshot. Request a new capture.';
-export const CANCELLED_BY_TURN = 'FRAME_CAPTURE_CANCELLED: the turn was cancelled, so the fresh screenshot stopped.';
+const CANCELLED_BY_TURN = 'FRAME_CAPTURE_CANCELLED: the turn was cancelled, so the fresh screenshot stopped.';
 const WAITED = 'FRAME_CAPTURE_BUSY: other fresh screenshots of this project were still running, so this one never started. Ask again.';
-const TIMEOUT = 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading or rendering in time.';
+const TIMEOUT = 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading or rendering in time. Check that the Frame’s server answers its saved URL, then try again.';
 const NO_WINDOW = 'Onlook could not open a hidden page for the fresh screenshot.';
 
 /** One sentence for every failure is wrong about most of them, so each rendering phase says what it was doing (ONL-3400). */
@@ -39,9 +40,7 @@ export interface OffPageCaptureSurface {
   dispose(): void;
 }
 
-type PagedSnapshot = { doc: CanvasDoc | null; currentPageId: string | undefined };
-
-export async function withOffPageCapture(snapshot: PagedSnapshot, frameId: string, observe: (listener: (snapshot: PagedSnapshot) => void) => () => void, render: (signal: AbortSignal) => Promise<FrameCaptureResult>, turnSignal?: AbortSignal): Promise<FrameCaptureResult> {
+export async function withOffPageCapture(snapshot: CanvasPagedSnapshot, frameId: CanvasNodeId, observe: (listener: (snapshot: CanvasPagedSnapshot) => void) => () => void, render: (signal: AbortSignal) => Promise<FrameCaptureResult>, turnSignal?: AbortSignal): Promise<FrameCaptureResult> {
   const owner = new AbortController();
   const identity = offPageCaptureIdentity(snapshot, frameId);
   const stop = observe(latest => { if (offPageCaptureIdentity(latest, frameId) !== identity) owner.abort(CANCELLED); });
@@ -61,7 +60,7 @@ function cancelledReason(signal: AbortSignal): string {
   return signal.reason === CANCELLED_BY_TURN ? CANCELLED_BY_TURN : CANCELLED;
 }
 
-export function offPageCaptureIdentity(snapshot: PagedSnapshot, frameId: string): string {
+export function offPageCaptureIdentity(snapshot: CanvasPagedSnapshot, frameId: CanvasNodeId): string {
   const { doc, currentPageId } = snapshot;
   const node = doc?.nodes[frameId];
   if (!doc || !node || currentPageId === undefined) return '';
@@ -79,7 +78,8 @@ export function offPageCaptureDimensions(node: CanvasNode): { width: number; hei
 export function createOffPageCaptures() {
   const queue = createKeyedQueue<string>();
   return {
-    run(key: string, signal: AbortSignal, open: (id: string) => OffPageCaptureSurface, timeoutMs = 10_000, queueWaitMs = 30_000): Promise<FrameCaptureResult> {
+    run(key: string, signal: AbortSignal, open: (id: string) => OffPageCaptureSurface, bounds: { timeoutMs?: number; queueWaitMs?: number } = {}): Promise<FrameCaptureResult> {
+      const { timeoutMs = 10_000, queueWaitMs = 30_000 } = bounds;
       const owner = { id: randomUUID(), phase: 'queued' as CapturePhase };
       let surface: OffPageCaptureSurface | undefined;
       let deadline: ReturnType<typeof setTimeout> | undefined;

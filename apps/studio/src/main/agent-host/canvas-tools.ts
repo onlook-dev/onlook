@@ -1363,15 +1363,17 @@ export function captureFrameTool(
     CAPTURE_FRAME_TOOL_NAME,
     'Screenshot a frame, so you can SEE the result of an edit rather than inferring it from the ' +
       'code. On the Canvas Page the user is looking at, you get what the frame is rendering right ' +
-      'now. A frame on any other Page is not loaded, so Onlook instead loads that frame’s saved ' +
+      'now; a frame scrolled out of view is brought into view and the canvas put back afterwards. ' +
+      'A frame on any other Page is not loaded, so Onlook instead loads that frame’s saved ' +
       'URL again, out of sight, at the frame’s saved size and screenshots that: a fresh page, not ' +
-      'the state the frame was left in, and setup_script, read_frame and evaluate_in_frame stay ' +
-      'unavailable there. Either way the user’s Page and camera stay where they are. Use it for ' +
+      'the state the frame was left in, with the user’s Page and canvas untouched, and ' +
+      'setup_script, read_frame and evaluate_in_frame unavailable there. Use it for ' +
       'layout, spacing, overflow and visual regressions — things the DOM will not tell you. ' +
       'Captures whatever page the ' +
       'frame shows: your dev server, a LAN or tailnet address, or an external site. When the ' +
       'page needs to be in a state first, pass setup_script rather than calling ' +
-      'evaluate_in_frame before this: the user sees one step instead of two.',
+      'evaluate_in_frame before this, which works only on the Page the user is looking at: the ' +
+      'user sees one step instead of two.',
     captureFrameSchema,
     async (args, extra) => {
       const setup =
@@ -1400,7 +1402,7 @@ export function captureFrameTool(
           { type: 'image' as const, data: outcome.pngBase64, mimeType: 'image/png' },
           {
             type: 'text' as const,
-            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${outcome.source === 'fresh-page' ? ' Fresh load of the saved URL at the Frame’s saved dimensions, not its previous live state. The user’s Page and camera were not changed.' : ''}${setupWords}`),
+            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${outcome.source === 'fresh-page' ? ' Fresh load of the saved URL at the Frame’s saved dimensions, not its previous live state. The user’s Page and canvas did not move.' : ''}${setupWords}`),
           },
         ],
       };

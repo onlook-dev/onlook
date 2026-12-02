@@ -24,14 +24,25 @@ function workspace(name: string): string {
   return root;
 }
 
+interface CaptureWindowFakeOptions {
+  whileLoading?: () => void;
+  attachFails?: boolean;
+  image?: { empty?: boolean; width?: number; height?: number };
+  url?: string;
+}
+
 /** One `BrowserWindow` a capture may ask for, recording every method the capture calls on the window itself. */
-function captureWindowFake(whileLoading: () => void = () => {}) {
+function captureWindowFake(options: CaptureWindowFakeOptions = {}) {
+  const { whileLoading = () => {}, attachFails = false, image = {}, url = frame.content.homeUrl } = options;
   const calls: string[] = [];
   const dialogsAnswered: unknown[] = [];
   let listener: ((event: unknown, method: string, params?: unknown) => void) | undefined;
   let attached = false;
   const inspector = {
-    attach: (): void => { attached = true; },
+    attach: (): void => {
+      if (attachFails) throw new Error('another client is already attached');
+      attached = true;
+    },
     isAttached: (): boolean => attached,
     detach: (): void => { attached = false; calls.push('detach'); },
     on: (_event: 'message', next: (event: unknown, method: string, params?: unknown) => void): void => { listener = next; },
@@ -49,7 +60,7 @@ function captureWindowFake(whileLoading: () => void = () => {}) {
     on: () => undefined,
     setWindowOpenHandler: () => undefined,
     setWebRTCIPHandlingPolicy: () => undefined,
-    getURL: () => frame.content.homeUrl,
+    getURL: () => url,
     loadURL: async (): Promise<void> => {
       // The page greets the capture with an alert; nothing may put its window on screen.
       listener?.({}, 'Page.javascriptDialogOpening', { type: 'alert', message: 'hello' });
@@ -57,8 +68,8 @@ function captureWindowFake(whileLoading: () => void = () => {}) {
       await Promise.resolve();
     },
     capturePage: async (): Promise<Electron.NativeImage> => ({
-      isEmpty: () => false,
-      getSize: () => ({ width: frame.width, height: frame.height }),
+      isEmpty: () => image.empty === true,
+      getSize: () => ({ width: image.width ?? frame.width, height: image.height ?? frame.height }),
       toPNG: () => Buffer.from('pixels'),
     } as unknown as Electron.NativeImage),
     executeJavaScriptInIsolatedWorld: async (): Promise<void> => undefined,
@@ -91,6 +102,7 @@ it('answers a page’s dialog through the debugger and never shows the capture w
 
   expect(result).toEqual({ ok: true, pngBase64: pixels, source: 'fresh-page' });
   expect(options).toMatchObject({ show: false, focusable: false, width: frame.width, height: frame.height });
+  expect(options?.webPreferences).toMatchObject({ disableDialogs: true });
   expect(fake.dialogsAnswered).toEqual([{ accept: false }]);
   for (const call of ['show', 'showInactive', 'focus', 'moveTop', 'restore']) expect(fake.calls).not.toContain(call);
   expect(fake.calls).toContain('Page.enable');
@@ -98,17 +110,64 @@ it('answers a page’s dialog through the debugger and never shows the capture w
   expect(fake.calls.indexOf('detach')).toBeLessThan(fake.calls.indexOf('destroy'));
 });
 
+it('still captures with the window hidden when its debugger refuses to attach', async () => {
+  const root = workspace('off-page-attach-refused');
+  const fake = captureWindowFake({ attachFails: true });
+
+  const result = await captureOffPageFrame(frame, root, new AbortController().signal, () => fake.window);
+
+  expect(result).toEqual({ ok: true, pngBase64: pixels, source: 'fresh-page' });
+  expect(fake.dialogsAnswered).toEqual([]);
+  expect(fake.calls).not.toContain('Page.enable');
+  for (const call of ['show', 'showInactive', 'focus', 'moveTop', 'restore']) expect(fake.calls).not.toContain(call);
+  expect(fake.calls.filter(call => call === 'destroy')).toHaveLength(1);
+});
+
+it('says what the fresh page did instead of blaming the Frame’s server', async () => {
+  const root = workspace('off-page-image-failures');
+  const cases: [CaptureWindowFakeOptions, string][] = [
+    [{ image: { empty: true } }, 'rendered nothing to screenshot'],
+    [{ image: { width: 100 } }, 'instead of the Frame’s saved'],
+    [{ url: 'about:blank' }, 'navigated somewhere Onlook will not screenshot'],
+  ];
+  for (const [options, expected] of cases) {
+    const fake = captureWindowFake(options);
+    const result = await captureOffPageFrame(frame, root, new AbortController().signal, () => fake.window);
+    expect(result).toMatchObject({ ok: false, reason: expect.stringContaining(expected) });
+    expect(fake.calls.filter(call => call === 'destroy')).toHaveLength(1);
+  }
+});
+
+it('refuses a saved URL or size it cannot screenshot before opening a window', async () => {
+  const root = workspace('off-page-refusals');
+  let opened = 0;
+  const open = (): Electron.BrowserWindow => {
+    opened += 1;
+    return captureWindowFake().window;
+  };
+  const signal = new AbortController().signal;
+  const refusals: [BrowserNode, string][] = [
+    [{ ...frame, content: { homeUrl: 'file:///etc/hosts' } }, 'saved HTTP or HTTPS URL'],
+    [{ ...frame, content: { homeUrl: 'not a url' } }, 'saved URL is invalid'],
+    [{ ...frame, width: 20_000 }, 'too large or unavailable'],
+  ];
+  for (const [node, expected] of refusals) {
+    expect(await captureOffPageFrame(node, root, signal, open)).toMatchObject({ ok: false, reason: expect.stringContaining(expected) });
+  }
+  expect(opened).toBe(0);
+});
+
 it('leaves every lookup for the Studio window on the Studio window while a capture is alive', async () => {
   const root = workspace('off-page-auxiliary');
   const studioCalls: string[] = [];
   const studio = { isDestroyed: () => false, isMinimized: () => true, restore: () => void studioCalls.push('restore'), focus: () => void studioCalls.push('focus') };
   const picked: { auxiliary?: boolean; frontmost?: unknown; dialog?: unknown } = {};
-  const fake = captureWindowFake(() => {
+  const fake = captureWindowFake({ whileLoading: () => {
     picked.auxiliary = isAuxiliaryWindow(fake.window);
     picked.frontmost = frontmostStudioWindow();
     picked.dialog = dialogParent();
     presentPrimaryWindow();
-  });
+  } });
 
   const result = await captureOffPageFrame(frame, root, new AbortController().signal, () => {
     // A freshly opened window comes back ahead of Studio's own in the window list.

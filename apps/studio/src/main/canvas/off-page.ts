@@ -5,9 +5,12 @@ import { artifactsSession } from '../artifacts/session.js';
 import { manifestPagePath } from '../artifacts/manifest.js';
 import { frameCaptureAllows, registerFrameCapture } from '../frames/capture.js';
 import { framesSession } from '../frames/partition.js';
+import { log } from '../log/index.js';
 import { markAuxiliaryWindow } from '../window/host.js';
+import { PAGE_SETTLED_SCRIPT } from './page-settled.js';
 import { createOffPageCaptures, OffPageCaptureFailure, offPageCaptureDimensions } from './off-page-capture.js';
 
+const logger = log('canvas');
 const captures = createOffPageCaptures();
 
 type CaptureWindowOpener = (options: Electron.BrowserWindowConstructorOptions) => Electron.BrowserWindow;
@@ -37,6 +40,8 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
         nodeIntegration: false,
         nodeIntegrationInSubFrames: false,
         webviewTag: false,
+        // Chromium shows a page's dialog in its own window, which would put this one on screen (ONL-3400).
+        disableDialogs: true,
         webSecurity: true,
         focusOnNavigation: false,
         backgroundThrottling: false,
@@ -73,14 +78,14 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
       },
       paint: async () => {
         await contents.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true, stayAwake: true });
-        await contents.executeJavaScriptInIsolatedWorld(999, [{ code: 'Promise.all([document.fonts.ready, ...Array.from(document.images, image => image.complete ? Promise.resolve() : new Promise(resolve => { image.addEventListener("load", resolve, { once: true }); image.addEventListener("error", resolve, { once: true }); }))]).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))' }]);
+        await contents.executeJavaScriptInIsolatedWorld(999, [{ code: PAGE_SETTLED_SCRIPT }]);
       },
       capture: async () => {
         const image = await contents.capturePage(undefined, { stayHidden: true, stayAwake: true });
         const actual = image.getSize();
         if (image.isEmpty()) throw new OffPageCaptureFailure('The fresh page rendered nothing to screenshot.');
         if (actual.width !== size.width || actual.height !== size.height) throw new OffPageCaptureFailure(`The fresh page rendered at ${String(actual.width)}×${String(actual.height)} instead of the Frame’s saved ${String(size.width)}×${String(size.height)}.`);
-        if (!allowed(contents.getURL())) throw new OffPageCaptureFailure('The fresh page left the Frame’s saved URL before the screenshot, so it was discarded.');
+        if (!allowed(contents.getURL())) throw new OffPageCaptureFailure('The fresh page navigated somewhere Onlook will not screenshot — another project holds that port, or it is not HTTP or HTTPS — so the image was discarded.');
         return image.toPNG().toString('base64');
       },
       dispose: () => {
@@ -92,7 +97,7 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
   });
 }
 
-/** A page's own alert, confirm or prompt would make the hidden window visible; answered through the debugger, none is ever shown (ONL-3400). */
+/** A page's own alert, confirm or prompt is answered through the debugger, so a dialog never waits for anyone (ONL-3400). */
 function silenceDialogs(contents: Electron.WebContents): { ready: Promise<void>; release: () => void } {
   const inspector = contents.debugger;
   const answer = (_event: Electron.Event, method: string, params?: unknown): void => {
@@ -101,7 +106,10 @@ function silenceDialogs(contents: Electron.WebContents): { ready: Promise<void>;
     void inspector.sendCommand('Page.handleJavaScriptDialog', { accept: beforeUnload }).catch(() => {});
   };
   try { inspector.attach('1.3'); }
-  catch { return { ready: Promise.resolve(), release: () => {} }; }
+  catch {
+    logger.warn('a fresh screenshot could not attach its debugger; dialogs are left to disableDialogs');
+    return { ready: Promise.resolve(), release: () => {} };
+  }
   inspector.on('message', answer);
   return {
     ready: inspector.sendCommand('Page.enable').then(() => undefined, () => undefined),
