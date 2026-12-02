@@ -330,6 +330,7 @@ export const CHANNELS = {
   send: {
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
+    uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
     /** A revealed tab has drawn a fresh frame, so the one it replaced can go (ONL-2744). */
     tabPresented: { name: 'tab:presented', from: TAB, request: none, tab: 'tabPresented' },
     tabFramesApplied: { name: 'tab:framesApplied', from: TAB, request: one<number>(), tab: 'tabFramesApplied' },
@@ -394,6 +395,7 @@ export const CHANNELS = {
     onlookState: { name: 'onlook:state', payload: of<OnlookState>(), tab: 'onOnlookState' },
     artifactChanged: { name: 'artifact:changed', payload: of<{ artifactId: ArtifactId }>(), tab: 'onArtifactChanged' },
     agentEvent: { name: 'agent:event', payload: of<StudioEvent>(), tab: 'onAgentEvent' },
+    agentEvents: { name: 'agent:events', payload: of<StudioEvent[]>() },
     /** Host-owned; deriving it from events flickers around an interrupt. */
     agentState: { name: 'agent:state', payload: of<AgentStateEvent>(), tab: 'onAgentState' },
     agentWorkingFrames: { name: 'agent:workingFrames', payload: of<AgentWorkingFramesEvent>(), tab: 'onAgentWorkingFrames' },

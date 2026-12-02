@@ -6,11 +6,13 @@ import type {
   ToolStatus,
   ToolFileChange,
 } from '@studio/events';
+import { isRecord } from '@studio/events';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
 import { reportWrittenPaths } from './written-paths.js';
 import { toolFileChanges } from './tool-file-changes.js';
 import { TurnWatchdog } from './turn-watchdog.js';
+import { compactCompletedBlocks } from './transcript-journal.js';
 import { emptyToolKindCounts, emptyUnfinishedByKind, turnToolKind, type TurnToolKind, type TurnToolKindCounts, type UnfinishedByKind, type UnfinishedOutcome } from './turn-tool-kinds.js';
 
 const FRAME_INSPECTION_TOOLS: ReadonlySet<string> = new Set([CAPTURE_FRAME_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL]);
@@ -40,6 +42,32 @@ export interface EventPresentation {
 }
 
 export type BlockKind = 'text' | 'thinking';
+
+type ToolCall = {
+  name: string;
+  approvalOnly: boolean;
+} & (
+  | { phase: 'provisional' | 'active' | 'ending'; input: unknown; presentation: ReturnType<EventPresentation['present']>; startedAt?: number; waitedMs: number }
+  | { phase: 'ended' }
+);
+
+function replayToolInput(name: string | undefined, input: unknown): unknown {
+  if (!['Write', 'Edit', 'MultiEdit', 'Delete', 'fileChange'].includes(name ?? '') || !isRecord(input)) return input;
+  const retained = { ...input };
+  delete retained['content'];
+  delete retained['old_string'];
+  delete retained['new_string'];
+  delete retained['edits'];
+  if (Array.isArray(retained['changes'])) {
+    retained['changes'] = retained['changes'].map((change: unknown) => {
+      if (!isRecord(change)) return change;
+      const metadata = { ...change };
+      delete metadata['diff'];
+      return metadata;
+    });
+  }
+  return retained;
+}
 
 function completeStringFields(partialJson: string): Record<string, string> {
   const fields: Record<string, string> = {};
@@ -128,6 +156,11 @@ function freshTally() {
 
 // A replayed `session.settings` catalog would re-announce a dead session's list over the live one (ONL-2115).
 function replayable(row: StudioEvent): StudioEvent {
+  // No turn is live during a restore, so a block held open until this one's end would stream forever (ONL-3441).
+  if (row.type === 'text.end' && row.untilTurnEnd === true) {
+    const { untilTurnEnd: _live, ...settled } = row;
+    return settled;
+  }
   if (row.type !== 'session.settings' || row.models === undefined) return row;
   const { models: _catalog, ...rest } = row;
   return rest;
@@ -158,19 +191,19 @@ export class EventLog {
   private readonly presentation: EventPresentation;
   private readonly keepRaw: boolean;
   private restoring = false;
+  private stored = 0;
   private seq = 0;
   private eventCounter = 0;
+  /** `firstDelta` is where this block's rows start, so ending it folds them without rescanning the session. */
+  private readonly streamedBlocks = new Map<string, { kind: BlockKind; firstDelta: number; text: string }>();
 
-  private readonly announced = new Set<string>();
-  private readonly ended = new Set<string>();
-  private readonly approvalRows = new Set<string>();
-  private readonly signInFailed = new Set<string>();
-  private readonly startedAt = new Map<string, number>();
-  private readonly waitedMs = new Map<string, number>();
-  private readonly toolNames = new Map<string, string>();
-  /** Diff stats at `tool.end` read this; the result payload has no `old_string`/`new_string`. */
-  private readonly toolInputs = new Map<string, unknown>();
-  private readonly toolPresentations = new Map<string, ReturnType<EventPresentation['present']>>();
+  private readonly toolCalls = new Map<string, ToolCall>();
+  /**
+   * Names and outcomes only, kept past a turn's pruning so a late announce is answered the same either
+   * side of one. `settled` is false for the cancellation a restore assumes for a row left open, which
+   * the session may still replace with what really became of the call (ONL-3441).
+   */
+  private readonly terminalToolCalls = new Map<string, { name: string; outcome: ToolStatus | 'sign-in'; settled: boolean }>();
   readonly unmappedTypes = new Map<string, number>();
 
   private readonly openBlocks = new Map<string, string>();
@@ -228,6 +261,12 @@ export class EventLog {
 
   get isRestoringTranscript(): boolean { return this.restoring; }
 
+  /** How many leading rows the transcript already holds, so a save appends under them (ONL-3441). */
+  get storedRows(): number { return this.stored; }
+
+  /** Nothing of this session is saved any more, so the next save writes all of it. */
+  forgetStoredRows(): void { this.stored = 0; }
+
   since(sinceSeq?: number): StudioEvent[] {
     if (sinceSeq == null) return [...this.events];
     return this.events.filter((e) => e.seq > sinceSeq);
@@ -236,12 +275,18 @@ export class EventLog {
   /** Rows are restamped (a foreign sessionId wipes the renderer's buffer, a low seq reads as seen) and emitted (ONL-2124, ONL-2125). */
   restore(rows: readonly StudioEvent[]): void {
     this.restoring = true;
-    try { this.restoreRows(rows); }
+    const folded = compactCompletedBlocks(rows);
+    // Only a bare session whose rows came back as they were saved: anything else makes the leading rows
+    // something other than the saved ones, and the save that follows has to rewrite (ONL-3441).
+    this.stored = this.events.length === 0 && folded.length === rows.length ? rows.length : 0;
+    try { this.restoreRows(folded); }
     finally { this.restoring = false; }
   }
 
   private restoreRows(rows: readonly StudioEvent[]): void {
     const open = new Map<string, { name: string; kind: ToolKind }>();
+    const toolNames = new Map<string, string>();
+    const blocks = new Map<string, { kind: BlockKind; text: string }>();
     const unsettled = new Set<string>();
     for (const row of rows) {
       if ('turnId' in row && /^t\d+$/.test(row.turnId)) {
@@ -259,18 +304,33 @@ export class EventLog {
         eventId: `e${++this.eventCounter}`,
         seq: ++this.seq,
       } as StudioEvent;
+      if (full.type === 'tool.start') toolNames.set(full.toolCallId, full.name);
+      if (full.type === 'tool.start' || full.type === 'tool.update') full.input = replayToolInput(toolNames.get(full.toolCallId), full.input);
       this.events.push(full);
       this.emit(full);
+      if (full.type === 'text.start' || full.type === 'thinking.start') blocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', text: '' });
+      if (full.type === 'text.delta' || full.type === 'thinking.delta') {
+        const block = blocks.get(full.blockId);
+        if (block !== undefined) block.text += full.delta;
+      }
+      if (full.type === 'text.end' || full.type === 'thinking.end') blocks.delete(full.blockId);
       if (full.type === 'tool.start') open.set(full.toolCallId, { name: full.name, kind: full.kind });
-      if (full.type === 'tool.end') open.delete(full.toolCallId);
+      if (full.type === 'tool.end') {
+        open.delete(full.toolCallId);
+        this.noteTerminalCall(full.toolCallId, full.status, toolNames.get(full.toolCallId));
+      }
       if (full.type === 'message.user' && full.delivery !== undefined && full.messageId !== undefined) unsettled.add(full.messageId);
       if (full.type === 'message.delivery') unsettled.delete(full.messageId);
     }
+    for (const [blockId, block] of blocks) this.push({ type: `${block.kind}.end`, blockId, text: block.text });
     for (const messageId of unsettled) {
       this.push({ type: 'message.delivery', messageId, outcome: 'discarded' });
     }
     // A row persisted open would spin forever; nothing in this session ends it.
     for (const [toolCallId, { name, kind }] of open) {
+      // Named before its row, which is what carries the name into the terminal registry. Unsettled:
+      // nothing ended this call, so a session that replays it still says what became of it (ONL-3441).
+      this.noteTerminalCall(toolCallId, 'canceled', name, false);
       this.push({
         type: 'tool.end',
         toolCallId,
@@ -281,9 +341,48 @@ export class EventLog {
     }
   }
 
+  /** Every terminal row, however it reached the log: restored, synthesised by a restore, or written by `endTool` (ONL-3441). */
+  private noteTerminalCall(toolCallId: string, outcome: ToolStatus | 'sign-in', name?: string, settled = true): void {
+    this.terminalToolCalls.set(toolCallId, { name: name ?? this.toolName(toolCallId) ?? 'unknown', outcome, settled });
+  }
+
+  /** An open block holds its chunks and reaches no transcript, so nothing that stops a turn may leave one open (ONL-3441). */
+  settleStreamedBlocks(): void {
+    for (const [blockId, block] of this.streamedBlocks) this.push({ type: `${block.kind}.end`, blockId, text: block.text });
+  }
+
   push(event: EventInput): StudioEvent {
+    if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();
+    // A chunk whose block never opened would lose its whole message: the fold drops the rows the block is known by (ONL-3441).
+    if ((event.type === 'text.delta' || event.type === 'thinking.delta') && !this.streamedBlocks.has(event.blockId)) {
+      this.push(event.type === 'text.delta' ? { type: 'text.start', blockId: event.blockId } : { type: 'thinking.start', blockId: event.blockId });
+    }
     this.watchdog.observe(event);
     this.observeForTally(event);
+    if (event.type === 'text.end' || event.type === 'thinking.end') {
+      const block = this.streamedBlocks.get(event.blockId);
+      if (block !== undefined) {
+        event = { ...event, text: event.text || block.text };
+        // A block that opened later holds a higher index, so each dropped row below it moves it down (ONL-3441).
+        const later = [...this.streamedBlocks.values()]
+          .filter(other => other !== block && other.firstDelta > block.firstDelta)
+          .map(other => ({ other, dropped: 0 }));
+        let write = block.firstDelta;
+        for (let index = write; index < this.events.length; index += 1) {
+          const row = this.events[index]!;
+          if ((row.type === 'text.delta' || row.type === 'thinking.delta') && row.blockId === event.blockId) {
+            for (const slot of later) if (index < slot.other.firstDelta) slot.dropped += 1;
+            continue;
+          }
+          this.events[write++] = row;
+        }
+        this.events.length = write;
+        this.streamedBlocks.delete(event.blockId);
+        for (const slot of later) slot.other.firstDelta -= slot.dropped;
+      }
+    }
+    if (event.type === 'tool.start') event = { ...event, input: replayToolInput(event.name, event.input) };
+    if (event.type === 'tool.update' && event.input !== undefined) event = { ...event, input: replayToolInput(this.toolName(event.toolCallId), event.input) };
     const full = {
       ...event,
       sessionId: this.sessionId,
@@ -294,6 +393,14 @@ export class EventLog {
       raw: this.keepRaw ? event.raw : undefined,
     } as StudioEvent;
     this.events.push(full);
+    if (full.type === 'text.start' || full.type === 'thinking.start') {
+      this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', firstDelta: this.events.length, text: '' });
+    }
+    if (full.type === 'text.delta' || full.type === 'thinking.delta') {
+      const block = this.streamedBlocks.get(full.blockId);
+      if (block !== undefined) block.text += full.delta;
+    }
+    // Every chunk publishes inside the push that produced it: nothing streamed is ever held (ONL-3441).
     this.emit(full);
     return full;
   }
@@ -303,6 +410,7 @@ export class EventLog {
   }
 
   beginTurn(origin: PromptOrigin = 'user'): string {
+    for (const [id, call] of this.toolCalls) if (call.phase === 'ended') this.toolCalls.delete(id);
     this.currentTurnId = `t${++this.turnCounter}`;
     this.turnStartedAt = Date.now();
     this.turnWaited = 0;
@@ -374,7 +482,7 @@ export class EventLog {
         this.tallyCounts.responseChars += event.delta.length;
         return;
       case 'tool.start':
-        if (this.approvalRows.has(event.toolCallId)) return;
+        if (this.toolCalls.get(event.toolCallId)?.approvalOnly) return;
         if (!this.mcpToolCalls.has(event.toolCallId)) this.tallyCounts.toolCallCount += 1;
         this.noteMcpToolCall(event.toolCallId,
           this.mcpServerNames.find((server) => event.name.startsWith(`mcp__${server}__`)) ??
@@ -393,9 +501,10 @@ export class EventLog {
         if (event.outcome === 'deny') this.tallyCounts.permissionDeniedCount += 1;
         return;
       case 'tool.end': {
-        if (this.approvalRows.has(event.toolCallId)) return;
-        const presented = this.toolPresentations.get(event.toolCallId);
-        const name = this.toolNames.get(event.toolCallId);
+        const call = this.toolCalls.get(event.toolCallId);
+        if (call?.approvalOnly) return;
+        const presented = call?.phase === 'ended' ? undefined : call?.presentation;
+        const name = call?.name;
         if (event.status === 'completed' && (name === 'ExitPlanMode' || name === 'update_plan')) this.tallyCounts.hadPlan = true;
         const edits =
           presented !== undefined &&
@@ -408,8 +517,8 @@ export class EventLog {
         // Only the correlated tool input names the completed write's files (ONL-2563).
         reportWrittenPaths(
           this.cwd,
-          this.toolNames.get(event.toolCallId) ?? '',
-          this.toolInputs.get(event.toolCallId),
+          name ?? '',
+          call?.phase === 'ended' ? undefined : call?.input,
         );
         if (presented?.target === undefined) return;
         if (edits) {
@@ -536,6 +645,10 @@ export class EventLog {
   }
 
   closeBlock(slot: string): void {
+    const blockId = this.openBlocks.get(slot);
+    if (blockId !== undefined && this.streamedBlocks.has(blockId) && this.blockKinds.get(slot) === 'text') {
+      this.push({ type: 'text.end', blockId, text: '', untilTurnEnd: true });
+    }
     this.openBlocks.delete(slot);
     this.blockKinds.delete(slot);
     this.toolBlocks.delete(slot);
@@ -551,7 +664,7 @@ export class EventLog {
     block.partialJson += partialJson;
     // No quote in this chunk, no field closed; rescanning per delta re-parses a long Bash command.
     if (!partialJson.includes('"')) return;
-    const name = this.toolNames.get(block.toolCallId);
+    const name = this.toolCalls.get(block.toolCallId)?.name;
     if (!name) return;
     const input = completeStringFields(block.partialJson);
     const presented = this.presentTool(name, input);
@@ -568,7 +681,7 @@ export class EventLog {
   }
 
   hasAnnounced(toolCallId: string): boolean {
-    return this.announced.has(toolCallId);
+    return this.toolCalls.has(toolCallId);
   }
 
   private fileChangesFor(toolCallId: string, name: string, input: unknown): ToolFileChange[] {
@@ -581,15 +694,16 @@ export class EventLog {
   }
 
   hasEnded(toolCallId: string): boolean {
-    return this.ended.has(toolCallId);
+    return this.terminalToolCalls.get(toolCallId)?.settled === true || this.toolCalls.get(toolCallId)?.phase === 'ending';
   }
 
   toolName(toolCallId: string): string | undefined {
-    return this.toolNames.get(toolCallId);
+    return this.toolCalls.get(toolCallId)?.name ?? this.terminalToolCalls.get(toolCallId)?.name;
   }
 
   addWaited(toolCallId: string, ms: number): void {
-    this.waitedMs.set(toolCallId, (this.waitedMs.get(toolCallId) ?? 0) + ms);
+    const call = this.toolCalls.get(toolCallId);
+    if (call !== undefined && call.phase !== 'ended') call.waitedMs += ms;
   }
 
   /** True only from the call that emitted the `tool.start`. */
@@ -607,19 +721,30 @@ export class EventLog {
       approvalOnly?: boolean;
     },
   ): boolean {
-    if (this.announced.has(toolCallId)) {
-      if (this.signInFailed.has(toolCallId)) return false;
+    const call = this.toolCalls.get(toolCallId);
+    const terminal = this.terminalToolCalls.get(toolCallId);
+    const gathering = call?.phase === 'provisional' || call?.phase === 'active';
+    // A row the chat already shows never starts again: a later announce only refreshes it (ONL-3441).
+    if (call !== undefined || terminal !== undefined) {
+      if (terminal?.outcome === 'sign-in') return false;
       if (opts.provisional) return false;
-      // No status from a late announcer (it downgrades `in_progress` to `pending`), except the
-      // first real one after a provisional row, and never after `tool.end` (it resurrects a canceled row).
-      const claimsLifecycle = !this.startedAt.has(toolCallId) && !this.ended.has(toolCallId);
-      if (claimsLifecycle) this.startedAt.set(toolCallId, Date.now());
-      this.toolInputs.set(toolCallId, input);
+      // No status from a late announcer (it downgrades `in_progress` to `pending`), except the first real
+      // one after a provisional row, and the one that takes a row back off a restore's assumed cancellation.
+      const claimsLifecycle = call?.phase === 'provisional' || terminal?.settled === false;
       const refreshed = this.presentTool(name, input);
-      if (!this.ended.has(toolCallId) && FRAME_INSPECTION_TOOLS.has(refreshed.name)) this.tallyCounts.attemptedFrameInspection = true;
-      if (!this.ended.has(toolCallId) && this.toolCallKinds.has(toolCallId)) this.classifyToolCall(toolCallId, refreshed.name);
+      if (gathering) {
+        this.toolCalls.set(toolCallId, { ...call, phase: 'active', startedAt: call.startedAt ?? Date.now(), input, presentation: refreshed });
+        if (FRAME_INSPECTION_TOOLS.has(refreshed.name)) this.tallyCounts.attemptedFrameInspection = true;
+        if (this.toolCallKinds.has(toolCallId)) this.classifyToolCall(toolCallId, refreshed.name);
+      } else if (terminal?.settled === false) {
+        // Running again, in the row the chat already shows: what ends it is what the session saw happen.
+        this.toolCalls.set(toolCallId, {
+          phase: 'active', name: terminal.name, approvalOnly: opts.approvalOnly ?? false,
+          input, presentation: refreshed, startedAt: Date.now(), waitedMs: 0,
+        });
+        this.terminalToolCalls.delete(toolCallId);
+      }
       this.noteSubagentCall(toolCallId, opts.parentToolUseId ?? opts.agentId);
-      this.toolPresentations.set(toolCallId, refreshed);
       this.push({
         type: 'tool.update',
         toolCallId,
@@ -627,20 +752,18 @@ export class EventLog {
         input,
         title: refreshed.title,
         target: refreshed.target,
-        fileChanges: this.fileChangesFor(toolCallId, name, input),
+        fileChanges: gathering ? this.fileChangesFor(toolCallId, name, input) : toolFileChanges(name, input, this.cwd),
       });
       return false;
     }
 
     const presented = this.presentTool(name, input);
 
-    this.announced.add(toolCallId);
-    if (opts.approvalOnly) this.approvalRows.add(toolCallId);
-    if (!opts.provisional) this.startedAt.set(toolCallId, Date.now());
-    // The presented name: codex's wire name differs, and `endTool` reads this back.
-    this.toolNames.set(toolCallId, presented.name);
-    this.toolInputs.set(toolCallId, input);
-    this.toolPresentations.set(toolCallId, presented);
+    this.toolCalls.set(toolCallId, {
+      phase: opts.provisional ? 'provisional' : 'active', name: presented.name,
+      approvalOnly: opts.approvalOnly ?? false, input, presentation: presented,
+      startedAt: opts.provisional ? undefined : Date.now(), waitedMs: 0,
+    });
 
     this.push({
       type: 'tool.start',
@@ -671,39 +794,47 @@ export class EventLog {
     } = {},
   ): void {
     // Terminal-once: after a deny the SDK synthesizes a `tool_result` that would map to `failed` over `denied`.
-    if (this.ended.has(toolCallId)) return;
-    this.ended.add(toolCallId);
+    const call = this.toolCalls.get(toolCallId);
+    if (call?.phase === 'ended' || call?.phase === 'ending') return;
+    // A restore's assumed cancellation is the exception: what really became of the call lands over it.
+    if (call === undefined && this.hasEnded(toolCallId)) return;
+    const name = call?.name ?? this.toolName(toolCallId) ?? 'unknown';
+    if (call !== undefined) this.toolCalls.set(toolCallId, { ...call, phase: 'ending' });
+    let signInMessage: string | undefined;
+    try {
+      signInMessage = status === 'failed' ? this.onToolFailed?.(name, extra.result ?? extra.errorMessage ?? '') : undefined;
+      if (signInMessage !== undefined) {
+        this.push({ type: 'tool.update', toolCallId, title: signInMessage, target: signInMessage });
+        extra = { ...extra, result: signInMessage, errorMessage: signInMessage };
+      }
+      const started = call?.startedAt;
+      const durationMs = started == null ? undefined : Date.now() - started;
+      const waited = call?.waitedMs ?? 0;
 
-    const name = this.toolNames.get(toolCallId) ?? 'unknown';
-    const signInMessage = status === 'failed' ? this.onToolFailed?.(name, extra.result ?? extra.errorMessage ?? '') : undefined;
-    if (signInMessage !== undefined) {
-      this.signInFailed.add(toolCallId);
-      this.push({ type: 'tool.update', toolCallId, title: signInMessage, target: signInMessage });
-      extra = { ...extra, result: signInMessage, errorMessage: signInMessage };
+      this.push({
+        type: 'tool.end',
+        toolCallId,
+        status,
+        durationMs,
+        waitedMs: waited || undefined,
+        ranMs: durationMs == null ? undefined : Math.max(0, durationMs - waited),
+        resultLanguage: this.presentation.resultLanguage(
+          call?.presentation.kind ?? 'other',
+          name,
+        ),
+        ...this.presentation.diffStats(name, call?.input),
+        ...extra,
+      });
+    } finally {
+      this.toolCalls.set(toolCallId, { phase: 'ended', name, approvalOnly: call?.approvalOnly ?? false });
+      this.noteTerminalCall(toolCallId, signInMessage === undefined ? status : 'sign-in', name);
+      this.fileChanges.delete(toolCallId);
+      for (const [slot, block] of this.toolBlocks) if (block.toolCallId === toolCallId) this.toolBlocks.delete(slot);
     }
-    const started = this.startedAt.get(toolCallId);
-    const durationMs = started == null ? undefined : Date.now() - started;
-    const waited = this.waitedMs.get(toolCallId) ?? 0;
-
-    this.push({
-      type: 'tool.end',
-      toolCallId,
-      status,
-      durationMs,
-      waitedMs: waited || undefined,
-      // Clamped at 0 because the two clocks are sampled independently.
-      ranMs: durationMs == null ? undefined : Math.max(0, durationMs - waited),
-      resultLanguage: this.presentation.resultLanguage(
-        this.toolPresentations.get(toolCallId)?.kind ?? 'other',
-        name,
-      ),
-      ...this.presentation.diffStats(name, this.toolInputs.get(toolCallId)),
-      ...extra,
-    });
   }
 
   openToolCalls(): string[] {
-    return [...this.announced].filter((id) => !this.ended.has(id));
+    return [...this.toolCalls].flatMap(([id, call]) => call.phase === 'ended' || call.phase === 'ending' ? [] : [id]);
   }
 
   cancelOpenToolCalls(errorMessage: string): void {

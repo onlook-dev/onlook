@@ -19,6 +19,7 @@ interface Reading {
   gutter: number;
   gap: number;
   floor: number;
+  toastMargin: number;
 }
 
 async function readingOf(page: Page, testIds: readonly string[]): Promise<Reading> {
@@ -47,6 +48,7 @@ async function readingOf(page: Page, testIds: readonly string[]): Promise<Readin
       gutter: token('--spacing-4'),
       gap: token('--spacing-2'),
       floor: token('--size-element-lg'),
+      toastMargin: token('--spacing-3'),
     };
   }, { selector: LANE, ids: [...testIds] });
 }
@@ -67,10 +69,10 @@ async function settledReading(page: Page, testIds: readonly string[]): Promise<R
 /** The lane's bottom edge is placed from what the corner measured, never from a fixed inset, and sits at or above every occupant's top. */
 function expectLaneClears(reading: Reading, where: string): void {
   expect(reading.inset, `the toast lane kept a fixed inset on ${where}, with ${JSON.stringify(reading.reaches)}`).toBe(
-    Math.round(reading.gutter + reading.gap + Math.max(reading.floor, reading.claim)),
+    Math.round(reading.gap - reading.toastMargin + Math.max(reading.gutter + reading.floor, reading.claim)),
   );
   for (const [id, reach] of Object.entries(reading.reaches)) {
-    expect(reading.inset, `a toast would cover ${id} on ${where}`).toBeGreaterThanOrEqual(reach);
+    expect(reading.inset + reading.toastMargin, `a toast would cover ${id} on ${where}`).toBeGreaterThanOrEqual(reach + reading.gap);
   }
 }
 

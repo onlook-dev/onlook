@@ -188,7 +188,7 @@ import {
   seedPreference,
   usableAllowRules,
 } from './preferences.js';
-import { clearTranscript, readTranscript, writeTranscript } from './transcript.js';
+import { clearTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
 import {
   releaseAllPending,
   scheduleGc,
@@ -213,13 +213,17 @@ import { saveAttachment } from '../images/save-attachment.js';
 import type { AgentBackend, BackendState, ModelPick } from './backend.js';
 import { SessionMap } from './session-map.js';
 import { codexRoot, createAppServerSession, selectedHarness } from './appserver/index.js';
-import { bindProjectHarness, hasAgentAnswer, projectHarness } from './project-harness.js';
+import { bindProjectHarness, prefetchProjectHarness, projectHarness } from './project-harness.js';
+import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
 import { devSwitches } from '../env/dev-switches.js';
 
 const logger = log('agent-host');
 
 const CODEX_REFUSED: AgentConnection = { status: 'unauthenticated', harness: 'codex' };
+
+/** A restore reaches the chat in sends this size: one send of a long chat holds the window while it is serialised (ONL-3441). */
+const RESTORED_ROWS_PER_SEND = 1_000;
 
 /** A `replaced` stop keeps the pen loaded: the view stays open, and it reads a draft once per landing, so one written now is never read back (ONL-2294). */
 // `revived` is the only stop the user did not ask for, so it is the only one a pending setup outlives (ONL-3343).
@@ -319,6 +323,7 @@ export class AgentHost {
   private readonly inspirationsOpened = new Set<string>();
   /** Workspaces with a verdict pass already scheduled on this falling edge (ONL-2519). */
   private readonly unreported = new Set<string>();
+  private readonly restorations = new WeakMap<AgentBackend, StudioEvent[]>();
 
   constructor(
     private readonly isDev: boolean,
@@ -380,6 +385,24 @@ export class AgentHost {
   private handleEvent(event: StudioEvent, own: AgentBackend | undefined): void {
     // Before the route and the transcript write: one late row from a replaced session would empty the fresh chat (ONL-2198).
     if (own !== undefined && this.superseded.has(own)) return;
+    // A restored row reaches the chat and the transcript only: it is a dead turn, so it must not raise a
+    // notification, claim the pen, re-count a Frame quote or mark a Canvas dirty (ONL-3441).
+    if (own?.isRestoringTranscript) {
+      if (event.type === 'session.settings' && event.connectors !== undefined) {
+        if (event.connectors === null) this.connectorInventories.delete(own);
+        else this.connectorInventories.set(own, event.connectors);
+      }
+      const rows = this.restorations.get(own);
+      if (rows !== undefined) rows.push(event);
+      else {
+        const pending = [event];
+        this.restorations.set(own, pending);
+        queueMicrotask(() => {
+          if (this.restorations.get(own) === pending) this.flushRestoration(own);
+        });
+      }
+      return;
+    }
     if (!own?.isRestoringTranscript) noteSetupEvent(event);
     if (own !== undefined && event.type === 'session.settings' && event.connectors !== undefined) {
       if (event.connectors === null) this.connectorInventories.delete(own);
@@ -393,7 +416,11 @@ export class AgentHost {
       if (properties !== undefined) capture('connector_tool_used', properties);
     }
     this.notifications.observe(event, own);
-    views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
+    // Into the restore's own sends while one is still crossing: a session pushes its first live row in the
+    // same task as the restore, and the chat must not show it above the conversation it continues (ONL-3441).
+    const restoring = own === undefined ? undefined : this.restorations.get(own);
+    if (restoring !== undefined) restoring.push(event);
+    else views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
     if (event.cwd !== undefined) {
       this.frameQuotes.observe(event.cwd, event);
       if (event.type === 'permission.requested') noteSetupParked(event.cwd, 1);
@@ -408,7 +435,9 @@ export class AgentHost {
         }
       }
     }
-    if (own !== undefined) writeTranscript(own.cwd, own.harness, own.events);
+    // Not on a streamed chunk: only a completed block is durable, so a per-chunk save writes nothing (ONL-3441).
+    const streamedChunk = event.type === 'text.delta' || event.type === 'thinking.delta';
+    if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     if (own !== undefined && hasAgentAnswer([event])) bindProjectHarness(own.cwd, own.harness);
     // An empty report means "told us nothing", not "no models" (ONL-2115).
     if (own !== undefined && event.type === 'session.settings' && event.models?.length) {
@@ -416,6 +445,27 @@ export class AgentHost {
     }
     // After the route: a release pushes its own rows, and they must land behind this one (ONL-2294).
     if (own !== undefined) this.observeTurn(event, own);
+    if (!streamedChunk && !own?.isRestoringTranscript) scheduleGc();
+  }
+
+  /** Sends what fits and comes back for the rest, so no one send holds the window with a whole conversation. */
+  private flushRestoration(own: AgentBackend): void {
+    const events = this.restorations.get(own);
+    if (events === undefined) return;
+    if (this.superseded.has(own)) {
+      this.restorations.delete(own);
+      return;
+    }
+    if (events.length > RESTORED_ROWS_PER_SEND) {
+      views.routeTo(own.cwd, IPC_EMIT.agentEvents, events.splice(0, RESTORED_ROWS_PER_SEND));
+      setImmediate(() => {
+        if (this.restorations.get(own) === events) this.flushRestoration(own);
+      });
+      return;
+    }
+    this.restorations.delete(own);
+    views.routeTo(own.cwd, IPC_EMIT.agentEvents, events);
+    writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     scheduleGc();
   }
 
@@ -856,6 +906,7 @@ export class AgentHost {
     if (this.probeRun.phase === 'stopped') return this.machine;
     if (!probeIsInvited()) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
+      await prefetchProjectHarness(cwd);
       const harness = projectHarness(cwd);
       let connection: AgentConnection;
       try {
@@ -1346,6 +1397,8 @@ export class AgentHost {
     // Here, not in `projects:open`: two entries skip that channel (ONL-1913).
     noteWorkspaceOpened(cwd);
 
+    // Before the choice, so a Project from before the Harness field reads its history off this thread (ONL-3441).
+    await prefetchProjectHarness(cwd);
     const harness = storedHarness(projectHarness(cwd));
     await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
 
@@ -1375,7 +1428,9 @@ export class AgentHost {
     const allowRules = held.length === 0 ? {} : { allowRules: held };
 
     // A transcript beside a fresh session shows a conversation the agent has no memory of (ONL-1913).
-    const restored = plan.kind === 'resume' ? readTranscript(cwd, 'claude') : [];
+    const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude') : [];
+    // The read left this thread, so the Tab may have closed while it ran (ONL-2264).
+    if (!this.isWanted(cwd)) return;
     if (plan.kind === 'fresh') {
       clearTranscript(cwd, 'claude');
       // GC, not a workspace-wide delete: the other runtime's drawer may reference blobs here (ONL-2124).
@@ -1679,7 +1734,8 @@ export class AgentHost {
 
     // No transcript clear: only `thread/resume` knows whether the stored rows are honest (ONL-2124).
     if (plan.kind === 'appserver') {
-      const restoredAppServer = readTranscript(cwd, 'appserver');
+      const restoredAppServer = await restoredTranscript(cwd, 'appserver');
+      if (!this.isWanted(cwd)) return;
 
       const appserver = createAppServerSession({
         cwd,
@@ -1857,8 +1913,14 @@ export class AgentHost {
     if (stop === 'destroyed') this.frameQuotes.forget(cwd);
     // The server book outlives the session (ONL-1994); `location/index.ts` owns that teardown.
     this.notifications.cancel(session);
-    await session.close();
-    this.superseded.add(session);
+    try {
+      await session.close();
+    } finally {
+      this.superseded.add(session);
+      void releaseTranscript(session.cwd, session.harness, session.events).catch((error: unknown) => {
+        logger.error('transcript release failed', { error: error instanceof Error ? error.message : 'transcript drain failed' });
+      });
+    }
     if (stop !== 'revived') noteSetupTurnStopped(cwd);
     // Not on a replacement: the view, its composer chips and its pen all outlive one (ONL-2294).
     if (stop === 'destroyed') releaseAllPending(session.cwd);
@@ -2004,6 +2066,7 @@ export function diagnosticArtifactTool(request: DebugArtifactToolRequest): Promi
 
 /** A fresh start clears the stored transcript (ONL-1913), so cooling asks this before it frees anything (ONL-2210). */
 export async function sessionResumable(cwd: string): Promise<boolean> {
+  await prefetchProjectHarness(cwd);
   const harness = storedHarness(projectHarness(cwd));
   if (harness === 'appserver') return storedAppServerThread(cwd) !== undefined;
   const plan = await planSession(cwd);

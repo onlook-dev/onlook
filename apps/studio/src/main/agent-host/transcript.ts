@@ -28,21 +28,30 @@ function persistence(): TranscriptClient {
   return client;
 }
 
+/** The tests' reader, and the last synchronous one: a session restores through `restoredTranscript` (ONL-3441). */
 export function readTranscript(cwd: string, harness: SessionHarness): StudioEvent[] {
   return persistence().read(projectPath(cwd), harness);
 }
 
-export function writeTranscript(cwd: string, harness: SessionHarness, events: readonly StudioEvent[]): void {
+export function restoredTranscript(cwd: string, harness: SessionHarness): Promise<StudioEvent[]> {
+  return persistence().readRestore(projectPath(cwd), harness);
+}
+
+export function answeredTranscripts(cwd: string): Promise<SessionHarness[]> {
+  return persistence().answered(projectPath(cwd));
+}
+
+export function writeTranscript(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored = 0): void {
   const path = projectPath(cwd);
   const generation = projectGenerations.get(path) ?? 0;
   const owner = writers.get(events);
   if (owner !== undefined && (owner.cwd !== path || owner.generation !== generation)) return;
   writers.set(events, { cwd: path, generation });
-  persistence().write(path, harness, events);
+  persistence().write(path, harness, events, stored);
 }
 
-export function clearTranscript(cwd: string, harness: SessionHarness): void {
-  persistence().clear(projectPath(cwd), harness);
+export function clearTranscript(cwd: string, harness: SessionHarness, continuingSource?: readonly StudioEvent[]): void {
+  persistence().clear(projectPath(cwd), harness, continuingSource);
 }
 
 export function forgetProjectTranscripts(cwd: string): void {
@@ -58,8 +67,13 @@ export function reopenProjectTranscripts(cwd: string): void {
   canonicalProjects.set(cwd, path);
 }
 
+/** The tests' reader for every Project at once; nothing in the app needs them all (ONL-3441). */
 export function readAllTranscripts(): Record<string, StudioEvent[]> {
   return persistence().all();
+}
+
+export function transcriptImageRoots(): readonly string[] {
+  return persistence().imageRoots();
 }
 
 export function transcriptRootsComplete(): boolean {
@@ -68,6 +82,10 @@ export function transcriptRootsComplete(): boolean {
 
 export function flushTranscripts(): Promise<void> {
   return client?.flush() ?? Promise.resolve();
+}
+
+export function releaseTranscript(cwd: string, harness: SessionHarness, source: readonly StudioEvent[]): Promise<void> {
+  return client?.release(projectPath(cwd), harness, source) ?? Promise.resolve();
 }
 
 export function shutdownTranscripts(): Promise<void> {

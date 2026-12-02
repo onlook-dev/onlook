@@ -13,7 +13,7 @@ import { focusedFrameId } from '../canvas/elementPicking.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { telemetryProjectFields } from '../workspace/store.js';
 import { t } from '@studio/i18n';
-import { designRowGlyph, type DesignRowFacts } from './designRow.js';
+import { designRowEmptyName, designRowGlyph, type DesignRowFacts } from './designRow.js';
 import { createDesignsProjectionSelector, type DesignListRow } from './designsProjection.js';
 import { canvasNodeLabeller } from '../nodeLabel.js';
 import { useArtifactListing } from '../canvas/artifact/listing.js';
@@ -278,6 +278,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
           label={t('sidebar.frame.renameLabel')}
           name={facts.kind === 'artifact' ? label : facts.name}
           testId="sidebar-frame-rename"
+          emptyName={designRowEmptyName(facts)}
           onCommit={(name) => {
             // An artifact's row renames the artifact, the one name it shows (ONL-2593).
             if (facts.kind === 'artifact') {

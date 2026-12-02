@@ -324,7 +324,7 @@ export function foldSessionState(events: readonly StudioEvent[]): SessionState {
         const idx = textIndex.get(e.blockId);
         const it = idx == null ? undefined : items[idx];
         if (idx != null && it && (it.kind === 'assistant-text' || it.kind === 'assistant-thinking')) {
-          items[idx] = { ...it, text: e.text || it.text, isStreaming: false };
+          items[idx] = { ...it, text: e.text || it.text, isStreaming: e.type === 'text.end' && e.untilTurnEnd === true };
         }
         break;
       }
