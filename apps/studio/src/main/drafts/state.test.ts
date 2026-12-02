@@ -24,31 +24,31 @@ afterAll(() => {
 
 let stateRoot: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   stateRoot = makeStateRoot({ name: 'drafts' });
   process.env['STUDIO_STATE_ROOT'] = stateRoot;
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
 });
 
 const WS_A = '/tmp/ws-a';
 const WS_B = '/tmp/ws-b';
 
-it('forgets and seals only the removed Project, including queued and late composer writes', () => {
+it('forgets and seals only the removed Project, including queued and late composer writes', async () => {
   writeComposerDraft(WS_A, { text: 'removed', images: [] });
   writeComposerDraft(WS_B, { text: 'kept', images: [] });
   forgetComposerDraft(WS_A);
   writeComposerDraft(WS_A, { text: 'late', images: [] });
   expect(readComposerDraft(WS_A)).toEqual({ text: '', images: [] });
   expect(readComposerDraft(WS_B).text).toBe('kept');
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
   expect(readComposerDraft(WS_A)).toEqual({ text: '', images: [] });
   expect(readComposerDraft(WS_B).text).toBe('kept');
 });
 
-it('persists an artifact reference without its page bytes or a display-name lookup', () => {
+it('persists an artifact reference without its page bytes or a display-name lookup', async () => {
   const artifact = { kind: 'artifact' as const, artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Idea', pagePath: 'pages/cart.html' };
   writeComposerDraft(WS_A, { text: '', images: [], artifacts: [artifact] });
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
   expect(readComposerDraft(WS_A).artifacts).toEqual([artifact]);
   expect(readComposerDraft(WS_B).artifacts).toBeUndefined();
 });
@@ -63,17 +63,17 @@ function plant(byWorkspace: Record<string, unknown>): void {
 }
 
 describe('a draft across a relaunch', () => {
-  it('round-trips text and image refs through disk', () => {
+  it('round-trips text and image refs through disk', async () => {
     const draft = { text: 'not sent yet', images: [ref('aaaaaaaaaaaa-1'), ref('aaaaaaaaaaaa-2')] };
     writeComposerDraft(WS_A, draft);
-    resetComposerDraftsCache();
+    await resetComposerDraftsCache();
     expect(readComposerDraft(WS_A)).toEqual(draft);
   });
 
-  it('keeps each project to its own draft', () => {
+  it('keeps each project to its own draft', async () => {
     writeComposerDraft(WS_A, { text: 'a', images: [] });
     writeComposerDraft(WS_B, { text: 'b', images: [] });
-    resetComposerDraftsCache();
+    await resetComposerDraftsCache();
     expect(readComposerDraft(WS_A).text).toBe('a');
     expect(readComposerDraft(WS_B).text).toBe('b');
   });
@@ -109,10 +109,10 @@ describe('a malformed stored entry', () => {
 });
 
 describe('clearing a draft', () => {
-  it('removes the entry from disk, not just from the composer', () => {
+  it('removes the entry from disk, not just from the composer', async () => {
     writeComposerDraft(WS_A, { text: 'a thought', images: [ref('aaaaaaaaaaaa-1')] });
     writeComposerDraft(WS_A, { text: '', images: [] });
-    resetComposerDraftsCache();
+    await resetComposerDraftsCache();
     expect(readComposerDraft(WS_A)).toEqual({ text: '', images: [] });
     expect(draftImageIds().size).toBe(0);
   });
@@ -163,10 +163,10 @@ describe('a prompt handed to the draft on the way out (ONL-2294)', () => {
 });
 
 describe('draftImageIds', () => {
-  it('collects every stored project’s refs', () => {
+  it('collects every stored project’s refs', async () => {
     writeComposerDraft(WS_A, { text: 'a', images: [ref('aaaaaaaaaaaa-1')] });
     writeComposerDraft(WS_B, { text: 'b', images: [ref('bbbbbbbbbbbb-1')] });
-    resetComposerDraftsCache();
+    await resetComposerDraftsCache();
     expect([...draftImageIds()].sort()).toEqual(['aaaaaaaaaaaa-1', 'bbbbbbbbbbbb-1']);
   });
 });
