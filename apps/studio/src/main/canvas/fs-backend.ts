@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { open, readFile, rename, stat } from 'node:fs/promises';
 import type { CanvasDoc, CanvasDocId } from '@studio/events';
-import { removeAtomicFile, writeAtomicFileAsync } from '../fs-atomic.js';
+import { removeAbandonedAtomicFiles, removeAtomicFile, writeAtomicFileAsync } from '../fs-atomic.js';
 import { decodeStateFile, encodeStateFile, readStateFile } from '../state/file.js';
 import type { CanvasDocumentStore } from './adapter.js';
-import { canvasDocPath, canvasLogPath } from './dir.js';
+import { canvasDir, canvasDocPath, canvasLogPath } from './dir.js';
 import { CANVAS_SCHEMA_VERSION, emptyCanvasDoc } from './document.js';
 import { canWriteCanvasLog, createCanvasLog } from './log.js';
 import { removeThumbnail } from './thumbnail/store.js';
@@ -161,6 +162,11 @@ export function createFsDocumentStore(): CanvasDocumentStore {
   return {
     async load(docId) {
       const path = canvasDocPath(docId);
+      try {
+        await removeAbandonedAtomicFiles(canvasDir(), [basename(path), basename(canvasLogPath(docId))]);
+      } catch (error) {
+        logger.error('abandoned document writes could not be removed', { doc_id: docId, error });
+      }
       let saved: ReturnType<typeof readStateFile>;
       try {
         saved = await readDocument(docId);

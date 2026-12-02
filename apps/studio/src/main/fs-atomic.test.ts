@@ -28,4 +28,7 @@ it('verifies crash safety, post-write cancellation and partial history recovery 
   expect(child.stdout).toContain('aborting an asynchronous save after its temporary write preserves the previous document');
   expect(child.stdout).toContain('killing an asynchronous writer before rename preserves the previous document');
   expect(child.stdout).toContain('the same Canvas log owner recovers from a partial append rejection');
+  for (const scenario of ['migration', 'compaction', 'recovery']) {
+    expect(child.stdout).toContain(`Canvas history ${scenario} syncs the file before rename and the directory after replacement`);
+  }
 }, 30_000);

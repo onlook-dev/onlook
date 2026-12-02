@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'bun:test';
@@ -39,6 +40,42 @@ function corruptArtifacts(): string[] {
 }
 
 describe('fs document store — the round-trip, proven first', () => {
+  it('opening a Canvas removes only abandoned writer temporary files and preserves live writes and unrelated files', async () => {
+    useOwnWorkspaceRoot('abandoned-writes');
+    const doc = fixtureDoc();
+    const store = createFsDocumentStore();
+    await store.persist(doc);
+    await store.appendHistory(doc.docId, fixtureLog());
+    const exited = spawnSync('node', ['-e', ''], { timeout: 5_000 });
+    expect(exited.status).toBe(0);
+    const path = canvasDocPath(doc.docId);
+    const logPath = canvasLogPath(doc.docId);
+    const uuid = '12345678-1234-4123-8123-123456789abc';
+    const abandoned = [`${path}.${String(exited.pid)}.${uuid}.tmp`, `${logPath}.${String(exited.pid)}.tmp`];
+    const untouched = [
+      `${path}.${String(process.pid)}.${uuid}.tmp`,
+      `${logPath}.${String(process.pid)}.tmp`,
+      `${path}.${String(exited.pid)}.not-a-writer.tmp`,
+      `${path}.0.tmp`,
+      `${path}.2147483648.tmp`,
+      `${path}.corrupt-evidence`,
+      `${path}.another.json.${String(exited.pid)}.${uuid}.tmp`,
+    ];
+    for (const name of [...abandoned, ...untouched]) writeFileSync(name, 'unfinished bytes');
+    const folder = `${path}.${String(exited.pid + 1)}.tmp`;
+    mkdirSync(folder);
+    const link = `${path}.${String(exited.pid + 2)}.tmp`;
+    symlinkSync(path, link);
+    const before = readFileSync(path, 'utf8');
+    const history = readFileSync(logPath, 'utf8');
+
+    expect((await store.load(doc.docId)).doc).toEqual(doc);
+    for (const name of abandoned) expect(existsSync(name)).toBe(false);
+    for (const name of [...untouched, folder, link]) expect(existsSync(name)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(readFileSync(logPath, 'utf8')).toBe(history);
+  });
+
   it('persists the fixture doc and loads it back identical, keyed by doc id on disk', async () => {
     const root = useOwnWorkspaceRoot('roundtrip');
     const store = createFsDocumentStore();

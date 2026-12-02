@@ -125,7 +125,7 @@ export function createCanvasLog(path: string, writable: () => Promise<boolean> =
     if (saved.rewrite || saved.count + entries.length >= CANVAS_HISTORY_MAX_ENTRIES + 1_000) {
       const next = [...saved.entries, ...entries];
       trimCanvasHistory(next, CANVAS_HISTORY_MAX_ENTRIES);
-      await writeAtomicFileAsync(path, header + linesOf(next), { durable: false, signal });
+      await writeAtomicFileAsync(path, header + linesOf(next), { signal });
       saved.count = next.length;
       saved.entries = next;
     } else {

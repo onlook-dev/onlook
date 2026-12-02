@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { writeAtomicFile } from './fs-atomic.js';
+import { removeAbandonedAtomicFiles, writeAtomicFile } from './fs-atomic.js';
 
 test('aborting an asynchronous save after its temporary write preserves the previous document and allows another save', () => {
   const root = mkdtempSync(join(tmpdir(), 'studio-async-abort-'));
@@ -140,6 +140,9 @@ test('killing an asynchronous writer before rename preserves the previous docume
     assert.equal(signal, 'SIGKILL');
     assert.equal(readFileSync(path, 'utf8'), before);
     assert.ok(readdirSync(root).some((name) => name.endsWith('.tmp')));
+    await removeAbandonedAtomicFiles(root, ['state.json']);
+    assert.deepEqual(readdirSync(root), ['state.json']);
+    assert.equal(readFileSync(path, 'utf8'), before);
     const { writeAtomicFileAsync } = await import('./fs-atomic.js');
     await writeAtomicFileAsync(path, '{"version":1,"data":"recovered"}\n');
     assert.equal(JSON.parse(readFileSync(path, 'utf8')).data, 'recovered');

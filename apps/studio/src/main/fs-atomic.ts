@@ -1,8 +1,34 @@
 import { closeSync, constants, fchmodSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { isWindows } from './env/platform.js';
-import { mkdir, open, rename, rm } from 'node:fs/promises';
+import { mkdir, open, readdir, rename, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import type { Dirent } from 'node:fs';
+
+export async function removeAbandonedAtomicFiles(directory: string, filenames: readonly string[]): Promise<void> {
+  const prefixes = filenames.map((filename) => `${filename}.`);
+  let entries: Dirent[];
+  try {
+    entries = await readdir(directory, { withFileTypes: true });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const prefix = prefixes.find((candidate) => entry.name.startsWith(candidate));
+    if (prefix === undefined) continue;
+    const owner = /^([1-9]\d*)(?:\.[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})?\.tmp$/.exec(entry.name.slice(prefix.length));
+    if (owner === null) continue;
+    const pid = Number(owner[1]);
+    if (!Number.isSafeInteger(pid) || pid > 2_147_483_647) continue;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ESRCH') await rm(join(directory, entry.name), { force: true });
+    }
+  }
+}
 
 export async function writeAtomicFileAsync(
   path: string,

@@ -1,5 +1,9 @@
 {
   "tabs.list": "開いているタブ",
+  "tabs.recovery.failed": "このタブは応答していません",
+  "tabs.recovery.retrying": "このタブを開き直しています…",
+  "tabs.recovery.detail": "タブを再読み込みして、もう一度お試しください。他のタブは引き続き使えます。",
+  "tabs.recovery.otherTabs": "他のタブは引き続き使えます。",
   "tabs.new": "新規プロジェクト",
   "tabs.newAtLimit": "別のプロジェクトを開くには、いずれかのプロジェクトを閉じてください。上限は {max} 個です。",
   "tabs.close": "{name} を閉じる",

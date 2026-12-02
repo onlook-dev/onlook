@@ -199,6 +199,7 @@ export interface CanvasHost {
   peek(worktreePath: string): CanvasDoc | undefined;
   /** The document with the page in front of the user, resolved against it (ONL-2488). */
   paged(worktreePath: string): Promise<CanvasPagedSnapshot>;
+  observe(worktreePath: string, listener: (snapshot: CanvasPagedSnapshot) => void): () => void;
   /** Refuses a page the document does not hold and a divider; neither is a place a reader can rest (ONL-2488). */
   setCurrentPage(docId: CanvasDocId, pageId: CanvasPageId): Promise<void>;
   artifactChanged(artifactId: string): void;
@@ -242,6 +243,7 @@ function logRecordsAdoption(entries: readonly CanvasOpEntry[], ops: readonly Can
 
 export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
   const documents = new Map<string, CanvasSlot>();
+  const observers = new Map<string, Set<(snapshot: CanvasPagedSnapshot) => void>>();
   let activeKey: string | undefined;
   /** One FIFO chain per project; a global chain stalls every background project on the forward one's disk. */
   const lifecycles = createKeyedQueue<string | undefined>();
@@ -252,6 +254,17 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
   let epoch = 0;
 
   const keyFor = (worktreePath: string): string => normalizePath(worktreePath);
+
+  function pagedSnapshot(key: string): CanvasPagedSnapshot {
+    const slot = documents.get(key);
+    if (!slot) return { doc: null, currentPageId: undefined };
+    return { doc: slot.doc, currentPageId: resolveCurrentPage(slot.doc, slot.currentPageId ?? readStoredCurrentPage(slot.doc.docId)) };
+  }
+
+  function notify(key: string): void {
+    const listeners = observers.get(key);
+    if (listeners) for (const listener of listeners) listener(pagedSnapshot(key));
+  }
 
   const chain = <T>(key: string | undefined, step: () => Promise<T>): Promise<T> => lifecycles.run(key, step);
 
@@ -285,6 +298,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
       if (resized?.kind === 'artifact') deps.saveArtifactDimensions?.(resized.content.artifactId, { width: resized.width, height: resized.height }, { onlyIfUnset: result.entry.op.type === 'create' });
     }
     slot.doc = result.doc;
+    notify(key);
     if (via === 'undo') slot.redoStack.push(result.entry);
     else if (via === 'redo') slot.undoStack.push(result.entry);
     // A correction is a gesture already in history, re-measured: a second entry costs two undos, and clearing eats the redo.
@@ -487,6 +501,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
           // Unpublished on a refusal: a document holding no page accepts no create, and the next open retries (ONL-2488).
           if (adoption.length > 0 && !adopt(key, slot, adoption, recorded)) return;
           documents.set(key, slot);
+          notify(key);
         } catch (err) {
           logger.error('could not open a document', { path: worktreePath, error: err });
         }
@@ -501,6 +516,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
         const docId = documents.get(key)?.doc.docId;
         if (docId !== undefined) await deps.store.flushHistory?.(docId);
         documents.delete(key);
+        notify(key);
         persists.delete(key);
       });
     },
@@ -520,6 +536,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
         ),
       );
       documents.clear();
+      for (const key of observers.keys()) notify(key);
       persists.clear();
       activeKey = undefined;
     },
@@ -650,14 +667,19 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
 
     paged: (worktreePath) => {
       const key = keyFor(worktreePath);
-      return chain(key, async () => {
-        const slot = documents.get(key);
-        if (slot === undefined) return { doc: null, currentPageId: undefined };
-        // Resolved per read, never pinned at open: the renderer re-derives an unnamed page from
-        // the order it is showing, and a stale id here is a page nobody is looking at (ONL-2488).
-        const hint = slot.currentPageId ?? readStoredCurrentPage(slot.doc.docId);
-        return { doc: slot.doc, currentPageId: resolveCurrentPage(slot.doc, hint) };
-      });
+      return chain(key, async () => pagedSnapshot(key));
+    },
+
+    observe: (worktreePath, listener) => {
+      const key = keyFor(worktreePath);
+      const listeners = observers.get(key) ?? new Set();
+      observers.set(key, listeners);
+      listeners.add(listener);
+      listener(pagedSnapshot(key));
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) observers.delete(key);
+      };
     },
 
     setCurrentPage: (docId, pageId) => {
@@ -668,6 +690,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
         if (resolveCurrentPage(slot.doc, pageId) !== pageId) return;
         const moved = slot.currentPageId !== pageId;
         slot.currentPageId = pageId;
+        if (key !== undefined && moved) notify(key);
         writeCurrentPage(docId, pageId);
         // The card draws the current page, so a switch dates it exactly as an op does (ONL-2488).
         if (moved) deps.markDirty(docId);
@@ -692,6 +715,7 @@ export function createCanvasHost(deps: CanvasHostDeps): CanvasHost {
         });
       }
       documents.clear();
+      for (const key of observers.keys()) notify(key);
       persists.clear();
       activeKey = undefined;
     },
