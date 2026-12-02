@@ -193,37 +193,66 @@ async function stallReport(app: ElectronApplication, page: Page, pid: number): P
 
 const NO_ANSWER = Symbol('no answer');
 
-type Dispatch = { readonly visibleMs: number } | { readonly refusal: string } | { readonly drawnForMs: number };
+/** How long a removal waits for the renderer to service one animation frame before that end is reported
+    unobserved. A hidden window's frames are throttled, so this is slack, never a budget (ONL-3455). */
+const FRAME_WAIT_MS = 2_000;
 
-/** The clock starts in the renderer before the delete is dispatched and stops on the first painted frame this
-    Frame's own node is gone from, so the reading holds the dispatch and ends where a person can see it. */
+type Dispatch =
+  | { readonly refusal: string }
+  | { readonly drawnForMs: number; readonly frames: number }
+  | { readonly removedMs: number; readonly frames: number; readonly frameMs?: number };
+
+/** The clock starts in the renderer before the delete is dispatched and stops when the Frame's own node leaves
+    the canvas DOM, which a mutation reports exactly. Whether the renderer then serviced an animation frame is
+    reported beside it, and reported unobserved when it did not: this harness keeps its window hidden, which
+    presents nothing to anyone, so no reading here is evidence a person saw the Frame go (ONL-3455). */
 function dispatchRemoval(page: Page, id: string): Promise<Dispatch> {
-  return page.evaluate(async ({ frameId, limitMs }) => {
+  return page.evaluate(async ({ frameId, limitMs, frameWaitMs }) => {
     // React Flow's own node wrapper, which is what carries the Frame's id in the canvas.
     const node = (): Element | null => document.querySelector(`[data-testid="rf__node-${frameId}"]`);
-    // A hidden or occluded window paints nothing, so the wait for one is bounded like every other here.
-    const painted = (): Promise<void> => new Promise<void>((resolve) => {
-      setTimeout(resolve, 100);
-      requestAnimationFrame(() => { requestAnimationFrame(() => { resolve(); }); });
-    });
     const bridge = (window as unknown as { __ONLOOK_DEBUG__?: StudioDebugBridge }).__ONLOOK_DEBUG__!;
     if (node() === null) return { refusal: `no node is drawn for frame ${frameId}` };
+    let frames = 0;
+    let counting = true;
+    const count = (): void => { frames += 1; if (counting) requestAnimationFrame(count); };
+    requestAnimationFrame(count);
+    const stop = <T>(answer: T): T => { counting = false; return answer; };
     const started = performance.now();
+    const left = new Promise<number | undefined>((resolve) => {
+      const observer = new MutationObserver(() => {
+        if (node() !== null) return;
+        observer.disconnect();
+        resolve(performance.now());
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+      // A node still drawn is reported as that rather than waited on: a pinned main draws nothing ever again.
+      setTimeout(() => { observer.disconnect(); resolve(undefined); }, limitMs);
+    });
     const result = bridge.removeFrame(frameId);
-    if (!result.ok) return { refusal: result.reason };
-    while (node() !== null) {
-      if (performance.now() - started > limitMs) return { drawnForMs: performance.now() - started };
-      await painted();
-    }
-    await painted();
-    return { visibleMs: performance.now() - started };
-  }, { frameId: id, limitMs: ANSWER_MS });
+    if (!result.ok) return stop({ refusal: result.reason });
+    const leftAt = await left;
+    if (leftAt === undefined) return stop({ drawnForMs: performance.now() - started, frames });
+    // A callback registered now runs on the next frame the renderer produces, if it produces one at all. The
+    // timer here marks that end unobserved; it never stands in for a frame.
+    const frameAt = await new Promise<number | undefined>((resolve) => {
+      requestAnimationFrame(() => { resolve(performance.now()); });
+      setTimeout(() => { resolve(undefined); }, frameWaitMs);
+    });
+    return stop({
+      removedMs: leftAt - started,
+      frames,
+      ...(frameAt === undefined ? {} : { frameMs: frameAt - started }),
+    });
+  }, { frameId: id, limitMs: ANSWER_MS, frameWaitMs: FRAME_WAIT_MS });
 }
 
-/** What one deletion cost, read at both ends it has: the paint the Frame is gone from, and the canvas document
-    main keeps, which a pinned main answers for nowhere. */
+/** What one deletion cost at the ends this harness can observe: the canvas DOM the Frame's node left, the
+    animation frames the renderer serviced while it did, and the canvas document main keeps, which a pinned
+    main answers for nowhere. None of them is what a person sees; this window is never shown. */
 interface Removal {
-  readonly visibleMs: number;
+  readonly removedMs: number;
+  readonly frameMs?: number;
+  readonly frames: number;
   readonly documentMs: number;
 }
 
@@ -242,7 +271,7 @@ async function removeFrames(app: ElectronApplication, page: Page, pid: number, i
     }
     if ('refusal' in answer) throw new Error(`removeFrame refused: ${answer.refusal}`);
     if ('drawnForMs' in answer) {
-      throw new Error(`${which} was still drawn ${answer.drawnForMs.toFixed(0)}ms after its delete was dispatched. ${await stallReport(app, page, pid)}`);
+      throw new Error(`${which} was still drawn ${answer.drawnForMs.toFixed(0)}ms after its delete was dispatched, through ${String(answer.frames)} animation frames. ${await stallReport(app, page, pid)}`);
     }
     let gone = false;
     while (!gone && Date.now() - started < 30_000) {
@@ -253,9 +282,17 @@ async function removeFrames(app: ElectronApplication, page: Page, pid: number, i
     if (!gone) {
       throw new Error(`${which} never left the canvas document. ${await stallReport(app, page, pid)}`);
     }
-    const removal = { visibleMs: answer.visibleMs, documentMs: Date.now() - started };
+    const removal = {
+      removedMs: answer.removedMs,
+      frames: answer.frames,
+      ...(answer.frameMs === undefined ? {} : { frameMs: answer.frameMs }),
+      documentMs: Date.now() - started,
+    };
     removals.push(removal);
-    console.log(`${which}: gone from the canvas ${removal.visibleMs.toFixed(0)}ms after the delete was dispatched, out of the document in ${String(removal.documentMs)}ms`);
+    const frame = removal.frameMs === undefined
+      ? `no animation frame followed within ${String(FRAME_WAIT_MS)}ms`
+      : `the next animation frame ran at ${removal.frameMs.toFixed(0)}ms`;
+    console.log(`${which}: its node left the canvas DOM ${removal.removedMs.toFixed(0)}ms after the delete was dispatched, through ${String(removal.frames)} animation frames; ${frame}; out of the canvas document in ${String(removal.documentMs)}ms`);
   }
   return removals;
 }
@@ -278,6 +315,9 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
     await createProjectWithoutStart(page, source.path);
     await expectCanvasDocument(page);
     await bridgeOf(page);
+    // Read, not assumed: every reading below is about the canvas document and the DOM, and this says plainly
+    // whether anything in this run was on screen at all (ONL-3455).
+    const shownWindow = await app.evaluate(({ BaseWindow }) => BaseWindow.getAllWindows()[0]?.isVisible() === true);
 
     for (const url of site.urls) await addFrame(page, url);
     const live = page.locator(`[data-testid="${TESTID.frameNode}"][data-frame-health="live"]`);
@@ -326,17 +366,25 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
     expect(await standing(app, page, pid)).toHaveLength(1);
     // Per Frame, so a round that deletes thirteen in succession answers to the same budget as one.
     for (const round of deletions) expect(round.ms / round.took).toBeLessThan(2_000);
-    // What the person waits for: every Frame off the canvas within a second of its own delete, and out of the
-    // document main keeps within two, which is the reading a pinned main cannot produce at all.
+    // What this harness can observe: every Frame's node out of the canvas DOM within a second of its own
+    // delete, and out of the document main keeps within two, which is the reading a pinned main cannot
+    // produce at all. The frame readings are reported, never asserted: their cadence is the hidden window's
+    // own throttle, not this change's cost (ONL-3455).
     for (const round of deletions) {
       for (const removal of round.removals) {
-        expect(removal.visibleMs).toBeLessThan(1_000);
+        expect(removal.removedMs).toBeLessThan(1_000);
         expect(removal.documentMs).toBeLessThan(2_000);
       }
     }
     console.log(deletions
-      .map((round) => `${String(round.took)} in ${String(round.ms)}ms, each gone in ${round.removals.map((removal) => removal.visibleMs.toFixed(0)).join('/')}ms`)
+      .map((round) => `${String(round.took)} in ${String(round.ms)}ms, each out of the canvas DOM in ${round.removals.map((removal) => removal.removedMs.toFixed(0)).join('/')}ms`)
       .join('; '));
+    const all = deletions.flatMap((round) => round.removals);
+    const framed = all.filter((removal) => removal.frameMs !== undefined);
+    console.log(`${shownWindow ? 'WINDOW SHOWN' : 'UNAVAILABLE'}: this run's window was ${shownWindow ? 'visible' : 'never shown, so nothing here was presented to anyone'}. ` +
+      `${String(framed.length)} of ${String(all.length)} removals saw an animation frame within ${String(FRAME_WAIT_MS)}ms of the node leaving` +
+      `${framed.length === 0 ? '' : ` (${framed.map((removal) => removal.frameMs!.toFixed(0)).join('/')}ms)`}. ` +
+      'What a person waits for between the click and the Frame disappearing from the screen is not measured here.');
   } finally {
     // Before the app, so no guest is holding a socket open while Electron tries to quit.
     await site.stop();
