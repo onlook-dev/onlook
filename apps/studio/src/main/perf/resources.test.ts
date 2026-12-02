@@ -34,6 +34,13 @@ describe('reading ps', () => {
     expect(rows[1]?.exe).toBe('Onlook Helper (Renderer)');
   });
 
+  it('skips a line it cannot read rather than throwing, since the reading does not catch', () => {
+    expect(parsePs('')).toEqual([]);
+    expect(parsePs('not a process line\n\n  \n110 100 51200 0:30.00 /usr/bin/claude')).toEqual([
+      { pid: 110, ppid: 100, residentKb: 51200, cpuSeconds: 30, exe: 'claude' },
+    ]);
+  });
+
   it('reads days, hours and minutes in the CPU time', () => {
     expect(parsePsTime('0:01.50')).toBe(1.5);
     expect(parsePsTime('1:02:03')).toBe(3723);
@@ -42,6 +49,9 @@ describe('reading ps', () => {
 });
 
 describe('labelling main’s descendants', () => {
+  it('uses known view ownership even when the platform reports a renderer type alias', () => {
+    expect(classifyElectron([{ pid: 201, type: 'Renderer', residentKb: 51200, cpuSeconds: 1 }], [{ pid: 201, kind: 'frame' }])[0]?.processClass).toBe('frame');
+  });
   it('labels each by the nearest ancestor that says what it is, and skips Electron’s own and strangers', () => {
     const labelled = classifyDescendants(parsePs(PS), MAIN, new Set([101, 102]), new Set([102]));
     expect(Object.fromEntries(labelled.map((row) => [row.pid, row.processClass]))).toEqual({
@@ -88,7 +98,22 @@ describe('the resource summary', () => {
     displayHz: 120,
     ramBucket: 'lte_16' as const,
     instrumentMs: 1.2,
+    processList: 'read' as const,
   };
+
+  it('reports the classes only a process list names as absent, not as zero, where none is read', () => {
+    const processes: Classified[] = [
+      { pid: 1, processClass: 'browser', residentKb: 100 * 1024, cpuSeconds: 1 },
+      { pid: 2, processClass: 'frame', residentKb: 25 * 1024, cpuSeconds: 0 },
+    ];
+    const summary = summarizeResources(processes, [], new Map(), { ...context, processList: 'unavailable' });
+    expect(summary).toMatchObject({
+      browser_mb: 100, frame_mb: 25, frame_count: 1, total_mb: 125,
+      claude_cli_mb: null, claude_cli_count: null, claude_cli_cpu_pct: null,
+      codex_mb: null, terminal_mb: null, other_mb: 0, dev_server_mb: 0,
+    });
+    expect(summarizeResources(processes, [], new Map(), context)).toMatchObject({ claude_cli_mb: 0, codex_mb: 0, terminal_mb: 0 });
+  });
 
   it('averages CPU over the window from cumulative time, counting a newborn process from zero', () => {
     const processes: Classified[] = [
