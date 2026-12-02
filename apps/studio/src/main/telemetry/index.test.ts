@@ -1212,7 +1212,7 @@ describe('captureDurable (ONL-2350)', () => {
     void flush();
     capture('frame_tool_armed', {});
     void flush();
-    expect(pendingBatches()).toHaveLength(2);
+    expect(pendingBatches()).toHaveLength(0);
 
     // A macrotask sentinel: an answer that waited on the hung replay can never win this race.
     const answer = await Promise.race([

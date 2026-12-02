@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const entrypoint = fileURLToPath(new URL('./index.ts', import.meta.url));
 
 for (const windows of [true, false]) {
-  it(`installs the Windows signature verifier before update checks on ${windows ? 'Windows' : 'other platforms'}`, async () => {
+  it(`initializes the updater once and installs the signature verifier on ${windows ? 'Windows' : 'other platforms'}`, async () => {
     const original = async () => 'original';
     const verifier = async () => null;
     const updater = { verifyUpdateCodeSignature: original };
@@ -17,7 +17,7 @@ for (const windows of [true, false]) {
       'node:module': {},
       'node:fs': { readFileSync: () => 'provider: generic\nurl: https://updates.example.test\n' },
       'node:path': { join: (...parts: string[]) => parts.join('/') },
-      electron: { app: { isPackaged: true, getVersion: () => '1.0.0', on() {} } },
+      electron: { app: { isPackaged: true, getVersion: () => '1.0.0', on() {} }, powerMonitor: { on() {}, removeListener() {} }, net: { isOnline: () => true } },
       '../ipc/bridge.js': {},
       '@studio/events': {},
       '../tabs/broadcast.js': {},
@@ -48,13 +48,16 @@ for (const windows of [true, false]) {
     expect(built.success).toBe(true);
     runInNewContext(await built.outputs[0]!.text(), {
       module, exports: module.exports, updater,
-      process: { resourcesPath: '/resources' },
+      process: { resourcesPath: '/resources' }, AbortController,
       require: (name: string) => {
         if (!(name in modules)) throw new Error(`Unexpected dependency: ${name}`);
         return modules[name];
       },
     });
     module.exports.initAutoUpdater!();
+    module.exports.initAutoUpdater!();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(callbacks).toEqual([windows ? verifier : original]);
     await module.exports.checkForUpdatesNow!();
     expect(callbacks).toEqual([windows ? verifier : original, windows ? verifier : original]);
     expect(verifierCreations).toBe(windows ? 1 : 0);

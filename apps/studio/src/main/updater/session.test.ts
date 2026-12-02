@@ -68,13 +68,13 @@ afterEach(() => {
   Object.defineProperty(process, 'platform', realPlatform);
 });
 
-function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => Promise<void>, recovery: Parameters<typeof createUpdateSession>[5] = {}) {
+function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => Promise<void>, recovery: Parameters<typeof createUpdateSession>[5] = {}, isOnline?: () => boolean) {
   const seen: UpdateState[] = [];
   const reports: Array<{ stage: string; error: unknown }> = [];
   const updater = new UpdateFixture();
   const nativeUpdater = new EventEmitter();
   const machine = new UpdateMachine({ emit: (state) => seen.push(state), waitForNativeStage: native });
-  const session = createUpdateSession(updater as unknown as AppUpdater, machine, native ? nativeUpdater : undefined, (stage, error) => { reports.push({ stage, error }); }, wait, recovery);
+  const session = createUpdateSession(updater as unknown as AppUpdater, machine, native ? nativeUpdater : undefined, (stage, error) => { reports.push({ stage, error }); }, wait, recovery, isOnline);
   sessions.push(session);
   const download = async () => {
     const check = session.check();
@@ -86,6 +86,41 @@ function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => P
 }
 
 describe('the real updater event sequence', () => {
+  it('offline checks wait for the online event and coalesce repeated triggers', async () => {
+    let online = false;
+    const test = fixture(false, undefined, {}, () => online);
+    test.updater.hasNothingNewer = true;
+    for (let index = 0; index < 9; index += 1) await test.session.check();
+    expect(test.updater.checks).toBe(0);
+    online = true;
+    await test.session.check();
+    expect(test.updater.checks).toBe(0);
+    await Promise.all([test.session.online(), test.session.online(), test.session.online()]);
+    expect(test.updater.checks).toBe(1);
+    await test.session.online();
+    expect(test.updater.checks).toBe(1);
+    test.session.dispose();
+    await test.session.online();
+    await test.session.check();
+    expect(test.updater.checks).toBe(1);
+  });
+
+  it('waits for online instead of retrying a disconnected check', async () => {
+    const delays: number[] = [];
+    const test = fixture(false, async (delay) => { delays.push(delay); });
+    let attempts = 0;
+    test.updater.checkForUpdates = async () => {
+      attempts += 1;
+      throw new Error('net::ERR_INTERNET_DISCONNECTED');
+    };
+    await test.session.check();
+    await test.session.check();
+    expect(attempts).toBe(1);
+    expect(delays).toEqual([]);
+    test.updater.hasNothingNewer = true;
+    await test.session.online();
+    expect(attempts).toBe(2);
+  });
   for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_CONNECTION_ABORTED', 'net::ERR_NETWORK_CHANGED', 'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT (-118)', 'net::ERR_CONTENT_LENGTH_MISMATCH (-1)', 'socket hang up']) {
     it(`finishes an interrupted update download after ${message}`, async () => {
       const delays: number[] = [];

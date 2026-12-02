@@ -6,7 +6,7 @@ import type { AppLike } from './index.js';
 
 const { resetIdentityCache } = await import('../identity/store.js');
 const { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } = await import('../log/index.js');
-const { capture, flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } =
+const { capture, flush, initTelemetry, peekQueueForTesting, persistTelemetry, resetTelemetryForTesting, setAppForTesting, shutdownTelemetry } =
   await import('./index.js');
 const { batchGrant, enforceCap, outboxDir, pendingBatches, readBatch, removeBatch, resetOutboxForTesting, writeBatch } = await import('./outbox.js');
 
@@ -79,6 +79,54 @@ afterAll(() => {
 const files = (): string[] => (existsSync(outboxDir()) ? readdirSync(outboxDir()).sort() : []);
 
 describe('write-ahead', () => {
+  for (const mode of ['crash', 'quit'] as const) {
+    it(`${mode} preserves queued and in-flight telemetry before a hung send completes`, async () => {
+      initTelemetry();
+      await flush();
+      let finish: ((response: Response) => void) | undefined;
+      globalThis.fetch = (() => new Promise<Response>((resolve) => { finish = resolve; })) as unknown as typeof fetch;
+      capture('frame_tool_armed', {});
+      const sending = flush();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(finish).toBeDefined();
+      capture('text_tool_armed', {});
+      const quitting = mode === 'quit' ? shutdownTelemetry() : undefined;
+      if (mode === 'crash') persistTelemetry();
+      const saved = pendingBatches().flatMap((path) => readBatch(path) ?? []);
+      expect(saved.map((event) => event.event)).toContain('frame_tool_armed');
+      expect(saved.map((event) => event.event)).toContain('text_tool_armed');
+      if (mode === 'quit') expect(saved.map((event) => event.event)).toContain('app_closed');
+      resetTelemetryForTesting();
+      const filesBeforeStaleResult = files();
+      finish!(new Response('', { status: 200 }));
+      await sending;
+      await quitting;
+      expect(files()).toEqual(filesBeforeStaleResult);
+      posted = [];
+      scriptFetch();
+      initTelemetry();
+      await flush();
+      const replayed = posted.flatMap((request) => request.batch).map((event) => event.uuid);
+      for (const event of saved) expect(replayed.filter((uuid) => uuid === event.uuid)).toHaveLength(1);
+      expect(files()).toEqual([]);
+    });
+  }
+
+  it('healthy telemetry flush sends from memory and empty flush does no disk work', async () => {
+    initTelemetry();
+    await flush();
+    let filesAtSend: string[] = [];
+    globalThis.fetch = (() => {
+      filesAtSend = files();
+      return Promise.resolve(new Response('', { status: 200 }));
+    }) as unknown as typeof fetch;
+    capture('frame_tool_armed', {});
+    await flush();
+    expect(filesAtSend).toEqual([]);
+    expect(existsSync(outboxDir())).toBe(false);
+    await flush();
+  });
   it('rejects malformed persisted event shapes before replay can inspect them', () => {
     mkdirSync(outboxDir(), { recursive: true });
     const path = join(outboxDir(), 'malformed.json');

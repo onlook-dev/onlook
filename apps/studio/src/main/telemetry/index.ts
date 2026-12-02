@@ -7,7 +7,8 @@ import os from 'node:os';
 import { readEnvironment, type EnvironmentReaders } from './environment.js';
 import { failureContext, resetFailureContext } from './failure-context.js';
 import { configureLogExport, log, setLogCorrelation } from '../log/index.js';
-import { batchGrant, enforceCap, pendingBatches, readBatch, removeBatch, resetOutboxForTesting, writeBatch, type OutboxEvent } from './outbox.js';
+import { pendingBatches, removeBatch, resetOutboxForTesting, writeBatch, type OutboxEvent } from './outbox.js';
+import { createTelemetryDelivery, type SendOutcome } from './delivery.js';
 import { mintGrant, readGrant } from './grant.js';
 import { uuidv7 } from './session-id.js';
 import { readFileSync } from 'node:fs';
@@ -394,12 +395,23 @@ function activateTelemetry(): void {
 
   superProperties = buildSuperProperties(launchId!);
 
+  legacyAttributionId = readWebAttribution()?.legacyWebId ?? legacyWebIdOnDisk();
+  const grant = consentGrant();
+  const launch = launchId!;
+  delivery = createTelemetryDelivery({
+    grant,
+    send,
+    persist: (batch) => grant === undefined ? undefined : writeBatch(launch, batch, grant),
+    refused: warnIfMergeRefused,
+    dropped: (events) => logger.warn('outbox over its cap — oldest events dropped', { events }),
+  });
+
   applyWebAttribution();
   drainPendingOpenLinks();
 
   logger.info('on', { host });
 
-  void replayPending();
+  void delivery.send();
 
   flushTimer = setInterval(() => void flush(), FLUSH_INTERVAL_MS);
   flushTimer.unref?.();
@@ -493,6 +505,8 @@ export function initTelemetry(options: { startupMs?: number; bootOutcome?: BootO
 }
 
 export function refreshTelemetryConsent(): void {
+  delivery?.cancel();
+  delivery = undefined;
   consentAbort.abort();
   consentAbort = new AbortController();
   if (flushTimer !== undefined) clearInterval(flushTimer);
@@ -791,12 +805,11 @@ function warnIfMergeRefused(batch: readonly OutboxEvent[]): void {
   logger.warn('merge batch dropped — persons remain split (marker already written)');
 }
 
-type SendOutcome = 'sent' | 'refused' | 'retry';
-
 const SEND_TIMEOUT_MS = 10_000;
+let legacyAttributionId: string | undefined;
 
 function withoutLegacyWebAttribution(batch: readonly OutboxEvent[]): readonly OutboxEvent[] {
-  const webId = readWebAttribution()?.legacyWebId ?? legacyWebIdOnDisk();
+  const webId = legacyAttributionId;
   if (webId === undefined) return batch;
   return batch.flatMap((event) => {
     const properties = event.properties;
@@ -815,7 +828,6 @@ function withoutLegacyWebAttribution(batch: readonly OutboxEvent[]): readonly Ou
 }
 
 // Status code only reaches the log; the body and the URL do not.
-// The timeout is load-bearing: a connection that never answers holds `replayInFlight` for the life of the process and every later flush short-circuits on it.
 async function send(batch: readonly OutboxEvent[]): Promise<SendOutcome> {
   if (!isEnabled()) return 'refused';
   if (isSourceBuild() && batch.some((event) => !event || typeof event.event !== 'string' || event.properties?.build_kind !== 'source' || event.event.startsWith('$') || event.event === 'report_submitted')) return 'refused';
@@ -839,7 +851,7 @@ async function send(batch: readonly OutboxEvent[]): Promise<SendOutcome> {
   }
 }
 
-let replayInFlight: Promise<void> | undefined;
+let delivery: ReturnType<typeof createTelemetryDelivery> | undefined;
 let grantForLaunch: string | undefined;
 
 /** The grant every batch this launch may send carries, memoized so a later mint cannot orphan a batch already written under it (ONL-2904). */
@@ -853,49 +865,9 @@ function consentGrant(): string | undefined {
   return grantForLaunch;
 }
 
-async function runReplay(paths: readonly string[]): Promise<void> {
-  const consent = consentAbort;
-  const grant = consentGrant();
-  // Without a grant nothing on disk may be sent, so the replay leaves the outbox to a launch that has one (ONL-2904).
-  if (grant === undefined) return;
-  for (const path of paths) {
-    if (consent.signal.aborted || !isEnabled()) return;
-    // A batch written under any other grant is never sent, however the erase its withdrawal attempted went (ONL-2904).
-    if (batchGrant(path) !== grant) {
-      removeBatch(path);
-      continue;
-    }
-    const batch = readBatch(path);
-    if (batch === undefined) {
-      removeBatch(path);
-      continue;
-    }
-    const outcome = await send(batch);
-    if (outcome === 'retry') return;
-    if (outcome === 'refused') warnIfMergeRefused(batch);
-    removeBatch(path);
-  }
-}
+type QueueDrain = { persisted: boolean; send: () => Promise<SendOutcome> };
 
-async function replayPending(paths: readonly string[] = pendingBatches()): Promise<void> {
-  if (!isEnabled()) return;
-  // A loop, not an `if`: with two checks the third of three overlapping callers holds the second's promise and reports a drain that did not happen (ONL-2343).
-  while (replayInFlight !== undefined) await replayInFlight;
-  if (!isEnabled()) return;
-  replayInFlight = runReplay(paths);
-  try {
-    await replayInFlight;
-  } finally {
-    replayInFlight = undefined;
-  }
-}
-
-// `persisted` is the disk answer, available before the send it hands back runs: a caller that needs durability takes it and leaves the sending undetained (ONL-2350).
-type QueueDrain =
-  | { persisted: true; send: () => Promise<void> }
-  | { persisted: false; send: () => Promise<SendOutcome> };
-
-function drainQueue(): QueueDrain | undefined {
+function drainQueue(durable = false): QueueDrain | undefined {
   if (queue.length === 0 || distinctId === undefined || launchId === undefined) return undefined;
   const id = distinctId;
   // An event the launch held rides a person only if one was named before it drained; otherwise its id belongs to nobody, and a person there would be nobody's (ONL-2882).
@@ -906,32 +878,15 @@ function drainQueue(): QueueDrain | undefined {
     properties: held === true && stillUnnamed ? { ...event.properties, $process_person_profile: false } : event.properties,
   }));
   queue = [];
-  const grant = consentGrant();
-  // Never written down without one: a batch on disk outlives this launch, and only its own grant authorizes it later (ONL-2904).
-  const path = grant === undefined ? undefined : writeBatch(launchId, batch, grant);
-  if (path === undefined) {
-    return {
-      persisted: false,
-      send: async () => {
-        const outcome = await send(batch);
-        if (outcome === 'refused') warnIfMergeRefused(batch);
-        return outcome;
-      },
-    };
-  }
-  const { kept, dropped, droppedBatches } = enforceCap(pendingBatches());
-  if (dropped > 0) logger.warn('outbox over its cap — oldest events dropped', { events: dropped });
-  for (const evicted of droppedBatches) warnIfMergeRefused(evicted);
-  return { persisted: true, send: () => replayPending(kept) };
+  return delivery?.enqueue(batch, durable);
 }
 
-// Written to the outbox before the POST, removed only once PostHog took it or refused it for good (ONL-2349).
 export async function flush(): Promise<void> {
   if (!isEnabled()) return;
   settleAttribution();
   const drain = drainQueue();
   if (drain === undefined) {
-    await replayPending();
+    await delivery?.send();
     return;
   }
   await drain.send();
@@ -950,7 +905,7 @@ export async function captureDurable<N extends TelemetryEventName>(
   // An event the caller needs on disk now ends the wait for the provider (ONL-2882).
   settleAttribution();
   push(event, { ...envelope(), ...properties });
-  const drain = drainQueue();
+  const drain = drainQueue(true);
   if (drain === undefined) return 'disabled';
   if (drain.persisted) {
     void drain.send();
@@ -974,6 +929,7 @@ export function setTelemetryRendererWorkspace(locate: (renderer: number) => stri
 
 export function beginTelemetryQuit(): void {
   surfaceFrozen = true;
+  persistTelemetry();
 }
 
 export function recordDeadEndShown(state: DeadEndState, errorClass?: DeadEndErrorClass, projectId?: string, context: { cover?: NonNullable<ActivationSurfaceReport['dead_end']>['cover']; server_port?: number; workspacePath?: string; harness?: import('@studio/events').HarnessId } = {}): void {
@@ -1035,7 +991,15 @@ export async function shutdownTelemetry(): Promise<void> {
     session_duration_seconds: Math.round(duration_ms / 1000),
     last_surface: lastSurface,
   });
+  persistTelemetry();
   await flush();
+}
+
+export function persistTelemetry(): void {
+  if (!isEnabled()) return;
+  settleAttribution();
+  drainQueue(true);
+  delivery?.persist();
 }
 
 export function setAppForTesting(impl: AppLike | undefined): void {
@@ -1047,6 +1011,9 @@ export function peekQueueForTesting(): readonly QueuedEvent[] {
 }
 
 export function resetTelemetryForTesting(): void {
+  delivery?.cancel();
+  delivery = undefined;
+  legacyAttributionId = undefined;
   launchEnvironmentCheck = undefined;
   crashContextRecorder = undefined;
   resetFailureContext();
@@ -1059,7 +1026,6 @@ export function resetTelemetryForTesting(): void {
   flushTimer = undefined;
   initialized = false;
   prepared = false;
-  replayInFlight = undefined;
   grantForLaunch = undefined;
   resetOutboxForTesting();
   launchId = undefined;
