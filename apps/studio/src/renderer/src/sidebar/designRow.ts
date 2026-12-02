@@ -35,6 +35,11 @@ export function designRowFacts(node: CanvasFlowNode): DesignRowFacts {
   }
 }
 
+/** Emptying a name returns a row to what it derives from: a Frame to its address, a label to its text. A Section derives from nothing, so it keeps the name it had, as its Canvas title does (ONL-3453). */
+export function designRowEmptyName(facts: DesignRowFacts): 'cancels' | 'commits' {
+  return facts.kind === 'section' ? 'cancels' : 'commits';
+}
+
 /** An artifact draws the playground; anything served draws the window. */
 export function designRowGlyph(facts: DesignRowFacts): IconType {
   switch (facts.kind) {

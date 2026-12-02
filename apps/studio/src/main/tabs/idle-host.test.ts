@@ -7,6 +7,7 @@ function rig() {
   const calls: string[] = [];
   const contents = Object.assign(new EventEmitter(), {
     id: 2894, ipc: new EventEmitter(), isDestroyed: () => false, getOSProcessId: () => 2894,
+    mainFrame: { framesInSubtree: [{ osProcessId: 2894, detached: false, frameTreeNodeId: 2894 }] },
     send: (_channel: string, value: { discarded: boolean; request: number }) => {
       expect(_channel).toBe(IPC_EMIT.tabFrames);
       calls.push(value.discarded ? 'discard-guests' : 'mount-guests');
