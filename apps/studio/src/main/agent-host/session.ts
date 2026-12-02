@@ -143,7 +143,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
 }
 
-/** `undefined` before the capture settles: the child then inherits `process.env`, which already carries the pin. */
+/** Before the login-shell capture settles, `process.env` stands in, pinned here all the same (ONL-3438). */
 function claudeChildSdkEnv(): Env {
   return pinClaudeConfigDir(userEnvSync() ?? mergeEnv(process.env));
 }

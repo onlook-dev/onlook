@@ -270,11 +270,16 @@ function backendState(session: AgentBackend | undefined): BackendState {
   };
 }
 
-/**
- * What may start a connection check. A Project's own read and an explicit recheck are
- * asked for; a Project-less passive read waits until the launch has reached the product,
- * so a signed-out one starts no agent whatever the install has onboarded before (ONL-3438).
- */
+/** Its own owner: a result or a cancel applies only while this object is still `probeRun`. */
+interface ProbeRunning {
+  phase: 'running';
+  abort: AbortController;
+  promise: Promise<AgentConnection>;
+}
+
+type ProbeRun = { phase: 'idle' } | ProbeRunning | { phase: 'stopped' };
+
+/** A Project-less read that nobody asked for waits for `hasReachedProduct()` (ONL-3438). */
 function probeIsInvited(req: AgentProbeRequest, cwd: string | undefined): boolean {
   return cwd !== undefined || req.fresh === true || hasReachedProduct();
 }
@@ -291,11 +296,7 @@ export class AgentHost {
   private machine: AgentConnection = { status: 'unknown' };
   private readonly machineByHarness = new Map<SessionHarness, AgentConnection>();
   private readonly own = projectMap<{ cwd: string; harness: SessionHarness; connection: AgentConnection }>('agent.connection');
-  private probeRun:
-    | { phase: 'idle' }
-    | { phase: 'running'; id: number; abort: AbortController; promise: Promise<AgentConnection> }
-    | { phase: 'stopped' } = { phase: 'idle' };
-  private probeId = 0;
+  private probeRun: ProbeRun = { phase: 'idle' };
   /** Kept apart from `machine`, which sessions and the setup machines overwrite. */
   private probed: AgentConnection | undefined;
   private claudeSetup: ClaudeSetupStatus = 'idle';
@@ -872,25 +873,29 @@ export class AgentHost {
   private async probeMachine(req: AgentProbeRequest, runtimeOfAsker?: SessionHarness): Promise<AgentConnection> {
     this.machine = probeMemo(this.machine, req);
     if (this.machine.status !== 'unknown') return this.machine;
+    // A run starts from `idle` alone: `running` joins it and `stopped` is final.
     if (this.probeRun.phase === 'running') return this.probeRun.promise;
-    if (this.probeRun.phase === 'stopped') return this.machine;
-    const id = ++this.probeId;
+    if (this.probeRun.phase !== 'idle') return this.machine;
     const abort = new AbortController();
-    const promise = Promise.resolve().then(async () => {
-      if (abort.signal.aborted) return this.machine;
-      const runtime = runtimeOfAsker ?? this.defaultHarness();
-      const result = await (runtime === 'appserver'
-        ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
-        : this.checkClaudeConnection(abort.signal));
-      if (this.probeRun.phase !== 'running' || this.probeRun.id !== id) return this.machine;
-      this.probed = result;
-      this.emitMachine(result, runtime);
-      return result;
-    }).finally(() => {
-      if (this.probeRun.phase === 'running' && this.probeRun.id === id) this.probeRun = { phase: 'idle' };
-    });
-    this.probeRun = { phase: 'running', id, abort, promise };
-    return promise;
+    const run: ProbeRunning = {
+      phase: 'running',
+      abort,
+      promise: Promise.resolve().then(async () => {
+        if (abort.signal.aborted) return this.machine;
+        const runtime = runtimeOfAsker ?? this.defaultHarness();
+        const result = await (runtime === 'appserver'
+          ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
+          : this.checkClaudeConnection(abort.signal));
+        if (this.probeRun !== run) return this.machine;
+        this.probed = result;
+        this.emitMachine(result, runtime);
+        return result;
+      }).finally(() => {
+        if (this.probeRun === run) this.probeRun = { phase: 'idle' };
+      }),
+    };
+    this.probeRun = run;
+    return run.promise;
   }
 
   // Unlike codex, a live Claude session never reports its own `ok`, so no verdict here yields to one.
