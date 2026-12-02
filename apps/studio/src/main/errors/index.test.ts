@@ -188,6 +188,23 @@ it('records a late exit whose contents were already destroyed when observation b
   expect(events.filter(({ event }) => event === 'process_gone').map(({ properties }) => properties['process_class'])).toEqual(['other']);
 });
 
+it('labels utility exits with fixed services and never publishes their raw names', async () => {
+  const target = new EventEmitter();
+  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0]);
+  for (const name of ['studio-starter:sample', 'onlook-machine-check', 'network.mojom.NetworkService', 'audio.mojom.AudioService', 'unrecognized-service']) {
+    target.emit('child-process-gone', {}, { type: 'Utility', name, serviceName: 'node.mojom.NodeService', reason: 'abnormal-exit', exitCode: 1 });
+  }
+  target.emit('child-process-gone', {}, { type: 'Utility', name: 'Network Service', serviceName: 'network.mojom.NetworkService', reason: 'abnormal-exit', exitCode: 1 });
+  const events = peekQueueForTesting().filter(({ event }) => event === 'process_gone');
+  expect(events.map(({ properties }) => properties['utility_service'])).toEqual(['dev_server', 'machine_check', 'network', 'audio', 'unknown', 'network']);
+  for (const { properties } of events) {
+    expect(properties).not.toHaveProperty('serviceName');
+    expect(properties).not.toHaveProperty('name');
+    expect(JSON.stringify(properties)).not.toContain('studio-starter:sample');
+    expect(JSON.stringify(properties)).not.toContain('unrecognized-service');
+  }
+});
+
 it.each(['crashed', 'integrity-failure', 'oom'] as const)('a tab %s produces one native exception while health and recovery still update', async (reason) => {
   const target = new EventEmitter();
   const contents = Object.assign(new EventEmitter(), { id: 99, isDestroyed: () => false, getType: () => 'window' });
