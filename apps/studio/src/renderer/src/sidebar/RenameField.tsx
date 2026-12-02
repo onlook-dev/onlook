@@ -29,6 +29,8 @@ export interface RenameFieldProps {
   label: string;
   name: string;
   testId: string;
+  /** Enter on an empty field: a Page or Section keeps the name it had, while a Design commits the empty name for its row to resolve, a Frame to its address (ONL-3453). */
+  emptyName: 'cancels' | 'commits';
   onCommit: (name: string) => void;
   onCancel: () => void;
 }
@@ -37,6 +39,7 @@ export function RenameField({
   label,
   name,
   testId,
+  emptyName,
   onCommit,
   onCancel,
 }: RenameFieldProps): React.JSX.Element {
@@ -46,7 +49,7 @@ export function RenameField({
     if (phase.current !== 'editing') return;
     phase.current = 'closed';
     const next = draft.trim();
-    if (action === 'commit' && next.length > 0) onCommit(next);
+    if (action === 'commit' && (next.length > 0 || emptyName === 'commits')) onCommit(next);
     else onCancel();
   };
   return (

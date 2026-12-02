@@ -16,6 +16,38 @@ const calls: ToolCallView[] = Array.from({ length: 6 }, (_, index) => ({
   input: { name: `Option ${String(index + 1)}`, url: 'http://localhost:3000' },
 }));
 
+/* Three commands in one grouped row and one frame step: the collapsed row counts the rows it shows, not the calls inside them (ONL-3453). */
+const groupedCalls: ToolCallView[] = [
+  ...Array.from({ length: 3 }, (_, index) => ({
+    toolCallId: `command-${String(index)}`, name: 'Bash', kind: 'other' as const, title: 'Bash',
+    status: 'completed' as const, displayStatus: 'completed' as const, startedAt: 0,
+    input: { command: `bun run build --filter page-${String(index + 1)}` },
+  })),
+  {
+    toolCallId: 'frame', name: 'mcp__studio__create_frame', kind: 'other', title: 'Create frame',
+    status: 'completed', displayStatus: 'completed', startedAt: 0,
+    input: { name: 'Pricing', url: 'http://localhost:3000' },
+  },
+];
+
+const loneFailedCall: ToolCallView[] = [{
+  toolCallId: 'lone', name: 'mcp__studio__create_frame', kind: 'other', title: 'Create frame',
+  status: 'failed', displayStatus: 'failed', startedAt: 0,
+  input: { name: 'Pricing', url: 'http://localhost:3000' },
+}];
+
+function StepCounts(): React.JSX.Element {
+  const strings = chatStrings('ChatGPT', 'codex', false);
+  return <div style={{ width: 400, display: 'grid', gap: 24 }}>
+    <div data-testid="polish-grouped-activity">
+      <ToolCalls calls={groupedCalls} strings={strings} chevronIcon={ForwardIcon} onRespond={noop} />
+    </div>
+    <div data-testid="polish-lone-failed-activity">
+      <ToolCalls calls={loneFailedCall} strings={strings} chevronIcon={ForwardIcon} onRespond={noop} />
+    </div>
+  </div>;
+}
+
 function EditorPolish(): React.JSX.Element {
   useLayoutEffect(() => {
     const previous = useCanvasStore.getState();
@@ -41,5 +73,8 @@ function EditorPolish(): React.JSX.Element {
 
 export const EDITOR_POLISH_CATEGORY: Category = {
   id: 'editor-polish', title: 'Editor recovery',
-  stories: [{ id: 'canvas-editor-polish', title: 'Failed steps, Page rename and keyboard recovery', wide: true, render: () => <EditorPolish /> }],
+  stories: [
+    { id: 'canvas-editor-polish', title: 'Failed steps, Page rename and keyboard recovery', wide: true, render: () => <EditorPolish /> },
+    { id: 'canvas-editor-polish-counts', title: 'A grouped run with nothing failed, and one failed step', render: () => <StepCounts /> },
+  ],
 };

@@ -9,7 +9,7 @@ const asked = [{ question: 'Which fix?', header: 'Fix', options: [{ label: 'Skip
 const toolLines = Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: id, done: id }])) as ToolLineStrings;
 const strings = {
   toolVerbs: new Proxy({}, { get: () => ({ running: 'x', done: 'x' }) }),
-  toolRows: { stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' } },
+  toolRows: { stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', failedSuffix: ' — failed', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' } },
   toolLines,
   responseDuration: '{seconds}s',
   responseDurationLong: '{minutes}m {seconds}s',
@@ -46,6 +46,28 @@ describe('a settled question sits where it was asked, above the tools that ran a
 });
 
 describe('runs of steps condense into their own activity', () => {
+  it('counts a grouped run as the one step it shows', () => {
+    const commands = Array.from({ length: 3 }, (_, index) => call(`command-${String(index)}`, 'Bash', { input: { command: `echo ${String(index)}` } }));
+    const markup = draw([...commands, lookedOver]);
+    expect(markup).toContain('Ran 2 steps');
+    expect(markup).toContain('data-status="completed"');
+  });
+
+  it('leaves a single failed step its own sentence, said failed', () => {
+    const markup = draw([call('failed', 'mcp__studio__create_frame', { status: 'failed', displayStatus: 'failed', input: { name: 'Home' } })]);
+    expect(markup).toContain('frameAddNamed');
+    expect(markup).toContain(' — failed');
+    expect(markup).not.toContain('Ran 1 steps');
+    expect(markup).not.toContain('1 failed');
+    expect(markup).toContain('data-status="error"');
+  });
+
+  it('says nothing failed on a single stopped step', () => {
+    const markup = draw([call('stopped', 'mcp__studio__create_frame', { status: 'canceled', displayStatus: 'canceled', input: { name: 'Home' } })]);
+    expect(markup).not.toContain(' — failed');
+    expect(markup).toContain('data-status="completed"');
+  });
+
   it('exposes failed steps without opening the activity', () => {
     const markup = draw([
       call('failed', 'mcp__studio__create_frame', { status: 'failed', displayStatus: 'failed' }),
