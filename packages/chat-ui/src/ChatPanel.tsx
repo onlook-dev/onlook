@@ -657,9 +657,10 @@ export function ChatPanel({
   });
   const sheetScope = useMemo<QuestionSheetScope>(() => ({ justAnswered: sheet.answered, justDismissed: sheet.dismissed }), [sheet.answered, sheet.dismissed]);
   const follow = useTranscriptFollow(state.items.length);
+  const { scrollerRef } = follow;
   // The last prompt stays on screen as the transcript scrolls past it — the row
   // itself, not a copy. See the hook.
-  useStickyUserMessage(follow.scrollerRef);
+  useStickyUserMessage(scrollerRef);
 
   return (
     /* A definite-height flex parent, so `ChatLayout` scrolls instead of overflowing the clip (ONL-1806). */
@@ -670,7 +671,7 @@ export function ChatPanel({
         className="chat-transcript-scroller"
         // `ChatLayout`'s root IS the scroll container while no `scrollRef` is
         // passed, so this ref is what `useTranscriptFollow` measures.
-        ref={follow.scrollerRef}
+        ref={scrollerRef}
         scrollButton={
           isEmpty ? null : (
             <ChatScrollButton

@@ -14,6 +14,7 @@
   // Renderer files listed here are pure (no DOM, no React) and also in `tsconfig.web.json` (ONL-1844).
   "include": [
     "electron.vite.config.ts",
+    "build/react.ts",
     "../../scripts/version.ts",
     "../../scripts/release-channel.ts",
     "../../scripts/release-targets.ts",
