@@ -1,6 +1,6 @@
-import { createBootRun, waitForFilledScreen, type BootRun, type FilledScreenOutcome, type FilledScreenSignals } from './show-gate.js';
+import { createBootRun, waitForFilledScreen, type BootRun, type BootStep, type FilledScreenOutcome, type FilledScreenSignals } from './show-gate.js';
 
-export type BootStep = 'ready' | 'identity' | 'recovery' | 'handlers' | 'window-created' | 'window-shown' | 'ui-ready';
+export type { BootStep } from './show-gate.js';
 
 interface WindowBootOptions {
   sources: readonly unknown[];
@@ -14,7 +14,7 @@ interface WindowBootOptions {
   show: (outcome: FilledScreenOutcome, run: BootRun) => void;
   afterShow: (run: BootRun) => void;
   step: (step: BootStep, run: BootRun) => void;
-  phase: (phase: BootRun['phase'], run: BootRun) => void;
+  phase?: (phase: BootRun['phase'], run: BootRun) => void;
   completed: (timing: { boot_outcome: FilledScreenOutcome; window_shown_ms: number; ui_ready_ms: number }) => void;
 }
 
@@ -44,7 +44,7 @@ export function watchWindowBoot(launch: BootRun, options: WindowBootOptions): Pr
     run,
     now,
     signal: options.signal,
-    onPhase: (phase) => options.phase(phase, run),
+    onPhase: (phase) => options.phase?.(phase, run),
     onShow: (outcome) => {
       shown = { outcome, elapsedMs: now() - options.startedAt };
       options.show(outcome, run);

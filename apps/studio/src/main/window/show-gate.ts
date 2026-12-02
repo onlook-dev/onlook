@@ -7,16 +7,18 @@ export interface FilledScreenSignals {
 
 export type FilledScreenOutcome = 'reported' | 'timeout' | 'renderer-gone';
 type BootPhase = 'launching' | 'window-shown' | 'canvas-ready' | 'timed-out' | 'renderer-gone' | 'cancelled';
+export type BootStep = 'ready' | 'identity' | 'recovery' | 'handlers' | 'window-created' | 'window-shown' | 'ui-ready';
 
 export interface BootRun {
   readonly id: number;
   phase: BootPhase;
+  readonly steps: Partial<Record<BootStep, number>>;
 }
 
 let nextRunId = 0;
 
 export function createBootRun(): BootRun {
-  return { id: ++nextRunId, phase: 'launching' };
+  return { id: ++nextRunId, phase: 'launching', steps: {} };
 }
 
 interface BootOptions {

@@ -102,7 +102,7 @@ const launchBoot = createBootRun();
 
 function bootStep(step: BootStep, run: BootRun = launchBoot): void {
   const elapsedMs = Date.now() - processStartedAt;
-  bootLog.info('step completed', { boot_id: run.id, step, elapsed_ms: elapsedMs });
+  run.steps[step] = elapsedMs;
 }
 let runningLaunch: ReturnType<typeof trackRunningLaunch>;
 const identity = buildIdentity(OFFICIAL_BUILD);
@@ -166,9 +166,11 @@ function showWhenFilled(sources: readonly Electron.WebContents[], window: Electr
     timeoutMs: SHOW_WITHOUT_REPORT_MS,
     signal: lifetime.signal,
     step: bootStep,
-    phase: (phase, run) => bootLog.info('phase changed', { boot_id: run.id, phase, elapsed_ms: Date.now() - processStartedAt }),
     show: (outcome) => finishBoot(outcome, show),
-    afterShow: (run) => finishBootBackground(run === launchBoot),
+    afterShow: (run) => {
+      bootLog.info('launch shown', { boot_id: run.id, phase: run.phase, ...run.steps });
+      finishBootBackground(run === launchBoot);
+    },
     completed: (timing) => capture('app_boot_completed', timing),
     ...(paintSource === undefined ? {} : {
       onPaint: (listener: () => void) => {
