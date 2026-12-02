@@ -10,16 +10,16 @@ import { readComposerDraft, resetComposerDraftsCache, writeComposerDraft, draftI
 const previous = process.env['STUDIO_STATE_ROOT'];
 let cwd: string;
 let state: string;
-beforeEach(() => {
+beforeEach(async () => {
   cwd = mkdtempSync(join(tmpdir(), 'attachment-project-'));
   state = mkdtempSync(join(tmpdir(), 'attachment-state-'));
   process.env['STUDIO_STATE_ROOT'] = state;
   resetImagesStore();
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
 });
-afterEach(() => {
+afterEach(async () => {
   resetImagesStore();
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
   if (previous === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = previous;
 });
@@ -72,11 +72,11 @@ describe('explicit attachment copy', () => {
     expect(saveAttachment(cwd, [event(ref)], ref.id, 'target.md').ok).toBe(false);
     expect(readdirSync(outside)).toEqual([]);
   });
-  it('restores named file and skill draft references and roots files for collection', () => {
+  it('restores named file and skill draft references and roots files for collection', async () => {
     const ref = admit(new TextEncoder().encode('violet-172'), 'brand.md');
     const skill = { kind: 'skill' as const, agent: 'codex' as const, name: 'brand', description: 'Use brand assets', path: '/skills/brand/SKILL.md' };
     writeComposerDraft(cwd, { text: 'apply it', images: [ref], skills: [skill] });
-    resetComposerDraftsCache();
+    await resetComposerDraftsCache();
     expect(readComposerDraft(cwd)).toEqual({ text: 'apply it', images: [ref], skills: [skill] });
     expect(draftImageIds().has(ref.id)).toBe(true);
   });

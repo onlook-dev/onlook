@@ -851,23 +851,23 @@ describe('the op log', () => {
     expect(readCanvasLog(path)).toEqual(fixtureLog());
   });
 
-  it('append then read round-trips, preserving what was already there', () => {
+  it('append then read round-trips, preserving what was already there', async () => {
     const path = join(makeDirWithFiles({ name: 'canvas-log-append' }), 'canvas.log.json');
     const [first, second] = fixtureLog();
 
-    appendCanvasLog(path, [first!]);
+    await appendCanvasLog(path, [first!]);
     expect(readCanvasLog(path)).toEqual([first]);
 
-    appendCanvasLog(path, [second!]);
+    await appendCanvasLog(path, [second!]);
     expect(readCanvasLog(path)).toEqual([first, second]);
   });
 
-  it('a batch appends in order after what was already there', () => {
+  it('a batch appends in order after what was already there', async () => {
     const path = join(makeDirWithFiles({ name: 'canvas-log-append-batch' }), 'canvas.log.json');
     const [first, second] = fixtureLog();
 
-    appendCanvasLog(path, [first!]);
-    appendCanvasLog(path, [second!, first!]);
+    await appendCanvasLog(path, [first!]);
+    await appendCanvasLog(path, [second!, first!]);
     expect(readCanvasLog(path)).toEqual([first, second, first]);
   });
 
