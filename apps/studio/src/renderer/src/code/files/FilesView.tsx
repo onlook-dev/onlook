@@ -50,7 +50,10 @@ export interface FilesViewProps {
 }
 
 const ROW = { minHeight: 26, paddingInline: 'var(--spacing-2)' } as const;
-/** Every row's own height, which the window below is arithmetic over; the acceptance run measures a real row against it (ONL-3450). */
+/**
+ * Every row's own height, which the window below is arithmetic over, so a row has to stay one line: Astryx
+ * truncates a string label to one, and a `ReactNode` label would wrap and overlap its place (ONL-3450).
+ */
 const ROW_HEIGHT = 36;
 const OVERSCAN = 6;
 /** Enough rows for a panel's worth before the first measurement, so the tree's first paint is not empty. */
@@ -90,7 +93,9 @@ export const FilesView = memo(function FilesView({
   onClose,
 }: FilesViewProps): React.JSX.Element {
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  // The element, not a ref: React attaches an ancestor's ref after its children's layout effects, so the
+  // tree below would have looked for this scroller before it existed and never found it (ONL-3450).
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
   const animationRef = useAnimationVisibility<HTMLDivElement>();
   const onOpenRef = useLatestRef(onOpen);
   const openFile = useCallback((path: string, line?: number) => onOpenRef.current(path, line), [onOpenRef]);
@@ -223,7 +228,7 @@ export const FilesView = memo(function FilesView({
         </div>
       </HStack>
 
-      <VStack ref={scrollerRef} gap={0} data-testid="code-files-content" style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative' }}>
+      <VStack ref={setScroller} gap={0} data-testid="code-files-content" style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative' }}>
       {!isSearch && suggested.length > 0 && (
         <VStack hidden gap={0} data-testid="code-files-suggested" className="code-files-suggested">
           <button type="button" aria-expanded={isSuggestedOpen} aria-controls={suggestedId}
@@ -261,8 +266,8 @@ export const FilesView = memo(function FilesView({
       )}
 
       {isSearch ? (
-        // Inside the branch, never above it: a line about the search drawn beside the tree displaces every
-        // virtualised row by its own height (ONL-3450).
+        // Inside the branch: these two lines belong to the search, and drawn beside the tree instead they
+        // would shift it under the reader for as long as a search runs (ONL-3450).
         <>
           {deferred.isSearching && (
             <Text type="supporting" color="secondary" style={{ padding: 'var(--spacing-2)' }}>
@@ -284,7 +289,7 @@ export const FilesView = memo(function FilesView({
       ) : (
         <VStack gap={1}>
           <Group label={projectLabel} />
-          <VirtualFilesTree rows={rows} openPath={openPath} onOpen={openFile} toggle={toggle} label={projectLabel} scrollerRef={scrollerRef} />
+          <VirtualFilesTree rows={rows} openPath={openPath} onOpen={openFile} toggle={toggle} label={projectLabel} scroller={scroller} />
         </VStack>
       )}
       </VStack>
@@ -355,13 +360,13 @@ const SearchResults = memo(function SearchResults({ query, names, contents, onOp
   );
 });
 
-const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen, toggle, label, scrollerRef }: {
+const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen, toggle, label, scroller }: {
   rows: readonly TreeRow[];
   openPath: string | null;
   onOpen: FilesViewProps['onOpen'];
   toggle: (path: string, isOpen: boolean) => void;
   label: string;
-  scrollerRef: React.RefObject<HTMLDivElement | null>;
+  scroller: HTMLElement | null;
 }): React.JSX.Element {
   const treeRef = useRef<HTMLDivElement | null>(null);
   const [shown, setShown] = useState<RowWindow>({ first: 0, last: Math.min(rows.length, FIRST_ROWS) });
@@ -387,29 +392,24 @@ const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen
   }, [rows]);
   useLayoutEffect(() => {
     const tree = treeRef.current;
-    const scroller = scrollerRef.current;
     if (tree === null || scroller === null) return;
-    // The tree's own offset inside the scroller, which the heading above it sets and scrolling cannot change,
-    // so a scroll step reads scrollTop and nothing that costs layout.
-    let margin = 0;
-    const measure = (): void => {
-      margin = tree.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    };
+    // Measured on every pass, not cached: whatever is drawn above the tree moves it inside the scroller
+    // without resizing the scroller, and a scroll event reads geometry after layout has settled.
     const update = (): void => {
+      const margin = tree.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       const first = Math.max(0, Math.floor((scroller.scrollTop - margin) / ROW_HEIGHT) - OVERSCAN);
       const last = Math.min(count, first + Math.ceil(scroller.clientHeight / ROW_HEIGHT) + OVERSCAN * 2);
       setShown((held) => (held.first === first && held.last === last ? held : { first, last }));
     };
-    measure();
     update();
-    const observer = new ResizeObserver(() => { measure(); update(); });
+    const observer = new ResizeObserver(update);
     observer.observe(scroller);
     scroller.addEventListener('scroll', update, { passive: true });
     return () => {
       observer.disconnect();
       scroller.removeEventListener('scroll', update);
     };
-  }, [scrollerRef, count]);
+  }, [scroller, count]);
   const indices = useMemo(() => {
     const visible: number[] = [];
     for (let index = shown.first; index < shown.last; index += 1) visible.push(index);
@@ -433,7 +433,7 @@ const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen
         const row = rows[index];
         if (row === undefined) return null;
         return (
-          <div key={row.path} data-index={index}
+          <div key={row.path} role="presentation" data-index={index}
             style={{ position: 'absolute', top: index * ROW_HEIGHT, insetInline: 0 }}>
           {row.kind === 'file' ? (
               <FileRow
