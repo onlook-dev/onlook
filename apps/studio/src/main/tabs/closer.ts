@@ -33,7 +33,6 @@ interface CloseRequest {
   id: number;
   tab: Tab | undefined;
   workspace: string | undefined;
-  view: Tab['view'];
   phase: 'confirming' | 'flushing' | 'closed' | 'cancelled' | 'superseded';
   promise: Promise<boolean>;
 }
@@ -94,11 +93,11 @@ export class TabCloser {
   requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
     const tab = this.book.tabById(id);
     const current = this.closeRequests.get(id);
-    if (current !== undefined && current.tab === tab && current.workspace === tab?.workspacePath && current.view === tab?.view) return current.promise;
-    const request: CloseRequest = { id: ++this.nextCloseId, tab, workspace: tab?.workspacePath, view: tab?.view, phase: 'confirming', promise: Promise.resolve(true) };
+    if (current !== undefined && current.tab === tab && current.workspace === tab?.workspacePath) return current.promise;
+    const request: CloseRequest = { id: ++this.nextCloseId, tab, workspace: tab?.workspacePath, phase: 'confirming', promise: Promise.resolve(true) };
     this.closeRequests.set(id, request);
     request.promise = this.finishClose(id, method, request).finally(() => {
-      if (this.closeRequests.get(id) === request) this.closeRequests.delete(id);
+      if (this.closeRequests.get(id)?.id === request.id) this.closeRequests.delete(id);
     });
     return request.promise;
   }
@@ -107,11 +106,11 @@ export class TabCloser {
     const tab = this.book.tabById(id);
     if (!tab) { request.phase = 'superseded'; return true; }
     const workspace = tab.workspacePath;
-    const view = tab.view;
+    const isCurrent = (): boolean => this.closeRequests.get(id)?.id === request.id && this.book.tabById(id) === tab && tab.workspacePath === workspace;
     const confirmation = this.book.decisionsFor(tab).close;
     if (confirmation.needsConfirm) {
       const chosen = await this.port.confirmClose(tabName(tab), confirmation.losses);
-      if (this.closeRequests.get(id) !== request || this.book.tabById(id) !== tab || tab.workspacePath !== workspace || tab.view !== view) {
+      if (!isCurrent()) {
         request.phase = 'superseded';
         return true;
       }
@@ -122,10 +121,14 @@ export class TabCloser {
       }
     }
     request.phase = 'flushing';
-    if (view !== undefined && workspace !== undefined) await this.port.flushDraft?.(view.webContents);
-    if (this.closeRequests.get(id) !== request || this.book.tabById(id) !== tab || tab.workspacePath !== workspace || tab.view !== view) {
-      request.phase = 'superseded';
-      return true;
+    for (;;) {
+      const view = tab.view;
+      if (view !== undefined && workspace !== undefined) await this.port.flushDraft?.(view.webContents);
+      if (!isCurrent()) {
+        request.phase = 'superseded';
+        return true;
+      }
+      if (tab.view === view) break;
     }
     this.close(id, method, confirmation.needsConfirm ? 'close_anyway' : undefined);
     request.phase = 'closed';

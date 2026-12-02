@@ -8,7 +8,7 @@ import type { Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
 import { TabViewLifecycle } from './view-lifecycle.js';
 
-function rig(options: { confirm?: boolean; flushDraft?: TabCloserPort['flushDraft'] } = {}) {
+function rig(options: { confirm?: boolean; confirmClose?: TabCloserPort['confirmClose']; flushDraft?: TabCloserPort['flushDraft'] } = {}) {
   const log: string[] = [];
   let shownId: string | undefined;
   const book = new TabBook(undefined);
@@ -31,7 +31,7 @@ function rig(options: { confirm?: boolean; flushDraft?: TabCloserPort['flushDraf
     flushDraft: options.flushDraft,
     activate: (id, method) => { log.push(`activate:${id}:${method}`); book.select(id); },
     isAtProjectLimit: () => false,
-    confirmClose: async (name, losses) => { log.push(`confirm:${name}:${losses.join('+')}`); return options.confirm ?? true; },
+    confirmClose: options.confirmClose ?? (async (name, losses) => { log.push(`confirm:${name}:${losses.join('+')}`); return options.confirm ?? true; }),
     retire: (worktree) => { log.push(`retire:${worktree}`); },
     tabsChanged: () => { log.push('tabs-changed'); },
   };
@@ -144,6 +144,60 @@ describe('closing a Tab', () => {
 });
 
 describe('asking before a close', () => {
+  it('keeps the recovered Project open when its pending close is cancelled', async () => {
+    const confirmation = Promise.withResolvers<boolean>();
+    const flushed: number[] = [];
+    const { book, closer, enter, log } = rig({ confirmClose: () => confirmation.promise, flushDraft: async (contents) => { flushed.push(contents.id); } });
+    const tab = enter('a', 2, '/p/a');
+    book.setWorking(tab, true);
+    const closing = closer.requestClose('a');
+    Object.assign(tab, { view: { webContents: { id: 3, isDestroyed: () => false, send: () => undefined } } });
+    confirmation.resolve(false);
+    expect(await closing).toBe(false);
+    expect(tab.workspacePath).toBe('/p/a');
+    expect(tab.view?.webContents.id).toBe(3);
+    expect(flushed).toEqual([]);
+    expect(log.some((line) => line.startsWith('destroy'))).toBe(false);
+  });
+
+  it('keeps the confirmed close when recovery replaces the same Project renderer', async () => {
+    const confirmation = Promise.withResolvers<boolean>();
+    const flushed: number[] = [];
+    const { book, closer, enter } = rig({ confirmClose: () => confirmation.promise, flushDraft: async (contents) => { flushed.push(contents.id); } });
+    enter('home', 1);
+    const tab = enter('a', 2, '/p/a');
+    book.setWorking(tab, true);
+    const closing = closer.requestClose('a');
+    Object.assign(tab, { view: { webContents: { id: 3, isDestroyed: () => false, send: () => undefined } } });
+    expect(closer.requestClose('a')).toBe(closing);
+    confirmation.resolve(true);
+    expect(await closing).toBe(true);
+    expect(flushed).toEqual([3]);
+    expect(book.hasTab('a')).toBe(false);
+  });
+
+  it('flushes the recovered renderer without cancelling an in-flight close', async () => {
+    const completions: (() => void)[] = [];
+    const flushed: number[] = [];
+    const { book, closer, enter, log } = rig({ flushDraft: (contents) => {
+      flushed.push(contents.id);
+      return new Promise<void>((resolve) => { completions.push(resolve); });
+    } });
+    enter('home', 1);
+    const tab = enter('a', 2, '/p/a');
+    const closing = closer.requestClose('a');
+    Object.assign(tab, { view: { webContents: { id: 3, isDestroyed: () => false, send: () => undefined } } });
+    expect(closer.requestClose('a')).toBe(closing);
+    completions[0]!();
+    await Promise.resolve();
+    expect(flushed).toEqual([2, 3]);
+    expect(book.hasTab('a')).toBe(true);
+    completions[1]!();
+    expect(await closing).toBe(true);
+    expect(book.hasTab('a')).toBe(false);
+    expect(log).toContain('destroy:3');
+  });
+
   it('flushes a pending draft before retiring either the final Tab or a sibling', async () => {
     for (const last of [false, true]) {
       let complete!: () => void;
