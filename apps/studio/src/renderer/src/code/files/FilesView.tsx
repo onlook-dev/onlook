@@ -55,8 +55,9 @@ const ROW = { minHeight: 26, paddingInline: 'var(--spacing-2)' } as const;
  * truncates a string label to one, and a `ReactNode` label would wrap and overlap its place (ONL-3450).
  */
 const ROW_HEIGHT = 36;
+/** Rows held either side of the scroller, and the whole window wherever the scroller reports no height yet. */
 const OVERSCAN = 6;
-/** Enough rows for a panel's worth before the first measurement, so the tree's first paint is not empty. */
+/** A panel's worth for the first render, which happens before the scroller has been read. */
 const FIRST_ROWS = Math.ceil(600 / ROW_HEIGHT) + OVERSCAN * 2;
 type RowWindow = { first: number; last: number };
 const GLYPH = { width: 14, height: 14, flexShrink: 0 } as const;
