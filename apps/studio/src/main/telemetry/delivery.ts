@@ -36,9 +36,10 @@ export function createTelemetryDelivery(options: {
     const { kept, dropped, droppedBatches } = enforceCap(pending.flatMap((entry) => entry.path === undefined ? [] : [entry.path]));
     if (dropped > 0) options.dropped(dropped);
     for (const batch of droppedBatches) options.refused(batch);
+    const keptPaths = new Set(kept);
     for (let index = pending.length - 1; index >= 0; index -= 1) {
       const entry = pending[index]!;
-      if (entry.path !== undefined && !kept.includes(entry.path)) pending.splice(index, 1);
+      if (entry.path !== undefined && !keptPaths.has(entry.path)) pending.splice(index, 1);
     }
   };
 

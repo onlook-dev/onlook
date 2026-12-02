@@ -14,6 +14,7 @@ const logger = log('updater');
 type RunPhase = 'checking' | 'downloading' | 'waiting-check' | 'waiting-download' | 'staging';
 interface UpdateRun {
   phase: RunPhase;
+  onlineVersion: number;
   requested: boolean;
   error?: Error;
   percent: number;
@@ -44,19 +45,20 @@ export function createUpdateSession(
   nativeUpdater?: NativeStageEmitter,
   report: typeof reportUpdateFailure = reportUpdateFailure,
   wait: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) => delay(ms, undefined, { signal }),
-  recovery: { refusedVersion?: string | null; onRefusedVersionChange?: (version: string | null) => void } = {},
-  isOnline: () => boolean = () => true,
+  options: { refusedVersion?: string | null; onRefusedVersionChange?: (version: string | null) => void; isOnline?: () => boolean } = {},
 ): { check(requested?: boolean): Promise<void>; online(): Promise<void>; restart(): void; dispose(): void } {
   let state: SessionState = { phase: 'idle' };
   const lifetime = new AbortController();
-  let refusedVersion = recovery.refusedVersion ?? null;
+  let refusedVersion = options.refusedVersion ?? null;
+  const isOnline = options.isOnline ?? (() => true);
+  let onlineVersion = 0;
   let attemptedVersion: string | undefined;
   const currentRun = (): UpdateRun | undefined => state.phase === 'running' ? state.run : undefined;
   const owns = (run: UpdateRun): boolean => currentRun() === run;
   const pauseAuthorization = (version: string | null): void => {
     if (refusedVersion === version) return;
     refusedVersion = version;
-    recovery.onRefusedVersionChange?.(version);
+    options.onRefusedVersionChange?.(version);
   };
   const canAttempt = (version: string): boolean => currentRun()?.requested === true || version !== refusedVersion;
   const reported = new WeakSet<Error>();
@@ -169,7 +171,7 @@ export function createUpdateSession(
         return;
       }
       updater.autoInstallOnAppQuit = !refusedVersion;
-      const run: UpdateRun = { phase: 'checking', requested, percent: 0, cancellation: new CancellationToken() };
+      const run: UpdateRun = { phase: 'checking', onlineVersion, requested, percent: 0, cancellation: new CancellationToken() };
       state = { phase: 'running', run };
       capture('update_check_started', { requested });
       const prior = machine.current();
@@ -202,12 +204,12 @@ export function createUpdateSession(
           machine.checkFinished();
         }
       }
+      if (run.onlineVersion !== onlineVersion) await resumeOnline();
     },
     async online(): Promise<void> {
-      if (state.phase !== 'backoff-offline' || !isOnline()) return;
-      const requested = state.requested;
-      state = { phase: 'idle' };
-      await session.check(requested);
+      if (state.phase === 'disposed' || !isOnline()) return;
+      onlineVersion += 1;
+      await resumeOnline();
     },
     restart(): void {
       if (!machine.canRestart()) return;
@@ -237,5 +239,11 @@ export function createUpdateSession(
       machine.dispose();
     },
   };
+  async function resumeOnline(): Promise<void> {
+    if (state.phase !== 'backoff-offline' || !isOnline()) return;
+    const requested = state.requested;
+    state = { phase: 'idle' };
+    await session.check(requested);
+  }
   return session;
 }

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
@@ -11,8 +11,10 @@ import type { TabHealth } from '../tabs/health.js';
 import { TabViewLifecycle } from '../tabs/view-lifecycle.js';
 
 const { resetIdentityCache } = await import('../identity/store.js');
-const { flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } = await import('../telemetry/index.js');
-const { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } = await import('../log/index.js');
+const { capture, flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } = await import('../telemetry/index.js');
+const { pendingBatches, readBatch } = await import('../telemetry/outbox.js');
+const { LOG_FILE_NAME } = await import('../log/file.js');
+const { flushLogFile, log, peekLinesForTesting, recordLinesForTesting, resetLogForTesting } = await import('../log/index.js');
 const { captureError, fingerprintFor, installProcessHooks, resetErrorsForTesting, recordProcessExit, recordNativeProcessCrash, setProcessCrashContextReader } = await import('./index.js');
 const { claimRunningMarker, readRunningContext, updateRunningContext } = await import('./crash-marker.js');
 const { installProcessCrashHooks, resetProcessCrashHooksForTesting } = await import('./processes.js');
@@ -421,6 +423,50 @@ describe('fingerprintFor', () => {
 });
 
 describe('installProcessHooks', () => {
+  it('persists in-flight and queued diagnostics and buffered logs before a hanging crash send finishes', async () => {
+    const response = Promise.withResolvers<Response>();
+    const started = Promise.withResolvers<void>();
+    globalThis.fetch = (() => {
+      started.resolve();
+      return response.promise;
+    }) as unknown as typeof fetch;
+    const emitter = new EventEmitter();
+    installProcessHooks(emitter as unknown as Parameters<typeof installProcessHooks>[0]);
+    capture('frame_tool_armed', {});
+    const inFlight = flush();
+    try {
+      await started.promise;
+      expect(pendingBatches()).toEqual([]);
+      capture('frame_tool_armed', {});
+      log('process').info('synthetic buffered diagnostic');
+      const error = new Error('synthetic main crash');
+      error.stack = 'Error: synthetic main crash\n    at synthetic (app://studio/synthetic.js:1:1)';
+
+      emitter.emit('uncaughtException', error, 'uncaughtException');
+
+      const batches = pendingBatches();
+      expect(batches).toHaveLength(2);
+      const events = batches.flatMap((path) => readBatch(path) ?? []);
+      expect(events.filter((event) => event.event === 'frame_tool_armed')).toHaveLength(2);
+      expect(events.filter((event) => event.event === '$exception')).toMatchObject([{
+        properties: {
+          $exception_message: 'synthetic main crash',
+          mechanism: 'uncaughtException',
+          process_type: 'main',
+        },
+      }]);
+      const bytes = readFileSync(join(process.env['STUDIO_STATE_ROOT']!, 'logs', LOG_FILE_NAME), 'utf8');
+      expect(bytes).toContain('"msg":"synthetic buffered diagnostic"');
+      expect(bytes).toContain('"msg":"synthetic main crash"');
+      expect(bytes).toContain('"mechanism":"uncaughtException"');
+    } finally {
+      response.resolve(new Response('{"status":1}'));
+      await inFlight;
+      await flush();
+      await flushLogFile();
+    }
+  });
+
   it('keeps known network and disk failures out of issues without hiding unknown errors', async () => {
     const posted: Array<{ batch: Array<{ event: string; properties: Record<string, unknown> }> }> = [];
     globalThis.fetch = ((_url: string, init: { body: string }) => {

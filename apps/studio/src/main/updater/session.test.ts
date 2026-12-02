@@ -74,7 +74,7 @@ function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => P
   const updater = new UpdateFixture();
   const nativeUpdater = new EventEmitter();
   const machine = new UpdateMachine({ emit: (state) => seen.push(state), waitForNativeStage: native });
-  const session = createUpdateSession(updater as unknown as AppUpdater, machine, native ? nativeUpdater : undefined, (stage, error) => { reports.push({ stage, error }); }, wait, recovery, isOnline);
+  const session = createUpdateSession(updater as unknown as AppUpdater, machine, native ? nativeUpdater : undefined, (stage, error) => { reports.push({ stage, error }); }, wait, { ...recovery, isOnline });
   sessions.push(session);
   const download = async () => {
     const check = session.check();
@@ -121,6 +121,26 @@ describe('the real updater event sequence', () => {
     await test.session.online();
     expect(attempts).toBe(2);
   });
+  for (const dispose of [false, true]) {
+    it(`remembers an online event before a disconnected check settles${dispose ? ' without reviving a disposed session' : ''}`, async () => {
+      const test = fixture(false);
+      let rejectCheck: (error: Error) => void = () => { throw new Error('Check did not start'); };
+      let attempts = 0;
+      test.updater.checkForUpdates = async () => {
+        attempts += 1;
+        if (attempts === 1) await new Promise<never>((_resolve, reject) => { rejectCheck = reject; });
+        return { isUpdateAvailable: false, updateInfo: { version: test.updater.version } };
+      };
+      const checking = test.session.check();
+      await test.session.online();
+      if (dispose) test.session.dispose();
+      rejectCheck(new Error('net::ERR_INTERNET_DISCONNECTED'));
+      await checking;
+      expect(attempts).toBe(dispose ? 1 : 2);
+      await test.session.online();
+      expect(attempts).toBe(dispose ? 1 : 2);
+    });
+  }
   for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_CONNECTION_ABORTED', 'net::ERR_NETWORK_CHANGED', 'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT (-118)', 'net::ERR_CONTENT_LENGTH_MISMATCH (-1)', 'socket hang up']) {
     it(`finishes an interrupted update download after ${message}`, async () => {
       const delays: number[] = [];

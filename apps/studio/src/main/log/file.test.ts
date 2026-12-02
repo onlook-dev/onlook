@@ -1,7 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, WriteStream } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import { createLogFile } from './file.js';
 
 const made: string[] = [];
@@ -72,5 +72,59 @@ describe('createLogFile', () => {
     file.append('after\n');
     await file.close();
     expect(readFileSync(file.path, 'utf8')).toBe('buffered\nin-flight\nlast\nafter\n');
+  });
+
+  it('crash flush during the rotation stream-end handoff keeps every byte once and accepts more writes', async () => {
+    const directory = dir();
+    const file = createLogFile(directory, { maxBytes: 16, history: 2 });
+    const first = 'first: 雪\n';
+    const second = 'second: 火\n';
+    const third = 'third: 水\n';
+    const after = 'after: 風\n';
+    file.append(first);
+    await file.flush();
+    file.append(second);
+    await file.flush();
+    expect(readFileSync(`${file.path}.1`)).toEqual(Buffer.from(first));
+    expect(readFileSync(file.path)).toEqual(Buffer.from(second));
+
+    const originalEnd = WriteStream.prototype.end;
+    let releaseEnd: (() => void) | undefined;
+    let signalHandoff: () => void = () => {};
+    const handoff = new Promise<void>((resolve) => { signalHandoff = resolve; });
+    const endSpy = spyOn(WriteStream.prototype, 'end').mockImplementation(function (this: WriteStream, ...args: unknown[]): WriteStream {
+      if (releaseEnd !== undefined) return Reflect.apply(originalEnd, this, args);
+      let released = false;
+      releaseEnd = () => {
+        if (released) return;
+        released = true;
+        Reflect.apply(originalEnd, this, args);
+      };
+      signalHandoff();
+      return this;
+    });
+    try {
+      file.append(third);
+      const rotating = file.flush();
+      await handoff;
+      file.flushSync();
+      expect(readFileSync(`${file.path}.1`)).toEqual(Buffer.from(first));
+      expect(readFileSync(file.path)).toEqual(Buffer.from(second + third));
+      releaseEnd!();
+      await rotating;
+      expect(readFileSync(`${file.path}.1`)).toEqual(Buffer.from(first));
+      expect(readFileSync(file.path)).toEqual(Buffer.from(second + third));
+      expect(existsSync(`${file.path}.2`)).toBe(false);
+      file.append(after);
+      await file.close();
+      expect(readFileSync(`${file.path}.2`)).toEqual(Buffer.from(first));
+      expect(readFileSync(`${file.path}.1`)).toEqual(Buffer.from(second + third));
+      expect(readFileSync(file.path)).toEqual(Buffer.from(after));
+      expect(existsSync(`${file.path}.3`)).toBe(false);
+    } finally {
+      endSpy.mockRestore();
+      releaseEnd?.();
+      await file.close();
+    }
   });
 });

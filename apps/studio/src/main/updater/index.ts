@@ -41,7 +41,7 @@ const machine = new UpdateMachine({
 
 type UpdaterLifecycle =
   | { phase: 'uninitialized' }
-  | { phase: 'initializing'; wiring: Promise<void>; owner: AbortController }
+  | { phase: 'initializing'; wiring: Promise<void> }
   | { phase: 'ready'; session: ReturnType<typeof createUpdateSession> }
   | { phase: 'unavailable' }
   | { phase: 'disposed' };
@@ -151,7 +151,7 @@ export function initAutoUpdater(): void {
     if (owner.signal.aborted) return;
     lifecycle = session === undefined ? { phase: 'unavailable' } : { phase: 'ready', session };
   });
-  lifecycle = { phase: 'initializing', wiring, owner };
+  lifecycle = { phase: 'initializing', wiring };
 }
 
 /** `import { autoUpdater }` typechecks but resolves to undefined (a CJS getter the module lexer cannot see); only the default export carries it. */
@@ -180,7 +180,9 @@ async function wire(url: string, signal: AbortSignal): Promise<ReturnType<typeof
     autoUpdater = await loadAutoUpdater();
     if (signal.aborted) return;
 
-    session = createUpdateSession(autoUpdater, machine, isMac() ? electron.autoUpdater : undefined, reportUpdateFailure, undefined, createUpdateRecovery(app.getVersion()), () => electron.net.isOnline());
+    session = createUpdateSession(autoUpdater, machine, isMac() ? electron.autoUpdater : undefined, reportUpdateFailure, undefined, {
+      ...createUpdateRecovery(app.getVersion()), isOnline: () => electron.net.isOnline(),
+    });
     logger.info('enabled', { url });
   } catch (error) {
     if (signal.aborted) return;
