@@ -45,8 +45,10 @@ function peekPage(
         ok: false,
         reason:
           `frame ${frameId} is on page "${offPage.name}", which the canvas is not showing, so its ` +
-          `page is not mounted. The frame is still there: list_frames reports it, and it can be ` +
-          `moved, renamed and removed by id.`,
+          `page is not mounted. Live reads, evaluation and setup scripts are unavailable off-page. ` +
+          `Use capture_frame without setup_script for a fresh screenshot of its saved URL without ` +
+          `switching Pages. The frame is still there: list_frames reports it, and it can be moved, ` +
+          `renamed and removed by id.`,
       },
     };
   }

@@ -131,6 +131,8 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   const portMoves = new Map<string, NonNullable<ProjectSetupSnapshot['portMoves']>>();
   const sameListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity | undefined): boolean =>
     identity?.pid === endpoint.pid && (endpoint.creationTime === undefined || identity.creationTime === endpoint.creationTime) && identity.cwd !== undefined && canonicalPath(identity.cwd) === endpoint.listenerFolder && verifiesFor(identity, endpoint.folder) === 'ours';
+  const replacedListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity): boolean =>
+    identity.pid !== endpoint.pid || (endpoint.creationTime !== undefined && identity.creationTime !== undefined && identity.creationTime !== endpoint.creationTime);
   const cancellations = new Map<string, number>();
   const retainedFailures = new Map<string, ProjectSetupFailure>();
   const failureReasons = new WeakMap<ProjectSetupResult, SetupRunFailureReason>();
@@ -140,23 +142,26 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     catch { logger.error('setup analytics callback failed'); }
   };
   const allowed = (cwd: string) => { if (deps.allowed && !deps.allowed(cwd)) throw new Error(t('projectSetup.failure.unregistered')); };
-  const read = (cwd: string): ProjectSetupSnapshot => {
-    allowed(cwd);
+  const snapshot = (cwd: string): ProjectSetupSnapshot => {
     cwd = store.key(cwd);
     const record = store.read(cwd);
     const phase = phases.get(cwd);
     const failure = phase?.state === 'failed' ? phase.failure : retainedFailures.get(cwd) ?? record.failure;
     return structuredClone({ ...snapshotOf({ ...record, failure }, phase?.state), ...(portMoves.has(cwd) ? { portMoves: portMoves.get(cwd) } : {}) });
   };
+  const read = (cwd: string): ProjectSetupSnapshot => {
+    allowed(cwd);
+    return snapshot(cwd);
+  };
   const publish = (cwd: string, phase: RunPhase): void => {
     phases.set(cwd, phase);
-    deps.changed?.(cwd, read(cwd));
+    deps.changed?.(cwd, snapshot(cwd));
   };
   const publishRun = (cwd: string, run: ActiveRun, state: 'preparing' | 'installing' | 'starting'): void => {
     const phase = phases.get(cwd);
     if (pendingRun(phase) === run && phase?.state !== 'stopping') publish(cwd, { state, run });
   };
-  const result = (cwd: string, reason?: string): ProjectSetupResult => reason === undefined ? { ok: true, snapshot: read(cwd) } : { ok: false, snapshot: read(cwd), reason };
+  const result = (cwd: string, reason?: string): ProjectSetupResult => reason === undefined ? { ok: true, snapshot: snapshot(cwd) } : { ok: false, snapshot: snapshot(cwd), reason };
   const retainFailure = (cwd: string, failure: ProjectSetupFailure): void => {
     retainedFailures.set(cwd, failure);
     try { store.write(cwd, { ...store.read(cwd), failure }); }
@@ -575,6 +580,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       if (!await probe(port)) return;
       const identity = await identityOf(port, endpoint.folder, signal);
       const ownership = verifiesFor(identity, endpoint.folder);
+      if (name === 'SIGKILL' && identity && ownership !== 'unknown' && replacedListener(endpoint, identity)) return;
       if (ownership === 'unknown' || !sameListener(endpoint, identity) || !Number.isInteger(endpoint.pid) || endpoint.pid <= 1 || (wslProject(endpoint.folder) === undefined && endpoint.pid === process.pid)) {
         if (!await probe(port)) return;
         throw new Error(ownership === 'unknown' ? t('projectSetup.failure.listenerUnseen', { port }) : t('projectSetup.failure.unverifiedListener'));
@@ -587,15 +593,32 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     };
     if (!await probe(port)) return;
     await signalListener('SIGTERM');
+    const observe = async (): Promise<'stopped' | 'ours' | 'port-taken' | 'unknown'> => {
+      if (!await probe(port)) return 'stopped';
+      const identity = await identityOf(port, endpoint.folder, signal);
+      if (identity?.cwd === undefined) return await probe(port) ? 'unknown' : 'stopped';
+      if (replacedListener(endpoint, identity)) return 'port-taken';
+      return sameListener(endpoint, identity) ? 'ours' : 'unknown';
+    };
     const deadline = Date.now() + (deps.stopGraceMs ?? 2000);
-    while (await probe(port) && Date.now() < deadline) await delay(25);
-    if (await probe(port)) await signalListener('SIGKILL');
+    let state = await observe();
+    while (state === 'ours' && Date.now() < deadline) { await delay(25); state = await observe(); }
+    if (state === 'stopped' || state === 'port-taken') return;
+    if (state === 'unknown') throw new Error(t('projectSetup.failure.listenerUnseen', { port }));
+    await signalListener('SIGKILL');
+    const killedDeadline = Date.now() + 2000;
+    state = await observe();
+    while (state === 'ours' && Date.now() < killedDeadline) { await delay(50); state = await observe(); }
+    if (state === 'ours' || state === 'unknown') throw new Error(t('projectSetup.failure.stopListener'));
   };
   const stop = (cwd: string, serverIds?: string[], includeReconnected = true): Promise<ProjectSetupResult> => {
+    let stoppedSnapshot = snapshot(cwd);
+    const stoppedResult = (reason?: string): ProjectSetupResult => reason === undefined ? { ok: true, snapshot: stoppedSnapshot } : { ok: false, snapshot: stoppedSnapshot, reason };
     const phase = phases.get(cwd);
     const previous = phase?.state === 'stopping' ? phase.stop : undefined;
     const pending = pendingRun(phase);
     const live = handles.get(cwd);
+    const connected = reconnected.get(cwd);
     const failureBeforeStop = retainedFailures.get(cwd);
     let selected: (ProcessHandle | ReconnectedEndpoint)[];
     try { selected = selectedHandles(cwd, serverIds, includeReconnected); }
@@ -605,15 +628,21 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       const current = phases.get(cwd);
       return current?.state === 'stopping' && current.stop === operation;
     };
-    const settle = (next: RunPhase): void => {
-      if (owns()) publish(cwd, next);
+    const settle = (next: { state: 'idle' | 'running' } | { state: 'failed'; failure: ProjectSetupFailure }): void => {
+      if (owns()) {
+        publish(cwd, next);
+        stoppedSnapshot = snapshot(cwd);
+      } else {
+        stoppedSnapshot = { ...stoppedSnapshot, ...next };
+      }
     };
     /** A superseded stop keeps its reason for its own caller and leaves the successor's snapshot alone. */
     const settleFailure = (failure: ProjectSetupFailure): ProjectSetupResult => {
-      if (!owns()) return result(cwd, failure.reason);
-      recordFailure(cwd, failure);
+      if (owns()) {
+        recordFailure(cwd, failure);
+      }
       settle({ state: 'failed', failure });
-      return result(cwd, failure.reason);
+      return stoppedResult(failure.reason);
     };
     let observed: ProcessHandle | ReconnectedEndpoint | undefined;
     const operation: StopRun = { pending, promise: Promise.resolve().then(async () => {
@@ -640,22 +669,19 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       for (const handle of selected) {
         if (!handle.server) continue;
         observed = handle;
-        const deadline = Date.now() + 2000;
-        while (await probe(handle.server.port) && Date.now() < deadline) await delay(50);
-        if (await probe(handle.server.port)) return settleFailure({ revision: handle.version.revision, stage: 'stop', serverId: handle.server.id, command: handle.safeCommand, reason: t('projectSetup.failure.stopListener'), outputTail: '', elapsedMs: 0 });
-        if (!('child' in handle)) reconnected.get(cwd)?.delete(handle);
+        if (!('child' in handle)) connected?.delete(handle);
       }
-      const running = [...live ?? []].find((handle) => handle.server && !handle.exit && !handle.error && handle.termination.state === 'live') ?? [...reconnected.get(cwd) ?? []][0];
-      if (!running) portMoves.delete(cwd);
+      const running = [...live ?? []].find((handle) => handle.server && !handle.exit && !handle.error && handle.termination.state === 'live') ?? [...connected ?? []][0];
+      if (!running && owns()) portMoves.delete(cwd);
       settle(running ? { state: 'running' } : { state: 'idle' });
-      return result(cwd);
+      return stoppedResult();
     }).catch(() => {
       const owner = observed ?? selected[0];
-      const version = owner?.version ?? pending?.version ?? store.read(cwd).saved;
+      const version = owner?.version ?? pending?.version ?? stoppedSnapshot.saved;
       const reason = t('projectSetup.failure.stopListener');
       if (version) return settleFailure({ revision: version.revision, stage: 'stop', ...(owner?.server ? { serverId: owner.server.id } : {}), command: owner?.safeCommand ?? '', reason, outputTail: '', elapsedMs: 0 });
       settle({ state: 'idle' });
-      return result(cwd, reason);
+      return stoppedResult(reason);
     }) };
     publish(cwd, { state: 'stopping', stop: operation });
     return operation.promise;

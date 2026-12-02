@@ -98,6 +98,52 @@ describe('createQuitTeardown', () => {
     expect(shutdownRan).toBe(false);
   });
 
+  it('waits for mandatory persistence after the service cleanup deadline expires', async () => {
+    const saving = latch();
+    const serviceDeadline = latch();
+    const onDone = latch();
+    const teardown = createQuitTeardown({
+      synchronous: [],
+      persistence: [() => saving.done],
+      drainChain: [() => new Promise(() => {})],
+      capMs: 10,
+      onDone: onDone.signal,
+    });
+    teardown.run();
+    setTimeout(serviceDeadline.signal, 25);
+    await serviceDeadline.done;
+    expect(onDone.fired()).toBe(false);
+    saving.signal();
+    await onDone.done;
+    expect(teardown.hasRun).toBe(true);
+  });
+
+  it('refuses repeated quit requests until mandatory and final persistence complete', async () => {
+    const saving = latch();
+    const finalizing = latch();
+    const startedFinalizing = latch();
+    const onDone = latch();
+    const teardown = createQuitTeardown({
+      synchronous: [], persistence: [() => saving.done], drainChain: [], capMs: 10,
+      beforeExit: () => { startedFinalizing.signal(); return finalizing.done; },
+      onDone: onDone.signal,
+    });
+    const quit = (): boolean => {
+      if (teardown.canExit) return true;
+      if (!teardown.hasRun) teardown.run();
+      return false;
+    };
+    expect(quit()).toBe(false);
+    expect(quit()).toBe(false);
+    saving.signal();
+    await startedFinalizing.done;
+    expect(quit()).toBe(false);
+    expect(onDone.fired()).toBe(false);
+    finalizing.signal();
+    await onDone.done;
+    expect(quit()).toBe(true);
+  });
+
   it('a fast chain fires onDone before the cap', async () => {
     const onDone = latch();
     const teardown = createQuitTeardown({

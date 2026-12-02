@@ -21,6 +21,7 @@ import { calmOutsidePages } from './motion.js';
 import { createArtifactSnapshotter } from '../artifacts/canvas-snapshot.js';
 import { frameBindings } from './bindings.js';
 import { installFrameRequestGuard } from './requests.js';
+import { frameCaptureAllows } from './capture.js';
 import { log } from '../log/index.js';
 import { createFramePicture, forgetFramePicture, rememberFramePicture } from './picture.js';
 import { beginCreation, creationStarted } from '../github-import/telemetry.js';
@@ -227,7 +228,7 @@ export function installFramePolicies(): void {
     });
   };
   installFrameSessionPolicies(framesSession());
-  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url));
+  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url) || frameCaptureAllows(guest, url));
   electron.app.on('web-contents-created', (_event, contents) => {
     contents.on('frame-created', checkProcessSharing);
     contents.on('did-frame-navigate', checkProcessSharing);

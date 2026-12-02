@@ -1,4 +1,5 @@
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'bun:test';
@@ -39,6 +40,42 @@ function corruptArtifacts(): string[] {
 }
 
 describe('fs document store — the round-trip, proven first', () => {
+  it('opening a Canvas removes only abandoned writer temporary files and preserves live writes and unrelated files', async () => {
+    useOwnWorkspaceRoot('abandoned-writes');
+    const doc = fixtureDoc();
+    const store = createFsDocumentStore();
+    await store.persist(doc);
+    await store.appendHistory(doc.docId, fixtureLog());
+    const exited = spawnSync('node', ['-e', ''], { timeout: 5_000 });
+    expect(exited.status).toBe(0);
+    const path = canvasDocPath(doc.docId);
+    const logPath = canvasLogPath(doc.docId);
+    const uuid = '12345678-1234-4123-8123-123456789abc';
+    const abandoned = [`${path}.${String(exited.pid)}.${uuid}.tmp`, `${logPath}.${String(exited.pid)}.tmp`];
+    const untouched = [
+      `${path}.${String(process.pid)}.${uuid}.tmp`,
+      `${logPath}.${String(process.pid)}.tmp`,
+      `${path}.${String(exited.pid)}.not-a-writer.tmp`,
+      `${path}.0.tmp`,
+      `${path}.2147483648.tmp`,
+      `${path}.corrupt-evidence`,
+      `${path}.another.json.${String(exited.pid)}.${uuid}.tmp`,
+    ];
+    for (const name of [...abandoned, ...untouched]) writeFileSync(name, 'unfinished bytes');
+    const folder = `${path}.${String(exited.pid + 1)}.tmp`;
+    mkdirSync(folder);
+    const link = `${path}.${String(exited.pid + 2)}.tmp`;
+    symlinkSync(path, link);
+    const before = readFileSync(path, 'utf8');
+    const history = readFileSync(logPath, 'utf8');
+
+    expect((await store.load(doc.docId)).doc).toEqual(doc);
+    for (const name of abandoned) expect(existsSync(name)).toBe(false);
+    for (const name of [...untouched, folder, link]) expect(existsSync(name)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(before);
+    expect(readFileSync(logPath, 'utf8')).toBe(history);
+  });
+
   it('persists the fixture doc and loads it back identical, keyed by doc id on disk', async () => {
     const root = useOwnWorkspaceRoot('roundtrip');
     const store = createFsDocumentStore();
@@ -108,6 +145,21 @@ describe('fs document store — the round-trip, proven first', () => {
     expect(await store.readHistory(doc.docId)).toEqual([first, second]);
     expect(canvasLogPath(doc.docId)).toBe(join(root, 'canvas', `${doc.docId}.log.json`));
     expect(existsSync(canvasLogPath(doc.docId))).toBe(true);
+  });
+
+  it('discard settles canceled history owners before another store writes history', async () => {
+    useOwnWorkspaceRoot('discard-history');
+    const store = createFsDocumentStore();
+    const doc = fixtureDoc();
+    const pending = store.appendHistory(doc.docId, fixtureLog());
+    const discarded = store.discard?.();
+    expect(discarded).toBeInstanceOf(Promise);
+    await discarded;
+    await pending;
+
+    const reopened = createFsDocumentStore();
+    await reopened.appendHistory(doc.docId, fixtureLog());
+    expect(await reopened.readHistory(doc.docId)).toEqual(fixtureLog());
   });
 });
 
@@ -220,6 +272,42 @@ describe('fs document store — load failure is never a crash', () => {
     expect(deleteCanvasDocFiles(doc.docId)).toBe(false);
     expect(readFileSync(path, 'utf8')).toBe(original);
   });
+
+  for (const format of ['outer', 'inline', 'wrapped-inline'] as const) {
+    for (const replacement of ['in-place', 'rename'] as const) {
+      it(`a loaded document refuses a ${format} future ${replacement} replacement`, async () => {
+        useOwnWorkspaceRoot(`restored-future-${format}-${replacement}`);
+        const store = createFsDocumentStore();
+        const doc = fixtureDoc();
+        await store.persist(doc);
+        expect((await store.load(doc.docId)).doc).toEqual(doc);
+        await store.appendHistory(doc.docId, fixtureLog());
+        const history = readFileSync(canvasLogPath(doc.docId), 'utf8');
+        const path = canvasDocPath(doc.docId);
+        const future = { ...doc, schemaVersion: 99 };
+        const original = JSON.stringify(format === 'outer' ? { version: 99, data: doc }
+          : format === 'inline' ? future : { version: 1, data: future });
+        if (replacement === 'rename') {
+          writeFileSync(`${path}.restored`, original);
+          renameSync(`${path}.restored`, path);
+        } else {
+          writeFileSync(path, original);
+        }
+
+        await expect(store.persist(doc)).rejects.toThrow('newer build');
+        await store.appendHistory(doc.docId, fixtureLog());
+        expect(await store.readHistory(doc.docId)).toEqual([]);
+        expect(readFileSync(path, 'utf8')).toBe(original);
+        expect(readFileSync(canvasLogPath(doc.docId), 'utf8')).toBe(history);
+        expect(corruptArtifacts()).toHaveLength(0);
+
+        writeFileSync(path, JSON.stringify({ version: 1, data: doc }));
+        const next = { ...doc, revision: doc.revision + 1 };
+        await store.persist(next);
+        expect((await store.load(doc.docId)).doc).toEqual(next);
+      });
+    }
+  }
 
   it('a document claiming a different id than its filename keys is damage, not truth', async () => {
     useOwnWorkspaceRoot('wrong-id');

@@ -36,18 +36,18 @@ const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></
 const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 let root: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'images-store-'));
   process.env['STUDIO_STATE_ROOT'] = root;
   resetImagesStore();
   resetTranscriptCache();
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
 });
 
-afterEach(() => {
+afterEach(async () => {
   resetImagesStore();
   resetTranscriptCache();
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
   if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   rmSync(root, { recursive: true, force: true });

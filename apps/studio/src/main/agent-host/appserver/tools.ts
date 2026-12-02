@@ -92,8 +92,10 @@ export function toContentItems(result: unknown): DynamicToolContentItem[] {
   return items;
 }
 
+/** `cancels` is the signal a running tool holds, so a Stop reaches a tool that is still working (ONL-3400). */
 export function appServerToolRunner(
   sinks: StudioToolSinks,
+  cancels: () => AbortSignal | undefined = () => undefined,
 ): (tool: string, args: unknown) => Promise<DynamicToolResult> {
   const byName = new Map(definitions(sinks).map((definition) => [definition.name, definition]));
   return async (tool, args) => {
@@ -105,7 +107,8 @@ export function appServerToolRunner(
       };
     }
     try {
-      const result = await definition.handler((args ?? {}) as Record<string, unknown>, {});
+      const signal = cancels();
+      const result = await definition.handler((args ?? {}) as Record<string, unknown>, signal === undefined ? {} : { signal });
       const isError = (result as { isError?: boolean } | undefined)?.isError === true;
       return { success: !isError, contentItems: toContentItems(result) };
     } catch (error) {

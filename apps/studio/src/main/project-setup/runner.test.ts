@@ -11,6 +11,65 @@ afterAll(cleanupTempFixtures);
 const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'sleep 10', port: 48001 }] };
 
 describe('setup runner failures and state', () => {
+  it('finishes a superseded stop after the project is forgotten without reading its registration again', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    let registered = true;
+    const state = createSetupState(() => root);
+    const service = createProjectSetupService({ state, allowed: () => registered, report: async () => undefined });
+    const forgotten = service.forget(project).then(() => { registered = false; });
+    const stopped = service.run(project, { action: 'stop' });
+    const outcomes = await Promise.allSettled([forgotten, stopped]);
+    expect(outcomes[0]!.status).toBe('fulfilled');
+    expect(outcomes[1]!.status).toBe('fulfilled');
+    expect(state.read(project)).toEqual(emptyRecord());
+    expect(() => service.read(project)).toThrow(t('projectSetup.failure.unregistered'));
+    expect(() => service.readStored(project)).toThrow(t('projectSetup.failure.unregistered'));
+    expect(() => service.save(project, definition, null)).toThrow(t('projectSetup.failure.unregistered'));
+    await expect(service.run(project, { action: 'start' })).rejects.toThrow(t('projectSetup.failure.unregistered'));
+    await service.dispose();
+  });
+
+  it('keeps a superseded stop snapshot separate from a newly registered setup at the same path', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    const service = createProjectSetupService({ state: createSetupState(() => root), report: async () => undefined });
+    const forgotten = service.forget(project).then(() => service.save(project, definition, null));
+    const stopped = service.run(project, { action: 'stop' });
+    const saved = await forgotten;
+    expect(saved.ok).toBe(true);
+    expect((await stopped).snapshot.saved).toBeNull();
+    expect(service.read(project).saved).toEqual(saved.snapshot.saved);
+    await service.dispose();
+  });
+
+  it('cancels a pending environment read before forgetting and ignores its late result', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    const state = createSetupState(() => root);
+    let release: (env: NodeJS.ProcessEnv) => void = () => undefined;
+    const held = new Promise<NodeJS.ProcessEnv>((resolve) => { release = resolve; });
+    let changes = 0;
+    let registered = true;
+    const service = createProjectSetupService({
+      state, allowed: () => registered, env: () => held,
+      changed: () => { changes += 1; }, report: async () => undefined,
+    });
+    service.save(project, definition, null);
+    const started = service.run(project, { action: 'start' });
+    await Promise.resolve();
+    await service.forget(project);
+    registered = false;
+    const retiredChanges = changes;
+    expect((await started).ok).toBe(false);
+    release(process.env);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(changes).toBe(retiredChanges);
+    expect(state.read(project)).toEqual(emptyRecord());
+    await service.dispose();
+  });
+
   it('does not recover a retired server file for a setup that uses its own server', async () => {
     const project = makeGitRepo({ name: 'independent-server', remote: false }).path;
     writeFileSync(join(project, 'server.mjs'), 'export const ready = true;\n');
@@ -56,6 +115,34 @@ describe('setup runner failures and state', () => {
     } finally { restore(); await service.dispose(); }
   });
 
+  it('stops successfully when another listener takes the freed port without signalling the replacement', async () => {
+    for (const sameFolder of [false, true]) {
+      const project = makeDirWithFiles({});
+      const root = makeDirWithFiles({});
+      const elsewhere = makeDirWithFiles({});
+      const pid = process.pid + 100000;
+      let replaced = false;
+      const service = createProjectSetupService({
+        state: createSetupState(() => root), env: async () => process.env, stopGraceMs: 1,
+        probe: async () => true,
+        identify: async () => replaced ? { pid: pid + 1, cwd: sameFolder ? project : elsewhere } : { pid, cwd: project },
+        report: async () => undefined,
+      });
+      let restore: () => void = () => undefined;
+      try {
+        service.save(project, definition, null);
+        expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+        const signal = spyOn(process, 'kill').mockImplementation(() => { replaced = true; return true; });
+        restore = () => signal.mockRestore();
+        const stopped = await service.run(project, { action: 'stop' });
+        expect(stopped.ok).toBe(true);
+        expect(stopped.snapshot.state).toBe('idle');
+        expect(service.ownsPort(project, definition.servers[0]!.port)).toBe(false);
+        expect(signal.mock.calls).toEqual([[pid, 'SIGTERM']]);
+      } finally { restore(); await service.dispose(); }
+    }
+  });
+
   it('shows a plain stop failure without exposing a process error', async () => {
     const project = makeDirWithFiles({});
     const root = makeDirWithFiles({});
@@ -75,6 +162,60 @@ describe('setup runner failures and state', () => {
       expect(stopped.reason).toBe(t('projectSetup.failure.stopListener'));
       expect(stopped.snapshot.failure?.reason).toBe(t('projectSetup.failure.stopListener'));
     } finally { restore(); await service.dispose(); }
+  });
+
+  it('leaves a replacement alone when it appears just before escalation', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    const pid = process.pid + 100000;
+    let state: 'running' | 'stopping' = 'running';
+    let inspections = 0;
+    const service = createProjectSetupService({
+      state: createSetupState(() => root), env: async () => process.env, stopGraceMs: 0,
+      probe: async () => true,
+      identify: async () => {
+        if (state === 'stopping') inspections += 1;
+        return { pid: inspections >= 2 ? pid + 1 : pid, cwd: project };
+      }, report: async () => undefined,
+    });
+    let restore: () => void = () => undefined;
+    try {
+      service.save(project, definition, null);
+      expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+      const signal = spyOn(process, 'kill').mockImplementation(() => { state = 'stopping'; return true; });
+      restore = () => signal.mockRestore();
+      const stopped = await service.run(project, { action: 'stop' });
+      expect(stopped.ok).toBe(true);
+      expect(stopped.snapshot.failure).toBeNull();
+      expect(signal.mock.calls).toEqual([[pid, 'SIGTERM']]);
+    } finally { restore(); await service.dispose(); }
+  });
+
+  it('retains Stop ownership when our listener survives SIGKILL or becomes unidentifiable', async () => {
+    for (const observation of ['ours', 'unknown', 'moved'] as const) {
+      const project = makeDirWithFiles({});
+      const root = makeDirWithFiles({});
+      const pid = process.pid + 100000;
+      let state: 'running' | 'stopping' = 'running';
+      const service = createProjectSetupService({
+        state: createSetupState(() => root), env: async () => process.env, stopGraceMs: 0, identifyRetryMs: 1,
+        probe: async () => true,
+        identify: async () => state === 'stopping' && observation === 'unknown' ? undefined : { pid, cwd: state === 'stopping' && observation === 'moved' ? root : project },
+        report: async () => undefined,
+      });
+      let restore: () => void = () => undefined;
+      try {
+        service.save(project, definition, null);
+        expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+        const signal = spyOn(process, 'kill').mockImplementation(() => { state = 'stopping'; return true; });
+        restore = () => signal.mockRestore();
+        const stopped = await service.run(project, { action: 'stop' });
+        expect(stopped.ok).toBe(false);
+        expect(stopped.snapshot.state).toBe('failed');
+        expect(service.ownsPort(project, 48001)).toBe(true);
+        expect(signal.mock.calls).toEqual(observation === 'ours' ? [[pid, 'SIGTERM'], [pid, 'SIGKILL']] : [[pid, 'SIGTERM']]);
+      } finally { restore(); await service.dispose(); }
+    }
   });
 
   it('diagnoses a verified alternate listening port without treating a printed URL as proof', async () => {
@@ -273,9 +414,9 @@ describe('setup runner failures and state', () => {
       expect((await service.run(project, { action: 'start' })).ok).toBe(true);
       const signal = spyOn(process, 'kill').mockImplementation(() => { replaced = true; return true; });
       restore = () => signal.mockRestore();
-      expect((await service.run(project, { action: 'stop' })).ok).toBe(false);
+      expect((await service.run(project, { action: 'stop' })).ok).toBe(true);
       expect(signal.mock.calls).toEqual([[pid, 'SIGTERM']]);
-      expect(service.ownsPort(project, 48001)).toBe(true);
+      expect(service.ownsPort(project, 48001)).toBe(false);
     } finally { restore(); await service.dispose(); }
   });
 
