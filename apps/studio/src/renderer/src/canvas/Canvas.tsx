@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, type CSSProperties, type ReactNode } from '
 import { useShallow } from 'zustand/react/shallow';
 import { scheduleFrameReload } from './frame/reloadRequests.js';
 import { CanvasNotice } from './CanvasNotice.js';
+import { CanvasReady } from './CanvasReady.js';
 import { NOTICE_RISE_MS, showStageNotice } from '../notifications/stageNotice.js';
 import type { RunIntent } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
@@ -131,10 +132,14 @@ type CameraSync = Omit<Parameters<typeof useCanvasCameraSync>[0], 'nodes' | 'cov
 
 function Flow({ cameraSync, ...props }: Omit<ReactFlowProps<CanvasFlowNode>, 'nodes'> & { cameraSync: CameraSync }): React.JSX.Element {
   const nodes = useCanvasStore((state) => state.nodes);
+  const docId = useCanvasStore((state) => state.doc?.docId ?? null);
   const cover = usePanelCover();
   useCameraFollowsLeftPanel();
   useCanvasCameraSync({ ...cameraSync, nodes, cover });
-  return <ReactFlow {...props} nodes={nodes} />;
+  return <ReactFlow {...props} nodes={nodes}>
+    <CanvasReady key={docId} docId={docId} nodes={nodes} />
+    {props.children}
+  </ReactFlow>;
 }
 
 function CanvasCenter({ children, style }: { children: ReactNode; style: CSSProperties }): React.JSX.Element {
