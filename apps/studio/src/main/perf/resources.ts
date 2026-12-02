@@ -1,5 +1,5 @@
-import type { AppResourcesSample, ProcessClass, RamBucket, ThermalState } from '@studio/events';
-import { PROCESS_CLASSES, THERMAL_STATES } from '@studio/events';
+import type { AppResourcesReading, ProcessClass, RamBucket, ResourceClassReading, ThermalState } from '@studio/events';
+import { DESCENDANT_PROCESS_CLASSES, PROCESS_CLASSES, THERMAL_STATES } from '@studio/events';
 import { harnessRunning } from '../agent-host/harness.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
 
@@ -76,7 +76,7 @@ export function classifyElectron(processes: readonly ElectronProcess[], views: r
     let processClass: ProcessClass;
     if (process.type === 'Browser') processClass = 'browser';
     else if (process.type === 'GPU') processClass = 'gpu';
-    else if (process.type === 'Tab') processClass = viewKind.get(process.pid) ?? 'other';
+    else if (viewKind.has(process.pid)) processClass = viewKind.get(process.pid)!;
     else if (process.type === 'Utility') processClass = isStarter(process) ? 'dev_server' : 'utility';
     else processClass = 'other';
     return { pid: process.pid, processClass, residentKb: process.residentKb, cpuSeconds: process.cpuSeconds };
@@ -89,9 +89,13 @@ export function classifyDescendants(
   mainPid: number,
   electronPids: ReadonlySet<number>,
   starterPids: ReadonlySet<number>,
+  views: readonly ViewProcess[] = [],
 ): Classified[] {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
+  const viewKinds = new Map(views.map((view) => [view.pid, view.kind]));
   const labelOf = (row: PsRow): ProcessClass | undefined => {
+    const view = viewKinds.get(row.pid);
+    if (view !== undefined) return view;
     if (starterPids.has(row.pid)) return 'dev_server';
     const harness = harnessRunning(row.exe);
     if (harness !== undefined) return harness.processClass;
@@ -131,6 +135,10 @@ export function thermalState(value: string | undefined): ThermalState {
   return (THERMAL_STATES as readonly (string | undefined)[]).includes(value) ? (value as ThermalState) : 'unknown';
 }
 
+export type ProcessListState = 'read' | 'unavailable';
+
+const DESCENDANT_CLASSES: ReadonlySet<ProcessClass> = new Set(DESCENDANT_PROCESS_CLASSES);
+
 export interface SampleContext {
   windowMs: number;
   openTabs: number;
@@ -141,6 +149,7 @@ export interface SampleContext {
   displayHz: number;
   ramBucket: RamBucket;
   instrumentMs: number;
+  processList: ProcessListState;
 }
 
 /** `previousCpu` holds each pid's cumulative CPU seconds at the window's start; a pid absent from it was born inside the window. */
@@ -149,13 +158,19 @@ export function summarizeResources(
   views: readonly ViewProcess[],
   previousCpu: ReadonlyMap<number, number>,
   context: SampleContext,
-): AppResourcesSample {
+): AppResourcesReading {
   const seconds = Math.max(1, context.windowMs / 1000);
   const cpuPct = (process: Classified): number =>
     (Math.max(0, process.cpuSeconds - (previousCpu.get(process.pid) ?? 0)) / seconds) * 100;
   const mb = (kb: number): number => Math.round(kb / 1024);
-  const perClass = {} as Record<`${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`, number>;
+  const perClass = {} as Record<`${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`, number | null>;
   for (const processClass of PROCESS_CLASSES) {
+    if (context.processList === 'unavailable' && DESCENDANT_CLASSES.has(processClass)) {
+      perClass[`${processClass}_count`] = null;
+      perClass[`${processClass}_mb`] = null;
+      perClass[`${processClass}_cpu_pct`] = null;
+      continue;
+    }
     const members = processes.filter((process) => process.processClass === processClass);
     perClass[`${processClass}_count`] = members.length;
     perClass[`${processClass}_mb`] = mb(members.reduce((total, process) => total + process.residentKb, 0));
@@ -171,7 +186,7 @@ export function summarizeResources(
     .sort((a, b) => a - b);
   const median = tabKb.length === 0 ? 0 : tabKb[Math.floor((tabKb.length - 1) / 2)]!;
   return {
-    ...perClass,
+    ...(perClass as ResourceClassReading),
     memory_measure: 'resident',
     total_mb: mb(processes.reduce((total, process) => total + process.residentKb, 0)),
     total_cpu_pct: Math.round(processes.reduce((total, process) => total + cpuPct(process), 0)),
