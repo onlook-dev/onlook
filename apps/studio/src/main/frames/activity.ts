@@ -10,6 +10,8 @@ export interface ActivityGuest {
   isLoading(): boolean;
   /** True while something else owns the guest's renderer, which a pause must not interrupt. */
   isBusy(): boolean;
+  /** True while the renderer may still be suspended, so a release that failed is retried (ONL-3455). */
+  isFrozen(): boolean;
   /** Undefined when the guest cannot be pictured now, which keeps a Frame the user can see awake (ONL-3396). */
   thumbnail(): Promise<string | undefined>;
   transition(paused: boolean): Promise<void>;
@@ -32,11 +34,15 @@ export function createFrameActivity(guest: ActivityGuest) {
   const cameraHolds = (): boolean => moving && holds === 0 && !guest.isLoading() &&
     (!paused || (thumbnail !== undefined && pausedGeneration === generation));
   const snapshot = (): FrameIdleResult => !paused ? { paused: false } : thumbnail === undefined ? { paused } : { paused, thumbnail };
+  // A Frame back on screen with no picture wakes, and pauses again under the picture it can now be given (ONL-3396).
+  const mustWake = (): boolean => paused
+    ? !wantsPause() || pausedGeneration !== generation || (seen && thumbnail === undefined)
+    // A renderer still suspended while nothing reports it paused is a release that failed (ONL-3455).
+    : guest.isFrozen();
   const reconcile = async (): Promise<void> => {
     if (guest.isDestroyed()) return;
     if (cameraHolds()) return;
-    // A Frame back on screen with no picture wakes, and pauses again under the picture it can now be given (ONL-3396).
-    if (paused && (!wantsPause() || pausedGeneration !== generation || (seen && thumbnail === undefined))) {
+    if (mustWake()) {
       await guest.transition(false);
       paused = false;
       thumbnail = undefined;
@@ -139,9 +145,11 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
   if (existing) return existing;
   // One freeze owns this Frame's debugger and its sharing watch at a time; `undefined` means it owns neither,
   // so a watch can never outlive the freeze that armed it (ONL-3455).
-  let freeze: { readonly id: number; stopWatching: () => void } | undefined;
+  let freeze: { readonly id: number; stopWatching: () => void; suspended: boolean } | undefined;
   let freezes = 0;
   let shared = false;
+  // Set by the renderer's end, where a detach would throw on a debugger that still reads attached (ONL-3455).
+  let rendererGone = false;
   const isCapturing = (): boolean => {
     const host = guest.hostWebContents;
     return guest.isBeingCaptured() && !(host && !host.isDestroyed() && host.isBeingCaptured());
@@ -155,19 +163,28 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     }
     return sharing.isolated(survey);
   };
-  const release = (): void => {
+  /** False when the renderer kept a freeze nobody could take off it, which stays with its owner rather than
+      being reported awake; the renderer's own end releases it (ONL-3455). */
+  const release = (): boolean => {
     const owner = freeze;
-    if (owner === undefined) return;
+    if (owner === undefined) return true;
     freeze = undefined;
     shared = false;
-    owner.stopWatching();
-    if (!guest.isDestroyed() && guest.debugger.isAttached()) {
+    let refused = false;
+    if (!rendererGone && !guest.isDestroyed() && guest.debugger.isAttached()) {
       try {
         guest.debugger.detach();
       } catch {
-        // A renderer already gone still reads attached, and its detach throws into whatever called this (ONL-3455).
+        // A renderer gone reads attached and throws here, but one still suspended is still frozen (ONL-3455).
+        refused = owner.suspended && guest.debugger.isAttached();
       }
     }
+    if (refused) {
+      freeze = owner;
+      return false;
+    }
+    owner.stopWatching();
+    return true;
   };
   /** The one transition a sharing observation makes: an unchanged reading schedules nothing (ONL-3455). */
   const observeSharing = (survey: SharingSurvey): void => {
@@ -185,6 +202,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     isLoading: () => guest.isLoading(),
     // Both of `transition(true)`'s own conditions, so a pause that cannot succeed costs no capture.
     isBusy: () => guest.debugger.isAttached() || !isolated(),
+    isFrozen: () => freeze?.suspended === true,
     thumbnail: async () => {
       if (guest.isDestroyed()) return undefined;
       // The pointer's hover state is in the picture, so without this a paused Frame shows a lit button
@@ -203,21 +221,25 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
           release();
           return;
         }
+        let released = false;
         try {
           await within(guest.debugger.sendCommand('Debugger.disable'), 1500);
+          if (freeze !== undefined) freeze.suspended = false;
           if (freeze !== undefined && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500);
         } finally {
-          release();
+          released = release();
         }
+        if (!released) throw new Error('Frame renderer kept its freeze');
         return;
       }
       if (freeze !== undefined || guest.debugger.isAttached()) throw new Error('Frame debugger is busy');
       if (!isolated()) throw new Error('Frame renderer is shared or capturing');
       guest.debugger.attach('1.3');
+      rendererGone = false;
       freezes += 1;
       const id = freezes;
       const owns = (): boolean => freeze?.id === id;
-      freeze = { id, stopWatching: () => {} };
+      freeze = { id, stopWatching: () => {}, suspended: false };
       try {
         await within(guest.debugger.sendCommand('Debugger.enable'), 1500);
         if (!owns() || guest.isDestroyed()) throw new Error('Frame debugger detached');
@@ -242,11 +264,13 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
           guest.debugger.removeListener('message', message);
           guest.debugger.removeListener('detach', detached);
         }
+        if (owns()) freeze.suspended = true;
         if (!owns() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
         freeze.stopWatching = watchRendererSharing(observeSharing, allGuests);
       } catch (error) {
         if (!guest.isDestroyed() && owns() && guest.debugger.isAttached()) {
-          await within(guest.debugger.sendCommand('Debugger.disable'), 1500).catch(() => {});
+          const resumed = await within(guest.debugger.sendCommand('Debugger.disable'), 1500).then(() => true, () => false);
+          if (resumed && owns()) freeze.suspended = false;
           if (owns() && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500).catch(() => {});
         }
         release();
@@ -266,6 +290,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
   guest.on('did-stop-loading', () => { void activity.refresh().catch(() => {}); });
   // A renderer that is gone took its debugger with it, and no detach reaches the listener above (ONL-3455).
   guest.on('render-process-gone', () => {
+    rendererGone = true;
     release();
     activity.freezeLost();
   });

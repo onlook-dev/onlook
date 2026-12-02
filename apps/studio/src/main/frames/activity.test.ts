@@ -13,6 +13,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   let disposed = false;
   let lostDebugger = false;
   let failFreeze = false;
+  let failWake = false;
   let detachFails = false;
   let detachAt = '';
   let captured = false;
@@ -41,6 +42,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
         debuggerPort.emit('detach');
       }
       if (method === 'Debugger.pause' && failFreeze) throw new Error('freeze failed');
+      if (method === 'Debugger.disable' && failWake) throw new Error('wake failed');
       if (method === 'Debugger.pause' && confirmPause) {
         frozen = true;
         debuggerPort.emit('message', {}, 'Debugger.paused', {});
@@ -102,7 +104,9 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
       frames[0] = dead;
     },
     loseDebugger: () => { lostDebugger = true; },
-    detachThrows: () => { detachFails = true; },
+    detachThrows: (fails = true) => { detachFails = fails; },
+    /** The renderer refuses to resume, as one whose debugger session is wedged does. */
+    wakeThrows: (fails = true) => { failWake = fails; },
     /** The renderer drops the debugger whenever this command is sent, as one being torn down does. */
     detachDuring: (command: string) => { detachAt = command; },
     destroy: () => {
@@ -613,8 +617,93 @@ describe('a Frame leaving a canvas of paused Frames', () => {
       await settle();
 
       expect(test.activity.snapshot()).toEqual({ paused: false });
+      const refresh = spyOn(test.activity, 'refresh');
+      try {
+        await settle();
+        expect(refresh).not.toHaveBeenCalled();
+      } finally {
+        refresh.mockRestore();
+      }
     } finally {
       test.destroy();
+    }
+  });
+
+  it('keeps a Frame reported paused while a live renderer holds on to its freeze', async () => {
+    const test = nativeRig(934);
+    try {
+      expect(await test.activity.setIdle(true)).toMatchObject({ paused: true });
+      test.wakeThrows();
+      test.detachThrows();
+      await expect(test.activity.setIdle(false)).rejects.toThrow('wake failed');
+
+      // The renderer is still suspended, so awake is not what the Frame is (ONL-3455).
+      expect(test.frozen()).toBe(true);
+      expect(test.attached()).toBe(true);
+      expect(test.activity.snapshot()).toMatchObject({ paused: true });
+      const settled = test.commands.length;
+      await settle();
+      expect(test.commands.length).toBe(settled);
+
+      // The freeze keeps its owner and its watch, so a renderer another guest joins still reaches this Frame.
+      const joiner = nativeRig(934);
+      test.registry.push(joiner.guest);
+      const refresh = spyOn(test.activity, 'refresh');
+      try {
+        checkFrameProcessSharing();
+        expect(refresh).toHaveBeenCalledTimes(1);
+      } finally {
+        refresh.mockRestore();
+        joiner.destroy();
+      }
+    } finally {
+      test.destroy();
+    }
+  });
+
+  it('releases a freeze a live renderer held on to as soon as its debugger lets go', async () => {
+    const test = nativeRig(935);
+    try {
+      await test.activity.setIdle(true);
+      test.wakeThrows();
+      test.detachThrows();
+      await expect(test.activity.setIdle(false)).rejects.toThrow('wake failed');
+      expect(test.activity.snapshot()).toMatchObject({ paused: true });
+
+      test.wakeThrows(false);
+      test.detachThrows(false);
+      expect(await test.activity.setIdle(false)).toEqual({ paused: false });
+      expect(test.frozen()).toBe(false);
+      expect(test.attached()).toBe(false);
+    } finally {
+      test.destroy();
+    }
+  });
+
+  it('retries a release a live renderer refused while nothing reports the Frame paused', async () => {
+    const test = nativeRig(936);
+    const joiner = nativeRig(936);
+    try {
+      test.unconfirmed();
+      test.wakeThrows();
+      test.detachThrows();
+      const pausing = test.activity.setIdle(true);
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+      test.registry.push(joiner.guest);
+      test.debuggerPort.emit('message', {}, 'Debugger.paused', {});
+      await expect(pausing).rejects.toThrow('Frame renderer is shared');
+
+      // A pause that failed with the renderer suspended leaves a freeze no state reports, and a way out of it.
+      expect(test.activity.snapshot()).toEqual({ paused: false });
+      expect(test.attached()).toBe(true);
+      test.wakeThrows(false);
+      test.detachThrows(false);
+      await test.activity.setIdle(false);
+      expect(test.attached()).toBe(false);
+      expect(test.commands.filter((command) => command === 'Debugger.disable')).toHaveLength(2);
+    } finally {
+      test.destroy();
+      joiner.destroy();
     }
   });
 
@@ -712,6 +801,7 @@ function rig() {
     isDestroyed: () => destroyed,
     isLoading: () => loading,
     isBusy: () => false,
+    isFrozen: () => false,
     thumbnail: async () => { snapshots += 1; return 'data:image/png;base64,thumb'; },
     transition: async (paused) => { transitions.push(paused); },
   });
@@ -737,6 +827,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => false,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: async () => 'thumbnail',
       transition: async (paused) => {
         transitions.push(paused);
@@ -760,6 +851,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => false,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: async () => undefined,
       transition: async (paused) => { transitions.push(paused); },
     });
@@ -787,6 +879,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => false,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: () => new Promise<string>((resolve) => { finish = resolve; }),
       transition: async (paused) => { transitions.push(paused); },
     });
@@ -856,6 +949,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => false,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: () => new Promise<string>((resolve) => { finish = resolve; }),
       transition: async (paused) => { transitions.push(paused); },
     });
@@ -876,6 +970,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => loading,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: async () => {
         captures += 1;
         if (captures === 1) return new Promise<string>((resolve) => { finish = resolve; });
@@ -903,6 +998,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => false,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: async () => 'thumbnail',
       transition: async (paused) => {
         transitions.push(paused);
@@ -924,6 +1020,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => false,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: async () => { if (fails) throw new Error('capture unavailable'); return 'thumbnail'; },
       transition: async () => {},
     });
@@ -938,6 +1035,7 @@ describe('Frame activity', () => {
       isDestroyed: () => false,
       isLoading: () => false,
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: async () => 'thumbnail',
       transition: async (paused) => { if (!paused && failResume) throw new Error('debugger busy'); },
     });
@@ -954,6 +1052,7 @@ describe('Frame activity', () => {
       isDestroyed: () => destroyed,
       isLoading: () => { if (destroyed) throw new Error('guest destroyed'); return false; },
       isBusy: () => false,
+      isFrozen: () => false,
       thumbnail: async () => 'thumbnail',
       transition: async () => { destroyed = true; },
     });
