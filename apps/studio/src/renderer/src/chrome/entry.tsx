@@ -1,7 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { WINDOW_BAR_HEIGHT, type ChromeSlotAction, type TabPreview, type TabsState } from '@studio/events';
 import { useShortcut } from '../shortcuts/index.js';
-import type { ChromeSlotAction, TabPreview, TabsState } from '@studio/events';
 import type { GitDropdownOption } from '@studio/git-ui';
 
 import '../styles.css';
@@ -14,6 +14,7 @@ import { RegionErrorBoundary } from '../RegionErrorBoundary.js';
 import { htmlLang } from '@studio/i18n';
 import { AstryxLanguage } from '../AstryxLanguage.js';
 import { TopBar } from './TopBar.js';
+import { TabRecovery } from './TabRecovery.js';
 import { sendsSlotAction } from './slots.js';
 import { activeTabId, updateChromeState, type ChromeState } from './state.js';
 import type { StudioTab } from './tabs/Tab.js';
@@ -63,6 +64,7 @@ function Chrome(): React.JSX.Element {
   }, []);
 
   const activeId = activeTabId(state);
+  const recovery = state.tabs.find((tab) => tab.id === activeId)?.recovery;
   const projection = state.chrome?.tabId === activeId ? state.chrome : undefined;
   const slots = projection?.slots ?? {};
   // Keyed on the tab's purpose, not on whether its project exists: that withheld the chip for the whole worktree cut (ONL-2244).
@@ -81,6 +83,7 @@ function Chrome(): React.JSX.Element {
   };
 
   return (
+    <>
     <TopBar
       windowControls={window.studioChrome.windowControls}
       tabs={tabs}
@@ -112,6 +115,12 @@ function Chrome(): React.JSX.Element {
         act({ tabId: activeId, slot: 'git', kind: 'pick', option })
       }
     />
+    {recovery !== undefined && (
+      <div style={{ position: 'fixed', inset: `${String(WINDOW_BAR_HEIGHT)}px 0 0` }}>
+        <TabRecovery phase={recovery} onReload={() => window.studioChrome.reloadTab(activeId)} />
+      </div>
+    )}
+    </>
   );
 }
 

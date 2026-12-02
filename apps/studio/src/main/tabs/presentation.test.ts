@@ -167,7 +167,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
 
   it('retains a native load failure arriving between a paint timeout and its late capture', async () => {
     const tab = switchingTab();
-    tab.host.observeHealth(tab.incoming, tab.incoming.view);
+    tab.host.adopt(tab.incoming, tab.incoming.view);
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
     expect(tab.incoming.health).toBe('failed');
     tab.contents.emit('did-fail-load', {}, -105, 'unreachable', 'about:blank', true);
@@ -178,7 +178,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
   it('still clears a late paint failure after an aborted navigation or subframe load failure', async () => {
     for (const failure of [{ errorCode: -3, isMainFrame: true }, { errorCode: -105, isMainFrame: false }]) {
       const tab = switchingTab();
-      tab.host.observeHealth(tab.incoming, tab.incoming.view);
+      tab.host.adopt(tab.incoming, tab.incoming.view);
       jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
       tab.contents.emit('did-fail-load', {}, failure.errorCode, 'ignored', 'about:blank', failure.isMainFrame);
       await tab.paint();
