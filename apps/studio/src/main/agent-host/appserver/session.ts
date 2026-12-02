@@ -624,6 +624,8 @@ export class AppServerSession implements AgentBackend {
     this.steersInFlight.clear();
     this.wakeAddressable();
     const wasStreaming = this.streaming;
+    // Nothing else ends a block on this path, and an interrupted turn leaves one open (ONL-3441).
+    this.log.settleStreamedBlocks();
     this.settleParked();
     settleUndelivered(this.log, this.undelivered, 'discarded');
     // The turn this close killed, before the teardown await, on the same grounds the

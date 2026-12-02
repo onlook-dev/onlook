@@ -60,6 +60,16 @@ it('publishes an interleaved thinking and text stream in arrival order', () => {
   expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
 });
 
+it('keeps a reply whose block never opened', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'unopened', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'text.delta', blockId: 'b1', delta: 'Done: I renamed the header.' });
+  log.push({ type: 'text.end', blockId: 'b1', text: '' });
+  expect(log.events.map(event => event.type)).toEqual(['text.start', 'text.end']);
+  expect(foldSessionState(log.events).items).toMatchObject([{ kind: 'assistant-text', text: 'Done: I renamed the header.' }]);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
 it('folds a long block that outlives its neighbours without rereading the session', () => {
   const log = new EventLog({ sessionId: 'overlap', cwd: CWD, emit: () => {} });
   log.push({ type: 'thinking.start', blockId: 'long' });

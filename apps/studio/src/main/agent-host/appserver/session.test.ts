@@ -215,6 +215,28 @@ it('keeps a stable transcript writer through startup clear and releases it after
   } finally { await client.close(); }
 });
 
+it('saves the reply a session closed mid-stream', async () => {
+  const { wire, session } = await openedSession();
+  const client = new TranscriptClient(mkdtempSync(join(scratch, 'interrupted-')), new URL('../transcript-worker.ts', import.meta.url), () => {});
+  try {
+    expect(session.prompt('Rename the header.')).toBe(true);
+    await until(() => wire.sent.some(sent => sent.method === 'turn/start'));
+    wire.frame({ method: 'item/started', params: { item: { type: 'agentMessage', id: 'item-1' } } });
+    wire.frame({ method: 'item/agentMessage/delta', params: { itemId: 'item-1', delta: 'Renaming the header now.' } });
+    client.write(session.cwd, 'appserver', session.events);
+    await client.flush();
+    // An open block is volatile, so nothing of the reply is saved while it streams.
+    expect(client.read(session.cwd, 'appserver').some(event => event.type === 'text.end')).toBe(false);
+    await session.close();
+    client.write(session.cwd, 'appserver', session.events);
+    await client.flush();
+    const saved = client.read(session.cwd, 'appserver');
+    expect(saved.filter(event => event.type === 'message.user').map(event => event.type === 'message.user' ? event.text : '')).toEqual(['Rename the header.']);
+    expect(saved.find(event => event.type === 'text.end')).toMatchObject({ text: 'Renaming the header now.' });
+    expect(saved.some(event => event.type === 'text.delta')).toBe(false);
+  } finally { await client.close(); }
+});
+
 describe("where ChatGPT saves this chat (ONL-2903)", () => {
   it('reads the thread path, and an absent one leaves none', async () => {
     for (const [path, expected] of [['/codex/sessions/rollout-1.jsonl', '/codex/sessions/rollout-1.jsonl'], [null, undefined]] as const) {

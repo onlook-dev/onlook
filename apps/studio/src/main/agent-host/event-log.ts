@@ -318,9 +318,16 @@ export class EventLog {
     }
   }
 
+  /** An open block holds its chunks and reaches no transcript, so nothing that stops a turn may leave one open (ONL-3441). */
+  settleStreamedBlocks(): void {
+    for (const [blockId, block] of this.streamedBlocks) this.push({ type: `${block.kind}.end`, blockId, text: block.text });
+  }
+
   push(event: EventInput): StudioEvent {
-    if (event.type === 'turn.ended' || event.type === 'session.ended') {
-      for (const [blockId, block] of this.streamedBlocks) this.push({ type: `${block.kind}.end`, blockId, text: block.text });
+    if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();
+    // A chunk whose block never opened would lose its whole message: the fold drops the rows the block is known by (ONL-3441).
+    if ((event.type === 'text.delta' || event.type === 'thinking.delta') && !this.streamedBlocks.has(event.blockId)) {
+      this.push(event.type === 'text.delta' ? { type: 'text.start', blockId: event.blockId } : { type: 'thinking.start', blockId: event.blockId });
     }
     this.watchdog.observe(event);
     this.observeForTally(event);
@@ -363,8 +370,7 @@ export class EventLog {
     }
     if (full.type === 'text.delta' || full.type === 'thinking.delta') {
       const block = this.streamedBlocks.get(full.blockId);
-      if (block === undefined) this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.delta' ? 'text' : 'thinking', firstDelta: this.events.length - 1, text: full.delta });
-      else block.text += full.delta;
+      if (block !== undefined) block.text += full.delta;
     }
     // Every chunk publishes inside the push that produced it: nothing streamed is ever held (ONL-3441).
     this.emit(full);

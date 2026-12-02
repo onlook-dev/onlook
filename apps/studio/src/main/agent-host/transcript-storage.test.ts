@@ -24,6 +24,34 @@ function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: `prompt ${String(index)}` } as StudioEvent));
 }
 
+it('keeps the saved chat one copy however many times it is reopened', () => {
+  const journal = `${transcriptFilePath(root, project)}l`;
+  const saved = rows(200);
+  const sizes: number[] = [];
+  for (let launch = 0; launch < 4; launch += 1) {
+    const storage = new TranscriptStorage(root);
+    // A relaunch restores the chat into a fresh session, which rewrites the whole drawer.
+    storage.patch(project, 'claude', 0, saved.map(row => ({ ...row })), launch + 1);
+    storage.flush();
+    expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(saved);
+    sizes.push(statSync(transcriptFilePath(root, project)).size + (existsSync(journal) ? statSync(journal).size : 0));
+  }
+  expect(sizes.every(size => size < sizes[0]! * 3)).toBe(true);
+  expect(sizes.at(-1)).toBeLessThanOrEqual(sizes[1]!);
+});
+
+it('takes a cleared chat out of the saved file, not only out of the chat', () => {
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, [{ type: 'message.user', seq: 1, turnId: 't1', text: 'A line only this chat had.' } as StudioEvent], 1);
+  storage.flush();
+  const journal = `${transcriptFilePath(root, project)}l`;
+  expect(readFileSync(journal, 'utf8')).toContain('A line only this chat had.');
+  storage.clear(project, 'claude');
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([]);
+  const files = readdirSync(join(root, 'transcripts')).map(name => readFileSync(join(root, 'transcripts', name), 'utf8'));
+  expect(files.some(content => content.includes('A line only this chat had.'))).toBe(false);
+});
+
 for (const operation of ['append', 'clear'] as const) {
   it(`upgrades a standalone v1 checkpoint before its first ${operation} journal write`, () => {
     const path = transcriptFilePath(root, project);
@@ -113,7 +141,8 @@ for (const operation of ['flush', 'clear'] as const) {
     else storage.clear(project, 'claude');
     const checkpoint = JSON.parse(readFileSync(path, 'utf8')) as { version: number; data: { byHarness: unknown } };
     expect(checkpoint.version).toBe(2);
-    expect(checkpoint.data.byHarness).toEqual({ claude: [...rows(2), ...rows(1)], appserver: baseline.appserver });
+    // A clear hands the Project's history to the checkpoint, so its own drawer ends up empty there, not upgraded.
+    expect(checkpoint.data.byHarness).toEqual({ claude: operation === 'flush' ? [...rows(2), ...rows(1)] : [], appserver: baseline.appserver });
     const reopened = new TranscriptStorage(root);
     expect(reopened.read(project, 'claude')).toEqual(operation === 'flush' ? [...rows(2), ...rows(1), pending[0]!] : []);
     expect(reopened.read(project, 'appserver')).toEqual(baseline.appserver);

@@ -363,6 +363,8 @@ export class AgentHost {
   private handleEvent(event: StudioEvent, own: AgentBackend | undefined): void {
     // Before the route and the transcript write: one late row from a replaced session would empty the fresh chat (ONL-2198).
     if (own !== undefined && this.superseded.has(own)) return;
+    // A restored row reaches the chat and the transcript only: it is a dead turn, so it must not raise a
+    // notification, claim the pen, re-count a Frame quote or mark a Canvas dirty (ONL-3441).
     if (own?.isRestoringTranscript) {
       if (event.type === 'session.settings' && event.connectors !== undefined) {
         if (event.connectors === null) this.connectorInventories.delete(own);
