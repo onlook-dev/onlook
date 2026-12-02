@@ -12,7 +12,6 @@ import { submitChatPrompt } from './submitRegistry.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
 import { useNextTasksOfferStore } from '../sidebar/footStore.js';
 import { useSetupTurnStore } from '../create/setupProgress.js';
-import { DRAFT_SAVE_DELAY } from './draftSave.js';
 
 /** Everything the chat does that something outside it can see, in the order it happened. */
 const trace: string[] = [];
@@ -69,9 +68,9 @@ const QUIET = new Set(['attachmentBytes', 'artifactRead']);
 function wire(answers: Answers): void {
   window.studio = new Proxy({}, {
     get: (_, name: string) => (...args: unknown[]) => {
-      if (/^on[A-Z]/.test(name)) return () => {};
-      if (!QUIET.has(name)) trace.push(`bridge ${name} ${name === 'telemetryEvent' ? (args[0] as { event: string }).event : JSON.stringify(args[0])}`);
       const answer = (answers as Record<string, ((...rest: unknown[]) => unknown) | undefined>)[name];
+      if (/^on[A-Z]/.test(name)) return answer?.(...args) ?? (() => {});
+      if (!QUIET.has(name)) trace.push(`bridge ${name} ${name === 'telemetryEvent' ? (args[0] as { event: string }).event : JSON.stringify(args[0])}`);
       if (answer === undefined) throw new Error(`this test did not wire window.studio.${name}`);
       return answer(...args);
     },
@@ -177,7 +176,9 @@ describe('ChatRegion: send', () => {
     expect(panel?.composerAttachments).toEqual([]);
     expect(trace).toEqual([
       ...OPENED,
+      saved({ text: 'Hello there', images: [] }),
       `session.send ${JSON.stringify(['Hello there', [{ ...evidence, stale: false }], 'The selected elements were picked in canvas frame "frame-a" (id frame-a).', { answersQuestion: true }])}`,
+      saved({ text: '', images: [] }),
       'canvas elements []',
     ]);
   });
@@ -226,7 +227,7 @@ describe('ChatRegion: send', () => {
     trace.length = 0;
     await act(async () => { await panel?.onSend('Go'); });
     expect(panel?.composerStatus).toBeUndefined();
-    expect(trace).toEqual(['canvas refusal null', 'canvas picking false']);
+    expect(trace).toEqual(['canvas refusal null', saved({ text: '', images: [] }), 'canvas picking false']);
   });
 
   it('an answer that lands after the project changed leaves the new composer alone', async () => {
@@ -245,6 +246,38 @@ describe('ChatRegion: send', () => {
 });
 
 describe('ChatRegion: draft restore', () => {
+  it('saves typed text with all stored refs before acknowledging close while attachment reads are held', async () => {
+    const first = deferred<Awaited<ReturnType<typeof bytes>> | null>();
+    const second = deferred<Awaited<ReturnType<typeof bytes>> | null>();
+    const otherFile: ChatFileRef = { ...file, id: 'other-file', name: 'other.txt' };
+    let flush: Parameters<StudioBridge['onDraftFlushRequested']>[0] | undefined;
+    const chat = await mount({ bridge: {
+      draftState: async () => ({ text: 'Stored words', images: [file, otherFile] }),
+      attachmentBytes: ({ id }: { id: string }) => id === file.id ? first.promise : second.promise,
+      onDraftFlushRequested: (listener: Parameters<StudioBridge['onDraftFlushRequested']>[0]) => {
+        flush = listener;
+        return () => { flush = undefined; };
+      },
+      draftFlushed: () => {},
+    } });
+    expect(panel?.composerValue).toBe('Stored words');
+    expect(panel?.composerAttachments).toEqual([]);
+    await chat.type('Edited while reading');
+    expect(trace.at(-1)).toBe(saved({ text: 'Edited while reading', images: [file, otherFile] }));
+    expect(flush).toBeDefined();
+    await act(async () => flush?.({ requestId: 41 }));
+    expect(trace.slice(-2)).toEqual([
+      saved({ text: 'Edited while reading', images: [file, otherFile] }),
+      'bridge draftFlushed {"requestId":41}',
+    ]);
+    await act(async () => first.settle(await bytes()));
+    expect(panel?.composerAttachments).toEqual([file]);
+    await chat.type('Still reading');
+    expect(trace.at(-1)).toBe(saved({ text: 'Still reading', images: [file, otherFile] }));
+    await act(async () => second.settle(null));
+    expect(trace.at(-1)).toBe(saved({ text: 'Still reading', images: [file] }));
+  });
+
   it('restores the stored draft, focus first, and never writes it back', async () => {
     await mount({ bridge: { draftState: async () => ({ text: 'Stored words', images: [file], skills: [skill] }) }, session: { state: { ...emptyState, skills: [skill] } } });
     expect(panel?.composerValue).toBe('Stored words');
@@ -262,7 +295,7 @@ describe('ChatRegion: draft restore', () => {
     expect(panel?.composerValue).toBe('Typed first');
     expect(panel?.hasComposerSkill).toBe(false);
     expect(panel?.composerAttachments).toEqual([file]);
-    await beat(DRAFT_SAVE_DELAY + 20);
+    await beat(0);
     expect(trace).toEqual([...OPENED, saved({ text: 'Typed first', images: [file] })]);
   });
 
@@ -286,7 +319,7 @@ describe('ChatRegion: draft restore', () => {
     expect(panel?.composerValue).toBe('Asked in');
     await act(async () => stored.settle({ text: 'Stored words', images: [] }));
     expect(panel?.composerValue).toBe('Asked in');
-    await beat(DRAFT_SAVE_DELAY + 20);
+    await beat(0);
     expect(trace).toEqual([...OPENED, 'focus composer', saved({ text: 'Asked in', images: [] })]);
   });
 });
@@ -304,10 +337,12 @@ describe('ChatRegion: pen return', () => {
     expect(panel?.composerValue).toBe('Mine\n\nWaiting words');
     expect(panel?.composerAttachments).toEqual([file]);
     await chat.state({ pen: { ...hold } });
-    await beat(DRAFT_SAVE_DELAY + 20);
+    await beat(0);
     expect(trace).toEqual([
       ...OPENED,
       'bridge agentCommand {"type":"pen.take","penId":3,"auto":true}',
+      saved({ text: 'Mine', images: [] }),
+      saved({ text: 'Mine\n\nWaiting words', images: [] }),
       saved({ text: 'Mine\n\nWaiting words', images: [file], skills: [skill] }),
     ]);
   });
@@ -342,13 +377,13 @@ describe('ChatRegion: pen return', () => {
     await act(async () => panel?.penActions?.onTake(7));
     expect(panel?.composerValue).toBe('Edited words');
     await act(async () => panel?.penActions?.onDiscard(8));
-    await beat(DRAFT_SAVE_DELAY + 20);
+    await beat(0);
     expect(trace).toEqual([
       ...OPENED,
       'bridge agentCommand {"type":"pen.take","penId":7,"auto":false}',
       'focus composer',
-      'bridge agentCommand {"type":"pen.discard","penId":8}',
       saved({ text: 'Edited words', images: [] }),
+      'bridge agentCommand {"type":"pen.discard","penId":8}',
     ]);
   });
 });
@@ -368,7 +403,7 @@ describe('ChatRegion: recall', () => {
     await act(async () => read.settle({ bytes: new Uint8Array([1]), mediaType: 'text/plain' }));
     expect(panel?.composerAttachments).toEqual([]);
     expect(panel?.composerValue).toBe('Earlier prompt, edited');
-    await beat(DRAFT_SAVE_DELAY + 20);
+    await beat(0);
     expect(trace).toEqual([
       ...OPENED,
       saved({ text: 'My draft', images: [] }),
@@ -424,11 +459,11 @@ describe('ChatRegion: agent switch', () => {
     await chat.set({ announcedSessionId: 'chat-2', connection: { status: 'ok', harness: 'codex' } as never, state: { ...emptyState, harnessId: 'codex' } });
     expect(panel?.isAgentSwitching).toBe(false);
     expect(panel?.composerValue).toBe('Carry me over');
-    await beat(DRAFT_SAVE_DELAY + 20);
+    await beat(0);
     expect(trace).toEqual([
       ...OPENED,
-      'session.switchAgent ["codex","failure"]',
       saved({ text: 'Carry me over', images: [] }),
+      'session.switchAgent ["codex","failure"]',
     ]);
   });
 

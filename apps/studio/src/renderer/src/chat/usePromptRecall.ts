@@ -6,7 +6,7 @@ import { createEndRecall, createRecallRestore, endingRecall, settleRecallRestore
 import type { AttachmentsHandle } from './useAttachments.js';
 import { t } from '@studio/i18n';
 import { studio } from '../bridge.js';
-import { createDraftSave } from './draftSave.js';
+import { createDraftSave, sameDraft } from './draftSave.js';
 import { useLatestRef } from '../useLatestRef.js';
 
 export interface RecalledPayload {
@@ -64,10 +64,6 @@ export interface PromptRecallHandle {
   markSaved: (cwd: string, draft: ComposerDraft) => void;
 }
 
-function savedKey(cwd: string, draft: ComposerDraft): string {
-  return JSON.stringify([cwd, draft]);
-}
-
 export function usePromptRecall({ chat, attachments, canvas, take, draft, subscribeDraft }: PromptRecallOptions): PromptRecallHandle {
   const { workspacePath, sessionId } = chat;
   const [phase, setPhase] = useState<RecallPhase>('editing');
@@ -120,22 +116,20 @@ export function usePromptRecall({ chat, attachments, canvas, take, draft, subscr
     [end, deselectFrame, removeElement, remove, acceptFiles, pick],
   );
 
-  const saved = useRef<string | undefined>(undefined);
+  const saved = useRef<{ cwd: string; draft: ComposerDraft } | undefined>(undefined);
   useEffect(() => studio().onDraftFlushRequested(({ requestId }) => {
-    writer.current?.flush();
     studio().draftFlushed({ requestId });
   }), []);
   const markSaved = useCallback((cwd: string, written: ComposerDraft) => {
-    saved.current = savedKey(cwd, written);
+    saved.current = { cwd, draft: written };
   }, []);
   const readDraft = useLatestRef(draft);
   useEffect(() => {
     if (workspacePath === undefined || isRecalling || isRestoring) return;
     const owned = createDraftSave((held) => {
-      const written = savedKey(workspacePath, held);
-      if (saved.current === written) return;
-      saved.current = written;
+      if (saved.current?.cwd === workspacePath && sameDraft(saved.current.draft, held)) return;
       studio().draftSave({ cwd: workspacePath, draft: held });
+      saved.current = { cwd: workspacePath, draft: held };
     });
     writer.current = owned;
     const update = (): void => owned.update(readDraft.current());

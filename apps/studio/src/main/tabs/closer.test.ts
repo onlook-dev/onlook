@@ -144,6 +144,29 @@ describe('closing a Tab', () => {
 });
 
 describe('asking before a close', () => {
+  it('joins a second close while confirming and permits a new confirmation after cancellation', async () => {
+    const confirmations: ReturnType<typeof Promise.withResolvers<boolean>>[] = [];
+    const { book, closer, enter } = rig({ confirmClose: () => {
+      const confirmation = Promise.withResolvers<boolean>();
+      confirmations.push(confirmation);
+      return confirmation.promise;
+    } });
+    enter('home', 1);
+    const tab = enter('a', 2, '/p/a');
+    book.setWorking(tab, true);
+    const first = closer.requestClose('a');
+    expect(closer.requestClose('a')).toBe(first);
+    expect(confirmations).toHaveLength(1);
+    confirmations[0]!.resolve(false);
+    expect(await first).toBe(false);
+    expect(book.hasTab('a')).toBe(true);
+    const second = closer.requestClose('a');
+    expect(closer.requestClose('a')).toBe(second);
+    expect(confirmations).toHaveLength(2);
+    confirmations[1]!.resolve(true);
+    expect(await second).toBe(true);
+    expect(book.hasTab('a')).toBe(false);
+  });
   it('keeps the recovered Project open when its pending close is cancelled', async () => {
     const confirmation = Promise.withResolvers<boolean>();
     const flushed: number[] = [];

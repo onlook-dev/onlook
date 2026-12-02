@@ -210,6 +210,22 @@ describe('draft restore', () => {
     expect(did).toContain('skill.setSelected design');
   });
 
+  test('hands restored file refs off before admitting saves without waiting for previews', async () => {
+    const { chat, now, did } = open();
+    bridge(async () => stored);
+    const surfaces = drafts(did);
+    const restored: ChatFileRef[] = [];
+    surfaces.attachments.restore = (refs) => {
+      expect(now().restoredFor).toBeUndefined();
+      restored.push(...refs);
+    };
+    chat.land('/project', { text: '' }, surfaces);
+    await settle();
+    expect(now().composerValue).toBe('Stored');
+    expect(now().restoredFor).toBe('/project');
+    expect(restored).toEqual(stored.images);
+  });
+
   test('a keystroke before the answer wins the text and the skill; the chips and the mark still land', async () => {
     const { chat, now, did } = open();
     const answer = deferred<ComposerDraft>();

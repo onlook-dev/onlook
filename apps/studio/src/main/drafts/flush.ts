@@ -4,11 +4,12 @@ interface DraftFlushPort {
   id: number;
   owner: string;
   isDestroyed(): boolean;
+  isCrashed(): boolean;
   request(requestId: number): void;
   onDestroyed(listener: () => void): () => void;
 }
 
-type Completion = 'ready' | 'destroyed' | 'superseded' | 'timeout' | 'send-failure';
+type Completion = 'ready' | 'destroyed' | 'crashed' | 'superseded' | 'timeout' | 'send-failure';
 type Schedule = (callback: () => void, delay: number) => () => void;
 
 interface PendingFlush {
@@ -35,9 +36,12 @@ export class DraftFlushCoordinator {
 
   flush(port: DraftFlushPort): Promise<void> {
     const pending = this.pending.get(port.id);
+    if (port.isDestroyed() || port.isCrashed()) {
+      pending?.finish(port.isDestroyed() ? 'destroyed' : 'crashed');
+      return Promise.resolve();
+    }
     if (pending?.owner === port.owner) return pending.promise;
     pending?.finish('superseded');
-    if (port.isDestroyed()) return Promise.resolve();
 
     const requestId = ++this.nextRequestId;
     const { promise, resolve } = Promise.withResolvers<void>();
@@ -58,6 +62,7 @@ export class DraftFlushCoordinator {
     stopListening = port.onDestroyed(() => { finish('destroyed'); });
     try {
       if (port.isDestroyed()) finish('destroyed');
+      else if (port.isCrashed()) finish('crashed');
       else port.request(requestId);
     } catch {
       finish('send-failure');

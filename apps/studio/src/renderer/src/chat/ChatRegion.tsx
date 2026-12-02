@@ -219,7 +219,7 @@ export function ChatRegion(): React.JSX.Element {
     draft: () => {
       if (restoredFor !== workspacePath) return undefined;
       const chipped = artifactRefsOf(frameSelections);
-      return { text: model.composer.current, images: attachments.refs(), ...(skillComposer.selected ? { skills: [skillComposer.selected] } : {}), ...(chipped.length === 0 ? {} : { artifacts: chipped }) };
+      return { text: model.composer.current, images: attachments.draftRefs(), ...(skillComposer.selected ? { skills: [skillComposer.selected] } : {}), ...(chipped.length === 0 ? {} : { artifacts: chipped }) };
     },
   });
   const frameSelections = useMemo(() => {

@@ -15,12 +15,14 @@ function fixture() {
     const listeners = new Set<() => void>();
     const requests: number[] = [];
     let destroyed = false;
+    let crashed = false;
     return {
       id,
       owner: `project-${id}`,
       requests,
       listeners,
       isDestroyed: () => destroyed,
+      isCrashed: () => crashed,
       request: (requestId: number) => { requests.push(requestId); },
       onDestroyed: (listener: () => void) => {
         listeners.add(listener);
@@ -28,6 +30,10 @@ function fixture() {
       },
       destroy: () => {
         destroyed = true;
+        for (const listener of listeners) listener();
+      },
+      crash: () => {
+        crashed = true;
         for (const listener of listeners) listener();
       },
     };
@@ -39,6 +45,28 @@ function fixture() {
 }
 
 describe('composer draft flush requests', () => {
+  it('skips crashed views without sending or scheduling a deadline', async () => {
+    const { coordinator, port, timers, warnings } = fixture();
+    const view = port(1);
+    view.crash();
+    await coordinator.flush(view);
+    expect(view.requests).toEqual([]);
+    expect(timers.size).toBe(0);
+    expect(warnings).toEqual([]);
+  });
+
+  it('settles a pending flush when its renderer crashes', async () => {
+    const { coordinator, port, timers, warnings } = fixture();
+    const view = port(1);
+    const pending = coordinator.flush(view);
+    view.crash();
+    await pending;
+    expect(timers.size).toBe(0);
+    expect(view.listeners.size).toBe(0);
+    await coordinator.flush(view);
+    expect(view.requests).toHaveLength(1);
+    expect(warnings).toEqual([]);
+  });
   it('supersedes a pending flush when the view changes Projects', async () => {
     const { coordinator, port, timers } = fixture();
     const view = port(1);

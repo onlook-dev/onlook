@@ -6,7 +6,6 @@ import { mountHook, type MountedHook } from '../testing/mountHook.js';
 import { artifactChipId } from './draftRestore.js';
 import { useAttachments } from './useAttachments.js';
 import { usePromptRecall, type RecalledPayload } from './usePromptRecall.js';
-import { DRAFT_SAVE_DELAY } from './draftSave.js';
 import type { ComposerSource } from './ComposerValue.js';
 
 const restoreDecoder = stubImageDecoder();
@@ -128,10 +127,10 @@ async function walkBack(hook: MountedHook<ChatProps, ChatSurface>, prompt: Retry
 const RECALLED: RetryPrompt = { text: 'make the header taller', attachments: [image('shot'), SKETCH] };
 
 describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
-  it('flushes the live draft before acknowledging a view close request', async () => {
+  it('sends the live draft before acknowledging a view close request', async () => {
     const { hook, wiring, props } = await mount({ hasDraft: true, text: 'last keystroke' });
     try {
-      expect(wiring.saves).toEqual([]);
+      expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'last keystroke', images: [] } }]);
       wiring.flush(1);
       expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'last keystroke', images: [] } }]);
       expect(wiring.flushed).toEqual([1]);
@@ -157,7 +156,7 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
     });
     try {
       await walkBack(hook, { text: 'earlier prompt' });
-      await hook.settle(() => new Promise((done) => setTimeout(done, DRAFT_SAVE_DELAY + 20)));
+      await hook.settle(() => Promise.resolve());
       expect(text).toBe('earlier prompt');
       expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'own draft', images: [] } }]);
     } finally {
@@ -165,19 +164,19 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
     }
   });
 
-  it('flushes the outgoing draft when a project changes before its debounce expires', async () => {
+  it('sends the outgoing draft before switching Projects mid-type', async () => {
     const { hook, wiring, props } = await mount({ hasDraft: true, text: 'mid-type' });
     await hook.rerender({ ...props, project: OTHER, hasDraft: false, text: '' });
     expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'mid-type', images: [] } }]);
     await hook.rerender({ ...props, project: OTHER, hasDraft: true, text: 'second draft' });
-    await hook.settle(() => new Promise((done) => setTimeout(done, DRAFT_SAVE_DELAY + 20)));
+    await hook.settle(() => Promise.resolve());
     expect(wiring.saves.at(-1)).toEqual({ cwd: OTHER, draft: { text: 'second draft', images: [] } });
     await hook.unmount();
   });
 
   it('carries an admitted manual draft across a session without rereading or replacing its attachments', async () => {
     const { hook, wiring, props } = await mount();
-    await hook.settle(() => hook.current.attachments.restore([image('shot')]));
+    await hook.settle(() => { void hook.current.attachments.restore([image('shot')]); });
     await hook.settle(() => wiring.images.get('shot')?.settle(bytes()));
     const admitted = hook.current.attachments.state.drafts[0];
     await hook.rerender({ ...props, sessionId: 'other-agent' });
@@ -256,7 +255,7 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
     it('never re-chips an image the user removed while the step was still reading', async () => {
       const { hook, wiring } = await mount();
       // The composer's own image, before any walk.
-      await hook.settle(() => hook.current.attachments.restore([image('own')]));
+      await hook.settle(() => { void hook.current.attachments.restore([image('own')]); });
       await hook.settle(() => wiring.images.get('own')?.settle(bytes()));
 
       await walkBack(hook, RECALLED);
@@ -377,9 +376,9 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
   describe('the draft the walk started from', () => {
     it('is not written again while the user browses, and is still there at the end', async () => {
       const { hook, wiring, props } = await mount({ hasDraft: true, text: 'half a thought' });
-      await hook.settle(() => hook.current.attachments.restore([image('own')]));
+      await hook.settle(() => { void hook.current.attachments.restore([image('own')]); });
       await hook.settle(() => wiring.images.get('own')?.settle(bytes()));
-      await hook.settle(() => new Promise((done) => setTimeout(done, DRAFT_SAVE_DELAY + 20)));
+      await hook.settle(() => Promise.resolve());
       const saved = wiring.saves.at(-1);
       expect(saved?.draft.text).toBe('half a thought');
       expect(saved?.draft.images.map((ref) => ref.id)).toEqual(['own']);
@@ -401,9 +400,9 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
     it('is held while ArrowDown reads it back, before any walk flag has turned', async () => {
       const own = image('own');
       const { hook, wiring, props } = await mount({ hasDraft: true, text: 'half a thought' });
-      await hook.settle(() => hook.current.attachments.restore([own]));
+      await hook.settle(() => { void hook.current.attachments.restore([own]); });
       await hook.settle(() => wiring.images.get('own')?.settle(bytes()));
-      await hook.settle(() => new Promise((done) => setTimeout(done, DRAFT_SAVE_DELAY + 20)));
+      await hook.settle(() => Promise.resolve());
       const writes = wiring.saves.length;
 
       // One step back, settled: the composer now holds the recalled prompt's text and its image.
@@ -448,7 +447,7 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
 
       await hook.settle(() => hook.current.recall.end('edit'));
       await hook.rerender({ ...props, hasDraft: true, text: 'half a thought, edited' });
-      await hook.settle(() => new Promise((done) => setTimeout(done, DRAFT_SAVE_DELAY + 20)));
+      await hook.settle(() => Promise.resolve());
 
       expect(wiring.saves.length).toBeGreaterThan(writes);
       expect(wiring.saves.at(-1)?.draft.text).toBe('half a thought, edited');

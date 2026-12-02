@@ -1,37 +1,23 @@
 import { describe, expect, it } from 'bun:test';
 import type { ComposerDraft } from '@studio/events';
-import { createDraftSave, DRAFT_SAVE_DELAY } from './draftSave.js';
+import { createDraftSave } from './draftSave.js';
 
 const draft = (text: string): ComposerDraft => ({ text, images: [] });
-const wait = (): Promise<void> => new Promise((done) => setTimeout(done, DRAFT_SAVE_DELAY + 20));
 
 describe('owned draft saves', () => {
-  it('flushes immediately without retiring the current writer', () => {
-    const saved: ComposerDraft[] = [];
-    const owner = createDraftSave((value) => saved.push(value));
-    owner.update(draft('before close'));
-    owner.flush();
-    owner.flush();
-    expect(saved).toEqual([draft('before close')]);
-    owner.update(draft('after cancelled close'));
-    owner.dispose();
-    expect(saved).toEqual([draft('before close'), draft('after cancelled close')]);
-  });
-  it('debounces edits into the latest draft, including an accepted send clearing it', async () => {
+  it('sends every edit immediately, including an accepted send clearing it', () => {
     const saved: ComposerDraft[] = [];
     const owner = createDraftSave((value) => saved.push(value));
     owner.update(draft('first'));
+    expect(saved).toEqual([draft('first')]);
     owner.update(draft('first draft'));
-    expect(saved).toEqual([]);
-    await wait();
-    expect(saved).toEqual([draft('first draft')]);
+    expect(saved).toEqual([draft('first'), draft('first draft')]);
     owner.update(draft(''));
-    await wait();
-    expect(saved).toEqual([draft('first draft'), draft('')]);
+    expect(saved).toEqual([draft('first'), draft('first draft'), draft('')]);
     owner.dispose();
   });
 
-  it('flushes the outgoing project once and ignores events after disposal', async () => {
+  it('retires the outgoing Project writer and ignores stale events', () => {
     const saved: string[] = [];
     const first = createDraftSave((value) => saved.push(`one:${value.text}`));
     first.update(draft('mid-type'));
@@ -40,22 +26,39 @@ describe('owned draft saves', () => {
     second.update(draft('other draft'));
     first.update(draft('stale'));
     first.dispose();
-    await wait();
     expect(saved).toEqual(['one:mid-type', 'two:other draft']);
     second.dispose();
   });
 
-  it('does not postpone a save when unrelated renders offer the same payload', async () => {
+  it('does not repeat a successful write for unrelated renders', () => {
     const saved: ComposerDraft[] = [];
     const owner = createDraftSave((value) => saved.push(value));
+    owner.update(undefined);
     owner.update(draft('unchanged'));
-    const timer = setInterval(() => owner.update(draft('unchanged')), 10);
-    try {
-      await wait();
-      expect(saved).toEqual([draft('unchanged')]);
-    } finally {
-      clearInterval(timer);
-      owner.dispose();
-    }
+    owner.update(draft('unchanged'));
+    expect(saved).toEqual([draft('unchanged')]);
+    owner.dispose();
+  });
+
+  it('retries the same draft after a write throws without remembering it as saved', () => {
+    const saved: ComposerDraft[] = [];
+    let fail = true;
+    const owner = createDraftSave((value) => {
+      if (fail) throw new Error('write failed');
+      saved.push(value);
+    });
+    expect(() => owner.update(draft('retry me'))).toThrow('write failed');
+    fail = false;
+    owner.update(draft('retry me'));
+    owner.update(draft('retry me'));
+    expect(saved).toEqual([draft('retry me')]);
+    owner.dispose();
+  });
+
+  it('can retire a failed owner without sending into a replacement Project', () => {
+    const owner = createDraftSave(() => { throw new Error('write failed'); });
+    expect(() => owner.update(draft('outgoing'))).toThrow('write failed');
+    owner.dispose();
+    expect(() => owner.update(draft('stale'))).not.toThrow();
   });
 });

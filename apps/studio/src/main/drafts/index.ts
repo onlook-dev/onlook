@@ -19,13 +19,18 @@ export async function flushComposerDrafts(contents?: WebContents): Promise<void>
       id: target.id,
       owner: workspaceOf(target.id)!,
       isDestroyed: () => target.isDestroyed(),
+      isCrashed: () => target.isCrashed(),
       request: (requestId) => {
         const payload: IpcPayload<typeof IPC_EMIT.draftFlushRequested> = { requestId };
         target.send(IPC_EMIT.draftFlushRequested, payload);
       },
       onDestroyed: (listener) => {
         target.once('destroyed', listener);
-        return () => { target.removeListener('destroyed', listener); };
+        target.once('render-process-gone', listener);
+        return () => {
+          target.removeListener('destroyed', listener);
+          target.removeListener('render-process-gone', listener);
+        };
       },
     })));
 }
