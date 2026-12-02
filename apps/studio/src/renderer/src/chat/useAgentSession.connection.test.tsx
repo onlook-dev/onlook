@@ -10,7 +10,7 @@ function snapshot(sessionId: string, harness: 'claude' | 'codex'): AgentSnapshot
   return { sessionId, cwd: '/project', events: [], isStreaming: false, midTurn: 'steer', lastSeq: 0, connection: { status: 'ok', harness } };
 }
 
-async function mountSession() {
+async function mountSession(presenceRead: Promise<{ isOnScreen: boolean }> = Promise.resolve({ isOnScreen: true })) {
   const initial = deferred<AgentSnapshot>();
   const probe = deferred<AgentConnection>();
   const reads: ReturnType<typeof deferred<AgentSnapshot>>[] = [];
@@ -18,8 +18,11 @@ async function mountSession() {
   let announce!: Parameters<StudioBridge['onAgentSession']>[0];
   let connect!: Parameters<StudioBridge['onAgentConnection']>[0];
   let emit!: Parameters<StudioBridge['onAgentEvent']>[0];
+  let show!: Parameters<StudioBridge['onTabOnScreen']>[0];
   let handle!: AgentSessionHandle;
   installBridge({
+    tabOnScreen: () => presenceRead,
+    onTabOnScreen: (listen) => { show = listen; return () => {}; },
     onAgentEvent: (listen) => { emit = listen; return () => {}; },
     onAgentState: () => () => {},
     onAgentSession: (listen) => { announce = listen; return () => {}; },
@@ -43,7 +46,7 @@ async function mountSession() {
   }
   const root = createRoot(document.createElement('div'));
   await act(async () => root.render(<Session />));
-  return { initial, probe, reads, requests, announce, connect, emit, current: () => handle, close: () => act(async () => root.unmount()) };
+  return { initial, probe, reads, requests, announce, connect, emit, show, current: () => handle, close: () => act(async () => root.unmount()) };
 }
 
 function streamEvent(seq: number, delta = '', sessionId = 'session'): StudioEvent {
@@ -103,8 +106,8 @@ describe('owned transcript reads', () => {
   });
 });
 
-it('does not read stream contents or publish a hidden snapshot and catches up in order once visible', async () => {
-  let hidden = true;
+it.each(['document', 'host'] as const)('defers a %s-hidden transcript and catches up in order once shown', async (signal) => {
+  let hidden = signal === 'document';
   let reads = 0;
   let nextFrame = 0;
   const frames = new Map<number, FrameRequestCallback>();
@@ -114,7 +117,7 @@ it('does not read stream contents or publish a hidden snapshot and catches up in
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
   globalThis.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
   globalThis.cancelAnimationFrame = id => { frames.delete(id); };
-  const session = await mountSession();
+  const session = await mountSession(Promise.resolve({ isOnScreen: signal !== 'host' }));
   try {
     const first = { type: 'text.start' as const, blockId: 'reply', sessionId: 'session', seq: 1, eventId: 'start', ts: 1000 };
     await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [first], lastSeq: 1 }));
@@ -129,6 +132,7 @@ it('does not read stream contents or publish a hidden snapshot and catches up in
     hidden = false;
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
+      session.show({ isOnScreen: true });
       for (const callback of [...frames.values()]) callback(0);
     });
     expect(reads).toBe(1200);
@@ -141,6 +145,81 @@ it('does not read stream contents or publish a hidden snapshot and catches up in
     globalThis.requestAnimationFrame = originalFrame;
     globalThis.cancelAnimationFrame = originalCancel;
   }
+});
+
+it('keeps a host-hidden tab paused when an older shown read answers, then ignores a late event after cleanup', async () => {
+  const presence = deferred<{ isOnScreen: boolean }>();
+  const session = await mountSession(presence.promise);
+  let reads = 0;
+  const event = { ...streamEvent(2), get delta() { reads += 1; return 'Held'; } };
+  try {
+    await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+    await act(async () => session.emit(event));
+    expect(reads).toBe(0);
+    await act(async () => session.show({ isOnScreen: false }));
+    await act(async () => presence.settle({ isOnScreen: true }));
+    expect(reads).toBe(0);
+    expect(session.current().state.items).toEqual([]);
+    await act(async () => session.show({ isOnScreen: true }));
+    expect(session.current().state.items[0]).toMatchObject({ text: 'Held' });
+  } finally { await session.close(); }
+  const before = reads;
+  await act(async () => session.show({ isOnScreen: true }));
+  expect(reads).toBe(before);
+});
+
+it('ignores a shown presence answer after cleanup', async () => {
+  const presence = deferred<{ isOnScreen: boolean }>();
+  const session = await mountSession(presence.promise);
+  let reads = 0;
+  await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1), { ...streamEvent(2), get delta() { reads += 1; return 'Late'; } }], lastSeq: 2 }));
+  await session.close();
+  await act(async () => presence.settle({ isOnScreen: true }));
+  expect(reads).toBe(0);
+});
+
+it('cancels a pending visible flush on a host tab switch and ignores its stale callbacks', async () => {
+  let nextFrame = 0;
+  let reads = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  const originalFrame = globalThis.requestAnimationFrame;
+  const originalCancel = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
+  globalThis.cancelAnimationFrame = id => { frames.delete(id); };
+  const session = await mountSession();
+  try {
+    await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+    await act(async () => session.emit({ ...streamEvent(2), get delta() { reads += 1; return 'Held'; } }));
+    const stale = [...frames.values()];
+    await act(async () => session.show({ isOnScreen: false }));
+    await act(async () => stale.forEach(callback => callback(0)));
+    expect(reads).toBe(0);
+    expect(frames.size).toBe(0);
+    await act(async () => {
+      session.show({ isOnScreen: true });
+      stale.forEach(callback => callback(0));
+    });
+    expect(reads).toBe(0);
+    await act(async () => [...frames.values()].forEach(callback => callback(0)));
+    expect(reads).toBe(1);
+    expect(session.current().state.items[0]).toMatchObject({ text: 'Held' });
+  } finally {
+    await session.close();
+    globalThis.requestAnimationFrame = originalFrame;
+    globalThis.cancelAnimationFrame = originalCancel;
+  }
+});
+
+it('stays paused after a refused presence read until the host shows the tab', async () => {
+  const presence = deferred<{ isOnScreen: boolean }>();
+  const session = await mountSession(presence.promise);
+  try {
+    await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1), streamEvent(2, 'Ready')], lastSeq: 2 }));
+    await act(async () => presence.refuse(new Error('Presence unavailable')));
+    expect(session.current().state.items).toEqual([]);
+    await act(async () => session.show({ isOnScreen: true }));
+    expect(session.current().state.items[0]).toMatchObject({ text: 'Ready' });
+  } finally { await session.close(); }
 });
 
 describe('announced session connection', () => {

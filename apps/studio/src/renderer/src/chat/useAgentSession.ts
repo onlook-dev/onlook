@@ -23,6 +23,7 @@ import {
 import { NO_LIVE_ERRORS, recordLiveError, type LiveErrors } from './limitCopy.js';
 import { log } from '../log.js';
 import { studio } from '../bridge.js';
+import { mirror } from '../mirror.js';
 import { SessionViewModel } from './sessionViewModel.js';
 import { visibleBatch } from './visibleBatch.js';
 
@@ -126,6 +127,7 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   const [sessionCwd, setSessionCwd] = useState<string | undefined>(undefined);
 
   useEffect(() => {
+    let presence: 'unknown' | 'shown' | 'hidden' | 'disposed' = 'unknown';
     const model = new SessionViewModel();
     const pending: StudioEvent[] = [];
     const answers: (() => void)[] = [];
@@ -147,13 +149,26 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       publish();
     };
     const scheduler = visibleBatch({
-      hidden: () => document.hidden,
+      hidden: () => presence !== 'shown' || document.hidden,
       request: (callback) => requestAnimationFrame(callback),
       cancel: (id) => cancelAnimationFrame(id),
       delay: (callback) => setTimeout(callback, 50),
       clear: (id) => clearTimeout(id),
     }, flush);
     document.addEventListener('visibilitychange', scheduler.visibilityChanged);
+    const onScreen = mirror({
+      name: ['chat', 'tab presence read'],
+      read: async () => {
+        try { return await studio().tabOnScreen(); }
+        finally { if (presence === 'unknown') presence = 'hidden'; }
+      },
+      subscribe: (listener) => studio().onTabOnScreen(listener),
+      apply: ({ isOnScreen }) => {
+        if (presence === 'disposed') return;
+        presence = isOnScreen ? 'shown' : 'hidden';
+        scheduler.visibilityChanged();
+      },
+    });
     const read = (request: ReturnType<SessionViewModel['read']>): Promise<AgentSnapshot | undefined> => {
       const held = reads.get(request.id);
       if (held !== undefined) return held;
@@ -255,6 +270,8 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       offState();
       offConnection();
       offSession();
+      presence = 'disposed';
+      onScreen.stop();
       scheduler.dispose();
       document.removeEventListener('visibilitychange', scheduler.visibilityChanged);
       pending.length = 0;
