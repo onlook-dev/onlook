@@ -203,6 +203,13 @@ export class TabBook {
     return undefined;
   }
 
+  defersStartupCrash(viewId: number): boolean {
+    for (const tab of this.tabs.values()) {
+      if (tab.lifecycle?.defersStartupCrash(viewId)) return true;
+    }
+    return false;
+  }
+
   contentsFor(id: string): WebContents | undefined {
     return this.tabs.get(id)?.view?.webContents;
   }

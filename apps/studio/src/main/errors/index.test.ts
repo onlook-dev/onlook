@@ -2,18 +2,21 @@ import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
+import type { WebContentsView } from 'electron';
 import type { ScrubbedException } from '@studio/events';
 import type { PostHog } from 'posthog-js/dist/module.no-external';
 import type { AppLike } from '../telemetry/index.js';
 import { observeTabHealth } from '../tabs/observe-health.js';
 import type { TabHealth } from '../tabs/health.js';
+import { TabBook } from '../tabs/book.js';
 import { registerStudioChromeSender } from '../ipc/roles.js';
+import { TabViewLifecycle } from '../tabs/view-lifecycle.js';
 
 const { resetIdentityCache } = await import('../identity/store.js');
 const { flush, initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } = await import('../telemetry/index.js');
 const { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } = await import('../log/index.js');
-const { captureError, fingerprintFor, installProcessHooks, resetErrorsForTesting, recordProcessExit, setProcessCrashContextReader } = await import('./index.js');
+const { captureError, fingerprintFor, installProcessHooks, resetErrorsForTesting, recordProcessExit, recordNativeProcessCrash, setProcessCrashContextReader } = await import('./index.js');
 const { claimRunningMarker, readRunningContext, updateRunningContext } = await import('./crash-marker.js');
 const { installProcessCrashHooks, resetProcessCrashHooksForTesting } = await import('./processes.js');
 const { reportUpdateFailure } = await import('../updater/check.js');
@@ -55,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  jest.useRealTimers();
   resetTelemetryForTesting();
   resetLogForTesting();
   resetErrorsForTesting();
@@ -144,6 +148,7 @@ it.each(['frame', 'tab', 'band'] as const)('reports a %s exit after its contents
   const target = new EventEmitter();
   let phase: 'live' | 'destroyed' = 'live';
   let typeReads = 0;
+  const deferredIds: number[] = [];
   const contents = Object.assign(new EventEmitter(), {
     isDestroyed: () => phase === 'destroyed',
     getType: () => {
@@ -152,7 +157,13 @@ it.each(['frame', 'tab', 'band'] as const)('reports a %s exit after its contents
       return kind === 'frame' ? 'webview' : 'window';
     },
   });
-  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0]);
+  Object.defineProperty(contents, 'id', { get: () => {
+    if (phase === 'destroyed') throw new Error('Object has been destroyed');
+    return 99;
+  } });
+  const book = new TabBook(undefined);
+  book.enter({ id: 'closed', isWorking: false, view: { webContents: contents } as unknown as WebContentsView });
+  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0], (id) => { deferredIds.push(id); return book.defersStartupCrash(id); });
   target.emit('web-contents-created', {}, contents);
   if (kind === 'band') registerStudioChromeSender(contents);
   phase = 'destroyed';
@@ -163,6 +174,7 @@ it.each(['frame', 'tab', 'band'] as const)('reports a %s exit after its contents
   expect(events.filter(({ event }) => event === 'process_gone').map(({ properties }) => properties['process_class'])).toEqual([kind]);
   expect(events.filter(({ event }) => event === '$exception')).toHaveLength(kind === 'frame' ? 0 : 1);
   expect(typeReads).toBe(1);
+  expect(deferredIds).toEqual(kind === 'tab' ? [99] : []);
 });
 
 it('records a late exit whose contents were already destroyed when observation began', async () => {
@@ -206,6 +218,79 @@ it.each(['crashed', 'integrity-failure', 'oom'] as const)('a tab %s produces one
     contents.emit('did-finish-load');
     expect(health).toBeUndefined();
   }
+});
+
+it.each(['app-first', 'view-first'] as const)('a startup crash records one native exception with its retry outcome (%s)', async (order) => {
+  const appFirst = order === 'app-first';
+  const target = new EventEmitter();
+  const contents = Object.assign(new EventEmitter(), { id: 99, isDestroyed: () => false, getType: () => 'window' });
+  let health: TabHealth | undefined;
+  const lifecycle = new TabViewLifecycle(99, {
+    isCurrent: () => true,
+    recreate: () => 100,
+    changed: () => undefined,
+    report: (failure, reason, attempts) => {
+      void recordNativeProcessCrash({ process_class: 'tab', reason: 'crashed', exit_code: failure.exitCode }, { retry_reason: reason, retry_attempts: attempts });
+    },
+  });
+  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0], (id) => lifecycle.defersStartupCrash(id));
+  observeTabHealth(contents, {
+    isLive: () => lifecycle.accepts(99), health: () => health, setHealth: (next) => { health = next; },
+    projectFields: () => ({}), rendererGone: (reason, exitCode) => lifecycle.rendererGone(99, reason, exitCode),
+  });
+  const details = { reason: 'crashed', exitCode: 5 };
+  if (appFirst) target.emit('render-process-gone', {}, contents, details);
+  contents.emit('render-process-gone', {}, details);
+  if (!appFirst) target.emit('render-process-gone', {}, contents, details);
+  expect(health).toBe('gone');
+  lifecycle.close();
+  await flush();
+  const events = [...postedEvents, ...peekQueueForTesting()];
+  expect(events.filter(({ event }) => event === 'process_gone')).toHaveLength(1);
+  const reports = events.filter(({ event }) => event === '$exception');
+  expect(reports).toHaveLength(1);
+  expect(reports[0]!.properties).toMatchObject({ $exception_type: 'NativeProcessCrash', reason: 'crashed', retry_reason: 'cancelled', retry_attempts: 0 });
+});
+
+it.each(['app-first', 'view-first'] as const)('a launch failure followed by a crashed retry keeps one native exception (%s)', async (order) => {
+  const appFirst = order === 'app-first';
+  jest.useFakeTimers();
+  const target = new EventEmitter();
+  let owner = 99;
+  const lifecycle = new TabViewLifecycle(owner, {
+    isCurrent: (id) => id === owner,
+    recreate: () => ++owner,
+    changed: () => undefined,
+    report: (failure, reason, attempts) => {
+      expect(failure.reason).toBe('crashed');
+      void recordNativeProcessCrash({ process_class: 'tab', reason: 'crashed', exit_code: failure.exitCode }, { retry_reason: reason, retry_attempts: attempts });
+    },
+  });
+  installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0], (id) => lifecycle.defersStartupCrash(id));
+  const fail = (reason: 'launch-failed' | 'crashed'): void => {
+    const id = owner;
+    const contents = Object.assign(new EventEmitter(), { id, isDestroyed: () => false, getType: () => 'window' });
+    let health: TabHealth | undefined;
+    observeTabHealth(contents, {
+      isLive: () => lifecycle.accepts(id), health: () => health, setHealth: (next) => { health = next; },
+      projectFields: () => ({}), rendererGone: (exitReason, exitCode) => lifecycle.rendererGone(id, exitReason, exitCode),
+    });
+    const details = { reason, exitCode: 18 };
+    if (appFirst) target.emit('render-process-gone', {}, contents, details);
+    contents.emit('render-process-gone', {}, details);
+    if (!appFirst) target.emit('render-process-gone', {}, contents, details);
+  };
+  fail('launch-failed');
+  jest.advanceTimersByTime(500);
+  fail('crashed');
+  jest.advanceTimersByTime(1500);
+  lifecycle.ready(owner);
+  await flush();
+  const events = [...postedEvents, ...peekQueueForTesting()];
+  expect(events.filter(({ event }) => event === 'process_gone')).toHaveLength(2);
+  const reports = events.filter(({ event }) => event === '$exception');
+  expect(reports).toHaveLength(1);
+  expect(reports[0]!.properties).toMatchObject({ $exception_type: 'NativeProcessCrash', reason: 'crashed', retry_reason: 'recovered', retry_attempts: 2 });
 });
 
 it.each(['abnormal-exit', 'launch-failed'] as const)('a tab %s still reports an exception', async (reason) => {

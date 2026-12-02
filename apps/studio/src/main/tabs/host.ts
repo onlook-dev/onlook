@@ -67,6 +67,10 @@ export class TabHost {
     return this.pieces.window.isBandContents(webContentsId);
   }
 
+  defersStartupCrash(webContentsId: number): boolean {
+    return this.pieces.book.defersStartupCrash(webContentsId);
+  }
+
   expand(extent: ChromeExtent): ChromeExtentApplied {
     return this.pieces.window.expand(extent);
   }
