@@ -3,6 +3,7 @@ import type { TabStatus } from '@studio/events';
 import type { TabHealth } from './health.js';
 import type { createTabIdle } from './idle.js';
 import type { FirstPaintPhase, WarmPhase } from './presentation-machine.js';
+import type { TabViewLifecycle } from './view-lifecycle.js';
 
 /**
  * One record per Tab. Every piece reads it; each field has one writer, and only that piece's
@@ -24,6 +25,7 @@ export interface Tab {
   /** Absent while cold: a restored or cooled tab is a chip with no renderer (ONL-2208, ONL-2210). */
   readonly view?: WebContentsView;
   readonly health?: TabHealth;
+  readonly lifecycle?: TabViewLifecycle;
 
   /** The presentation's: where the Tab is on its way to the screen. Written only through `PresentationMachine.dispatch`. */
   readonly firstPaint?: FirstPaintPhase;
