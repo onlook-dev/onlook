@@ -571,30 +571,36 @@ describe('a Frame leaving a canvas of paused Frames', () => {
     }
   });
 
-  for (const command of ['Debugger.enable', 'Debugger.pause'] as const) {
-    it(`never retries a freeze the renderer ended at ${command}`, async () => {
-      const test = nativeRig(950);
-      test.detachDuring(command);
-      try {
-        await test.activity.setIdle(true).catch(() => undefined);
-        const settled = test.commands.length;
-        const captures = test.captures();
-        // Microtask turns rather than a timer: a chain that re-schedules itself starves every timer, so a
-        // timer-based wait would hang here instead of failing. Microtasks still run in turn (ONL-3455).
-        for (let drain = 0; drain < 200; drain += 1) await Promise.resolve();
+  const neverRetriesAFreezeEndedAt = async (command: string): Promise<void> => {
+    const test = nativeRig(950);
+    test.detachDuring(command);
+    try {
+      await test.activity.setIdle(true).catch(() => undefined);
+      const settled = test.commands.length;
+      const captures = test.captures();
+      // Microtask turns rather than a timer: a chain that re-schedules itself starves every timer, so a
+      // timer-based wait would hang here instead of failing. Microtasks still run in turn (ONL-3455).
+      for (let drain = 0; drain < 200; drain += 1) await Promise.resolve();
 
-        // The event that ended the freeze must not have started another one (ONL-3455).
-        expect(test.commands.length).toBe(settled);
-        await settle();
-        expect(test.commands.length).toBe(settled);
-        expect(test.captures()).toBe(captures);
-        expect(test.activity.snapshot()).toEqual({ paused: false });
-        expect(test.attached()).toBe(false);
-      } finally {
-        test.destroy();
-      }
-    });
-  }
+      // The event that ended the freeze must not have started another one (ONL-3455).
+      expect(test.commands.length).toBe(settled);
+      await settle();
+      expect(test.commands.length).toBe(settled);
+      expect(test.captures()).toBe(captures);
+      expect(test.activity.snapshot()).toEqual({ paused: false });
+      expect(test.attached()).toBe(false);
+    } finally {
+      test.destroy();
+    }
+  };
+
+  it('never retries a freeze the renderer ended at Debugger.enable', async () => {
+    await neverRetriesAFreezeEndedAt('Debugger.enable');
+  });
+
+  it('never retries a freeze the renderer ended at Debugger.pause', async () => {
+    await neverRetriesAFreezeEndedAt('Debugger.pause');
+  });
 
   it('releases a crashed Frame whose debugger still reads attached', async () => {
     const test = nativeRig(933);
