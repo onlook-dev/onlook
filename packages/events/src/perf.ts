@@ -130,7 +130,12 @@ export const PROCESS_CLASSES = [
 ] as const;
 export type ProcessClass = (typeof PROCESS_CLASSES)[number];
 
+/** Only a process list names these, so each field is `null`, never `0`, where none is read (ONL-2582). */
+export const DESCENDANT_PROCESS_CLASSES = ['claude_cli', 'codex', 'terminal'] as const satisfies readonly ProcessClass[];
+export type DescendantProcessClass = (typeof DESCENDANT_PROCESS_CLASSES)[number];
+
 type ClassFields = `${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`;
+type DescendantFields = `${DescendantProcessClass}_${'count' | 'mb' | 'cpu_pct'}`;
 
 export const RESOURCE_MEASURES = [
   ...PROCESS_CLASSES.flatMap((processClass) => ['count', 'mb', 'cpu_pct'].map((field) => `${processClass}_${field}` as ClassFields)),
@@ -144,8 +149,10 @@ export type ThermalState = (typeof THERMAL_STATES)[number];
 export const RAM_BUCKETS = ['lte_8', 'lte_16', 'lte_32', 'lte_64', 'gt_64'] as const;
 export type RamBucket = (typeof RAM_BUCKETS)[number];
 
+export type ResourceClassReading = Record<Exclude<ClassFields, DescendantFields>, number> & Record<DescendantFields, number | null>;
+
 /** `*_mb` is resident size (`memory_measure`), not the footprint Activity Monitor shows; `*_cpu_pct` is the window's average share of one core. */
-export type AppResourcesReading = Record<ClassFields, number> & {
+export type AppResourcesReading = ResourceClassReading & {
   memory_measure: 'resident';
   total_mb: number;
   total_cpu_pct: number;
@@ -162,9 +169,10 @@ export type AppResourcesReading = Record<ClassFields, number> & {
   instrument_ms: number;
 };
 
-export type AppResourcesSample = AppResourcesReading & Record<`${ResourceMeasure}_${'min' | 'max'}`, number> & {
-  sample_count: number;
-};
+export type AppResourcesSample = AppResourcesReading
+  & Record<`${Exclude<ResourceMeasure, DescendantFields>}_${'min' | 'max'}`, number>
+  & Record<`${DescendantFields}_${'min' | 'max'}`, number | null>
+  & { sample_count: number };
 
 export const GONE_REASONS = [
   'abnormal-exit',

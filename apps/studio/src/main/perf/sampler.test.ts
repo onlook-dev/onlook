@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import electron from 'electron';
 import { EventEmitter } from 'node:events';
+import * as childProcess from 'node:child_process';
 import type { execFile } from 'node:child_process';
 import { performance } from 'node:perf_hooks';
 import { makeStateRoot } from '@studio/fixtures';
@@ -64,33 +65,32 @@ describe('resource sample failures', () => {
     });
   }
 
-  it('reads Windows resource columns without command lines and removes its own probe', async () => {
-    const rows = [
-      { ProcessId: process.pid, ParentProcessId: 1, Name: 'Onlook.exe', WorkingSetSize: '104857600', KernelModeTime: '10000000', UserModeTime: '20000000' },
-      { ProcessId: 900001, ParentProcessId: process.pid, Name: 'CLAUDE.EXE', WorkingSetSize: '52428800', KernelModeTime: '10000000', UserModeTime: '40000000' },
-      { ProcessId: 900002, ParentProcessId: process.pid, Name: 'Onlook.exe', WorkingSetSize: '26214400', KernelModeTime: '0', UserModeTime: '20000000' },
-      { ProcessId: 900000, ParentProcessId: process.pid, Name: 'powershell.exe', WorkingSetSize: '10485760', KernelModeTime: '0', UserModeTime: '0' },
-      { ProcessId: 900003, ParentProcessId: 1, Name: 'other.exe', WorkingSetSize: null, KernelModeTime: null, UserModeTime: null },
-    ];
-    const calls: string[][] = [];
-    const execute = ((file: string, args: string[], options: { windowsHide?: boolean }, callback: (error: null, stdout: string) => void) => {
-      expect(file.replaceAll('\\', '/')).toEndWith('/WindowsPowerShell/v1.0/powershell.exe');
-      expect(options.windowsHide).toBe(true);
-      calls.push(args);
-      queueMicrotask(() => callback(null, JSON.stringify(rows)));
-      return { pid: 900000 };
-    }) as unknown as typeof execFile;
-    const sampled = await readResourceProcesses({
-      readPs: () => readPs(execute, 'win32'),
-      viewProcesses: () => [{ pid: 900002, kind: 'frame' }],
-      electronProcesses: () => [{ pid: process.pid, type: 'Browser', residentKb: 102400, cpuSeconds: 3 }],
-    });
-    expect(sampled.processes.map((entry) => [entry.processClass, entry.residentKb])).toEqual([
-      ['browser', 102400], ['claude_cli', 51200], ['frame', 25600],
-    ]);
-    const script = calls[0]!.join(' ');
-    expect(script).toContain('WorkingSetSize');
-    expect(script).not.toMatch(/CommandLine|ExecutablePath/i);
+  it('starts no process where Onlook reads no process list, and measures Electron’s own instead', async () => {
+    const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const spawned = spyOn(childProcess, 'execFile').mockImplementation(((file: string) => {
+      throw new Error(`a reading started ${file} where Onlook reads no process list`);
+    }) as unknown as typeof childProcess.execFile);
+    Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' });
+    try {
+      expect(await readPs()).toEqual([]);
+      const sampled = await readResourceProcesses({
+        readPs,
+        viewProcesses: () => [{ pid: 900001, kind: 'tab' }, { pid: 900002, kind: 'frame', hostPid: 900001 }],
+        electronProcesses: () => [
+          { pid: process.pid, type: 'Browser', residentKb: 102400, cpuSeconds: 3 },
+          { pid: 900001, type: 'Tab', residentKb: 51200, cpuSeconds: 1 },
+          { pid: 900002, type: 'Renderer', residentKb: 25600, cpuSeconds: 1 },
+        ],
+      });
+      expect(spawned).not.toHaveBeenCalled();
+      expect(sampled.processList).toBe('unavailable');
+      expect(sampled.processes.map((entry) => [entry.processClass, entry.residentKb])).toEqual([
+        ['browser', 102400], ['tab', 51200], ['frame', 25600],
+      ]);
+    } finally {
+      Object.defineProperty(process, 'platform', realPlatform);
+      spawned.mockRestore();
+    }
     expect(await readPs(psCommand(null, '900000 1 10 0:01.00 /bin/ps\n900001 1 20 0:02.00 /bin/node'), 'darwin')).toEqual([
       { pid: 900001, ppid: 1, residentKb: 20, cpuSeconds: 2, exe: 'node' },
     ]);

@@ -4,7 +4,6 @@ import {
   classifyElectron,
   parsePs,
   parsePsTime,
-  parseWindowsResources,
   ramBucket,
   summarizeResources,
   type Classified,
@@ -28,25 +27,6 @@ const PS = `
 `;
 
 describe('reading ps', () => {
-  it('reads Windows singleton and empty responses, and rejects unavailable memory instead of recording zero', () => {
-    const row = { ProcessId: 12, ParentProcessId: 10, Name: 'CLAUDE.EXE', WorkingSetSize: '52428800', KernelModeTime: '10000000', UserModeTime: '20000000' };
-    expect(parseWindowsResources(`\uFEFF${JSON.stringify(row)}`)).toEqual([{ pid: 12, ppid: 10, exe: 'claude', residentKb: 51200, cpuSeconds: 3 }]);
-    expect(parseWindowsResources('null')).toEqual([]);
-    for (const invalid of [null, '', 'NaN', -1]) {
-      expect(() => parseWindowsResources(JSON.stringify({ ...row, WorkingSetSize: invalid }))).toThrow();
-    }
-    expect(() => parseWindowsResources('not json')).toThrow();
-  });
-  it('ignores unavailable Windows counters outside the app process tree', () => {
-    const rows = [
-      { ProcessId: 10, ParentProcessId: 1, Name: 'Onlook.exe', WorkingSetSize: '104857600', KernelModeTime: '0', UserModeTime: '0' },
-      { ProcessId: 11, ParentProcessId: 10, Name: 'cmd.exe', WorkingSetSize: '1048576', KernelModeTime: '0', UserModeTime: '0' },
-      { ProcessId: 12, ParentProcessId: 11, Name: 'claude.exe', WorkingSetSize: '52428800', KernelModeTime: '0', UserModeTime: '10000000' },
-      { ProcessId: 99, ParentProcessId: 1, Name: 'other.exe', WorkingSetSize: null, KernelModeTime: null, UserModeTime: null },
-    ];
-    expect(parseWindowsResources(JSON.stringify(rows), 10).map((row) => row.pid)).toEqual([10, 11, 12]);
-    expect(() => parseWindowsResources(JSON.stringify(rows), 99)).toThrow();
-  });
   it('parses each column and keeps only the executable’s basename', () => {
     const rows = parsePs(PS);
     expect(rows).toHaveLength(12);
@@ -111,7 +91,22 @@ describe('the resource summary', () => {
     displayHz: 120,
     ramBucket: 'lte_16' as const,
     instrumentMs: 1.2,
+    processList: 'read' as const,
   };
+
+  it('reports the classes only a process list names as absent, not as zero, where none is read', () => {
+    const processes: Classified[] = [
+      { pid: 1, processClass: 'browser', residentKb: 100 * 1024, cpuSeconds: 1 },
+      { pid: 2, processClass: 'frame', residentKb: 25 * 1024, cpuSeconds: 0 },
+    ];
+    const summary = summarizeResources(processes, [], new Map(), { ...context, processList: 'unavailable' });
+    expect(summary).toMatchObject({
+      browser_mb: 100, frame_mb: 25, frame_count: 1, total_mb: 125,
+      claude_cli_mb: null, claude_cli_count: null, claude_cli_cpu_pct: null,
+      codex_mb: null, terminal_mb: null, other_mb: 0, dev_server_mb: 0,
+    });
+    expect(summarizeResources(processes, [], new Map(), context)).toMatchObject({ claude_cli_mb: 0, codex_mb: 0, terminal_mb: 0 });
+  });
 
   it('averages CPU over the window from cumulative time, counting a newborn process from zero', () => {
     const processes: Classified[] = [

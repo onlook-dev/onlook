@@ -1,5 +1,5 @@
-import type { AppResourcesReading, ProcessClass, RamBucket, ThermalState } from '@studio/events';
-import { PROCESS_CLASSES, THERMAL_STATES } from '@studio/events';
+import type { AppResourcesReading, ProcessClass, RamBucket, ResourceClassReading, ThermalState } from '@studio/events';
+import { DESCENDANT_PROCESS_CLASSES, PROCESS_CLASSES, THERMAL_STATES } from '@studio/events';
 import { harnessRunning } from '../agent-host/harness.js';
 import { STARTER_SERVICE_PREFIX } from '../starter/runner.js';
 
@@ -60,45 +60,6 @@ export function parsePs(output: string): PsRow[] {
     });
   }
   return rows;
-}
-
-export function parseWindowsResources(output: string, mainPid?: number): PsRow[] {
-  const parsed: unknown = JSON.parse(output.replace(/^\uFEFF/, ''));
-  if (parsed === null) return [];
-  const rows = Array.isArray(parsed) ? parsed : [parsed];
-  const number = (row: Record<string, unknown>, key: string): number => {
-    const value = row[key];
-    if ((typeof value !== 'number' && typeof value !== 'string') || value === '') throw new Error('Invalid resource process count');
-    const count = Number(value);
-    if (!Number.isFinite(count) || count < 0) throw new Error('Invalid resource process count');
-    return count;
-  };
-  const candidates = rows.map((value: unknown) => {
-    if (value === null || typeof value !== 'object') throw new Error('Invalid resource process row');
-    const row = value as Record<string, unknown>;
-    const pid = number(row, 'ProcessId');
-    const ppid = number(row, 'ParentProcessId');
-    if (!Number.isSafeInteger(pid) || !Number.isSafeInteger(ppid)) throw new Error('Invalid resource process id');
-    return { row, pid, ppid };
-  });
-  const byPid = new Map(candidates.map((candidate) => [candidate.pid, candidate]));
-  return candidates.filter((candidate) => {
-    if (mainPid === undefined) return true;
-    let cursor: typeof candidate | undefined = candidate;
-    for (let depth = 0; cursor !== undefined && depth < 64; depth += 1) {
-      if (cursor.pid === mainPid || cursor.ppid === mainPid) return true;
-      cursor = byPid.get(cursor.ppid);
-    }
-    return false;
-  }).map(({ row, pid, ppid }) => {
-    if (typeof row['Name'] !== 'string') throw new Error('Invalid resource process label');
-    return {
-      pid, ppid,
-      residentKb: number(row, 'WorkingSetSize') / 1024,
-      cpuSeconds: (number(row, 'KernelModeTime') + number(row, 'UserModeTime')) / 10_000_000,
-      exe: row['Name'].split(/[\\/]/).pop()!.replace(/\.exe$/i, '').toLowerCase(),
-    };
-  });
 }
 
 function isStarter(process: Pick<ElectronProcess, 'serviceName' | 'name'>): boolean {
@@ -174,6 +135,10 @@ export function thermalState(value: string | undefined): ThermalState {
   return (THERMAL_STATES as readonly (string | undefined)[]).includes(value) ? (value as ThermalState) : 'unknown';
 }
 
+export type ProcessListState = 'read' | 'unavailable';
+
+const DESCENDANT_CLASSES: ReadonlySet<ProcessClass> = new Set(DESCENDANT_PROCESS_CLASSES);
+
 export interface SampleContext {
   windowMs: number;
   openTabs: number;
@@ -184,6 +149,7 @@ export interface SampleContext {
   displayHz: number;
   ramBucket: RamBucket;
   instrumentMs: number;
+  processList: ProcessListState;
 }
 
 /** `previousCpu` holds each pid's cumulative CPU seconds at the window's start; a pid absent from it was born inside the window. */
@@ -197,8 +163,14 @@ export function summarizeResources(
   const cpuPct = (process: Classified): number =>
     (Math.max(0, process.cpuSeconds - (previousCpu.get(process.pid) ?? 0)) / seconds) * 100;
   const mb = (kb: number): number => Math.round(kb / 1024);
-  const perClass = {} as Record<`${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`, number>;
+  const perClass = {} as Record<`${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`, number | null>;
   for (const processClass of PROCESS_CLASSES) {
+    if (context.processList === 'unavailable' && DESCENDANT_CLASSES.has(processClass)) {
+      perClass[`${processClass}_count`] = null;
+      perClass[`${processClass}_mb`] = null;
+      perClass[`${processClass}_cpu_pct`] = null;
+      continue;
+    }
     const members = processes.filter((process) => process.processClass === processClass);
     perClass[`${processClass}_count`] = members.length;
     perClass[`${processClass}_mb`] = mb(members.reduce((total, process) => total + process.residentKb, 0));
@@ -214,7 +186,7 @@ export function summarizeResources(
     .sort((a, b) => a - b);
   const median = tabKb.length === 0 ? 0 : tabKb[Math.floor((tabKb.length - 1) / 2)]!;
   return {
-    ...perClass,
+    ...(perClass as ResourceClassReading),
     memory_measure: 'resident',
     total_mb: mb(processes.reduce((total, process) => total + process.residentKb, 0)),
     total_cpu_pct: Math.round(processes.reduce((total, process) => total + cpuPct(process), 0)),

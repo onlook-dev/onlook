@@ -11,16 +11,16 @@ import {
   classifyDescendants,
   classifyElectron,
   parsePs,
-  parseWindowsResources,
   ramBucket,
   summarizeResources,
   thermalState,
   type Classified,
   type ElectronProcess,
+  type ProcessListState,
   type PsRow,
   type ViewProcess,
 } from './resources.js';
-import { hostPlatform, isMac, isWindows, systemExecutable } from '../env/platform.js';
+import { hostPlatform, isMac, isWindows } from '../env/platform.js';
 import { createResourceReports } from './reports.js';
 
 const WINDOW_MS = 5 * 60_000;
@@ -57,23 +57,18 @@ export function electronProcesses(): ElectronProcess[] {
   }));
 }
 
+/** Every process list Windows offers runs a program per reading, so measuring there starts none (ONL-2582). */
+function processListState(platform: NodeJS.Platform = hostPlatform()): ProcessListState {
+  return isWindows(platform) ? 'unavailable' : 'read';
+}
+
+/** Columns only: no command line is asked for, so none can leak. */
 export function readPs(execute = execFile, platform: NodeJS.Platform = hostPlatform(), timeout = PS_LIMIT_MS): Promise<PsRow[]> {
-  const windows = isWindows(platform);
-  const file = windows ? systemExecutable('WindowsPowerShell/v1.0/powershell.exe') : '/bin/ps';
-  const columns = 'ProcessId,ParentProcessId,WorkingSetSize,KernelModeTime,UserModeTime,Name';
-  const args = windows
-    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', `$ErrorActionPreference = 'Stop'; Get-CimInstance Win32_Process -Property ${columns} | Select-Object ${columns} | ConvertTo-Json -Compress`]
-    : ['-Ao', 'pid=,ppid=,rss=,time=,comm='];
+  if (processListState(platform) === 'unavailable') return Promise.resolve([]);
   return new Promise((resolve, reject) => {
-    const child = execute(file, args, { timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (error, stdout, stderr) => {
+    const child = execute('/bin/ps', ['-Ao', 'pid=,ppid=,rss=,time=,comm='], { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
       if (error !== null) reject(Object.assign(error, { stderr }));
-      else {
-        try {
-          resolve((windows ? parseWindowsResources(stdout, process.pid) : parsePs(stdout)).filter((row) => row.pid !== child.pid));
-        } catch (cause) {
-          reject(cause);
-        }
-      }
+      else resolve(parsePs(stdout).filter((row) => row.pid !== child.pid));
     });
   });
 }
@@ -100,7 +95,7 @@ function thermal(): string | undefined {
   }
 }
 
-export async function readResourceProcesses(readers = { readPs, viewProcesses, electronProcesses }): Promise<{ processes: Classified[]; views: ViewProcess[]; syncMs: number }> {
+export async function readResourceProcesses(readers = { readPs, viewProcesses, electronProcesses }): Promise<{ processes: Classified[]; views: ViewProcess[]; syncMs: number; processList: ProcessListState }> {
   let stage = 'process-list';
   try {
     const rows = await readers.readPs();
@@ -117,7 +112,7 @@ export async function readResourceProcesses(readers = { readPs, viewProcesses, e
         .map((metric) => metric.pid),
     );
     const processes = [...classifyElectron(metrics, views), ...classifyDescendants(rows, process.pid, electronPids, starterPids, views)];
-    return { processes, views, syncMs: performance.now() - began };
+    return { processes, views, syncMs: performance.now() - began, processList: processListState() };
   } catch (cause) {
     throw new ResourceSampleError(stage, cause);
   }
@@ -186,7 +181,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
     const baseline = samplingState.baseline;
     samplingState = { phase: 'reading', owner, baseline, stop };
     try {
-      const { processes, views, syncMs } = await readResourceProcesses(readers ?? {
+      const { processes, views, syncMs, processList } = await readResourceProcesses(readers ?? {
         readPs: () => readPs(execFile, hostPlatform(), boot ? BOOT_PS_LIMIT_MS : PS_LIMIT_MS), viewProcesses, electronProcesses,
       });
       if (!isCurrent()) return;
@@ -208,6 +203,7 @@ export function startResourceSampling(readers?: Parameters<typeof readResourcePr
         displayHz: displayHz(),
         ramBucket: ramBucket(totalmem()),
         instrumentMs: 0,
+        processList,
       });
       summary.instrument_ms = Math.round(syncMs + (performance.now() - began));
       reports.sample(summary, began);

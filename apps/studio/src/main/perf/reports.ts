@@ -8,18 +8,23 @@ type ReportState =
   | { phase: 'collecting'; sentAt: number; samples: AppResourcesReading[] }
   | { phase: 'stopped' };
 
+type Folded = Pick<AppResourcesSample, ResourceMeasure | `${ResourceMeasure}_${'min' | 'max'}`>;
+
+/** A measure no reading in the window could take stays absent, so an unmeasured class never folds to zero (ONL-2582). */
 function summarize(samples: readonly AppResourcesReading[]): AppResourcesSample {
-  const medians = {} as Record<ResourceMeasure, number>;
-  const bounds = {} as Record<`${ResourceMeasure}_${'min' | 'max'}`, number>;
+  const folded = {} as Record<ResourceMeasure | `${ResourceMeasure}_${'min' | 'max'}`, number | null>;
   for (const measure of RESOURCE_MEASURES) {
-    const sorted = samples.map((sample) => sample[measure]).sort((left, right) => left - right);
+    const sorted = samples.flatMap((sample) => {
+      const value = sample[measure];
+      return value === null ? [] : [value];
+    }).sort((left, right) => left - right);
     const middle = Math.floor(sorted.length / 2);
-    medians[measure] = Math.round(sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!);
-    bounds[`${measure}_min`] = sorted[0]!;
-    bounds[`${measure}_max`] = sorted.at(-1)!;
+    folded[measure] = sorted.length === 0 ? null : Math.round(sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!);
+    folded[`${measure}_min`] = sorted[0] ?? null;
+    folded[`${measure}_max`] = sorted.at(-1) ?? null;
   }
   return {
-    ...samples.at(-1)!, ...medians, ...bounds,
+    ...samples.at(-1)!, ...(folded as Folded),
     sample_count: samples.length,
     window_ms: samples.reduce((total, sample) => total + sample.window_ms, 0),
     instrument_ms: samples.reduce((total, sample) => total + sample.instrument_ms, 0),
