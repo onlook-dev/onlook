@@ -13,6 +13,7 @@ import { appendJournal, completedPrefix, readJournal, type JournalTransaction } 
 
 const TRANSCRIPT_FILE_VERSION = 2;
 const PROJECT_QUARANTINE = /^[a-f0-9]{64}\.json\.corrupt-[a-f0-9-]+$/;
+const CORRUPT_JOURNAL: ReadonlySet<string> = new Set(['invalid transcript journal', 'transcript journal is out of sequence']);
 
 function transcriptProjectPaths(root: string, cwd: string): string[] {
   const path = transcriptFilePath(root, cwd);
@@ -178,9 +179,21 @@ export class TranscriptStorage {
     const path = transcriptFilePath(this.root, cwd);
     const file = recoverProjectFile(path);
     if (file.kind === 'future') throw new Error('newer transcript Project is read-only');
-    const project: ProjectTranscripts = file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data);
+    const stored = (): ProjectTranscripts => file.kind === 'missing' ? { cwd, byHarness: {}, journalId: randomUUID() } : projectFrom(file.data);
+    let project = stored();
     if (project.cwd !== cwd) throw new Error('transcript ownership mismatch');
-    this.journals.set(cwd, { phase: 'ready', length: readJournal(`${path}l`, project) });
+    let length = 0;
+    try {
+      length = readJournal(`${path}l`, project);
+    } catch (error) {
+      // Unreadable content only: a newer journal and an I/O failure both stay the caller's problem.
+      if (!(error instanceof SyntaxError) && !(error instanceof Error && CORRUPT_JOURNAL.has(error.message))) throw error;
+      // Quarantined beside the Project's own bytes, so unreadable records cost the chat its newest
+      // blocks rather than every block the checkpoint still holds (ONL-3441).
+      renameSync(`${path}l`, `${path}.corrupt-${randomUUID()}`);
+      project = stored();
+    }
+    this.journals.set(cwd, { phase: 'ready', length });
     for (const harness of STORED_HARNESSES) {
       const length = project.byHarness[harness]?.length ?? 0;
       this.cursors.set(transcriptKey(cwd, harness), { phase: 'ready', input: length, output: length });
@@ -550,7 +563,7 @@ export class TranscriptStorage {
     // Read back before the journal goes: it is the only other copy of what the checkpoint now owns.
     const verified = readStateFile(path, TRANSCRIPT_FILE_VERSION);
     const stored = verified.kind === 'data' ? projectFrom(verified.data) : undefined;
-    if (stored?.journalId !== checkpoint.journalId ||
+    if (stored === undefined || stored.journalId !== checkpoint.journalId ||
       STORED_HARNESSES.some(harness => (stored.byHarness[harness]?.length ?? 0) !== (byHarness[harness]?.length ?? 0))) {
       throw new Error('transcript checkpoint did not persist');
     }

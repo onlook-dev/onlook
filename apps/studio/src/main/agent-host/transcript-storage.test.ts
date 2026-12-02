@@ -40,6 +40,28 @@ it('keeps the saved chat one copy however many times it is reopened', () => {
   expect(sizes.at(-1)).toBeLessThanOrEqual(sizes[1]!);
 });
 
+it('keeps the checkpointed chat when the journal beside it cannot be read', () => {
+  const journal = `${transcriptFilePath(root, project)}l`;
+  const first = new TranscriptStorage(root);
+  first.patch(project, 'claude', 0, rows(2), 1);
+  first.flush();
+  // A reopening rewrites the drawer, which hands the chat to the checkpoint.
+  const reopened = new TranscriptStorage(root);
+  reopened.patch(project, 'claude', 0, rows(3), 2);
+  reopened.flush();
+  reopened.patch(project, 'claude', 3, rows(1), 3);
+  reopened.flush();
+  expect(readFileSync(journal, 'utf8')).toContain('"start":3');
+  writeFileSync(journal, 'not a transcript journal\n');
+  const restarted = new TranscriptStorage(root);
+  expect(restarted.read(project, 'claude')).toEqual(rows(3));
+  expect(existsSync(journal)).toBe(false);
+  expect(readdirSync(join(root, 'transcripts')).some(name => name.includes('.corrupt-'))).toBe(true);
+  restarted.patch(project, 'claude', 3, rows(1), 4);
+  restarted.flush();
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...rows(3), ...rows(1)]);
+});
+
 it('takes a cleared chat out of the saved file, not only out of the chat', () => {
   const storage = new TranscriptStorage(root);
   storage.patch(project, 'claude', 0, [{ type: 'message.user', seq: 1, turnId: 't1', text: 'A line only this chat had.' } as StudioEvent], 1);
