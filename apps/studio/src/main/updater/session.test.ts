@@ -155,19 +155,19 @@ describe('the real updater event sequence', () => {
     const test = fixture(true, async (delay) => { delays.push(delay); });
     const truncated = new Error('net::ERR_CONTENT_LENGTH_MISMATCH (-1)');
     const mismatch = new Error('sha512 checksum mismatch, expected 7dfc1a, got 2b90e4');
-    const attempted: Error[] = [];
+    let attempts = 0;
     test.updater.downloadUpdate = async () => {
-      const error = attempted.length === 0 ? truncated : mismatch;
-      attempted.push(error);
+      attempts += 1;
+      const error = attempts === 1 ? truncated : mismatch;
       test.updater.emit('error', error);
       throw error;
     };
     await test.session.check();
-    expect(attempted).toEqual([truncated, mismatch]);
+    expect(attempts).toBe(2);
     expect(delays).toEqual([1000]);
     expect(test.reports.map((report) => report.stage)).toEqual(['download']);
     expect(test.reports[0]?.error).toBe(mismatch);
-    expect(test.seen.some((state) => state.status === 'downloaded')).toBe(false);
+    expect(test.machine.current()).toEqual({ status: 'idle' });
   });
 
   it('finishes an interrupted update check after net::ERR_CONNECTION_TIMED_OUT', async () => {
