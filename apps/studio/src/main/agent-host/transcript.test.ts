@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeEach, expect, it } from 'bun:test';
-import type { StudioEvent } from '@studio/events';
+import { foldSessionState, type StudioEvent } from '@studio/events';
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
+import { EventLog } from './event-log.js';
 import { TranscriptClient } from './transcript-client.js';
 import type { TranscriptOperation, TranscriptRoots } from './transcript-protocol.js';
 import { clearTranscript, flushTranscripts, forgetProjectTranscripts, readAllTranscripts, readTranscript, reopenProjectTranscripts, resetTranscriptCache, transcriptRootsComplete, writeTranscript } from './transcript.js';
@@ -45,6 +46,23 @@ it('appending a streamed chunk reads only the unwritten suffix of a long session
   writeTranscript(project, 'claude', source);
   expect(reads).toBeLessThanOrEqual(3);
   await flushTranscripts();
+});
+
+it('saves a prompt sent mid-reply beside the completed block, and no streamed chunk', async () => {
+  const log = new EventLog({ sessionId: 'interjection', cwd: project, emit: event => {
+    if (event.type !== 'text.delta' && event.type !== 'thinking.delta') writeTranscript(project, 'claude', log.events);
+  } });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  for (let index = 0; index < 100; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  log.push({ type: 'message.user', turnId: 't1', text: 'Also widen the header.' });
+  for (let index = 0; index < 100; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  log.push({ type: 'text.end', blockId: 'b1', text: '' });
+  await flushTranscripts();
+  resetTranscriptCache();
+  const saved = readTranscript(project, 'claude');
+  expect(saved.map(event => event.type)).toEqual(['text.start', 'message.user', 'text.end']);
+  expect(saved.at(-1)).toMatchObject({ text: 'word '.repeat(200) });
+  expect(foldSessionState(saved).items).toEqual(foldSessionState(log.events).items);
 });
 
 it('resyncs after a worker gap without dropping the long session', async () => {

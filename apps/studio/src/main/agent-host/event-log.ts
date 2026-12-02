@@ -156,6 +156,11 @@ function freshTally() {
 
 // A replayed `session.settings` catalog would re-announce a dead session's list over the live one (ONL-2115).
 function replayable(row: StudioEvent): StudioEvent {
+  // No turn is live during a restore, so a block held open until this one's end would stream forever (ONL-3441).
+  if (row.type === 'text.end' && row.untilTurnEnd === true) {
+    const { untilTurnEnd: _live, ...settled } = row;
+    return settled;
+  }
   if (row.type !== 'session.settings' || row.models === undefined) return row;
   const { models: _catalog, ...rest } = row;
   return rest;
@@ -323,15 +328,22 @@ export class EventLog {
       const block = this.streamedBlocks.get(event.blockId);
       if (block !== undefined) {
         event = { ...event, text: event.text || block.text };
+        // A block that opened later holds a higher index, so each dropped row below it moves it down (ONL-3441).
+        const later = [...this.streamedBlocks.values()]
+          .filter(other => other !== block && other.firstDelta > block.firstDelta)
+          .map(other => ({ other, dropped: 0 }));
         let write = block.firstDelta;
         for (let index = write; index < this.events.length; index += 1) {
           const row = this.events[index]!;
-          if ((row.type === 'text.delta' || row.type === 'thinking.delta') && row.blockId === event.blockId) continue;
+          if ((row.type === 'text.delta' || row.type === 'thinking.delta') && row.blockId === event.blockId) {
+            for (const slot of later) if (index < slot.other.firstDelta) slot.dropped += 1;
+            continue;
+          }
           this.events[write++] = row;
         }
         this.events.length = write;
         this.streamedBlocks.delete(event.blockId);
-        for (const other of this.streamedBlocks.values()) other.firstDelta = Math.min(other.firstDelta, block.firstDelta);
+        for (const slot of later) slot.other.firstDelta -= slot.dropped;
       }
     }
     if (event.type === 'tool.start') event = { ...event, input: replayToolInput(event.name, event.input) };

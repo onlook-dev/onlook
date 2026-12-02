@@ -60,6 +60,36 @@ it('publishes an interleaved thinking and text stream in arrival order', () => {
   expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
 });
 
+it('folds a long block that outlives its neighbours without rereading the session', () => {
+  const log = new EventLog({ sessionId: 'overlap', cwd: CWD, emit: () => {} });
+  log.push({ type: 'thinking.start', blockId: 'long' });
+  for (let index = 0; index < 20; index += 1) log.push({ type: 'thinking.delta', blockId: 'long', delta: 'why ' });
+  for (let neighbour = 0; neighbour < 20; neighbour += 1) {
+    const blockId = `short${String(neighbour)}`;
+    log.push({ type: 'text.start', blockId });
+    for (let index = 0; index < 20; index += 1) log.push({ type: 'text.delta', blockId, delta: 'what ' });
+    log.push({ type: 'text.end', blockId, text: '' });
+  }
+  const blocks = Reflect.get(log, 'streamedBlocks') as Map<string, { firstDelta: number }>;
+  expect(blocks.get('long')?.firstDelta).toBe(1);
+  expect(log.events.filter(event => event.type === 'thinking.delta')).toHaveLength(20);
+  log.push({ type: 'thinking.end', blockId: 'long', text: '' });
+  expect(log.events.filter(event => event.type === 'thinking.delta' || event.type === 'text.delta')).toHaveLength(0);
+  expect(log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'why '.repeat(20) });
+  expect(log.events.filter(event => event.type === 'text.end').map(event => event.text)).toEqual(Array.from({ length: 20 }, () => 'what '.repeat(20)));
+});
+
+it('settles a restored block the app stopped mid-reply', () => {
+  const base = { sessionId: 'stopped', cwd: CWD, ts: 1 };
+  const saved = [
+    { type: 'text.start', blockId: 'b1' },
+    { type: 'text.end', blockId: 'b1', text: 'Half a thought', untilTurnEnd: true },
+  ].map((event, index) => ({ ...base, ...event, seq: index + 1, eventId: `e${String(index + 1)}` }) as StudioEvent);
+  const log = new EventLog({ sessionId: 'restored', cwd: CWD, emit: () => {} });
+  log.restore(saved);
+  expect(foldSessionState(log.events).items).toMatchObject([{ kind: 'assistant-text', text: 'Half a thought', isStreaming: false }]);
+});
+
 it('restores a long streamed session with identical transcript content and no completed deltas', () => {
   const events: StudioEvent[] = [];
   const base = { sessionId: 'old', cwd: CWD, ts: 1 };
