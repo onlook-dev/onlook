@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { rendererIsolated, surveyRenderers, watchRendererSharing, type SharingSubject } from './sharing.js';
+import { rendererSharing, surveyRenderers, watchRendererSharing, type GuestList, type SharingSubject } from './sharing.js';
 
 let nextNodeId = 1;
 
@@ -9,6 +9,10 @@ function contents(pid: number, count = 1) {
   const framesInSubtree: TestFrame[] = Array.from({ length: count }, () => ({ osProcessId: pid, detached: false, frameTreeNodeId: nextNodeId++ }));
   return { isDestroyed: () => false, getOSProcessId: () => pid, mainFrame: { framesInSubtree } };
 }
+
+const rendererIsolated = (subject: SharingSubject, guests: GuestList): boolean => rendererSharing(subject, guests).isolated();
+
+const noGuests: GuestList = () => [];
 
 /** Electron throws on a disposed frame tree while `isDestroyed()` still reads false. */
 function midTeardown(pid = 0): SharingSubject {
@@ -22,8 +26,8 @@ function midTeardown(pid = 0): SharingSubject {
 it('retains independent sharing checks and stops checking released renderers', async () => {
   let calls = 0;
   const check = (): void => { calls += 1; };
-  const stopFirst = watchRendererSharing(check);
-  const stopSecond = watchRendererSharing(check);
+  const stopFirst = watchRendererSharing(check, noGuests);
+  const stopSecond = watchRendererSharing(check, noGuests);
   try {
     const deadline = Date.now() + 1500;
     while (calls === 0 && Date.now() < deadline) await Bun.sleep(20);
@@ -45,8 +49,8 @@ it('retains independent sharing checks and stops checking released renderers', a
 
 it('keeps checking the other renderers when one check throws', async () => {
   let reached = 0;
-  const stopThrowing = watchRendererSharing(() => { throw new Error('renderer went away'); });
-  const stopCounting = watchRendererSharing(() => { reached += 1; });
+  const stopThrowing = watchRendererSharing(() => { throw new Error('renderer went away'); }, noGuests);
+  const stopCounting = watchRendererSharing(() => { reached += 1; }, noGuests);
   try {
     const deadline = Date.now() + 1500;
     while (reached < 2 && Date.now() < deadline) await Bun.sleep(20);
@@ -59,9 +63,9 @@ it('keeps checking the other renderers when one check throws', async () => {
 
 it('starts checking again after every watcher has been released', async () => {
   let calls = 0;
-  const stopFirst = watchRendererSharing(() => { calls += 1; });
+  const stopFirst = watchRendererSharing(() => { calls += 1; }, noGuests);
   stopFirst();
-  const stopSecond = watchRendererSharing(() => { calls += 1; });
+  const stopSecond = watchRendererSharing(() => { calls += 1; }, noGuests);
   try {
     const deadline = Date.now() + 1500;
     while (calls === 0 && Date.now() < deadline) await Bun.sleep(20);
@@ -124,6 +128,30 @@ describe('renderer isolation', () => {
     }
     other.mainFrame.framesInSubtree.push(disposed);
     expect(rendererIsolated(subject, () => [subject, other])).toBe(true);
+  });
+
+  it('reads each frame tree once per poll pass however many watchers share a guest list', async () => {
+    let reads = 0;
+    const watched = (pid: number) => {
+      const plain = contents(pid);
+      return { ...plain, get mainFrame() { reads += 1; return plain.mainFrame; } };
+    };
+    const fleet = Array.from({ length: 20 }, (_value, index) => watched(600 + index));
+    const guests: GuestList = () => fleet;
+    const judged: boolean[] = [];
+    let afterOnePass: number | undefined;
+    const stops = fleet.map((subject, index) => watchRendererSharing((survey) => {
+      judged.push(survey.isolated(subject));
+      if (index === fleet.length - 1 && afterOnePass === undefined) afterOnePass = reads;
+    }, guests));
+    try {
+      const deadline = Date.now() + 1500;
+      while (afterOnePass === undefined && Date.now() < deadline) await Bun.sleep(20);
+      expect(judged.slice(0, fleet.length)).toEqual(fleet.map(() => true));
+      expect(afterOnePass).toBe(fleet.length);
+    } finally {
+      for (const stop of stops) stop();
+    }
   });
 
   it('reads each frame tree once however many renderers one survey judges', () => {

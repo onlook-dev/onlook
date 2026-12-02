@@ -13,10 +13,14 @@ export interface SharingSubject extends SharingContents {
   getOSProcessId(): number;
 }
 
+/** One function identity per guest list, so every subject keyed to a list shares one reading of it (ONL-3455). */
+export type GuestList = () => readonly SharingContents[];
+
 const POLL_MS = 250;
 
 interface SharingWatcher {
-  readonly check: () => void;
+  readonly check: (survey: SharingSurvey) => void;
+  readonly guests: GuestList;
   released: boolean;
 }
 
@@ -40,11 +44,13 @@ function arm(): void {
 function pass(): void {
   timer = undefined;
   phase = 'checking';
+  // Nothing yields inside a pass, so every watcher on one guest list judges against one reading of it (ONL-3455).
+  const surveyOf = sharingSurveys();
   // A snapshot: a check that registers or releases a watcher must not extend this pass.
   for (const watcher of [...watchers]) {
     if (watcher.released) continue;
     try {
-      watcher.check();
+      watcher.check(surveyOf(watcher.guests));
     } catch {
       // One renderer nobody can judge must not cost every other renderer its check (ONL-3455).
     }
@@ -52,8 +58,8 @@ function pass(): void {
   arm();
 }
 
-export function watchRendererSharing(check: () => void): () => void {
-  const watcher: SharingWatcher = { check, released: false };
+export function watchRendererSharing(check: (survey: SharingSurvey) => void, guests: GuestList): () => void {
+  const watcher: SharingWatcher = { check, guests, released: false };
   watchers.add(watcher);
   if (phase === 'stopped') arm();
   return () => {
@@ -82,7 +88,7 @@ export interface SharingSurvey {
   isolated(subject: SharingSubject): boolean;
 }
 
-export function surveyRenderers(all: () => readonly SharingContents[]): SharingSurvey {
+export function surveyRenderers(all: GuestList): SharingSurvey {
   const everyContents = all();
   const trees = new Map<SharingContents, readonly SharingFrame[] | undefined>();
   const framesOf = (contents: SharingContents): readonly SharingFrame[] | undefined => {
@@ -115,6 +121,24 @@ export function surveyRenderers(all: () => readonly SharingContents[]): SharingS
   };
 }
 
-export function rendererIsolated(subject: SharingSubject, all: () => readonly SharingContents[]): boolean {
-  return surveyRenderers(all).isolated(subject);
+/** One survey per distinct guest list, built on first use, so judging many subjects reads each frame tree once (ONL-3455). */
+export function sharingSurveys(): (guests: GuestList) => SharingSurvey {
+  const surveys = new Map<GuestList, SharingSurvey>();
+  return (guests) => {
+    const taken = surveys.get(guests);
+    if (taken !== undefined) return taken;
+    const survey = surveyRenderers(guests);
+    surveys.set(guests, survey);
+    return survey;
+  };
+}
+
+/** One subject judged against one guest list; a sweep or a poll pass hands in its own survey of that list (ONL-3455). */
+export interface RendererSharing {
+  readonly guests: GuestList;
+  isolated(survey?: SharingSurvey): boolean;
+}
+
+export function rendererSharing(subject: SharingSubject, guests: GuestList): RendererSharing {
+  return { guests, isolated: (survey) => (survey ?? surveyRenderers(guests)).isolated(subject) };
 }

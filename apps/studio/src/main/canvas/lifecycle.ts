@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import { watchRendererSharing } from '../frames/sharing.js';
+import { sharingSurveys, watchRendererSharing, type RendererSharing, type SharingSurvey } from '../frames/sharing.js';
 
 interface Attachment {
   owned: boolean;
@@ -13,7 +13,7 @@ interface Attachment {
 interface Suspension {
   contents: WebContents;
   attachment: Attachment;
-  isolated: () => boolean;
+  sharing: RendererSharing;
   thaw: () => Promise<void>;
 }
 
@@ -26,10 +26,10 @@ function forget(attachment: Attachment): void {
 }
 
 /** A renderer this cannot judge is one it must not leave paused. */
-function stillAlone(entry: Suspension): boolean {
+function stillAlone(entry: Suspension, survey?: SharingSurvey): boolean {
   if (entry.contents.isDestroyed()) return false;
   try {
-    return entry.isolated();
+    return entry.sharing.isolated(survey);
   } catch {
     return false;
   }
@@ -37,8 +37,10 @@ function stillAlone(entry: Suspension): boolean {
 
 /** A shell frozen while alone in its renderer can be joined later, and a paused process stalls whatever joins it (ONL-2894). */
 export function checkPageProcessSharing(): void {
+  // Nothing yields inside this sweep, so shells drawn from one guest list share one reading of it (ONL-3455).
+  const surveyOf = sharingSurveys();
   for (const entry of [...suspensions]) {
-    if (entry.attachment.holders > 0 || stillAlone(entry)) continue;
+    if (entry.attachment.holders > 0 || stillAlone(entry, surveyOf(entry.sharing.guests))) continue;
     suspensions.delete(entry);
     void entry.thaw().catch(() => {});
   }
@@ -55,7 +57,7 @@ async function bounded<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', isolated: () => boolean): Promise<void> {
+export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', sharing: RendererSharing): Promise<void> {
   const protocol = contents.debugger;
   let retained = pausedPages.get(contents);
   while (retained?.thawing !== undefined) {
@@ -120,12 +122,12 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       release();
       return;
     }
-    if (!isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     if (retained) return;
     await send('Page.setWebLifecycleState', { state });
     await send('Debugger.enable');
     await send('Animation.setPlaybackRate', { playbackRate: 0 });
-    if (!isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     let confirm: () => void = () => {};
     let reject: (error: Error) => void = () => {};
     const paused = new Promise<void>((resolve, fail) => { confirm = resolve; reject = fail; });
@@ -144,13 +146,13 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       protocol.removeListener('message', message);
       protocol.removeListener('detach', detached);
     }
-    if (!owns() || !isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!owns() || !sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     pausedPages.set(contents, attachment);
-    const suspension = { contents, attachment, isolated, thaw };
+    const suspension = { contents, attachment, sharing, thaw };
     suspensions.add(suspension);
-    attachment.stopWatching = watchRendererSharing(() => {
-      if (attachment.holders === 0 && !stillAlone(suspension)) void thaw();
-    });
+    attachment.stopWatching = watchRendererSharing((survey) => {
+      if (attachment.holders === 0 && !stillAlone(suspension, survey)) void thaw();
+    }, sharing.guests);
   } catch (error) {
     await thaw();
     throw error;

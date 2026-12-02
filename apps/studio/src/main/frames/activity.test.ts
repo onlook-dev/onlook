@@ -2,10 +2,11 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { WebContents } from 'electron';
 import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAwake } from './activity.js';
+import { watchRendererSharing, type GuestList } from './sharing.js';
 
 let nextFrameId = 1;
 
-function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebContents[]) {
+function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebContents[], guests?: GuestList) {
   let attached = false;
   let frozen = false;
   let destroyed = false;
@@ -61,20 +62,26 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
     },
     debugger: debuggerPort,
   }) as unknown as WebContents;
+  let reads = 0;
   // A getter, not an `Object.assign` field: assign would copy the value and never throw (ONL-3455).
   Object.defineProperty(guest, 'mainFrame', {
     get: () => {
+      reads += 1;
       if (disposed) throw new Error('Render frame was disposed before WebFrameMain could be accessed');
       return { framesInSubtree: frames };
     },
   });
   const registry = shared ?? [];
   registry.push(guest);
-  const activity = activityFor(guest, () => registry);
+  const guestList: GuestList = guests ?? (() => registry);
+  const activity = activityFor(guest, guestList);
   return {
     guest, debuggerPort, commands, activity, registry, frames, trace,
+    guests: guestList,
     attached: () => attached,
     captures: () => captures,
+    /** How often this guest's frame tree has been read, which one survey must do once however many Frames it judges. */
+    reads: () => reads,
     /** Electron's teardown order: the frame tree goes before `destroyed` reaches a listener. */
     disposeFrameTree: () => { disposed = true; },
     /** A readable tree whose record is gone: every field on it throws, as Electron's does. */
@@ -377,10 +384,11 @@ describe('native Frame lifecycle', () => {
 });
 
 describe('a Frame leaving a canvas of paused Frames', () => {
-  /** Frames on one Canvas see each other through one guest list, which `nativeRig` alone does not model. */
+  /** Frames on one Canvas see each other through one guest list, under one identity as `activityFor` defaults them to. */
   function fleet(count: number) {
     const registry: WebContents[] = [];
-    return Array.from({ length: count }, (_value, index) => nativeRig(900 + index, undefined, registry));
+    const guests: GuestList = () => registry;
+    return Array.from({ length: count }, (_value, index) => nativeRig(900 + index, undefined, registry, guests));
   }
 
   async function settle(): Promise<void> {
@@ -461,6 +469,47 @@ describe('a Frame leaving a canvas of paused Frames', () => {
       expect(survivor.activity.snapshot()).toMatchObject({ paused: true });
       expect(survivor.frozen()).toBe(true);
       expect(survivor.commands.length).toBe(commandsBefore);
+    } finally {
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
+  it('reads each frame tree once per sharing poll pass across the whole fleet', async () => {
+    const frames = fleet(20);
+    try {
+      for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
+      const before = frames.map((frame) => frame.reads());
+      let passes = 0;
+      // Registered on the fleet's own guest list, so counting passes shares their survey and reads nothing itself.
+      const stop = watchRendererSharing(() => { passes += 1; }, frames[0]!.guests);
+      try {
+        const deadline = Date.now() + 2000;
+        while (passes < 2 && Date.now() < deadline) await Bun.sleep(20);
+        const reads = frames.reduce((total, frame, index) => total + frame.reads() - before[index]!, 0);
+        expect(passes).toBeGreaterThanOrEqual(2);
+        expect(reads).toBe(frames.length * passes);
+      } finally {
+        stop();
+      }
+    } finally {
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
+  it('reads each frame tree once per sweep across the whole fleet', async () => {
+    const frames = fleet(20);
+    try {
+      for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
+      const before = frames.map((frame) => frame.reads());
+      checkFrameProcessSharing();
+      const reads = frames.reduce((total, frame, index) => total + frame.reads() - before[index]!, 0);
+      expect(reads).toBe(frames.length);
     } finally {
       for (const frame of frames) {
         await frame.activity.setIdle(false).catch(() => undefined);

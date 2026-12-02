@@ -1,8 +1,8 @@
 import type { WebContents } from 'electron';
-import electron from 'electron';
 import type { FrameIdleResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
-import { surveyRenderers, watchRendererSharing, type SharingSurvey } from './sharing.js';
+import { everyWebContents } from './guests.js';
+import { rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey } from './sharing.js';
 import { whenGuestPainted } from './picture.js';
 
 export interface ActivityGuest {
@@ -97,25 +97,20 @@ export function createFrameActivity(guest: ActivityGuest) {
 const activities = new WeakMap<WebContents, ReturnType<typeof createFrameActivity>>();
 const monitoredActivities = new Set<{
   gone: () => boolean;
-  guests: () => WebContents[];
-  observeSharing: (survey?: SharingSurvey) => void;
+  guests: GuestList;
+  observeSharing: (survey: SharingSurvey) => void;
 }>();
 
 export function checkFrameProcessSharing(): void {
   // Nothing yields inside this sweep, so Frames drawn from one guest list share one reading of it (ONL-3455).
-  const surveys = new Map<() => WebContents[], SharingSurvey>();
+  const surveyOf = sharingSurveys();
   for (const entry of [...monitoredActivities]) {
     if (entry.gone()) {
       monitoredActivities.delete(entry);
       continue;
     }
-    let survey = surveys.get(entry.guests);
-    if (survey === undefined) {
-      survey = surveyRenderers(entry.guests);
-      surveys.set(entry.guests, survey);
-    }
     try {
-      entry.observeSharing(survey);
+      entry.observeSharing(surveyOf(entry.guests));
     } catch {
       // This sweep runs in a frame listener, so one Frame nobody can judge must cost neither the Frames
       // after it nor the Tab shells swept next (ONL-3455).
@@ -134,10 +129,7 @@ async function within<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-// One identity for every Frame's guest list, so a sweep reads it once for all of them (ONL-3455).
-const everyWebContents = (): WebContents[] => electron.webContents.getAllWebContents();
-
-export function activityFor(guest: WebContents, allGuests: () => WebContents[] = everyWebContents): ReturnType<typeof createFrameActivity> {
+export function activityFor(guest: WebContents, allGuests: GuestList = everyWebContents): ReturnType<typeof createFrameActivity> {
   const existing = activities.get(guest);
   if (existing) return existing;
   // One freeze owns this Frame's debugger and its sharing watch at a time; `undefined` means it owns neither,
@@ -149,13 +141,14 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
     const host = guest.hostWebContents;
     return guest.isBeingCaptured() && !(host && !host.isDestroyed() && host.isBeingCaptured());
   };
+  const sharing = rendererSharing(guest, allGuests);
   const isolated = (survey?: SharingSurvey): boolean => {
     try {
       if (guest.isDestroyed() || isCapturing()) return false;
     } catch {
       return false;
     }
-    return (survey ?? surveyRenderers(allGuests)).isolated(guest);
+    return sharing.isolated(survey);
   };
   const release = (): void => {
     const owner = freeze;
@@ -172,7 +165,7 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
     }
   };
   /** The one transition a sharing observation makes: an unchanged reading schedules nothing (ONL-3455). */
-  const observeSharing = (survey?: SharingSurvey): void => {
+  const observeSharing = (survey: SharingSurvey): void => {
     if (freeze === undefined || !activity.snapshot().paused) {
       shared = false;
       return;
@@ -245,7 +238,7 @@ export function activityFor(guest: WebContents, allGuests: () => WebContents[] =
           guest.debugger.removeListener('detach', detached);
         }
         if (!owns() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
-        freeze.stopWatching = watchRendererSharing(() => { observeSharing(); });
+        freeze.stopWatching = watchRendererSharing(observeSharing, allGuests);
       } catch (error) {
         if (!guest.isDestroyed() && owns() && guest.debugger.isAttached()) {
           await within(guest.debugger.sendCommand('Debugger.disable'), 1500).catch(() => {});
