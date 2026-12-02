@@ -4,7 +4,7 @@ interface SharingFrame {
   readonly osProcessId: number;
 }
 
-export interface SharingContents {
+interface SharingContents {
   isDestroyed(): boolean;
   readonly mainFrame: { readonly framesInSubtree: readonly SharingFrame[] };
 }

@@ -68,6 +68,12 @@ export function createFrameActivity(guest: ActivityGuest) {
 
   return {
     snapshot,
+    /** Records the Frame awake and schedules nothing: the event that ends a freeze must not start the next
+        one, or a renderer that drops its debugger on every attempt is retried without pause (ONL-3455). */
+    freezeLost: (): void => {
+      paused = false;
+      thumbnail = undefined;
+    },
     refresh: (): Promise<void> => {
       generation += 1;
       return schedule();
@@ -254,19 +260,19 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
   guest.debugger.on('detach', () => {
     if (freeze === undefined) return;
     release();
-    void activity.refresh().catch(() => {});
+    activity.freezeLost();
   });
   guest.on('did-start-loading', () => { void activity.refresh().catch(() => {}); });
   guest.on('did-stop-loading', () => { void activity.refresh().catch(() => {}); });
   // A renderer that is gone took its debugger with it, and no detach reaches the listener above (ONL-3455).
   guest.on('render-process-gone', () => {
     release();
-    void activity.refresh().catch(() => {});
+    activity.freezeLost();
   });
   guest.on('destroyed', () => {
     release();
     monitoredActivities.delete(monitored);
-    void activity.refresh().catch(() => {});
+    activity.freezeLost();
   });
   return activity;
 }
