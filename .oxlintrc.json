@@ -23,9 +23,8 @@
   },
   "overrides": [
     {
-      // The React Compiler's own diagnostics, on the sources it compiles. A rule
-      // the repository already satisfies is an error; the five below warn until
-      // their last report is gone, and then they join the errors (ONL-3452).
+      // The React Compiler's own diagnostics, on the sources it compiles; the five
+      // at the end warn while the repository still breaks them (ONL-3452).
       "files": ["apps/studio/src/renderer/**", "packages/chat-ui/src/**", "packages/git-ui/src/**", "packages/onboarding-ui/src/**"],
       "rules": {
         "react-hooks-js/config": "error",
