@@ -1,4 +1,4 @@
-import { batchGrant, enforceCap, pendingBatches, readBatch, removeBatch, type OutboxEvent } from './outbox.js';
+import { batchGrant, enforceCap, pendingBatchesAsync, readBatch, removeBatch, type OutboxEvent } from './outbox.js';
 
 export type SendOutcome = 'sent' | 'refused' | 'retry';
 interface Entry {
@@ -7,6 +7,8 @@ interface Entry {
   outcome?: SendOutcome;
 }
 interface Run {
+  phase: 'restoring' | 'sending';
+  initial?: Promise<readonly string[]>;
   entries: Entry[];
   task?: Promise<void>;
 }
@@ -19,20 +21,11 @@ export function createTelemetryDelivery(options: {
   refused(batch: readonly OutboxEvent[]): void;
   dropped(count: number): void;
 }) {
-  const initial = pendingBatches().map((path) => ({ path }));
-  let state: DeliveryState = initial.length === 0 ? { phase: 'empty' } : { phase: 'pending-disk', entries: initial };
+  let state: DeliveryState = { phase: 'sending', run: { phase: 'restoring', initial: pendingBatchesAsync(), entries: [] } };
   const entries = (): Entry[] => state.phase === 'empty' ? [] : state.phase === 'sending' ? state.run.entries : state.entries;
   const owns = (run: Run): boolean => state.phase === 'sending' && state.run === run;
 
-  const persist = (): void => {
-    const pending = entries();
-    let written = false;
-    for (const entry of pending) {
-      if (entry.path !== undefined || entry.batch === undefined) continue;
-      entry.path = options.persist(entry.batch);
-      written ||= entry.path !== undefined;
-    }
-    if (!written) return;
+  const retain = (pending: Entry[]): void => {
     const { kept, dropped, droppedBatches } = enforceCap(pending.flatMap((entry) => entry.path === undefined ? [] : [entry.path]));
     if (dropped > 0) options.dropped(dropped);
     for (const batch of droppedBatches) options.refused(batch);
@@ -43,7 +36,28 @@ export function createTelemetryDelivery(options: {
     }
   };
 
+  const persist = (): void => {
+    const pending = entries();
+    let written = false;
+    for (const entry of pending) {
+      if (entry.path !== undefined || entry.batch === undefined) continue;
+      entry.path = options.persist(entry.batch);
+      written ||= entry.path !== undefined;
+    }
+    if (written) retain(pending);
+  };
+
   const drain = async (run: Run): Promise<void> => {
+    if (run.phase === 'restoring') {
+      const paths = await run.initial;
+      if (!owns(run)) return;
+      const known = new Set(run.entries.flatMap((entry) => entry.path === undefined ? [] : [entry.path]));
+      const restored = (paths ?? []).filter((path) => !known.has(path)).map((path) => ({ path }));
+      run.entries.unshift(...restored);
+      if (restored.length > 0 && known.size > 0) retain(run.entries);
+      run.phase = 'sending';
+      run.initial = undefined;
+    }
     while (owns(run) && run.entries.length > 0) {
       const entry = run.entries[0]!;
       if (entry.path !== undefined && options.grant === undefined) {
@@ -80,7 +94,7 @@ export function createTelemetryDelivery(options: {
 
   const send = (): Promise<void> => {
     if (state.phase === 'empty') return Promise.resolve();
-    if (state.phase === 'pending-disk') state = { phase: 'sending', run: { entries: state.entries } };
+    if (state.phase === 'pending-disk') state = { phase: 'sending', run: { phase: 'sending', entries: state.entries } };
     const run = state.run;
     run.task ??= Promise.resolve().then(() => drain(run));
     return run.task;
@@ -89,7 +103,7 @@ export function createTelemetryDelivery(options: {
   return {
     enqueue(batch: readonly OutboxEvent[], durable: boolean): { persisted: boolean; send: () => Promise<SendOutcome> } {
       const entry: Entry = { batch };
-      if (state.phase === 'empty') state = { phase: 'sending', run: { entries: [entry] } };
+      if (state.phase === 'empty') state = { phase: 'sending', run: { phase: 'sending', entries: [entry] } };
       else entries().push(entry);
       if (durable) persist();
       return {

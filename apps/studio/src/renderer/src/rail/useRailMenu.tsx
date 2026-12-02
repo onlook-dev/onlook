@@ -6,6 +6,7 @@ import { usePopoverMenu } from '../menu/usePopoverMenu.js';
 
 export interface RailMenu {
   isOpen: boolean;
+  /** Destructure it before handing it to `ref`: the React Compiler reads `ref={menu.triggerRef}` as a ref read during render and stops compiling the component (ONL-3452). */
   triggerRef: (el: HTMLElement | null) => void;
   toggle: () => void;
   hide: () => void;

@@ -692,6 +692,129 @@ describe('main-side authoring', () => {
     expect(persisted.map((doc) => doc.revision)).toEqual([4]);
   });
 
+  it('coalesces rapid edits behind an in-flight write into the latest document', async () => {
+    const root = useOwnWorkspaceRoot('coalesced-persist');
+    const worktree = join(root, 'project');
+    const stored = createFsDocumentStore();
+    const writes: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const host = createCanvasHost({
+      store: { ...stored, async persist(doc, signal) {
+        writes.push(doc.revision);
+        if (writes.length === 1) await gate;
+        await stored.persist(doc, signal);
+      } },
+      emitUpdate: () => {}, emitRejection: () => {}, markDirty: () => {},
+    });
+    await host.open(worktree);
+    const docId = canvasDocIdFor(worktree);
+    for (let index = 0; index < 20; index += 1) {
+      await host.apply('agent', () => [{ type: 'create', node: browserNode(`frame-${index}`, docId) }], worktree);
+    }
+    const latest = (await host.snapshot()).doc!;
+    release();
+    await host.close(worktree);
+    expect(writes).toEqual([1, latest.revision]);
+    const restarted = createFsDocumentStore();
+    expect((await restarted.load(docId)).doc).toEqual(latest);
+    expect((await restarted.readHistory(docId)).map((entry) => entry.revision)).toEqual(Array.from({ length: latest.revision }, (_, index) => index + 1));
+  });
+
+  it('restarts a large Canvas with full history and preserves undo and redo results', async () => {
+    const root = useOwnWorkspaceRoot('large-restart');
+    const worktree = join(root, 'project');
+    const docId = canvasDocIdFor(worktree);
+    const pageId = firstCanvasPageId(docId);
+    const doc: CanvasDoc = {
+      ...emptyCanvasDoc(docId), revision: 5_000,
+      pages: { [pageId]: { id: pageId, name: 'Page 1', order: 0 } },
+      nodes: Object.fromEntries(Array.from({ length: 2_000 }, (_, index) => {
+        const node = browserNode(`frame-${index}`, docId);
+        return [node.id, node];
+      })),
+    };
+    const entries: CanvasOpEntry[] = Array.from({ length: 5_000 }, (_, index) => ({
+      revision: index + 1, at: '2026-01-01T00:00:00.000Z', author: 'user',
+      op: { type: 'move', id: 'frame-0', x: 0, y: 0 },
+      prior: { kind: 'fields', id: 'frame-0', fields: { x: 0, y: 0 } },
+    }));
+    const store = createFsDocumentStore();
+    await store.persist(doc);
+    await store.appendHistory(docId, entries);
+    const host = createCanvasHost({ store, emitUpdate: () => {}, emitRejection: () => {}, markDirty: () => {} });
+    await host.open(worktree);
+    await host.apply('user', () => [{ type: 'move', id: 'frame-0', x: 900, y: 800 }], worktree);
+    const moved = (await host.snapshot()).doc!;
+    await host.undoFor(worktree);
+    expect((await host.snapshot()).doc?.nodes).toEqual(doc.nodes);
+    await host.redoFor(worktree);
+    expect((await host.snapshot()).doc?.nodes).toEqual(moved.nodes);
+    const final = (await host.snapshot()).doc!;
+    await host.close(worktree);
+    const beforeRestart = await store.readHistory(docId);
+    const restarted = createFsDocumentStore();
+    expect((await restarted.load(docId)).doc).toEqual(final);
+    expect(await restarted.readHistory(docId)).toEqual(beforeRestart);
+    expect(beforeRestart).toHaveLength(5_000);
+  });
+
+  it('keeps a replacement save authoritative when a discarded owner completes late', async () => {
+    const root = useOwnWorkspaceRoot('replaced-persist');
+    const worktree = join(root, 'project');
+    const stored = createFsDocumentStore();
+    let releaseOld!: () => void;
+    let releaseNew!: () => void;
+    let finishOld!: () => void;
+    let startNew!: () => void;
+    const oldGate = new Promise<void>((resolve) => { releaseOld = resolve; });
+    const newGate = new Promise<void>((resolve) => { releaseNew = resolve; });
+    const oldFinished = new Promise<void>((resolve) => { finishOld = resolve; });
+    const newStarted = new Promise<void>((resolve) => { startNew = resolve; });
+    let writes = 0;
+    const host = createCanvasHost({
+      store: { ...stored, async persist(doc, signal) {
+        writes += 1;
+        if (writes === 1) {
+          try { await oldGate; await stored.persist(doc, signal); } finally { finishOld(); }
+        } else {
+          startNew();
+          await newGate;
+          await stored.persist(doc, signal);
+        }
+      } },
+      emitUpdate: () => {}, emitRejection: () => {}, markDirty: () => {},
+    });
+    await host.open(worktree);
+    const docId = canvasDocIdFor(worktree);
+    await host.apply('user', () => [{ type: 'create', node: browserNode('old-frame', docId) }], worktree);
+    await settle();
+    host.discard();
+    let reopened = false;
+    const reopening = host.open(worktree).then(() => { reopened = true; });
+    await settle();
+    expect(reopened).toBe(false);
+    releaseOld();
+    await oldFinished;
+    await reopening;
+    await host.apply('user', () => [{ type: 'create', node: browserNode('new-frame', docId) }], worktree);
+    await newStarted;
+    const expected = (await host.snapshot()).doc!;
+    let flushed = false;
+    const flushing = host.flushAll().then(() => { flushed = true; });
+    await settle();
+    expect(flushed).toBe(false);
+    releaseNew();
+    await flushing;
+    const history = await stored.readHistory(docId);
+    await host.close(worktree);
+    const restarted = createFsDocumentStore();
+    expect((await restarted.load(docId)).doc).toEqual(expected);
+    expect(expected.nodes['new-frame']).toBeDefined();
+    expect(expected.nodes['old-frame']).toBeUndefined();
+    expect(await restarted.readHistory(docId)).toEqual(history);
+  });
+
   it("records an atomic batch's history in ONE append, entries in order (ONL-2026)", async () => {
     const root = useOwnWorkspaceRoot('batch-history-one-append');
     const worktree = join(root, 'repo', 'w');
@@ -3115,14 +3238,14 @@ describe('the size probe behind the agent create_image path (ONL-2486)', () => {
 describe('the page the user is on (ONL-2488)', () => {
   const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 
-  beforeEach(() => {
-    resetCanvasCameraCache();
+  beforeEach(async () => {
+    await resetCanvasCameraCache();
     process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'canvas-current-page' });
   });
 
   afterEach(async () => {
     await flushCanvas();
-    resetCanvasCameraCache();
+    await resetCanvasCameraCache();
     if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
     else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   });
@@ -3253,14 +3376,14 @@ describe('the page the user is on (ONL-2488)', () => {
 describe('the agent reaches every page (ONL-2488)', () => {
   const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 
-  beforeEach(() => {
-    resetCanvasCameraCache();
+  beforeEach(async () => {
+    await resetCanvasCameraCache();
     process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'canvas-agent-pages' });
   });
 
   afterEach(async () => {
     await flushCanvas();
-    resetCanvasCameraCache();
+    await resetCanvasCameraCache();
     if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
     else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   });
