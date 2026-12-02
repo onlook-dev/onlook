@@ -45,6 +45,14 @@ describe('the pan window', () => {
     });
   });
 
+  it('reports distinct median and tail frame intervals for a whole window', () => {
+    let elapsed = 0;
+    const times = [0];
+    for (let interval = 1; interval <= 100; interval += 1) { elapsed += interval; times.push(elapsed); }
+    expect(pan(times, elapsed).summarize(CONTEXT)).toMatchObject({ p50_interval_ms: 50, p95_interval_ms: 95, p99_interval_ms: 99 });
+    expect(createPanWindow().summarize(CONTEXT)).toMatchObject({ p50_interval_ms: 0, p95_interval_ms: 0, p99_interval_ms: 0 });
+  });
+
   it('ignores frames and moves outside a gesture and tolerates duplicate end', () => {
     const window = createPanWindow();
     window.frame(0);

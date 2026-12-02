@@ -10,24 +10,24 @@ const relaunch = resetSidebarLayoutCache;
 const projectA = '/tmp/studio-sidebar-a';
 const projectB = '/tmp/studio-sidebar-b';
 
-beforeEach(() => {
-  resetSidebarLayoutCache();
+beforeEach(async () => {
+  await resetSidebarLayoutCache();
   process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: 'sidebar-layout' });
 });
 
-afterAll(() => {
-  resetSidebarLayoutCache();
+afterAll(async () => {
+  await resetSidebarLayoutCache();
   if (savedWorkspaceRoot === undefined) delete process.env['STUDIO_WORKSPACE_ROOT'];
   else process.env['STUDIO_WORKSPACE_ROOT'] = savedWorkspaceRoot;
   cleanupTempFixtures();
 });
 
 describe('the project panel split', () => {
-  it('brings back each project’s own split after a relaunch, and none for a project never dragged', () => {
+  it('brings back each project’s own split after a relaunch, and none for a project never dragged', async () => {
     writeSidebarLayout(projectA, { pagesHeight: 180 });
     writeSidebarLayout(projectB, { pagesHeight: 320 });
 
-    relaunch();
+    await relaunch();
 
     expect(readSidebarLayout(projectA)).toEqual({ pagesHeight: 180 });
     expect(readSidebarLayout(projectB)).toEqual({ pagesHeight: 320 });
@@ -52,11 +52,11 @@ describe('the project panel split', () => {
     });
   });
 
-  it('forgets a split the user let go of', () => {
+  it('forgets a split the user let go of', async () => {
     writeSidebarLayout(projectA, { pagesHeight: 180 });
     writeSidebarLayout(projectA, {});
 
-    relaunch();
+    await relaunch();
 
     expect(readSidebarLayout(projectA)).toEqual({});
   });

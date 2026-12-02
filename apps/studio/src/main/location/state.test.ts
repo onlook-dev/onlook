@@ -19,10 +19,10 @@ const REPO_ID = 'github.com/fixture/react-project-v1';
 
 let stateRoot: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   stateRoot = makeStateRoot({ name: 'location' });
   process.env['STUDIO_STATE_ROOT'] = stateRoot;
-  resetLocationCache();
+  await resetLocationCache();
 });
 
 const locationFile = (): string => join(stateRoot, 'location.json');
@@ -84,35 +84,35 @@ describe('migrating the v1 record to the windowed set (ONL-2208)', () => {
 });
 
 describe('the windowed ordered set', () => {
-  it('round-trips tab order across a reread', () => {
+  it('round-trips tab order across a reread', async () => {
     const record: WindowRecord = {
       tabs: [tab('one'), tab('two'), tab('three')],
       active: { kind: 'tab', workspacePath: tab('two').workspacePath },
     };
     writeWindows([record]);
-    flushLocation();
-    resetLocationCache();
+    await flushLocation();
+    await resetLocationCache();
 
     expect(readWindows()).toEqual([record]);
   });
 
-  it('keeps an active state that names no open tab — home is not a member', () => {
+  it('keeps an active state that names no open tab — home is not a member', async () => {
     const record: WindowRecord = { tabs: [tab('one')], active: { kind: 'home' } };
     writeWindows([record]);
-    flushLocation();
-    resetLocationCache();
+    await flushLocation();
+    await resetLocationCache();
 
     expect(readWindows()[0]?.active).toEqual({ kind: 'home' });
   });
 
-  it('keeps an active project absent from its own tab list', () => {
+  it('keeps an active project absent from its own tab list', async () => {
     const record: WindowRecord = {
       tabs: [tab('one')],
       active: { kind: 'tab', workspacePath: tab('gone').workspacePath },
     };
     writeWindows([record]);
-    flushLocation();
-    resetLocationCache();
+    await flushLocation();
+    await resetLocationCache();
 
     expect(readWindows()[0]?.active).toEqual({ kind: 'tab', workspacePath: tab('gone').workspacePath });
   });
@@ -128,18 +128,18 @@ describe('the windowed ordered set', () => {
     expect(readWindows()).toEqual([{ tabs: [tab('one')], active: { kind: 'home' } }]);
   });
 
-  it('leaves the current location alone when the windows change', () => {
+  it('leaves the current location alone when the windows change', async () => {
     setLocation({ kind: 'project', repoIdentity: REPO_ID });
     writeWindows([{ tabs: [tab('one')], active: { kind: 'home' } }]);
-    flushLocation();
-    resetLocationCache();
+    await flushLocation();
+    await resetLocationCache();
 
     expect(storedEnvelope().data).toMatchObject({ current: { kind: 'project', repoIdentity: REPO_ID } });
   });
 });
 
 describe('forgetting a Project location (ONL-2702)', () => {
-  it('removes only its tabs and active references across windows, preserving the current sibling', () => {
+  it('removes only its tabs and active references across windows, preserving the current sibling', async () => {
     const removed = tab('removed');
     const kept = { ...tab('kept'), repoIdentity: removed.repoIdentity };
     const other = tab('other');
@@ -153,6 +153,7 @@ describe('forgetting a Project location (ONL-2702)', () => {
     ]);
 
     forgetProjectLocation(removed.workspacePath);
+    await flushLocation();
 
     expect(storedEnvelope().data).toEqual({ current, windows: [
       { tabs: [other, kept], active: { kind: 'tab', workspacePath: kept.workspacePath } },
@@ -162,14 +163,15 @@ describe('forgetting a Project location (ONL-2702)', () => {
     ] });
   });
 
-  it('clears the legacy current field even after the window projection has already dropped its tab', () => {
+  it('clears the legacy current field even after the window projection has already dropped its tab', async () => {
     const removed = tab('legacy');
     const kept = tab('kept');
     setLocation({ kind: 'project', ...removed });
     writeWindows([{ tabs: [kept], active: { kind: 'home' } }]);
-    flushLocation();
+    await flushLocation();
 
     forgetProjectLocation(removed.workspacePath);
+    await flushLocation();
 
     expect(storedEnvelope().data).toEqual({
       current: { kind: 'projects' }, windows: [{ tabs: [kept], active: { kind: 'home' } }],
@@ -184,6 +186,7 @@ describe('forgetting a Project location (ONL-2702)', () => {
     writeWindows([staleWindow]);
 
     forgetProjectLocation(removed.workspacePath);
+    await flushLocation();
 
     const cleaned = { current: { kind: 'projects' }, windows: [{ tabs: [kept], active: { kind: 'home' } }] };
     expect(storedEnvelope().data).toEqual(cleaned);
@@ -195,11 +198,11 @@ describe('forgetting a Project location (ONL-2702)', () => {
     const keptWindow: WindowRecord = { tabs: [kept], active: { kind: 'tab', workspacePath: kept.workspacePath } };
     setLocation(current);
     writeWindows([keptWindow]);
-    flushLocation();
+    await flushLocation();
     expect(storedEnvelope().data).toEqual({ current, windows: [keptWindow] });
   });
 
-  it('uses pre-deletion spellings to remove canonical and lexical paths without prefix-matching a sibling', () => {
+  it('uses pre-deletion spellings to remove canonical and lexical paths without prefix-matching a sibling', async () => {
     const worktree = join(stateRoot, 'removed');
     mkdirSync(worktree);
     const alias = join(stateRoot, 'alias');
@@ -210,50 +213,52 @@ describe('forgetting a Project location (ONL-2702)', () => {
     const kept = { ...tab('kept'), workspacePath: `${alias}-kept` };
     setLocation({ kind: 'project', ...lexical });
     writeWindows([{ tabs: [lexical, canonical, kept], active: { kind: 'tab', workspacePath: `${alias}/.` } }]);
-    flushLocation();
+    await flushLocation();
     rmSync(worktree, { recursive: true, force: true });
 
     forgetProjectLocation(alias, spellings);
+    await flushLocation();
 
     expect(storedEnvelope().data).toEqual({
       current: { kind: 'projects' }, windows: [{ tabs: [kept], active: { kind: 'home' } }],
     });
   });
 
-  it('persists the removal across cache reset and allows a new Project to reuse that path', () => {
+  it('persists the removal across cache reset and allows a new Project to reuse that path', async () => {
     const removed = tab('reused');
     setLocation({ kind: 'project', ...removed });
     writeWindows([{ tabs: [removed], active: { kind: 'home' } }]);
     forgetProjectLocation(removed.workspacePath);
-    resetLocationCache();
+    await resetLocationCache();
 
     expect(readWindows()).toEqual([{ tabs: [], active: { kind: 'home' } }]);
     setLocation({ kind: 'project', ...removed });
-    flushLocation();
+    await flushLocation();
     expect(storedEnvelope().data).toMatchObject({ current: { kind: 'project', ...removed } });
   });
 
-  it('never overwrites future bytes, even when the older projection is cached and writers arrive late', () => {
+  it('never overwrites future bytes, even when the older projection is cached and writers arrive late', async () => {
     const removed = tab('future');
     setLocation({ kind: 'project', ...removed });
-    flushLocation();
+    await flushLocation();
     const bytes = '{"version":99,"data":{"futureLocation":"untouched"}}\n';
     writeFileSync(locationFile(), bytes);
 
     forgetProjectLocation(removed.workspacePath);
     setLocation({ kind: 'project', ...removed });
     writeWindows([{ tabs: [removed], active: { kind: 'home' } }]);
-    flushLocation();
+    await flushLocation();
 
     expect(readFileSync(locationFile(), 'utf8')).toBe(bytes);
     expect(quarantined()).toEqual([]);
   });
 
-  it('forgets a migrated v1 current location immediately', () => {
+  it('forgets a migrated v1 current location immediately', async () => {
     const removed = tab('migrated');
     storeVersion1({ kind: 'project', ...removed });
 
     forgetProjectLocation(removed.workspacePath);
+    await flushLocation();
 
     expect(storedEnvelope()).toEqual({ version: 2, data: { current: { kind: 'projects' }, windows: [] } });
   });

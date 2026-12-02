@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { EvaluateResult } from '@studio/events';
 import type { GuestImageResult, ThumbnailGuestDeps } from './cdp.js';
-import { captureFrame, captureFrameForThumbnail, evaluateInFrame, type OffPage } from './gate.js';
+import { captureFrame, captureFrameForThumbnail, evaluateInFrame, readFrame, type OffPage } from './gate.js';
 import type { FrameMirrorReader } from './mirror.js';
 
 it('admits only its own artifact URL and forwards the document-owned identity to both guest tools', async () => {
@@ -128,6 +128,14 @@ describe('the origin gate', () => {
 
 describe('a frame whose page the canvas is not showing', () => {
   const elsewhere: OffPage = { name: 'Settings' };
+
+  it('explains why live reads cannot use the fresh screenshot instance', async () => {
+    const result = await readFrame({ mirror: emptyMirror, docId: 'doc', frameId: 'frame-a', offPage: elsewhere, run: async () => { throw new Error('must not read'); } });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error('expected a refusal');
+    expect(result.reason).toContain('Live reads, evaluation and setup scripts are unavailable off-page');
+    expect(result.reason).toContain('capture_frame without setup_script');
+  });
 
   it('refuses a capture by naming the page, not by doubting the frame exists', async () => {
     const { ok, ran, reason } = await capture(mirrorWith('http://localhost:3000/', 7), elsewhere);

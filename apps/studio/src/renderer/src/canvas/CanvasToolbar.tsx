@@ -200,10 +200,11 @@ export function CanvasToolbar({
         : t('canvas.run.start');
 
   const preview = useToolPreview();
+  const { rootRef } = preview;
 
   return (
     <HStack
-      ref={preview.rootRef}
+      ref={rootRef}
       onPointerOver={preview.onEnter}
       onPointerLeave={preview.onLeave}
       onPointerDownCapture={preview.onPointerDown}
