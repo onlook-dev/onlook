@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from 'bun:test';
+import { afterEach, beforeEach, expect, mock, spyOn, test } from 'bun:test';
 
 interface Opened {
   abort: AbortController;
@@ -80,4 +80,24 @@ test('a probe given no cancel still answers from its own grace period', async ()
   expect(await probeConnection(5)).toEqual({ status: 'ok' });
   expect(opened).toHaveLength(1);
   expect(opened[0]?.abort.signal.aborted).toBe(true);
+});
+
+test('a probe that answers on its own takes back the cancel it registered', async () => {
+  const quit = new AbortController();
+  const added: unknown[] = [];
+  const removed: unknown[] = [];
+  const add = spyOn(quit.signal, 'addEventListener').mockImplementation((...args) => {
+    added.push(args[1]);
+  });
+  const remove = spyOn(quit.signal, 'removeEventListener').mockImplementation((...args) => {
+    removed.push(args[1]);
+  });
+  try {
+    expect(await probeConnection(5, quit.signal)).toEqual({ status: 'ok' });
+    expect(added).toHaveLength(1);
+    expect(removed).toEqual(added);
+  } finally {
+    add.mockRestore();
+    remove.mockRestore();
+  }
 });
