@@ -14,10 +14,10 @@ type Folded = Pick<AppResourcesSample, ResourceMeasure | `${ResourceMeasure}_${'
 function summarize(samples: readonly AppResourcesReading[]): AppResourcesSample {
   const folded = {} as Record<ResourceMeasure | `${ResourceMeasure}_${'min' | 'max'}`, number | null>;
   for (const measure of RESOURCE_MEASURES) {
-    const sorted = samples.flatMap((sample) => {
-      const value = sample[measure];
-      return value === null ? [] : [value];
-    }).sort((left, right) => left - right);
+    const sorted = samples
+      .map((sample) => sample[measure])
+      .filter((value): value is number => value !== null)
+      .sort((left, right) => left - right);
     const middle = Math.floor(sorted.length / 2);
     folded[measure] = sorted.length === 0 ? null : Math.round(sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!);
     folded[`${measure}_min`] = sorted[0] ?? null;

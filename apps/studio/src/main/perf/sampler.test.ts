@@ -91,6 +91,9 @@ describe('resource sample failures', () => {
       Object.defineProperty(process, 'platform', realPlatform);
       spawned.mockRestore();
     }
+  });
+
+  it('leaves its own ps process out of the reading', async () => {
     expect(await readPs(psCommand(null, '900000 1 10 0:01.00 /bin/ps\n900001 1 20 0:02.00 /bin/node'), 'darwin')).toEqual([
       { pid: 900001, ppid: 1, residentKb: 20, cpuSeconds: 2, exe: 'node' },
     ]);
