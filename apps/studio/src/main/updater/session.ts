@@ -26,7 +26,7 @@ function retryable(error: unknown): boolean {
   if (status !== undefined) return status >= 500 && status <= 599;
   const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
   if (typeof code === 'string' && ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE'].includes(code)) return true;
-  return error instanceof Error && (/^net::ERR_(?:CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|TIMED_OUT|NETWORK_CHANGED)\b/.test(error.message) || error.message === 'socket hang up');
+  return error instanceof Error && (/^net::ERR_(?:CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|CONNECTION_TIMED_OUT|TIMED_OUT|NETWORK_CHANGED|CONTENT_LENGTH_MISMATCH)\b/.test(error.message) || error.message === 'socket hang up');
 }
 
 export interface NativeStageEmitter {

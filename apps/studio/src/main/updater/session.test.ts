@@ -86,7 +86,7 @@ function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => P
 }
 
 describe('the real updater event sequence', () => {
-  for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_TIMED_OUT', 'socket hang up']) {
+  for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT (-118)', 'net::ERR_CONTENT_LENGTH_MISMATCH (-1)', 'socket hang up']) {
     it(`finishes an interrupted update download after ${message}`, async () => {
       const delays: number[] = [];
       const test = fixture(true, async (delay) => { delays.push(delay); });
@@ -149,6 +149,52 @@ describe('the real updater event sequence', () => {
       expect(test.reports).toHaveLength(1);
     });
   }
+
+  it('fails a checksum mismatch at once even when a truncated download was retried', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    const truncated = new Error('net::ERR_CONTENT_LENGTH_MISMATCH (-1)');
+    const mismatch = new Error('sha512 checksum mismatch, expected 7dfc1a, got 2b90e4');
+    const attempted: Error[] = [];
+    test.updater.downloadUpdate = async () => {
+      const error = attempted.length === 0 ? truncated : mismatch;
+      attempted.push(error);
+      test.updater.emit('error', error);
+      throw error;
+    };
+    await test.session.check();
+    expect(attempted).toEqual([truncated, mismatch]);
+    expect(delays).toEqual([1000]);
+    expect(test.reports.map((report) => report.stage)).toEqual(['download']);
+    expect(test.reports[0]?.error).toBe(mismatch);
+    expect(test.seen.some((state) => state.status === 'downloaded')).toBe(false);
+  });
+
+  it('finishes an interrupted update check after net::ERR_CONNECTION_TIMED_OUT', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    const feed = test.updater.checkForUpdates;
+    let attempts = 0;
+    test.updater.checkForUpdates = async () => {
+      attempts += 1;
+      if (attempts < 3) {
+        const error = new Error('net::ERR_CONNECTION_TIMED_OUT (-118)');
+        test.updater.emit('error', error);
+        throw error;
+      }
+      return feed();
+    };
+    test.updater.downloadUpdate = async () => {
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    await test.session.check();
+    test.nativeUpdater.emit('update-downloaded');
+    expect(attempts).toBe(3);
+    expect(delays).toEqual([1000, 2000]);
+    expect(test.reports).toEqual([]);
+    expect(test.machine.current()).toEqual({ status: 'downloaded', version: '1.2.3' });
+  });
 
   it('keeps one download owner while a reset retry waits and adopts an explicit check', async () => {
     let release: (() => void) | undefined;
