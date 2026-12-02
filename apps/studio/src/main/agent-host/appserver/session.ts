@@ -306,6 +306,9 @@ export class AppServerSession implements AgentBackend {
   }
 
   open(): void {
+    // Above the refusal below, so a missing install and a broken one show the same screen (ONL-2925).
+    // First of all, so the saved rows are the session's leading rows and the next save appends (ONL-3441).
+    this.restoreTranscript();
     this.log.push({
       type: 'session.started',
       cwd: this.cwd,
@@ -315,9 +318,6 @@ export class AppServerSession implements AgentBackend {
     });
     // The renderer refuses to send until a connection is reported.
     this.opts.onConnection({ status: 'ok', harness: 'codex' });
-
-    // Above the refusal below, so a missing install and a broken one show the same screen (ONL-2925).
-    this.restoreTranscript();
     this.log.push({ type: 'session.settings', connectors: null });
     if (this.opts.setupProblem !== undefined) {
       if (this.restored === undefined && this.opts.workspace) this.welcome(this.opts.workspace);
@@ -346,14 +346,6 @@ export class AppServerSession implements AgentBackend {
     if (thread === undefined) return;
     this.restored = thread;
     this.log.restore(rows);
-    // Re-announced: the restored stream carries its own stale `session.started`.
-    this.log.push({
-      type: 'session.started',
-      cwd: this.cwd,
-      model: this.opts.model,
-      harnessId: 'codex',
-      permissionMode: APPSERVER_SANDBOX,
-    });
   }
 
   async unsubscribeThread(timeoutMs = 10_000): Promise<unknown> {
@@ -1124,6 +1116,7 @@ export class AppServerSession implements AgentBackend {
       if (marked !== true) this.log.push({ type: 'session.boundary', message, threadId: lost });
     } else if (!resumed) {
       clearTranscript(this.cwd, 'appserver', this.log.events);
+      this.log.forgetStoredRows();
       // GC, not a workspace delete: the Claude drawer may still reference these images (ONL-2124).
       scheduleGc();
       if (this.opts.workspace) this.welcome(this.opts.workspace);

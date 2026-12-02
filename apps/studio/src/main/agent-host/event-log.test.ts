@@ -1094,3 +1094,37 @@ it('answers a late tool-call update the same way before and after a turn starts'
   expect(rowsAfterEnd(false).map(row => row.type)).toEqual(['tool.update']);
   expect(rowsAfterEnd(true)).toEqual(rowsAfterEnd(false));
 });
+
+it('keeps a tool call the restore canceled terminal when the session replays it', () => {
+  const log = new EventLog({ sessionId: 'resumed', cwd: CWD, emit: () => {} });
+  log.restore([
+    { type: 'message.user', turnId: 't1', text: 'Read the card.', sessionId: 'old', seq: 1, eventId: 'e1', ts: 1 },
+    { type: 'tool.start', toolCallId: 'call', name: 'Write', kind: 'write', status: 'in_progress', title: 'Write', input: { file_path: '/tmp/card.tsx' }, source: 'assistant', sessionId: 'old', seq: 2, eventId: 'e2', ts: 2 },
+  ] as StudioEvent[]);
+  expect(log.events.at(-1)).toMatchObject({ type: 'tool.end', status: 'canceled' });
+  expect(log.hasEnded('call')).toBe(true);
+  const settled = log.events.length;
+  // The resumed session replays the same call: the row the restore closed must not open again.
+  expect(log.ensureToolStart('call', 'Write', { file_path: '/tmp/card.tsx', content: 'a file body' }, 'in_progress', { source: 'assistant' })).toBe(false);
+  // The call is still known by name, so the announce drops the body it carries.
+  expect(JSON.stringify(log.events)).not.toContain('a file body');
+  log.endTool('call', 'completed');
+  expect(log.events.slice(settled).map(row => row.type)).toEqual(['tool.update']);
+  const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+  expect(calls).toMatchObject([{ toolCallId: 'call', status: 'canceled' }]);
+});
+
+it('does not restart a tool call the restored chat already finished', () => {
+  const log = new EventLog({ sessionId: 'resumed', cwd: CWD, emit: () => {} });
+  log.restore([
+    { type: 'tool.start', toolCallId: 'call', name: 'Write', kind: 'write', status: 'in_progress', title: 'Write', input: { file_path: '/tmp/card.tsx' }, source: 'assistant', sessionId: 'old', seq: 1, eventId: 'e1', ts: 1 },
+    { type: 'tool.end', toolCallId: 'call', status: 'completed', sessionId: 'old', seq: 2, eventId: 'e2', ts: 2 },
+  ] as StudioEvent[]);
+  const settled = log.events.length;
+  expect(log.hasEnded('call')).toBe(true);
+  expect(log.ensureToolStart('call', 'Write', { file_path: '/tmp/card.tsx', content: 'a file body' }, 'in_progress', { source: 'assistant' })).toBe(false);
+  expect(log.events.slice(settled).map(row => row.type)).toEqual(['tool.update']);
+  expect(JSON.stringify(log.events)).not.toContain('a file body');
+  const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+  expect(calls).toMatchObject([{ toolCallId: 'call', status: 'completed' }]);
+});

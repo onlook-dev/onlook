@@ -71,13 +71,13 @@ export function appendJournal(path: string, length: number, record: Omit<Journal
 }
 
 export interface CompletedRows {
-  /** How far the events were consumed into settled rows; a row after it can still move. */
+  /** How far the events were consumed into settled rows; a row after it can still move (ONL-3441). */
   through: number;
   /** Rows nothing can move: the chat's own durable prefix. */
   events: StudioEvent[];
-  /** The rows after it, written so a completed row is durable while a block above it is open. */
+  /** The rows to write along with them, so a completed row is durable while a block above it is open. */
   provisional: StudioEvent[];
-  /** How many of those are completed rows rather than the open blocks' own text. */
+  /** How many of those are completed rows rather than an open block's own text. */
   stranded: number;
 }
 
@@ -105,20 +105,25 @@ export function completedPrefix(events: readonly StudioEvent[], from: number): C
     if (open.size === 0) { through = index + 1; count = rows.length; }
   }
   const provisional = rows.slice(count);
-  // Every open block's own start row sits here too, and it is no more durable than its chunks.
+  // An open block's own start row sits here too, and it is no more durable than its chunks (ONL-3441).
   const stranded = provisional.length - open.size;
-  // The open block's text as a finished row, so the rows behind it keep the order they will settle in.
-  for (const [blockId, block] of open) {
-    provisional.push({
-      type: block.start.type === 'thinking.start' ? 'thinking.end' : 'text.end',
-      blockId,
-      text: block.text,
-      sessionId: block.start.sessionId,
-      ...(block.start.cwd === undefined ? {} : { cwd: block.start.cwd }),
-      ...(block.start.eventId === undefined ? {} : { eventId: `${block.start.eventId}-held` }),
-      seq: ++lastSeq,
-      ts: block.start.ts,
-    } as StudioEvent);
+  if (stranded === 0) {
+    // Nothing behind them to make durable, so the open blocks stay where their chunks are.
+    provisional.length = 0;
+  } else {
+    // Each open block's text as a finished row, so the rows behind it keep the order they settle in.
+    for (const [blockId, block] of open) {
+      provisional.push({
+        type: block.start.type === 'thinking.start' ? 'thinking.end' : 'text.end',
+        blockId,
+        text: block.text,
+        sessionId: block.start.sessionId,
+        ...(block.start.cwd === undefined ? {} : { cwd: block.start.cwd }),
+        ...(block.start.eventId === undefined ? {} : { eventId: `${block.start.eventId}-held` }),
+        seq: ++lastSeq,
+        ts: block.start.ts,
+      } as StudioEvent);
+    }
   }
   rows.length = count;
   return { through, events: rows, provisional, stranded };

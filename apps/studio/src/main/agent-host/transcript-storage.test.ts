@@ -1014,3 +1014,60 @@ it('answers incomplete roots for future sources, malformed stores and unlistable
   writeFileSync(join(root, 'transcripts'), 'not a directory');
   expect(new TranscriptStorage(root).rootsComplete()).toBe(false);
 });
+
+it('folds every journal it can when one Project cannot be written', () => {
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, rows(2), 1);
+  storage.patch(other, 'claude', 0, rows(3), 2);
+  storage.flush();
+  expect(existsSync(`${transcriptFilePath(root, other)}l`)).toBe(true);
+  // A file from a build this one does not know: its own Project is read-only, the one beside it is not.
+  writeFileSync(transcriptFilePath(root, project), JSON.stringify({ version: 99, data: { cwd: project, byHarness: {} } }));
+  expect(() => storage.settle()).toThrow('newer');
+  expect(existsSync(`${transcriptFilePath(root, other)}l`)).toBe(false);
+  expect(readWithoutJournal(transcriptFilePath(root, other))).toEqual(rows(3));
+});
+
+it('keeps a prompt sent while two blocks are open, and settles both later', () => {
+  const storage = new TranscriptStorage(root);
+  storage.patch(project, 'claude', 0, [
+    { type: 'text.start', seq: 1, blockId: 'a' },
+    { type: 'thinking.start', seq: 2, blockId: 'b' },
+    { type: 'text.delta', seq: 3, blockId: 'a', delta: 'half an answer' },
+    { type: 'thinking.delta', seq: 4, blockId: 'b', delta: 'half a thought' },
+    { type: 'message.user', seq: 5, turnId: 't1', text: 'Also widen the header.' },
+  ] as StudioEvent[], 1);
+  storage.flush();
+  const held = new TranscriptStorage(root).read(project, 'claude');
+  expect(held.map(event => event.type)).toEqual(['text.start', 'thinking.start', 'message.user', 'text.end', 'thinking.end']);
+  expect(held.at(-2)).toMatchObject({ type: 'text.end', text: 'half an answer' });
+  expect(held.at(-1)).toMatchObject({ type: 'thinking.end', text: 'half a thought' });
+  storage.patch(project, 'claude', 5, [
+    { type: 'text.end', seq: 6, blockId: 'a', text: 'a whole answer' },
+    { type: 'thinking.end', seq: 7, blockId: 'b', text: 'a whole thought' },
+  ] as StudioEvent[], 2);
+  storage.flush();
+  // The record under them replaces the held rows rather than adding to them.
+  const settled = new TranscriptStorage(root).read(project, 'claude');
+  expect(settled.map(event => event.type)).toEqual(['text.start', 'thinking.start', 'message.user', 'text.end', 'thinking.end']);
+  expect(settled.at(-2)).toMatchObject({ text: 'a whole answer' });
+  expect(settled.at(-1)).toMatchObject({ text: 'a whole thought' });
+});
+
+it('folds the journal into the checkpoint before it outgrows the chat', () => {
+  const storage = new TranscriptStorage(root);
+  const journal = `${transcriptFilePath(root, project)}l`;
+  const sizes: number[] = [];
+  for (let turn = 1; turn <= 12; turn += 1) {
+    storage.patch(project, 'claude', turn - 1, [{
+      type: 'message.user', seq: turn, turnId: `t${String(turn)}`, text: 'a line of the conversation. '.repeat(4_000),
+    } as StudioEvent], turn);
+    storage.flush();
+    sizes.push(existsSync(journal) ? statSync(journal).size : 0);
+  }
+  // Folded at least once on the way, and never allowed to reach twice its bound.
+  expect(sizes.slice(1).includes(0)).toBe(true);
+  expect(Math.max(...sizes)).toBeLessThan(2 << 20);
+  expect(new TranscriptStorage(root).read(project, 'claude')).toHaveLength(12);
+  expect(readWithoutJournal(transcriptFilePath(root, project)).length).toBeGreaterThan(0);
+});

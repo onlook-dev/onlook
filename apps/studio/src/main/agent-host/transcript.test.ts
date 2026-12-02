@@ -359,3 +359,57 @@ it('folds a chat saved in the old format off the thread the chat runs on', async
   expect((JSON.parse(readFileSync(path, 'utf8')) as { version: number }).version).toBe(1);
   expect(new TranscriptStorage(root).read(canonicalPath(project), 'claude')).toHaveLength(121);
 });
+
+it('writes the whole session again after the chat it restored is cleared', async () => {
+  const errors: string[] = [];
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), error => errors.push(error));
+  try {
+    client.write(project, 'claude', rows(4));
+    await client.flush();
+    const restored = await client.readRestore(project, 'claude');
+    const log = new EventLog({ sessionId: 'cleared', cwd: project, emit: () => {} });
+    log.restore(restored);
+    expect(log.storedRows).toBe(4);
+    client.clear(project, 'claude', log.events);
+    log.forgetStoredRows();
+    log.push({ type: 'message.user', turnId: 't1', text: 'A brand new chat.' });
+    client.write(project, 'claude', log.events, log.storedRows);
+    await client.flush();
+    // Nothing is saved under those rows any more, so the save writes the session rather than a suffix.
+    expect(errors).toEqual([]);
+    expect(client.read(project, 'claude')).toHaveLength(log.events.length);
+  } finally { await client.close(); }
+});
+
+it('reports a chat it could not read instead of passing it off as empty', async () => {
+  const errors: string[] = [];
+  mkdirSync(join(root, 'transcripts'), { recursive: true });
+  const path = transcriptFilePath(root, canonicalPath(project));
+  writeFileSync(path, JSON.stringify({ version: 99, data: { cwd: canonicalPath(project), byHarness: {} } }));
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), error => errors.push(error));
+  try {
+    expect(await client.readRestore(canonicalPath(project), 'claude')).toEqual([]);
+    expect(errors.some(error => error.includes('newer'))).toBe(true);
+    expect(client.status().readOnlyProjects).toEqual([canonicalPath(project)]);
+  } finally { await client.close().catch(() => undefined); }
+});
+
+it('saves a session that opened before it restored, leading row and all', async () => {
+  const client = new TranscriptClient(root, new URL('./transcript-worker.ts', import.meta.url), error => { throw new Error(error); });
+  try {
+    client.write(project, 'claude', rows(3));
+    await client.flush();
+    const restored = await client.readRestore(project, 'claude');
+    const log = new EventLog({ sessionId: 'reopened', cwd: project, emit: () => {} });
+    // A prompt typed during startup sits above the conversation it continues (ONL-2925).
+    log.push({ type: 'message.user', turnId: 't1', text: 'Carry on where we left off.' });
+    log.restore(restored);
+    // The saved rows are no longer this session's leading rows, so the save rewrites rather than appends.
+    expect(log.storedRows).toBe(0);
+    client.write(project, 'claude', log.events, log.storedRows);
+    await client.flush();
+    const saved = client.read(project, 'claude');
+    expect(saved).toHaveLength(log.events.length);
+    expect(saved[0]).toMatchObject({ type: 'message.user', text: 'Carry on where we left off.' });
+  } finally { await client.close(); }
+});

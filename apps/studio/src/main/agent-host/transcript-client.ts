@@ -151,43 +151,41 @@ export class TranscriptClient {
     }
   }
 
+  private unreadable(cwd: string, error: unknown): StudioEvent[] {
+    if (error instanceof Error && error.message.includes('newer')) this.readOnly.add(cwd);
+    return [];
+  }
+
   read(cwd: string, harness: SessionHarness): StudioEvent[] {
-    const key = transcriptKey(cwd, harness);
-    const cached = this.snapshots.get(key);
+    const cached = this.snapshots.get(transcriptKey(cwd, harness));
     if (cached !== undefined) return cached.events.slice();
     try {
-      const events = this.sync({ kind: 'read', cwd, harness }) as StudioEvent[];
-      return events.slice();
+      return (this.sync({ kind: 'read', cwd, harness }) as StudioEvent[]).slice();
     } catch (error) {
-      if (error instanceof Error && error.message.includes('newer')) this.readOnly.add(cwd);
-      return [];
+      return this.unreadable(cwd, error);
     }
   }
 
-  /**
-   * The restored rows are the saved rows, so the save that follows them appends instead of
-   * rewriting the chat the launch just read (ONL-3441).
-   */
-  private adopt(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored: number): Snapshot | undefined {
-    if (stored <= 0 || stored > events.length) return undefined;
-    const snapshot: Snapshot = {
-      cwd, harness, events: events.slice(0, stored), source: events,
-      phase: 'ready', revision: 0, delivery: Promise.resolve(),
-    };
-    this.snapshots.set(transcriptKey(cwd, harness), snapshot);
-    return snapshot;
-  }
-
-  /** Off the calling thread: a chat saved by an older build is folded and rewritten here, not there (ONL-3441). */
+  /** Off the calling thread: a chat saved by an older build is folded and rewritten there, not here (ONL-3441). */
   async readRestore(cwd: string, harness: SessionHarness): Promise<StudioEvent[]> {
     const cached = this.snapshots.get(transcriptKey(cwd, harness));
     if (cached !== undefined) return cached.events.slice();
     try {
       return (await this.post({ kind: 'read', cwd, harness }) as StudioEvent[]).slice();
     } catch (error) {
-      if (error instanceof Error && error.message.includes('newer')) this.readOnly.add(cwd);
-      return [];
+      // `post` reports nothing of its own, and a chat that failed to load must not pass for empty.
+      this.failed(error instanceof Error ? error.message : 'transcript read failed');
+      return this.unreadable(cwd, error);
     }
+  }
+
+  /** The restored rows are the saved rows, so the save that follows them appends (ONL-3441). */
+  private adopted(cwd: string, harness: SessionHarness, events: readonly StudioEvent[], stored: number): Snapshot | undefined {
+    if (stored <= 0 || stored > events.length) return undefined;
+    return {
+      cwd, harness, events: events.slice(0, stored), source: events,
+      phase: 'ready', revision: 0, delivery: Promise.resolve(),
+    };
   }
 
   all(): Record<string, StudioEvent[]> {
@@ -229,7 +227,7 @@ export class TranscriptClient {
       this.failed(error instanceof Error ? error.message : 'transcript worker could not start');
     }
     const key = transcriptKey(cwd, harness);
-    const held = this.snapshots.get(key) ?? this.adopt(cwd, harness, events, stored);
+    const held = this.snapshots.get(key) ?? this.adopted(cwd, harness, events, stored);
     if (held !== undefined && held.source !== events) this.retired.add(held.source);
     const previous = held?.events ?? [];
     let start = previous.length;

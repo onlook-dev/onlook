@@ -48,7 +48,7 @@ type ToolCall = {
   approvalOnly: boolean;
 } & (
   | { phase: 'provisional' | 'active' | 'ending'; input: unknown; presentation: ReturnType<EventPresentation['present']>; startedAt?: number; waitedMs: number }
-  | { phase: 'ended'; outcome: ToolStatus | 'sign-in' }
+  | { phase: 'ended' }
 );
 
 function replayToolInput(name: string | undefined, input: unknown): unknown {
@@ -186,13 +186,12 @@ export class EventLog {
   readonly events: StudioEvent[] = [];
   readonly sessionId: string;
   readonly cwd: string;
-  /** How many leading rows the transcript already holds, so a save appends under them. */
-  storedRows = 0;
 
   private readonly emit: (event: StudioEvent) => void;
   private readonly presentation: EventPresentation;
   private readonly keepRaw: boolean;
   private restoring = false;
+  private stored = 0;
   private seq = 0;
   private eventCounter = 0;
   /** `firstDelta` is where this block's rows start, so ending it folds them without rescanning the session. */
@@ -258,6 +257,12 @@ export class EventLog {
 
   get isRestoringTranscript(): boolean { return this.restoring; }
 
+  /** How many leading rows the transcript already holds, so a save appends under them (ONL-3441). */
+  get storedRows(): number { return this.stored; }
+
+  /** Nothing of this session is saved any more, so the next save writes all of it. */
+  forgetStoredRows(): void { this.stored = 0; }
+
   since(sinceSeq?: number): StudioEvent[] {
     if (sinceSeq == null) return [...this.events];
     return this.events.filter((e) => e.seq > sinceSeq);
@@ -267,9 +272,9 @@ export class EventLog {
   restore(rows: readonly StudioEvent[]): void {
     this.restoring = true;
     const folded = compactCompletedBlocks(rows);
-    // Only rows that came back as they were saved: a fold drops some, so the save that follows has to
-    // rewrite the chat rather than append to it (ONL-3441).
-    this.storedRows = folded.length === rows.length ? rows.length : 0;
+    // Only a bare session whose rows came back as they were saved: anything else makes the leading rows
+    // something other than the saved ones, and the save that follows has to rewrite (ONL-3441).
+    this.stored = this.events.length === 0 && folded.length === rows.length ? rows.length : 0;
     try { this.restoreRows(folded); }
     finally { this.restoring = false; }
   }
@@ -308,7 +313,7 @@ export class EventLog {
       if (full.type === 'tool.start') open.set(full.toolCallId, { name: full.name, kind: full.kind });
       if (full.type === 'tool.end') {
         open.delete(full.toolCallId);
-        this.terminalToolCalls.set(full.toolCallId, { name: toolNames.get(full.toolCallId) ?? 'unknown', outcome: full.status });
+        this.noteTerminalCall(full.toolCallId, full.status, toolNames.get(full.toolCallId));
       }
       if (full.type === 'message.user' && full.delivery !== undefined && full.messageId !== undefined) unsettled.add(full.messageId);
       if (full.type === 'message.delivery') unsettled.delete(full.messageId);
@@ -319,6 +324,8 @@ export class EventLog {
     }
     // A row persisted open would spin forever; nothing in this session ends it.
     for (const [toolCallId, { name, kind }] of open) {
+      // Named before its row, which is what carries the name into the terminal registry (ONL-3441).
+      this.noteTerminalCall(toolCallId, 'canceled', name);
       this.push({
         type: 'tool.end',
         toolCallId,
@@ -327,6 +334,11 @@ export class EventLog {
         resultLanguage: this.presentation.resultLanguage(kind, name),
       });
     }
+  }
+
+  /** Every terminal row, however it reached the log: restored, synthesised by a restore, or written by `endTool` (ONL-3441). */
+  private noteTerminalCall(toolCallId: string, outcome: ToolStatus | 'sign-in', name?: string): void {
+    this.terminalToolCalls.set(toolCallId, { name: name ?? this.toolName(toolCallId) ?? 'unknown', outcome });
   }
 
   /** An open block holds its chunks and reaches no transcript, so nothing that stops a turn may leave one open (ONL-3441). */
@@ -705,9 +717,9 @@ export class EventLog {
     },
   ): boolean {
     const call = this.toolCalls.get(toolCallId);
-    const outcome = call?.phase === 'ended' ? call.outcome : call === undefined ? this.terminalToolCalls.get(toolCallId)?.outcome : undefined;
-    // A row the chat already shows never starts again: whatever phase the call is in, and whether or
-    // not a turn began since, a later announce only refreshes that row (ONL-3441).
+    const outcome = this.terminalToolCalls.get(toolCallId)?.outcome;
+    const gathering = call?.phase === 'provisional' || call?.phase === 'active';
+    // A row the chat already shows never starts again: a later announce only refreshes it (ONL-3441).
     if (call !== undefined || outcome !== undefined) {
       if (outcome === 'sign-in') return false;
       if (opts.provisional) return false;
@@ -715,8 +727,7 @@ export class EventLog {
       // first real one after a provisional row, and never after `tool.end` (it resurrects a canceled row).
       const claimsLifecycle = call?.phase === 'provisional';
       const refreshed = this.presentTool(name, input);
-      // Only a call still gathering its input takes the announce; one whose outcome is decided keeps it.
-      if (call?.phase === 'provisional' || call?.phase === 'active') {
+      if (gathering) {
         this.toolCalls.set(toolCallId, { ...call, phase: 'active', startedAt: call.startedAt ?? Date.now(), input, presentation: refreshed });
         if (FRAME_INSPECTION_TOOLS.has(refreshed.name)) this.tallyCounts.attemptedFrameInspection = true;
         if (this.toolCallKinds.has(toolCallId)) this.classifyToolCall(toolCallId, refreshed.name);
@@ -729,9 +740,7 @@ export class EventLog {
         input,
         title: refreshed.title,
         target: refreshed.target,
-        fileChanges: call?.phase === 'provisional' || call?.phase === 'active'
-          ? this.fileChangesFor(toolCallId, name, input)
-          : toolFileChanges(name, input, this.cwd),
+        fileChanges: gathering ? this.fileChangesFor(toolCallId, name, input) : toolFileChanges(name, input, this.cwd),
       });
       return false;
     }
@@ -804,8 +813,8 @@ export class EventLog {
         ...extra,
       });
     } finally {
-      this.toolCalls.set(toolCallId, { phase: 'ended', name, approvalOnly: call?.approvalOnly ?? false, outcome: signInMessage === undefined ? status : 'sign-in' });
-      this.terminalToolCalls.set(toolCallId, { name, outcome: signInMessage === undefined ? status : 'sign-in' });
+      this.toolCalls.set(toolCallId, { phase: 'ended', name, approvalOnly: call?.approvalOnly ?? false });
+      this.noteTerminalCall(toolCallId, signInMessage === undefined ? status : 'sign-in', name);
       this.fileChanges.delete(toolCallId);
       for (const [slot, block] of this.toolBlocks) if (block.toolCallId === toolCallId) this.toolBlocks.delete(slot);
     }

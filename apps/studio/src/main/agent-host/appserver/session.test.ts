@@ -914,6 +914,30 @@ describe('a runtime upgrade during project startup', () => {
     expect(texts).toEqual(['Make the hero two columns', 'Keep this project working']);
   });
 
+  it('opens a restored conversation above its own session row, so the next save appends', () => {
+    const cwd = mkdtempSync(join(scratch, 'restore-adopt-cwd-'));
+    rememberAppServerThread(cwd, 'thread-1');
+    const wire = fakeWire((method) => (method === 'thread/resume' ? { thread: { id: 'thread-1' } } : HANDSHAKE(method)));
+    const emitted: StudioEvent[] = [];
+    const saved = savedConversation(cwd);
+    const session = new AppServerSession({
+      cwd,
+      codexRoot,
+      captureRoot: mkdtempSync(join(scratch, 'restore-adopt-capture-')),
+      restoredEvents: saved,
+      connect: wire.connect,
+      onEvent: (event) => emitted.push(event),
+      onState: () => undefined,
+      onConnection: () => undefined,
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    // The saved rows are the session's leading rows, so the save that follows appends under them (ONL-3441).
+    expect(session.storedRows).toBe(saved.length);
+    expect(emitted.slice(0, saved.length).map((event) => event.type)).toEqual(saved.map((event) => event.type));
+    expect(session.events.slice(saved.length).map((event) => event.type)).toEqual(['session.started', 'session.settings']);
+  });
+
   it('keeps the saved conversation on screen when codex refuses to resume it, and says so', async () => {
     const cwd = mkdtempSync(join(scratch, 'refused-resume-cwd-'));
     const { emitted } = await refusedResume(cwd, 'thread-1', [...savedConversation(cwd), ...failedLastTurn(cwd)]);
