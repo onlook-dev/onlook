@@ -219,8 +219,6 @@ function measureGpu(): void {
 }
 
 function measureLaunchEnvironment(): void {
-  app.on('gpu-info-update', measureGpu);
-  measureGpu();
   void checkLaunchEnvironment({
     platform: hostPlatform(), release: release(), arch: process.arch,
     env: userEnv,
@@ -344,6 +342,8 @@ void app.whenReady().then(() => {
   setCrashContextRecorder(updateRunningContext);
   prepareTelemetry();
   bootStep('identity');
+  app.on('gpu-info-update', measureGpu);
+  measureGpu();
   app.once('will-quit', () => {
     app.removeListener('gpu-info-update', measureGpu);
     gpuTelemetry.stop();

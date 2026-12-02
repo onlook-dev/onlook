@@ -146,6 +146,43 @@ describe('window boot orchestration', () => {
     expect(boot.events.eventNames()).toEqual([]);
   });
 
+  it('ignores cancelled window callbacks while its replacement becomes ready', async () => {
+    const launch = createBootRun();
+    const completions: unknown[] = [];
+    const owners: number[] = [];
+    const window = () => {
+      const source = {};
+      const controller = new AbortController();
+      let report = (_source: unknown): void => {};
+      const paints: (() => void)[] = [];
+      const waiting = watchWindowBoot(launch, {
+        sources: [source], signal: controller.signal, startedAt: 0, timeoutMs: 10_000,
+        onReport: (listener) => { report = listener; return () => {}; },
+        onPaint: (listener) => { paints.push(listener); return () => {}; },
+        onRendererGone: () => () => {},
+        show: (_outcome, run) => { owners.push(run.id); },
+        afterShow: () => {}, step: () => {},
+        completed: (timing) => { completions.push(timing); },
+      });
+      return { controller, waiting, report: () => report(source), paint: () => { for (const listener of paints) listener(); } };
+    };
+    const original = window();
+    original.controller.abort();
+    expect(await original.waiting).toBe('cancelled');
+    const replacement = window();
+    original.report();
+    original.paint();
+    expect(owners).toEqual([]);
+    replacement.report();
+    expect(owners).toEqual([]);
+    replacement.paint();
+    expect(await replacement.waiting).toBe('reported');
+    expect(owners).toHaveLength(1);
+    expect(owners[0]).not.toBe(launch.id);
+    expect(completions).toEqual([]);
+    replacement.controller.abort();
+  });
+
   it('reveals on renderer death without claiming a completed boot', async () => {
     const boot = fixture();
     const waiting = boot.start();
