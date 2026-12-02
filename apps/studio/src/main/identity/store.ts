@@ -130,7 +130,7 @@ export function writeIdentity(identity: ProviderIdentity): ProviderIdentity {
   const next: StudioIdentity = { ...neutral, email: neutral.email.trim().toLowerCase() };
   if (!canWriteStateFile(legacyPath(), 1) || !canWriteStateFile(accountPath(), 1)) throw new Error('identity_version_unsupported');
   // Legacy first: a write torn between the two leaves the pair the read already settles in the legacy file's favour.
-  writeStateFile(legacyPath(), 1, vendorIdentity(next));
+  writeStateFile(legacyPath(), 1, vendorIdentity(next), { pretty: true });
   writeStateFile(accountPath(), 1, { identity: next, mirrored: true } satisfies AccountRecord);
   cache = next;
   return usesVendorNames(identity) ? vendorIdentity(next) : next;

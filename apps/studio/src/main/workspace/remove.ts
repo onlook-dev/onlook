@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { releaseAgentWorkspace } from '../agent-host/index.js';
 import { closeCanvas } from '../canvas/index.js';
+import { flushAllDomains } from '../state/store.js';
 import { log } from '../log/index.js';
 import { serverHost } from '../server/index.js';
 import { appSweepDeps, sweepWorktree } from '../server/sweep.js';
@@ -128,6 +129,7 @@ export async function teardownProject(
     const soleOnDisk = bucket !== undefined && bucketHoldsOnlyItsRepo(bucket);
     if (soleOnDisk && projectsOfRepo(record.repoIdentity).length <= 1) await erase(bucket.identityDir);
     forgetProjectState(spellings[0]!, spellings);
+    await flushAllDomains();
   } catch (err) {
     logger.error('removing a project did not finish; the card stays', { error: err });
     return { ok: false, reason: 'folder-remains', detail: String(err) };
