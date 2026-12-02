@@ -99,9 +99,11 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
       } catch (error) {
         ignoreRefusal('canvas', 'frame activity')(error);
         if (!owns(revision)) return;
-        // A refusal is no answer either, so a picture already on the wake's clock runs its wait down (ONL-3414).
-        transition({ kind: 'paint-missing', now: Date.now() });
-        schedule(idle ? 5000 : 1000);
+        const now = Date.now();
+        if (!idle && !useCameraMotion.getState().moving) transition({ kind: 'load', phase: loadPhase, now });
+        const waiting = transition({ kind: 'paint-missing', now });
+        const retry = idle ? 5000 : 1000;
+        schedule(Math.min(retry, idlePictureWaitLeft(waiting, now) ?? retry));
       }
     };
     const ready = (): void => {
