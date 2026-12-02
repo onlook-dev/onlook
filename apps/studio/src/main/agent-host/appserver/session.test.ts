@@ -225,7 +225,7 @@ it('saves the reply a session closed mid-stream', async () => {
     wire.frame({ method: 'item/agentMessage/delta', params: { itemId: 'item-1', delta: 'Renaming the header now.' } });
     client.write(session.cwd, 'appserver', session.events);
     await client.flush();
-    // An open block is volatile, so nothing of the reply is saved while it streams.
+    // An open block is volatile: its own chunks reach the save only once the block ends.
     expect(client.read(session.cwd, 'appserver').some(event => event.type === 'text.end')).toBe(false);
     await session.close();
     client.write(session.cwd, 'appserver', session.events);

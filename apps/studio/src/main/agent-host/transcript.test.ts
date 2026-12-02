@@ -306,7 +306,7 @@ it('hands a force-quit chat to a build that reads only the checkpoint', async ()
   await flushTranscripts();
 
   const seen = readWithoutJournal(path);
-  // Every finished row, and nothing of the reply still streaming: its chunks were never durable.
+  // Every row that finished, and none of the open block's chunks: those were never durable.
   expect(seen.map(event => event.type)).toEqual([
     'turn.started', 'message.user', 'text.start', 'text.end', 'tool.start', 'tool.end', 'message.user',
   ]);
