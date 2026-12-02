@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron';
 import type { FrameIdleResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
+import { log } from '../log/index.js';
 import { everyWebContents } from './guests.js';
 import { rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
 import { whenGuestPainted } from './picture.js';
@@ -168,11 +169,11 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
   const release = (): boolean => {
     const owner = freeze;
     if (owner === undefined) return true;
-    freeze = undefined;
-    shared = false;
     let refused = false;
     if (!rendererGone && !guest.isDestroyed() && guest.debugger.isAttached()) {
       try {
+        // Cleared first: the detach below reaches the listener on this stack, which must find no owner.
+        freeze = undefined;
         guest.debugger.detach();
       } catch {
         // A renderer gone reads attached and throws here, but one still suspended is still frozen (ONL-3455).
@@ -180,9 +181,13 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
       }
     }
     if (refused) {
+      // The remembered sharing stands with it: a fresh edge every pass would schedule a wake every pass.
       freeze = owner;
+      log('frames').warn('frame renderer kept its freeze');
       return false;
     }
+    freeze = undefined;
+    shared = false;
     owner.stopWatching();
     return true;
   };
@@ -221,10 +226,11 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
           release();
           return;
         }
+        const owner = freeze;
         let released = false;
         try {
           await within(guest.debugger.sendCommand('Debugger.disable'), 1500);
-          if (freeze !== undefined) freeze.suspended = false;
+          owner.suspended = false;
           if (freeze !== undefined && !guest.isDestroyed()) await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 1 }), 1500);
         } finally {
           released = release();
@@ -253,6 +259,9 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
         const detached = (): void => { reject(new Error('Frame debugger detached')); };
         guest.debugger.on('message', message);
         guest.debugger.on('detach', detached);
+        // From the request on, not from its confirmation: a pause that is never confirmed may have
+        // suspended the renderer anyway, and reporting that Frame awake is the one end nothing recovers from.
+        freeze.suspended = true;
         try {
           await within(Promise.all([
             guest.debugger.sendCommand('Debugger.pause').then(() => {
@@ -264,7 +273,6 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
           guest.debugger.removeListener('message', message);
           guest.debugger.removeListener('detach', detached);
         }
-        if (owns()) freeze.suspended = true;
         if (!owns() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
         freeze.stopWatching = watchRendererSharing(observeSharing, allGuests);
       } catch (error) {

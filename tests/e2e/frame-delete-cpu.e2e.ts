@@ -117,7 +117,7 @@ function shown(shares: readonly number[]): string {
   return shares.map((share) => share.toFixed(3)).join(' ');
 }
 
-/** Every sample taken while waiting for main to read at or under `limit`, with how long that took, or
+/** Every sample taken while waiting for main to read under `limit`, with how long that took, or
     undefined while it is still above: a recovery is reported from its readings, never as one number. */
 async function recovery(pid: number, limit: number, limitMs: number): Promise<{ ms?: number; shares: number[] }> {
   const shares: number[] = [];
@@ -126,7 +126,7 @@ async function recovery(pid: number, limit: number, limitMs: number): Promise<{ 
   do {
     const share = await mainCpuShare(pid, SAMPLE_MS);
     shares.push(share);
-    if (share <= limit) ms = Date.now() - started;
+    if (share < limit) ms = Date.now() - started;
   } while (ms === undefined && Date.now() - started < limitMs);
   return { ms, shares };
 }
@@ -161,6 +161,14 @@ function standingFrames(page: Page): Promise<string[] | undefined> {
   return within<string[] | undefined>(frameIds(page), ANSWER_MS, undefined);
 }
 
+/** Undefined when the canvas did not answer inside `ANSWER_MS`: every read of its document goes through main,
+    which a pinned main answers nowhere, so no read here may wait on it without a bound. */
+async function standing(app: ElectronApplication, page: Page, pid: number): Promise<string[]> {
+  const ids = await standingFrames(page);
+  if (ids === undefined) throw new Error(`the canvas never answered for its Frames. ${await stallReport(app, page, pid)}`);
+  return ids;
+}
+
 /** Paused Frames are what the loop fed on, so the count is a precondition rather than a detail. */
 function pausedGuests(app: ElectronApplication): Promise<number> {
   return app.evaluate(({ webContents }) =>
@@ -170,39 +178,46 @@ function pausedGuests(app: ElectronApplication): Promise<number> {
       .length);
 }
 
+/** A count main never answered reads as -1, which fails every comparison and leaves a poll its own bound. */
+function paused(app: ElectronApplication): Promise<number> {
+  return within(pausedGuests(app), ANSWER_MS, -1);
+}
+
 async function stallReport(app: ElectronApplication, page: Page, pid: number): Promise<string> {
   const share = await mainCpuShare(pid, 1_000);
   const answered = await standingFrames(page);
-  const paused = await within(pausedGuests(app), ANSWER_MS, -1);
+  const asleep = await paused(app);
   return `main held ${share.toFixed(2)} of a core; the canvas ${answered === undefined ? 'never answered' : `answered with ${String(answered.length)} Frames`}; ` +
-    `${paused === -1 ? 'the main process never answered for its guests' : `${String(paused)} guests paused`}`;
+    `${asleep === -1 ? 'the main process never answered for its guests' : `${String(asleep)} guests paused`}`;
 }
 
 const NO_ANSWER = Symbol('no answer');
 
 type Dispatch = { readonly visibleMs: number } | { readonly refusal: string } | { readonly drawnForMs: number };
 
-/** The clock starts in the renderer before the delete is dispatched and stops on the first painted frame the
-    Frame is no longer drawn in, so the reading holds the dispatch and ends where a person can see it. The
-    canvas draws one node per Frame, and these go one at a time, so one node fewer is this one gone. */
+/** The clock starts in the renderer before the delete is dispatched and stops on the first painted frame this
+    Frame's own node is gone from, so the reading holds the dispatch and ends where a person can see it. */
 function dispatchRemoval(page: Page, id: string): Promise<Dispatch> {
-  return page.evaluate(async ({ frameId, nodeTestId, limitMs }) => {
-    const drawn = (): number => document.querySelectorAll(`[data-testid="${nodeTestId}"]`).length;
+  return page.evaluate(async ({ frameId, limitMs }) => {
+    // React Flow's own node wrapper, which is what carries the Frame's id in the canvas.
+    const node = (): Element | null => document.querySelector(`[data-testid="rf__node-${frameId}"]`);
+    // A hidden or occluded window paints nothing, so the wait for one is bounded like every other here.
     const painted = (): Promise<void> => new Promise<void>((resolve) => {
+      setTimeout(resolve, 100);
       requestAnimationFrame(() => { requestAnimationFrame(() => { resolve(); }); });
     });
     const bridge = (window as unknown as { __ONLOOK_DEBUG__?: StudioDebugBridge }).__ONLOOK_DEBUG__!;
-    const before = drawn();
+    if (node() === null) return { refusal: `no node is drawn for frame ${frameId}` };
     const started = performance.now();
     const result = bridge.removeFrame(frameId);
     if (!result.ok) return { refusal: result.reason };
-    while (drawn() >= before) {
+    while (node() !== null) {
       if (performance.now() - started > limitMs) return { drawnForMs: performance.now() - started };
       await painted();
     }
     await painted();
     return { visibleMs: performance.now() - started };
-  }, { frameId: id, nodeTestId: TESTID.frameNode, limitMs: ANSWER_MS });
+  }, { frameId: id, limitMs: ANSWER_MS });
 }
 
 /** What one deletion cost, read at both ends it has: the paint the Frame is gone from, and the canvas document
@@ -220,7 +235,8 @@ async function removeFrames(app: ElectronApplication, page: Page, pid: number, i
     const started = Date.now();
     // Bounded like every read below it: a pinned main answers no request at all, so an unbounded dispatch
     // would spend this test's whole budget here and report a timeout instead of the stall (ONL-3455).
-    const answer = await within<Dispatch | typeof NO_ANSWER>(dispatchRemoval(page, id), ANSWER_MS, NO_ANSWER);
+    // Twice the renderer's own budget, so a Frame still drawn is reported as that rather than as silence.
+    const answer = await within<Dispatch | typeof NO_ANSWER>(dispatchRemoval(page, id), ANSWER_MS * 2, NO_ANSWER);
     if (answer === NO_ANSWER) {
       throw new Error(`deleting ${which} was never accepted. ${await stallReport(app, page, pid)}`);
     }
@@ -268,7 +284,7 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
     await expect(live).toHaveCount(FRAMES, { timeout: 180_000 });
 
     // The loop needed paused Frames to wake, so a run where none paused would prove nothing.
-    await expect.poll(() => pausedGuests(app), { timeout: 120_000, intervals: [1000] }).toBeGreaterThanOrEqual(FRAMES / 2);
+    await expect.poll(() => paused(app), { timeout: 120_000, intervals: [1000] }).toBeGreaterThanOrEqual(FRAMES / 2);
     // Those pauses each encode a picture on the main thread; the baseline is what is left once they are done.
     await page.waitForTimeout(3_000);
     const idle = await samples(pid, 4);
@@ -281,14 +297,14 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
     const deletions: Array<{ took: number; ms: number; removals: Removal[] }> = [];
     // Counted off what is standing rather than off `FRAMES`, so "all but one" cannot be arithmetic that leaves none.
     for (const round of ['one', 'five', 'all but one'] as const) {
-      const standing = (await frameIds(page)).length;
-      const take = round === 'one' ? 1 : round === 'five' ? 5 : standing - 1;
-      const ids = (await frameIds(page)).slice(0, take);
+      const present = await standing(app, page, pid);
+      const take = round === 'one' ? 1 : round === 'five' ? 5 : present.length - 1;
+      const ids = present.slice(0, take);
       expect(ids).toHaveLength(take);
       const started = Date.now();
       const removals = await removeFrames(app, page, pid, ids);
       deletions.push({ took: take, ms: Date.now() - started, removals });
-      expect(await frameIds(page)).toHaveLength(standing - take);
+      expect(await standing(app, page, pid)).toHaveLength(present.length - take);
 
       const came = await recovery(pid, recovered, 30_000);
       const held = await samples(pid, HELD_SAMPLES);
@@ -296,22 +312,28 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
       expect(came.ms, `main never read within ${String(BASELINE_MARGIN)} of a core of its ${baseline.toFixed(3)} baseline after deleting ${round}`).not.toBeUndefined();
       expect(came.ms!).toBeLessThanOrEqual(SETTLE_MS);
       // It came down; the loop's signature was never coming down, so hold every later sample there too.
-      for (const share of held) expect(share).toBeLessThanOrEqual(recovered);
+      for (const share of held) expect(share).toBeLessThan(recovered);
       // Every reading above rewards a quiet main, and a fleet that stopped pausing is quiet too: without this,
       // giving up on pausing would pass as a fix for the pin (ONL-3455). Not asserted once a single Frame is
       // left: the canvas then fits to it, and a Frame big enough to read stays awake by design (ONL-3396).
-      const left = standing - take;
+      const left = present.length - take;
       if (left > 1) {
-        await expect.poll(() => pausedGuests(app), { timeout: 60_000, intervals: [500] })
+        await expect.poll(() => paused(app), { timeout: 60_000, intervals: [500] })
           .toBeGreaterThanOrEqual(Math.ceil(left / 2));
       }
     }
 
-    expect(await frameIds(page)).toHaveLength(1);
+    expect(await standing(app, page, pid)).toHaveLength(1);
     // Per Frame, so a round that deletes thirteen in succession answers to the same budget as one.
     for (const round of deletions) expect(round.ms / round.took).toBeLessThan(2_000);
-    // What the person waits for: every Frame off the canvas within a second of its own delete.
-    for (const round of deletions) for (const removal of round.removals) expect(removal.visibleMs).toBeLessThan(1_000);
+    // What the person waits for: every Frame off the canvas within a second of its own delete, and out of the
+    // document main keeps within two, which is the reading a pinned main cannot produce at all.
+    for (const round of deletions) {
+      for (const removal of round.removals) {
+        expect(removal.visibleMs).toBeLessThan(1_000);
+        expect(removal.documentMs).toBeLessThan(2_000);
+      }
+    }
     console.log(deletions
       .map((round) => `${String(round.took)} in ${String(round.ms)}ms, each gone in ${round.removals.map((removal) => removal.visibleMs.toFixed(0)).join('/')}ms`)
       .join('; '));
