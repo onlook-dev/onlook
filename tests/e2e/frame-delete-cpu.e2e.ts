@@ -27,11 +27,19 @@ const FRAMES = 20;
 /** Half of one core: the loop this guards against pinned a whole one and never came down (ONL-3455). */
 const IDLE_SHARE = 0.5;
 
+/** How far above the fleet's own measured baseline main may read and still count as recovered. Idle is what
+    this fleet costs when nothing is being deleted, not a share of a core picked in advance (ONL-3455). */
+const BASELINE_MARGIN = 0.1;
+
 const SAMPLE_MS = 250;
 
 /** The ticket's budget, measured from the last node leaving the canvas; a sample costs `SAMPLE_MS` plus two
     process reads, so this admits three of them. A pin during the removals is caught by the bounds there. */
 const SETTLE_MS = 1000;
+
+/** Two seconds of samples, kept one by one: the loop's signature was never coming back down, and an average
+    would hide a sawtooth that comes back up. */
+const HELD_SAMPLES = 8;
 
 /** Nothing here may wait on the app without a bound: a wedged app answers neither CDP nor its own metrics. */
 const ANSWER_MS = 5_000;
@@ -99,14 +107,28 @@ async function mainCpuShare(pid: number, ms: number): Promise<number> {
   return ((await cpuSeconds(pid)) - before) / ((Date.now() - started) / 1000);
 }
 
-/** How long until one sample reads under `IDLE_SHARE`, or undefined while it is still pinned. One window can
-    catch the trough of a sawtooth, so the caller holds it to the same share over a longer one as well. */
-async function msUntilIdle(pid: number, limitMs: number): Promise<number | undefined> {
+async function samples(pid: number, count: number): Promise<number[]> {
+  const shares: number[] = [];
+  for (let sample = 0; sample < count; sample += 1) shares.push(await mainCpuShare(pid, SAMPLE_MS));
+  return shares;
+}
+
+function shown(shares: readonly number[]): string {
+  return shares.map((share) => share.toFixed(3)).join(' ');
+}
+
+/** Every sample taken while waiting for main to read at or under `limit`, with how long that took, or
+    undefined while it is still above: a recovery is reported from its readings, never as one number. */
+async function recovery(pid: number, limit: number, limitMs: number): Promise<{ ms?: number; shares: number[] }> {
+  const shares: number[] = [];
   const started = Date.now();
+  let ms: number | undefined;
   do {
-    if (await mainCpuShare(pid, SAMPLE_MS) < IDLE_SHARE) return Date.now() - started;
-  } while (Date.now() - started < limitMs);
-  return undefined;
+    const share = await mainCpuShare(pid, SAMPLE_MS);
+    shares.push(share);
+    if (share <= limit) ms = Date.now() - started;
+  } while (ms === undefined && Date.now() - started < limitMs);
+  return { ms, shares };
 }
 
 function bridgeOf(page: Page): Promise<void> {
@@ -158,21 +180,54 @@ async function stallReport(app: ElectronApplication, page: Page, pid: number): P
 
 const NO_ANSWER = Symbol('no answer');
 
+type Dispatch = { readonly visibleMs: number } | { readonly refusal: string } | { readonly drawnForMs: number };
+
+/** The clock starts in the renderer before the delete is dispatched and stops on the first painted frame the
+    Frame is no longer drawn in, so the reading holds the dispatch and ends where a person can see it. The
+    canvas draws one node per Frame, and these go one at a time, so one node fewer is this one gone. */
+function dispatchRemoval(page: Page, id: string): Promise<Dispatch> {
+  return page.evaluate(async ({ frameId, nodeTestId, limitMs }) => {
+    const drawn = (): number => document.querySelectorAll(`[data-testid="${nodeTestId}"]`).length;
+    const painted = (): Promise<void> => new Promise<void>((resolve) => {
+      requestAnimationFrame(() => { requestAnimationFrame(() => { resolve(); }); });
+    });
+    const bridge = (window as unknown as { __ONLOOK_DEBUG__?: StudioDebugBridge }).__ONLOOK_DEBUG__!;
+    const before = drawn();
+    const started = performance.now();
+    const result = bridge.removeFrame(frameId);
+    if (!result.ok) return { refusal: result.reason };
+    while (drawn() >= before) {
+      if (performance.now() - started > limitMs) return { drawnForMs: performance.now() - started };
+      await painted();
+    }
+    await painted();
+    return { visibleMs: performance.now() - started };
+  }, { frameId: id, nodeTestId: TESTID.frameNode, limitMs: ANSWER_MS });
+}
+
+/** What one deletion cost, read at both ends it has: the paint the Frame is gone from, and the canvas document
+    main keeps, which a pinned main answers for nowhere. */
+interface Removal {
+  readonly visibleMs: number;
+  readonly documentMs: number;
+}
+
 /** One at a time, each awaited into the document: removes dispatched in one tick arrive as one. */
-async function removeFrames(app: ElectronApplication, page: Page, pid: number, ids: readonly string[]): Promise<void> {
+async function removeFrames(app: ElectronApplication, page: Page, pid: number, ids: readonly string[]): Promise<Removal[]> {
+  const removals: Removal[] = [];
   for (const [index, id] of ids.entries()) {
+    const which = `Frame ${String(index + 1)} of ${String(ids.length)}`;
+    const started = Date.now();
     // Bounded like every read below it: a pinned main answers no request at all, so an unbounded dispatch
     // would spend this test's whole budget here and report a timeout instead of the stall (ONL-3455).
-    const refusal = await within<string | undefined | typeof NO_ANSWER>(page.evaluate((frameId) => {
-      const bridge = (window as unknown as { __ONLOOK_DEBUG__?: StudioDebugBridge }).__ONLOOK_DEBUG__!;
-      const result = bridge.removeFrame(frameId);
-      return result.ok ? undefined : result.reason;
-    }, id), ANSWER_MS, NO_ANSWER);
-    if (refusal === NO_ANSWER) {
-      throw new Error(`deleting Frame ${String(index + 1)} of ${String(ids.length)} was never accepted. ${await stallReport(app, page, pid)}`);
+    const answer = await within<Dispatch | typeof NO_ANSWER>(dispatchRemoval(page, id), ANSWER_MS, NO_ANSWER);
+    if (answer === NO_ANSWER) {
+      throw new Error(`deleting ${which} was never accepted. ${await stallReport(app, page, pid)}`);
     }
-    if (refusal !== undefined) throw new Error(`removeFrame refused: ${refusal}`);
-    const started = Date.now();
+    if ('refusal' in answer) throw new Error(`removeFrame refused: ${answer.refusal}`);
+    if ('drawnForMs' in answer) {
+      throw new Error(`${which} was still drawn ${answer.drawnForMs.toFixed(0)}ms after its delete was dispatched. ${await stallReport(app, page, pid)}`);
+    }
     let gone = false;
     while (!gone && Date.now() - started < 30_000) {
       const standing = await standingFrames(page);
@@ -180,10 +235,13 @@ async function removeFrames(app: ElectronApplication, page: Page, pid: number, i
       if (!gone) await new Promise<void>((resolve) => { setTimeout(resolve, 50); });
     }
     if (!gone) {
-      throw new Error(`Frame ${String(index + 1)} of ${String(ids.length)} never left the canvas. ${await stallReport(app, page, pid)}`);
+      throw new Error(`${which} never left the canvas document. ${await stallReport(app, page, pid)}`);
     }
-    console.log(`removed ${String(index + 1)}/${String(ids.length)} in ${String(Date.now() - started)}ms`);
+    const removal = { visibleMs: answer.visibleMs, documentMs: Date.now() - started };
+    removals.push(removal);
+    console.log(`${which}: gone from the canvas ${removal.visibleMs.toFixed(0)}ms after the delete was dispatched, out of the document in ${String(removal.documentMs)}ms`);
   }
+  return removals;
 }
 
 test('deleting Frames from a loaded canvas settles the main process and never pins it', async () => {
@@ -211,12 +269,16 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
 
     // The loop needed paused Frames to wake, so a run where none paused would prove nothing.
     await expect.poll(() => pausedGuests(app), { timeout: 120_000, intervals: [1000] }).toBeGreaterThanOrEqual(FRAMES / 2);
-    // Those pauses each encode a picture on the main thread; the floor is what is left once they are done.
+    // Those pauses each encode a picture on the main thread; the baseline is what is left once they are done.
     await page.waitForTimeout(3_000);
-    const floor = await mainCpuShare(pid, 1_000);
-    expect(floor, 'a fleet this size is already busier than the budget below').toBeLessThan(IDLE_SHARE);
+    const idle = await samples(pid, 4);
+    const baseline = Math.max(...idle);
+    console.log(`baseline of a standing fleet of ${String(FRAMES)}: ${shown(idle)} of a core`);
+    expect(baseline, 'a fleet this size is already busier than the budget below').toBeLessThan(IDLE_SHARE);
+    // Never above the share a pinned main reads, so measuring against the fleet's own cost cannot loosen this.
+    const recovered = Math.min(baseline + BASELINE_MARGIN, IDLE_SHARE);
 
-    const deletions: Array<{ took: number; ms: number }> = [];
+    const deletions: Array<{ took: number; ms: number; removals: Removal[] }> = [];
     // Counted off what is standing rather than off `FRAMES`, so "all but one" cannot be arithmetic that leaves none.
     for (const round of ['one', 'five', 'all but one'] as const) {
       const standing = (await frameIds(page)).length;
@@ -224,15 +286,17 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
       const ids = (await frameIds(page)).slice(0, take);
       expect(ids).toHaveLength(take);
       const started = Date.now();
-      await removeFrames(app, page, pid, ids);
-      deletions.push({ took: take, ms: Date.now() - started });
+      const removals = await removeFrames(app, page, pid, ids);
+      deletions.push({ took: take, ms: Date.now() - started, removals });
       expect(await frameIds(page)).toHaveLength(standing - take);
 
-      const idleAfter = await msUntilIdle(pid, 30_000);
-      expect(idleAfter, `the main process stayed above ${String(IDLE_SHARE)} of a core after deleting ${round}`).not.toBeUndefined();
-      expect(idleAfter!).toBeLessThanOrEqual(SETTLE_MS);
-      // It came down; the loop's signature was never coming down, so hold it to idle a while longer.
-      expect(await mainCpuShare(pid, 2_000)).toBeLessThan(IDLE_SHARE);
+      const came = await recovery(pid, recovered, 30_000);
+      const held = await samples(pid, HELD_SAMPLES);
+      console.log(`after deleting ${round}: samples ${shown(came.shares)} then ${shown(held)} of a core, against a baseline of ${baseline.toFixed(3)}`);
+      expect(came.ms, `main never read within ${String(BASELINE_MARGIN)} of a core of its ${baseline.toFixed(3)} baseline after deleting ${round}`).not.toBeUndefined();
+      expect(came.ms!).toBeLessThanOrEqual(SETTLE_MS);
+      // It came down; the loop's signature was never coming down, so hold every later sample there too.
+      for (const share of held) expect(share).toBeLessThanOrEqual(recovered);
       // Every reading above rewards a quiet main, and a fleet that stopped pausing is quiet too: without this,
       // giving up on pausing would pass as a fix for the pin (ONL-3455). Not asserted once a single Frame is
       // left: the canvas then fits to it, and a Frame big enough to read stays awake by design (ONL-3396).
@@ -246,7 +310,11 @@ test('deleting Frames from a loaded canvas settles the main process and never pi
     expect(await frameIds(page)).toHaveLength(1);
     // Per Frame, so a round that deletes thirteen in succession answers to the same budget as one.
     for (const round of deletions) expect(round.ms / round.took).toBeLessThan(2_000);
-    console.log(`deleted ${deletions.map((round) => `${String(round.took)} in ${String(round.ms)}ms`).join(', ')}; idle floor ${floor.toFixed(3)} of a core`);
+    // What the person waits for: every Frame off the canvas within a second of its own delete.
+    for (const round of deletions) for (const removal of round.removals) expect(removal.visibleMs).toBeLessThan(1_000);
+    console.log(deletions
+      .map((round) => `${String(round.took)} in ${String(round.ms)}ms, each gone in ${round.removals.map((removal) => removal.visibleMs.toFixed(0)).join('/')}ms`)
+      .join('; '));
   } finally {
     // Before the app, so no guest is holding a socket open while Electron tries to quit.
     await site.stop();
