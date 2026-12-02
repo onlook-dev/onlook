@@ -131,6 +131,8 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   const portMoves = new Map<string, NonNullable<ProjectSetupSnapshot['portMoves']>>();
   const sameListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity | undefined): boolean =>
     identity?.pid === endpoint.pid && (endpoint.creationTime === undefined || identity.creationTime === endpoint.creationTime) && identity.cwd !== undefined && canonicalPath(identity.cwd) === endpoint.listenerFolder && verifiesFor(identity, endpoint.folder) === 'ours';
+  const replacedListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity): boolean =>
+    identity.pid !== endpoint.pid || (endpoint.creationTime !== undefined && identity.creationTime !== undefined && identity.creationTime !== endpoint.creationTime);
   const cancellations = new Map<string, number>();
   const retainedFailures = new Map<string, ProjectSetupFailure>();
   const failureReasons = new WeakMap<ProjectSetupResult, SetupRunFailureReason>();
@@ -575,6 +577,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       if (!await probe(port)) return;
       const identity = await identityOf(port, endpoint.folder, signal);
       const ownership = verifiesFor(identity, endpoint.folder);
+      if (name === 'SIGKILL' && identity && ownership !== 'unknown' && replacedListener(endpoint, identity)) return;
       if (ownership === 'unknown' || !sameListener(endpoint, identity) || !Number.isInteger(endpoint.pid) || endpoint.pid <= 1 || (wslProject(endpoint.folder) === undefined && endpoint.pid === process.pid)) {
         if (!await probe(port)) return;
         throw new Error(ownership === 'unknown' ? t('projectSetup.failure.listenerUnseen', { port }) : t('projectSetup.failure.unverifiedListener'));
@@ -587,9 +590,23 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     };
     if (!await probe(port)) return;
     await signalListener('SIGTERM');
+    const observe = async (): Promise<'stopped' | 'ours' | 'port-taken' | 'unknown'> => {
+      if (!await probe(port)) return 'stopped';
+      const identity = await identityOf(port, endpoint.folder, signal);
+      if (identity?.cwd === undefined) return await probe(port) ? 'unknown' : 'stopped';
+      if (replacedListener(endpoint, identity)) return 'port-taken';
+      return sameListener(endpoint, identity) ? 'ours' : 'unknown';
+    };
     const deadline = Date.now() + (deps.stopGraceMs ?? 2000);
-    while (await probe(port) && Date.now() < deadline) await delay(25);
-    if (await probe(port)) await signalListener('SIGKILL');
+    let state = await observe();
+    while (state === 'ours' && Date.now() < deadline) { await delay(25); state = await observe(); }
+    if (state === 'stopped' || state === 'port-taken') return;
+    if (state === 'unknown') throw new Error(t('projectSetup.failure.listenerUnseen', { port }));
+    await signalListener('SIGKILL');
+    const killedDeadline = Date.now() + 2000;
+    state = await observe();
+    while (state === 'ours' && Date.now() < killedDeadline) { await delay(50); state = await observe(); }
+    if (state === 'ours' || state === 'unknown') throw new Error(t('projectSetup.failure.stopListener'));
   };
   const stop = (cwd: string, serverIds?: string[], includeReconnected = true): Promise<ProjectSetupResult> => {
     const phase = phases.get(cwd);
@@ -640,9 +657,6 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       for (const handle of selected) {
         if (!handle.server) continue;
         observed = handle;
-        const deadline = Date.now() + 2000;
-        while (await probe(handle.server.port) && Date.now() < deadline) await delay(50);
-        if (await probe(handle.server.port)) return settleFailure({ revision: handle.version.revision, stage: 'stop', serverId: handle.server.id, command: handle.safeCommand, reason: t('projectSetup.failure.stopListener'), outputTail: '', elapsedMs: 0 });
         if (!('child' in handle)) reconnected.get(cwd)?.delete(handle);
       }
       const running = [...live ?? []].find((handle) => handle.server && !handle.exit && !handle.error && handle.termination.state === 'live') ?? [...reconnected.get(cwd) ?? []][0];
