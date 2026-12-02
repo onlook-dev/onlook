@@ -48,6 +48,37 @@ it('appending a streamed chunk reads only the unwritten suffix of a long session
   await flushTranscripts();
 });
 
+it('opens a long chat and streams a reply to a new prompt without rereading the session', async () => {
+  const saved = Array.from({ length: 20_000 }, (_, index) => ({
+    type: 'message.user', turnId: 't1', seq: index + 1, eventId: `e${String(index + 1)}`, text: 'An earlier prompt.',
+  } as StudioEvent));
+  const log = new EventLog({ sessionId: 'long', cwd: project, emit: event => {
+    if (log.isRestoringTranscript || event.type === 'text.delta' || event.type === 'thinking.delta') return;
+    writeTranscript(project, 'claude', log.events);
+  } });
+  let reads = 0;
+  Reflect.set(log, 'events', new Proxy(log.events, { get(target, key, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+    return Reflect.get(target, key, receiver) as unknown;
+  } }));
+  log.restore(saved);
+  log.push({ type: 'message.user', turnId: 't2', text: 'Now make the header bigger.' });
+  log.push({ type: 'turn.started', turnId: 't2' });
+  log.push({ type: 'text.start', blockId: 'reply' });
+  for (let chunk = 0; chunk < 200; chunk += 1) log.push({ type: 'text.delta', blockId: 'reply', delta: 'a word. ' });
+  log.push({ type: 'text.end', blockId: 'reply', text: '' });
+  log.push({ type: 'turn.ended', turnId: 't2' });
+  // One pass over the chat, not one per row and never its square: that froze a long session (ONL-3441).
+  expect(reads).toBeLessThan(saved.length * 1.5);
+  await flushTranscripts();
+  resetTranscriptCache();
+  const stored = readTranscript(project, 'claude');
+  expect(stored).toHaveLength(saved.length + 5);
+  expect(stored.filter(event => event.type === 'text.delta')).toEqual([]);
+  expect(stored.find(event => event.type === 'text.end')).toMatchObject({ text: 'a word. '.repeat(200) });
+  expect(stored.at(-5)).toMatchObject({ type: 'message.user', text: 'Now make the header bigger.' });
+});
+
 it('saves a prompt sent mid-reply beside the completed block, and no streamed chunk', async () => {
   const log = new EventLog({ sessionId: 'interjection', cwd: project, emit: event => {
     if (event.type !== 'text.delta' && event.type !== 'thinking.delta') writeTranscript(project, 'claude', log.events);
