@@ -32,7 +32,7 @@
         // electron-builder hooks (electron-builder.yml).
         "build/*.mjs"
       ],
-      "project": ["src/**/*.{ts,tsx}", "*.ts", "build/*.mjs"],
+      "project": ["src/**/*.{ts,tsx}", "*.ts", "build/*.{ts,mjs}"],
       // Written by `astryx theme build`.
       "ignore": ["src/renderer/src/theme/studio.d.ts"],
       // Imported by styles.css, which knip does not read.

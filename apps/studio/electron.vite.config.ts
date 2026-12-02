@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { defineConfig, externalizeDepsPlugin, type UserConfig } from 'electron-vite';
-import react from '@vitejs/plugin-react';
+import { studioReact } from './build/react.js';
 import { loadEnv } from 'vite';
 import { commitCount } from '../../scripts/version.js';
 // By path: the config loader leaves a package import to Node, which cannot load `@studio/events` from source.
@@ -202,7 +202,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
       exclude: ['@central-icons-react/round-outlined-radius-1-stroke-1.5'],
       include: ['@astryxdesign/core/[A-Z]*'],
     },
-    plugins: [react(), bootScript, thirdPartyPlugin(envDir, REACT_PINS), editionStringsPlugin(cloud), zodProseAnnotationPlugin(), {
+    plugins: [studioReact(), bootScript, thirdPartyPlugin(envDir, REACT_PINS), editionStringsPlugin(cloud), zodProseAnnotationPlugin(), {
       name: 'replay-build-selection',
       enforce: 'pre' as const,
       resolveId(source: string, importer: string | undefined) {
