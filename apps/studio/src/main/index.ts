@@ -82,6 +82,7 @@ import { createQuitTeardown } from './quit-teardown.js';
 import { rememberWindow, restoreWindowOptions, wasMaximized } from './window/bounds.js';
 import { createBootRun, type BootRun, type FilledScreenOutcome } from './window/show-gate.js';
 import { watchWindowBoot, type BootStep } from './window/boot.js';
+import { observeInteractiveSources, type InteractivePhase } from './window/interactive.js';
 import { protectAppContents, everyRenderer, isAuxiliaryWindow, presentPrimaryWindow } from './window/host.js';
 import { appViewPreferences } from './window/preferences.js';
 import { registerTelemetryHandlers } from './telemetry/ipc.js';
@@ -156,18 +157,29 @@ registerThumbnailScheme((schemes) =>
 const SHOW_WITHOUT_REPORT_MS = 4_000;
 
 // Every source, not the first: showing on whichever painted first is the half-filled window (ONL-2206).
-function showWhenFilled(sources: readonly Electron.WebContents[], window: Electron.BaseWindow, show: () => void): void {
+function showWhenFilled(sources: readonly Electron.WebContents[], window: Electron.BaseWindow, show: () => void, activeSource: () => Electron.WebContents | undefined): void {
   const lifetime = new AbortController();
   window.once('closed', () => lifetime.abort());
   const paintSource = window instanceof BrowserWindow ? window : undefined;
+  const windowSources = sources.filter((source) => source !== activeSource());
+  const ownsSource = (source: Electron.WebContents): boolean => {
+    if (window instanceof BrowserWindow) return source === window.webContents;
+    const host = tabHost();
+    return host?.window === window && host.everyRenderer().includes(source);
+  };
   void watchWindowBoot(launchBoot, {
     sources,
+    activeSource,
     startedAt: processStartedAt,
     timeoutMs: SHOW_WITHOUT_REPORT_MS,
     signal: lifetime.signal,
     step: bootStep,
     show: (outcome) => finishBoot(outcome, show),
-    afterShow: (run) => {
+    afterShow: () => {
+      void initializeOnlook();
+      if (devSwitches.agentHeadless === undefined) void providerIdentity.refreshSession();
+    },
+    afterReady: (run) => {
       bootLog.info('launch shown', { boot_id: run.id, phase: run.phase, ...run.steps });
       finishBootBackground(run === launchBoot);
     },
@@ -185,11 +197,32 @@ function showWhenFilled(sources: readonly Electron.WebContents[], window: Electr
       on(IPC_SEND.uiReady, handler);
       return () => off(IPC_SEND.uiReady, handler);
     },
+    onInteractive: (listener) => {
+      return observeInteractiveSources<Electron.WebContents>({
+        onInteractive: (report) => {
+          const handler = (event: Electron.IpcMainEvent, phase: InteractivePhase): void => {
+            if (ownsSource(event.sender) && (phase === 'loading' || phase === 'ready')) report(event.sender, phase);
+          };
+          on(IPC_SEND.uiInteractive, handler);
+          return () => off(IPC_SEND.uiInteractive, handler);
+        },
+        onPresented: (report) => {
+          const handler = (event: Electron.IpcMainEvent): void => {
+            if (ownsSource(event.sender)) report(event.sender);
+          };
+          on(IPC_SEND.tabPresented, handler);
+          return () => off(IPC_SEND.tabPresented, handler);
+        },
+      }, listener);
+    },
     onRendererGone: (listener) => {
-      for (const source of sources) source.once('render-process-gone', listener);
-      return () => {
-        for (const source of sources) source.removeListener('render-process-gone', listener);
+      const handler = (_event: Electron.Event, source: Electron.WebContents): void => {
+        if (source !== activeSource() && !windowSources.includes(source)) return;
+        if (tabHost()?.defersStartupCrash(source.id) === true) return;
+        listener();
       };
+      app.on('render-process-gone', handler);
+      return () => { app.removeListener('render-process-gone', handler); };
     },
   });
 }
@@ -203,11 +236,9 @@ function finishBoot(bootOutcome: FilledScreenOutcome, show: () => void): void {
 
 function finishBootBackground(firstLaunch: boolean): void {
   startResourceSampling();
-  void initializeOnlook();
   if (firstLaunch) {
     measureLaunchEnvironment();
   }
-  if (devSwitches.agentHeadless === undefined) void providerIdentity.refreshSession();
 }
 
 function measureGpu(): void {
@@ -257,7 +288,7 @@ function createTabbedWindow(): TabHost {
     host.show();
     // Only once the window is up: a mint during boot competes with the surface the user is waiting for (ONL-2318).
     host.armSpare();
-  });
+  }, () => host.activeContents());
 
   return host;
 }
@@ -280,7 +311,7 @@ function createWindow(): BrowserWindow {
       // Before `show()`, or the window appears at its restored rectangle and snaps.
       if (wasMaximized()) window.maximize();
       window.show();
-  });
+  }, () => window.webContents);
 
   // `getBounds()` reports the screen while maximized; persisting it makes un-maximizing restore fullscreen-sized forever.
   const remember = (): void => {
