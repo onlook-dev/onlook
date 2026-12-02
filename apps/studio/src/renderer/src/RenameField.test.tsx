@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import './testing/dom.js';
 import { mountHook } from './testing/mountHook.js';
 import { PENDING_NAME_MS, settlePendingName, usePendingName, usePendingNames } from './RenameField.js';
@@ -6,6 +6,28 @@ import { PENDING_NAME_MS, settlePendingName, usePendingName, usePendingNames } f
 const later = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('a name shown before its save lands', () => {
+  it('keeps a superseding name through the old acknowledgement and deadline', async () => {
+    const clock = spyOn(Date, 'now').mockReturnValue(1000);
+    const hook = await mountHook((saved: string) => usePendingName(saved), 'Home' as string);
+    try {
+      await hook.settle(() => hook.current[1]('First'));
+      clock.mockReturnValue(2000);
+      await hook.settle(() => hook.current[1]('Second'));
+      await hook.rerender('First');
+      expect(hook.current[0]).toBe('Second');
+      clock.mockReturnValue(1000 + PENDING_NAME_MS + 1);
+      await hook.rerender('Old echo');
+      expect(hook.current[0]).toBe('Second');
+      await hook.rerender('Second');
+      expect(hook.current[0]).toBe('Second');
+      await hook.rerender('Saved elsewhere');
+      expect(hook.current[0]).toBe('Saved elsewhere');
+    } finally {
+      await hook.unmount();
+      clock.mockRestore();
+    }
+  });
+
   it('ignores an expired or acknowledged request after it was superseded', () => {
     const state = { phase: 'pending' as const, requestId: 2, name: 'Latest', until: 100 };
     expect(settlePendingName(state, 1)).toBe(state);

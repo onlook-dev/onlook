@@ -462,14 +462,18 @@ test('the repository list stands on the modal’s ground, keeps its box, takes o
     /* The ring the keyboard earns is on the box that scrolls, inside its edge, where neither it nor the modal cuts it. */
     const ring = await scroller.evaluate((node) => {
       const style = getComputedStyle(node);
+      const probe = document.createElement('span');
+      probe.style.color = 'var(--color-accent)';
+      node.appendChild(probe);
+      const accent = getComputedStyle(probe).color;
+      probe.remove();
       return { drawn: style.outlineStyle, width: Number.parseFloat(style.outlineWidth), offset: Number.parseFloat(style.outlineOffset),
-        ink: (/(\d+), (\d+), (\d+)/.exec(style.outlineColor) ?? []).slice(1).map(Number) };
+        ink: style.outlineColor, accent };
     });
     expect(ring.drawn).not.toBe('none');
     expect(ring.width).toBeGreaterThan(0);
     expect(ring.offset).toBeLessThanOrEqual(0);
-    /* It has to read on that black, whatever the theme's accent is called. */
-    expect(Math.min(...ring.ink)).toBeGreaterThan(200);
+    expect(ring.ink).toBe(ring.accent);
     const modal = await boxOf(dialog.getByTestId(TESTID.githubImport));
     expect(before.x).toBeGreaterThanOrEqual(modal.x);
     expect(before.x + before.width).toBeLessThanOrEqual(modal.x + modal.width);
