@@ -20,7 +20,9 @@ import { flushCanvas, registerCanvasHandlers } from './canvas/index.js';
 import { installArtifacts } from './artifacts/index.js';
 import { artifactSchemeRegistration } from './artifacts/protocol.js';
 import { installThumbnailProtocol, registerThumbnailScheme } from './canvas/thumbnail/protocol.js';
-import { cancelClaudeLoginForQuit, recheckClaudeAfterUnauthenticated, registerClaudeHost, startClaudeBootPreCheck } from './claude/index.js';
+import { cancelClaudeLoginForQuit, checkClaudeSetup, recheckClaudeAfterUnauthenticated, registerClaudeHost } from './claude/index.js';
+import { pinClaudeConfigDirForHost } from './claude/config-dir.js';
+import { agentLaunchChecks, type LaunchChecks } from './agent-host/launch-checks.js';
 import { primeUserEnv, userEnv } from './env/shell-env.js';
 import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
@@ -33,11 +35,11 @@ import { capabilities } from './cloud/capabilities.js';
 import { diagnosticsPort } from './diagnostics/gate.js';
 import { registerDiagnosticsHandlers } from './diagnostics/index.js';
 import { installPerfProbe } from './perf/probe.js';
-import { startResourceSampling } from './perf/sampler.js';
+import { refreshResourceSampling, stopResourceSampling } from './perf/sampler.js';
 import { registerIpcHandlers } from './ipc.js';
 import { installApplicationMenu } from './menu/index.js';
 import { registerLocationHandlers } from './location/index.js';
-import { cancelCodexSetupForQuit, registerCodexHost, startCodexBootPreCheck } from './codex/index.js';
+import { cancelCodexSetupForQuit, checkCodexSetup, registerCodexHost } from './codex/index.js';
 import { codexAcquisitionFixture } from './codex/acquisition-fixture.js';
 import { registerOnboardingHandlers } from './onboarding/index.js';
 import { registerAppCommandHandlers } from './app-commands/index.js';
@@ -64,7 +66,7 @@ import { githubImportBackend, registerGithubImportHandlers } from './github-impo
 import { initAutoUpdater, registerUpdaterHandlers } from './updater/index.js';
 import { offerMoveToApplications } from './updater/location.js';
 import { beginTurnSeenQuit } from './telemetry/turn-seen.js';
-import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, noteAppShown, prepareTelemetry, receiveOpenLink, receiveWebAttribution, setCrashContextRecorder, setPreviewDiagnosticsRestorer, shutdownTelemetry } from './telemetry/index.js';
+import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, currentTelemetryConfig, noteAppShown, onTelemetryIdentityChanged, prepareTelemetry, receiveOpenLink, receiveWebAttribution, setCrashContextRecorder, setPreviewDiagnosticsRestorer, shutdownTelemetry } from './telemetry/index.js';
 import { restoreProjectPreviewDiagnostics } from './workspace/preview-diagnostics.js';
 import { registerAttributionLinks } from './telemetry/attribution-links.js';
 import { checkSetupAbandoned } from './telemetry/setup-step.js';
@@ -80,7 +82,9 @@ import { registerLogHandlers } from './log/ipc.js';
 import { flushAllDomains, reportStateFaultsTo } from './state/store.js';
 import { createQuitTeardown } from './quit-teardown.js';
 import { rememberWindow, restoreWindowOptions, wasMaximized } from './window/bounds.js';
-import { waitForFilledScreen, type FilledScreenOutcome } from './window/show-gate.js';
+import { createBootRun, type BootRun, type FilledScreenOutcome } from './window/show-gate.js';
+import { watchWindowBoot, type BootStep } from './window/boot.js';
+import { observeInteractiveSources, type InteractivePhase } from './window/interactive.js';
 import { protectAppContents, everyRenderer, isAuxiliaryWindow, presentPrimaryWindow } from './window/host.js';
 import { appViewPreferences } from './window/preferences.js';
 import { registerTelemetryHandlers } from './telemetry/ipc.js';
@@ -93,11 +97,21 @@ import { gpuTelemetry } from './telemetry/gpu.js';
 import { devSwitches, rendererDevServerUrl } from './env/dev-switches.js';
 
 // Read before anything async, so `startup_ms` is what a user waits for.
-const processStartedAt = Date.now();
+const processStartedAt = performance.timeOrigin;
 // The leaves take what they need from above here, lowest first, before anything below runs.
 reportStateFaultsTo(log('state'));
 const bootLog = log('boot');
+const launchBoot = createBootRun();
+let bootMaintenance: { owner: BootRun; phase: 'waiting-for-content' | 'ready' | 'quitting' } = { owner: launchBoot, phase: 'waiting-for-content' };
+
+function bootStep(step: BootStep, run: BootRun = launchBoot): void {
+  const elapsedMs = Date.now() - processStartedAt;
+  run.steps[step] = elapsedMs;
+}
 let runningLaunch: ReturnType<typeof trackRunningLaunch>;
+let launchAgentChecks: LaunchChecks | undefined;
+/** Asked again whenever the account session or the agent choice changes (ONL-3438). */
+let noteLaunchChecks: () => void = () => undefined;
 const identity = buildIdentity(OFFICIAL_BUILD);
 app.setName(OFFICIAL_BUILD ? (app.isPackaged ? identity.appId : 'Onlook Development') : identity.productName);
 
@@ -149,27 +163,74 @@ registerThumbnailScheme((schemes) =>
 const SHOW_WITHOUT_REPORT_MS = 4_000;
 
 // Every source, not the first: showing on whichever painted first is the half-filled window (ONL-2206).
-function showWhenFilled(sources: readonly Electron.WebContents[]): Promise<FilledScreenOutcome> {
-  const pending = new Set(sources);
-  return waitForFilledScreen(
-    {
-      onReport: (listener) => {
-        const handler = (event: Electron.IpcMainEvent): void => {
-          listener(event.sender);
-        };
-        on(IPC_SEND.uiReady, handler);
-        return () => off(IPC_SEND.uiReady, handler);
-      },
-      isExpectedSource: (source) => {
-        pending.delete(source as Electron.WebContents);
-        return pending.size === 0;
-      },
-      onRendererGone: (listener) => {
-        for (const source of sources) source.once('render-process-gone', listener);
-      },
+function showWhenFilled(sources: readonly Electron.WebContents[], window: Electron.BaseWindow, show: () => void, activeSource: () => Electron.WebContents | undefined): void {
+  const lifetime = new AbortController();
+  window.once('closed', () => lifetime.abort());
+  const paintSource = window instanceof BrowserWindow ? window : undefined;
+  const windowSources = sources.filter((source) => source !== activeSource());
+  const ownsSource = (source: Electron.WebContents): boolean => {
+    if (window instanceof BrowserWindow) return source === window.webContents;
+    const host = tabHost();
+    return host?.window === window && host.everyRenderer().includes(source);
+  };
+  void watchWindowBoot(launchBoot, {
+    sources,
+    activeSource,
+    startedAt: processStartedAt,
+    timeoutMs: SHOW_WITHOUT_REPORT_MS,
+    signal: lifetime.signal,
+    step: bootStep,
+    show: (outcome) => finishBoot(outcome, show),
+    afterShow: () => {
+      void initializeOnlook();
+      if (devSwitches.agentHeadless === undefined) void providerIdentity.refreshSession();
     },
-    SHOW_WITHOUT_REPORT_MS,
-  );
+    afterReady: (run) => {
+      bootLog.info('launch shown', { boot_id: run.id, phase: run.phase, ...run.steps });
+      finishBootBackground(run);
+    },
+    completed: (timing) => capture('app_boot_completed', timing),
+    ...(paintSource === undefined ? {} : {
+      onPaint: (listener: () => void) => {
+        paintSource.once('ready-to-show', listener);
+        return () => { paintSource.removeListener('ready-to-show', listener); };
+      },
+    }),
+    onReport: (listener) => {
+      const handler = (event: Electron.IpcMainEvent): void => {
+        listener(event.sender);
+      };
+      on(IPC_SEND.uiReady, handler);
+      return () => off(IPC_SEND.uiReady, handler);
+    },
+    onInteractive: (listener) => {
+      return observeInteractiveSources<Electron.WebContents>({
+        onInteractive: (report) => {
+          const handler = (event: Electron.IpcMainEvent, phase: InteractivePhase): void => {
+            if (ownsSource(event.sender) && (phase === 'loading' || phase === 'ready')) report(event.sender, phase);
+          };
+          on(IPC_SEND.uiInteractive, handler);
+          return () => off(IPC_SEND.uiInteractive, handler);
+        },
+        onPresented: (report) => {
+          const handler = (event: Electron.IpcMainEvent): void => {
+            if (ownsSource(event.sender)) report(event.sender);
+          };
+          on(IPC_SEND.tabPresented, handler);
+          return () => off(IPC_SEND.tabPresented, handler);
+        },
+      }, listener);
+    },
+    onRendererGone: (listener) => {
+      const handler = (_event: Electron.Event, source: Electron.WebContents): void => {
+        if (source !== activeSource() && !windowSources.includes(source)) return;
+        if (tabHost()?.defersStartupCrash(source.id) === true) return;
+        listener();
+      };
+      app.on('render-process-gone', handler);
+      return () => { app.removeListener('render-process-gone', handler); };
+    },
+  });
 }
 
 // No session refresh under an agent run: the token read's Keychain prompt would hang it. Headless is decided here because no launcher can suppress `show()` from outside.
@@ -177,10 +238,37 @@ function finishBoot(bootOutcome: FilledScreenOutcome, show: () => void): void {
   const headless = devSwitches.agentHeadless !== undefined;
   if (!headless) show();
   noteAppShown({ startupMs: Date.now() - processStartedAt, bootOutcome });
-  startResourceSampling();
-  void initializeOnlook();
-  if (headless) return;
-  void providerIdentity.refreshSession();
+}
+
+function finishBootBackground(run: BootRun): void {
+  if (quitTeardown.hasRun) return;
+  bootMaintenance = { owner: run, phase: 'ready' };
+  refreshResourceSampling();
+  if (run === launchBoot) {
+    measureLaunchEnvironment();
+  }
+}
+
+function stopBootBackground(): void {
+  bootMaintenance = { owner: bootMaintenance.owner, phase: 'quitting' };
+  stopResourceSampling();
+}
+
+function measureGpu(): void {
+  gpuTelemetry.refresh(
+    () => app.getGPUInfo('basic'),
+    app.commandLine.hasSwitch('force_high_performance_gpu'),
+    (properties) => capture('gpu_measured', properties),
+  );
+}
+
+function measureLaunchEnvironment(): void {
+  void checkLaunchEnvironment({
+    platform: hostPlatform(), release: release(), arch: process.arch,
+    env: userEnv,
+    resolves: (bin, env) => hostExecutable(bin, tmpdir(), env) !== undefined,
+    run: (bin, args, env, signal) => runCli(bin, tmpdir(), args, { env, signal, timeoutMs: 5_000, maxBuffer: 16_384 }),
+  }).catch((error: unknown) => bootLog.warn('environment checks failed', { error }));
 }
 
 // `is.dev` is `!app.isPackaged`, so a shipped build cannot produce these hashes. `STUDIO_DIAGNOSTICS` is not gated on it: the node-pty check only fails packaged.
@@ -209,11 +297,11 @@ function createTabbedWindow(): TabHost {
   host.restoreSaved();
 
   // No `ready-to-show` here: a `BaseWindow` has no page and never emits it, so a show hung on it never happens.
-  void (async () => {
-    finishBoot(await showWhenFilled(host.firstPaintSources()), () => host.show());
+  showWhenFilled(host.firstPaintSources(), host.window, () => {
+    host.show();
     // Only once the window is up: a mint during boot competes with the surface the user is waiting for (ONL-2318).
     host.armSpare();
-  })();
+  }, () => host.activeContents());
 
   return host;
 }
@@ -232,15 +320,11 @@ function createWindow(): BrowserWindow {
       webviewTag: true,
     }),
   });
-  // `once`: the event fires again on every canvas guest paint, and `show()` on a visible window yanks the desktop back to Studio (ONL-1992).
-  window.once('ready-to-show', async () => {
-    const bootOutcome = await showWhenFilled([window.webContents]);
-    finishBoot(bootOutcome, () => {
+  showWhenFilled([window.webContents], window, () => {
       // Before `show()`, or the window appears at its restored rectangle and snaps.
       if (wasMaximized()) window.maximize();
       window.show();
-    });
-  });
+  }, () => window.webContents);
 
   // `getBounds()` reports the screen while maximized; persisting it makes un-maximizing restore fullscreen-sized forever.
   const remember = (): void => {
@@ -268,6 +352,7 @@ function createWindow(): BrowserWindow {
 }
 
 void app.whenReady().then(() => {
+  bootStep('ready');
   // The second instance already called `app.quit()`; opening a window on the way out races the teardown.
   if (!hasSingleInstanceLock) return;
 
@@ -300,23 +385,13 @@ void app.whenReady().then(() => {
   setPreviewDiagnosticsRestorer(restoreProjectPreviewDiagnostics);
   setCrashContextRecorder(updateRunningContext);
   prepareTelemetry();
-  const measureGpu = (): void => gpuTelemetry.refresh(
-    () => app.getGPUInfo('basic'),
-    app.commandLine.hasSwitch('force_high_performance_gpu'),
-    (properties) => capture('gpu_measured', properties),
-  );
+  bootStep('identity');
   app.on('gpu-info-update', measureGpu);
+  measureGpu();
   app.once('will-quit', () => {
     app.removeListener('gpu-info-update', measureGpu);
     gpuTelemetry.stop();
   });
-  measureGpu();
-  void checkLaunchEnvironment({
-    platform: hostPlatform(), release: release(), arch: process.arch,
-    env: userEnv,
-    resolves: (bin, env) => hostExecutable(bin, tmpdir(), env) !== undefined,
-    run: (bin, args, env, signal) => runCli(bin, tmpdir(), args, { env, signal, timeoutMs: 5_000, maxBuffer: 16_384 }),
-  }).catch((error: unknown) => bootLog.warn('environment checks failed', { error }));
   registerLogHandlers((receive) => on(IPC_SEND.logLine, (_event, payload) => receive(payload)));
   installProcessHooks();
   setProcessCrashContextReader(readRunningContext);
@@ -345,6 +420,7 @@ void app.whenReady().then(() => {
   }
   // Before any host or window: a move quits this copy, and nothing it started should outlive it (ONL-2641).
   if (offerMoveToApplications()) return;
+  bootStep('recovery');
   registerIpcHandlers();
   registerDiagnosticsHandlers();
   installPerfProbe();
@@ -356,7 +432,7 @@ void app.whenReady().then(() => {
   });
   registerGithubImportHandlers();
   // The handlers the renderer asks at mount register before the window: a later registration races a fast load.
-  registerOnboardingHandlers();
+  registerOnboardingHandlers({ onCompleted: () => noteLaunchChecks() });
   registerIdentityHandlers();
   registerOnlookHandlers();
   registerLocationHandlers();
@@ -390,7 +466,7 @@ void app.whenReady().then(() => {
     onState: (state) => noteCodexSetupChanged(state.status),
     ...(codexAcquire === undefined ? {} : { acquire: codexAcquire }),
   });
-  startCodexBootPreCheck();
+  pinClaudeConfigDirForHost();
   registerClaudeHost({ onState: (state, meta) => noteClaudeSetupChanged(state, meta) });
   registerTelemetryHandlers();
   registerDevErrorHook();
@@ -416,17 +492,24 @@ void app.whenReady().then(() => {
   app.on('did-become-active', () => gitStatusCadence()?.focused());
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
   const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
-  // Probed at boot, not at the renderer's first ask, or the agents screen shows not-connected and flips (ONL-1948). The Claude pre-check follows because both spawn the same binary and the probe's grace aborts a cold extract (ONL-2186).
-  void agentHost
-    .probe()
-    .catch(() => undefined)
-    .then(() => startClaudeBootPreCheck());
+  // The launch's own checks, and nothing agent-related before the person is signed in with an agent chosen (ONL-3438).
+  launchAgentChecks = agentLaunchChecks({
+    probe: () => agentHost.probe(),
+    checkClaude: () => checkClaudeSetup({ fresh: true, cause: 'boot' }),
+    checkCodex: () => checkCodexSetup(),
+  });
+  noteLaunchChecks = (): void => {
+    void launchAgentChecks?.note();
+  };
+  onAccountSessionChanged(noteLaunchChecks);
+  noteLaunchChecks();
   installFramePolicies();
   registerFrameHandlers();
   // Before the menu, which reads its state synchronously; the other order leaves Check for Updates enabled and doing nothing.
   initAutoUpdater();
   // Before the window: replacing Electron's stock menu is what restores ⌘C/⌘V (`menu/index.ts`).
   installApplicationMenu();
+  bootStep('handlers');
   if (instrumentHash() !== undefined) createWindow();
   else createTabbedWindow();
   // After the window: a marked bucket is never in the registry, so nothing can open it first (ONL-2152, ONL-2177).
@@ -461,28 +544,40 @@ autoUpdater.on('before-quit-for-update', () => tabHost()?.beginQuit());
 const quitTeardown = createQuitTeardown({
   // Cadence before the hosts: a timer firing mid-teardown measures against hosts being torn down.
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
-  // `flushAllDomains` here catches the debounced last window move; the chain's flush can be starved by the cap.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), flushAllDomains, disposeServerBook, disposeStarter, () => providerIdentity.dispose(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
+  synchronous: [stopBootBackground, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
-  drainChain: [flushCanvas, () => Promise.all([disposeOnlook(), disposeAgentHost()]), flushTranscripts, disposeProjectSetup, async () => flushAllDomains(), () => Promise.all([shutdownTelemetry(), flushLog()])],
+  persistence: [flushCanvas, flushAllDomains],
+  drainChain: [() => Promise.all([disposeOnlook(), disposeAgentHost()]), flushTranscripts, disposeProjectSetup, flushAllDomains, () => Promise.all([shutdownTelemetry(), flushLog()])],
   capMs: 800,
-  onDone: () => {
-    void shutdownTranscripts().catch((error: unknown) => {
+  beforeExit: () => Promise.all([flushAllDomains(), shutdownTranscripts().catch((error: unknown) => {
       log('transcripts').error('transcript quit drain failed', {
         error: error instanceof Error ? error.message : 'transcript shutdown failed',
         pendingProjects: transcriptPersistenceStatus().pendingProjects,
       });
-    }).finally(() => app.quit());
-  },
+    })]),
+  onDone: () => app.quit(),
+});
+
+onTelemetryIdentityChanged(() => {
+  if (!currentTelemetryConfig().enabled) {
+    stopResourceSampling();
+    return;
+  }
+  const maintenance = bootMaintenance;
+  if (quitTeardown.hasRun || maintenance.phase !== 'ready') return;
+  setImmediate(() => {
+    if (!quitTeardown.hasRun && bootMaintenance === maintenance && maintenance.phase === 'ready') refreshResourceSampling();
+  });
 });
 
 app.on('before-quit', (event) => {
   // The re-entrant `app.quit()` from `onDone` must not be held again.
-  if (quitTeardown.hasRun) return;
+  if (quitTeardown.canExit) return;
   event.preventDefault();
+  if (quitTeardown.hasRun) return;
   if (anyUnsavedCode()) {
     const chosen = dialog.showMessageBoxSync({
       title: t('app.name'),

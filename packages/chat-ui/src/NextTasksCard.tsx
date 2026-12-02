@@ -48,26 +48,34 @@ function FadingLine({ text, type, onOverflow }: { text: string; type: 'body' | '
   );
 }
 
+/** Out to the card's top, end and bottom edges: the card's own padding is `padding={3}`. */
+const PICTURE_BLEED: React.CSSProperties = {
+  alignSelf: 'stretch',
+  display: 'flex',
+  marginBlock: 'calc(var(--spacing-3) * -1)',
+  marginInlineEnd: 'calc(var(--spacing-3) * -1)',
+};
+
 function TaskBody({ task, picture, onOverflow }: { task: NextTask; picture: ReactNode; onOverflow: (line: 'title' | 'line', overflows: boolean) => void }): ReactNode {
   return (
     <HStack gap={3} vAlign="center">
-      <VStack gap={0.5} style={{ flex: 1, minWidth: 0 }}>
+      <VStack gap={0} style={{ flex: 1, minWidth: 0 }}>
         <FadingLine text={task.title} type="body" onOverflow={onOverflow} />
         {task.line === undefined ? null : <FadingLine text={task.line} type="supporting" onOverflow={onOverflow} />}
       </VStack>
-      {picture}
+      {picture == null ? null : <div style={PICTURE_BLEED}>{picture}</div>}
     </HStack>
   );
 }
 
 function FullText({ task }: { task: NextTask }): ReactNode {
   return (
-    <VStack gap={0.5} style={FULL_TEXT}>
+    <VStack gap={0} style={FULL_TEXT}>
       <Text type="supporting" color="primary">
         {task.title}
       </Text>
       {task.line === undefined ? null : (
-        <Text type="supporting" color="secondary">
+        <Text type="supporting" color="secondary" style={{ lineHeight: 1.35 }}>
           {task.line}
         </Text>
       )}
@@ -103,7 +111,7 @@ export function NextTasksCard({ card, label, picked, picture, onPick, onConfirm,
         {rows.map((row) => (
           <OverflowTip key={row.index} task={row.task}>
             {(onOverflow) => (
-              <Card padding={3} width="100%" data-testid="next-task" data-task-state={row.state}>
+              <Card padding={3} width="100%" style={{ overflow: 'hidden' }} data-testid="next-task" data-task-state={row.state}>
                 <TaskBody task={row.task} picture={picture?.(row.task, row.index)} onOverflow={onOverflow} />
               </Card>
             )}
@@ -127,7 +135,7 @@ export function NextTasksCard({ card, label, picked, picture, onPick, onConfirm,
               }}
               padding={3}
               width="100%"
-              style={row.state === 'dimmed' ? DIMMED : undefined}
+              style={row.state === 'dimmed' ? { ...DIMMED, overflow: 'hidden' } : { overflow: 'hidden' }}
               data-testid="next-task"
               data-task-state={row.state}
             >

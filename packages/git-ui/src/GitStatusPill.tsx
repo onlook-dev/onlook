@@ -470,8 +470,8 @@ export function GitStatusPill({
   const current = currentOptionOf(state);
   const hasPrSegment = showsPrSegment(state);
 
-  const height = isChrome ? 'var(--studio-git-pill-height)' : 'var(--studio-attachment-pill-height)';
-  const fontSize = isChrome ? 'var(--text-supporting-size)' : 'var(--studio-git-card-label-size)';
+  const height = isChrome ? 'var(--studio-git-pill-height)' : scale === 'preview' ? 'var(--studio-git-preview-pill-height)' : 'var(--studio-attachment-pill-height)';
+  const fontSize = isChrome ? 'var(--text-supporting-size)' : scale === 'preview' ? 'var(--studio-git-preview-label-size)' : 'var(--studio-git-card-label-size)';
   /* The two dividers are unlike on purpose: a full seam before the branch, a short faded dash before the chevron. */
   const divider = (
     <span

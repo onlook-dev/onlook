@@ -7,7 +7,7 @@ import os from 'node:os';
 import { readEnvironment, type EnvironmentReaders } from './environment.js';
 import { failureContext, resetFailureContext } from './failure-context.js';
 import { configureLogExport, log, setLogCorrelation } from '../log/index.js';
-import { batchGrant, enforceCap, pendingBatches, readBatch, removeBatch, resetOutboxForTesting, writeBatch, type OutboxEvent } from './outbox.js';
+import { batchGrant, enforceCap, pendingBatches, pendingBatchesAsync, readBatch, removeBatch, resetOutboxForTesting, writeBatch, type OutboxEvent } from './outbox.js';
 import { mintGrant, readGrant } from './grant.js';
 import { uuidv7 } from './session-id.js';
 import { readFileSync } from 'node:fs';
@@ -399,7 +399,11 @@ function activateTelemetry(): void {
 
   logger.info('on', { host });
 
-  void replayPending();
+  const consent = consentAbort.signal;
+  void pendingBatchesAsync().then((paths) => {
+    if (consent.aborted) return;
+    return replayPending(paths);
+  });
 
   flushTimer = setInterval(() => void flush(), FLUSH_INTERVAL_MS);
   flushTimer.unref?.();

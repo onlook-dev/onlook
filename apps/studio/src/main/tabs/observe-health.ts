@@ -16,6 +16,7 @@ export function observeTabHealth(contents: HealthContents, options: {
   health: () => TabHealth | undefined;
   setHealth: (health: TabHealth | undefined) => void;
   projectFields: () => { project_id?: string };
+  rendererGone?: (reason: RendererGoneReason, exitCode: number) => boolean;
 }): void {
   const record = (event: TabHealthEvent, failure: TelemetryProperties<'tab_view_failed'>, error?: { owner: ErrorOwner; message: string; fields: LogFields }): void => {
     if (!options.isLive()) return;
@@ -25,16 +26,18 @@ export function observeTabHealth(contents: HealthContents, options: {
     if (error) captureError(new Error(error.message), { owner: error.owner, subsystem: 'tabs', ...error.fields, ...options.projectFields() });
   };
   contents.on('render-process-gone', (_event, details) => {
+    if (!options.isLive()) return;
     const reason = details.reason as RendererGoneReason;
     const owner = ownerForExit(reason);
     if (owner === undefined) log('tabs').info('tab view exited cleanly', { exit_reason: reason });
     record(
       { kind: 'render-process-gone', reason },
       { reason: 'renderer-gone', exit_reason: reason },
-      owner === undefined || reason === 'crashed' || reason === 'integrity-failure'
-        ? undefined
-        : { owner, message: `tab view renderer gone: ${reason}`, fields: { exit_reason: reason, exit_code: details.exitCode } },
     );
+    if (options.rendererGone?.(reason, details.exitCode) === true) return;
+    if (owner !== undefined && reason !== 'crashed' && reason !== 'integrity-failure') {
+      captureError(new Error(`tab view renderer gone: ${reason}`), { owner, subsystem: 'tabs', exit_reason: reason, exit_code: details.exitCode, ...options.projectFields() });
+    }
   });
   contents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
     const event: TabHealthEvent = { kind: 'did-fail-load', errorCode, isMainFrame };

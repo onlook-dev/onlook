@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { CodexSetupState } from '@studio/events';
 import { settle } from '@studio/fixtures';
 
-import { codexSetupStatus, prepareCodexForSession, registerCodexHost, startCodexBootPreCheck } from './index.js';
+import { codexSetupStatus, prepareCodexForSession, registerCodexHost } from './index.js';
 import type { DownloadProgress } from './acquire.js';
 import type { LoginHandle, LoginOutcome } from './login.js';
 import { CODEX_VERSION, codexInstallRoot } from './paths.js';
@@ -1274,9 +1274,6 @@ describe('the codex boot pre-check', () => {
   it('leaves an absent codex alone: idle, and NOT downloaded', async () => {
     await emptyCacheRoot();
     registerCodexHost();
-
-    startCodexBootPreCheck();
-    await Promise.resolve();
 
     expect(codexSetupStatus()).toBe('idle');
     expect(existsSync(codexInstallRoot())).toBe(false);

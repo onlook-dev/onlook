@@ -38,13 +38,18 @@ it('leaves the covers beside recovery shedding in their own order (ONL-3415)', (
   expect(band('(max-width: 180px) or (max-height: 140px)')).toEqual({ '.frame-failure:not(.frame-failure-recovery) .frame-failure-action': 'display: none;' });
   expect(band('(max-width: 110px) or (max-height: 84px)')).toEqual({
     '.frame-failure-title': 'display: none;',
+    '.frame-failure-recovery:has(.frame-failure-action-idle) .frame-failure-glyph': 'display: grid;',
+    '.frame-failure-recovery .frame-failure-action-idle': 'display: none;',
     '.frame-failure-recovery .frame-failure-card': 'margin: calc(var(--spacing-1) - var(--spacing-4));',
   });
 });
 
 it('keeps a recovery cover’s action down to the floor its covers share (ONL-3415)', () => {
   expect(band('((max-width: 180px) or (max-height: 140px)) and (width >= 64px) and (height >= 12px)')).toEqual({
-    '.frame-failure-recovery .frame-failure-glyph, .frame-failure-recovery .frame-failure-card > [role="alert"], .frame-failure-recovery .frame-failure-action > :first-child:not(:last-child)': 'display: none;',
+    '.frame-failure-recovery .frame-failure-card > [role="alert"], .frame-failure-recovery .frame-failure-action > :first-child:not(:last-child)': 'display: none;',
   });
-  expect(band('(width < 64px) or (height < 12px)')).toEqual({ '.frame-failure-recovery .frame-failure-action': 'display: none;' });
+  expect(band('(width < 64px) or (height < 12px)')).toEqual({
+    '.frame-failure-recovery .frame-failure-action': 'display: none;',
+    '.frame-failure-recovery .frame-failure-glyph': 'display: grid;',
+  });
 });

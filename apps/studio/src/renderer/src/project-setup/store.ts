@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { projectSetupAskKind, type ProjectSetupSnapshot, type StudioBridge } from '@studio/events';
+import { canRedoProjectSetup, projectSetupAskKind, type ProjectSetupSnapshot, type StudioBridge } from '@studio/events';
 import { useServerStore } from '../server/store.js';
 import { runFeedback } from '../server/runFeedbackStore.js';
 import { sessionCovered, useWorkspaceStore } from '../workspace/store.js';
@@ -49,7 +49,7 @@ export async function askProjectSetup(
 ): Promise<void> {
   const state = useProjectSetupStore.getState();
   const snapshot = selectProjectSetupSnapshot(state);
-  if (snapshot === null || projectSetupAskKind(snapshot) === null || state.ask === 'sending') return;
+  if (snapshot === null || (projectSetupAskKind(snapshot) === null && !canRedoProjectSetup(snapshot)) || state.ask === 'sending') return;
   const token = generation;
   const asked = askKey(snapshot);
   useProjectSetupStore.setState({ ask: 'sending' });

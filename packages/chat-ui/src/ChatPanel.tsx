@@ -53,7 +53,7 @@ import { UserMessageClamp } from './UserMessageClamp.js';
 import { useStickyUserMessage } from './useStickyUserMessage.js';
 import { useTranscriptFollow } from './useTranscriptFollow.js';
 import { ShimmerText } from './ShimmerText.js';
-import { SHIMMER_BASE, SHIMMER_CREST } from './tool-rows/ink.js';
+import { ROW_CLASS, SHIMMER_BASE, SHIMMER_CREST, ToolRowStyles } from './tool-rows/ink.js';
 import type { ResolveImage } from './ImageThumbnail.js';
 import { SubmittedAttachments, isShelfAttachment, isSkillAttachment } from './SubmittedAttachments.js';
 import { SkillToken } from './SkillToken.js';
@@ -657,9 +657,10 @@ export function ChatPanel({
   });
   const sheetScope = useMemo<QuestionSheetScope>(() => ({ justAnswered: sheet.answered, justDismissed: sheet.dismissed }), [sheet.answered, sheet.dismissed]);
   const follow = useTranscriptFollow(state.items.length);
+  const { scrollerRef } = follow;
   // The last prompt stays on screen as the transcript scrolls past it — the row
   // itself, not a copy. See the hook.
-  useStickyUserMessage(follow.scrollerRef);
+  useStickyUserMessage(scrollerRef);
 
   return (
     /* A definite-height flex parent, so `ChatLayout` scrolls instead of overflowing the clip (ONL-1806). */
@@ -670,7 +671,7 @@ export function ChatPanel({
         className="chat-transcript-scroller"
         // `ChatLayout`'s root IS the scroll container while no `scrollRef` is
         // passed, so this ref is what `useTranscriptFollow` measures.
-        ref={follow.scrollerRef}
+        ref={scrollerRef}
         scrollButton={
           isEmpty ? null : (
             <ChatScrollButton
@@ -1310,7 +1311,7 @@ const TranscriptRow = memo(function TranscriptRow({
     case 'user':
       if (item.hidden === true) return null;
       // The resume prompt is matched by its exact English text, so it never goes through the catalog or a translation (ONL-2665).
-      if (item.origin === 'studio' && item.text === 'continue') return <Text type="supporting" color="secondary" data-testid="turn-resumed">{strings.turnResumed}</Text>;
+      if (item.origin === 'studio' && item.text === 'continue') return <HStack className={ROW_CLASS} data-testid="turn-resumed"><ToolRowStyles /><ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnResumed}</ShimmerText></HStack>;
       if (item.origin === 'suggestion' && sentTask !== undefined) {
         return chosenTask === null ? null : (
           <>

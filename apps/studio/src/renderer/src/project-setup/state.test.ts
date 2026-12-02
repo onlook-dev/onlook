@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import type { ProjectSetupSnapshot } from '@studio/events';
-import { setupFailure, setupHeader, setupRunAction, setupSteps } from './state.js';
+import { setupFailure, setupHeader, setupSteps } from './state.js';
 import { setupSnapshot, twoServerSetup } from './fixtures.test-support.js';
 
 describe('the setup header', () => {
-  it('gives every execution state one tone, and invents no fourth ink', () => {
+  it('gives an unverified script a tone only while it runs or once it fails, and invents no fourth ink', () => {
     const tones: Record<ProjectSetupSnapshot['state'], unknown> = {
       idle: null, preparing: 'working', installing: 'working', starting: 'working',
-      running: 'done', stopping: 'working', failed: 'waiting',
+      running: null, stopping: null, failed: 'waiting',
     };
     for (const [state, tone] of Object.entries(tones)) {
       const snapshot = setupSnapshot(state as ProjectSetupSnapshot['state']);
@@ -15,12 +15,12 @@ describe('the setup header', () => {
     }
   });
 
-  it('drops the verified sentence once the state already says the project is running', () => {
-    const snapshot = setupSnapshot('running');
-    snapshot.verified = snapshot.saved;
-    const header = setupHeader(snapshot, false);
-    expect(header.headline).toBe('projectSetup.state.running');
-    expect(header.detail).toBeNull();
+  it('says the verified script works whether or not the project is running now', () => {
+    for (const state of ['idle', 'running', 'stopping'] as const) {
+      const snapshot = setupSnapshot(state);
+      snapshot.verified = snapshot.saved;
+      expect(setupHeader(snapshot, false)).toMatchObject({ headline: 'projectSetup.state.verified', tone: 'done', detail: null });
+    }
   });
 
   it('separates a never-verified script from one whose previous revision was verified', () => {
@@ -34,7 +34,7 @@ describe('the setup header', () => {
 
     const current = setupSnapshot();
     current.verified = current.saved;
-    expect(setupHeader(current, false).headline).toBe('projectSetup.state.idle');
+    expect(setupHeader(current, false).headline).toBe('projectSetup.state.verified');
     expect(setupHeader(current, false).detail).toBeNull();
   });
 
@@ -49,32 +49,6 @@ describe('the setup header', () => {
     for (const state of ['idle', 'preparing', 'installing', 'starting', 'running', 'stopping', 'failed'] as const) {
       expect(setupHeader(setupSnapshot(state), false).state).toBe(state);
     }
-  });
-});
-
-describe('the footer run action', () => {
-  it('stops a running project and starts a settled one', () => {
-    expect(setupRunAction(setupSnapshot('running'), false)).toEqual({ label: 'projectSetup.stop', press: 'stop', isDisabled: false });
-    expect(setupRunAction(setupSnapshot(), false)).toEqual({ label: 'projectSetup.run', press: 'start', isDisabled: false });
-    expect(setupRunAction(setupSnapshot('failed'), false)).toEqual({ label: 'projectSetup.run', press: 'start', isDisabled: false });
-  });
-
-  it('holds the press while a run is already in flight', () => {
-    for (const state of ['preparing', 'installing', 'starting', 'stopping'] as const) {
-      expect(setupRunAction(setupSnapshot(state), false)?.isDisabled).toBe(true);
-    }
-    expect(setupRunAction(setupSnapshot('stopping'), false)?.press).toBe('stop');
-  });
-
-  it('offers Stop beside a live server the saved setup did not start, as the canvas control does', () => {
-    expect(setupRunAction(setupSnapshot(), true)).toEqual({ label: 'projectSetup.stop', press: 'stop', isDisabled: false });
-    expect(setupRunAction(setupSnapshot('failed'), true)?.press).toBe('stop');
-    expect(setupRunAction(setupSnapshot('installing'), true)?.press).toBe('start');
-  });
-
-  it('offers nothing to press without a saved script', () => {
-    expect(setupRunAction({ saved: null, verified: null, state: 'idle', failure: null }, false)).toBeNull();
-    expect(setupRunAction(null, true)).toBeNull();
   });
 });
 

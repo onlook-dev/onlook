@@ -5,13 +5,11 @@ import { measurement, row } from '@studio/git-ui/measurement-fixtures';
 import { TabPreviewCard } from './TabPreviewCard.js';
 
 describe('a tab preview name (ONL-2485)', () => {
-  it.each([false, true])('shows unpushed work without a pull request (ahead: %s)', (aheadOfUpstream) => {
+  it.each([false, true])('shows no pill for unpushed work without a pull request (ahead: %s)', (aheadOfUpstream) => {
     const markup = renderToStaticMarkup(<TabPreviewCard name="Project" preview={{
       git: { row: row(measurement({ dirty: !aheadOfUpstream, aheadOfUpstream })), defaults: GIT_PILL_SHIPPED_DEFAULTS },
     }} left={8} now={0} />);
-    expect(markup).toContain('data-testid="tab-preview-git-pill"');
-    expect(markup).toContain('data-git-state="create-pr"');
-    expect(markup).not.toContain('<button');
+    expect(markup).not.toContain('tab-preview-git-pill');
   });
 
   it('leaves the pill absent when no git snapshot is available', () => {
