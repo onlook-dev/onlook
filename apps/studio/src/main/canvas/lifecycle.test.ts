@@ -252,6 +252,25 @@ describe('confirmed tab lifecycle suspension (ONL-2894)', () => {
     expect(subject.calls.slice(-1)).toEqual(['detach']);
   });
 
+  it('thaws a shell whose page list cannot be read and sweeps past it', async () => {
+    const unreadable = rig();
+    const later = rig();
+    let readable = true;
+    await transitionPageLifecycle(unreadable.contents, 'frozen', {
+      guests: () => { if (!readable) throw new Error('the page list went away'); return []; },
+      isolated: () => true,
+    });
+    await transitionPageLifecycle(later.contents, 'frozen', later.sharing);
+    readable = false;
+    unreadable.calls.length = 0;
+    later.calls.length = 0;
+    expect(() => { checkPageProcessSharing(); }).not.toThrow();
+    await settle();
+    expect(unreadable.calls.slice(-1)).toEqual(['detach']);
+    expect(later.protocol.isAttached()).toBe(true);
+    await transitionPageLifecycle(later.contents, 'active', later.sharing);
+  });
+
   it('refuses to freeze a shell whose renderer another guest joined', async () => {
     const subject = rig(777);
     const joiner = rig(778);

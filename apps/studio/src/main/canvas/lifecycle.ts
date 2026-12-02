@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import { sharingSurveys, watchRendererSharing, type RendererSharing, type SharingSurvey } from '../frames/sharing.js';
+import { sharingSurveys, watchRendererSharing, type RendererSharing, type SharingSurvey, type SurveySource } from '../frames/sharing.js';
 
 interface Attachment {
   owned: boolean;
@@ -36,11 +36,17 @@ function stillAlone(entry: Suspension, survey?: SharingSurvey): boolean {
 }
 
 /** A shell frozen while alone in its renderer can be joined later, and a paused process stalls whatever joins it (ONL-2894). */
-export function checkPageProcessSharing(): void {
-  // Nothing yields inside this sweep, so shells drawn from one guest list share one reading of it (ONL-3455).
-  const surveyOf = sharingSurveys();
+export function checkPageProcessSharing(surveyOf: SurveySource = sharingSurveys()): void {
   for (const entry of [...suspensions]) {
-    if (entry.attachment.holders > 0 || stillAlone(entry, surveyOf(entry.sharing.guests))) continue;
+    let keep: boolean;
+    try {
+      keep = entry.attachment.holders > 0 || stillAlone(entry, surveyOf(entry.sharing.guests));
+    } catch {
+      // This sweep runs in a frame listener and in a transition's own `finally`, so one shell nobody can judge
+      // must cost neither the shells after it nor its caller's outcome; unjudged means thaw (ONL-3455).
+      keep = false;
+    }
+    if (keep) continue;
     suspensions.delete(entry);
     void entry.thaw().catch(() => {});
   }

@@ -2,7 +2,7 @@ import type { WebContents } from 'electron';
 import type { FrameIdleResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
 import { everyWebContents } from './guests.js';
-import { rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey } from './sharing.js';
+import { rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
 import { whenGuestPainted } from './picture.js';
 
 export interface ActivityGuest {
@@ -101,9 +101,8 @@ const monitoredActivities = new Set<{
   observeSharing: (survey: SharingSurvey) => void;
 }>();
 
-export function checkFrameProcessSharing(): void {
-  // Nothing yields inside this sweep, so Frames drawn from one guest list share one reading of it (ONL-3455).
-  const surveyOf = sharingSurveys();
+/** Nothing yields inside this sweep, so Frames drawn from one guest list share one reading of it (ONL-3455). */
+export function checkFrameProcessSharing(surveyOf: SurveySource = sharingSurveys()): void {
   for (const entry of [...monitoredActivities]) {
     if (entry.gone()) {
       monitoredActivities.delete(entry);

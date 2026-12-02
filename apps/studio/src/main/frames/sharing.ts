@@ -121,8 +121,11 @@ export function surveyRenderers(all: GuestList): SharingSurvey {
   };
 }
 
-/** One survey per distinct guest list, built on first use, so judging many subjects reads each frame tree once (ONL-3455). */
-export function sharingSurveys(): (guests: GuestList) => SharingSurvey {
+/** Hands out the surveys of one pass or sweep; sharing one across both sweeps keeps them to a single reading. */
+export type SurveySource = (guests: GuestList) => SharingSurvey;
+
+/** One survey per distinct guest list, built on first use. */
+export function sharingSurveys(): SurveySource {
   const surveys = new Map<GuestList, SharingSurvey>();
   return (guests) => {
     const taken = surveys.get(guests);

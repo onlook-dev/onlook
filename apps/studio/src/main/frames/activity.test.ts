@@ -2,7 +2,7 @@ import { describe, expect, it, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import type { WebContents } from 'electron';
 import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAwake } from './activity.js';
-import { watchRendererSharing, type GuestList } from './sharing.js';
+import { sharingSurveys, watchRendererSharing, type GuestList } from './sharing.js';
 
 let nextFrameId = 1;
 
@@ -510,6 +510,26 @@ describe('a Frame leaving a canvas of paused Frames', () => {
       checkFrameProcessSharing();
       const reads = frames.reduce((total, frame, index) => total + frame.reads() - before[index]!, 0);
       expect(reads).toBe(frames.length);
+    } finally {
+      for (const frame of frames) {
+        await frame.activity.setIdle(false).catch(() => undefined);
+        frame.destroy();
+      }
+    }
+  });
+
+  it('reuses a survey it is handed, so the two sweeps of one event read the fleet once', async () => {
+    const frames = fleet(4);
+    try {
+      for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
+      const before = frames.map((frame) => frame.reads());
+      const read = (): number => frames.reduce((total, frame, index) => total + frame.reads() - before[index]!, 0);
+      const surveyOf = sharingSurveys();
+      checkFrameProcessSharing(surveyOf);
+      const once = read();
+      checkFrameProcessSharing(surveyOf);
+      expect(once).toBe(frames.length);
+      expect(read()).toBe(once);
     } finally {
       for (const frame of frames) {
         await frame.activity.setIdle(false).catch(() => undefined);
