@@ -330,6 +330,7 @@ export const CHANNELS = {
   send: {
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
+    uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
     /** A revealed tab has drawn a fresh frame, so the one it replaced can go (ONL-2744). */
     tabPresented: { name: 'tab:presented', from: TAB, request: none, tab: 'tabPresented' },
     tabFramesApplied: { name: 'tab:framesApplied', from: TAB, request: one<number>(), tab: 'tabFramesApplied' },
