@@ -5,11 +5,12 @@ import { MEASUREMENT_FIXTURES, row } from '@studio/git-ui/measurement-fixtures';
 import { REGION } from '../../layout.js';
 import { ParkedScreen } from '../../ParkedScreen.js';
 import { UpdatePillView } from '../../chrome/UpdatePill.js';
+import { TabRecovery } from '../../chrome/TabRecovery.js';
 import { TAB_HEIGHT } from '../../chrome/tabs/geometry.js';
 import { TabStrip, type TabStripProps } from '../../chrome/tabs/TabStrip.js';
 import { TabPreviewCard } from '../../chrome/tabs/TabPreviewCard.js';
 import type { StudioTab } from '../../chrome/tabs/Tab.js';
-import { noop, type Category, type Gallery } from './Showroom.js';
+import { Focused, noop, type Category, type Gallery } from './Showroom.js';
 
 const ACTIVE_NAME = 'Website refresh 2026 – making';
 const WORKING_NAME = 'ONL-1543 - Expand the chat to';
@@ -112,6 +113,18 @@ function MenuSwapStrip(): React.JSX.Element {
 }
 
 const CATEGORIES: Category[] = [
+  {
+    id: 'recovery',
+    title: 'A tab that could not start',
+    stories: (['retrying', 'failed', 'hover', 'focus'] as const).map((state) => ({
+      id: `tabs-recovery-${state}`,
+      title: state,
+      render: () => {
+        const surface = <div style={{ width: 800, height: 420 }}><TabRecovery phase={state === 'retrying' ? 'retrying' : 'failed'} onReload={noop} /></div>;
+        return state === 'hover' || state === 'focus' ? <Focused selector="[data-testid='tab-recovery-reload']" hover={state === 'hover'}>{surface}</Focused> : surface;
+      },
+    })),
+  },
   {
     id: 'tab-previews',
     title: 'Tab hover previews',

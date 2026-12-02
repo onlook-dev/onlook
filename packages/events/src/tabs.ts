@@ -14,6 +14,7 @@ export interface TabSummary {
   workspacePath?: string;
   purpose: 'projects' | 'project';
   health?: 'gone' | 'failed';
+  recovery?: 'retrying' | 'failed';
 }
 
 /** Each tab holds a live renderer and dev server; past this a machine starts to struggle. */
