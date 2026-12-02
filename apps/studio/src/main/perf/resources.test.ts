@@ -34,6 +34,13 @@ describe('reading ps', () => {
     expect(rows[1]?.exe).toBe('Onlook Helper (Renderer)');
   });
 
+  it('skips a line it cannot read rather than throwing, since the reading does not catch', () => {
+    expect(parsePs('')).toEqual([]);
+    expect(parsePs('not a process line\n\n  \n110 100 51200 0:30.00 /usr/bin/claude')).toEqual([
+      { pid: 110, ppid: 100, residentKb: 51200, cpuSeconds: 30, exe: 'claude' },
+    ]);
+  });
+
   it('reads days, hours and minutes in the CPU time', () => {
     expect(parsePsTime('0:01.50')).toBe(1.5);
     expect(parsePsTime('1:02:03')).toBe(3723);

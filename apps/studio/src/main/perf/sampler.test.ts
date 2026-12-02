@@ -12,6 +12,18 @@ import { readPs, readResourceProcesses, refreshResourceSampling, reportResourceS
 import type { PsRow } from './resources.js';
 import { createQuitTeardown } from '../quit-teardown.js';
 
+const SPAWN_MEMBERS = ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'] as const;
+
+/** Every way to start a program, not only the one the reading uses today (ONL-2582). */
+function watchChildProcesses(): { started: string[]; restore: () => void } {
+  const started: string[] = [];
+  const spies = SPAWN_MEMBERS.map((member) => spyOn(childProcess, member).mockImplementation(((file: string) => {
+    started.push(`${member} ${String(file)}`);
+    throw new Error(`a reading started ${member}`);
+  }) as never));
+  return { started, restore: () => { for (const spy of spies) spy.mockRestore(); } };
+}
+
 function psCommand(error: Error | null, stdout = '', stderr = ''): typeof execFile {
   return ((_file: string, _args: string[], _options: unknown, callback: (error: Error | null, stdout: string, stderr: string) => void) => {
     queueMicrotask(() => callback(error, stdout, stderr));
@@ -67,9 +79,7 @@ describe('resource sample failures', () => {
 
   it('starts no process where Onlook reads no process list, and measures Electron’s own instead', async () => {
     const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
-    const spawned = spyOn(childProcess, 'execFile').mockImplementation(((file: string) => {
-      throw new Error(`a reading started ${file} where Onlook reads no process list`);
-    }) as unknown as typeof childProcess.execFile);
+    const watch = watchChildProcesses();
     Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' });
     try {
       expect(await readPs()).toEqual([]);
@@ -82,14 +92,14 @@ describe('resource sample failures', () => {
           { pid: 900002, type: 'Renderer', residentKb: 25600, cpuSeconds: 1 },
         ],
       });
-      expect(spawned).not.toHaveBeenCalled();
+      expect(watch.started).toEqual([]);
       expect(sampled.processList).toBe('unavailable');
       expect(sampled.processes.map((entry) => [entry.processClass, entry.residentKb])).toEqual([
         ['browser', 102400], ['tab', 51200], ['frame', 25600],
       ]);
     } finally {
       Object.defineProperty(process, 'platform', realPlatform);
-      spawned.mockRestore();
+      watch.restore();
     }
   });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { RESOURCE_MEASURES, type AppResourcesSample } from '@studio/events';
+import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesSample, type BoundedResourceMeasure } from '@studio/events';
 import { createResourceReports } from './reports.js';
 import { summarizeResources } from './resources.js';
 
@@ -8,6 +8,22 @@ function reading(memory: number, processList: 'read' | 'unavailable' = 'read') {
     windowMs: 300_000, openTabs: 1, webviews: 1, uptimeMin: 5,
     onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList,
   });
+}
+
+/** Two tabs, so the largest tab's memory differs from the tab class's total. */
+function tabReading(largest: number, other: number) {
+  return summarizeResources(
+    [
+      { pid: 10, processClass: 'tab', residentKb: largest * 1024, cpuSeconds: 0 },
+      { pid: 20, processClass: 'tab', residentKb: other * 1024, cpuSeconds: 0 },
+    ],
+    [{ pid: 10, kind: 'tab' }, { pid: 20, kind: 'tab' }],
+    new Map(),
+    {
+      windowMs: 300_000, openTabs: 2, webviews: 0, uptimeMin: 5,
+      onBattery: false, thermalState: 'unknown', displayHz: 60, ramBucket: 'lte_16', instrumentMs: 1, processList: 'read',
+    },
+  );
 }
 
 describe('hourly resource reports', () => {
@@ -21,9 +37,11 @@ describe('hourly resource reports', () => {
     reporter.sample(reading(120), 3_660_000);
     expect(reports).toHaveLength(2);
     expect(reports[1]).toMatchObject({ sample_count: 12, frame_mb: 65, frame_mb_min: 10, frame_mb_max: 120, window_ms: 3_600_000, instrument_ms: 12 });
-    for (const field of RESOURCE_MEASURES) {
+    for (const field of RESOURCE_MEASURES) expect(reports[1]![field]).not.toBeNull();
+    const bounded = RESOURCE_MEASURES.filter((measure): measure is BoundedResourceMeasure =>
+      !(UNBOUNDED_RESOURCE_MEASURES as readonly string[]).includes(measure));
+    for (const field of bounded) {
       const median = reports[1]![field];
-      expect(median).not.toBeNull();
       expect(reports[1]![`${field}_min`]).toBeLessThanOrEqual(median!);
       expect(reports[1]![`${field}_max`]).toBeGreaterThanOrEqual(median!);
     }
@@ -59,6 +77,22 @@ describe('hourly resource reports', () => {
       frame_mb: 25, frame_mb_min: 20, frame_mb_max: 30,
     });
     expect(Object.values(reports[1]!).some((value) => Number.isNaN(value))).toBe(false);
+  });
+
+  it('keeps the largest tab’s memory out of the tab class’s extrema, which share its field name', () => {
+    expect(tabReading(100, 40)).toMatchObject({ tab_mb: 140, tab_mb_max: 100, tab_mb_median: 40 });
+    const reports: AppResourcesSample[] = [];
+    const reporter = createResourceReports((report) => reports.push(report));
+    reporter.sample(tabReading(100, 40), 0);
+    reporter.sample(tabReading(200, 40), 300_000);
+    reporter.sample(tabReading(300, 40), 3_600_000);
+    expect(reports[1]).toMatchObject({
+      sample_count: 2,
+      tab_mb: 290,
+      tab_mb_max: 250, tab_mb_max_min: 200, tab_mb_max_max: 300,
+      tab_mb_median: 40,
+    });
+    expect((reports[1] as unknown as Record<string, unknown>)['tab_mb_min']).toBeUndefined();
   });
 
   it('does not fabricate samples on empty shutdown', () => {

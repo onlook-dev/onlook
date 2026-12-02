@@ -1,4 +1,4 @@
-import { RESOURCE_MEASURES, type AppResourcesReading, type AppResourcesSample, type ResourceMeasure } from '@studio/events';
+import { RESOURCE_MEASURES, UNBOUNDED_RESOURCE_MEASURES, type AppResourcesReading, type AppResourcesSample, type BoundedResourceMeasure, type ResourceMeasure } from '@studio/events';
 
 const REPORT_MS = 60 * 60_000;
 const MAX_SAMPLES = 12;
@@ -8,7 +8,9 @@ type ReportState =
   | { phase: 'collecting'; sentAt: number; samples: AppResourcesReading[] }
   | { phase: 'stopped' };
 
-type Folded = Pick<AppResourcesSample, ResourceMeasure | `${ResourceMeasure}_${'min' | 'max'}`>;
+type Folded = Pick<AppResourcesSample, ResourceMeasure | `${BoundedResourceMeasure}_${'min' | 'max'}`>;
+
+const UNBOUNDED: ReadonlySet<ResourceMeasure> = new Set(UNBOUNDED_RESOURCE_MEASURES);
 
 /** A measure no reading in the window could take stays absent, so an unmeasured class never folds to zero (ONL-2582). */
 function summarize(samples: readonly AppResourcesReading[]): AppResourcesSample {
@@ -20,6 +22,7 @@ function summarize(samples: readonly AppResourcesReading[]): AppResourcesSample 
       .sort((left, right) => left - right);
     const middle = Math.floor(sorted.length / 2);
     folded[measure] = sorted.length === 0 ? null : Math.round(sorted.length % 2 === 0 ? (sorted[middle - 1]! + sorted[middle]!) / 2 : sorted[middle]!);
+    if (UNBOUNDED.has(measure)) continue;
     folded[`${measure}_min`] = sorted[0] ?? null;
     folded[`${measure}_max`] = sorted.at(-1) ?? null;
   }

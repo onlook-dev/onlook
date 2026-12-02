@@ -49,6 +49,11 @@ async function withSampling(options: SamplingOptions, body: (sampling: Sampling)
     queueMicrotask(() => callback(null, '', ''));
     return { pid: 900000 };
   }) as unknown as typeof childProcess.execFile);
+  // Every other way to start a program lands in `calls` too, so one assertion covers them all (ONL-2582).
+  const others = (['spawn', 'spawnSync', 'exec', 'execSync', 'execFileSync', 'fork'] as const).map((member) => spyOn(childProcess, member).mockImplementation(((file: string) => {
+    calls.push({ file: `${member} ${String(file)}`, args: [], timeout: 0 });
+    throw new Error(`a reading started ${member}`);
+  }) as never));
   const display = spyOn(electron.screen, 'getPrimaryDisplay').mockReturnValue({ displayFrequency: 60 } as Electron.Display);
   const originals = [
     { target: electron.app, key: 'on' },
@@ -81,6 +86,7 @@ async function withSampling(options: SamplingOptions, body: (sampling: Sampling)
     timeout.mockRestore();
     interval.mockRestore();
     execute.mockRestore();
+    for (const spy of others) spy.mockRestore();
     display.mockRestore();
     clock.mockRestore();
     for (const { target, key, descriptor } of originals) {
@@ -120,7 +126,10 @@ it('uses a 15-second boot ps timeout and 5-second periodic timeouts with the def
     }
     const reports = sampling.reports();
     expect(reports).toHaveLength(2);
-    expect(reports[1]).toMatchObject({ sample_count: 12, window_ms: 3_600_000, browser_mb: 0, browser_mb_min: 0, browser_mb_max: 0 });
+    expect(reports[1]).toMatchObject({
+      sample_count: 12, window_ms: 3_600_000, browser_mb: 0, browser_mb_min: 0, browser_mb_max: 0,
+      claude_cli_mb: 0, claude_cli_count: 0, codex_mb: 0, terminal_mb: 0,
+    });
   });
 });
 

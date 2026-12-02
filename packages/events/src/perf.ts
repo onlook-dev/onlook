@@ -143,6 +143,10 @@ export const RESOURCE_MEASURES = [
 ] as const;
 export type ResourceMeasure = (typeof RESOURCE_MEASURES)[number];
 
+/** `tab_mb_max` is a reading's own field, so the tab class's memory takes no `_min` or `_max` companion over it (ONL-2582). */
+export const UNBOUNDED_RESOURCE_MEASURES = ['tab_mb'] as const satisfies readonly ResourceMeasure[];
+export type BoundedResourceMeasure = Exclude<ResourceMeasure, (typeof UNBOUNDED_RESOURCE_MEASURES)[number]>;
+
 export const THERMAL_STATES = ['unknown', 'nominal', 'fair', 'serious', 'critical'] as const;
 export type ThermalState = (typeof THERMAL_STATES)[number];
 
@@ -170,7 +174,7 @@ export type AppResourcesReading = ResourceClassReading & {
 };
 
 export type AppResourcesSample = AppResourcesReading
-  & Record<`${Exclude<ResourceMeasure, DescendantFields>}_${'min' | 'max'}`, number>
+  & Record<`${Exclude<BoundedResourceMeasure, DescendantFields>}_${'min' | 'max'}`, number>
   & Record<`${DescendantFields}_${'min' | 'max'}`, number | null>
   & { sample_count: number };
 
