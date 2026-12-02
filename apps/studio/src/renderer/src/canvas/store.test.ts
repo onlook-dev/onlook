@@ -7529,7 +7529,7 @@ describe('what the panel reports about its pages (ONL-2488)', () => {
     const SECOND = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
     const BARE = 'cccccccc-3333-4333-8333-cccccccccccc';
     const GONE = 'dddddddd-4444-4444-8444-dddddddddddd';
-    const PICTURE = 'data:image/png;base64,last-render';
+    const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQ9az9DwADLQHb2guCxQAAAABJRU5ErkJggg==';
     const PAGE_PATH = 'pages/index.html';
     const UPDATED_AT = '2026-10-27T09:00:00.000Z';
     const ALL = [FIRST, SECOND, BARE, GONE];
@@ -7574,6 +7574,8 @@ describe('what the panel reports about its pages (ONL-2488)', () => {
       const stop = artifactPreviewDemand.watch(request, () => undefined);
       await new Promise((resolve) => setTimeout(resolve, 0));
       stop();
+      expect(artifactPreviewDemand.peek(request).outcome).toBe('ready');
+      expect(artifactPreviewDemand.poster(request)).toStartWith('blob:');
     }
 
     beforeEach(() => {

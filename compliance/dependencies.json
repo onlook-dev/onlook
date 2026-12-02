@@ -1519,6 +1519,25 @@
     ]
   },
   {
+    "name": "@tanstack/react-virtual",
+    "version": "3.14.31",
+    "license": "MIT",
+    "flag": "permissive",
+    "textStatus": "preserved",
+    "source": "https://registry.npmjs.org/@tanstack/react-virtual/3.14.31",
+    "texts": [
+      {
+        "file": "LICENSE",
+        "text": "MIT License\n\nCopyright (c) 2021-present Tanner Linsley\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+      }
+    ],
+    "evidence": "45f66e1dee9b3cb2e86579fb778d4cf1ce599cf790120e612d3f52db63a31c4e",
+    "surfaces": [
+      "renderer",
+      "other-production-build"
+    ]
+  },
+  {
     "name": "@tanstack/router-plugin",
     "version": "1.168.35",
     "license": "MIT",
@@ -1535,6 +1554,25 @@
     "integrity": "sha512-foDAZKFqHXae+oFbIgcsSvy2QCVRn7XdS3nhwcRvD+ed6JrKPUP/1lQMsZLJqWycgR1vkZF7gs955KGa0NZQ0w==",
     "surfaces": [
       "react-starter-pin"
+    ]
+  },
+  {
+    "name": "@tanstack/virtual-core",
+    "version": "3.19.16",
+    "license": "MIT",
+    "flag": "permissive",
+    "textStatus": "preserved",
+    "source": "https://registry.npmjs.org/@tanstack/virtual-core/3.19.16",
+    "texts": [
+      {
+        "file": "LICENSE",
+        "text": "MIT License\n\nCopyright (c) 2021-present Tanner Linsley\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
+      }
+    ],
+    "evidence": "45f66e1dee9b3cb2e86579fb778d4cf1ce599cf790120e612d3f52db63a31c4e",
+    "surfaces": [
+      "renderer",
+      "other-production-build"
     ]
   },
   {

@@ -89,7 +89,7 @@ export function App({
 
   const isApplyingBroadcast = useRef(false);
   const setWidth = usePanelsStore((state) => state.setWidth);
-  const clearance = useSwitchClearance();
+  const { clearance, switchRef } = useSwitchClearance();
   // The left panels sit beside the rail; the chat takes the window's right edge.
   const clearanceFor = (panel: keyof PanelsState): number =>
     clearance === null ? Infinity : panel === 'end' ? clearance.right : clearance.left - REGION.rail;
@@ -263,7 +263,7 @@ export function App({
           }}
           data-testid="mode-band"
         >
-          <CanvasModeSwitch />
+          <CanvasModeSwitch ref={switchRef} />
         </Stack>
         <Stack
           align="center"

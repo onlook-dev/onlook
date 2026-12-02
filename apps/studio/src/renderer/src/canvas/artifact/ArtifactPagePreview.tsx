@@ -5,6 +5,7 @@ import type { ArtifactPage, ArtifactSummary } from '@studio/events';
 import { t } from '@studio/i18n';
 import { subscribeArtifact } from './artifactCache.js';
 import { artifactPreviewDemand, type PreviewState } from './previewDemand.js';
+import { ArtifactLoading } from './ArtifactLoading.js';
 import './gallery.css';
 
 export function ArtifactPagePreview({ artifact, page, onInspect, actions, showName = true }: { artifact: ArtifactSummary; page: ArtifactPage; onInspect?: () => void; actions?: React.ReactNode; showName?: boolean }): React.JSX.Element {
@@ -36,7 +37,7 @@ export function ArtifactPagePreview({ artifact, page, onInspect, actions, showNa
       {image !== undefined
         ? <img src={image} alt={page.name} draggable={false} onError={() => setState({ outcome: 'unavailable' })} style={{ display: 'block', width: '100%', height: '100%', objectFit: 'contain' }} />
         : state.outcome === 'reading'
-          ? <div className="artifact-page-loading" role="status" aria-label={t('artifact.preview.loading')} />
+          ? <ArtifactLoading label={t('artifact.preview.loading')} />
           : <Text size="2xs" color="secondary" role="status">{t(state.outcome === 'missing' ? 'artifact.preview.missing' : 'artifact.preview.unavailable')}</Text>}
     </div>;
   return <figure ref={root} data-testid="artifact-page-preview" data-page-path={page.path} style={{ margin: 0, minWidth: 0, width: '100%' }}>
