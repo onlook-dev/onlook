@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { TabBook } from './book.js';
 import type { Tab } from './tab.js';
+import { TabViewLifecycle } from './view-lifecycle.js';
 
 function view(id: number): WebContentsView {
   return { webContents: { id } } as unknown as WebContentsView;
@@ -14,6 +15,27 @@ function bookOf(...tabs: Tab[]): TabBook {
 }
 
 describe('the tab book', () => {
+  it('checks startup crash ownership without reading retained destroyed views', () => {
+    const destroyed = { webContents: { get id(): number { throw new Error('Object has been destroyed'); } } } as unknown as WebContentsView;
+    const lifecycle = new TabViewLifecycle(99, {
+      isCurrent: () => true, recreate: () => 100, changed: () => undefined, report: () => undefined,
+    });
+    const book = bookOf({ id: 'closed', isWorking: false, view: destroyed }, { id: 'opening', isWorking: false, view: destroyed, lifecycle });
+    expect(book.defersStartupCrash(99)).toBe(true);
+    expect(book.defersStartupCrash(100)).toBe(false);
+    lifecycle.rendererGone(99, 'launch-failed', 1);
+    expect(book.defersStartupCrash(99)).toBe(true);
+    lifecycle.close();
+    expect(book.defersStartupCrash(99)).toBe(false);
+    const live = new TabViewLifecycle(100, {
+      isCurrent: () => true, recreate: () => 101, changed: () => undefined, report: () => undefined,
+    });
+    book.enter({ id: 'live', isWorking: false, view: destroyed, lifecycle: live });
+    live.ready(100);
+    expect(book.defersStartupCrash(100)).toBe(false);
+    live.close();
+  });
+
   it('keeps Tabs in the order they entered, and one coming back takes the place it left', () => {
     const book = bookOf({ id: 'a', isWorking: false }, { id: 'b', isWorking: false });
     book.enter({ id: 'c', isWorking: false }, 1);
