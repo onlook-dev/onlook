@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { accessSync, constants, existsSync, readFileSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, readFileSync, statSync, type Stats } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { userEnv } from '../env/shell-env.js';
 import type { PackageManager } from '../install/detect.js';
@@ -115,10 +115,29 @@ export function isStudioServerFile(content: string): boolean {
   return RETIRED_STATIC_SERVER_SHA256.has(hash) || RETIRED_REACT_SERVER_SHA256.has(hash);
 }
 
+function markerStat(path: string): Stats | undefined {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+}
+
 export function adapterForWorktree(worktree: string): StarterAdapter | undefined {
   if (!existsSync(join(worktree, STARTER_SERVER_FILE))) return undefined;
   // Not `vite.config.ts`: a static project mid-conversion has one before `server_running` retires the starter.
-  return REACT_MARKERS.every((marker) => existsSync(join(worktree, marker))) ? REACT_ADAPTER : STATIC_ADAPTER;
+  const [routes, routeTree] = REACT_MARKERS.map((marker) => markerStat(join(worktree, marker)));
+  return routes?.isDirectory() === true && routeTree?.isFile() === true ? REACT_ADAPTER : STATIC_ADAPTER;
+}
+
+export function servesStatically(worktree: string): boolean {
+  if (adapterForWorktree(worktree) !== STATIC_ADAPTER) return false;
+  try {
+    const content = readFileSync(join(worktree, STARTER_SERVER_FILE), 'utf8');
+    return content === STATIC_ADAPTER.files()[STARTER_SERVER_FILE] || RETIRED_STATIC_SERVER_SHA256.has(createHash('sha256').update(content).digest('hex'));
+  } catch {
+    return false;
+  }
 }
 
 // The react server resolves `vite` from its own location, so it runs from the worktree.

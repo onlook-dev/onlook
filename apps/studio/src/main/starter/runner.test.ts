@@ -144,3 +144,32 @@ it("serves a folder shown in place from Studio's own server file, refusing one w
   serving.dispose();
   expect(forked).toEqual([{ modulePath: '/studio/starter/server.mjs', cwd: realpathSync(root) }]);
 });
+
+it('two starts for one folder at once run one server and answer with its port', async () => {
+  const root = makeStateRoot({ name: 'starter-concurrent' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const children: (EventEmitter & StarterChildLike & { stdout: PassThrough })[] = [];
+  const runner = createStarterRunner({
+    fork: () => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: undefined, stdout: new PassThrough(), stderr: new PassThrough(),
+        postMessage() {},
+        kill() { queueMicrotask(() => child.emit('exit', 0)); return true; },
+      });
+      children.push(child);
+      return child;
+    },
+    env: async () => ({}),
+    pickPort: async () => 4000 + children.length,
+  });
+  try {
+    const first = runner.spawn(root);
+    const second = runner.spawn(root);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    for (const child of children) child.stdout.write('starter ready http://127.0.0.1:4000\n');
+    expect(await Promise.all([first, second])).toEqual([4000, 4000]);
+    expect(children).toHaveLength(1);
+  } finally {
+    runner.dispose();
+  }
+});

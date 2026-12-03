@@ -23,6 +23,8 @@ const DETAILS = `More on how Onlook works:
 - Onlook's own agent, the Onlook Agent, works in some of these Projects through Project Chat. Your calls and its calls land on the same canvas.
 - A canvas has pages. list_pages lists them; list_frames lists the objects on every page, or on one page given its page_id, and says where each sits. Frames are placed in canvas coordinates: x grows right and y grows down.
 - create_image puts a picture on the canvas from a file inside the Project's folder.
+- Onlook serves a Project it made blank with its own server, which needs the folder's server.mjs as Onlook wrote it; leave that file as it is. In such a Project with no Frame, open_project starts the server if it stopped and puts a Frame on the page.
+- list_project_files, read_project_file, write_project_file and edit_project_file work in Projects Onlook made blank, for when your own file tools can't reach the folder. They leave files and folders whose names start with a dot (.git, .env, .codex and the like) and node_modules alone, and can't delete, rename or run anything.
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
 - Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.
 - Project setup, Artifacts and renaming a Project are not offered to outside agents.`;

@@ -28,7 +28,7 @@ export const OFFERED_CANVAS_TOOLS = [
   'redo_canvas',
 ] as const satisfies readonly OutsideAgentTool[];
 
-const ONLOOK_TOOLS = ['get_onlook_guide', 'open_folder', 'list_projects', 'open_project', 'create_project', 'list_tabs', 'close_tabs'] as const satisfies readonly OutsideAgentTool[];
+const ONLOOK_TOOLS = ['get_onlook_guide', 'open_folder', 'list_projects', 'open_project', 'create_project', 'list_tabs', 'close_tabs', 'list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file'] as const satisfies readonly OutsideAgentTool[];
 
 export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number];
 

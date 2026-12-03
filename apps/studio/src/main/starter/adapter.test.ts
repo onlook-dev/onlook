@@ -106,6 +106,14 @@ describe('adapterForWorktree', () => {
     expect(adapterForWorktree(isReact)?.id).toBe('react');
   });
 
+  test('reads static when folders only carry the React marker names', () => {
+    const planted = join(dir, 'planted');
+    mkdirSync(join(planted, 'src', 'routeTree.gen.ts'), { recursive: true });
+    mkdirSync(join(planted, 'src', 'routes'));
+    writeScaffold(planted, STATIC_FILES);
+    expect(adapterForWorktree(planted)?.id).toBe('static');
+  });
+
   test('starterBriefingFor briefs a session by the adapter its worktree carries, and a bare worktree as static', () => {
     const isStatic = join(dir, 'brief-static');
     mkdirSync(isStatic);
