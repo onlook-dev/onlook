@@ -66,6 +66,10 @@ function imageMarkup(name?: string): string {
 }
 
 describe('a submitted image chip (ONL-2549)', () => {
+  it('keeps the preview trigger in the keyboard tab order', () => {
+    expect(imageMarkup('Reference')).toContain('<button type="button" style="display:inline-flex;flex:none;');
+  });
+
   it('shows a cached preview immediately on remount', () => {
     const resolveImage = Object.assign(() => Promise.resolve('blob:ready'), { peek: () => 'blob:ready' });
     const html = renderToStaticMarkup(<SubmittedAttachments attachments={[{ id: 'image', mediaType: 'image/png' }]} resolveImage={resolveImage} imageLabel="Image" imageAlt="Page preview" imageUnavailable="Image unavailable" />);

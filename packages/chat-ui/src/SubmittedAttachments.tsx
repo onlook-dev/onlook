@@ -66,32 +66,34 @@ function SubmittedImage({
 
   return (
     <ImagePreview url={url} alt={alt} unavailableLabel={unavailableLabel}>
-      <AttachmentPill
-        state="submitted"
-        label={label}
-        testId="chat-submitted-attachment-pill"
-        flushLeading
-        leading={
-          <HStack
-            width="var(--studio-attachment-pill-height)"
-            height="var(--studio-attachment-pill-height)"
-            aria-hidden={url ? undefined : true}
-            style={{
-              flex: '0 0 auto',
-              overflow: 'hidden',
-              background: 'var(--color-background-card)',
-            }}
-          >
-            {url ? (
-              <img
-                src={url}
-                alt={alt}
-                style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
-              />
-            ) : null}
-          </HStack>
-        }
-      />
+      <button type="button" style={{ display: 'inline-flex', flex: 'none', padding: 0, border: 0, background: 'none', color: 'inherit', font: 'inherit', textAlign: 'inherit' }}>
+        <AttachmentPill
+          state="submitted"
+          label={label}
+          testId="chat-submitted-attachment-pill"
+          flushLeading
+          leading={
+            <HStack
+              width="var(--studio-attachment-pill-height)"
+              height="var(--studio-attachment-pill-height)"
+              aria-hidden={url ? undefined : true}
+              style={{
+                flex: '0 0 auto',
+                overflow: 'hidden',
+                background: 'var(--color-background-card)',
+              }}
+            >
+              {url ? (
+                <img
+                  src={url}
+                  alt={alt}
+                  style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              ) : null}
+            </HStack>
+          }
+        />
+      </button>
     </ImagePreview>
   );
 }
