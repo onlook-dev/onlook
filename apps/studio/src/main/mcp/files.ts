@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
@@ -204,4 +204,13 @@ export function editFile(project: string, asked: string, oldText: string, newTex
   if (!written.ok) return written;
   const replaced = replaceAll ? count : 1;
   return { ok: true, text: `Edited ${target.relative}: ${String(replaced)} replacement${replaced === 1 ? '' : 's'}.` };
+}
+
+export function deleteFile(project: string, asked: string): FileReply {
+  const target = projectFilePath(project, asked, true);
+  if (!target.ok) return { ok: false, text: target.reason };
+  const found = lstatSync(target.path, { throwIfNoEntry: false });
+  if (found?.isFile() !== true) return { ok: false, text: `${asked} is not a file in the Project.` };
+  unlinkSync(target.path);
+  return { ok: true, text: `Deleted ${target.relative}.` };
 }

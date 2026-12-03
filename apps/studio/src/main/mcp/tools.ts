@@ -42,7 +42,7 @@ import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importWorktreeAt } from '../workspace/import.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder } from '../workspace/store.js';
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
-import { editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
+import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
 import { prepareFolder } from './folder.js';
 import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
@@ -541,6 +541,15 @@ function registerFileTools(server: McpServer, hooks: ToolHooks): void {
       blank.afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true)))) as never,
   );
 
+  server.registerTool(
+    'delete_project_file',
+    {
+      description: `Delete one file in a Project. It takes the same names the other file tools do, so it never deletes a folder, a link, server.mjs or a file a tool or an agent loads. ${FILE_TOOLS_NOTE}`,
+      inputSchema: { project: PROJECT_ARG, path: PROJECT_FILE_ARG },
+      annotations: outsideAnnotations('delete_project_file', { title: 'Delete a file', destructiveHint: true }),
+    },
+    counted('delete_project_file', hooks, inBlankProject<{ path: string }>((cwd, args) => blank.afterSave(cwd, deleteFile(cwd, args.path)))) as never,
+  );
 }
 
 export function registerTools(server: McpServer, kind: OutsideAgentClientKind, hooks: ToolHooks): void {

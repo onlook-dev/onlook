@@ -130,6 +130,7 @@ export type OutsideAgentTool =
   | 'read_project_file'
   | 'write_project_file'
   | 'edit_project_file'
+  | 'delete_project_file'
   | 'resize_frame'
   | 'set_frame_url'
   | 'list_frames'

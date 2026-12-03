@@ -25,4 +25,10 @@ describe('the tools an outside agent lists', () => {
     expect(resize?.description).toContain('move_frame');
     expect(Object.keys(resize?.inputSchema.properties ?? {}).sort()).toEqual(['frame_id', 'height', 'project', 'width']);
   });
+
+  it('offers delete_project_file, marked destructive (ONL-3463)', async () => {
+    const remove = (await listed()).find((tool) => tool.name === 'delete_project_file');
+    expect(remove?.annotations?.destructiveHint).toBe(true);
+    expect(Object.keys(remove?.inputSchema.properties ?? {}).sort()).toEqual(['path', 'project']);
+  });
 });

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkFirstPage, editFile, listFiles, readFile, writeFile } from './files.js';
+import { checkFirstPage, deleteFile, editFile, listFiles, readFile, writeFile } from './files.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -217,5 +217,27 @@ describe("Onlook's file tools stay inside the Project", () => {
     expect(readFile(project, 'logo.png').ok).toBe(false);
     expect(readFile(project, 'big.txt').ok).toBe(false);
     expect(writeFile(project, 'big.txt', 'x'.repeat(1_000_001)).ok).toBe(false);
+  });
+});
+
+describe('delete_project_file (ONL-3463)', () => {
+  it('deletes one file in the Project, under the same names the other tools take', () => {
+    const { project } = layout();
+    writeFileSync(join(project, 'old.css'), 'body{}');
+    expect(deleteFile(project, 'old.css')).toEqual({ ok: true, text: 'Deleted old.css.' });
+    expect(existsSync(join(project, 'old.css'))).toBe(false);
+  });
+
+  it('refuses a folder, a missing file, a link, a path out of the Project and a name the tools leave alone, and deletes none of them', () => {
+    const { project, outside } = layout();
+    mkdirSync(join(project, 'css'));
+    symlinkSync(join(project, 'index.html'), join(project, 'alias.html'));
+    for (const asked of ['css', 'css/', 'gone.html', 'alias.html', join(outside, 'notes.txt'), '../outside/notes.txt', 'server.mjs', '.env', '.git/config', 'package.json']) {
+      expect({ asked, ok: deleteFile(project, asked).ok }).toEqual({ asked, ok: false });
+    }
+    for (const kept of [join(project, 'css'), join(project, 'index.html'), join(outside, 'notes.txt'), join(project, 'server.mjs'), join(project, '.env'), join(project, '.git', 'config')]) {
+      expect({ kept, there: existsSync(kept) }).toEqual({ kept, there: true });
+    }
+    expect(lstatSync(join(project, 'alias.html')).isSymbolicLink()).toBe(true);
   });
 });
