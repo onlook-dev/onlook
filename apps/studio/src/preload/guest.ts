@@ -27,6 +27,7 @@ import { domPathOf, evidenceOf, mintPickId, relocate, type PickNode } from './gu
 import { spacingBands, type Band, type Sides } from './spacing.js';
 import { createOverlayRecovery, createPageObservation, isPickerNode, mutationTouchesPage, restorePickerOverlay } from './guest-mutations.js';
 import { createGuestScrollController } from './guest-scroll.js';
+import { createSizeWatch, type SizeWatch } from './guest-watch.js';
 
 // An SPA root is empty at `dom-ready`; a staleness verdict before this wait flashes every chip stale on reload.
 const SETTLE_MS = 400;
@@ -59,7 +60,7 @@ let anchorId: string | null = null;
 let settledAt = 0;
 const held = new Map<string, Held>();
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
-let heldResizeObserver: ResizeObserver | null = null;
+let sizeWatch: SizeWatch<Element> = createSizeWatch<Element>(null);
 
 let overlay: HTMLElement | null = null;
 let hoverBox: HTMLElement | null = null;
@@ -140,7 +141,7 @@ function findAgentElement(selector: string): Element | null {
 
 function showAgentOutline(next: { selector: string; ink: string } | null): void {
   if (agentOutline) {
-    if (agentOutline.element) heldResizeObserver?.unobserve(agentOutline.element);
+    sizeWatch.swap(agentOutline.element, null);
     agentOutline.box.remove();
     agentOutline = null;
   }
@@ -159,8 +160,7 @@ function placeAgentOutline(): void {
   if (!agentOutline.element?.isConnected) {
     const element = findAgentElement(agentOutline.selector);
     if (element !== agentOutline.element) {
-      if (agentOutline.element) heldResizeObserver?.unobserve(agentOutline.element);
-      if (element) heldResizeObserver?.observe(element);
+      sizeWatch.swap(agentOutline.element, element);
       agentOutline.element = element;
     }
   }
@@ -465,7 +465,7 @@ function addHeld(evidence: ElementEvidence, element: Element): Held {
   };
   held.set(evidence.id, entry);
   syncMutationObservation();
-  heldResizeObserver?.observe(element);
+  sizeWatch.watch(element);
   place(entry.box, element);
   paintSpacing(entry.spacing, element);
   return entry;
@@ -474,7 +474,7 @@ function addHeld(evidence: ElementEvidence, element: Element): Held {
 function dropHeld(id: string): void {
   const entry = held.get(id);
   if (!entry) return;
-  if (entry.element) heldResizeObserver?.unobserve(entry.element);
+  if (entry.element) sizeWatch.unwatch(entry.element);
   entry.box.remove();
   entry.spacing.remove();
   held.delete(id);
@@ -634,8 +634,7 @@ function reresolve(): void {
     // Before the DOM settles a miss is "not rendered yet", not "gone".
     if (stale && !settled) continue;
     if (entry.element !== element) {
-      if (entry.element) heldResizeObserver?.unobserve(entry.element);
-      if (element) heldResizeObserver?.observe(element);
+      sizeWatch.swap(entry.element, element);
       entry.element = element;
     }
     placeHeld(id, entry, element);
@@ -845,10 +844,7 @@ const overlayRecovery = createOverlayRecovery(
   (timer) => clearTimeout(timer),
 );
 addEventListener('pagehide', () => overlayRecovery.cancel());
-heldResizeObserver =
-  typeof ResizeObserver === 'undefined'
-    ? null
-    : new ResizeObserver(debounce(guarded(reflow), REFLOW_DEBOUNCE_MS));
+sizeWatch = createSizeWatch<Element>(typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(debounce(guarded(reflow), REFLOW_DEBOUNCE_MS)));
 
 function touchesPage(mutation: MutationRecord): boolean {
   return mutationTouchesPage(mutation, isPickerNode);
