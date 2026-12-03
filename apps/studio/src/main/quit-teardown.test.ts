@@ -24,6 +24,32 @@ function timerAfter(ms: number): { fired: () => boolean } {
 }
 
 describe('createQuitTeardown', () => {
+  it('starts canvas persistence first and drains composer IPC before the final domain flush', async () => {
+    const calls: string[] = [];
+    const canvas = latch();
+    const composer = latch();
+    const done = latch();
+    const teardown = createQuitTeardown({
+      synchronous: [],
+      persistence: [
+        async () => { calls.push('canvas'); await canvas.done; },
+        async () => { calls.push('composer'); await composer.done; calls.push('draft domains'); },
+      ],
+      drainChain: [async () => { calls.push('services'); }],
+      beforeExit: async () => { calls.push('final domains'); },
+      capMs: 50,
+      onDone: done.signal,
+    });
+    teardown.run();
+    expect(calls).toEqual(['canvas', 'composer', 'services']);
+    canvas.signal();
+    await tick();
+    expect(done.fired()).toBe(false);
+    expect(calls).not.toContain('final domains');
+    composer.signal();
+    await done.done;
+    expect(calls).toEqual(['canvas', 'composer', 'services', 'draft domains', 'final domains']);
+  });
   it('runs once — a second invocation is a no-op', async () => {
     const calls: string[] = [];
     const onDone = latch();

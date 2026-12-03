@@ -44,6 +44,18 @@ export interface TranscriptFollow {
   holdEnd: (ms: number) => void;
 }
 
+function observeTranscriptSize(element: HTMLElement, observer: ResizeObserver): () => void {
+  const observeChildren = (): void => {
+    observer.disconnect();
+    observer.observe(element);
+    for (const child of Array.from(element.children)) observer.observe(child);
+  };
+  observeChildren();
+  const children = new MutationObserver(observeChildren);
+  children.observe(element, { childList: true });
+  return () => { children.disconnect(); observer.disconnect(); };
+}
+
 export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [isAway, setIsAway] = useState(false);
@@ -71,10 +83,9 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     el.style.scrollBehavior = prior;
   }, []);
 
-  /* Before paint, or the first frame shows the top and the correction becomes the jump; every render, because the render that first has content is not knowable ahead of time. */
   useLayoutEffect(() => {
     if (isEnteringRef.current) pinToEnd();
-  });
+  }, [messageCount, pinToEnd]);
 
   useEffect(() => {
     const el = scrollerRef.current;
@@ -110,12 +121,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
       noteView();
       measureRef.current();
     });
-    observer.observe(el);
-    for (const child of Array.from(el.children)) observer.observe(child);
-    const added = new MutationObserver((records) => {
-      for (const record of records) for (const node of Array.from(record.addedNodes)) if (node instanceof Element) observer.observe(node);
-    });
-    added.observe(el, { childList: true });
+    const stopObserving = observeTranscriptSize(el, observer);
 
     return () => {
       el.removeEventListener('wheel', release);
@@ -125,8 +131,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
       el.removeEventListener('scroll', repin);
       el.removeEventListener('scroll', noteView);
       el.removeEventListener('load', repin, { capture: true });
-      observer.disconnect();
-      added.disconnect();
+      stopObserving();
     };
   }, [pinToEnd, holdsEnd]);
 
@@ -160,6 +165,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   }, []);
   useLayoutEffect(() => {
     measureRef.current = measure;
+    measure();
   }, [measure]);
 
   useEffect(() => {
@@ -168,9 +174,6 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     el.addEventListener('scroll', measure, { passive: true });
     return () => el.removeEventListener('scroll', measure);
   }, [measure]);
-
-  // Deliberately every render and no dep array; `measure` sets state only when the answer changes, so this settles rather than looping.
-  useLayoutEffect(measure);
 
   useEffect(() => {
     if (messageCount > lastCountRef.current && isAwayRef.current) {
