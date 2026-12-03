@@ -6,6 +6,7 @@ import type { CanvasFlowNode } from './model.js';
 import { setCanvasCenterSource, setCanvasZoomSource } from './gestures.js';
 import { useCanvasStore } from './store.js';
 import { studio } from '../bridge.js';
+import { personMovedCamera } from './agentCursor/personCamera.js';
 
 interface ZoomCommandControls {
   zoomIn: () => void;
@@ -110,6 +111,7 @@ export function useCanvasCameraSync(options: {
   useEffect(() => {
     const center = canvasFlyToCenter(flyTo, nodes);
     if (!center) return;
+    personMovedCamera('pan');
     if (flyTo?.panOnly === true) {
       const target = nodes.find((candidate) => candidate.id === flyTo.id);
       const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
@@ -135,6 +137,7 @@ export function useCanvasCameraSync(options: {
   useEffect(
     () =>
       studio().onCanvasZoom(({ action }) => {
+        personMovedCamera('zoom');
         const commandOptions = { duration: 150 };
         runCanvasZoomAction(action, {
           zoomIn: () => void zoomIn(commandOptions),

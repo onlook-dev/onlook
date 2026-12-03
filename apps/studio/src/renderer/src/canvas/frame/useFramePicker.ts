@@ -39,7 +39,8 @@ import { scheduleSettledZoom } from './settledZoom.js';
 import { ZOOM_BOUNDS } from '../model.js';
 import { studio } from '../../bridge.js';
 import { agentInk, agentOutlineFor } from '../agentCursor/outline.js';
-import { useAgentCursorStore } from '../agentCursor/store.js';
+import { stopFollowing, useAgentCursorStore } from '../agentCursor/store.js';
+import { personMovedCamera } from '../agentCursor/personCamera.js';
 
 interface GuestElement extends HTMLElement {
   send(channel: string, ...args: unknown[]): void;
@@ -277,6 +278,7 @@ export function useFramePicker(
           });
           break;
         case 'wheel': {
+          personMovedCamera('zoom');
           // The guest reports in ITS client px; the frame's origin plus the
           // guest's page zoom places the anchor on the canvas (ONL-1989).
           const viewport = getViewport();
@@ -339,6 +341,7 @@ export function useFramePicker(
           // because focus sits host-side. The guest relays this from below its
           // `isTrusted` return (ONL-2455) — it destroys what the user
           // gathered, not a toggle.
+          stopFollowing('escape');
           escapeInlineChat();
           break;
       }

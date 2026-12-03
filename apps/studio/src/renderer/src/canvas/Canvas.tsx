@@ -101,7 +101,7 @@ import { useNodeNudge } from './useNodeNudge.js';
 import { NodeMeasure } from './NodeMeasure.jsx';
 import { AgentCursor, useAgentCursorPresence } from './agentCursor/AgentCursor.jsx';
 import { AgentShutter } from './agentCursor/Shutter.jsx';
-import { stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/FollowOutline.jsx';
+import { stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/personCamera.js';
 import {
   useCanvasDocumentConnection,
   useServerStateConnection,

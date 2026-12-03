@@ -4,9 +4,8 @@ import { outsideAgentDisplayName, type OutsideAgentName } from '@studio/events';
 import { t } from '@studio/i18n';
 import { LAYER } from '../../overlay/layers.js';
 import { usePanelCover } from '../panelCover.js';
+import { FOLLOW_CONTROL } from './personCamera.js';
 import { startFollowing, stopFollowing, useAgentCursorStore } from './store.js';
-
-const FOLLOW_CONTROL = 'data-follow-control';
 
 /** The theme paints a primary Button with these two; re-pointed here, the Following button wears the outline's teal with dark ink. */
 const FOLLOWING_FILL = { '--color-background-inverted': 'var(--color-accent)', '--color-on-light': 'var(--color-on-accent)' } as React.CSSProperties;
@@ -15,17 +14,6 @@ function pillLabel(agent: OutsideAgentName | null, isFollowing: boolean): string
   const name = agent === null ? null : outsideAgentDisplayName(agent);
   if (name === null) return isFollowing ? t('canvas.follow.followingYourAgent') : t('canvas.follow.followYourAgent');
   return isFollowing ? t('canvas.follow.following', { name }) : t('canvas.follow.follow', { name });
-}
-
-/** A press on the canvas ends following, except on the Follow control itself. */
-export function stopFollowingOnPress(event: { target: EventTarget | null }): void {
-  if (event.target instanceof Element && event.target.closest(`[${FOLLOW_CONTROL}]`) !== null) return;
-  stopFollowing('click');
-}
-
-export function stopFollowingOnCameraMove(event: { type: string; ctrlKey?: boolean } | null): void {
-  if (event === null) return;
-  stopFollowing(event.type === 'wheel' && event.ctrlKey === true ? 'zoom' : 'pan');
 }
 
 export function FollowOutline(): React.JSX.Element | null {
