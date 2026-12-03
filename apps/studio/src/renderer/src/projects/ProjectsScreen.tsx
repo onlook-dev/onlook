@@ -90,6 +90,13 @@ export function ProjectsScreen({
   const [refusal, setRefusal] = useState<Refusal | null>(null);
   const [importRefusal, setImportRefusal] = useState<Extract<ProjectImportOutcome, { ok: false }> | null>(null);
   const [openRefusal, setOpenRefusal] = useState<React.ComponentProps<typeof OpenRefusalDialog>['reason']>(null);
+  const createBlank = useCallback((): void => {
+    if (copyLimitReached === true) {
+      setOpenRefusal('at-limit');
+      return;
+    }
+    onCreateBlank();
+  }, [copyLimitReached, onCreateBlank]);
   const [removing, setRemoving] = useState<string[]>([]);
   const version = useAppInfoStore((state) => state.version);
   const isSettingsPrimed = useSettingsStore((state) => state.isPrimed);
@@ -510,7 +517,7 @@ export function ProjectsScreen({
         onImportExisting={() => {
           void pickAndImport();
         }}
-        onCreateBlank={onCreateBlank}
+        onCreateBlank={createBlank}
         account={accountSlot('row')}
         {...(version !== undefined ? { version } : {})}
         isDiscoverVisible={isDiscoverVisible}
@@ -525,7 +532,7 @@ export function ProjectsScreen({
         }}
         onCreateBlank={() => {
           setRefusal(null);
-          onCreateBlank();
+          createBlank();
         }}
       />
       <ImportRefusalDialog
