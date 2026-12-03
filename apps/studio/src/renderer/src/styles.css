@@ -511,6 +511,14 @@
     }
   }
 
+  .chat-finished-row {
+    content-visibility: auto;
+  }
+
+  .chat-finished-row:focus-within {
+    content-visibility: visible;
+  }
+
   .chat-message-body {
     position: relative;
     min-width: 0;
