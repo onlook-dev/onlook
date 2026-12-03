@@ -7,7 +7,7 @@ import { isWindowsDeviceName } from '../workspace/naming.js';
 export const FILE_LIMIT_BYTES = 1_000_000;
 export const FIRST_PAGE_FILE_LIMIT = 10;
 export const FIRST_PAGE_ENTRY = 'index.html';
-const PAGE_FILE_TYPES = ['html', 'css', 'js', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'txt'] as const;
+export const PAGE_FILE_TYPES = ['html', 'css', 'js', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'txt'] as const;
 const LIST_LIMIT = 500;
 const READ_LINE_LIMIT = 2_000;
 const NAME_LIMIT = 64;

@@ -8,7 +8,7 @@ import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import { kindOf, kindOfSession, sessionIdFor } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
-import { PRIMER } from './primer.js';
+import { primerFor } from './primer.js';
 import { registerTools } from './tools.js';
 
 const logger = log('mcp');
@@ -20,9 +20,9 @@ export async function startOutsideAgentServer(): Promise<void> {
     port,
     connectionFile: join(stateRoot(), 'mcp.json'),
     build: (sessionId) => {
-      const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: PRIMER });
       const clientKind = kindOfSession(sessionId);
-      registerTools(server, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: clientKind, tool, outcome }) });
+      const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
+      registerTools(server, clientKind, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: clientKind, tool, outcome }) });
       return server;
     },
     sessionIdFor: (client) => sessionIdFor(kindOf(client.name)),

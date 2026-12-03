@@ -49,7 +49,8 @@ import { checkFirstPage, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAG
 import { prepareFolder } from './folder.js';
 import { openFolder } from './open-folder.js';
 import { imageInsideProject, madeBlank } from './inside.js';
-import { guideText } from './primer.js';
+import { guideText, reachFor } from './primer.js';
+import type { OutsideAgentClientKind } from '../telemetry/events.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
 const logger = log('mcp');
@@ -99,7 +100,7 @@ async function waitForCanvas(cwd: string, limitMs = 20_000): Promise<boolean> {
 }
 
 const CLOSING_KEEPS =
-  "Closing a tab keeps its Project: the folder, its files and its canvas stay, it stays in list_projects, and open_project opens it again. What ran for the tab stops: Onlook's server for it and any Onlook Agent session in it.";
+  "Closing a tab keeps its Project: the folder, its files and its canvas stay, it stays in list_projects, and open_project opens it again. What ran for the tab stops: Onlook's server and any Onlook Agent session for it, and, for a Project in Onlook's projects folder, every program running inside its folder, an agent started there included.";
 
 function projectTabs(): { name: string; project: string; front: boolean }[] {
   const tabs = tabHost()?.state();
@@ -281,7 +282,7 @@ async function showBlankPage(cwd: string): Promise<string> {
 
 const MADE_NOTHING = 'Onlook made nothing.';
 
-async function createProject(name: string, files: Record<string, string>): Promise<ToolResult> {
+async function createProject(name: string, files: Record<string, string>, kind: OutsideAgentClientKind): Promise<ToolResult> {
   const page = checkFirstPage(files);
   if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
   const displayName = normalizeProjectName(name);
@@ -307,7 +308,8 @@ async function createProject(name: string, files: Record<string, string>): Promi
   return text(
     `Project: ${cwd}\n` +
       `Onlook made this folder in its projects folder with your ${[FIRST_PAGE_ENTRY, ...others].join(', ')} and opened it in a tab of its own. ` +
-      `${await showBlankPage(cwd)} The Frame opens ${FIRST_PAGE_ENTRY}. ${STARTER_SERVER_FILE} beside your files is Onlook's server for the folder; leave it as it is.`,
+      `${await showBlankPage(cwd)} The Frame opens ${FIRST_PAGE_ENTRY}. ${STARTER_SERVER_FILE} beside your files is Onlook's server for the folder; leave it as it is.\n` +
+      reachFor(kind, cwd),
   );
 }
 
@@ -376,7 +378,7 @@ const LOSS_WORDS = {
   creation: 'a Project still being set up',
 } as const;
 
-function registerOnlookTools(server: McpServer, hooks: ToolHooks): void {
+function registerOnlookTools(server: McpServer, kind: OutsideAgentClientKind, hooks: ToolHooks): void {
   server.registerTool(
     'create_project',
     {
@@ -393,7 +395,7 @@ function registerOnlookTools(server: McpServer, hooks: ToolHooks): void {
       },
       annotations: outsideAnnotations('create_project', { title: 'Make a new Project' }),
     },
-    counted('create_project', hooks, (args) => createProject(args['name'] as string, args['files'] as Record<string, string>)) as never,
+    counted('create_project', hooks, (args) => createProject(args['name'] as string, args['files'] as Record<string, string>, kind)) as never,
   );
 
   server.registerTool(
@@ -402,7 +404,7 @@ function registerOnlookTools(server: McpServer, hooks: ToolHooks): void {
       description: "Onlook's guidance for working on its canvas: how Projects, tabs, Frames and pages work, and how the person watches you. Worth one call before your first canvas work.",
       annotations: outsideAnnotations('get_onlook_guide', { title: 'Read the Onlook guide', readOnlyHint: true }),
     },
-    counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText()))) as never,
+    counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText(kind)))) as never,
   );
 
   server.registerTool(
@@ -594,8 +596,8 @@ function registerFileTools(server: McpServer, hooks: ToolHooks): void {
   );
 }
 
-export function registerTools(server: McpServer, hooks: ToolHooks): void {
-  registerOnlookTools(server, hooks);
+export function registerTools(server: McpServer, kind: OutsideAgentClientKind, hooks: ToolHooks): void {
+  registerOnlookTools(server, kind, hooks);
   registerFileTools(server, hooks);
   registerCanvasTools(server, hooks);
 }
