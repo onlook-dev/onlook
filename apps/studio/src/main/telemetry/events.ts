@@ -27,8 +27,9 @@ import type {
   MachineFailureCause,
   PermissionMode,
   PermissionOutcome,
-  ProjectImportEntryPoint,
+  ProjectImportTelemetryEntryPoint,
   ProjectImportRefusalReason,
+  ProjectPlacement,
   ProcessGone,
   PromptOrigin,
   QuestionEndOutcome,
@@ -364,6 +365,7 @@ export interface TelemetryEventMap {
     project_id: string;
     dev_server_source: 'entered' | 'remembered';
     source: WorkspaceOrigin;
+    placement?: ProjectPlacement;
     text_node_count: number;
     image_node_count: number;
     artifact_node_count: number;
@@ -398,7 +400,7 @@ export interface TelemetryEventMap {
   project_imported: {
     project_id?: string;
     origin?: WorkspaceOrigin;
-    entry_point: ProjectImportEntryPoint;
+    entry_point: ProjectImportTelemetryEntryPoint;
     completed_by?: 'record' | 'git';
     refusal?: ProjectImportRefusalReason;
   };
