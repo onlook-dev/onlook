@@ -40,6 +40,7 @@ const BUTTON_RESET = {
 interface ModeSwitchProps {
   value: CanvasMode;
   onChange: (value: CanvasMode) => void;
+  ref?: React.Ref<HTMLDivElement>;
 }
 
 interface ModeTabProps {
@@ -146,7 +147,7 @@ function ModeTab({
   );
 }
 
-function ModeSwitch({ value, onChange }: ModeSwitchProps): React.JSX.Element {
+function ModeSwitch({ value, onChange, ref }: ModeSwitchProps): React.JSX.Element {
   const [focusVisible, setFocusVisible] = useState<CanvasMode | null>(null);
   const refs = useRef(new Map<CanvasMode, HTMLButtonElement>());
 
@@ -177,6 +178,7 @@ function ModeSwitch({ value, onChange }: ModeSwitchProps): React.JSX.Element {
 
   return (
     <HStack
+      ref={ref}
       role="radiogroup"
       aria-label={t('canvas.mode.label')}
       gap={4}
@@ -203,11 +205,11 @@ function ModeSwitch({ value, onChange }: ModeSwitchProps): React.JSX.Element {
   );
 }
 
-export function CanvasModeSwitch(): React.JSX.Element {
+export function CanvasModeSwitch({ ref }: { ref?: React.Ref<HTMLDivElement> }): React.JSX.Element {
   const mode = useCanvasStore((state) => state.mode);
   const setMode = useCanvasStore((state) => state.setMode);
   useShortcut('canvas.mode-design', () => setMode('design'));
   useShortcut('canvas.mode-interact', () => setMode('interact'));
 
-  return <ModeSwitch value={mode} onChange={setMode} />;
+  return <ModeSwitch ref={ref} value={mode} onChange={setMode} />;
 }

@@ -74,12 +74,10 @@ export interface TreeOptions {
   openPath?: string | null;
   // An explicit collapse outranks the active file's ancestors (ONL-2563).
   overrides?: ReadonlyMap<string, boolean>;
-  /** A search opens everything, so a match is never behind a closed folder. */
-  isExpandedAll?: boolean;
 }
 
 export function treeRows(paths: readonly string[], options: TreeOptions = {}): TreeRow[] {
-  const { openPath = null, overrides, isExpandedAll = false } = options;
+  const { openPath = null, overrides } = options;
   const onPath = new Set(foldersTo(openPath));
 
   const rows: TreeRow[] = [];
@@ -91,7 +89,7 @@ export function treeRows(paths: readonly string[], options: TreeOptions = {}): T
       }
       const { label, node: folder } = collapse(child);
       const decided = overrides?.get(folder.path);
-      const isOpen = decided ?? (isExpandedAll || onPath.has(folder.path));
+      const isOpen = decided ?? onPath.has(folder.path);
       rows.push({ path: folder.path, label, depth, kind: 'folder', isOpen });
       if (isOpen) walk(folder, depth + 1);
     }

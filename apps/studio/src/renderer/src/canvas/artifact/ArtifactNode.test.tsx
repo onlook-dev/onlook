@@ -1,7 +1,7 @@
 // Selection and hover arrive as props; only the cover's own guest events need a mounted node.
 
 import { takeComplaints } from '../../testing/dom.js';
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -22,8 +22,8 @@ const B = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb';
 const C = 'cccccccc-3333-4333-8333-cccccccccccc';
 const D = 'dddddddd-4444-4444-8444-dddddddddddd';
 const TITLE = 'Pricing idea';
-const PICTURE = 'data:image/png;base64,last-render';
-const STALE = 'data:image/png;base64,before-the-edit';
+const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQ9az9DwADLQHb2guCxQAAAABJRU5ErkJggg==';
+const STALE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPY1xvzHwAGWwKnh4JKyQAAAABJRU5ErkJggg==';
 
 const summary = (over: Record<string, unknown> = {}) => ({
   id: A,
@@ -123,10 +123,12 @@ describe('what each state draws', () => {
 
   it('shows a handed-down cover only where there is a guest to cover', () => {
     const url = `studio-artifact://${A}/pages/index.html`;
+    const cover = 'blob:artifact-surface-cover';
 
-    expect(markup({ state: 'resolved', url, cover: PICTURE })).toContain('data-testid="artifact-cover"');
-    expect(markup({ state: 'reading', cover: PICTURE })).not.toContain(PICTURE);
-    expect(markup({ state: 'missing', cover: PICTURE })).not.toContain(PICTURE);
+    expect(markup({ state: 'resolved', url, cover })).toContain('data-testid="artifact-cover"');
+    expect(markup({ state: 'resolved', url, cover })).toContain(`src="${cover}"`);
+    expect(markup({ state: 'reading', cover })).not.toContain(cover);
+    expect(markup({ state: 'missing', cover })).not.toContain(cover);
   });
 
   it('says the artifact is gone and offers to remove the node, never the artifact', () => {
@@ -193,6 +195,7 @@ describe('what each state draws', () => {
 describe('the picture a node brings to a page it is reopening', () => {
   const records = new Map<string, ArtifactSummary | null>();
   const pictures = new Map<string, string>();
+  const blobs = new Map<string, Blob>();
   /** What main kept, in memory or on disk: a relaunch starts with these and no remembered pictures at all. */
   const kept = new Map<string, string>();
   const previewCalls: ArtifactPreviewRequest[] = [];
@@ -210,6 +213,13 @@ describe('the picture a node brings to a page it is reopening', () => {
   let restore: (() => void)[] = [];
 
   function rig(): void {
+    const createObjectURL = URL.createObjectURL.bind(URL);
+    const urls = spyOn(URL, 'createObjectURL').mockImplementation((source) => {
+      const image = createObjectURL(source);
+      if (source instanceof Blob) blobs.set(image, source);
+      return image;
+    });
+    restore.push(() => urls.mockRestore());
     const bridge = window.studio;
     window.studio = {
       artifactRead: async ({ artifactId }: { artifactId: string }) => records.get(artifactId) ?? null,
@@ -249,11 +259,22 @@ describe('the picture a node brings to a page it is reopening', () => {
     });
   }
 
-  async function remember(request: ArtifactPreviewRequest, image: string): Promise<void> {
+  async function expectPicture(image: string | null | undefined, source: string): Promise<string> {
+    expect(image).toStartWith('blob:');
+    const blob = blobs.get(image!);
+    expect(blob).toBeDefined();
+    expect(blob!.type).toBe('image/png');
+    const expected = Uint8Array.from(atob(source.slice('data:image/png;base64,'.length)), (character) => character.charCodeAt(0));
+    expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(expected);
+    return image!;
+  }
+
+  async function remember(request: ArtifactPreviewRequest, image: string): Promise<string> {
     pictures.set(pictureKey(request), image);
     const stop = artifactPreviewDemand.watch(request, () => {});
     await tick();
     stop();
+    return expectPicture(artifactPreviewDemand.poster(request), image);
   }
 
   function node(artifactId: string): ReactNode {
@@ -292,6 +313,7 @@ describe('the picture a node brings to a page it is reopening', () => {
     restore = [];
     records.clear();
     pictures.clear();
+    blobs.clear();
     kept.clear();
     previewCalls.length = 0;
     heldCalls.length = 0;
@@ -307,37 +329,39 @@ describe('the picture a node brings to a page it is reopening', () => {
   it('paints the artifact’s last rendered picture on its first frame, before any guest loads', async () => {
     rig();
     records.set(A, summary());
-    await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
+    const cover = await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
     await resolveArtifact(A);
 
     const html = renderToStaticMarkup(node(A));
     expect(html).toContain('data-artifact-state="resolved"');
     expect(html).toContain('data-testid="artifact-cover"');
-    expect(html).toContain(PICTURE);
+    expect(html).toContain(cover);
   });
 
   it('paints no picture for a record that is gone, however well remembered the page is', async () => {
     rig();
     records.set(B, null);
-    await remember({ artifactId: B, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
+    const cover = await remember({ artifactId: B, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
     await resolveArtifact(B);
 
     const html = renderToStaticMarkup(node(B));
     expect(html).toContain('data-artifact-state="missing"');
-    expect(html).not.toContain(PICTURE);
+    expect(html).not.toContain(cover);
+    expect(html).not.toContain('data-testid="artifact-cover"');
   });
 
   it('refuses a picture older than the artifact’s last edit until the new one lands', async () => {
     rig();
     records.set(C, summary({ id: C, updatedAt: 'edit-2' }));
-    await remember({ artifactId: C, pagePath: 'pages/index.html', updatedAt: 'edit-1' }, STALE);
+    const stale = await remember({ artifactId: C, pagePath: 'pages/index.html', updatedAt: 'edit-1' }, STALE);
     await resolveArtifact(C);
-    expect(renderToStaticMarkup(node(C))).not.toContain(STALE);
+    expect(renderToStaticMarkup(node(C))).not.toContain(stale);
+    expect(renderToStaticMarkup(node(C))).not.toContain('data-testid="artifact-cover"');
 
-    await remember({ artifactId: C, pagePath: 'pages/index.html', updatedAt: 'edit-2' }, PICTURE);
+    const cover = await remember({ artifactId: C, pagePath: 'pages/index.html', updatedAt: 'edit-2' }, PICTURE);
     const html = renderToStaticMarkup(node(C));
-    expect(html).toContain(PICTURE);
-    expect(html).not.toContain(STALE);
+    expect(html).toContain(cover);
+    expect(html).not.toContain(stale);
   });
 
   it('covers a page it was never shown this run from the picture main kept, and renders nothing to get it', async () => {
@@ -352,7 +376,8 @@ describe('the picture a node brings to a page it is reopening', () => {
     const host = await mount(D);
     await act(async () => { await tick(); });
 
-    expect(covered(host)).toBe(PICTURE);
+    const cover = await expectPicture(covered(host), PICTURE);
+    expect(artifactPreviewDemand.poster(asked)).toBe(cover);
     expect(heldCalls).toEqual([asked]);
     expect(previewCalls).toEqual([]);
   });
@@ -381,9 +406,10 @@ describe('the picture a node brings to a page it is reopening', () => {
     expect(covered(host)).toBeNull();
 
     // The rail warm's read, starting only once the node is already on screen.
-    await act(async () => { await remember(asked, PICTURE); });
+    let cover = '';
+    await act(async () => { cover = await remember(asked, PICTURE); });
 
-    expect(covered(host)).toBe(PICTURE);
+    expect(covered(host)).toBe(cover);
   });
 
   it('swaps its cover for the edited page’s own, never the picture the edit retired', async () => {
@@ -395,7 +421,7 @@ describe('the picture a node brings to a page it is reopening', () => {
 
     const host = await mount(D);
     await act(async () => { await tick(); });
-    expect(covered(host)).toBe(STALE);
+    const stale = await expectPicture(covered(host), STALE);
 
     records.set(D, summary({ id: D, updatedAt: 'd-after' }));
     kept.set(pictureKey({ ...first, updatedAt: 'd-after' }), PICTURE);
@@ -403,7 +429,8 @@ describe('the picture a node brings to a page it is reopening', () => {
     await act(async () => { await tick(); });
     await act(async () => { await tick(); });
 
-    expect(covered(host)).toBe(PICTURE);
+    await expectPicture(covered(host), PICTURE);
+    expect(covered(host)).not.toBe(stale);
     expect(previewCalls).toEqual([]);
   });
 
@@ -453,12 +480,12 @@ describe('the picture a node brings to a page it is reopening', () => {
   it('retires both covers once its own page paints, the session snapshot on top until then', async () => {
     rig();
     records.set(A, summary());
-    await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
+    const cover = await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
     await resolveArtifact(A);
     await artifactSnapshots.capture(`artifact:studio-artifact://${A}/pages/index.html:2026-01-01T00:00:00.000Z`, () => true, async () => ({ image: 'data:image/png;base64,own-box', width: 480, height: 640 }));
 
     const host = await mount(A);
-    expect(covered(host)).toBe(PICTURE);
+    expect(covered(host)).toBe(cover);
     expect(host.querySelector('[data-testid="artifact-snapshot"]')).not.toBeNull();
 
     const guest = host.querySelector('webview')!;
@@ -472,16 +499,16 @@ describe('the picture a node brings to a page it is reopening', () => {
   it('drops the picture when the page itself stops loading, and keeps it through an aborted load or a subframe’s', async () => {
     rig();
     records.set(A, summary());
-    await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
+    const cover = await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
     await resolveArtifact(A);
 
     const host = await mount(A);
     const guest = host.querySelector('webview')!;
     await act(async () => { guest.dispatchEvent(fail(-3)); });
-    expect(covered(host)).toBe(PICTURE);
+    expect(covered(host)).toBe(cover);
 
     await act(async () => { guest.dispatchEvent(fail(-105, false)); });
-    expect(covered(host)).toBe(PICTURE);
+    expect(covered(host)).toBe(cover);
 
     await act(async () => { guest.dispatchEvent(fail(-105)); });
     expect(covered(host)).toBeNull();
@@ -500,8 +527,6 @@ describe('the picture a node brings to a page it is reopening', () => {
     await act(async () => { host.querySelector('webview')!.dispatchEvent(fail(-105)); });
 
     expect(covered(host)).toBeNull();
-    // The session snapshot is the node's own last paint of this very page, not a picture this
-    // change introduced, and a failed reload leaves it exactly where it stood before (ONL-2791).
     expect(host.querySelector('[data-testid="artifact-snapshot"]')).not.toBeNull();
   });
 });

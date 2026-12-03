@@ -80,6 +80,7 @@ const SHIMMER_STYLE = `
   will-change: transform;
   pointer-events: none;
   animation: studio-shimmer-sweep var(--studio-shimmer-sweep, ${String(SWEEP_MS)}ms) linear infinite;
+  animation-play-state: var(--studio-animation-state, running);
   animation-delay: calc(var(--studio-shimmer-phase, 0) * ${String(STAGGER_DELAY_MS)}ms);
   filter: var(--studio-shimmer-glow, none);
 }

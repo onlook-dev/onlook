@@ -72,11 +72,6 @@ describe('folders the designer opens (ONL-2563)', () => {
     expect(treeRows(CHAIN, { overrides: new Map([[row?.path ?? '', true]]) }).length).toBeGreaterThan(1);
   });
 
-  it('opens everything for a search, so no match hides behind a closed folder', () => {
-    const rows = treeRows(FORK, { isExpandedAll: true });
-    expect(rows.map((row) => row.path)).toContain('src/components/Button.tsx');
-  });
-
   it('still opens the path to the file that is open', () => {
     const rows = treeRows(FORK, { openPath: 'src/components/Button.tsx' });
     expect(rows.map((row) => row.path)).toContain('src/components/Button.tsx');
@@ -111,8 +106,8 @@ describe('closing a folder the open file is inside (ONL-2563)', () => {
     expect(again.map((row) => row.path)).not.toContain('src/components');
   });
 
-  it('closes a folder a search had opened', () => {
-    const rows = treeRows(FORK, { isExpandedAll: true, overrides: new Map([['src', false]]) });
+  it('closes a folder the open file had opened', () => {
+    const rows = treeRows(FORK, { openPath: 'src/components/Button.tsx', overrides: new Map([['src', false]]) });
     expect(rows.map((row) => row.path)).not.toContain('src/components');
   });
 });

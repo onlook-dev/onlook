@@ -29,7 +29,7 @@ for (const refusal of ['null', 'rejected'] as const) it(`retries an Artifact thr
   const root = createRoot(container);
   let nonce = 0;
   let revision = 'v1';
-  const render = () => root.render(<ArtifactWebview key={nonce} nodeId="retry-artifact" url="studio-artifact://retry-artifact/pages/index.html" revision={revision} snapshotRevision={revision} cover="data:image/png;base64,old" onRetry={() => { nonce += 1; render(); }} />);
+  const render = () => root.render(<ArtifactWebview key={nonce} nodeId="retry-artifact" url="studio-artifact://retry-artifact/pages/index.html" revision={revision} snapshotRevision={revision} cover="blob:retired-artifact-cover" onRetry={() => { nonce += 1; render(); }} />);
   try {
     await React.act(async () => render());
     expect(container.querySelector('webview')).toBeNull();
@@ -95,7 +95,7 @@ it('publishes a deferred leased Artifact guest and ignores a superseded page att
   const render = async (name: string, revision = 'v1') => {
     await React.act(async () => {
       root ??= createRoot(container);
-      root.render(<ArtifactWebview nodeId="leased-artifact" url={page(name)} revision={revision} cover="data:image/png;base64,cover" />);
+      root.render(<ArtifactWebview nodeId="leased-artifact" url={page(name)} revision={revision} cover="blob:leased-artifact-cover" />);
     });
   };
   try {
@@ -165,7 +165,7 @@ it('publishes a deferred leased Artifact guest and ignores a superseded page att
 
 it('paints the remembered page picture alone, and under a session snapshot when one exists', async () => {
   const url = 'studio-artifact://artifact-b/pages/cover.html';
-  const cover = 'data:image/png;base64,last-render';
+  const cover = 'blob:remembered-artifact-cover';
   const attachUrl = spyOn(attach, 'useFrameAttachUrl').mockImplementation((_nodeId, target) => target);
   const effect = spyOn(React, 'useEffect').mockImplementation(() => {});
   const ref = spyOn(React, 'useRef').mockImplementation(() => ({ current: null }));
