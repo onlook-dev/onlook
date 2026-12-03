@@ -1,12 +1,17 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IPC_EMIT, OUTSIDE_AGENT_LINE_LIMIT, type OutsideAgentName, type OutsideAgentPresence } from '@studio/events';
+import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, type OutsideAgentFollowChange, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
 import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
+import { on } from '../ipc/bridge.js';
+import { log } from '../log/index.js';
 import { views } from '../tabs/views.js';
 import { text, type ToolResult } from './blank-projects.js';
 import { createPresences, IDLE_PARK_MS, LEAVE_MS, LINE_MS } from './presence.js';
 import { outsideAnnotations, type OfferedToolName } from './offered.js';
+import { readPersonView, tabPlaceOf } from './view.js';
+
+const logger = log('mcp');
 
 type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<{ content: unknown[]; isError?: boolean }>;
 
@@ -17,10 +22,21 @@ export interface ProjectAccess {
   counted: (name: OfferedToolName, handler: Handler) => Handler;
 }
 
+let isFollowing = true;
+
 const cursors = createPresences((cwd, presence) => {
   const docId = knownCanvasDocId(cwd);
-  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, { docId, presence });
+  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, { docId, presence, following: isFollowing });
 });
+
+export function hearFollowChanges(): void {
+  on(IPC_SEND.outsideAgentFollow, (_event, change: OutsideAgentFollowChange | undefined) => {
+    if (change === undefined || change.following === isFollowing) return;
+    isFollowing = change.following;
+    logger.info(change.following ? 'follow started' : 'follow stopped', { reason: change.following ? 'pill' : change.why });
+    cursors.resend();
+  });
+}
 
 const OBJECT_ARGS = ['frame_id', 'text_id', 'frame_ids', 'object_ids'] as const;
 
@@ -47,6 +63,62 @@ async function objectName(cwd: string, nodeId: string): Promise<string | undefin
 function lineText(presence: OutsideAgentPresence): string {
   if (presence.say === null) return 'No line shows beside it.';
   return `Beside it: "${presence.say}"${presence.working ? ', shimmering while you work' : ''}.`;
+}
+
+const LEFT_ALONE =
+  'The person stopped following you to look around on their own, so Onlook leaves their view where they put it. Your cursor still moves; they can press Follow to come back to you.';
+
+function sightOf(view: OutsideAgentViewAnswer, nodeId: string, name: string): string {
+  const shown = view.inView.find((entry) => entry.id === nodeId);
+  if (shown === undefined) return `does not show ${name}`;
+  return shown.whole ? `shows all of ${name}` : `shows part of ${name}`;
+}
+
+async function whatThePersonSees(cwd: string, nodeId: string, name: string): Promise<string> {
+  if (tabPlaceOf(cwd) !== 'front') return "This Project's tab is behind another tab in Onlook, so the person sees your cursor only when they switch to it.";
+  const view = await readPersonView(cwd, true);
+  if (view === null) return "Onlook could not read the person's view.";
+  return isFollowing ? `The person is following you: their view ${sightOf(view, nodeId, name)}.` : `${LEFT_ALONE} Their view ${sightOf(view, nodeId, name)}.`;
+}
+
+const round = (value: number): number => Math.round(value);
+
+async function viewReport(cwd: string): Promise<ToolResult> {
+  const place = tabPlaceOf(cwd);
+  const view = await readPersonView(cwd, false);
+  if (view === null) return text("Onlook could not read the person's view of this Project.", true);
+  const doc = (await canvasPagedSnapshotFor(cwd)).doc;
+  const nameOf = (id: string): string => {
+    const node = doc?.nodes[id];
+    return node === undefined || node.name.trim() === '' ? id : node.name;
+  };
+  const presence = cursors.presenceOf(cwd);
+  const target = presence?.target?.nodeId ?? null;
+  return text(
+    JSON.stringify(
+      {
+        tab: place === 'front' ? "Onlook's front tab: the person sees this canvas when Onlook is on their screen" : 'open behind another tab: the person does not see this canvas',
+        following: isFollowing,
+        page: view.pageId === null ? null : { page_id: view.pageId, name: doc?.pages[view.pageId]?.name ?? view.pageId },
+        zoom: Math.round(view.zoom * 100) / 100,
+        visible: { x: round(view.visible.x), y: round(view.visible.y), width: round(view.visible.width), height: round(view.visible.height) },
+        in_view: view.inView.map((entry) => ({ frame_id: entry.id, name: nameOf(entry.id), whole: entry.whole })),
+        cursor:
+          presence === undefined
+            ? null
+            : {
+                on: target === null ? null : { frame_id: target, name: nameOf(target) },
+                line: presence.say,
+                working: presence.working,
+                parked: presence.parked,
+                arrived: view.cursor?.arrived ?? false,
+                on_screen: view.cursor?.onScreen ?? false,
+              },
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 const SAY = z
@@ -90,7 +162,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
         ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }),
         ...(args['working'] === undefined ? {} : { working: args['working'] as boolean }),
       });
-      return text(`Your cursor is on ${name}. ${lineText(presence)}`);
+      return text(`Your cursor is on ${name}. ${lineText(presence)} ${await whatThePersonSees(cwd, nodeId, name)}`);
     }) as never,
   );
 
@@ -112,6 +184,43 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       }
       const presence = cursors.update(cwd, agent, { parked: true, ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }) });
       return text(`Your cursor is parked beside your last object. ${lineText(presence)}`);
+    }) as never,
+  );
+
+  server.registerTool(
+    'show_frame',
+    {
+      description:
+        "Fill the person's view with one Frame or other object: Onlook centres it and zooms until it fills the view, with your cursor on it. This is the call for \"focus on this Frame\". " +
+        'It moves their view only while they follow you; if they stopped following to look around on their own, it moves your cursor and leaves their view alone. It never brings Onlook\'s window forward.',
+      inputSchema: { project: access.projectArg, frame_id: z.string().min(1).describe('The Frame or other object, by the id list_frames gives.') },
+      annotations: outsideAnnotations('show_frame', { title: 'Show a Frame', readOnlyHint: true }),
+    },
+    access.counted('show_frame', async (args) => {
+      const opened = await access.open(args['project'] as string);
+      if (!opened.ok) return opened.result;
+      const { cwd } = opened;
+      const nodeId = args['frame_id'] as string;
+      const name = await objectName(cwd, nodeId);
+      if (name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
+      cursors.update(cwd, agent, { nodeId, fit: true });
+      return text(await whatThePersonSees(cwd, nodeId, name));
+    }) as never,
+  );
+
+  server.registerTool(
+    'get_view',
+    {
+      description:
+        "See what the person sees of a Project's canvas in Onlook: whether its tab is in front, whether they follow your cursor, the page, the zoom, the canvas area in view (in the x/y list_frames uses), which objects are in view, and your cursor: where it is, its line, and whether it has arrived and shows on screen.",
+      inputSchema: { project: access.projectArg },
+      annotations: outsideAnnotations('get_view', { title: "Read the person's view", readOnlyHint: true }),
+    },
+    access.counted('get_view', async (args) => {
+      const opened = await access.open(args['project'] as string);
+      if (!opened.ok) return opened.result;
+      cursors.noteCall(opened.cwd);
+      return viewReport(opened.cwd);
     }) as never,
   );
 }

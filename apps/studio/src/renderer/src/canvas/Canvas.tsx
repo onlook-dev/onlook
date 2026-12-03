@@ -100,6 +100,7 @@ import { useZoomModifier } from './useZoomModifier.js';
 import { useNodeNudge } from './useNodeNudge.js';
 import { NodeMeasure } from './NodeMeasure.jsx';
 import { AgentCursor, useAgentCursorPresence } from './agentCursor/AgentCursor.jsx';
+import { FollowOutline, stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/FollowOutline.jsx';
 import {
   useCanvasDocumentConnection,
   useServerStateConnection,
@@ -562,6 +563,7 @@ export function Canvas({
 
   const onMoveStart = useCallback((event: { type: string; ctrlKey?: boolean } | null): void => {
     beginCameraMotion(event);
+    stopFollowingOnCameraMove(event);
     const kind = panKindOf(event, isZoomHeld);
     if (kind === undefined || event === null) return;
     const frames = frameFlowNodes(useCanvasStore.getState().nodes);
@@ -812,7 +814,10 @@ export function Canvas({
     <Stack
       style={{ position: 'relative', height: '100%' }}
       data-tool={tool}
-      onPointerDownCapture={onTextPlacePointerDownCapture}
+      onPointerDownCapture={(event) => {
+        stopFollowingOnPress(event);
+        onTextPlacePointerDownCapture(event);
+      }}
       onPointerDown={onFramePointerDown}
     >
       <FrameRunIntentContext value={onFrameRunIntent}>
@@ -880,6 +885,7 @@ export function Canvas({
 
       {/* Outside `<ReactFlow>`: the outline marks the whole region, and inside the viewport portal it would pan with the camera. */}
       <ImageDropOutline />
+      <FollowOutline />
 
       <CanvasCenter style={{ pointerEvents: 'none' }}>
         <EmptyCanvasSlot

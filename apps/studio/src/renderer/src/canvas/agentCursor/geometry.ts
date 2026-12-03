@@ -11,7 +11,7 @@ export function currentPageOf(doc: CanvasDoc, currentPageId: CanvasPageId | null
 
 const isPage = (node: CanvasNode): boolean => node.kind === 'browser' || node.kind === 'artifact';
 
-function outerBox(node: CanvasNode): Box {
+export function outerBoxOf(node: CanvasNode): Box {
   const above = node.kind === 'browser' ? FRAME_CHROME_ABOVE : 0;
   return { x: node.x, y: node.y - above, width: node.width, height: node.height + above };
 }
@@ -19,12 +19,12 @@ function outerBox(node: CanvasNode): Box {
 export function targetOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined, nodeId: string): Target | null {
   const node = doc?.nodes[nodeId];
   if (doc === null || node === undefined || pageId === undefined || nodesOnPage(doc, pageId).every((onPage) => onPage.id !== nodeId)) return null;
-  return { box: { x: node.x, y: node.y, width: node.width, height: node.height }, outer: outerBox(node), isPage: isPage(node) };
+  return { box: { x: node.x, y: node.y, width: node.width, height: node.height }, outer: outerBoxOf(node), isPage: isPage(node) };
 }
 
 export function boxesOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined): Box[] {
   if (doc === null || pageId === undefined) return [];
-  return nodesOnPage(doc, pageId).flatMap((node) => (node.kind === 'section' ? [] : [outerBox(node)]));
+  return nodesOnPage(doc, pageId).flatMap((node) => (node.kind === 'section' ? [] : [outerBoxOf(node)]));
 }
 
 export function visibleView(cover: PanelCover, pane: { width: number; height: number }): View {

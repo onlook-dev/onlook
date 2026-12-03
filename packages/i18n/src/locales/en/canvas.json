@@ -1,4 +1,8 @@
 {
+  "canvas.follow.following": "Following {name}",
+  "canvas.follow.followingYourAgent": "Following your agent",
+  "canvas.follow.follow": "Follow {name}",
+  "canvas.follow.followYourAgent": "Follow your agent",
   "canvas.toolbar.label": "Canvas tools",
   "canvas.tools.label": "Canvas tool",
   "canvas.tool.select": "Select",

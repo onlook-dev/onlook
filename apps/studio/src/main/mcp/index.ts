@@ -13,6 +13,7 @@ import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
 import { publishStdioBridge } from './stdio.js';
+import { hearFollowChanges } from './cursor-tools.js';
 import { registerTools } from './tools.js';
 
 const logger = log('mcp');
@@ -51,6 +52,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     },
   });
   if (running === undefined) return;
+  hearFollowChanges();
   const bridgeSource = bridgeSources['./bridge.mjs'];
   if (bridgeSource === undefined) {
     logger.warn('mcp bridge missing from the build');

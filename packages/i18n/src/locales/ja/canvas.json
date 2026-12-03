@@ -1,4 +1,8 @@
 {
+  "canvas.follow.following": "{name} をフォロー中",
+  "canvas.follow.followingYourAgent": "エージェントをフォロー中",
+  "canvas.follow.follow": "{name} をフォロー",
+  "canvas.follow.followYourAgent": "エージェントをフォロー",
   "canvas.toolbar.label": "キャンバスツール群",
   "canvas.tools.label": "キャンバスツール",
   "canvas.tool.select": "選択",

@@ -123,7 +123,7 @@ import type { RendererLogLine } from './log.js';
 import type { TaskManagerAction, TaskManagerSnapshot } from './task-manager.js';
 import type { DebugAgentFrames, DebugAgentFramesRequest, DebugCaptureFrame, DebugCaptureFrameRequest, DebugState } from './debug.js';
 import type { CaptureViewAnswer, CaptureViewRequest } from './capture-view.js';
-import type { OutsideAgentPresenceEvent } from './outside-agent.js';
+import type { OutsideAgentFollowChange, OutsideAgentPresenceEvent, OutsideAgentViewAnswer, OutsideAgentViewRequest } from './outside-agent.js';
 import type { CodexSetupState } from './codex.js';
 import type { ClaudeSetupState, ClaudeStatusRequest, SetupEntryPoint } from './claude-setup.js';
 import type { UpdateState } from './update.js';
@@ -370,6 +370,8 @@ export const CHANNELS = {
     canvasFrames: { name: 'canvas:frames', from: TAB, scope: 'project', names: 'docId', request: one<FrameFactsPush>(), tab: 'canvasFrames' },
     agentEmoteShown: { name: 'agent:emoteShown', from: TAB, scope: 'project', names: 'docId', request: one<AgentEmoteShown>(), tab: 'agentEmoteShown' },
     canvasCaptureViewed: { name: 'canvas:captureViewed', from: TAB, request: one<CaptureViewAnswer>(), tab: 'canvasCaptureViewed' },
+    outsideAgentViewed: { name: 'outsideAgent:viewed', from: TAB, request: one<OutsideAgentViewAnswer>(), tab: 'outsideAgentViewed' },
+    outsideAgentFollow: { name: 'outsideAgent:follow', from: TAB, request: one<OutsideAgentFollowChange>(), tab: 'outsideAgentFollow' },
     /** An empty draft forgets the project's entry; main debounces the write (ONL-2207). */
     draftSave: { name: 'drafts:save', from: TAB, scope: 'project', names: 'cwd', request: one<ComposerDraftSave>(), tab: 'draftSave' },
     draftFlushed: { name: 'drafts:flushed', from: TAB, scope: 'project', request: one<{ requestId: number }>(), tab: 'draftFlushed' },
@@ -422,6 +424,7 @@ export const CHANNELS = {
     /** Main moves the camera for a capture and puts it back; the renderer answers each step on `canvas:captureViewed` (ONL-3031). */
     canvasCaptureView: { name: 'canvas:captureView', payload: of<CaptureViewRequest>(), tab: 'onCanvasCaptureView' },
     outsideAgentPresence: { name: 'outsideAgent:presence', payload: of<OutsideAgentPresenceEvent>(), tab: 'onOutsideAgentPresence' },
+    outsideAgentView: { name: 'outsideAgent:view', payload: of<OutsideAgentViewRequest>(), tab: 'onOutsideAgentView' },
     /** ⌘S, from the same seat and for the same reason. Carries nothing: the panel knows which tab is active (ONL-2563). */
     codeSave: { name: 'code:save', payload: of<void>(), tab: 'onCodeSave' },
     chatFocus: { name: 'chat:focus', payload: of<void>(), tab: 'onChatFocus' },

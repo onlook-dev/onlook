@@ -1,4 +1,8 @@
 {
+  "canvas.follow.following": "正在跟随 {name}",
+  "canvas.follow.followingYourAgent": "正在跟随你的智能体",
+  "canvas.follow.follow": "跟随 {name}",
+  "canvas.follow.followYourAgent": "跟随你的智能体",
   "canvas.toolbar.label": "画布工具",
   "canvas.tools.label": "画布工具",
   "canvas.tool.select": "选择",

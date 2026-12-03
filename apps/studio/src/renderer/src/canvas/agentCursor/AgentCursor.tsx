@@ -9,6 +9,7 @@ import { createCursorEngine, type CursorEngine } from './engine.js';
 import { boxesOn, currentPageOf, targetOn, visibleView } from './geometry.js';
 import { createAgentLine, type AgentLine } from './line.js';
 import { noteCursorGone, noteCursorLanded, receivePresence, resetAgentCursor, useAgentCursorStore } from './store.js';
+import { readView } from './viewReading.js';
 
 const LABEL_SEAT = { left: 15, top: 17 } as const;
 const TIP = { x: 3, y: 3 } as const;
@@ -29,12 +30,19 @@ export function useAgentCursorPresence(): void {
     resetAgentCursor();
     if (docId === undefined) return;
     return studio().onOutsideAgentPresence((event) => {
-      if (event.docId === docId) receivePresence(event.presence);
+      if (event.docId === docId) receivePresence(event.presence, event.following);
     });
   }, [docId]);
 }
 
 let engine: CursorEngine | null = null;
+
+const SETTLE_LIMIT_MS = 2_500;
+
+async function whenStill(made: CursorEngine): Promise<void> {
+  const began = performance.now();
+  while (made.isMoving() && performance.now() - began < SETTLE_LIMIT_MS) await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+}
 
 function LineSeat({ say, working }: { say: string | null; working: boolean }): React.JSX.Element {
   const line = useRef<AgentLine | null>(null);
@@ -57,7 +65,7 @@ export function AgentCursor(): React.JSX.Element | null {
   const shown = useAgentCursorStore((state) => state.shown);
   const live = useAgentCursorStore((state) => state.presence);
   const zoom = useFlowStore((state) => state.transform[2]);
-  const { getViewport } = useReactFlow();
+  const { getViewport, setViewport } = useReactFlow();
 
   useEffect(() => {
     const made = createCursorEngine({
@@ -71,18 +79,33 @@ export function AgentCursor(): React.JSX.Element | null {
       cancel: (handle) => cancelAnimationFrame(handle),
       landed: noteCursorLanded,
       gone: noteCursorGone,
+      following: () => useAgentCursorStore.getState().following,
+      cameraFree: () => !useCanvasStore.getState().captureCameraHeld,
+      setCamera: (camera) => void setViewport(camera, { duration: 0 }),
     });
     engine = made;
     made.apply(useAgentCursorStore.getState().presence);
     const off = useAgentCursorStore.subscribe((state, before) => {
       if (state.presence !== before.presence) made.apply(state.presence);
+      if (state.following && !before.following) made.refollow();
+    });
+    const offView = studio().onOutsideAgentView((request) => {
+      if (request.docId !== useCanvasStore.getState().doc?.docId) return;
+      void (request.settle ? whenStill(made) : Promise.resolve()).then(() => {
+        const { doc } = useCanvasStore.getState();
+        const { presence, landedMove } = useAgentCursorStore.getState();
+        studio().outsideAgentViewed(
+          readView(request.requestId, { camera: getViewport(), view: visibleView(panelCoverNow(), paneSize()), doc, pageId: pageNow(), presence, landedMove, tip: made.tip() }),
+        );
+      });
     });
     return () => {
       off();
+      offView();
       made.dispose();
       if (engine === made) engine = null;
     };
-  }, [getViewport]);
+  }, [getViewport, setViewport]);
 
   if (shown === null || shown.target === null) return null;
   return (

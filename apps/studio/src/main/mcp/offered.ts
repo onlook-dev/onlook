@@ -30,7 +30,7 @@ export const OFFERED_CANVAS_TOOLS = [
 
 const ONLOOK_TOOLS = ['get_onlook_guide', 'open_folder', 'list_projects', 'open_project', 'create_project', 'list_tabs', 'close_tabs', 'list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file', 'delete_project_file', 'resize_frame', 'emote'] as const satisfies readonly OutsideAgentTool[];
 
-const CURSOR_TOOLS = ['point_at', 'park_cursor'] as const satisfies readonly OutsideAgentTool[];
+const CURSOR_TOOLS = ['point_at', 'park_cursor', 'show_frame', 'get_view'] as const satisfies readonly OutsideAgentTool[];
 
 export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number] | (typeof CURSOR_TOOLS)[number];
 

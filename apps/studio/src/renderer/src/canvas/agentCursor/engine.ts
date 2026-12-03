@@ -1,4 +1,5 @@
 import type { OutsideAgentPresence } from '@studio/events';
+import { carryCamera, fillCamera, flightCamera, followCamera, startCarry, travelMs, type Carry, type Flight } from './camera.js';
 import { arrivalSpot, parkSpot, pathAt, pathEnd, planPath, restingPoint, toCanvas, toScreen, type Box, type Camera, type Point, type Segment, type View } from './motion.js';
 
 const ARRIVE_FADE_MS = 220;
@@ -25,6 +26,11 @@ export interface CursorDeps {
   cancel: (handle: number) => void;
   landed: (move: number) => void;
   gone: () => void;
+  /** Whether the person follows the cursor, so its moves carry their view. */
+  following: () => boolean;
+  /** False while something else holds the camera, such as a capture. */
+  cameraFree: () => boolean;
+  setCamera: (camera: Camera) => void;
 }
 
 interface Fade {
@@ -43,6 +49,8 @@ function fadeAt(fade: Fade, now: number): number {
 export interface CursorEngine {
   attach: (element: HTMLElement | null) => void;
   apply: (presence: OutsideAgentPresence | null) => void;
+  /** The person pressed Follow: bring the cursor back into their view. */
+  refollow: () => void;
   /** The arrow's tip in pane px, or null while no cursor shows. */
   tip: () => Point | null;
   isMoving: () => boolean;
@@ -61,6 +69,9 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
   let landedMove: number | null = null;
   let parked = false;
   let lastTarget: Target | null = null;
+  let fitSeen = 0;
+  let carry: Carry | null = null;
+  let flight: Flight | null = null;
   let handle = 0;
 
   const paint = (now: number): void => {
@@ -73,7 +84,26 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
     element.style.opacity = String(fadeAt(fade, now));
   };
 
-  const busy = (now: number): boolean => now < pathEnd(path) || now < fade.startedAt + fade.ms;
+  const busy = (now: number): boolean => now < pathEnd(path) || now < fade.startedAt + fade.ms || carry !== null || flight !== null;
+
+  const moveCamera = (now: number): void => {
+    if (!deps.following() || !deps.cameraFree()) {
+      carry = null;
+      flight = null;
+      return;
+    }
+    if (carry !== null && pos !== null) {
+      const carried = path.length === 0 ? carryCamera({ ...carry, progress: 1 }, pos) : carryCamera(carry, pos);
+      deps.setCamera(carried.camera);
+      carry = path.length === 0 ? null : carried.carry;
+      return;
+    }
+    if (flight !== null) {
+      const flown = flightCamera(deps.view(), flight, now);
+      deps.setCamera(flown.camera);
+      if (flown.done) flight = null;
+    }
+  };
 
   const step = (): void => {
     handle = 0;
@@ -88,6 +118,7 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
         velocity = { x: 0, y: 0 };
       }
     }
+    moveCamera(now);
     if (path.length === 0 && move !== null && !leaving && landedMove !== move) {
       landedMove = move;
       deps.landed(move);
@@ -122,9 +153,9 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
     return spot === null ? null : toCanvas(camera, spot);
   };
 
-  const travel = (to: Point, target: Target, seed: number, maxMs?: number): void => {
-    const now = deps.now();
-    const camera = deps.camera();
+  const travel = (to: Point, target: Target, seed: number, maxMs?: number, view?: { camera: Camera; from: number }): void => {
+    const now = view?.from ?? deps.now();
+    const camera = view?.camera ?? deps.camera();
     if (pos === null) {
       pos = toCanvas(camera, arrivalSpot(deps.view(), toScreen(camera, to)));
       last = null;
@@ -174,16 +205,47 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
         wake();
         return;
       }
-      const isNew = presence.move !== move || presence.parked !== parked || leaving;
+      const fitAsked = presence.fit !== fitSeen;
+      fitSeen = presence.fit;
+      const isNew = presence.move !== move || presence.parked !== parked || leaving || fitAsked;
       leaving = false;
       lastTarget = target;
       if (!isNew) return;
       move = presence.move;
       parked = presence.parked;
+      const now = deps.now();
+      const camera = deps.camera();
       const resting = restingPoint(target.box, presence.move, target.isPage);
-      const goal = presence.parked ? (parkedPoint(target, pos ?? resting) ?? resting) : resting;
-      travel(goal, target, presence.move);
-      if (fade.to < 1) fadeTo(1, deps.reduced() ? 0 : ARRIVE_FADE_MS, deps.now());
+      const goalCamera = presence.parked || !deps.following() || !deps.cameraFree()
+        ? null
+        : fitAsked
+          ? fillCamera(deps.view(), camera, target.outer)
+          : followCamera(deps.view(), camera, target.outer, resting);
+      carry = null;
+      flight = null;
+      if (goalCamera !== null && pos === null) {
+        const ms = deps.reduced() ? 0 : travelMs(camera, goalCamera);
+        flight = { from: camera, to: goalCamera, startedAt: now, ms };
+        travel(resting, target, presence.move, undefined, { camera: goalCamera, from: now + ms });
+      } else {
+        const goal = presence.parked ? (parkedPoint(target, pos ?? resting) ?? resting) : resting;
+        const from = pos;
+        travel(goal, target, presence.move);
+        if (goalCamera !== null) {
+          if (path.length > 0 && from !== null) carry = startCarry(camera, goalCamera, from, goal);
+          else flight = { from: camera, to: goalCamera, startedAt: now, ms: deps.reduced() ? 0 : travelMs(camera, goalCamera) };
+        }
+      }
+      if (fade.to < 1) fadeTo(1, deps.reduced() ? 0 : ARRIVE_FADE_MS, Math.max(now, fade.startedAt));
+      wake();
+    },
+    refollow() {
+      if (pos === null || lastTarget === null || parked || !deps.cameraFree()) return;
+      const camera = deps.camera();
+      const goal = followCamera(deps.view(), camera, lastTarget.outer, pos);
+      if (goal === null) return;
+      carry = null;
+      flight = { from: camera, to: goal, startedAt: deps.now(), ms: deps.reduced() ? 0 : travelMs(camera, goal) };
       wake();
     },
     tip: () => (pos === null || leaving ? null : toScreen(deps.camera(), pos)),

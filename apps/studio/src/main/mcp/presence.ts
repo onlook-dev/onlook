@@ -9,6 +9,7 @@ interface CursorChange {
   say?: string | null;
   working?: boolean;
   parked?: boolean;
+  fit?: boolean;
 }
 
 interface Seat {
@@ -24,6 +25,8 @@ export interface Presences {
   leave: (cwd: string) => void;
   presenceOf: (cwd: string) => OutsideAgentPresence | undefined;
   hasCursor: (cwd: string) => boolean;
+  /** Sends every live cursor again, as it stands. */
+  resend: () => void;
 }
 
 function lineOf(say: string | null): string | null {
@@ -79,7 +82,7 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
   return {
     update(cwd, agent, change) {
       const held = seats.get(cwd);
-      const before: OutsideAgentPresence = held?.presence ?? { agent, move: 0, target: null, parked: false, say: null, working: false };
+      const before: OutsideAgentPresence = held?.presence ?? { agent, move: 0, target: null, parked: false, say: null, working: false, fit: 0 };
       const seat: Seat = held ?? { presence: before };
       if (held === undefined) seats.set(cwd, seat);
       const moved = change.nodeId !== undefined;
@@ -93,6 +96,7 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
         parked: change.parked ?? (moved ? false : before.parked),
         say,
         working: say === null ? false : said ? change.working === true : change.working ?? before.working,
+        fit: change.fit === true ? before.fit + 1 : before.fit,
       };
       publish(cwd, seat, next);
       if (said || change.working !== undefined) armLine(cwd, seat);
@@ -106,5 +110,8 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
     leave,
     presenceOf: (cwd) => seats.get(cwd)?.presence,
     hasCursor: (cwd) => (seats.get(cwd)?.presence.target ?? null) !== null,
+    resend() {
+      for (const [cwd, seat] of seats) emit(cwd, seat.presence);
+    },
   };
 }

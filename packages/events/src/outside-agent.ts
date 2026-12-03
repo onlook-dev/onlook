@@ -1,4 +1,4 @@
-import type { CanvasDocId, CanvasNodeId } from './canvas.js';
+import type { CanvasDocId, CanvasNodeId, CanvasPageId } from './canvas.js';
 import type { OutsideAgentName } from './outside-agent-names.js';
 
 export const OUTSIDE_AGENT_LINE_LIMIT = 120;
@@ -12,9 +12,34 @@ export interface OutsideAgentPresence {
   /** The agent's own words, never empty. */
   say: string | null;
   working: boolean;
+  /** A new value asks a following view to fill itself with the target. */
+  fit: number;
 }
 
 export interface OutsideAgentPresenceEvent {
   docId: CanvasDocId;
   presence: OutsideAgentPresence | null;
+  /** The person follows the agent's cursor: their view moves with it. */
+  following: boolean;
+}
+
+export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape';
+
+export type OutsideAgentFollowChange = { following: true } | { following: false; why: OutsideAgentFollowEnd };
+
+export interface OutsideAgentViewRequest {
+  requestId: number;
+  docId: CanvasDocId;
+  /** Answer once the cursor and the view have stopped moving, within a bound. */
+  settle: boolean;
+}
+
+export interface OutsideAgentViewAnswer {
+  requestId: number;
+  pageId: CanvasPageId | null;
+  zoom: number;
+  /** The canvas area the person sees, panels excluded, in canvas units. */
+  visible: { x: number; y: number; width: number; height: number };
+  inView: { id: CanvasNodeId; whole: boolean }[];
+  cursor: { nodeId: CanvasNodeId | null; arrived: boolean; onScreen: boolean } | null;
 }

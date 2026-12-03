@@ -1,19 +1,29 @@
 import { describe, expect, test } from 'bun:test';
 import type { OutsideAgentPresence } from '@studio/events';
 import { createCursorEngine, type CursorDeps, type Target } from './engine.js';
+import type { Camera } from './motion.js';
 
 const FRAME: Target = { box: { x: 100, y: 100, width: 400, height: 300 }, outer: { x: 100, y: 70, width: 400, height: 330 }, isPage: true };
+const FAR: Target = { box: { x: 4_000, y: 2_000, width: 400, height: 300 }, outer: { x: 4_000, y: 1_970, width: 400, height: 330 }, isPage: true };
 
-function rig(options: { reduced?: boolean } = {}) {
+function rig(options: { reduced?: boolean; following?: boolean; camera?: Camera } = {}) {
   let now = 0;
+  let camera: Camera = options.camera ?? { x: 0, y: 0, zoom: 1 };
+  const cameras: Camera[] = [];
   let queued: (() => void) | null = null;
   const landed: number[] = [];
   let gone = 0;
   const deps: CursorDeps = {
-    camera: () => ({ x: 0, y: 0, zoom: 1 }),
+    camera: () => camera,
     view: () => ({ left: 0, width: 1200, height: 800 }),
-    target: (nodeId) => (nodeId === 'f1' ? FRAME : null),
-    boxes: () => [FRAME.outer],
+    target: (nodeId) => (nodeId === 'f1' ? FRAME : nodeId === 'far' ? FAR : null),
+    boxes: () => [FRAME.outer, FAR.outer],
+    following: () => options.following === true,
+    cameraFree: () => true,
+    setCamera: (next) => {
+      camera = next;
+      cameras.push(next);
+    },
     reduced: () => options.reduced === true,
     now: () => now,
     frame: (step) => {
@@ -41,10 +51,13 @@ function rig(options: { reduced?: boolean } = {}) {
     }
   };
   const tipAt = (): { x: number; y: number } | null => engine.tip();
-  return { engine, element, run, landed, gone: () => gone, tipAt };
+  return { engine, element, run, landed, gone: () => gone, tipAt, cameras, camera: () => camera };
 }
 
-const at = (move: number, parked = false): OutsideAgentPresence => ({ agent: 'codex', move, target: { nodeId: 'f1' }, parked, say: null, working: false });
+const at = (move: number, parked = false, nodeId = 'f1', fit = 0): OutsideAgentPresence => ({ agent: 'codex', move, target: { nodeId }, parked, say: null, working: false, fit });
+
+const onScreen = (camera: Camera, box: Target['outer']): boolean =>
+  box.x * camera.zoom + camera.x >= 0 && (box.x + box.width) * camera.zoom + camera.x <= 1200 && box.y * camera.zoom + camera.y >= 0 && (box.y + box.height) * camera.zoom + camera.y <= 800;
 
 const inside = (p: { x: number; y: number }, box: Target['outer']): boolean => p.x >= box.x && p.x <= box.x + box.width && p.y >= box.y && p.y <= box.y + box.height;
 
@@ -99,5 +112,45 @@ describe('the agent cursor on the canvas', () => {
     engine.apply({ ...at(2), target: { nodeId: 'elsewhere' } });
     run(1_000);
     expect(gone()).toBe(1);
+  });
+
+  test('while the person follows, a move to an object out of view eases their view there', () => {
+    const { engine, run, cameras, camera } = rig({ following: true });
+    engine.apply(at(1));
+    run(2_000);
+    engine.apply(at(2, false, 'far'));
+    run(3_000);
+    expect(onScreen(camera(), FAR.outer)).toBe(true);
+    expect(cameras.length).toBeGreaterThan(10);
+  });
+
+  test('once the person stops following, the cursor moves and their view stays', () => {
+    const { engine, run, cameras } = rig({ following: false });
+    engine.apply(at(1));
+    run(2_000);
+    engine.apply(at(2, false, 'far'));
+    run(3_000);
+    expect(cameras).toEqual([]);
+  });
+
+  test('a parked cursor never moves the view', () => {
+    const { engine, run, cameras } = rig({ following: true });
+    engine.apply(at(1));
+    run(2_000);
+    const before = cameras.length;
+    engine.apply(at(1, true));
+    run(2_000);
+    expect(cameras.length).toBe(before);
+  });
+
+  test('a fill request zooms in on an object the view already shows small, up to 100%', () => {
+    const { engine, run, camera } = rig({ following: true, camera: { x: 300, y: 200, zoom: 0.8 } });
+    engine.apply(at(1));
+    run(2_000);
+    expect(camera().zoom).toBe(0.8);
+    engine.apply(at(2, false, 'f1', 1));
+    run(3_000);
+    expect(camera().zoom).toBe(1);
+    expect(onScreen(camera(), FRAME.outer)).toBe(true);
   });
 });

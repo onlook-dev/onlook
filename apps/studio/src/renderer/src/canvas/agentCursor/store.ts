@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { OutsideAgentPresence } from '@studio/events';
+import type { OutsideAgentFollowEnd, OutsideAgentPresence } from '@studio/events';
+import { studio } from '../../bridge.js';
 
 export interface AgentCursorState {
   presence: OutsideAgentPresence | null;
@@ -7,14 +8,28 @@ export interface AgentCursorState {
   shown: OutsideAgentPresence | null;
   /** The last move the cursor finished travelling to. */
   landedMove: number | null;
+  following: boolean;
 }
 
-const EMPTY: AgentCursorState = { presence: null, shown: null, landedMove: null };
+const EMPTY: AgentCursorState = { presence: null, shown: null, landedMove: null, following: true };
 
 export const useAgentCursorStore = create<AgentCursorState>()(() => ({ ...EMPTY }));
 
-export function receivePresence(presence: OutsideAgentPresence | null): void {
-  useAgentCursorStore.setState((state) => ({ presence, shown: presence ?? state.shown }));
+export function receivePresence(presence: OutsideAgentPresence | null, following: boolean): void {
+  useAgentCursorStore.setState((state) => ({ presence, shown: presence ?? state.shown, following }));
+}
+
+export function stopFollowing(why: OutsideAgentFollowEnd): void {
+  const state = useAgentCursorStore.getState();
+  if (!state.following || state.presence === null) return;
+  useAgentCursorStore.setState({ following: false });
+  studio().outsideAgentFollow({ following: false, why });
+}
+
+export function startFollowing(): void {
+  if (useAgentCursorStore.getState().following) return;
+  useAgentCursorStore.setState({ following: true });
+  studio().outsideAgentFollow({ following: true });
 }
 
 export function noteCursorLanded(move: number): void {
