@@ -1,12 +1,22 @@
 import { describe, expect, it } from 'bun:test';
 import type { TranscriptItem } from '@studio/events';
-import { mergeThoughts } from './thoughtRuns.js';
+import { mergeThoughts, prepareTranscriptRows } from './thoughtRuns.js';
 
 const thought = (id: string, text: string, isStreaming = false): TranscriptItem => ({ kind: 'assistant-thinking', id, text, isStreaming });
 const silent: TranscriptItem = { kind: 'tools', id: 'silent', calls: [] };
 const drawn: TranscriptItem = { kind: 'tools', id: 'drawn', calls: [] };
 const reply: TranscriptItem = { kind: 'assistant-text', id: 'reply', text: 'Done.', isStreaming: false };
 const drawsNothing = (item: TranscriptItem): boolean => item === silent;
+
+it('updates only live row contents through a cached placement, including joined thinking', () => {
+  const structure = [thought('a', 'First.'), silent, thought('b', '', true)];
+  const prepared = prepareTranscriptRows(structure, drawsNothing, true);
+  const latest = [structure[0]!, silent, thought('b', 'Second.', true)];
+  expect(prepared.rows.map(row => prepared.current(row, latest))).toEqual([...mergeThoughts(latest, drawsNothing, true)]);
+  const replyRows = prepareTranscriptRows([reply], drawsNothing, true);
+  const changed = { ...reply, text: 'More text', isStreaming: true } as TranscriptItem;
+  expect(replyRows.current(reply, [changed])).toBe(changed);
+});
 
 describe('consecutive thinking blocks read as one Thought', () => {
   it('folds adjacent blocks into the first one’s row, every block’s text in order', () => {

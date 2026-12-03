@@ -50,7 +50,7 @@ import { registerSidebarLayoutHandlers } from './sidebar-layout/index.js';
 import { t } from '@studio/i18n';
 import { anyUnsavedCode } from './code/dirty.js';
 import { registerCodeHandlers } from './code/index.js';
-import { registerDraftsHandlers } from './drafts/index.js';
+import { flushComposerDrafts, registerDraftsHandlers } from './drafts/index.js';
 import { registerSettingsHandlers } from './settings/index.js';
 import { stampTipsBaseline } from './settings/state.js';
 import { projectCount } from './workspace/store.js';
@@ -549,7 +549,7 @@ const quitTeardown = createQuitTeardown({
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
-  persistence: [flushCanvas, flushAllDomains],
+  persistence: [flushCanvas, async () => { await flushComposerDrafts(); await flushAllDomains(); }],
   drainChain: [() => Promise.all([disposeOnlook(), disposeAgentHost()]), flushTranscripts, disposeProjectSetup, flushAllDomains, () => Promise.all([shutdownTelemetry(), flushLog()])],
   capMs: 800,
   beforeExit: () => Promise.all([flushAllDomains(), shutdownTranscripts().catch((error: unknown) => {

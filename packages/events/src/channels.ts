@@ -51,6 +51,7 @@ import type {
   ChromeSlotAction,
   ChromeSlotsPush,
   TabAssignment,
+  TabPresenceFacts,
   TabsState,
 } from './tabs.js';
 import type { ArtifactSnapshot, ArtifactSnapshotRequest, FrameIdleRequest, FrameIdleResult, FramePictureRequest, FramePictureResult, PickFolderRequest, PickFolderResult } from './frames.js';
@@ -317,7 +318,7 @@ export const CHANNELS = {
     /** Pulled at mount by a parked view: a push can land before its listener exists (ONL-2318). */
     tabsAssignment: { name: 'tabs:assignment', from: TAB, request: none, response: of<TabAssignment | null>(), tab: 'tabAssignment' },
     /** Pulled at mount, as `tabs:assignment` is: a push can land before its listener exists. */
-    tabOnScreenState: { name: 'tab:onScreenState', from: TAB, request: none, response: of<{ isOnScreen: boolean }>(), tab: 'tabOnScreen' },
+    tabOnScreenState: { name: 'tab:onScreenState', from: TAB, request: none, response: of<TabPresenceFacts>(), tab: 'tabOnScreen' },
     /** Registered only while the diagnostics gate is open (`main/diagnostics/gate.ts`); a shipped build has no handler (ONL-2371, ONL-2377). */
     debugState: { name: 'debug:state', from: ANY, request: none, response: of<DebugState>(), chrome: 'debugState', gate: 'diagnostics' },
     /** Same gate as `debug:state`: the agent's view of the canvas, read without an inspector (ONL-2297). */
@@ -367,6 +368,7 @@ export const CHANNELS = {
     canvasCaptureViewed: { name: 'canvas:captureViewed', from: TAB, request: one<CaptureViewAnswer>(), tab: 'canvasCaptureViewed' },
     /** An empty draft forgets the project's entry; main debounces the write (ONL-2207). */
     draftSave: { name: 'drafts:save', from: TAB, scope: 'project', names: 'cwd', request: one<ComposerDraftSave>(), tab: 'draftSave' },
+    draftFlushed: { name: 'drafts:flushed', from: TAB, scope: 'project', request: one<{ requestId: number }>(), tab: 'draftFlushed' },
     blankCreateCancel: { name: 'blankCreate:cancel', from: TAB, request: none, tab: 'blankCreateCancel' },
     tabsSelect: { name: 'tabs:select', from: ANY, request: fields<{ tabId: string }>()('tabId'), chrome: 'selectTab' },
     tabsClose: { name: 'tabs:close', from: ANY, request: fields<{ tabId: string }>()('tabId'), chrome: 'closeTab' },
@@ -392,6 +394,7 @@ export const CHANNELS = {
     chromeAction: { name: 'chrome:action', from: CHROME, request: one<ChromeSlotAction>(), chrome: 'action' },
   },
   emit: {
+    draftFlushRequested: { name: 'drafts:flushRequested', payload: of<{ requestId: number }>(), tab: 'onDraftFlushRequested' },
     projectSetupChanged: { name: 'projectSetup:changed', payload: of<ProjectSetupSnapshot>(), tab: 'onProjectSetupChanged' },
     onlookState: { name: 'onlook:state', payload: of<OnlookState>(), tab: 'onOnlookState' },
     artifactChanged: { name: 'artifact:changed', payload: of<{ artifactId: ArtifactId }>(), tab: 'onArtifactChanged' },
@@ -438,7 +441,7 @@ export const CHANNELS = {
     editRedo: { name: 'edit:redo', payload: of<void>(), tab: 'onEditRedo' },
     tabsChanged: { name: 'tabs:changed', payload: of<TabsState>(), tab: 'onTabsState', chrome: 'onTabsChanged' },
     tabFrames: { name: 'tab:frames', payload: of<{ discarded: boolean; request: number }>(), tab: 'onTabFrames' },
-    tabOnScreen: { name: 'tab:onScreen', payload: of<{ isOnScreen: boolean }>(), tab: 'onTabOnScreen' },
+    tabOnScreen: { name: 'tab:onScreen', payload: of<TabPresenceFacts>(), tab: 'onTabOnScreen' },
     tabsAssigned: { name: 'tabs:assigned', payload: of<TabAssignment>(), tab: 'onTabAssigned' },
     tabsDraftRequested: { name: 'tabs:draftRequested', payload: of<void>(), tab: 'onDraftRequested' },
     chromeSlotsChanged: { name: 'chrome:slotsChanged', payload: of<ChromeSlotsPush>(), chrome: 'onSlots' },

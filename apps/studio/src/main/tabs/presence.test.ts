@@ -29,17 +29,22 @@ function rig(isFocused: boolean) {
 describe('presence', () => {
   it('a Tab is on screen when it is the selected one and the window has focus', () => {
     const { book, presence } = rig(true);
-    expect(presence.onScreenFrom(book.contentsFor('a') as WebContents)).toEqual({ isOnScreen: true });
-    expect(presence.onScreenFrom(book.contentsFor('home') as WebContents)).toEqual({ isOnScreen: false });
-    expect(rig(false).presence.onScreenFrom(book.contentsFor('a') as WebContents)).toEqual({ isOnScreen: false });
+    expect(presence.onScreenFrom(book.contentsFor('a') as WebContents)).toEqual({ isOnScreen: true, isShown: true });
+    expect(presence.onScreenFrom(book.contentsFor('home') as WebContents)).toEqual({ isOnScreen: false, isShown: false });
+  });
+
+  it('keeps the selected Tab drawn when the window loses focus, and leaves it off screen (ONL-3440)', () => {
+    const { book } = rig(true);
+    expect(rig(false).presence.onScreenFrom(book.contentsFor('a') as WebContents)).toEqual({ isOnScreen: false, isShown: true });
+    expect(rig(false).presence.onScreenFrom(book.contentsFor('home') as WebContents)).toEqual({ isOnScreen: false, isShown: false });
   });
 
   it('tells every Tab that has a renderer, and no cold one', () => {
     const { presence, sent } = rig(true);
     presence.pushOnScreen();
     expect(sent).toEqual([
-      [1, IPC_EMIT.tabOnScreen, { isOnScreen: false }],
-      [2, IPC_EMIT.tabOnScreen, { isOnScreen: true }],
+      [1, IPC_EMIT.tabOnScreen, { isOnScreen: false, isShown: false }],
+      [2, IPC_EMIT.tabOnScreen, { isOnScreen: true, isShown: true }],
     ]);
   });
 

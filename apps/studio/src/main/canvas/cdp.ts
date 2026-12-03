@@ -193,7 +193,7 @@ async function withGuest<T>(
 }
 
 export async function setPageLifecycleState(contents: WebContents, state: 'frozen' | 'active'): Promise<void> {
-  await transitionPageLifecycle(contents, state, rendererSharing(contents, everyWebContents));
+  await transitionPageLifecycle(contents, state, rendererSharing(contents, everyWebContents, 'contents'));
 }
 
 export interface GuestCommandDeps {

@@ -16,10 +16,8 @@ import { markProjectDirty, noteFrameGuestLoaded } from '../canvas/index.js';
 import { frameMirror } from '../canvas/mirror.js';
 import { ownerOf } from '../window/host.js';
 import { FRAMES_PARTITION, framesSession, installFrameSessionPolicies } from './partition.js';
-import { activityFor, checkFrameProcessSharing } from './activity.js';
+import { activityFor } from './activity.js';
 import { calmOutsidePages } from './motion.js';
-import { sharingSurveys } from './sharing.js';
-import { checkPageProcessSharing } from '../canvas/lifecycle.js';
 import { createArtifactSnapshotter } from '../artifacts/canvas-snapshot.js';
 import { frameBindings } from './bindings.js';
 import { installFrameRequestGuard } from './requests.js';
@@ -27,6 +25,7 @@ import { frameCaptureAllows } from './capture.js';
 import { log } from '../log/index.js';
 import { createFramePicture, forgetFramePicture, rememberFramePicture } from './picture.js';
 import { beginCreation, creationStarted } from '../github-import/telemetry.js';
+import { checkRendererSharing } from './sharing.js';
 
 export function registerFrameHandlers(): void {
   const picture = createFramePicture(id => electron.webContents.fromId(id), guest => activityFor(guest).snapshot().thumbnail, framesSession);
@@ -36,14 +35,15 @@ export function registerFrameHandlers(): void {
   handle(IPC_INVOKE.frameIdle, async (event, req: FrameIdleRequest): Promise<FrameIdleResult> => {
     if (!Number.isInteger(req?.webContentsId) || typeof req?.idle !== 'boolean' ||
       (req.moving !== undefined && typeof req.moving !== 'boolean') ||
+      (req.pictureRevision !== undefined && (!Number.isSafeInteger(req.pictureRevision) || req.pictureRevision < 0)) ||
       (req.seen !== undefined && typeof req.seen !== 'boolean')) return { paused: false };
     const guest = electron.webContents.fromId(req.webContentsId);
     if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return { paused: false };
     const activity = activityFor(guest);
     try {
-      return await activity.setIdle(req.idle, req.moving, req.seen);
+      return await activity.setIdle(req.idle, req.moving, req.seen, req.pictureRevision ?? 0);
     } catch {
-      return activity.snapshot();
+      return activity.snapshot(req.pictureRevision ?? 0);
     }
   });
   handle(
@@ -214,10 +214,7 @@ export function watchArtifactGuest(
 
 /** Paused frame guests and paused tab shells both stall whoever joins their renderer (ONL-2894). */
 function checkProcessSharing(): void {
-  // Both sweeps judge against the same pages, so they share one reading of them (ONL-3455).
-  const surveyOf = sharingSurveys();
-  checkFrameProcessSharing(surveyOf);
-  checkPageProcessSharing(surveyOf);
+  checkRendererSharing();
 }
 
 export function installFramePolicies(): void {
@@ -235,6 +232,8 @@ export function installFramePolicies(): void {
   electron.app.on('web-contents-created', (_event, contents) => {
     contents.on('frame-created', checkProcessSharing);
     contents.on('did-frame-navigate', checkProcessSharing);
+    contents.on('did-attach-webview', checkProcessSharing);
+    contents.on('render-process-gone', checkProcessSharing);
     contents.on('will-attach-webview', (event, webPreferences, params) => {
       if (!frameBindings.prepare(contents, webPreferences, params, applyGuestPolicies)) event.preventDefault();
     });

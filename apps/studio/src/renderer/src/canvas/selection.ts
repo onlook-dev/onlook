@@ -210,9 +210,10 @@ export function canvasNodeFacts(
   translate: Translate,
   among: readonly CanvasNode[],
   artifactTitles?: ReadonlyMap<string, string>,
+  labelOf?: ReturnType<typeof canvasNodeLabeller>,
 ): SelectedNodeFacts | undefined {
   if (node === undefined) return undefined;
-  const label = canvasNodeLabeller(among.map(canvasNodeLabelFacts), translate, artifactTitles)(
+  const label = (labelOf ?? canvasNodeLabeller(among.map(canvasNodeLabelFacts), translate, artifactTitles))(
     canvasNodeLabelFacts(node),
   );
   if (node.kind === 'image') {

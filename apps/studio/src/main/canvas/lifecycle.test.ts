@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import type { WebContents } from 'electron';
 import { describe, expect, it } from 'bun:test';
 import { checkPageProcessSharing, transitionPageLifecycle } from './lifecycle.js';
-import { rendererSharing, type RendererSharing } from '../frames/sharing.js';
+import { checkRendererSharing, rendererSharing, type RendererSharing } from '../frames/sharing.js';
 
 let nextNodeId = 1;
 
@@ -134,8 +134,8 @@ describe('confirmed tab lifecycle suspension (ONL-2894)', () => {
       await transitionPageLifecycle(subject.contents, 'frozen', subject.sharing);
       checkPageProcessSharing();
       subject.share();
-      const deadline = Date.now() + 1500;
-      while (subject.protocol.isAttached() && Date.now() < deadline) await Bun.sleep(20);
+      checkRendererSharing();
+      await settle();
       expect(subject.protocol.isAttached()).toBe(false);
       expect(subject.calls).toContain('Debugger.disable');
     } finally {
@@ -276,7 +276,7 @@ describe('confirmed tab lifecycle suspension (ONL-2894)', () => {
     const joiner = rig(778);
     joiner.frames[0]!.osProcessId = 777;
     const pages = () => [subject.contents, joiner.contents];
-    await expect(transitionPageLifecycle(subject.contents, 'frozen', rendererSharing(subject.contents, pages))).rejects.toThrow('shared');
+    await expect(transitionPageLifecycle(subject.contents, 'frozen', rendererSharing(subject.contents, pages, 'contents'))).rejects.toThrow('shared');
     expect(subject.calls).not.toContain('Debugger.pause');
     expect(subject.protocol.isAttached()).toBe(false);
   });
@@ -285,7 +285,7 @@ describe('confirmed tab lifecycle suspension (ONL-2894)', () => {
     const subject = rig(779);
     const host = rig(780);
     host.frames.push(...subject.frames);
-    const sharing = rendererSharing(subject.contents, () => [subject.contents, host.contents]);
+    const sharing = rendererSharing(subject.contents, () => [subject.contents, host.contents], 'contents');
     await transitionPageLifecycle(subject.contents, 'frozen', sharing);
     expect(subject.calls).toContain('Debugger.pause');
     expect(subject.protocol.isAttached()).toBe(true);

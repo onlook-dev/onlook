@@ -1,8 +1,12 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import type { WebContents } from 'electron';
+import electron, { type WebContents } from 'electron';
+import { IPC_INVOKE, type FrameIdleRequest, type FrameIdleResult } from '@studio/events';
 import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAwake } from './activity.js';
-import { sharingSurveys, watchRendererSharing, type GuestList } from './sharing.js';
+import { checkRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList } from './sharing.js';
+import { installFramePolicies, registerFrameHandlers } from './index.js';
+import { setViewSource } from '../window/host.js';
+import { transitionPageLifecycle } from '../canvas/lifecycle.js';
 
 let nextFrameId = 1;
 
@@ -21,6 +25,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   let confirmPause = true;
   let deferred: { state: string; work: Promise<void> } | undefined;
   let captures = 0;
+  let frameWalks = 0;
   const commands: string[] = [];
   const debuggerPort = Object.assign(new EventEmitter(), {
     isAttached: () => attached && !lostDebugger,
@@ -82,13 +87,14 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   });
   const registry = shared ?? [];
   registry.push(guest);
-  const guestList: GuestList = guests ?? (() => registry);
+  const guestList: GuestList = guests ?? (() => { frameWalks += 1; return registry; });
   const activity = activityFor(guest, guestList);
   return {
     guest, debuggerPort, commands, activity, registry, frames, trace,
     guests: guestList,
     attached: () => attached,
     captures: () => captures,
+    frameWalks: () => frameWalks,
     /** How often this guest's frame tree has been read, which one survey must do once however many Frames it judges. */
     reads: () => reads,
     /** Electron's teardown order: the frame tree goes before `destroyed` reaches a listener. */
@@ -138,6 +144,123 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
 }
 
 describe('native Frame lifecycle', () => {
+  it.each([0, 1])('suppresses acknowledged pictures through the registered idle IPC handler after a failed revision %i wake', async knownRevision => {
+    const test = nativeRig();
+    const owner = { id: 3446, mainFrame: {}, isDestroyed: () => false, isBeingCaptured: () => false } as unknown as WebContents;
+    Object.assign(test.guest, { id: 3445, getType: () => 'webview', hostWebContents: owner });
+    const handlers = new Map<string, Parameters<typeof electron.ipcMain.handle>[1]>();
+    const snapshots = spyOn(test.activity, 'snapshot');
+    const registration = spyOn(electron.ipcMain, 'handle').mockImplementation((channel, handler) => { handlers.set(channel, handler); });
+    const lookup = spyOn(electron.webContents, 'fromId').mockImplementation(id => id === 3445 ? test.guest : undefined);
+    setViewSource({ all: () => [owner], active: () => owner });
+    try {
+      registerFrameHandlers();
+      const handler = handlers.get(IPC_INVOKE.frameIdle)!;
+      const event = { sender: owner, senderFrame: owner.mainFrame } as Electron.IpcMainInvokeEvent;
+      const request = (pictureRevision: number, idle = true, moving = false): Promise<FrameIdleResult> => handler(event, { webContentsId: 3445, idle, moving, pictureRevision } satisfies FrameIdleRequest);
+      expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      expect(await request(1)).toEqual({ paused: true, pictureRevision: 1 });
+      expect(await request(0)).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      const pausedCommands = [...test.commands];
+      const pausedFrameWalks = test.frameWalks();
+      expect(pausedFrameWalks).toBeGreaterThan(0);
+      for (let index = 0; index < 12; index += 1) expect(await request(1, true, index % 2 === 0)).toEqual({ paused: true, pictureRevision: 1 });
+      expect(test.commands).toEqual(pausedCommands);
+      expect(test.captures()).toBe(1);
+      expect(test.frameWalks()).toBe(pausedFrameWalks);
+      const lookups = lookup.mock.calls.length;
+      expect(snapshots).not.toHaveBeenCalled();
+      const commands = [...test.commands];
+      const captures = test.captures();
+      for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) expect(await request(invalid)).toEqual({ paused: false });
+      expect(lookup.mock.calls.length).toBe(lookups);
+      expect(test.commands).toEqual(commands);
+      expect(test.captures()).toBe(captures);
+      const reject = test.defer('Debugger.disable');
+      const waking = request(knownRevision, false);
+      await Bun.sleep(0);
+      reject(new Error('wake failed'));
+      expect(await waking).toEqual(knownRevision === 1 ? { paused: true, pictureRevision: 1 } : { paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      expect(snapshots).toHaveBeenCalledTimes(1);
+    } finally {
+      await test.activity.setIdle(false);
+      lookup.mockRestore();
+      registration.mockRestore();
+      snapshots.mockRestore();
+      setViewSource(undefined);
+    }
+  });
+
+  it('installed topology events wake joined Frame and tab renderers before navigation', async () => {
+    const events = new EventEmitter();
+    const appOn = electron.app.on;
+    electron.app.on = events.on.bind(events) as typeof appOn;
+    const session = Object.assign(new EventEmitter(), {
+      setPermissionRequestHandler: () => {}, setPermissionCheckHandler: () => {},
+      setDevicePermissionHandler: () => {}, setDisplayMediaRequestHandler: () => {},
+      webRequest: { onBeforeRequest: () => {} },
+    }) as unknown as Electron.Session;
+    const partition = spyOn(electron.session, 'fromPartition').mockReturnValue(session);
+    const host = Object.assign(new EventEmitter(), { id: 3447, getType: () => 'window' });
+    const pictured = nativeRig(3448);
+    const offscreen = nativeRig(3449);
+    const shell = nativeRig(3450);
+    const newborn = nativeRig(0);
+    const registry = [pictured.guest, offscreen.guest, shell.guest, newborn.guest];
+    const shellSharing = rendererSharing(shell.guest, () => registry, 'contents');
+    pictured.registry.push(newborn.guest);
+    offscreen.registry.push(newborn.guest);
+    const contents = spyOn(electron.webContents, 'getAllWebContents').mockReturnValue(registry);
+    try {
+      installFramePolicies();
+      events.emit('web-contents-created', {}, host);
+      for (const event of ['frame-created', 'did-frame-navigate', 'did-attach-webview', 'render-process-gone']) expect(host.listenerCount(event)).toBeGreaterThan(0);
+      await pictured.activity.setIdle(true);
+      await offscreen.activity.setIdle(true, false, false);
+      await transitionPageLifecycle(shell.guest, 'frozen', shellSharing);
+      host.emit('frame-created');
+      expect(pictured.frozen()).toBe(true);
+      newborn.frames[0]!.osProcessId = 3448;
+      host.emit('did-attach-webview', {}, newborn.guest);
+      await pictured.activity.setIdle(true);
+      expect(pictured.frozen()).toBe(false);
+      newborn.frames[0]!.osProcessId = 3449;
+      host.emit('render-process-gone');
+      await offscreen.activity.setIdle(true, false, false);
+      expect(offscreen.frozen()).toBe(false);
+      newborn.frames[0]!.osProcessId = 3450;
+      host.emit('did-attach-webview', {}, newborn.guest);
+      await Bun.sleep(0);
+      expect(shell.attached()).toBe(false);
+    } finally {
+      await pictured.activity.setIdle(false);
+      await offscreen.activity.setIdle(false);
+      await transitionPageLifecycle(shell.guest, 'active', shellSharing);
+      host.removeAllListeners();
+      events.removeAllListeners();
+      contents.mockRestore();
+      partition.mockRestore();
+      electron.app.on = appOn;
+    }
+  });
+  it('sends an unchanged paused picture only once per acknowledged revision', async () => {
+    const test = nativeRig();
+    try {
+      await test.activity.setIdle(true);
+      const first = test.activity.snapshot(0);
+      expect(first).toEqual({ paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      for (let index = 0; index < 12; index += 1) {
+        expect(await test.activity.setIdle(true, index % 2 === 0, true, first.pictureRevision)).toEqual({ paused: true, pictureRevision: 1 });
+      }
+      expect(test.captures()).toBe(1);
+      await test.activity.setIdle(false);
+      await test.activity.setIdle(true);
+      expect(test.activity.snapshot(1)).toEqual({ paused: true, pictureRevision: 2, thumbnail: 'thumbnail' });
+      expect(test.activity.snapshot(0).thumbnail).toBe('thumbnail');
+    } finally {
+      await test.activity.setIdle(false);
+    }
+  });
   it('keeps screenshot-sized idle pictures intact and bounds oversized pictures', async () => {
     const crisp = nativeRig(123, { width: 780, height: 3800 });
     expect(await crisp.activity.setIdle(true)).toEqual({ paused: true, thumbnail: 'thumbnail' });
@@ -285,6 +408,7 @@ describe('native Frame lifecycle', () => {
       expect(test.frozen()).toBe(true);
       expect(test.commands).toEqual(commands);
       newborn.frames[0]!.osProcessId = 123;
+      checkFrameProcessSharing();
       const deadline = Date.now() + 1500;
       while (test.frozen() && Date.now() < deadline) await Bun.sleep(20);
       expect(test.frozen()).toBe(false);
@@ -305,6 +429,7 @@ describe('native Frame lifecycle', () => {
       expect(test.captures()).toBe(0);
       checkFrameProcessSharing();
       newborn.frames[0]!.osProcessId = 123;
+      checkFrameProcessSharing();
       const deadline = Date.now() + 1500;
       while (test.frozen() && Date.now() < deadline) await Bun.sleep(20);
       expect(test.frozen()).toBe(false);
@@ -336,10 +461,12 @@ describe('native Frame lifecycle', () => {
     const finish = test.hold('Debugger.disable');
     test.registry.push(nativeRig().guest);
     try {
+      checkFrameProcessSharing();
       const deadline = Date.now() + 1500;
       while (!test.commands.includes('Debugger.disable') && Date.now() < deadline) await Bun.sleep(20);
       expect(test.commands).toContain('Debugger.disable');
       await Bun.sleep(600);
+      checkFrameProcessSharing();
       expect(refresh).toHaveBeenCalledTimes(1);
       finish();
       while (test.activity.snapshot().paused && Date.now() < deadline) await Bun.sleep(20);
@@ -375,6 +502,30 @@ describe('native Frame lifecycle', () => {
   });
 
   for (const state of ['Debugger.enable', 'Animation:0', 'Debugger.pause', 'Debugger.disable', 'Animation:1']) {
+    it(`leaves a replacement debugger alone when a pending ${state} command completes`, async () => {
+      const test = nativeRig();
+      const waking = state === 'Debugger.disable' || state === 'Animation:1';
+      if (waking) await test.activity.setIdle(true);
+      const finish = test.hold(state);
+      const changing = test.activity.setIdle(!waking);
+      try {
+        await new Promise<void>((resolve) => { setImmediate(resolve); });
+        expect(test.commands.at(-1)).toBe(state);
+        const originalCommands = [...test.commands];
+        test.debuggerPort.detach();
+        test.debuggerPort.attach();
+        finish();
+        if (waking) expect(await changing).toEqual({ paused: false });
+        else await expect(changing).rejects.toThrow('Frame debugger detached');
+        expect(test.activity.snapshot(0)).toEqual({ paused: false });
+        expect(test.attached()).toBe(true);
+        expect(test.commands).toEqual(originalCommands);
+      } finally {
+        finish();
+        test.destroy();
+      }
+    });
+
     it(`leaves a replacement debugger alone when a pending ${state} command rejects`, async () => {
       const test = nativeRig();
       const activity = test.activity;
@@ -405,6 +556,7 @@ describe('a Frame leaving a canvas of paused Frames', () => {
   }
 
   async function settle(): Promise<void> {
+    checkRendererSharing();
     await Bun.sleep(600);
   }
 
@@ -490,19 +642,20 @@ describe('a Frame leaving a canvas of paused Frames', () => {
     }
   });
 
-  it('reads each frame tree once per sharing poll pass across the whole fleet', async () => {
+  it('reads each frame tree once per sharing event pass across the whole fleet', async () => {
     const frames = fleet(20);
     try {
       for (const frame of frames) expect(await frame.activity.setIdle(true)).toMatchObject({ paused: true });
       const before = frames.map((frame) => frame.reads());
       let passes = 0;
-      // Registered on the fleet's own guest list, so counting passes shares their survey and reads nothing itself.
       const stop = watchRendererSharing(() => { passes += 1; }, frames[0]!.guests);
       try {
-        const deadline = Date.now() + 2000;
-        while (passes < 2 && Date.now() < deadline) await Bun.sleep(20);
+        await Bun.sleep(300);
+        expect(passes).toBe(0);
+        checkRendererSharing();
+        checkRendererSharing();
         const reads = frames.reduce((total, frame, index) => total + frame.reads() - before[index]!, 0);
-        expect(passes).toBeGreaterThanOrEqual(2);
+        expect(passes).toBe(2);
         expect(reads).toBe(frames.length * passes);
       } finally {
         stop();
@@ -809,6 +962,44 @@ function rig() {
 }
 
 describe('Frame activity', () => {
+  for (const stage of ['capturing', 'pausing', 'waking']) {
+    it(`does not restore a lost freeze when stale ${stage} work completes`, async () => {
+      let finish: () => void = () => {};
+      const work = new Promise<void>((resolve) => { finish = resolve; });
+      let held = false;
+      const transitions: boolean[] = [];
+      const activity = createFrameActivity({
+        isDestroyed: () => false,
+        isLoading: () => false,
+        isBusy: () => false,
+        isFrozen: () => false,
+        thumbnail: async () => {
+          if (held && stage === 'capturing') await work;
+          return 'thumbnail';
+        },
+        transition: async (paused) => {
+          transitions.push(paused);
+          if (held && stage === (paused ? 'pausing' : 'waking')) await work;
+        },
+      });
+      if (stage === 'waking') await activity.setIdle(true);
+      held = true;
+      const changing = activity.setIdle(stage !== 'waking', false, true, 0);
+      await new Promise<void>((resolve) => { setImmediate(resolve); });
+      activity.freezeLost();
+      const before = [...transitions];
+      finish();
+      expect(await changing).toEqual({ paused: false });
+      expect(activity.snapshot(0)).toEqual({ paused: false });
+      await Bun.sleep(0);
+      expect(transitions).toEqual(before);
+      const revision = stage === 'waking' ? 2 : 1;
+      expect(await activity.setIdle(true, false, true, 0)).toEqual({ paused: true, pictureRevision: revision, thumbnail: 'thumbnail' });
+      expect(activity.snapshot(revision)).toEqual({ paused: true, pictureRevision: revision });
+      await activity.setIdle(false);
+    });
+  }
+
   it('keeps an unchanged paused Frame suspended across repeated camera gestures', async () => {
     const test = rig();
     await test.activity.setIdle(true);
