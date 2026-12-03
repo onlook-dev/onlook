@@ -214,6 +214,18 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
   };
 }
 
+async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown): Promise<AnyResult> {
+  const { project, ...rest } = args as { project: string } & Record<string, unknown>;
+  const cwd = resolveProject(project);
+  if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+  const open = await ensureOpen(cwd);
+  if (!open.ok) return text(open.reason, true);
+  const tool = canvasToolsFor(cwd).find((candidate) => candidate.name === name);
+  if (tool === undefined) return text(`${name} is not available in this Project.`, true);
+  const result = await tool.handler(rest, extra);
+  return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
+}
+
 function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
   for (const shape of canvasToolsFor('/')) {
     if (!isOfferedTool(shape.name)) continue;
@@ -225,19 +237,28 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
         inputSchema: { project: PROJECT_ARG, ...shape.inputSchema },
         annotations: outsideAnnotations(name, shape.annotations),
       },
-      counted(name, hooks, async (args, extra) => {
-        const { project, ...rest } = args as { project: string } & Record<string, unknown>;
-        const cwd = resolveProject(project);
-        if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
-        const open = await ensureOpen(cwd);
-        if (!open.ok) return text(open.reason, true);
-        const tool = canvasToolsFor(cwd).find((candidate) => candidate.name === name);
-        if (tool === undefined) return text(`${name} is not available in this Project.`, true);
-        const result = await tool.handler(rest, extra);
-        return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
-      }) as never,
+      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra)) as never,
     );
   }
+
+  server.registerTool(
+    'resize_frame',
+    {
+      description: "Resize a Frame on the canvas: set its viewport's width, height or both in px, such as 390 wide for a phone. Its top-left corner stays put; to move it too, use move_frame.",
+      inputSchema: {
+        project: PROJECT_ARG,
+        frame_id: z.string().min(1).describe('The id of the Frame, from list_frames.'),
+        width: z.number().positive().optional().describe('New viewport width in px, the site’s area without the Frame’s chrome.'),
+        height: z.number().positive().optional().describe('New viewport height in px.'),
+      },
+      annotations: outsideAnnotations('resize_frame', { title: 'Resize a frame' }),
+    },
+    counted('resize_frame', hooks, (args, extra) => {
+      const { project, frame_id, width, height } = args as { project: string; frame_id: string; width?: number; height?: number };
+      if (width === undefined && height === undefined) return Promise.resolve(text('Give a width, a height or both.', true));
+      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra);
+    }) as never,
+  );
 }
 
 const blank = blankProjects({
@@ -519,6 +540,7 @@ function registerFileTools(server: McpServer, hooks: ToolHooks): void {
     counted('edit_project_file', hooks, inBlankProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>((cwd, args) =>
       blank.afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true)))) as never,
   );
+
 }
 
 export function registerTools(server: McpServer, kind: OutsideAgentClientKind, hooks: ToolHooks): void {
