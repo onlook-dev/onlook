@@ -121,6 +121,8 @@ export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
 export type { OutsideAgentClientKind } from '@studio/events';
 
+export type OutsideAgentClientApp = 'vscode' | 'zed';
+
 export type OutsideAgentTool =
   | 'get_onlook_guide'
   | 'open_folder'
@@ -1149,6 +1151,8 @@ export interface TelemetryEventMap {
 
   outside_agent_connected: {
     client_kind: OutsideAgentClientKind;
+    /** Only on `other`, for the editors `appOf` knows (ONL-3465). */
+    client_app?: OutsideAgentClientApp;
   };
 
   outside_agent_tool_called: {

@@ -8,7 +8,7 @@ import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
-import { agentNameOfSession, kindOf, kindOfSession, sessionPolicy, telemetryKind, type ClientKind } from './clients.js';
+import { agentNameOfSession, appOf, kindOf, kindOfSession, sessionPolicy, telemetryKind, type ClientKind } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -46,7 +46,8 @@ export async function startOutsideAgentServer(): Promise<void> {
     ...sessionPolicy(shownTo),
     onConnect: (client) => {
       logger.info('mcp client connected', { client: client.name, version: client.version ?? 'none' });
-      capture('outside_agent_connected', { client_kind: telemetryKind(kindOf(client.name)) });
+      const clientApp = appOf(client.name);
+      capture('outside_agent_connected', { client_kind: telemetryKind(kindOf(client.name)), ...(clientApp === undefined ? {} : { client_app: clientApp }) });
     },
   });
   if (running === undefined) return;

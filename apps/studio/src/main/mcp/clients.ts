@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isOutsideAgentName, outsideAgentNameOf, type OutsideAgentName } from '@studio/events';
-import type { OutsideAgentClientKind } from '../telemetry/events.js';
+import type { OutsideAgentClientApp, OutsideAgentClientKind } from '../telemetry/events.js';
 
 export type ClientKind = OutsideAgentClientKind | 'claude-desktop-folder';
 
@@ -16,6 +16,13 @@ export function kindOf(name: string | undefined): ClientKind {
   if (key.startsWith('local-agent-mode-')) return 'claude-desktop-folder';
   if (key === 'gemini-cli' || key.startsWith('antigravity')) return 'gemini';
   return 'other';
+}
+
+/** Telemetry only: these stay kind `other`, with one primer section (ONL-3465). */
+export function appOf(name: string | undefined): OutsideAgentClientApp | undefined {
+  if (name === undefined || kindOf(name) !== 'other') return undefined;
+  if (name.startsWith('Visual Studio Code')) return 'vscode';
+  return name === 'Zed' ? 'zed' : undefined;
 }
 
 const KINDS: readonly ClientKind[] = ['claude-code', 'codex', 'claude-desktop', 'claude-desktop-folder', 'gemini', 'other'];

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { agentNameOfSession, kindOf, kindOfSession, sessionIdFor, sessionPolicy, shownInSession, telemetryKind, type ClientKind } from './clients.js';
+import { agentNameOfSession, appOf, kindOf, kindOfSession, sessionIdFor, sessionPolicy, shownInSession, telemetryKind, type ClientKind } from './clients.js';
 
 it('names the kind of client from the name it introduced itself with, and any other as other', () => {
   expect(kindOf('claude-code')).toBe('claude-code');
@@ -39,6 +39,14 @@ it("reports Claude Desktop's folder mode to telemetry as Claude Desktop", () => 
   expect(telemetryKind('codex')).toBe('codex');
 });
 
+it('names the editors whose MCP client names are known among the apps reported as other, and nothing else', () => {
+  expect(appOf('Visual Studio Code')).toBe('vscode');
+  expect(appOf('Visual Studio Code - Insiders')).toBe('vscode');
+  expect(appOf('Zed')).toBe('zed');
+  expect(appOf('my-agent')).toBeUndefined();
+  expect(appOf('claude-code')).toBeUndefined();
+  expect(appOf(undefined)).toBeUndefined();
+});
 
 it('reads the name and what the client was shown from every id format a running bridge may still present', () => {
   expect(agentNameOfSession('codex.codex.Ab_9-xYz01234.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBe('codex');
