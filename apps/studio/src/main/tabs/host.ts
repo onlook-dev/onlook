@@ -27,6 +27,7 @@ import type { ProjectCreateRequest } from '../workspace/create-project.js';
 import { focusBackgroundTab } from './background-focus.js';
 import { setRendererSource } from './broadcast.js';
 import { installChordHint, type ChordHint } from './chord-hint.js';
+import type { QuietClose } from './closer.js';
 import { confirmClose } from './close-dialog.js';
 import { composeTabs, type TabPieces } from './compose.js';
 import { registerTabIpc } from './ipc.js';
@@ -239,6 +240,14 @@ export class TabHost {
 
   requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
     return this.pieces.closer.requestClose(id, method);
+  }
+
+  closeQuietly(id: string, method: TabCloseMethod): Promise<QuietClose> {
+    return this.pieces.closer.closeQuietly(id, method);
+  }
+
+  isAtProjectLimit(): boolean {
+    return this.pieces.opens.isAtProjectLimit();
   }
 
   closeForWorkspace(workspacePath: string): Promise<boolean> {

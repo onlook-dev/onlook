@@ -28,6 +28,7 @@ export const SWITCH_NAMES = {
   launchSessionProofReady: 'STUDIO_LAUNCH_SESSION_PROOF_READY',
   locale: 'STUDIO_LOCALE',
   machineInstallRequest: 'STUDIO_MACHINE_INSTALL_REQUEST',
+  mcpPort: 'STUDIO_MCP_PORT',
   noPty: 'STUDIO_NO_PTY',
   onboarding: 'STUDIO_ONBOARDING',
   perfWindowMs: 'STUDIO_PERF_WINDOW_MS',

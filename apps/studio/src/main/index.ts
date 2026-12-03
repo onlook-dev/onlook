@@ -91,6 +91,7 @@ import { appViewPreferences } from './window/preferences.js';
 import { registerTelemetryHandlers } from './telemetry/ipc.js';
 import { broadcastToRenderers } from './tabs/broadcast.js';
 import { createTabHost, tabHost, type TabHost } from './tabs/host.js';
+import { startOutsideAgentServer } from './mcp/index.js';
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
 import { gpuSwitch } from './env/gpu.js';
@@ -512,6 +513,7 @@ void app.whenReady().then(() => {
   noteLaunchChecks();
   installFramePolicies();
   registerFrameHandlers();
+  void startOutsideAgentServer().catch((error: unknown) => bootLog.error('mcp server did not start', { error: error instanceof Error ? error.message : 'unknown' }));
   // Before the menu, which reads its state synchronously; the other order leaves Check for Updates enabled and doing nothing.
   initAutoUpdater();
   // Before the window: replacing Electron's stock menu is what restores ⌘C/⌘V (`menu/index.ts`).
