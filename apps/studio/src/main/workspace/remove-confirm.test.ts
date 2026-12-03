@@ -67,7 +67,7 @@ describe('workspaceRemoveConfirmFor (ONL-2523)', () => {
         present: 3,
         count: 3,
       }),
-    ).toEqual({ variant: 'imported', deletesFolder: true, warnsUncommitted: true, count: 3 });
+    ).toEqual({ variant: 'imported', deletesFolder: true, warnsUncommitted: true, keepsFolders: false, count: 3 });
   });
 
   it('tells a folder Studio created that its history goes with it', () => {
@@ -91,7 +91,7 @@ describe('workspaceRemoveConfirmFor (ONL-2523)', () => {
   it('drops the folder clause only when no project has a folder left', () => {
     expect(
       workspaceRemoveConfirmFor({ origins: ['blank', 'blank'], present: 0, count: 2 }),
-    ).toEqual({ variant: 'held', deletesFolder: false, warnsUncommitted: false, count: 2 });
+    ).toEqual({ variant: 'held', deletesFolder: false, warnsUncommitted: false, keepsFolders: false, count: 2 });
   });
 
   it('keeps the folder clause while one project of three still has a folder', () => {
@@ -103,5 +103,20 @@ describe('workspaceRemoveConfirmFor (ONL-2523)', () => {
 
     expect(confirm.deletesFolder).toBe(true);
     expect(confirm.warnsUncommitted).toBe(true);
+  });
+});
+
+describe('removing a Project shown in place (ONL-3462)', () => {
+  it('promises to delete nothing in the folder', () => {
+    expect(removeConfirmFor({ origin: 'imported', missing: false, lastInGroup: true, inPlace: true })).toEqual({
+      variant: 'in-place',
+      deletesFolder: false,
+      warnsUncommitted: false,
+    });
+  });
+
+  it('a workspace holding one keeps its folder and still warns for the folders it deletes', () => {
+    expect(workspaceRemoveConfirmFor({ origins: ['imported'], present: 0, count: 1, inPlace: 1 })).toMatchObject({ deletesFolder: false, warnsUncommitted: false, keepsFolders: true });
+    expect(workspaceRemoveConfirmFor({ origins: ['imported', 'imported'], present: 1, count: 2, inPlace: 1 })).toMatchObject({ deletesFolder: true, warnsUncommitted: true, keepsFolders: true });
   });
 });

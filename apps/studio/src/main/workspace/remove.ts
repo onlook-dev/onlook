@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from 'node:fs';
+import { isInPlaceWorkspace } from '@studio/events';
 import { rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { releaseAgentWorkspace } from '../agent-host/index.js';
@@ -114,16 +115,17 @@ export async function teardownProject(
     await (deps.stopStarter ?? stopStarterChild)(worktree);
     await (deps.releaseSession ?? releaseAgentWorkspace)(worktree);
     await (deps.closeCanvas ?? closeCanvas)(worktree);
-    await (deps.sweep ?? sweepProcesses)(worktree);
 
-    const root = bucket?.source ?? record.sourceRepoRoot;
-    if (root !== undefined && existsSync(join(root, '.git'))) {
-      const removed = await (deps.removeWorktree ?? removeWorktree)(root, worktree);
-      // A worktree whose directory already went refuses here, and its registration would stay in the user's own repository.
-      if (!removed.ok) await pruneOnlyOurs(root, worktree, deps.git ?? git);
+    if (!isInPlaceWorkspace(record)) {
+      await (deps.sweep ?? sweepProcesses)(worktree);
+      const root = bucket?.source ?? record.sourceRepoRoot;
+      if (root !== undefined && existsSync(join(root, '.git'))) {
+        const removed = await (deps.removeWorktree ?? removeWorktree)(root, worktree);
+        // A worktree whose directory already went refuses here, and its registration would stay in the user's own repository.
+        if (!removed.ok) await pruneOnlyOurs(root, worktree, deps.git ?? git);
+      }
+      await erase(worktree);
     }
-
-    await erase(worktree);
     // Disk and registry both: a sibling mid-creation is not registered yet, and a sibling whose
     // folder is already gone leaves the bucket looking empty. `forgetProject` has not run, so this counts itself.
     const soleOnDisk = bucket !== undefined && bucketHoldsOnlyItsRepo(bucket);

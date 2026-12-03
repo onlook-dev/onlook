@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dialog } from 'electron';
 import {
+  isInPlaceWorkspace,
   type RemoveProjectResult,
   workspaceDisplayName,
   type WorkspaceOrigin,
@@ -90,6 +91,11 @@ function workspaceRowName(repoIdentity: string): string | undefined {
 }
 
 function workspaceScope(choice: WorkspaceRemoveConfirm): string {
+  if (!choice.deletesFolder && choice.keepsFolders) {
+    return choice.count === 1
+      ? t('projects.remove.workspace.confirm.keepsFoldersOne')
+      : t('projects.remove.workspace.confirm.keepsFolders', { count: choice.count });
+  }
   if (choice.count === 1) {
     return t(
       choice.deletesFolder
@@ -110,18 +116,24 @@ function workspaceAsk(name: string, choice: WorkspaceRemoveConfirm): WorkspaceRe
     message: t('projects.remove.confirm.message', { name }),
     detail: [
       workspaceScope(choice),
+      ...(choice.deletesFolder && choice.keepsFolders ? [t('projects.remove.workspace.confirm.inPlace')] : []),
       ...(choice.warnsUncommitted ? [t('projects.remove.workspace.confirm.uncommitted')] : []),
       t(WORKSPACE_SURVIVES[choice.variant]),
     ].join('\n\n'),
   };
 }
 
-async function askRemove(record: ProjectRecord, choice: RemoveConfirm): Promise<boolean> {
-  const detail = [
+function removeDetail(record: ProjectRecord, choice: RemoveConfirm): string {
+  if (choice.variant === 'in-place') return t('projects.remove.confirm.inPlace');
+  return [
     t(choice.deletesFolder ? 'projects.remove.confirm.folder' : 'projects.remove.confirm.canvasOnly'),
     ...(choice.warnsUncommitted ? [t('projects.remove.confirm.uncommitted')] : []),
     t(SURVIVES[choice.variant], { branch: record.branchName }),
   ].join('\n\n');
+}
+
+async function askRemove(record: ProjectRecord, choice: RemoveConfirm): Promise<boolean> {
+  const detail = removeDetail(record, choice);
   // macOS draws `buttons` right to left from index 0, so Cancel sits left of Remove and Escape cancels.
   const response = await show({
     title: t('app.name'),
@@ -231,7 +243,7 @@ export async function removeProjectByUser(
   try {
     const missing = !existsSync(record.workspacePath);
     const lastInGroup = projectsOfRepo(record.repoIdentity).length <= 1;
-    const choice = removeConfirmFor({ origin: workspaceHeldOrigin(record) ?? 'imported', missing, lastInGroup });
+    const choice = removeConfirmFor({ origin: workspaceHeldOrigin(record) ?? 'imported', missing, lastInGroup, inPlace: isInPlaceWorkspace(record) });
     if (!(await deps.confirm(record, choice))) return { ok: false, reason: 'cancelled' };
     if (!(await deps.closeTabs(record.workspacePath))) return { ok: false, reason: 'tab-held' };
 
@@ -282,11 +294,14 @@ export async function removeWorkspaceByUser(
   let restoreVisibility: (() => void) | undefined;
   try {
     const missing = records.filter((record) => !existsSync(record.workspacePath)).length;
+    const inPlace = records.filter(isInPlaceWorkspace).length;
+    const deletable = records.filter((record) => !isInPlaceWorkspace(record) && existsSync(record.workspacePath)).length;
     const origins = records.map(workspaceOrigin);
     const choice = workspaceRemoveConfirmFor({
       origins: records.map((record) => workspaceHeldOrigin(record) ?? 'imported'),
-      present: records.length - missing,
+      present: deletable,
       count: records.length,
+      inPlace,
     });
     if (!(await deps.confirm(workspaceAsk(name, choice)))) return { ok: false, reason: 'cancelled' };
 
