@@ -10,6 +10,20 @@ const start = (toolCallId: string, fileChanges: ToolFileChange[]): StudioEvent =
 const end = (toolCallId: string, status: 'completed' | 'canceled' | 'failed' | 'denied'): StudioEvent => ({ ...base, type: 'tool.end', toolCallId, status });
 const file = (path: string, operation: ToolFileChange['operation'] = 'edit'): ToolFileChange => ({ path, operation });
 
+/** Dirtying an older path in a later batch must not move it: the rows are read in first-seen order, which a one-shot fold gets for free and a projection has to keep. */
+it('keeps first-seen path order when a later batch dirties an earlier path', () => {
+  const events: StudioEvent[] = [
+    turn('turn'),
+    { ...base, type: 'tool.start', toolCallId: 'first', name: 'Edit', kind: 'edit', title: 'Edit', status: 'in_progress' },
+    start('second', [file('b.ts')]),
+    { ...base, type: 'tool.update', toolCallId: 'first', fileChanges: [file('a.ts')] },
+  ];
+  const projection = createTouchedFilesProjection();
+  projection.append(events.slice(0, 3));
+  expect(projection.append(events.slice(3)).map(view => view.path)).toEqual(['b.ts', 'a.ts']);
+  expect(projection.append(events.slice(3))).toEqual(touchedFilesOf(events) as TouchedFileView[]);
+});
+
 it('retains untouched file views and skips unrelated or frozen tool updates', () => {
   const projection = createTouchedFilesProjection();
   const first = projection.append([turn('turn'), start('first', [file('first.ts')]), start('second', [file('second.ts')])]);

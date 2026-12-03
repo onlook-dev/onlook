@@ -102,7 +102,20 @@ it('measures every row before changing any pin style, even after earlier content
   tops[1] = 220;
   resize([{ target: rows[0] }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
   expect(rows[1]!.style.top).toBe('8px');
-  expect(mutationOptions?.attributeFilter).toEqual(['class', 'style', 'hidden', 'open', 'data-state', 'data-chat-pin', 'data-role']);
+});
+
+it('wakes on an attribute that moves a row, and not on the pin it writes itself', () => {
+  const { rows, reads } = fixture();
+  // Without a filter every attribute woke the observer; `data-stuck` must stay outside it, or each pin write would wake its own pass.
+  expect(mutationOptions?.attributeFilter).toBeDefined();
+  expect(mutationOptions?.attributeFilter).not.toContain('data-stuck');
+  reads.fill(0);
+  mutate([{ type: 'attributes', attributeName: 'style', target: rows[1] }] as unknown as MutationRecord[], {} as MutationObserver);
+  for (const [frame, callback] of [...frames]) { frames.delete(frame); callback(0); }
+  expect(reads).toEqual([0, 0, 0]);
+  mutate([{ type: 'attributes', attributeName: 'class', target: rows[2] }] as unknown as MutationRecord[], {} as MutationObserver);
+  for (const [frame, callback] of [...frames]) { frames.delete(frame); callback(0); }
+  expect(reads.some(count => count > 0)).toBe(true);
 });
 
 it('scrolls within the current pin without releasing and remeasuring the pinned row', () => {

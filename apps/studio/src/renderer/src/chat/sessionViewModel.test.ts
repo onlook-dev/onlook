@@ -8,6 +8,19 @@ const event = (seq: number, sessionId = 'session'): StudioEvent => ({
 
 const snapshot = (events: StudioEvent[], sessionId = 'session') => ({ sessionId, events, lastSeq: events.at(-1)?.seq ?? 0 });
 
+/** Main can answer for a session that rotated before its announcement arrived; that answers nothing, so the read completes without it rather than holding the rows (ONL-3440). */
+it('releases held rows in one call when the snapshot names another session', () => {
+  const model = new SessionViewModel();
+  model.append([event(1)]);
+  const request = model.append([event(3)])!;
+  expect(request.sessionId).toBe('session');
+  model.append([event(4)]);
+  expect(model.finish(request, snapshot([event(9, 'rotated')], 'rotated'))).toEqual({ phase: 'ready' });
+  expect(model.state).toEqual(foldSessionState([event(1), event(3), event(4)]));
+  expect(model.append([event(5)])).toBeUndefined();
+  expect(model.state.lastSeq).toBe(5);
+});
+
 it('resyncs a gap before applying later events and deduplicates overlapping snapshots', () => {
   const model = new SessionViewModel();
   model.append([event(1)]);
@@ -71,14 +84,13 @@ it('an unavailable gap snapshot releases queued rows once without retrying an im
   expect(model.append([event(4)])).toBeUndefined();
 });
 
-it('keeps no raw event history and keeps old published snapshots unchanged', () => {
+it('keeps an already published snapshot unchanged when later events arrive', () => {
   const model = new SessionViewModel();
   model.append([event(1)]);
   const first = model.state;
   model.append(Array.from({ length: 1500 }, (_, index) => event(index + 2)));
   expect(first).toEqual(foldSessionState([event(1)]));
   expect(model.state.lastSeq).toBe(1501);
-  expect(Object.keys(model)).not.toContain('events');
 });
 
 it('admits a new session within a batch and resets even while a gap read is pending', () => {

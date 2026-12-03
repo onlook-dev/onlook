@@ -6,7 +6,7 @@
     "jsx": "react-jsx",
     // `bun` alongside `vite/client` for the same reason `tsconfig.node.json`
     // carries it: a renderer module can have a unit test that runs under Bun
-    // rather than in a browser (`chat/eventBuffer.test.ts` — pure log
+    // rather than in a browser (`chat/sessionViewModel.test.ts` — pure log
     // bookkeeping; `chat/usePromptRecall.test.tsx` — a hook on a real root,
     // with the DOM `src/renderer/src/testing/` registers). This widens the
     // type surface, not the runtime; Vite still builds the renderer for

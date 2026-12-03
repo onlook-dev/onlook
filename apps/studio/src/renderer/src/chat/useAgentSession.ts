@@ -24,10 +24,14 @@ import { NO_LIVE_ERRORS, recordLiveError, type LiveErrors } from './limitCopy.js
 import { log } from '../log.js';
 import { studio } from '../bridge.js';
 import { mirror } from '../mirror.js';
+import { readBounds } from './readBounds.js';
 import { SessionViewModel } from './sessionViewModel.js';
 import { visibleBatch } from './visibleBatch.js';
 
 const chatLog = log('chat');
+
+/** How long a transcript read may hold the rows behind it before they are released without it. */
+const SNAPSHOT_BOUND_MS = 2_000;
 
 export interface AgentSessionHandle {
   state: SessionState;
@@ -133,6 +137,10 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
     const pending: StudioEvent[] = [];
     const answers: (() => void)[] = [];
     const reads = new Map<number, Promise<AgentSnapshot | undefined>>();
+    const bounds = readBounds({
+      delay: (callback, ms) => setTimeout(callback, ms),
+      clear: (id) => clearTimeout(id),
+    }, SNAPSHOT_BOUND_MS);
     const publish = (): void => {
       setView((previous) => previous.state === model.state && previous.sessionId === model.sessionId
         ? previous
@@ -142,8 +150,11 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       const batch = pending.splice(0, pending.length);
       const gap = model.append(batch);
       if (gap !== undefined) {
-        chatLog.warn('transcript skipped events; resyncing', { agent_session_id: model.sessionId, from_seq: gap.sinceSeq });
-        studio().telemetryEvent({ event: 'transcript_gap', properties: { agent_session_id: model.sessionId ?? '', from_seq: gap.sinceSeq, to_seq: batch.at(-1)?.seq ?? gap.sinceSeq } });
+        // A session whose first delivered event is not its first reads its prefix the same way, but it is no hole: `transcript_gap` counts only events main had and the renderer lost (ONL-2353).
+        if (gap.sinceSeq > 0) {
+          chatLog.warn('transcript skipped events; resyncing', { agent_session_id: model.sessionId, from_seq: gap.sinceSeq });
+          studio().telemetryEvent({ event: 'transcript_gap', properties: { agent_session_id: model.sessionId ?? '', from_seq: gap.sinceSeq, to_seq: batch.at(-1)?.seq ?? gap.sinceSeq } });
+        }
         void read(gap);
       }
       for (const answer of answers.splice(0)) answer();
@@ -173,19 +184,27 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
     const read = (request: ReturnType<SessionViewModel['read']>): Promise<AgentSnapshot | undefined> => {
       const held = reads.get(request.id);
       if (held !== undefined) return held;
+      // Armed beside the call, never in front of it, so an answered read is applied on its own tick (ONL-3440).
+      bounds.arm(request.id, () => {
+        if (disposed || !reads.has(request.id)) return;
+        reads.delete(request.id);
+        answers.push(() => { model.finish(request); });
+        scheduler.schedule();
+      });
       const promise = (async (): Promise<AgentSnapshot | undefined> => {
       try {
         const snapshot = await studio().agentSnapshot({ sinceSeq: request.sinceSeq });
+        bounds.settle(request.id);
         if (disposed) return undefined;
         answers.push(() => {
           reads.delete(request.id);
           const completed = model.finish(request, snapshot);
-          if (completed.phase === 'stale') model.finish(request);
-          else if (completed.phase === 'reading') void read(completed.request);
+          if (completed.phase === 'reading') void read(completed.request);
         });
         scheduler.schedule();
         return snapshot;
       } catch {
+        bounds.settle(request.id);
         if (!disposed) {
           answers.push(() => { reads.delete(request.id); model.finish(request); });
           scheduler.schedule();
@@ -280,6 +299,7 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       pending.length = 0;
       answers.length = 0;
       reads.clear();
+      bounds.dispose();
     };
   }, []);
 

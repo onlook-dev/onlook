@@ -268,6 +268,35 @@ it('cancels a pending visible flush on a host tab switch and ignores its stale c
   }
 });
 
+/** Rows wait behind a transcript read, so an unanswered one must not hold them: past its bound the read completes with nothing (ONL-3440). */
+it('releases rows held behind a transcript read that is never answered', async () => {
+  const originalTimeout = globalThis.setTimeout;
+  let release: (() => void) | undefined;
+  globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if (delay !== 2_000) return originalTimeout(callback, delay, ...args);
+    release = () => callback(...args);
+    return -1 as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  let session: Awaited<ReturnType<typeof mountSession>> | undefined;
+  try {
+    session = await mountSession(Promise.resolve(presenceFacts(true)));
+    await act(async () => session!.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+    // The announced session's own read is never answered, so its rows wait behind it.
+    await act(async () => session!.announce({ sessionId: 'next', cwd: '/project' }));
+    await act(async () => session!.emit(streamEvent(2, 'Waiting', 'next')));
+    expect(session.current().state.items).toEqual([]);
+    expect(release).toBeDefined();
+    await act(async () => {
+      release?.();
+      await new Promise<void>(settle => { originalTimeout(settle, 80); });
+    });
+    expect(session.current().state.lastSeq).toBe(2);
+  } finally {
+    globalThis.setTimeout = originalTimeout;
+    await session?.close();
+  }
+});
+
 /** A refusal must leave the transcript flushing: a held one would freeze Project Chat on a signal nobody can see (ONL-3440). */
 it('keeps the transcript live when the presence read is refused, and still pauses on a later hidden push', async () => {
   const presence = deferred<TabPresenceFacts>();

@@ -9,10 +9,48 @@ function recording(): StudioEvent[] {
     const base = { sessionId: 'session', ts: 1000 + turn };
     const stamp = () => ({ ...base, eventId: `event-${events.length + 1}`, seq: events.length + 1 });
     add({ ...stamp(), type: 'turn.started', turnId: `turn-${turn}` });
-    add({ ...stamp(), type: 'message.user', turnId: `turn-${turn}`, text: 'Adjust the spacing' });
+    add({ ...stamp(), type: 'message.user', turnId: `turn-${turn}`, messageId: `prompt-${turn}`, text: 'Adjust the spacing' });
     add({ ...stamp(), type: 'text.start', blockId: `text-${turn}` });
     for (let delta = 0; delta < 50; delta += 1) add({ ...stamp(), type: 'text.delta', blockId: `text-${turn}`, delta: 'More text. ' });
     add({ ...stamp(), type: 'text.end', blockId: `text-${turn}`, text: '' });
+    add({ ...stamp(), type: 'turn.ended', turnId: `turn-${turn}`, stopReason: 'end_turn' });
+  }
+  return events;
+}
+
+/** The rows the projection maintains by hand, rather than rebuilding each fold: tool groups, approval order, thinking runs, steered prompts and the session's own notices. */
+function busyRecording(): StudioEvent[] {
+  const events: StudioEvent[] = [];
+  const add = (event: StudioEvent): void => { events.push(event); };
+  for (let turn = 0; turn < 12; turn += 1) {
+    const base = { sessionId: 'session', ts: 2000 + turn };
+    const stamp = () => ({ ...base, eventId: `busy-${events.length + 1}`, seq: events.length + 1 });
+    const read = `read-${turn}`;
+    const edit = `edit-${turn}`;
+    add({ ...stamp(), type: 'turn.started', turnId: `turn-${turn}` });
+    add({ ...stamp(), type: 'message.user', turnId: `turn-${turn}`, messageId: `prompt-${turn}`, text: 'Widen the gutters' });
+    add({ ...stamp(), type: 'thinking.start', blockId: `thought-${turn}` });
+    add({ ...stamp(), type: 'tool.start', toolCallId: read, name: 'Read', kind: 'read', title: 'Read a file', status: 'in_progress' });
+    add({ ...stamp(), type: 'thinking.delta', blockId: `thought-${turn}`, delta: 'Weighing the layout. ' });
+    add({ ...stamp(), type: 'tool.start', toolCallId: edit, name: 'Edit', kind: 'edit', title: 'Edit a file', status: 'in_progress', parentToolUseId: read });
+    add({ ...stamp(), type: 'permission.requested', toolCallId: edit, toolName: 'Edit', requestId: `ask-${turn}`, options: [] });
+    add({ ...stamp(), type: 'thinking.end', blockId: `thought-${turn}`, text: 'Weighing the layout. ' });
+    add({ ...stamp(), type: 'tool.update', toolCallId: edit, fileChanges: [{ path: `page-${turn}.tsx`, operation: 'edit', additions: 3, deletions: 1 }] });
+    add({ ...stamp(), type: 'permission.resolved', requestId: `ask-${turn}`, toolCallId: edit, outcome: 'allow_once' });
+    // Twice: the second resolve must change nothing, including the array identity the panel reads.
+    add({ ...stamp(), type: 'permission.resolved', requestId: `ask-${turn}`, toolCallId: edit, outcome: 'allow_once' });
+    add({ ...stamp(), type: 'tool.end', toolCallId: read, status: 'completed', result: 'Read it' });
+    add({ ...stamp(), type: 'message.user', turnId: `turn-${turn}`, messageId: `steer-${turn}`, text: 'Keep the header', delivery: 'steering' });
+    add({ ...stamp(), type: 'text.start', blockId: `reply-${turn}` });
+    add({ ...stamp(), type: 'text.delta', blockId: `reply-${turn}`, delta: 'Widening them. ' });
+    add({ ...stamp(), type: 'message.delivery', messageId: `steer-${turn}`, outcome: 'delivered' });
+    add({ ...stamp(), type: 'tool.end', toolCallId: edit, status: 'completed', result: 'Edited it' });
+    add({ ...stamp(), type: 'text.end', blockId: `reply-${turn}`, text: 'Widening them. ' });
+    add({ ...stamp(), type: 'usage.limits', windows: [{ kind: 'five_hour', usedPercent: 10 + turn }] });
+    if (turn % 4 === 3) add({ ...stamp(), type: 'session.error', message: 'The provider stopped answering' });
+    if (turn % 6 === 5) add({ ...stamp(), type: 'session.boundary', message: 'This conversation ended', threadId: `thread-${turn}` });
+    // An event no build of the renderer knows must not change what the fold produces for the rest.
+    if (turn % 5 === 4) add({ ...stamp(), type: 'future.unknown' } as unknown as StudioEvent);
     add({ ...stamp(), type: 'turn.ended', turnId: `turn-${turn}`, stopReason: 'end_turn' });
   }
   return events;
@@ -25,6 +63,17 @@ it('incremental projection matches a full replay through a long recorded session
     const start = end - 1;
     const batch = events.slice(start, start + 7);
     expect(projection.append(batch)).toEqual(foldSessionState(events.slice(0, start + batch.length)));
+  }
+});
+
+it('matches a full replay through tools, approvals, thinking, steering and notices at every batch boundary', () => {
+  const events = busyRecording();
+  for (const stride of [1, 3, 7]) {
+    const projection = createSessionProjection();
+    for (let start = 0; start < events.length; start += stride) {
+      const batch = events.slice(start, start + stride);
+      expect(projection.append(batch)).toEqual(foldSessionState(events.slice(0, start + batch.length)));
+    }
   }
 });
 

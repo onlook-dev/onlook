@@ -64,23 +64,24 @@ export class SessionViewModel {
     return this.admission.phase === 'reading' && this.admission.request.id === gap?.id ? gap : undefined;
   }
 
+  /** `stale` means superseded, and only that: a snapshot naming another session answers nothing, so it completes the read without one rather than leaving the phase reading (ONL-3440). */
   finish(request: Read, snapshot?: Pick<AgentSnapshot, 'sessionId' | 'events' | 'lastSeq'>): Completion {
     if (this.admission.phase !== 'reading' || this.admission.request.id !== request.id) return { phase: 'stale' };
-    if (snapshot && request.sessionId !== undefined && snapshot.sessionId !== request.sessionId) return { phase: 'stale' };
+    const answered = snapshot && request.sessionId !== undefined && snapshot.sessionId !== request.sessionId ? undefined : snapshot;
     const pending = this.admission.pending;
     this.admission = { phase: 'ready' };
-    const currentSession = request.sessionId ?? pending.at(-1)?.sessionId ?? snapshot?.sessionId;
+    const currentSession = request.sessionId ?? pending.at(-1)?.sessionId ?? answered?.sessionId;
     if (currentSession !== this.sessionId) this.reset(currentSession);
     const merged = new Map<number, StudioEvent>();
-    for (const event of [...(snapshot?.events ?? []), ...pending]) {
+    for (const event of [...(answered?.events ?? []), ...pending]) {
       if (event.sessionId === currentSession && event.seq > this.state.lastSeq) merged.set(event.seq, event);
     }
     const ordered = [...merged.values()].sort((first, second) => first.seq - second.seq);
-    if (!snapshot) {
+    if (!answered) {
       this.apply(ordered);
       return { phase: 'ready' };
     }
-    const throughSeq = snapshot.sessionId === currentSession ? snapshot.lastSeq : this.state.lastSeq;
+    const throughSeq = answered.sessionId === currentSession ? answered.lastSeq : this.state.lastSeq;
     this.apply(ordered.filter(event => event.seq <= throughSeq));
     const next = this.append(ordered.filter(event => event.seq > throughSeq));
     return next ? { phase: 'reading', request: next } : { phase: 'ready' };
