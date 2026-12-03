@@ -51,6 +51,7 @@ import type {
   ChromeSlotAction,
   ChromeSlotsPush,
   TabAssignment,
+  TabPresenceFacts,
   TabsState,
 } from './tabs.js';
 import type { ArtifactSnapshot, ArtifactSnapshotRequest, FrameIdleRequest, FrameIdleResult, FramePictureRequest, FramePictureResult, PickFolderRequest, PickFolderResult } from './frames.js';
@@ -255,6 +256,7 @@ export const CHANNELS = {
     locationState: { name: 'location:state', from: TAB, request: none, response: of<LaunchLocation>(), tab: 'locationState' },
     /** Await it; a lost write misplaces the next launch. */
     locationSet: { name: 'location:set', from: TAB, request: one<StudioLocation>(), response: of<void>(), tab: 'locationSet' },
+    locationRestore: { name: 'location:restore', from: TAB, request: one<StudioLocation>(), response: of<void>(), tab: 'locationRestore' },
     /** Answers whether a tab for this repo is now forward; false means there is nothing to open (ONL-2212). */
     revealTab: { name: 'tabs:reveal', from: TAB, request: one<TabLinkTarget>(), response: of<boolean>(), tab: 'revealTab' },
     /** Which of the application menu's commands this build actually offers; Reset Studio is the one that can be absent (`main/reset/`). */
@@ -316,7 +318,7 @@ export const CHANNELS = {
     /** Pulled at mount by a parked view: a push can land before its listener exists (ONL-2318). */
     tabsAssignment: { name: 'tabs:assignment', from: TAB, request: none, response: of<TabAssignment | null>(), tab: 'tabAssignment' },
     /** Pulled at mount, as `tabs:assignment` is: a push can land before its listener exists. */
-    tabOnScreenState: { name: 'tab:onScreenState', from: TAB, request: none, response: of<{ isOnScreen: boolean }>(), tab: 'tabOnScreen' },
+    tabOnScreenState: { name: 'tab:onScreenState', from: TAB, request: none, response: of<TabPresenceFacts>(), tab: 'tabOnScreen' },
     /** Registered only while the diagnostics gate is open (`main/diagnostics/gate.ts`); a shipped build has no handler (ONL-2371, ONL-2377). */
     debugState: { name: 'debug:state', from: ANY, request: none, response: of<DebugState>(), chrome: 'debugState', gate: 'diagnostics' },
     /** Same gate as `debug:state`: the agent's view of the canvas, read without an inspector (ONL-2297). */
@@ -329,6 +331,7 @@ export const CHANNELS = {
   send: {
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
+    uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
     /** A revealed tab has drawn a fresh frame, so the one it replaced can go (ONL-2744). */
     tabPresented: { name: 'tab:presented', from: TAB, request: none, tab: 'tabPresented' },
     tabFramesApplied: { name: 'tab:framesApplied', from: TAB, request: one<number>(), tab: 'tabFramesApplied' },
@@ -336,6 +339,7 @@ export const CHANNELS = {
     codeDirty: { name: 'code:dirty', from: TAB, request: one<CodeDirtyReport>(), tab: 'codeDirty' },
     updateRestart: { name: 'update:restart', from: ANY, request: none, tab: 'updateRestart', chrome: 'updateRestart' },
     updateCheck: { name: 'update:check', from: TAB, request: none, tab: 'updateCheck' },
+    updateOnline: { name: 'update:online', from: CHROME, request: none },
     /** One of the application menu's own commands, asked for from the rail's logo menu (ONL-2563). */
     runAppCommand: { name: 'appCommands:run', from: ANY, request: one<AppCommandRequest>(), tab: 'runAppCommand', chrome: 'runAppCommand' },
     /** The app menu's Help row, forwarded by main to the active tab. */
@@ -364,12 +368,17 @@ export const CHANNELS = {
     canvasCaptureViewed: { name: 'canvas:captureViewed', from: TAB, request: one<CaptureViewAnswer>(), tab: 'canvasCaptureViewed' },
     /** An empty draft forgets the project's entry; main debounces the write (ONL-2207). */
     draftSave: { name: 'drafts:save', from: TAB, scope: 'project', names: 'cwd', request: one<ComposerDraftSave>(), tab: 'draftSave' },
+    draftFlushed: { name: 'drafts:flushed', from: TAB, scope: 'project', request: one<{ requestId: number }>(), tab: 'draftFlushed' },
     blankCreateCancel: { name: 'blankCreate:cancel', from: TAB, request: none, tab: 'blankCreateCancel' },
     tabsSelect: { name: 'tabs:select', from: ANY, request: fields<{ tabId: string }>()('tabId'), chrome: 'selectTab' },
     tabsClose: { name: 'tabs:close', from: ANY, request: fields<{ tabId: string }>()('tabId'), chrome: 'closeTab' },
     tabsNew: { name: 'tabs:new', from: ANY, request: none, chrome: 'newTab' },
     tabsReopen: { name: 'tabs:reopen', from: ANY, request: none, chrome: 'reopenTab' },
     tabsNewDraft: { name: 'tabs:newDraft', from: ANY, request: none, chrome: 'newDraft' },
+    navBack: { name: 'nav:back', from: ANY, request: none, tab: 'navBack', chrome: 'navBack' },
+    navForward: { name: 'nav:forward', from: ANY, request: none, tab: 'navForward', chrome: 'navForward' },
+    navPageVisited: { name: 'nav:pageVisited', from: TAB, request: fields<{ pageId: string }>()('pageId'), tab: 'navPageVisited' },
+    navPagesGone: { name: 'nav:pagesGone', from: TAB, request: fields<{ pageIds: string[] }>()('pageIds'), tab: 'navPagesGone' },
     tabsRename: { name: 'tabs:rename', from: ANY, request: fields<{ tabId: string; name: string }>()('tabId', 'name'), chrome: 'renameTab' },
     /** `toIndex` counts project tabs only; main maps it onto its own order (ONL-2364). */
     tabsReorder: { name: 'tabs:reorder', from: ANY, request: fields<{ tabId: string; toIndex: number }>()('tabId', 'toIndex'), chrome: 'reorderTab' },
@@ -385,10 +394,12 @@ export const CHANNELS = {
     chromeAction: { name: 'chrome:action', from: CHROME, request: one<ChromeSlotAction>(), chrome: 'action' },
   },
   emit: {
+    draftFlushRequested: { name: 'drafts:flushRequested', payload: of<{ requestId: number }>(), tab: 'onDraftFlushRequested' },
     projectSetupChanged: { name: 'projectSetup:changed', payload: of<ProjectSetupSnapshot>(), tab: 'onProjectSetupChanged' },
     onlookState: { name: 'onlook:state', payload: of<OnlookState>(), tab: 'onOnlookState' },
     artifactChanged: { name: 'artifact:changed', payload: of<{ artifactId: ArtifactId }>(), tab: 'onArtifactChanged' },
     agentEvent: { name: 'agent:event', payload: of<StudioEvent>(), tab: 'onAgentEvent' },
+    agentEvents: { name: 'agent:events', payload: of<StudioEvent[]>() },
     /** Host-owned; deriving it from events flickers around an interrupt. */
     agentState: { name: 'agent:state', payload: of<AgentStateEvent>(), tab: 'onAgentState' },
     agentWorkingFrames: { name: 'agent:workingFrames', payload: of<AgentWorkingFramesEvent>(), tab: 'onAgentWorkingFrames' },
@@ -415,6 +426,8 @@ export const CHANNELS = {
     codexState: { name: 'codex:state', payload: of<CodexSetupState>(), tab: 'onCodexState' },
     claudeState: { name: 'claude:state', payload: of<ClaudeSetupState>(), tab: 'onClaudeState' },
     authChanged: { name: 'auth:changed', payload: of<StudioIdentity>(), tab: 'onAuthChanged' },
+    /** A clone stopped under the account that replaced the one which pressed Clone: nothing the picker asked for carries that answer (ONL-3389). */
+    githubImportNotice: { name: 'github:import-notice', payload: of<import('./github-import.js').GithubImportNotice>(), tab: 'onGithubImportNotice' },
     telemetryIdentityChanged: { name: 'telemetry:identity-changed', payload: of<TelemetryConfig>(), tab: 'onTelemetryIdentityChanged' },
     workspacesChanged: { name: 'workspaces:changed', payload: of<WorkspaceSummary[]>(), tab: 'onWorkspacesChanged' },
     discoveredWorktreesChanged: { name: 'workspaces:discoveredChanged', payload: of<DiscoveredWorktree[]>(), tab: 'onDiscoveredWorktreesChanged' },
@@ -428,11 +441,12 @@ export const CHANNELS = {
     editRedo: { name: 'edit:redo', payload: of<void>(), tab: 'onEditRedo' },
     tabsChanged: { name: 'tabs:changed', payload: of<TabsState>(), tab: 'onTabsState', chrome: 'onTabsChanged' },
     tabFrames: { name: 'tab:frames', payload: of<{ discarded: boolean; request: number }>(), tab: 'onTabFrames' },
-    tabOnScreen: { name: 'tab:onScreen', payload: of<{ isOnScreen: boolean }>(), tab: 'onTabOnScreen' },
+    tabOnScreen: { name: 'tab:onScreen', payload: of<TabPresenceFacts>(), tab: 'onTabOnScreen' },
     tabsAssigned: { name: 'tabs:assigned', payload: of<TabAssignment>(), tab: 'onTabAssigned' },
     tabsDraftRequested: { name: 'tabs:draftRequested', payload: of<void>(), tab: 'onDraftRequested' },
     chromeSlotsChanged: { name: 'chrome:slotsChanged', payload: of<ChromeSlotsPush>(), chrome: 'onSlots' },
     chromeActionForwarded: { name: 'chrome:actionForwarded', payload: of<ChromeSlotAction>(), tab: 'onChromeAction' },
+    navGoToPage: { name: 'nav:goToPage', payload: of<{ pageId: string }>(), tab: 'onNavGoToPage' },
     chromeWindowFocus: { name: 'chrome:windowFocus', payload: of<{ isFocused: boolean }>(), chrome: 'onWindowFocus' },
     /** Read by main off the input stream: the chrome view never has the keyboard (ONL-2364). */
     chromeChordHint: { name: 'chrome:chordHint', payload: of<{ isHeld: boolean }>(), chrome: 'onChordHint' },

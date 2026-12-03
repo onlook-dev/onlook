@@ -253,6 +253,39 @@ describe('a paste the open bubble takes (ONL-2549)', () => {
     });
   });
 
+  it('owns a preview until removal, send, or closing its bubble', async () => {
+    let owners = 0;
+    const { deps } = rig({ retain: () => { owners += 1; return () => { owners -= 1; }; } });
+    openBubble('el-1');
+    await attachInlineFiles([source()], FALLBACK, deps);
+    expect(owners).toBe(1);
+    removeInlineAttachment('blob-hero.png');
+    expect(owners).toBe(0);
+    await attachInlineFiles([source()], FALLBACK, deps);
+    clearInlineAttachments(['blob-hero.png']);
+    expect(owners).toBe(0);
+    await attachInlineFiles([source()], FALLBACK, deps);
+    store().clearElementSelections('escape');
+    expect(owners).toBe(0);
+  });
+
+  it('releases a preview that cannot decode or belongs to a bubble closed during admission', async () => {
+    let owners = 0;
+    const retain = () => { owners += 1; return () => { owners -= 1; }; };
+    openBubble('el-1');
+    await attachInlineFiles([source()], FALLBACK, rig({ retain, measure: async () => null }).deps);
+    expect(owners).toBe(0);
+    await attachInlineFiles([source()], FALLBACK, rig({
+      retain,
+      measure: async () => {
+        store().clearElementSelections('escape');
+        return { width: 8, height: 8 };
+      },
+    }).deps);
+    expect(owners).toBe(0);
+    expect(draftIds()).toEqual([]);
+  });
+
   it('refuses a file over the cap by name, and never offers its bytes to main', async () => {
     openBubble('el-1');
     const { deps, registered } = rig();

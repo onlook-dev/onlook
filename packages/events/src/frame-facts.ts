@@ -25,9 +25,11 @@ export interface FrameFacts {
   title: string;
   /** Reused after a remount: a stale id addresses another page without failing. */
   webContentsId?: number;
-  /** A navigation in flight. This and `loadFailed` reach main up to `FRAME_FACTS_PUSH_MS` after the screen shows them. */
+  /** A navigation in flight. This, `loadFailed` and `crashed` reach main up to `FRAME_FACTS_PUSH_MS` after the screen shows them. */
   targetUrl?: string;
   loadFailed?: true;
+  /** The page's own process is gone, which no server reading can tell apart from a silent one (ONL-3412). */
+  crashed?: true;
 }
 
 export interface FrameFactsPush {

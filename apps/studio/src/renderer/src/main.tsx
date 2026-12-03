@@ -1,4 +1,4 @@
-import { StrictMode } from 'react';
+import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import { DIAGNOSTICS_HASH } from '@studio/events';
@@ -88,6 +88,22 @@ async function loadInstrument(): Promise<React.JSX.Element | undefined> {
   return undefined;
 }
 
+function InstrumentReady(): null {
+  useEffect(() => {
+    studio().uiInteractive('loading');
+    let frameId: number | null = requestAnimationFrame(() => {
+      if (frameId === null) return;
+      frameId = null;
+      studio().uiInteractive('ready');
+    });
+    return () => {
+      if (frameId !== null) cancelAnimationFrame(frameId);
+      frameId = null;
+    };
+  }, []);
+  return null;
+}
+
 // Inter's faces use font-display: swap, so a first paint before it loads draws the fallback and then jumps (ONL-2593).
 // Bounded: a face that never loads must not hold the window blank.
 const FONT_WAIT_MS = 400;
@@ -100,7 +116,7 @@ void Promise.all([loadInstrument(), fontsReady]).then(([instrument]) => {
     <StrictMode>
       <AstryxLanguage>
         <LayerProvider toast={TOAST_LANE}>
-        {instrument ?? (
+        {instrument ? <>{instrument}<InstrumentReady /></> : (
           capable('account') ? <CloudCompatibility><Root /></CloudCompatibility> : <Root />
         )}
         </LayerProvider>

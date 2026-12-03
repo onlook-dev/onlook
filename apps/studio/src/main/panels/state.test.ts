@@ -16,10 +16,10 @@ afterAll(() => {
 
 let stateRoot: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   stateRoot = makeStateRoot({ name: 'panels' });
   process.env['STUDIO_STATE_ROOT'] = stateRoot;
-  resetPanelsCache();
+  await resetPanelsCache();
 });
 
 function plant(data: unknown): void {
@@ -31,22 +31,22 @@ describe('readPanels', () => {
     expect(readPanels()).toEqual(PANEL_DEFAULTS);
   });
 
-  it('drops an out-of-range width to the default and keeps its healthy sibling', () => {
+  it('drops an out-of-range width to the default and keeps its healthy sibling', async () => {
     plant({ sidebar: 5000, end: 400, code: 500 });
     expect(readPanels()).toEqual({ sidebar: PANEL_DEFAULTS.sidebar, end: 400, code: 500 });
 
-    resetPanelsCache();
+    await resetPanelsCache();
     plant({ sidebar: 350, end: 1, code: 500 });
     expect(readPanels()).toEqual({ sidebar: 350, end: PANEL_DEFAULTS.end, code: 500 });
   });
 
-  it('drops a stored width that is not a number to the default', () => {
+  it('drops a stored width that is not a number to the default', async () => {
     for (const data of [
       { sidebar: null, end: null, code: null },
       { sidebar: '350', end: '400', code: '500' },
       {},
     ]) {
-      resetPanelsCache();
+      await resetPanelsCache();
       plant(data);
       expect(readPanels()).toEqual(PANEL_DEFAULTS);
     }
@@ -70,20 +70,20 @@ describe('readPanels', () => {
 });
 
 describe('writePanels', () => {
-  it('round-trips a save through disk', () => {
+  it('round-trips a save through disk', async () => {
     writePanels({ sidebar: 220, end: 480, code: 600 });
-    resetPanelsCache();
+    await resetPanelsCache();
     expect(readPanels()).toEqual({ sidebar: 220, end: 480, code: 600 });
   });
 
-  it('saving one panel leaves every other stored width where it was', () => {
+  it('saving one panel leaves every other stored width where it was', async () => {
     writePanels({ sidebar: 220, end: 480, code: 600 });
     writePanels({ sidebar: 300 });
-    resetPanelsCache();
+    await resetPanelsCache();
     expect(readPanels()).toEqual({ sidebar: 300, end: 480, code: 600 });
 
     writePanels({ code: 700 });
-    resetPanelsCache();
+    await resetPanelsCache();
     expect(readPanels()).toEqual({ sidebar: 300, end: 480, code: 700 });
   });
 });

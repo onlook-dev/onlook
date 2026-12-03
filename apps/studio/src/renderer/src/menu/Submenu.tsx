@@ -18,6 +18,9 @@ const FLYOUT_SURFACE = {
   minWidth: 160,
 } as React.CSSProperties;
 
+/** Only one flyout at a time: the bridge to an open one can hold it open while a sibling row opens its own. */
+let hideOpenFlyout: (() => void) | undefined;
+
 export function Submenu({
   row,
   children,
@@ -45,6 +48,10 @@ export function Submenu({
     hasSurface: false,
   });
   const { hide, show, isOpen, triggerRef } = flyout;
+  const hideThis = useCallback(() => {
+    hide();
+    setBridge(null);
+  }, [hide]);
 
   // Render phase, not an effect: the flyout goes in the same commit as the parent.
   // `DropdownMenu` skips `onOpenChange` on light dismiss; the pointer listeners below cover that path.
@@ -64,9 +71,15 @@ export function Submenu({
     const el = anchorRef.current;
     if (!el) return;
     setBridge(null);
+    if (hideOpenFlyout !== undefined && hideOpenFlyout !== hideThis) hideOpenFlyout();
+    hideOpenFlyout = hideThis;
     triggerRef(el);
     if (!isOpen) show({ skipAutoFocus: true });
-  }, [isOpen, show, triggerRef]);
+  }, [isOpen, show, triggerRef, hideThis]);
+
+  useEffect(() => () => {
+    if (hideOpenFlyout === hideThis) hideOpenFlyout = undefined;
+  }, [hideThis]);
 
   // Capture phase on `document`: the gesture is read before the menu's own handlers stop it.
   useEffect(() => {
@@ -110,6 +123,7 @@ export function Submenu({
         ref={anchorRef}
         // The row inside is the control; `DropdownMenuItem` exposes no ref or pointer props, so this box is the anchor.
         role="presentation"
+        data-submenu-open={isOpen ? 'true' : undefined}
         // A real box, not `display: contents`: a `contents` element cannot anchor, and the flyout rendered at the viewport origin.
         style={{ display: 'block', width: '100%' }}
         // Not on focus: arrowing past this row popped the flyout (ONL-2146).

@@ -2,6 +2,7 @@ import type { Node } from '@xyflow/react';
 import { localPort, originForPort, type CanvasTextSize, type FrameHealth } from '@studio/events';
 import type { FrameServerCover, FrameShownFacts } from '@studio/events';
 import type { FrameLoadFailure } from './frame/loadFailure.js';
+import type { FrameLoadPhase } from './frame/frameLoad.js';
 
 export type { FrameHealth } from '@studio/events';
 
@@ -11,7 +12,9 @@ export interface FrameNodeData extends Record<string, unknown> {
   /** The document node's durable label; `title` is the guest's momentary claim. */
   name: string;
   currentUrl: string;
+  /** Derived from `FrameOverlay.load`, which owns this frame's load state (ONL-3407). */
   health: FrameHealth;
+  loadPhase?: FrameLoadPhase;
   /** A requested navigation, not where the guest is; `seq` keys the consuming effect, so a repeat request for the same URL still fires (ONL-1884). */
   target?: { url: string; seq: number };
   title: string;
@@ -23,6 +26,7 @@ export interface FrameNodeData extends Record<string, unknown> {
   serverLive?: boolean;
   /** The book reads this frame's server as starting (ONL-2960). */
   serverStarting?: boolean;
+  /** Derived from the `failed` load's own failure (ONL-3407). */
   loadFailure?: FrameLoadFailure;
   /** Bumped exactly when a server cover lifts, so the new element's effects re-bind; `mountNonce` (ONL-1922) stays put at a revival. */
   guestEpoch?: number;
@@ -191,6 +195,7 @@ export function frameShownFacts(data: FrameNodeData): FrameShownFacts {
     serverLive: data.serverLive === true,
     serverStarting: data.serverStarting === true,
     loadFailed: data.loadFailure !== undefined,
+    crashed: data.loadPhase === 'gone',
     quote: data.quote,
     turnRunning: data.quoteTurnRunning === true,
   };

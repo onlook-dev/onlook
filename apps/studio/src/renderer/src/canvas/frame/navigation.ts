@@ -1,16 +1,16 @@
 import { isBrowserNode, matchServerPort, normalizeDevUrl, type CanvasDoc, type CanvasNodeId, type ServerEntryState } from '@studio/events';
 import type { StateCreator } from 'zustand';
+import { shallow } from 'zustand/shallow';
 import { composable, recomposed } from '../compose.js';
 import { afterSelections } from '../elementPicking.js';
 import {
   frameFlowNodes,
   framePointedUrl,
   isAtLocalPort,
-  type FrameHealth,
-  type FrameNodeData,
 } from '../model.js';
 import type { InlineChatRecord } from '../inlinePlacement.js';
 import type { FrameOverlay } from '../readModel.js';
+import { frameLoadAfter, frameLoadIsTerminal, frameLoadReseated, type FrameLoad, type FrameLoadEvent } from './frameLoad.js';
 import {
   dropFrameSelections,
   isOriginChange,
@@ -24,6 +24,17 @@ import { dispatchCanvasOp } from '../wire.js';
 
 export interface FrameNavigationFields {
   portFollowRefresh: Record<CanvasNodeId, string>;
+}
+
+/** Explicit, never `Partial<FrameNodeData>`: `health` and `loadFailure` are projections of `load`, so a write of either has to fail typecheck (ONL-3407). */
+export interface FramePatch {
+  currentUrl?: string;
+  load?: FrameLoad;
+  title?: string;
+  canGoBack?: boolean;
+  canGoForward?: boolean;
+  target?: FrameOverlay['target'];
+  working?: boolean;
 }
 
 export interface FrameNavigationActions {
@@ -42,10 +53,11 @@ export interface FrameNavigationActions {
   /** A resync carries a moved address without the op that moved it, which would leave the guest on a dead origin (ONL-2568). */
   reaimMovedFrames: (previous: CanvasDoc | null, preserveTargets?: ReadonlySet<CanvasNodeId>) => void;
   /** Overlay only: the guest's load events never author an op. */
-  patchFrame: (id: string, patch: Partial<FrameNodeData>) => void;
+  patchFrame: (id: string, patch: FramePatch) => void;
+  /** The one writer of the load: `frameLoadAfter` decides, and an unchanged value writes nothing (ONL-3407). */
+  noteFrameLoad: (id: string, event: FrameLoadEvent) => void;
   /** Dispatches the op and navigates: the echo never rewrites the webview's mount `src` (ONL-1941). */
   commitAddress: (id: string, url: string) => void;
-  setHealth: (id: string, health: FrameHealth) => void;
 }
 
 export function initialFrameNavigationFields(): FrameNavigationFields {
@@ -115,7 +127,7 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
       const next: FrameOverlay = {
         mountUrl: homeUrl,
         currentUrl: homeUrl,
-        health: facts.health,
+        load: frameLoadReseated(facts.load),
         guestEpoch: Math.max(facts.guestEpoch ?? 0, node?.data.guestEpoch ?? 0) + 1,
         title: facts.title,
         canGoBack: facts.canGoBack,
@@ -249,35 +261,40 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
       }
       // A terminal load reaches no `dom-ready`, so nothing re-resolves these and the guest — the only
       // other writer of `stale` — can never report on them again (ONL-2518).
-      if (patch.health === 'unreachable' && state.inlineChat !== null) {
+      const terminal = patch.load !== undefined && frameLoadIsTerminal(patch.load);
+      if (terminal && state.inlineChat !== null) {
         elementSelections = staleFrameSelections(elementSelections, id);
       }
-      // The failure belongs to the attempt that ended; a new load starts clean (ONL-2336).
-      const { loadFailure: _ended, ...fresh } = facts;
+      // A load the guest has not superseded still answers for the mappings it reported (ONL-3407).
+      const advanced = patch.load !== undefined && patch.load.navigation > facts.load.navigation;
       const next: FrameOverlay = {
-        ...(patch.health === 'loading' ? fresh : facts),
+        ...facts,
         ...(patch.currentUrl !== undefined ? { currentUrl: patch.currentUrl } : {}),
-        ...(patch.health !== undefined ? { health: patch.health } : {}),
-        ...(patch.health === 'loading' ? { sourceGeneration: (facts.sourceGeneration ?? 0) + 1 } : {}),
+        ...(patch.load !== undefined ? { load: patch.load } : {}),
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.canGoBack !== undefined ? { canGoBack: patch.canGoBack } : {}),
         ...(patch.canGoForward !== undefined ? { canGoForward: patch.canGoForward } : {}),
         ...(patch.target !== undefined ? { target: patch.target } : {}),
         ...(patch.working !== undefined ? { working: patch.working } : {}),
-        ...(patch.loadFailure !== undefined ? { loadFailure: patch.loadFailure } : {}),
       };
       let elementMappings = state.elementMappings;
-      if (patch.health === 'loading') {
+      if (advanced) {
         elementMappings = { ...elementMappings };
         for (const selection of elementSelections) {
           if (selection.frameNodeId === id) delete elementMappings[selection.evidence.id];
         }
       }
+      const sameLoad = next.load.phase === facts.load.phase && next.load.navigation === facts.load.navigation &&
+        shallow(next.load.phase === 'failed' ? next.load.failure : undefined, facts.load.phase === 'failed' ? facts.load.failure : undefined);
+      const sameOverlay = sameLoad && shallow(next.target, facts.target) &&
+        shallow({ ...next, load: facts.load, target: facts.target }, { ...facts, target: facts.target });
+      if (sameOverlay && elementSelections === state.elementSelections &&
+        elementMappings === state.elementMappings && portFollowRefresh === state.portFollowRefresh) return state;
       return {
-        ...recomposed(
+        ...(sameOverlay ? {} : recomposed(
           composable(state, { overlay: { ...state.overlay, [id]: next } }),
           state.nodes,
-        ),
+        )),
         elementSelections,
         // Whatever the page does, the bubble and its draft stay; only the anchor's selection going with it closes one (ONL-2518).
         ...afterSelections({ ...state, elementMappings }, elementSelections),
@@ -286,13 +303,17 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
     });
   },
 
+  noteFrameLoad: (id, event) => {
+    const load = get().overlay[id]?.load;
+    if (load === undefined) return;
+    const next = frameLoadAfter(load, event);
+    if (next === load) return;
+    get().patchFrame(id, { load: next });
+  },
+
   commitAddress: (id, url) => {
     if (!get().doc?.nodes[id]) return;
     dispatchCanvasOp({ type: 'set-home-url', id, homeUrl: url });
     get().retargetFrame(url, id);
-  },
-
-  setHealth: (id, health) => {
-    get().patchFrame(id, { health });
   },
 });

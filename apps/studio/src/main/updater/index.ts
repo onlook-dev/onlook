@@ -39,9 +39,14 @@ const machine = new UpdateMachine({
   },
 });
 
-let session: ReturnType<typeof createUpdateSession> | undefined;
-/** Awaited by `checkForUpdatesNow`, so a click during startup still lands. */
-let wiring: Promise<void> | undefined;
+type UpdaterLifecycle =
+  | { phase: 'uninitialized' }
+  | { phase: 'initializing'; wiring: Promise<void> }
+  | { phase: 'ready'; session: ReturnType<typeof createUpdateSession> }
+  | { phase: 'unavailable' }
+  | { phase: 'disposed' };
+let lifecycle: UpdaterLifecycle = { phase: 'uninitialized' };
+const activeSession = (): ReturnType<typeof createUpdateSession> | undefined => lifecycle.phase === 'ready' ? lifecycle.session : undefined;
 
 export function updateState(): UpdateState {
   return machine.current();
@@ -80,15 +85,21 @@ export function registerUpdaterHandlers(): void {
   handle(IPC_INVOKE.updateStatus, (): UpdateState => machine.current());
   on(IPC_SEND.updateRestart, () => restartToUpdate());
   on(IPC_SEND.updateCheck, () => void checkForUpdatesNow());
+  on(IPC_SEND.updateOnline, () => void activeSession()?.online());
 }
 
 export function initAutoUpdater(): void {
+  if (lifecycle.phase !== 'uninitialized') return;
+  lifecycle = { phase: 'unavailable' };
   if (!capabilities().updates) {
     machine.unsupported('Source builds do not update themselves.');
     return;
   }
-  session = installUpdateProof(machine);
-  if (session) return;
+  const proof = installUpdateProof(machine);
+  if (proof) {
+    lifecycle = { phase: 'ready', session: proof };
+    return;
+  }
   if (devSwitches.autoUpdate === '0') {
     logger.info('disabled by STUDIO_AUTO_UPDATE=0');
     machine.unsupported('Auto-update is disabled by STUDIO_AUTO_UPDATE=0.');
@@ -131,7 +142,16 @@ export function initAutoUpdater(): void {
     return;
   }
 
-  wiring = wire(feed.url);
+  const owner = new AbortController();
+  app.on('will-quit', () => {
+    owner.abort();
+    lifecycle = { phase: 'disposed' };
+  });
+  const wiring = wire(feed.url, owner.signal).then((session) => {
+    if (owner.signal.aborted) return;
+    lifecycle = session === undefined ? { phase: 'unavailable' } : { phase: 'ready', session };
+  });
+  lifecycle = { phase: 'initializing', wiring };
 }
 
 /** `import { autoUpdater }` typechecks but resolves to undefined (a CJS getter the module lexer cannot see); only the default export carries it. */
@@ -151,16 +171,21 @@ async function loadAutoUpdater(): Promise<AppUpdater> {
   return resolved;
 }
 
-async function wire(url: string): Promise<void> {
+async function wire(url: string, signal: AbortSignal): Promise<ReturnType<typeof createUpdateSession> | undefined> {
   let autoUpdater: AppUpdater;
+  let session: ReturnType<typeof createUpdateSession>;
 
   // Covers bringing the machinery up only; a check inside it turns an offline launch into `unsupported` (ONL-1844).
   try {
     autoUpdater = await loadAutoUpdater();
+    if (signal.aborted) return;
 
-    session = createUpdateSession(autoUpdater, machine, isMac() ? electron.autoUpdater : undefined, reportUpdateFailure, undefined, createUpdateRecovery(app.getVersion()));
+    session = createUpdateSession(autoUpdater, machine, isMac() ? electron.autoUpdater : undefined, reportUpdateFailure, undefined, {
+      ...createUpdateRecovery(app.getVersion()), isOnline: () => electron.net.isOnline(),
+    });
     logger.info('enabled', { url });
   } catch (error) {
+    if (signal.aborted) return;
     const message = error instanceof Error ? error.message : String(error);
     logger.warn('could not initialise', { error });
     reportUpdateFailure('check', error);
@@ -169,16 +194,23 @@ async function wire(url: string): Promise<void> {
   }
 
   // `checkForUpdatesAndNotify` adds an OS notification that fires about hourly at our push cadence (ONL-2013).
-  machine.startPeriodicChecks(() => void session?.check());
-  app.on('before-quit', () => machine.stopPeriodicChecks());
+  machine.startPeriodicChecks(() => void session.check());
+  const resume = (): void => { void session.check(); };
+  electron.powerMonitor.on('resume', resume);
+  app.on('will-quit', () => {
+    electron.powerMonitor.removeListener('resume', resume);
+    session.dispose();
+  });
 
   void session.check();
+  return session;
 }
 
 export async function checkForUpdatesNow(): Promise<void> {
-  await wiring;
+  if (lifecycle.phase === 'initializing') await lifecycle.wiring;
 
   const state = machine.current();
+  const session = activeSession();
   if (!session) {
     capture('update_check_unavailable', { reason: state.status === 'unsupported' ? 'unsupported' : 'not_initialized' });
     logger.info('check refused', { reason: state.message ?? 'no updater' });
@@ -189,7 +221,7 @@ export async function checkForUpdatesNow(): Promise<void> {
 }
 
 export function restartToUpdate(): void {
-  const instance = session;
+  const instance = activeSession();
   if (instance === undefined) {
     logger.info('restart refused: no updater');
     return;

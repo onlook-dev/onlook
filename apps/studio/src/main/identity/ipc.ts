@@ -36,9 +36,12 @@ function announceIdentity(identity: StudioIdentity): StudioIdentity {
 export function completeBrowserSignIn(identity: ProviderIdentity): StudioIdentity {
   const persisted = writeIdentity(neutralIdentity(identity));
   announceIdentity(persisted);
+  return persisted;
+}
+
+export function focusAfterSignIn(): void {
   restoreAllMinimized();
   app.focus({ steal: true });
-  return persisted;
 }
 
 export function authState(): AuthState {

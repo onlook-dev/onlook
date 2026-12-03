@@ -94,7 +94,7 @@ test('Help menu rows accept mouse clicks with the left panel collapsed', async (
     await expect(menu).not.toBeVisible();
     await window.keyboard.press('Escape');
     await window.getByTestId(TESTID.canvasHelp).click();
-    await rows.filter({ hasText: 'Introduction' }).click();
+    await rows.filter({ hasText: 'Tutorial' }).click();
     await expect(window.getByTestId(TESTID.tourDialog)).toBeVisible();
     await expect(menu).not.toBeVisible();
     await window.keyboard.press('Escape');
@@ -103,19 +103,23 @@ test('Help menu rows accept mouse clicks with the left panel collapsed', async (
   }
 });
 
-/* This build carries the shipping defaults; the case below it opens one with `STUDIO_FLAGS=sections` (ONL-2661). */
 test('the blank Canvas menu pastes, and offers no Section while the flag is off', async () => {
-  const window = await editorWindow();
-  await pressEmptyCanvas(window);
-  await window.keyboard.press('Shift+S');
-  await pressEmptyCanvas(window);
-  await expect(window.getByTestId(TESTID.canvasSection)).toHaveCount(0);
-  await expect(window.getByTestId(TESTID.canvasTool).getByRole('button', { name: 'Section' })).toHaveCount(0);
-  await pressEmptyCanvas(window, 'right');
-  const menu = canvasMenu(window);
-  await expect(menu.getByRole('menuitem', { name: /^Paste/ })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: /^Section/ })).toHaveCount(0);
-  await window.keyboard.press('Escape');
+  const sectionsOff = await openEditor('-sections');
+  try {
+    const window = await editorPage(sectionsOff);
+    await pressEmptyCanvas(window);
+    await window.keyboard.press('Shift+S');
+    await pressEmptyCanvas(window);
+    await expect(window.getByTestId(TESTID.canvasSection)).toHaveCount(0);
+    await expect(window.getByTestId(TESTID.canvasTool).getByRole('button', { name: 'Section' })).toHaveCount(0);
+    await pressEmptyCanvas(window, 'right');
+    const menu = canvasMenu(window);
+    await expect(menu.getByRole('menuitem', { name: /^Paste/ })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /^Section/ })).toHaveCount(0);
+    await window.keyboard.press('Escape');
+  } finally {
+    await closeStudio(sectionsOff);
+  }
 });
 
 test('with the flag on, a Section can be created, named, and removed without replacing the Canvas menu', async () => {

@@ -1,8 +1,6 @@
-// Auth is the SDK's: it resolves the machine's own Claude Code login.
-
 import { tmpdir } from 'node:os';
 import { isBillingFailure, type AgentConnection, type AgentConnectionStatus, type AgentProbeRequest } from '@studio/events';
-import { userEnv } from '../env/shell-env.js';
+import { claudeChildEnv } from '../claude/env.js';
 import { claudeExecutablePath } from './cli-path.js';
 import { devSwitches } from '../env/dev-switches.js';
 
@@ -61,7 +59,8 @@ function pinnedConnection(): AgentConnection | undefined {
  * a first prompt) and cannot see an invalid login; a bad executable path throws
  * well inside the grace period.
  */
-export async function probeConnection(graceMs = 2_500): Promise<AgentConnection> {
+export async function probeConnection(graceMs = 2_500, signal?: AbortSignal): Promise<AgentConnection> {
+  if (signal?.aborted) return { status: 'unknown' };
   const pinned = pinnedConnection();
   if (pinned) return pinned;
 
@@ -69,9 +68,18 @@ export async function probeConnection(graceMs = 2_500): Promise<AgentConnection>
   const { query } = await import('@anthropic-ai/claude-agent-sdk');
 
   // `userEnvSync()` here answers `cli_missing` under a Finder launch that beats the login-shell capture (ONL-1948).
-  const env = await userEnv();
+  const env = await claudeChildEnv();
+  if (signal?.aborted) return { status: 'unknown' };
 
   const abort = new AbortController();
+  let cancel: (() => void) | undefined;
+  const cancelled = new Promise<AgentConnection>((resolve) => {
+    cancel = () => {
+      abort.abort();
+      resolve({ status: 'unknown' });
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
   // oxlint-disable-next-line eslint/require-yield
   async function* silent(): AsyncGenerator<never> {
     await new Promise<void>((resolve) => {
@@ -110,13 +118,14 @@ export async function probeConnection(graceMs = 2_500): Promise<AgentConnection>
       }
     })();
 
-    return await Promise.race([drained, survived]);
+    return await Promise.race([drained, survived, cancelled]);
   } catch (err) {
     const message = String((err as Error)?.message ?? err);
     return { status: classifyError(message), detail: message };
   } finally {
     if (timer) clearTimeout(timer);
     abort.abort();
+    if (cancel !== undefined) signal?.removeEventListener('abort', cancel);
   }
 }
 

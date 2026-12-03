@@ -5,6 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AppUpdater } from 'electron-updater';
+import type { CancellationToken } from 'builder-util-runtime';
 import type { UpdateState } from '@studio/events';
 import { UpdateMachine } from './machine.js';
 import { createUpdateSession } from './session.js';
@@ -67,13 +68,13 @@ afterEach(() => {
   Object.defineProperty(process, 'platform', realPlatform);
 });
 
-function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => Promise<void>, recovery: Parameters<typeof createUpdateSession>[5] = {}) {
+function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => Promise<void>, recovery: Parameters<typeof createUpdateSession>[5] = {}, isOnline?: () => boolean) {
   const seen: UpdateState[] = [];
   const reports: Array<{ stage: string; error: unknown }> = [];
   const updater = new UpdateFixture();
   const nativeUpdater = new EventEmitter();
   const machine = new UpdateMachine({ emit: (state) => seen.push(state), waitForNativeStage: native });
-  const session = createUpdateSession(updater as unknown as AppUpdater, machine, native ? nativeUpdater : undefined, (stage, error) => { reports.push({ stage, error }); }, wait, recovery);
+  const session = createUpdateSession(updater as unknown as AppUpdater, machine, native ? nativeUpdater : undefined, (stage, error) => { reports.push({ stage, error }); }, wait, { ...recovery, isOnline });
   sessions.push(session);
   const download = async () => {
     const check = session.check();
@@ -85,6 +86,327 @@ function fixture(native = true, wait?: (delay: number, signal: AbortSignal) => P
 }
 
 describe('the real updater event sequence', () => {
+  it('offline checks wait for the online event and coalesce repeated triggers', async () => {
+    let online = false;
+    const test = fixture(false, undefined, {}, () => online);
+    test.updater.hasNothingNewer = true;
+    for (let index = 0; index < 9; index += 1) await test.session.check();
+    expect(test.updater.checks).toBe(0);
+    online = true;
+    await test.session.check();
+    expect(test.updater.checks).toBe(0);
+    await Promise.all([test.session.online(), test.session.online(), test.session.online()]);
+    expect(test.updater.checks).toBe(1);
+    await test.session.online();
+    expect(test.updater.checks).toBe(1);
+    test.session.dispose();
+    await test.session.online();
+    await test.session.check();
+    expect(test.updater.checks).toBe(1);
+  });
+
+  it('waits for online instead of retrying a disconnected check', async () => {
+    const delays: number[] = [];
+    const test = fixture(false, async (delay) => { delays.push(delay); });
+    let attempts = 0;
+    test.updater.checkForUpdates = async () => {
+      attempts += 1;
+      throw new Error('net::ERR_INTERNET_DISCONNECTED');
+    };
+    await test.session.check();
+    await test.session.check();
+    expect(attempts).toBe(1);
+    expect(delays).toEqual([]);
+    test.updater.hasNothingNewer = true;
+    await test.session.online();
+    expect(attempts).toBe(2);
+  });
+  for (const dispose of [false, true]) {
+    it(`remembers an online event before a disconnected check settles${dispose ? ' without reviving a disposed session' : ''}`, async () => {
+      const test = fixture(false);
+      let rejectCheck: (error: Error) => void = () => { throw new Error('Check did not start'); };
+      let attempts = 0;
+      test.updater.checkForUpdates = async () => {
+        attempts += 1;
+        if (attempts === 1) await new Promise<never>((_resolve, reject) => { rejectCheck = reject; });
+        return { isUpdateAvailable: false, updateInfo: { version: test.updater.version } };
+      };
+      const checking = test.session.check();
+      await test.session.online();
+      if (dispose) test.session.dispose();
+      rejectCheck(new Error('net::ERR_INTERNET_DISCONNECTED'));
+      await checking;
+      expect(attempts).toBe(dispose ? 1 : 2);
+      await test.session.online();
+      expect(attempts).toBe(dispose ? 1 : 2);
+    });
+  }
+  for (const message of ['net::ERR_CONNECTION_RESET', 'net::ERR_CONNECTION_CLOSED', 'net::ERR_CONNECTION_ABORTED', 'net::ERR_NETWORK_CHANGED', 'net::ERR_TIMED_OUT', 'net::ERR_CONNECTION_TIMED_OUT (-118)', 'net::ERR_CONTENT_LENGTH_MISMATCH (-1)', 'socket hang up']) {
+    it(`finishes an interrupted update download after ${message}`, async () => {
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => { delays.push(delay); });
+      let attempts = 0;
+      test.updater.downloadUpdate = async () => {
+        attempts += 1;
+        if (attempts < 3) {
+          const error = new Error(message);
+          test.updater.emit('error', error);
+          throw error;
+        }
+        test.updater.emit('update-downloaded', { version: test.updater.version });
+        return [];
+      };
+      await test.session.check();
+      test.nativeUpdater.emit('update-downloaded');
+      expect(attempts).toBe(3);
+      expect(delays).toEqual([1000, 2000]);
+      expect(test.updater.checks).toBe(1);
+      expect(test.reports).toEqual([]);
+      expect(test.machine.current()).toEqual({ status: 'downloaded', version: '1.2.3' });
+    });
+  }
+
+  for (const code of ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE']) {
+    it(`bounds ${code} retries and releases the run for a later successful check`, async () => {
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => { delays.push(delay); });
+      let attempts = 0;
+      test.updater.downloadUpdate = async () => {
+        attempts += 1;
+        const error = Object.assign(new Error('connection lost'), { code });
+        test.updater.emit('error', error);
+        throw error;
+      };
+      await test.session.check();
+      expect(attempts).toBe(3);
+      expect(delays).toEqual([1000, 2000]);
+      expect(test.reports.map((report) => report.stage)).toEqual(['download']);
+      test.updater.downloadUpdate = async () => {
+        test.updater.emit('update-downloaded', { version: test.updater.version });
+        return [];
+      };
+      await test.session.check();
+      test.nativeUpdater.emit('update-downloaded');
+      expect(test.machine.current().status).toBe('downloaded');
+    });
+  }
+
+  it('never reports a download percent that goes backwards across a retry', async () => {
+    const test = fixture(true, async () => {});
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      test.updater.emit('download-progress', { percent: attempts === 1 ? 64 : 3 });
+      if (attempts === 1) {
+        const error = new Error('net::ERR_CONTENT_LENGTH_MISMATCH (-1)');
+        test.updater.emit('error', error);
+        throw error;
+      }
+      test.updater.emit('download-progress', { percent: 97 });
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    await test.session.check();
+    test.nativeUpdater.emit('update-downloaded');
+    const percents = test.seen.flatMap((state) => state.status === 'downloading' ? [state.percent] : []);
+    expect(percents).toEqual([64, 64, 97]);
+    expect(test.machine.current().status).toBe('downloaded');
+  });
+
+  for (const message of ['net::ERR_NAME_NOT_RESOLVED', 'net::ERR_CERT_AUTHORITY_INVALID', 'ERR_UPDATER_INVALID_SIGNATURE', 'ENOSPC', 'OSStatus error -60005.']) {
+    it(`does not retry a permanent download failure: ${message}`, async () => {
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => { delays.push(delay); });
+      let attempts = 0;
+      test.updater.downloadUpdate = async () => {
+        attempts += 1;
+        throw new Error(message);
+      };
+      await test.session.check();
+      expect(attempts).toBe(1);
+      expect(delays).toEqual([]);
+      expect(test.reports).toHaveLength(1);
+    });
+  }
+
+  it('does not retry a signature rejection that carries its code instead of its message', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      throw Object.assign(new Error('New version 1.2.3 is not signed by the application owner: certificate mismatch'), { code: 'ERR_UPDATER_INVALID_SIGNATURE' });
+    };
+    await test.session.check();
+    expect(attempts).toBe(1);
+    expect(delays).toEqual([]);
+    expect(test.reports).toHaveLength(1);
+  });
+
+  it('fails a checksum mismatch at once even when a truncated download was retried', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    const truncated = new Error('net::ERR_CONTENT_LENGTH_MISMATCH (-1)');
+    const mismatch = new Error('sha512 checksum mismatch, expected 7dfc1a, got 2b90e4');
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      const error = attempts === 1 ? truncated : mismatch;
+      test.updater.emit('error', error);
+      throw error;
+    };
+    await test.session.check();
+    expect(attempts).toBe(2);
+    expect(delays).toEqual([1000]);
+    expect(test.reports.map((report) => report.stage)).toEqual(['download']);
+    expect(test.reports[0]?.error).toBe(mismatch);
+    expect(test.machine.current()).toEqual({ status: 'idle' });
+  });
+
+  it('finishes an interrupted update check after net::ERR_CONNECTION_TIMED_OUT', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    const feed = test.updater.checkForUpdates;
+    let attempts = 0;
+    test.updater.checkForUpdates = async () => {
+      attempts += 1;
+      if (attempts < 3) {
+        const error = new Error('net::ERR_CONNECTION_TIMED_OUT (-118)');
+        test.updater.emit('error', error);
+        throw error;
+      }
+      return feed();
+    };
+    test.updater.downloadUpdate = async () => {
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    await test.session.check();
+    test.nativeUpdater.emit('update-downloaded');
+    expect(attempts).toBe(3);
+    expect(delays).toEqual([1000, 2000]);
+    expect(test.reports).toEqual([]);
+    expect(test.machine.current()).toEqual({ status: 'downloaded', version: '1.2.3' });
+  });
+
+  it('keeps one download owner while a reset retry waits and adopts an explicit check', async () => {
+    let release: (() => void) | undefined;
+    const test = fixture(true, async () => { await new Promise<void>((resolve) => { release = resolve; }); });
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new Error('net::ERR_CONNECTION_RESET');
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    const check = test.session.check();
+    await settle();
+    await test.session.check(true);
+    await test.session.check();
+    expect(test.updater.checks).toBe(1);
+    expect(attempts).toBe(1);
+    release?.();
+    await check;
+    test.nativeUpdater.emit('update-downloaded');
+    expect(attempts).toBe(2);
+    expect(test.machine.current().status).toBe('downloaded');
+    expect(test.reports).toEqual([]);
+  });
+
+  it('cancels the active download and ignores its late events and result after disposal', async () => {
+    const test = fixture();
+    let token: CancellationToken | undefined;
+    let finish: (() => void) | undefined;
+    test.updater.downloadUpdate = async (cancellation?: CancellationToken) => {
+      token = cancellation;
+      await new Promise<void>((resolve) => { finish = resolve; });
+      test.updater.emit('download-progress', { percent: 99 });
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      return [];
+    };
+    const check = test.session.check();
+    await settle();
+    test.session.dispose();
+    const seen = test.seen.length;
+    expect(token?.cancelled).toBe(true);
+    finish?.();
+    await check;
+    await test.session.check(true);
+    expect(test.seen).toHaveLength(seen);
+    expect(test.reports).toEqual([]);
+    expect(test.updater.checks).toBe(1);
+  });
+
+  it('does not download a stale feed result after disposal', async () => {
+    const test = fixture();
+    test.updater.pauseCheck = true;
+    const check = test.session.check();
+    await settle();
+    test.session.dispose();
+    const seen = test.seen.length;
+    test.updater.finishCheck?.();
+    await check;
+    expect(test.updater.downloads).toEqual([]);
+    expect(test.seen).toHaveLength(seen);
+    expect(test.reports).toEqual([]);
+  });
+
+  it('does not retry a reset during native preparation', async () => {
+    const delays: number[] = [];
+    const test = fixture(true, async (delay) => { delays.push(delay); });
+    let attempts = 0;
+    test.updater.downloadUpdate = async () => {
+      attempts += 1;
+      test.updater.emit('update-downloaded', { version: test.updater.version });
+      const error = new Error('net::ERR_CONNECTION_RESET');
+      test.updater.emit('error', error);
+      throw error;
+    };
+    await test.session.check();
+    expect(delays).toEqual([]);
+    expect(attempts).toBe(1);
+    expect(test.reports.map((report) => report.stage)).toEqual(['install']);
+  });
+
+  for (const stage of ['check', 'download'] as const) {
+    it(`keeps a repeated ${stage} error quiet during backoff when the retry recovers`, async () => {
+      const error = new Error('net::ERR_CONNECTION_RESET');
+      const delays: number[] = [];
+      const test = fixture(true, async (delay) => {
+        delays.push(delay);
+        test.updater.emit('error', error);
+      });
+      let attempts = 0;
+      if (stage === 'check') {
+        const check = test.updater.checkForUpdates;
+        test.updater.checkForUpdates = async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            test.updater.emit('error', error);
+            throw error;
+          }
+          return check();
+        };
+      } else {
+        const download = test.updater.downloadUpdate;
+        test.updater.downloadUpdate = async () => {
+          attempts += 1;
+          if (attempts === 1) {
+            test.updater.emit('error', error);
+            throw error;
+          }
+          return download();
+        };
+      }
+      await test.download();
+      test.nativeUpdater.emit('update-downloaded');
+      expect(attempts).toBe(2);
+      expect(delays).toEqual([1000]);
+      expect(test.reports).toEqual([]);
+      expect(test.machine.current().status).toBe('downloaded');
+    });
+  }
+
   for (const platform of ['win32', 'darwin', 'linux'] as const) {
     it(`restarts with ${platform === 'win32' ? 'silent installation and relaunch' : 'unchanged installer defaults'} on ${platform}`, async () => {
       Object.defineProperty(process, 'platform', { ...realPlatform, value: platform });

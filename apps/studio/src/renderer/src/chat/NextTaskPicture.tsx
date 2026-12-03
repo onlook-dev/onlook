@@ -9,12 +9,12 @@ const TILE_WIDTH = 72;
 const TILE_HEIGHT = 56;
 const TILE: CSSProperties = {
   width: TILE_WIDTH,
-  height: TILE_HEIGHT,
+  height: '100%',
+  minHeight: TILE_HEIGHT,
   flexShrink: 0,
   position: 'relative',
   overflow: 'hidden',
-  borderRadius: 'var(--radius-element)',
-  border: 'var(--border-width) solid var(--color-border)',
+  borderInlineStart: 'var(--border-width) solid var(--color-border)',
   background: 'var(--studio-illo-surface-sunken)',
 };
 const CLIP: CSSProperties = { display: 'block', width: '100%', height: '100%', objectFit: 'cover' };
@@ -100,14 +100,15 @@ export function NextTaskPicture({ picture, read }: { picture: Picture; read: Pic
 let appLoads: PictureLoads | undefined;
 
 export function appPictureLoads(): PictureLoads {
-  appLoads ??= createPictureLoads({ resolve: resolveImage, peek: peekImage });
+  appLoads ??= createPictureLoads({ resolve: resolveImage, peek: peekImage, retain: resolveImage.retain, subscribeClear: resolveImage.subscribe });
   return appLoads;
 }
 
 export function useNextTaskPictures(loads: PictureLoads, items: readonly TranscriptItem[], isStreaming: boolean): NextTaskPictures {
   const cards = useMemo(() => placeNextTasks(items, isStreaming), [items, isStreaming]);
-  useEffect(() => loads.track(clipsToTrack(cards)), [loads, cards]);
   const version = useSyncExternalStore(loads.subscribe, loads.version);
+  useEffect(() => loads.track(clipsToTrack(cards)), [loads, cards, version]);
+  useEffect(() => () => loads.track([]), [loads]);
   return useMemo(
     () => ({
       draw: (task) => (task.picture === undefined ? null : <NextTaskPicture picture={task.picture} read={loads.read} />),

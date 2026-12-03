@@ -43,6 +43,36 @@ async function listen(host: string): Promise<{ port: number; close: () => Promis
 // A macrotask: `Promise.resolve()` never yields to the timers the tests wait on, and the suite spins forever.
 const immediately = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
+it('pauses hidden servers, refreshes on reveal, and observes owned child exits once', async () => {
+  let probes = 0;
+  let answered = true;
+  let owned = false;
+  const monitor = new ServerMonitor({
+    emit() {}, identify: resolvesNoIdentity, adjudicate: () => 'ours',
+    owned: () => owned,
+    timing: { runningMs: 5, runningFailures: 1, recoveryAttempts: 2 },
+    probe: async () => { probes += 1; return answered; },
+  });
+  try {
+    monitor.watch(4000);
+    await waitFor(() => monitor.state?.status === 'running', 'initial probe');
+    monitor.setVisible(false);
+    const hidden = probes;
+    await Bun.sleep(30);
+    expect(probes).toBe(hidden);
+    owned = true;
+    monitor.setVisible(true);
+    await Bun.sleep(30);
+    expect(probes).toBe(hidden);
+    answered = false;
+    monitor.childExited();
+    await waitFor(() => monitor.state?.status === 'stopped', 'child exit');
+    expect(probes).toBe(hidden + 1);
+    await Bun.sleep(40);
+    expect(probes).toBe(hidden + 1);
+  } finally { monitor.stop(false); }
+});
+
 it('slows running server probes in the background and notices a stopped server promptly on focus', async () => {
   const activity = createWorkActivity();
   activity.update({ focused: false });
@@ -66,6 +96,70 @@ it('slows running server probes in the background and notices a stopped server p
   } finally {
     monitor.stop(false);
   }
+});
+
+it('an owned child exiting before readiness ends startup and rejects its stale probe', async () => {
+  let finish!: (answered: boolean) => void;
+  let probes = 0;
+  const monitor = new ServerMonitor({
+    emit() {}, identify: resolvesNoIdentity, adjudicate: () => 'ours', owned: () => true,
+    probe: () => { probes += 1; return probes === 1 ? new Promise<boolean>((resolve) => { finish = resolve; }) : Promise.resolve(false); },
+  });
+  try {
+    monitor.watch(4000);
+    expect(monitor.state?.status).toBe('starting');
+    monitor.childExited();
+    await waitFor(() => monitor.state?.status === 'stopped', 'early child exit');
+    finish(true);
+    await immediately();
+    expect(monitor.state?.status).toBe('stopped');
+    expect(probes).toBe(2);
+  } finally { monitor.stop(false); }
+});
+
+it('a visibility change cannot cancel an owned child exit measurement', async () => {
+  let exited!: (answered: boolean) => void;
+  let probes = 0;
+  const monitor = new ServerMonitor({
+    emit() {}, identify: resolvesNoIdentity, adjudicate: () => 'ours', owned: () => true,
+    probe: () => {
+      probes += 1;
+      return probes === 1 ? Promise.resolve(true) : new Promise<boolean>((resolve) => { exited = resolve; });
+    },
+  });
+  try {
+    monitor.watch(4000);
+    await waitFor(() => monitor.state?.status === 'running', 'initial owned server');
+    monitor.childExited();
+    monitor.setVisible(false);
+    exited(false);
+    await waitFor(() => monitor.state?.status === 'stopped', 'exit while hiding');
+    expect(probes).toBe(2);
+  } finally { monitor.stop(false); }
+});
+
+it('a replacement server rejects a late child exit measurement', async () => {
+  let completeExit!: (answered: boolean) => void;
+  let probes = 0;
+  const monitor = new ServerMonitor({
+    emit() {}, identify: resolvesNoIdentity, adjudicate: () => 'ours', owned: () => true,
+    probe: () => {
+      probes += 1;
+      return probes === 2 ? new Promise<boolean>((resolve) => { completeExit = resolve; }) : Promise.resolve(true);
+    },
+  });
+  try {
+    monitor.watch(4000);
+    await waitFor(() => monitor.state?.status === 'running', 'initial owned server');
+    monitor.childExited();
+    monitor.watch(5000);
+    await waitFor(() => monitor.state?.status === 'running' && monitor.state.port === 5000, 'replacement owned server');
+    completeExit(false);
+    await immediately();
+    expect(monitor.state?.status).toBe('running');
+    expect(monitor.state?.port).toBe(5000);
+    expect(probes).toBe(3);
+  } finally { monitor.stop(false); }
 });
 
 it('cancels adaptive waits when the watched server is replaced or stopped', async () => {

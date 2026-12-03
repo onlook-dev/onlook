@@ -15,10 +15,9 @@ test('a pending invitation still offers dismissal and notification setup', () =>
   expect(markup).toContain('data-testid="notification-enable"');
 });
 
-test('a Project imported from GitHub is named by its repository, with the repository picture', () => {
+test('a Project imported from GitHub is named as its Tab is, with the repository picture', () => {
   const markup = renderToStaticMarkup(<>{noticeBody({ kind: 'finished', name: 'slate-swift', repository: 'onlook-dev/test' })}</>);
-  expect(markup).toContain(t('notifications.event.finished', { name: 'onlook-dev/test' }));
-  expect(markup).not.toContain('slate-swift');
+  expect(markup).toContain(t('notifications.event.finished', { name: 'slate-swift' }));
   expect(markup).toContain('https://avatars.githubusercontent.com/onlook-dev?s=40');
 });
 
@@ -29,4 +28,10 @@ test('a Project with no repository keeps its own name and shows no picture', () 
 
 test('the kill switch keeps a pending invitation out of the chat (ONL-2995)', () => {
   expect(renderToStaticMarkup(<NotificationInvitation preference={{ ...DEFAULT_NOTIFICATIONS, invitation: 'pending' }} onAction={() => undefined} isHidden />)).toBe('');
+});
+
+test('a ready Project is still named by its repository', () => {
+  const markup = renderToStaticMarkup(<>{noticeBody({ kind: 'ready', name: 'slate-swift', repository: 'onlook-dev/test' })}</>);
+  expect(markup).toContain('onlook-dev/test');
+  expect(markup).not.toContain('slate-swift');
 });

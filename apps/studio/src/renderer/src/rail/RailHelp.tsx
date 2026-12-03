@@ -10,11 +10,12 @@ import { useHelpMenu } from './helpMenuRows.js';
 /** Help in the rail's foot. The canvas keeps its own door for when the rail is not drawn (`canvas/cornerPlacement.ts`). */
 export function RailHelp(): React.JSX.Element {
   const menu = useHelpMenu('end');
+  const { triggerRef } = menu;
   return (
     <>
       <Tooltip content={t('rail.help')} placement="end">
         <IconButton
-          ref={menu.triggerRef}
+          ref={triggerRef}
           variant="ghost"
           size="lg"
           label={t('rail.help')}

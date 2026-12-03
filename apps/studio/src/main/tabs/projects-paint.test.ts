@@ -23,7 +23,7 @@ function projectsHost(visible = true, hasSpare = true) {
     spare: { take: mock(() => hasSpare ? spare : undefined), schedule: mock() },
     newView: mock((attach = true) => { attached = attach; return view; }), observeHealth: mock(), layout: mock(),
     revealWhenPainted: mock(), activate: mock(), persistWindows: mock(),
-    slots: { forget: mock(), forTab: mock(() => []) }, cooling: { forget: mock(), touch: mock() },
+    slots: { adopt: mock(), rekey: mock(), forget: mock(), forTab: mock(() => []) }, cooling: { forget: mock(), touch: mock() },
     raiseChrome: mock(), broadcastTabs: mock(), followSettingsRequest: mock(),
     assign: mock(), expand: mock(), pushSlots: mock(), pushOnScreen: mock(), hasReachedProduct: () => true,
   });

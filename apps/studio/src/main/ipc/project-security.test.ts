@@ -4,12 +4,12 @@ import { mkdtempSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ipcMain, webContents } from 'electron';
-import { IPC_INVOKE, IPC_SEND } from '@studio/events';
+import { IPC_EMIT, IPC_INVOKE, IPC_SEND, type ComposerDraft } from '@studio/events';
 import { protectAppContents, setViewSource } from '../window/host.js';
 import { views, workspaceOf } from '../tabs/views.js';
 import { registerLocationHandlers } from '../location/index.js';
-import { registerDraftsHandlers } from '../drafts/index.js';
-import { readComposerDraft, writeComposerDraft, resetComposerDraftsCache } from '../drafts/state.js';
+import { flushComposerDrafts, registerDraftsHandlers } from '../drafts/index.js';
+import { forgetComposerDraft, readComposerDraft, writeComposerDraft, resetComposerDraftsCache } from '../drafts/state.js';
 import { canvasDocIdFor, resetCanvasRegistryCache } from '../canvas/registry.js';
 import { registerCanvasHandlers } from '../canvas/index.js';
 import { readCanvasPageCameras } from '../canvas/camera.js';
@@ -22,7 +22,7 @@ const invokes = new Map<string, Parameters<typeof ipcMain.handle>[1]>();
 const sends = new Map<string, Parameters<typeof ipcMain.on>[1]>();
 const invokeRegistration = spyOn(ipcMain, 'handle').mockImplementation((channel, listener) => { invokes.set(channel, listener); });
 const sendRegistration = spyOn(ipcMain, 'on').mockImplementation((channel, listener) => { sends.set(channel, listener); return ipcMain; });
-const tab = Object.assign(new EventEmitter(), { id: 81, mainFrame: {}, isDestroyed: () => false }) as unknown as Electron.WebContents;
+const tab = Object.assign(new EventEmitter(), { id: 81, mainFrame: {}, isDestroyed: () => false, isCrashed: () => false, send: () => {} }) as unknown as Electron.WebContents;
 const event = { sender: tab, senderFrame: tab.mainFrame } as Electron.IpcMainInvokeEvent;
 const sendEvent = event as Electron.IpcMainEvent;
 const savedState = process.env['STUDIO_STATE_ROOT'];
@@ -104,13 +104,88 @@ test('publication Code mapping refuses another Project Canvas document', async (
 });
 
 test('publication drafts refuse another Project text and writes', async () => {
-  registerDraftsHandlers();
+  const prepared: string[] = [];
+  registerDraftsHandlers((cwd) => { prepared.push(cwd); });
   writeComposerDraft(other, { text: 'foreign draft', images: [] });
   expect(await invokes.get(IPC_INVOKE.draftState)!(event, { cwd: other })).toEqual({ text: '', images: [] });
   sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: other, draft: { text: 'replaced', images: [] } });
   expect(readComposerDraft(other).text).toBe('foreign draft');
+  expect(prepared).toEqual([]);
   sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: own, draft: { text: 'own draft', images: [] } });
   expect(readComposerDraft(own).text).toBe('own draft');
+  expect(prepared).toEqual([own]);
+});
+
+test('draft preparation ignores empty saves, unchanged drafts and repeated teardown flushes', async () => {
+  const prepared: string[] = [];
+  registerDraftsHandlers((cwd) => { prepared.push(cwd); });
+  const save = (draft: ComposerDraft): void => { sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: own, draft }); };
+  save({ text: '', images: [] });
+  save({ text: '', images: [], skills: [], artifacts: [] });
+  expect(prepared).toEqual([]);
+  writeComposerDraft(own, { text: 'Restored draft', images: [] });
+  save({ text: 'Restored draft', images: [], skills: [], artifacts: [] });
+  expect(prepared).toEqual([]);
+  save({ text: 'Changed draft', images: [] });
+  expect(prepared).toEqual([own]);
+  const flushing = spyOn(tab, 'send').mockImplementation((channel, payload) => {
+    expect(channel).toBe(IPC_EMIT.draftFlushRequested);
+    save({ text: 'Changed draft', images: [] });
+    sends.get(IPC_SEND.draftFlushed)!(sendEvent, payload);
+  });
+  try {
+    for (let flush = 0; flush < 3; flush += 1) await flushComposerDrafts(tab);
+    expect(flushing).toHaveBeenCalledTimes(3);
+  } finally { flushing.mockRestore(); }
+  expect(prepared).toEqual([own]);
+  save({ text: '', images: [] });
+  save({ text: '', images: [] });
+  expect(readComposerDraft(own)).toEqual({ text: '', images: [] });
+  expect(prepared).toEqual([own]);
+});
+
+test.each([
+  ['text', { text: 'Change the layout', images: [] }],
+  ['image', { text: '', images: [{ id: 'draft-image', mediaType: 'image/png' }] }],
+  ['file', { text: '', images: [{ kind: 'file', id: 'draft-file', mediaType: 'text/plain', name: 'notes.txt', originalSize: 12 }] }],
+  ['skill', { text: '', images: [], skills: [{ kind: 'skill', name: 'design', description: 'Review the layout', agent: 'claude' }] }],
+  ['artifact', { text: '', images: [], artifacts: [{ kind: 'artifact', artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Layout', pagePath: 'pages/index.html' }] }],
+] satisfies [string, ComposerDraft][])('a changed own %s draft prepares only after saving', (_kind, draft) => {
+  const prepared: string[] = [];
+  registerDraftsHandlers((cwd) => {
+    expect(readComposerDraft(cwd)).toEqual(draft);
+    prepared.push(cwd);
+  });
+  sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: other, draft });
+  expect(prepared).toEqual([]);
+  sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: own, draft });
+  expect(prepared).toEqual([own]);
+  sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: own, draft: structuredClone(draft) });
+  expect(prepared).toEqual([own]);
+});
+
+test.each([
+  ['image', { text: 'Keep the text', images: [{ id: 'first-image', mediaType: 'image/png' }] }, { text: 'Keep the text', images: [{ id: 'second-image', mediaType: 'image/png' }] }],
+  ['skill', { text: 'Keep the text', images: [], skills: [{ kind: 'skill', name: 'design', description: 'Review the layout', agent: 'claude' }] }, { text: 'Keep the text', images: [], skills: [{ kind: 'skill', name: 'review', description: 'Review the page', agent: 'claude' }] }],
+  ['artifact', { text: 'Keep the text', images: [], artifacts: [{ kind: 'artifact', artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Layout', pagePath: 'pages/index.html' }] }, { text: 'Keep the text', images: [], artifacts: [{ kind: 'artifact', artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Layout', pagePath: 'pages/details.html' }] }],
+] satisfies [string, ComposerDraft, ComposerDraft][])('changing only a draft %s reference prepares the owning Project', (_kind, previous, draft) => {
+  writeComposerDraft(own, previous);
+  const prepared: string[] = [];
+  registerDraftsHandlers((cwd) => { prepared.push(cwd); });
+  sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: own, draft });
+  expect(prepared).toEqual([own]);
+  expect(readComposerDraft(own)).toEqual(draft);
+  sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: own, draft: structuredClone(draft) });
+  expect(prepared).toEqual([own]);
+});
+
+test('a draft write ignored after Project removal cannot prepare a process', () => {
+  const prepared: string[] = [];
+  registerDraftsHandlers((cwd) => { prepared.push(cwd); });
+  forgetComposerDraft(own);
+  sends.get(IPC_SEND.draftSave)!(sendEvent, { cwd: own, draft: { text: 'A late edit', images: [] } });
+  expect(readComposerDraft(own)).toEqual({ text: '', images: [] });
+  expect(prepared).toEqual([]);
 });
 
 test('publication Canvas camera writes require the asking Tab document', () => {

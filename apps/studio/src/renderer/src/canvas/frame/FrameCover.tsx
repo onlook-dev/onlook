@@ -5,9 +5,9 @@ import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { displayUrl, localPort } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
-import { SendArrowIcon, WindowGlyph } from '../../icons/glyphs.js';
+import { WindowGlyph } from '../../icons/glyphs.js';
 import { BreathingGround } from './BreathingGround.js';
-import type { CoverAction, CoverState } from './coverState.js';
+import { COMPACT_ACTION_MIN, recoveryAction, type CoverAction, type CoverState } from './coverState.js';
 import { loadFailureCopy, type FrameLoadFailure } from './loadFailure.js';
 
 /** Read from the frame's size on screen; below `full` these are the container thresholds in `styles.css`. */
@@ -28,7 +28,7 @@ function coverGrowth(width: number, height: number): number {
   return Math.min(GROW_MAX, Math.max(1, Math.min(width / GROW_FROM.width, height / GROW_FROM.height)));
 }
 
-const HEADING = { full: 1, plain: 2, short: 3 } as const;
+const HEADING = { full: 2, plain: 3, short: 4 } as const;
 const COLUMN = 380;
 
 /** A Frame's type icon, as the Designs list draws it, for every state (ONL-2960). */
@@ -47,6 +47,7 @@ const TITLE: Record<CoverState, StringKey> = {
   stopped: 'frame.covers.stopped.title',
   nothing: 'frame.covers.nothing.title',
   'page-failed': 'frame.covers.pageFailed.title',
+  'page-crashed': 'frame.covers.pageCrashed.title',
   'own-server': 'frame.covers.ownServer.title',
   'port-taken': 'frame.covers.portTaken.title',
   container: 'frame.covers.container.title',
@@ -55,6 +56,7 @@ const TITLE: Record<CoverState, StringKey> = {
 const BODY: Partial<Record<CoverState, StringKey>> = {
   stopped: 'frame.covers.stopped.body',
   nothing: 'frame.covers.nothing.body',
+  'page-crashed': 'frame.covers.pageCrashed.body',
   'own-server': 'frame.covers.ownServer.body',
   'port-taken': 'frame.covers.portTaken.body',
   container: 'frame.covers.container.body',
@@ -94,6 +96,11 @@ function actionLabel(action: CoverAction, homeUrl: string): string {
   return action === 'back' ? t('frame.health.failed.back', { home: hostOf(homeUrl) }) : t(ACTION[action]);
 }
 
+/** The press belongs to the action; the Canvas shortcut behind it must not answer the same key (ONL-3412). */
+function stopActionKeys(event: React.KeyboardEvent): void {
+  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+}
+
 export interface FrameCoverProps {
   cover: CoverState;
   actions: readonly CoverAction[];
@@ -118,6 +125,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
   const body = showsBody && !askFailed ? bodyText(cover, url, homeUrl, failure) : undefined;
   const shown = actions.slice(0, band === 'short' ? 1 : undefined);
   const isSmall = band === 'title' || band === 'art';
+  const compactAction = recoveryAction(actions);
   const grown = grow === 1 ? {} : { zoom: grow };
   const heading = <Heading level={HEADING[isSmall ? 'short' : band]} color="inherit" style={{ textWrap: 'balance' }}>{title}</Heading>;
   return (
@@ -128,7 +136,11 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
       style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', background: 'var(--color-background-card)' }}
     >
       {isSmall ? (
-        <SmallMark band={band} />
+        compactAction !== undefined && width >= COMPACT_ACTION_MIN.width && height >= COMPACT_ACTION_MIN.height ? (
+          <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
+            <Button className="nodrag nopan" style={{ pointerEvents: 'auto' }} variant="outline" size="sm" label={actionLabel(compactAction, homeUrl)} onClick={(event) => { event.stopPropagation(); onAction(compactAction); }} onKeyDown={stopActionKeys} data-action={compactAction} />
+          </div>
+        ) : <SmallMark band={band} />
       ) : isStarting(cover) ? (
         <BreathingGround
           width={width}
@@ -161,10 +173,11 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
                 className="nodrag nopan"
                 style={{ maxWidth: COLUMN, pointerEvents: 'auto' }}
                 onClick={(event) => event.stopPropagation()}
+                onKeyDown={stopActionKeys}
               >
                 {shown.map((action) =>
                   action === 'ask-agent' ? (
-                    <Button key={action} variant="ghost" size="md" label={actionLabel(action, homeUrl)} endContent={<SendArrowIcon />} isDisabled={isAsking} onClick={() => onAction(action)} data-action={action} />
+                    <Button key={action} variant="outline" size="md" label={actionLabel(action, homeUrl)} isDisabled={isAsking} onClick={() => onAction(action)} data-action={action} />
                   ) : (
                     <Button key={action} variant="outline" size="md" label={actionLabel(action, homeUrl)} onClick={() => onAction(action)} data-action={action} />
                   ),

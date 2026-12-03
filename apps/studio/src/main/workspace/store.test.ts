@@ -30,6 +30,7 @@ const {
   workspaceHeldOrigin,
   workspacePathFor,
   heldWorkspaceAt,
+  refreshWorkspaceAvailability,
 } = await import('./store.js');
 
 afterAll(() => {
@@ -63,6 +64,41 @@ const tmpIsSymlinked = realpathSync.native(tmpdir()) !== tmpdir();
 if (!tmpIsSymlinked) {
   console.warn('[workspace store] tmpdir() is already canonical here — skipping the two-spellings cases; their premise only exists on macOS');
 }
+
+describe('cached Project availability', () => {
+  it('retains the missing flag between broadcasts and refreshes it on demand', async () => {
+    const { root } = useOwnWorkspaceRoot('availability-refresh');
+    const path = join(root, 'project');
+    mkdirSync(path);
+    rememberProject(record(path));
+    expect(listWorkspaces()[0]!.projects[0]!.missing).toBe(false);
+    rmSync(path, { recursive: true });
+    expect(listWorkspaces()[0]!.projects[0]!.missing).toBe(false);
+    expect(await refreshWorkspaceAvailability()).toBe(true);
+    expect(listWorkspaces()[0]!.projects[0]!.missing).toBe(true);
+  });
+
+  it('rejects stale refresh results after a newer refresh or Project registration', async () => {
+    const { root } = useOwnWorkspaceRoot('availability-owner');
+    const path = join(root, 'project');
+    mkdirSync(path);
+    rememberProject(record(path));
+    let finish!: (exists: boolean) => void;
+    const held = new Promise<boolean>((resolve) => { finish = resolve; });
+    const first = refreshWorkspaceAvailability(() => held);
+    await refreshWorkspaceAvailability(async () => true);
+    finish(false);
+    expect(await first).toBe(false);
+    expect(listWorkspaces()[0]!.projects[0]!.missing).toBe(false);
+    let complete!: (exists: boolean) => void;
+    const pending = new Promise<boolean>((resolve) => { complete = resolve; });
+    const second = refreshWorkspaceAvailability(() => pending);
+    rememberProject(record(path));
+    complete(false);
+    expect(await second).toBe(false);
+    expect(listWorkspaces()[0]!.projects[0]!.missing).toBe(false);
+  });
+});
 
 describe('held repository ownership survives the founding Project', () => {
   for (const heldOrigin of ['blank', 'copied'] as const) {

@@ -66,6 +66,16 @@ function imageMarkup(name?: string): string {
 }
 
 describe('a submitted image chip (ONL-2549)', () => {
+  it('keeps the preview trigger in the keyboard tab order', () => {
+    expect(imageMarkup('Reference')).toContain('<button type="button" style="display:inline-flex;flex:none;');
+  });
+
+  it('shows a cached preview immediately on remount', () => {
+    const resolveImage = Object.assign(() => Promise.resolve('blob:ready'), { peek: () => 'blob:ready' });
+    const html = renderToStaticMarkup(<SubmittedAttachments attachments={[{ id: 'image', mediaType: 'image/png' }]} resolveImage={resolveImage} imageLabel="Image" imageAlt="Page preview" imageUnavailable="Image unavailable" />);
+    expect(html).toContain('src="blob:ready"');
+  });
+
   it('names the image its composer named, rather than the generic label', () => {
     const html = imageMarkup('reference.png');
     expect(html).toContain('reference.png');
@@ -85,7 +95,8 @@ describe('a submitted frame chip', () => {
     expect(html.indexOf('Home')).toBeGreaterThan(html.lastIndexOf('data-accent="artifact"'));
   });
 
-  it('stays on the default accent when the app does not answer', () => {
-    expect(markup()).not.toContain('data-accent');
+  it('takes the canvas accent when the app does not say it is an artifact', () => {
+    expect(markup()).toContain('data-accent="canvas"');
+    expect(markup()).not.toContain('data-accent="artifact"');
   });
 });

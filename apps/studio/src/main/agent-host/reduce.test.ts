@@ -592,7 +592,10 @@ describe('a streamed tool_use block (ONL-2142)', () => {
     const refined = emitted[2];
     if (refined?.type !== 'tool.update') throw new Error('shape');
     expect(refined.status).toBe('in_progress');
-    expect(refined.input).toEqual(input);
+    expect(refined.input).toEqual({ file_path: input.file_path });
+    log.endTool('toolu_w', 'completed');
+    const end = emitted.at(-1);
+    expect(end?.type === 'tool.end' ? end.additions : undefined).toBe(1);
 
     handleSdkMessage(log, {
       type: 'user',

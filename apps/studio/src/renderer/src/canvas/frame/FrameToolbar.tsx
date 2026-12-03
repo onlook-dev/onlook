@@ -1,8 +1,9 @@
-import { memo, useState, type RefObject } from 'react';
+import { memo, useEffect, useState, type RefObject } from 'react';
 import type { WebviewTag } from 'electron';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { HStack } from '@astryxdesign/core/Layout';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { Text } from '@astryxdesign/core/Text';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { Divider } from '@astryxdesign/core/Divider';
@@ -36,9 +37,18 @@ interface FrameToolbarProps {
   isAccented: boolean;
   /** Only the one selected frame carries controls; the rest show their name. */
   hasControls: boolean;
+  /** A frame showing a recovery cover keeps Reload at every zoom: its cover runs out of room for a button of its own (ONL-3415). */
+  needsRecovery: boolean;
   onRefresh: (bypassCache: boolean) => void;
+  /** Stable, or the memo below stops holding: the node keeps the bar while the address is open (ONL-3413). */
+  onAddressEditChange: (isEditing: boolean) => void;
   refreshNonce: number;
 }
+
+/** The draft stays here, so a keystroke re-renders the bar and not the Frame. */
+type AddressEdit = { phase: 'resting' } | { phase: 'editing'; draft: string };
+
+const RESTING: AddressEdit = { phase: 'resting' };
 
 export const NAV_CONTROL = {
   height: 'var(--spacing-6)',
@@ -63,6 +73,7 @@ const HIDDEN_GROUP = { visibility: 'hidden' } as const;
 
 // Symmetric and applied at rest too, so the URL does not move when the `↗` appears.
 const URL_RESERVE = 'var(--spacing-5)';
+const TOOLTIP_KEY = { color: 'var(--color-text-gray)' } as const;
 
 // The memo is load-bearing: `FrameNode` re-renders every frame on each zoom tick, and a prop rebuilt per render brings the crawl back.
 export const FrameToolbar = memo(function FrameToolbar({
@@ -73,7 +84,9 @@ export const FrameToolbar = memo(function FrameToolbar({
   compact,
   isAccented,
   hasControls,
+  needsRecovery,
   onRefresh,
+  onAddressEditChange,
   refreshNonce,
 }: FrameToolbarProps): React.JSX.Element {
   const removeFrame = useCanvasStore((state) => state.removeFrame);
@@ -83,11 +96,13 @@ export const FrameToolbar = memo(function FrameToolbar({
   const openInNewFrame = useCanvasStore((state) => state.openInNewFrame);
   const beginRename = useCanvasStore((state) => state.beginRename);
 
-  const [draft, setDraft] = useState<string | undefined>(undefined);
+  const [edit, setEdit] = useState<AddressEdit>(RESTING);
   const [isPointerOver, setIsPointerOver] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
-  const isEditing = draft !== undefined;
+  const isEditing = edit.phase === 'editing';
+  // The bar unmounts under the Frame it would cover, which abandons an edit nobody ended.
+  useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
   // The frame's durable name at rest, as the Designs panel shows it; a name that is only the default address yields to the page's title. The URL shows once the field opens, or when nothing else names the frame.
   const restingText = restingLabel(data);
   const isHovered = isPointerOver && !isEditing;
@@ -105,25 +120,33 @@ export const FrameToolbar = memo(function FrameToolbar({
   }
 
   function beginEdit(): void {
-    setDraft(data.currentUrl);
+    setEdit({ phase: 'editing', draft: data.currentUrl });
+    onAddressEditChange(true);
+  }
+
+  function endEdit(): void {
+    setEdit(RESTING);
+    onAddressEditChange(false);
+  }
+
+  /** `null` keeps the field open with what was typed: reverting an unparseable address reads as the app ignoring the user. */
+  function typedUrl(): string | null {
+    return edit.phase === 'editing' ? normalizeDevUrl(edit.draft) : null;
   }
 
   function commitEdit(): void {
-    if (draft === undefined) return;
-    const url = normalizeDevUrl(draft);
-    // An unparseable address keeps the field open with what was typed; reverting reads as the app ignoring the user.
+    const url = typedUrl();
     if (url === null) return;
     // The navigation goes through the store's request, never `loadURL` on the guest, so one field answers where the frame is pointed (ONL-1941).
     commitAddress(frameId, url);
-    setDraft(undefined);
+    endEdit();
   }
 
   function commitToNewFrame(): void {
-    if (draft === undefined) return;
-    const url = normalizeDevUrl(draft);
+    const url = typedUrl();
     if (url === null) return;
     openInNewFrame(frameId, url);
-    setDraft(undefined);
+    endEdit();
   }
 
   function openExternal(): void {
@@ -139,10 +162,10 @@ export const FrameToolbar = memo(function FrameToolbar({
       aria-label={t('frame.label', { url: data.currentUrl })}
       data-testid="frame-toolbar"
     >
-      {!compact && (
-        <HStack vAlign="center" gap={0} className="nodrag" style={{ flex: '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
+      {(!compact || (hasControls && needsRecovery)) && (
+        <HStack vAlign="center" gap={0} className="nodrag" style={{ flex: compact ? '0 0 auto' : '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
           {/* Back/forward render only with history; a disabled ghost was noise. */}
-          {data.canGoBack && (
+          {!compact && data.canGoBack && (
             <IconButton
               label={t('frame.nav.back')}
               tooltip={t('frame.nav.back')}
@@ -159,7 +182,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             />
           )}
-          {data.canGoForward && (
+          {!compact && data.canGoForward && (
             <IconButton
               label={t('frame.nav.forward')}
               tooltip={t('frame.nav.forward')}
@@ -176,9 +199,9 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             />
           )}
+          <Tooltip content={<HStack gap={2} vAlign="center"><span>{t('frame.nav.reload')}</span><span style={TOOLTIP_KEY}>{shortcutGlyph('canvas.reload-frames')}</span></HStack>}>
           <IconButton
             label={t('frame.nav.reload')}
-            tooltip={t('frame.nav.reload')}
             variant="ghost"
             size="sm"
             className="frame-nav-control"
@@ -198,6 +221,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               onRefresh(false);
             }}
           />
+          </Tooltip>
         </HStack>
       )}
 
@@ -235,25 +259,24 @@ export const FrameToolbar = memo(function FrameToolbar({
         // One click falls through to React Flow and selects the frame; the second opens the field.
         onDoubleClick={isEditing ? undefined : beginEdit}
       >
-        {isEditing ? (
+        {edit.phase === 'editing' ? (
           <>
             {/* A native input, not `TextInput`: the pill is the field container, and `TextInput` brings its own border, background and 28px height — a field inside a field. */}
             <input
               aria-label={t('frame.url.label')}
-              value={draft}
+              value={edit.draft}
               autoFocus
               style={{ ...INPUT_STYLE, paddingInlineEnd: URL_RESERVE }}
               onChange={(event) => {
-                setDraft(event.target.value);
+                const draft = event.target.value;
+                setEdit((previous) => previous.phase === 'editing' ? { phase: 'editing', draft } : previous);
               }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') commitEdit();
-                if (event.key === 'Escape') setDraft(undefined);
+                if (event.key === 'Escape') endEdit();
               }}
               // Blur abandons, never commits: a commit on blur retargets the frame on a stray click elsewhere.
-              onBlur={() => {
-                setDraft(undefined);
-              }}
+              onBlur={endEdit}
               data-testid="frame-url-input"
             />
             <IconButton

@@ -1,4 +1,4 @@
-import { PROJECT_SETUP_REPAIR_PROMPT, projectSetupAskKind, setupRepairStep, type ProjectSetupAskKind, type ProjectSetupAskResult, type ProjectSetupSnapshot } from '@studio/events';
+import { canRedoProjectSetup, PROJECT_SETUP_REPAIR_PROMPT, projectSetupAskKind, setupRepairStep, type ProjectSetupAskKind, type ProjectSetupAskResult, type ProjectSetupSnapshot } from '@studio/events';
 import { repairContext } from '../../instructions/repair.js';
 import { startPrompt } from '../../instructions/start.js';
 import { t } from '@studio/i18n';
@@ -30,7 +30,7 @@ export function createProjectSetupAsk(deps: {
       return result;
     };
     const snapshot = deps.read(cwd);
-    const kind = projectSetupAskKind(snapshot);
+    const kind = projectSetupAskKind(snapshot) ?? (canRedoProjectSetup(snapshot) ? 'setup' : null);
     // Read before the refusals, so a refused press still records which request it was.
     if (pending.has(cwd) || deps.busy(cwd)) return finish({ ok: false, reason: 'busy' }, kind);
     if (kind === null) return finish({ ok: false, reason: 'not-applicable' }, null);

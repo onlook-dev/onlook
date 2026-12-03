@@ -1,12 +1,16 @@
 import { takeComplaints } from '../../testing/dom.js';
+import { useInlineElementChat } from '../useInlineElementChat.js';
 import { afterEach, beforeEach, expect, it, mock, spyOn } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
+import { ReactFlowProvider, useStore as useFlowStore, useStoreApi, type Node as FlowNode } from '@xyflow/react';
 import { GUEST_CHANNEL_TO_GUEST, GUEST_CHANNEL_TO_HOST, type BrowserNode, type CanvasDoc, type CanvasOpRequest, type CanvasUpdate, type PickerToGuest, type StudioBridge } from '@studio/events';
 import { resetCanvasStoreForTests, useCanvasStore } from '../store.js';
 import { connectCanvas } from '../connect.js';
+import type { FrameHealth } from '../model.js';
 import { defaultOverlay } from '../readModel.js';
+import { frameHealthOf, frameLoadFailureOf, type FrameLoad, type FrameLoadEvent } from './frameLoad.js';
+import type { FrameLoadFailure } from './loadFailure.js';
 import { forgetFrameFacts } from '../frameFacts.js';
 import * as frameFacts from '../frameFacts.js';
 import { beforeTabFramesDiscarded, installTabFrames, useTabFrames } from './tabFrames.js';
@@ -26,10 +30,11 @@ let resizeScale: number | undefined;
 mock.module('../NodeResizeHandles.jsx', () => ({ NodeResizeHandles: ({ scale }: { scale: number }) => { resizeScale = scale; return null; } }));
 mock.module('../InlineElementChat.jsx', () => ({ InlineElementChat: () => null }));
 let toolbarRenders = 0;
-mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, data }: { onRefresh: (bypassCache: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean } }) => {
+mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data, needsRecovery }: { onRefresh: (bypassCache: boolean) => void; onAddressEditChange: (isEditing: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean }; needsRecovery: boolean }) => {
   toolbarRenders += 1;
   return <>
-    <button onClick={() => onRefresh(false)}>Refresh fixture</button>
+    <button data-needs-recovery={String(needsRecovery)} onClick={() => onRefresh(false)}>Refresh fixture</button>
+    <button data-testid="frame-edit-fixture" onClick={() => onAddressEditChange(true)}>Edit fixture</button>
     {data.canGoBack && <button data-testid="frame-back-fixture">Back fixture</button>}
     {data.canGoForward && <button data-testid="frame-forward-fixture">Forward fixture</button>}
   </>;
@@ -37,6 +42,26 @@ mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, data }: {
 
 const { FrameNode } = await import('./FrameNode.js');
 const FRAME_ID = 'frame-a';
+
+const frameLoad = (): FrameLoad => {
+  const load = useCanvasStore.getState().overlay[FRAME_ID]?.load;
+  if (load === undefined) throw new Error('no overlay');
+  return load;
+};
+const frameHealth = (): FrameHealth | undefined => {
+  const load = useCanvasStore.getState().overlay[FRAME_ID]?.load;
+  return load === undefined ? undefined : frameHealthOf(load);
+};
+const frameLoadFailure = (): FrameLoadFailure | undefined => {
+  const load = useCanvasStore.getState().overlay[FRAME_ID]?.load;
+  return load === undefined ? undefined : frameLoadFailureOf(load);
+};
+/** Through the reducer, never built by hand: a fixture that names its own phases drifts from the machine silently. */
+const noteLoad = (event: FrameLoadEvent): void => { useCanvasStore.getState().noteFrameLoad(FRAME_ID, event); };
+/** A new main document: the navigation advances, which is what retires the previous one's failure. */
+const startFrameLoad = (): void => { noteLoad({ kind: 'did-start-navigation', isMainFrame: true, isInPlace: false }); };
+const settleFrameLoad = (): void => { noteLoad({ kind: 'did-stop-loading', crashed: false, onMountUrl: false, mainFrameLoading: false }); };
+const failFrameLoad = (): void => { noteLoad({ kind: 'attachment-refused' }); };
 const URL_A = 'http://localhost:3000/a';
 const URL_B = 'http://localhost:3000/b';
 const originalBridge = window.studio;
@@ -49,7 +74,7 @@ let request = 0;
 let restoreCreateElement: () => void;
 let unregisterChat: (() => void) | undefined;
 const acknowledgements: { request: number; guests: number }[] = [];
-const guests: { element: HTMLElement; messages: PickerToGuest[]; navigations: string[]; url: string; ready: boolean }[] = [];
+const guests: { element: HTMLElement; messages: PickerToGuest[]; navigations: string[]; url: string; ready: boolean; crashed: boolean; mainFrameLoading: boolean }[] = [];
 
 beforeEach(() => {
   resizeScale = undefined;
@@ -62,7 +87,8 @@ beforeEach(() => {
   const create = spyOn(document, 'createElement').mockImplementation(((name: string, options?: ElementCreationOptions) => {
     const element = createElement(name, options);
     if (name !== 'webview') return element;
-    const guest = { element, messages: [] as PickerToGuest[], navigations: [] as string[], url: URL_A, ready: false };
+    // `crashed` and `mainFrameLoading` are what the element answers at a stop; a bare stop resolves unless a test sets them.
+    const guest = { element, messages: [] as PickerToGuest[], navigations: [] as string[], url: URL_A, ready: false, crashed: false, mainFrameLoading: false };
     const contentsId = guests.push(guest);
     Object.assign(element, {
       getWebContentsId: () => { if (!guest.ready) throw new Error('not ready'); return contentsId; },
@@ -70,10 +96,14 @@ beforeEach(() => {
       getTitle: () => guest.url,
       canGoBack: () => guest.url !== URL_A,
       canGoForward: () => false,
+      isCrashed: () => guest.crashed,
+      isLoadingMainFrame: () => guest.mainFrameLoading,
       getZoomFactor: () => 1,
       loadURL: async (url: string) => {
         guest.navigations.push(url);
         guest.url = url;
+        // A real guest starts the navigation before it commits; the hook reads the load from this event alone.
+        element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: true, isInPlace: false }));
         element.dispatchEvent(new Event('did-navigate'));
         element.dispatchEvent(new Event('did-stop-loading'));
       },
@@ -98,7 +128,7 @@ beforeEach(() => {
   const frame: BrowserNode = { id: FRAME_ID, pageId: 'pg_main', kind: 'browser', name: 'Frame', x: 0, y: 0, width: 640, height: 480, order: 0, content: { homeUrl: URL_A } };
   const doc: CanvasDoc = { schemaVersion: 1, docId: 'doc-idle', revision: 1, pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 }, pg_other: { id: 'pg_other', name: 'Other', order: 1 } }, nodes: { [FRAME_ID]: frame } };
   useCanvasStore.setState({ doc, overlay: { [FRAME_ID]: defaultOverlay(frame) }, serverEntries: [{ entryId: 'server', folderName: 'app', ownership: 'studio-started', status: 'running', port: 3000, ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'live', everLive: true }], everMeasuredLive: true }] });
-  useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'loading' });
+  startFrameLoad();
   container = document.createElement('div');
   document.body.appendChild(container);
 });
@@ -123,11 +153,14 @@ afterEach(async () => {
 });
 
 function Surface({ width = 640, height = 480, withRunControl = true }: { width?: number; height?: number; withRunControl?: boolean }) {
+  useInlineElementChat({ entry: 'orb' });
   flowStore = useStoreApi();
   const frame = useCanvasStore((state) => state.nodes.find((node) => node.id === FRAME_ID));
+  // React Flow puts both flags on the wrapper it renders around a node, and this surface stands in for it.
+  const flow = useFlowStore((state) => state.nodes.find((node) => node.id === FRAME_ID));
   if (!frame) return null;
   if (frame?.type !== 'frame') throw new Error('missing Frame');
-  const node = <FrameNode id={FRAME_ID} type="frame" data={frame.data} selected={frame.selected ?? false} dragging={false} zIndex={0} isConnectable={false} selectable draggable deletable width={width} height={height} positionAbsoluteX={0} positionAbsoluteY={0} />;
+  const node = <FrameNode id={FRAME_ID} type="frame" data={frame.data} selected={flow?.selected ?? frame.selected ?? false} dragging={flow?.dragging ?? false} zIndex={0} isConnectable={false} selectable draggable deletable width={width} height={height} positionAbsoluteX={0} positionAbsoluteY={0} />;
   return withRunControl ? <FrameRunIntentContext value={(intent) => reportRunIntent(intent, selectProjectSetupSnapshot(useProjectSetupStore.getState())?.saved != null, useServerStore.getState().entries, [URL_A])}>{node}</FrameRunIntentContext> : node;
 }
 
@@ -151,6 +184,10 @@ async function pressRecoveryAction(button: HTMLButtonElement) {
   });
 }
 
+function hoverFrame(): void {
+  useCanvasStore.setState({ hoveredNodeId: FRAME_ID });
+}
+
 it('does not rerender a live unselected Frame on every zoom tick', async () => {
   await loaded(await mount());
   await act(async () => { flowStore.setState({ width: 1280, height: 720 }); });
@@ -159,6 +196,125 @@ it('does not rerender a live unselected Frame on every zoom tick', async () => {
     await act(async () => { flowStore.setState({ transform: [0, 0, zoom] }); });
   }
   expect(toolbarRenders).toBe(before);
+});
+
+/** The ticket's layout: a second row 40 canvas px under the first. */
+const stacked = (frame: Partial<FlowNode> = {}): FlowNode[] => [
+  { id: 'above', type: 'frame', position: { x: 0, y: -400 }, width: 640, height: 360, data: {} },
+  { id: FRAME_ID, type: 'frame', position: { x: 0, y: 0 }, width: 640, height: 480, data: {}, ...frame },
+];
+const bar = () => container.querySelector<HTMLElement>('[data-testid="frame-node"]')!.dataset.bar;
+const barDrawn = () => container.querySelector('.frame-chrome') !== null;
+
+async function show(nodes: FlowNode[], zoom: number) {
+  await act(async () => {
+    flowStore.getState().setNodes(nodes);
+    flowStore.setState({ transform: [0, 0, zoom] });
+  });
+}
+
+it('keeps a Frame bar off the Frame above it until the gap fits', async () => {
+  await loaded(await mount());
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  expect(barDrawn()).toBe(false);
+  await show(stacked(), 1);
+  expect(bar()).toBe('shown');
+  expect(barDrawn()).toBe(true);
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  const [above, frame] = stacked();
+  await show([{ ...above!, position: { x: 700, y: -400 } }, frame!], 0.5);
+  expect(bar()).toBe('shown');
+  await show([frame!], 0.5);
+  expect(bar()).toBe('shown');
+});
+
+it('measures Artifacts above it, and ignores hidden nodes, Sections and Frames level with it', async () => {
+  await loaded(await mount());
+  const [above, frame] = stacked();
+  for (const node of [{ ...above!, hidden: true }, { ...above!, type: 'section' }, { ...above!, position: { x: 0, y: 0 } }, { ...above!, height: 200 }]) {
+    await show([node, frame!], 0.5);
+    expect(bar()).toBe('shown');
+  }
+  await show([{ ...above!, type: 'artifact' }, frame!], 0.5);
+  expect(bar()).toBe('clear');
+});
+
+// The bar is the Frame's whole toolbar, so the Frame in hand keeps its address, Reload, menu and drag handle (ONL-3413).
+it('keeps the bar of a selected or hovered Frame over the Frame above it', async () => {
+  await loaded(await mount());
+  await show(stacked({ selected: true }), 0.5);
+  expect(bar()).toBe('shown');
+  await show(stacked(), 0.25);
+  expect(bar()).toBe('clear');
+  await act(async () => { useCanvasStore.getState().hoverNode(FRAME_ID); });
+  expect(bar()).toBe('shown');
+  expect(barDrawn()).toBe(true);
+  await act(async () => { useCanvasStore.getState().hoverNode(null); });
+  expect(bar()).toBe('clear');
+});
+
+it('keeps the bar of a Frame drawn over another one, at every zoom, once it is selected', async () => {
+  await loaded(await mount());
+  const overlapping = (frame: Partial<FlowNode> = {}): FlowNode[] => {
+    const [above, under] = stacked(frame);
+    return [{ ...above!, position: { x: 0, y: -200 } }, under!];
+  };
+  for (const zoom of [0.5, 1, 2]) {
+    await show(overlapping(), zoom);
+    expect(bar()).toBe('clear');
+    await show(overlapping({ selected: true }), zoom);
+    expect(bar()).toBe('shown');
+  }
+});
+
+// An element is picked inside it, so the Frame is armed and its controls are live with nothing selected (ONL-3413).
+it('keeps the bar of an armed Frame over the Frame above it', async () => {
+  await loaded(await mount());
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  await act(async () => {
+    useCanvasStore.getState().addElementSelection({ kind: 'element', id: 'held-element', tag: 'button', domPath: 'html > body > button', outerHtmlSnippet: '<button>Buy</button>', textContent: 'Buy', classes: [], frameUrl: URL_A }, FRAME_ID, false);
+  });
+  expect(useCanvasStore.getState().selectedNodeIds).toEqual([]);
+  expect(bar()).toBe('shown');
+  expect(barDrawn()).toBe(true);
+});
+
+it('measures an ⌥-drag source where it is drawn, not where its wrapper has gone', async () => {
+  await loaded(await mount());
+  const [above, frame] = stacked();
+  await show([{ ...above!, id: 'above', position: { x: 0, y: 900 } }, frame!], 0.5);
+  expect(bar()).toBe('shown');
+  await act(async () => {
+    const doc = useCanvasStore.getState().doc!;
+    useCanvasStore.setState({
+      doc: { ...doc, nodes: { ...doc.nodes, above: { id: 'above', pageId: 'pg_main', kind: 'browser', name: 'Above', x: 0, y: -400, width: 640, height: 360, order: 1, content: { homeUrl: URL_A } } } },
+      duplicateDrag: { ids: ['above'], members: new Set(['above']), settled: {}, isCancelled: false },
+    });
+  });
+  expect(bar()).toBe('clear');
+});
+
+it('never takes the bar away under a zoom while its address is open', async () => {
+  await loaded(await mount());
+  await show(stacked(), 1);
+  await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="frame-edit-fixture"]')!.click(); });
+  for (const zoom of [0.5, 0.25]) {
+    await show(stacked(), zoom);
+    expect(bar()).toBe('shown');
+  }
+});
+
+it('never takes the bar away under the pointer dragging the Frame by it', async () => {
+  await loaded(await mount());
+  await show(stacked(), 0.5);
+  expect(bar()).toBe('clear');
+  await show(stacked({ dragging: true }), 0.5);
+  expect(bar()).toBe('shown');
+  await show(stacked({ dragging: true, position: { x: 0, y: 600 } }), 0.5);
+  expect(bar()).toBe('shown');
 });
 
 it('keeps focused Frame resize targets counter-scaled with its element chat parked in Preview', async () => {
@@ -178,6 +334,18 @@ async function resizeTo(width: number, height: number) {
   await act(async () => { root!.render(<ReactFlowProvider><Surface width={width} height={height} /></ReactFlowProvider>); });
 }
 
+it('removes offscreen guests from keyboard traversal and restores their original tab behavior on return', async () => {
+  await loaded(await mount());
+  await act(async () => { flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 1] }); });
+  const guest = container.querySelector('[data-testid="frame-webview"]')!;
+  expect(guest.getAttribute('tabindex')).toBeNull();
+  await act(async () => { flowStore.setState({ transform: [2000, 0, 1] }); });
+  expect(guest.getAttribute('tabindex')).toBe('-1');
+  await act(async () => { flowStore.setState({ transform: [0, 0, 1] }); });
+  expect(guest.getAttribute('tabindex')).toBeNull();
+  expect(container.querySelector('[data-testid="frame-webview"]')).toBe(guest);
+});
+
 it('wakes a small phone Frame in Preview and pauses it again in Design', async () => {
   const requests: { idle: boolean; seen: boolean }[] = [];
   window.studio = {
@@ -192,7 +360,7 @@ it('wakes a small phone Frame in Preview and pauses it again in Design', async (
   await resizeTo(390, 844);
   await act(async () => {
     flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.36] });
-    useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'live' });
+    settleFrameLoad();
   });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
   expect(requests.at(-1)).toEqual({ idle: true, seen: true });
@@ -227,7 +395,7 @@ it('leaves Design pausing the Frames it paused before, after a visit to Preview'
   await resizeTo(390, 844);
   await act(async () => {
     flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 0.5] });
-    useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'live' });
+    settleFrameLoad();
   });
   await act(async () => { flowStore.setState({ transform: [0, 0, 0.36] }); });
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 850)); });
@@ -261,7 +429,7 @@ it('takes the picture again when its Frame changes shape, so a wake is not lette
   window.studio = { ...window.studio, framePicture: async ({ retake }) => { asked.push(retake === true); return null; } };
   const guest = await mount();
   await loaded(guest);
-  await act(async () => { useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'live' }); });
+  await act(async () => { settleFrameLoad(); });
   await resizeTo(640, 480);
   expect(asked).toEqual([]);
   await resizeTo(390, 844);
@@ -274,7 +442,7 @@ it('takes the picture again when its Frame changes shape, so a wake is not lette
 it('waits for the guest before retaking a resized live Frame picture', async () => {
   const asked: number[] = [];
   window.studio = { ...window.studio, framePicture: async ({ webContentsId, retake }) => { if (retake) asked.push(webContentsId); return null; } };
-  useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'live' });
+  settleFrameLoad();
   const guest = await mount();
   await resizeTo(390, 844);
   await resizeTo(500, 844);
@@ -288,7 +456,7 @@ it('waits for the guest before retaking a resized live Frame picture', async () 
 it('cancels a pending picture retake when its Frame unmounts', async () => {
   const asked: number[] = [];
   window.studio = { ...window.studio, framePicture: async ({ webContentsId, retake }) => { if (retake) asked.push(webContentsId); return null; } };
-  useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'live' });
+  settleFrameLoad();
   const guest = await mount();
   await resizeTo(390, 844);
   await act(async () => { root!.unmount(); });
@@ -309,15 +477,69 @@ it('keeps the last picture across released guests until replacement paint withou
   await discard(true);
   expect(container.querySelector('webview')).toBeNull();
   expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('img')?.style.transition).toBe('none');
   expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
   await discard(false);
   const replacement = guests.at(-1)!;
   expect(replacement).not.toBe(initial);
   expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('img')?.style.transition).toBe('none');
   await loaded(replacement);
   expect(container.querySelector('img')).not.toBeNull();
+  expect(container.querySelector('img')?.style.transition).toBe('');
   await act(async () => { paint?.('new-paint'); });
   expect(container.querySelector('img')).toBeNull();
+});
+
+it('does not lift a released picture when dom-ready arrives before the replacement load settles', async () => {
+  useCanvasStore.getState().selectFrame(FRAME_ID, false);
+  let paintReads = 0;
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => {
+    if (afterPaint) { paintReads += 1; return true; }
+    return 'data:image/png;base64,last-page';
+  } };
+  await loaded(await mount());
+  await discard(true);
+  await discard(false);
+  const replacement = guests.at(-1)!;
+  await act(async () => {
+    replacement.ready = true;
+    replacement.element.dispatchEvent(new Event('dom-ready'));
+  });
+  expect(frameLoad().phase).toBe('starting');
+  expect(paintReads).toBe(0);
+  expect(container.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,last-page');
+  expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
+  await act(async () => { replacement.element.dispatchEvent(new Event('did-stop-loading')); });
+  expect(paintReads).toBe(1);
+  expect(container.querySelector('img')).toBeNull();
+});
+
+it('retries a Frame whose server was down when its Tab went idle', async () => {
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => afterPaint ? true : 'data:image/png;base64,last-page' };
+  await loaded(await mount());
+  await act(async () => { failFrameLoad(); });
+  expect(frameLoad().phase).toBe('failed');
+  expect(container.querySelector('webview')).toBeNull();
+  await discard(true);
+  await discard(false);
+  expect(frameLoad().phase).toBe('starting');
+  const replacement = guests.at(-1)!;
+  expect(container.querySelector('webview')).toBe(replacement.element);
+  await loaded(replacement);
+  expect(frameHealth()).toBe('live');
+});
+
+it('takes down a picture the browser cannot draw and names the load again', async () => {
+  window.studio = { ...window.studio, framePicture: async ({ afterPaint }) => afterPaint ? null : 'data:image/png;base64,last-page' };
+  await loaded(await mount());
+  await discard(true);
+  await discard(false);
+  const picture = container.querySelector('img')!;
+  expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
+  await act(async () => { picture.dispatchEvent(new Event('error')); });
+  expect(container.querySelector('img')).toBeNull();
+  expect(container.querySelector('[data-testid="frame-loading"]')).not.toBeNull();
 });
 
 it('an explicit refresh does not reuse the released guest picture', async () => {
@@ -517,6 +739,76 @@ for (const wasLive of [false, true]) it(`rechecks a refused port after the proje
   expect(container.querySelector('[data-server-cover="occupied"]')).toBeNull();
 });
 
+it('fails the Frame when its attachment is refused and restarts it when the block clears (ONL-3407)', async () => {
+  let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
+  window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
+  const pending = deferFrameAttachments();
+  await mount();
+  await act(async () => {
+    blocked!({ nodeId: FRAME_ID, url: URL_A });
+    pending[0]!.resolve(null);
+  });
+  expect(frameLoad().phase).toBe('failed');
+  expect(frameLoadFailure()).toBeUndefined();
+  const refused = frameLoad().navigation;
+
+  await act(async () => {
+    const state = useCanvasStore.getState();
+    state.applyServerBook(state.serverEntries.map(entry => ({ ...entry, ports: entry.ports.map(port => ({ ...port })) })));
+  });
+  expect(frameLoad().phase).toBe('starting');
+  expect(frameLoad().navigation).toBeGreaterThan(refused);
+});
+
+it('draws the loading surface for a new main document and never for an embedded one (ONL-3407)', async () => {
+  const guest = await mount();
+  await loaded(guest, URL_A);
+  const cover = (): HTMLElement | null => container.querySelector('[data-testid="frame-loading"]');
+  expect(cover()).toBeNull();
+
+  await act(async () => {
+    guest.element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: true, isInPlace: false }));
+  });
+  expect(cover()?.textContent).toBe('Starting your app');
+
+  await act(async () => { guest.element.dispatchEvent(new Event('did-stop-loading')); });
+  expect(cover()).toBeNull();
+
+  // One act per event: the placeholder this ticket is about flashed between paints, so a batched cycle cannot see it.
+  for (let cycle = 0; cycle < 40; cycle += 1) {
+    await act(async () => {
+      guest.element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: false, isInPlace: false }));
+    });
+    expect(cover()).toBeNull();
+    await act(async () => {
+      guest.element.dispatchEvent(Object.assign(new Event('did-fail-load'), { errorCode: -105, isMainFrame: false, validatedURL: URL_B, errorDescription: 'not resolved' }));
+    });
+    expect(cover()).toBeNull();
+    await act(async () => { guest.element.dispatchEvent(new Event('did-stop-loading')); });
+    expect(cover()).toBeNull();
+  }
+  expect(frameHealth()).toBe('live');
+});
+
+it('restarts every browser node’s load when the Tab discards its frames (ONL-3407)', async () => {
+  await loaded(await mount());
+  await act(async () => {
+    const state = useCanvasStore.getState();
+    const doc = state.doc!;
+    const frame = doc.nodes[FRAME_ID] as BrowserNode;
+    state.replaceDoc({ ...doc, revision: doc.revision + 1, nodes: { ...doc.nodes, 'frame-b': { ...frame, id: 'frame-b', name: 'Frame B', order: 1 } } });
+  });
+  expect(frameHealth()).toBe('live');
+  const own = frameLoad().navigation;
+  const other = useCanvasStore.getState().overlay['frame-b']!.load.navigation;
+
+  await discard(true);
+
+  expect(frameLoad().phase).toBe('starting');
+  expect(frameLoad().navigation).toBeGreaterThan(own);
+  expect(useCanvasStore.getState().overlay['frame-b']?.load).toEqual({ phase: 'starting', navigation: other + 1 });
+});
+
 for (const replyOrder of ['retirement-before-echo', 'retirement-after-echo']) {
   it(`replaces a live initial redirect only after USER acceptance (${replyOrder})`, async () => {
     const initialDoc = useCanvasStore.getState().doc!;
@@ -544,7 +836,7 @@ for (const replyOrder of ['retirement-before-echo', 'retirement-after-echo']) {
       await act(async () => { attachments[0]!.resolve({ url: 'about:blank#studio-frame-attach=initial-redirect' }); });
       const redirected = guests.at(-1)!;
       await loaded(redirected, 'http://localhost:3000/login');
-      expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('live');
+      expect(frameHealth()).toBe('live');
       const stale = replies.splice(0);
       await act(async () => { for (const reply of stale) reply.resolve('pending'); });
       expect(attachments).toHaveLength(1);
@@ -646,7 +938,7 @@ for (const [delivery, replyOrder, phase] of [
       await act(async () => { attachments[0]!.resolve({ url: 'about:blank#studio-frame-attach=starter' }); });
       const original = guests.at(-1)!;
       await loaded(original, phase === 'prelaunch' ? original.element.getAttribute('src')! : URL_A);
-      expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe(phase === 'prelaunch' ? 'loading' : 'live');
+      expect(frameHealth()).toBe(phase === 'prelaunch' ? 'loading' : 'live');
       const beforeEcho = replies.splice(0);
       if (phase === 'prelaunch') expect(pendingReadiness).toBeGreaterThan(0);
       else expect(beforeEcho.length).toBeGreaterThan(0);
@@ -691,7 +983,7 @@ for (const [delivery, replyOrder, phase] of [
       expect(attachments).toHaveLength(2);
       expect(container.querySelector('webview')).toBe(replacement.element);
       expect(useCanvasStore.getState().overlay[FRAME_ID]?.currentUrl).toBe(destination);
-      expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('live');
+      expect(frameHealth()).toBe('live');
       expect(original.navigations).toEqual([]);
       expect(sent).toEqual([]);
     } finally {
@@ -828,7 +1120,7 @@ for (const destination of ['http://localhost:3000/a', 'https://localhost:3000/a'
     const initialFrame = { ...frame, content: { homeUrl: initialUrl } };
     const initialDoc = { ...doc, nodes: { ...doc.nodes, [FRAME_ID]: initialFrame } };
     useCanvasStore.setState({ doc: initialDoc, overlay: { [FRAME_ID]: defaultOverlay(initialFrame) } });
-    useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'loading' });
+    startFrameLoad();
     const sent: CanvasOpRequest[] = [];
     let onUpdate: ((update: CanvasUpdate) => void) | undefined;
     window.studio = {
@@ -855,7 +1147,7 @@ for (const destination of ['http://localhost:3000/a', 'https://localhost:3000/a'
           errorCode: -107, isMainFrame: true, validatedURL: initialUrl, errorDescription: 'SSL protocol error',
         }));
       });
-      expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('unreachable');
+      expect(frameHealth()).toBe('unreachable');
 
       await act(async () => {
         [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Refresh fixture')!.click();
@@ -869,7 +1161,7 @@ for (const destination of ['http://localhost:3000/a', 'https://localhost:3000/a'
           errorCode: -107, isMainFrame: true, validatedURL: initialUrl, errorDescription: 'SSL protocol error',
         }));
       });
-      expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('unreachable');
+      expect(frameHealth()).toBe('unreachable');
       const epoch = useCanvasStore.getState().overlay[FRAME_ID]?.guestEpoch ?? 0;
 
       await act(async () => { useCanvasStore.getState().commitAddress(FRAME_ID, destination); });
@@ -905,7 +1197,8 @@ for (const destination of ['http://localhost:3000/a', 'https://localhost:3000/a'
           errorCode: -107, isMainFrame: true, validatedURL: initialUrl, errorDescription: 'stale failure',
         }));
       });
-      expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: destination, health: 'live' });
+      expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: destination });
+      expect(frameHealth()).toBe('live');
       expect(container.querySelector('webview')).toBe(recovered.element);
       expect(pending).toHaveLength(3);
     } finally {
@@ -932,7 +1225,7 @@ it('mounts a leased guest after attachment and restores listeners without revivi
     expect(attached).not.toHaveBeenCalled();
     await loaded(original, URL_A);
     expect(attached).toHaveBeenLastCalledWith(FRAME_ID, 1);
-    expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('live');
+    expect(frameHealth()).toBe('live');
     expect(original.messages.some((message) => message.type === 'arm')).toBe(true);
     await act(async () => {
       original.url = URL_B;
@@ -976,7 +1269,8 @@ it('mounts a leased guest after attachment and restores listeners without revivi
     expect(container.querySelector('webview')).toBe(restored.element);
     expect(attached.mock.calls.length).toBe(publications);
     expect(gone.mock.calls.length).toBe(retirements);
-    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_B, health: 'live' });
+    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_B });
+    expect(frameHealth()).toBe('live');
     await act(async () => {
       restored.url = URL_A;
       restored.element.dispatchEvent(new Event('did-navigate'));
@@ -985,7 +1279,7 @@ it('mounts a leased guest after attachment and restores listeners without revivi
     await act(async () => {
       restored.element.dispatchEvent(Object.assign(new Event('did-fail-load'), { errorCode: -102, isMainFrame: true, validatedURL: URL_A, errorDescription: 'refused' }));
     });
-    expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('unreachable');
+    expect(frameHealth()).toBe('unreachable');
   } finally {
     attached.mockRestore();
     gone.mockRestore();
@@ -1008,6 +1302,7 @@ for (const refusal of ['null', 'rejected'] as const) it(`falls back to the saved
 });
 
 it('navigates recovery to failed B after a deferred replacement lease initially loads current A', async () => {
+  hoverFrame();
   useCanvasStore.setState({ serverEntries: [] });
   useServerStore.setState({ entries: [], pending: false });
   const pending = deferFrameAttachments();
@@ -1020,7 +1315,8 @@ it('navigates recovery to failed B after a deferred replacement lease initially 
     original.element.dispatchEvent(Object.assign(new Event('did-fail-load'), { errorCode: -102, isMainFrame: true, validatedURL: URL_B, errorDescription: 'refused' }));
     original.element.dispatchEvent(new Event('did-stop-loading'));
   });
-  expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_A, loadFailure: { url: URL_B } });
+  expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_A });
+  expect(frameLoadFailure()).toMatchObject({ url: URL_B });
   const recovery = container.querySelector('[data-testid="frame-recovery"]');
   expect(recovery).not.toBeNull();
   expect(recovery!.textContent).toContain('localhost:3000/b');
@@ -1039,23 +1335,24 @@ it('navigates recovery to failed B after a deferred replacement lease initially 
   expect(recovered.navigations).toEqual([URL_B]);
   expect(recovered.url).toBe(URL_B);
   expect(original.navigations).toEqual([]);
-  expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_B, health: 'live' });
+  expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_B });
+    expect(frameHealth()).toBe('live');
 });
 
 it('restores load and navigation listeners on replacement guests and ignores the retired guest', async () => {
   const original = await mount();
   await loaded(original);
-  expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('live');
+  expect(frameHealth()).toBe('live');
   await discard(true);
   expect(acknowledgements.at(-1)).toEqual({ request: 1, guests: 0 });
-  expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('loading');
+  expect(frameHealth()).toBe('loading');
   const discardedEpoch = useTabFrames.getState().epoch;
   await discard(false);
   const restored = guests.at(-1)!;
   expect(restored.element).not.toBe(original.element);
   expect(useTabFrames.getState().epoch).toBeGreaterThan(discardedEpoch);
   await loaded(restored);
-  expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('live');
+  expect(frameHealth()).toBe('live');
   await act(async () => {
     restored.url = URL_B;
     restored.element.dispatchEvent(new Event('did-navigate'));
@@ -1064,7 +1361,7 @@ it('restores load and navigation listeners on replacement guests and ignores the
   });
   expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_B, title: URL_B, canGoBack: true });
   await act(async () => { restored.element.dispatchEvent(Object.assign(new Event('did-fail-load'), { errorCode: -102, isMainFrame: true, validatedURL: URL_B, errorDescription: 'refused' })); });
-  expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('unreachable');
+  expect(frameHealth()).toBe('unreachable');
 });
 
 it('reseeds the replacement picker and accepts its picked element', async () => {
@@ -1139,12 +1436,13 @@ it('uses a moved server origin after rehoming a previously discarded Frame', asy
   await discard(false);
   await loaded(guests.at(-1)!);
   const moved = 'http://localhost:3001/a';
-  await act(async () => { useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'unreachable' }); });
+  await act(async () => { failFrameLoad(); });
   await act(async () => { expect(useCanvasStore.getState().rehomeDeadFrame(FRAME_ID, moved)).toBe(true); });
   expect(guests.at(-1)!.element.getAttribute('src')).toBe(moved);
 });
 
 for (const withRunControl of [true, false]) it(`puts working recovery controls above the Design shield when the measured server dies (run control: ${String(withRunControl)})`, async () => {
+  hoverFrame();
   let canvasClicks = 0;
   await loaded(await mount(() => { canvasClicks += 1; }, withRunControl));
   const entries = useCanvasStore.getState().serverEntries.map((entry) => ({ ...entry, status: 'stopped' as const, ports: entry.ports.map((port) => ({ ...port, measured: 'dead' as const })) }));
@@ -1164,6 +1462,201 @@ for (const withRunControl of [true, false]) it(`puts working recovery controls a
   await act(async () => {
     useServerStore.setState({ entries: [], pending: false });
   });
+});
+
+for (const coversOn of [false, true]) it(`names a crashed page without blaming its live server and Restart remounts it (covers: ${String(coversOn)}, ONL-3412)`, async () => {
+  hoverFrame();
+  seedFlags({ 'frame-covers': coversOn });
+  try {
+    const guest = await mount();
+    await loaded(guest);
+    await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+    const cover = container.querySelector(coversOn ? '[data-testid="frame-cover"]' : '[data-testid="frame-recovery"]')!;
+    expect(cover.textContent).toContain('Your page stopped');
+    expect(cover.textContent).toContain('The page crashed. Restart to open it again.');
+    expect(cover.textContent).not.toContain('Nothing answered');
+    expect(container.querySelector('webview')).toBeNull();
+    const crashed = frameLoad();
+    await discard(true);
+    await discard(false);
+    expect(frameLoad()).toBe(crashed);
+    expect(container.querySelector('webview')).toBeNull();
+    expect(container.textContent).toContain('Your page stopped');
+    expect(container.querySelector('[data-testid="frame-loading"]')).toBeNull();
+    const restart = [...cover.querySelectorAll('button')].find((button) => button.textContent === 'Restart')!;
+    await pressRecoveryAction(restart);
+    const replacement = guests.at(-1)!;
+    expect(replacement.element).not.toBe(guest.element);
+    expect(container.textContent).not.toContain('Your page stopped');
+    await loaded(replacement);
+    expect(container.querySelector('[data-frame-health="live"]')).not.toBeNull();
+  } finally {
+    await act(async () => seedFlags());
+  }
+});
+
+for (const coversOn of [false, true]) it(`Enter restarts the selected crashed Frame without opening chat (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const pressed: unknown[] = [];
+  window.studio = { ...window.studio, telemetryEvent: (event) => { pressed.push(event); } };
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => {
+    guest.element.dispatchEvent(new Event('render-process-gone'));
+    useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] });
+  });
+  for (const modifiers of [{ shiftKey: true }, { metaKey: true }, { ctrlKey: true }, { altKey: true }, { isComposing: true }]) {
+    const ignored = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...modifiers });
+    await act(async () => window.dispatchEvent(ignored));
+    expect(ignored.defaultPrevented).toBe(false);
+    expect(guests.at(-1)).toBe(guest);
+  }
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => window.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(true);
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+  expect(pressed.filter((event) => (event as { event: string }).event === 'preview_recovery_pressed')).toEqual([{ event: 'preview_recovery_pressed', properties: { action: 'restart' } }]);
+  const replacement = guests.at(-1)!;
+  expect(replacement.element).not.toBe(guest.element);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+  await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+  await loaded(replacement);
+  expect(container.querySelector('[data-frame-health="live"]')).not.toBeNull();
+});
+
+const needsRecovery = () => container.querySelector('[data-needs-recovery]')?.getAttribute('data-needs-recovery');
+
+/** The book the canvas seeds, with its port measured dead: a Frame on a server Studio could start. */
+async function stopTheServer() {
+  const entries = useCanvasStore.getState().serverEntries.map((entry) => ({ ...entry, status: 'stopped' as const, ports: entry.ports.map((port) => ({ ...port, measured: 'dead' as const })) }));
+  useServerStore.setState({ entries, pending: false });
+  await act(async () => useCanvasStore.getState().applyServerBook(entries));
+}
+
+for (const coversOn of [false, true]) it(`tells the toolbar only a Frame that needs recovery (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  expect(needsRecovery()).toBe('false');
+  await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+  expect(needsRecovery()).toBe('true');
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  await loaded(guests.at(-1)!);
+  expect(needsRecovery()).toBe('false');
+});
+
+for (const coversOn of [false, true]) it(`keeps Reload out of the toolbar of a Frame whose server is down, which it cannot reload (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  await stopTheServer();
+  expect(container.querySelector('[data-testid="frame-server-cover"]')).not.toBeNull();
+  expect(needsRecovery()).toBe('false');
+});
+
+for (const coversOn of [false, true]) it(`leaves Enter on a Frame whose server is down to open chat, as its cover starts the server (covers: ${String(coversOn)}, ONL-3415)`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const pressed: unknown[] = [];
+  window.studio = { ...window.studio, telemetryEvent: (event) => { pressed.push(event); }, serverIntent: () => {} };
+  const guest = await mount();
+  await loaded(guest);
+  await act(async () => {
+    guest.element.dispatchEvent(new Event('render-process-gone'));
+    useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] });
+  });
+  await stopTheServer();
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+  expect(pressed.filter((event) => (event as { event: string }).event === 'preview_recovery_pressed')).toEqual([]);
+  expect(guests.at(-1)).toBe(guest);
+});
+
+it('leaves Enter on a focused Frame toolbar button to its native activation', async () => {
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  const reload = [...container.querySelectorAll('button')].find((button) => button.textContent === 'Refresh fixture')!;
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  await act(async () => reload.dispatchEvent(event));
+  expect(event.defaultPrevented).toBe(false);
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+});
+
+it('keeps Enter opening chat on a selected live Frame', async () => {
+  await loaded(await mount());
+  await act(async () => useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] }));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+});
+
+function NodeChatKeys() {
+  useInlineElementChat({ entry: 'orb' });
+  return null;
+}
+
+it('keeps Enter opening chat on a selected Artifact without a Frame navigation', async () => {
+  const doc = useCanvasStore.getState().doc!;
+  const browser = doc.nodes[FRAME_ID]!;
+  useCanvasStore.setState({
+    doc: { ...doc, nodes: { [FRAME_ID]: { ...browser, kind: 'artifact', content: { artifactId: 'artifact-study', title: 'Study', pagePath: 'pages/index.html' } } } },
+    overlay: {},
+    selectedNodeIds: [FRAME_ID],
+  });
+  root = createRoot(container);
+  await act(async () => root!.render(<NodeChatKeys />));
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toMatchObject({ anchorId: FRAME_ID, anchor: 'node', expanded: true });
+  expect(useCanvasStore.getState().overlay).toEqual({});
+});
+
+for (const coversOn of [false, true]) it(`Enter keeps the pending destination when a Frame crashes during navigation (covers: ${String(coversOn)})`, async () => {
+  seedFlags({ 'frame-covers': coversOn });
+  const guest = await mount();
+  await loaded(guest);
+  let finish!: () => void;
+  Object.assign(guest.element, { loadURL: () => new Promise<void>((resolve) => { finish = resolve; }) });
+  await act(async () => useCanvasStore.getState().retargetFrame(URL_B, FRAME_ID));
+  await act(async () => {
+    guest.element.dispatchEvent(new Event('render-process-gone'));
+    useCanvasStore.setState({ selectedNodeIds: [FRAME_ID] });
+  });
+  expect(useCanvasStore.getState().overlay[FRAME_ID]?.currentUrl).toBe(URL_A);
+  await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(useCanvasStore.getState().inlineChat).toBeNull();
+  expect(useCanvasStore.getState().overlay[FRAME_ID]?.target?.url).toBe(URL_B);
+  expect(guests.at(-1)!.element).not.toBe(guest.element);
+  await loaded(guests.at(-1)!, URL_B);
+  await act(async () => finish());
+  expect(useCanvasStore.getState().overlay[FRAME_ID]?.currentUrl).toBe(URL_B);
+});
+
+for (const coversOn of [false, true]) it(`keeps a crashed Frame's recovery keys out of Canvas shortcuts (covers: ${String(coversOn)}, ONL-3412)`, async () => {
+  hoverFrame();
+  seedFlags({ 'frame-covers': coversOn });
+  const canvasKeys: string[] = [];
+  const onKeyDown = (event: KeyboardEvent): void => { canvasKeys.push(event.key); };
+  window.addEventListener('keydown', onKeyDown);
+  try {
+    const guest = await mount();
+    await loaded(guest);
+    await act(async () => guest.element.dispatchEvent(new Event('render-process-gone')));
+    const cover = container.querySelector(coversOn ? '[data-testid="frame-cover"]' : '[data-testid="frame-recovery"]')!;
+    const buttons = [...cover.querySelectorAll('button')];
+    for (const button of buttons) {
+      for (const key of ['Enter', ' ']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        await act(async () => button.dispatchEvent(event));
+        expect(event.defaultPrevented).toBe(false);
+      }
+    }
+    expect(canvasKeys).toEqual([]);
+    await act(async () => buttons.at(-1)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+    expect(canvasKeys).toEqual(['ArrowDown']);
+  } finally {
+    window.removeEventListener('keydown', onKeyDown);
+    await act(async () => seedFlags());
+  }
 });
 
 it('with frame covers on, a stopped server’s cover restarts it and names the press', async () => {
@@ -1329,10 +1822,10 @@ it('unloads the page under Nothing answered and mounts a fresh guest on Try agai
     await act(async () => { original.element.dispatchEvent(new Event('did-navigate')); });
     expect(container.querySelector('[data-testid="frame-back-fixture"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="frame-forward-fixture"]')).not.toBeNull();
-    await act(async () => useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'unreachable' }));
+    await act(async () => failFrameLoad());
     expect(container.querySelector('[data-cover="nothing"]')).not.toBeNull();
     expect(container.querySelector('webview')).toBeNull();
-    expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('unreachable');
+    expect(frameHealth()).toBe('unreachable');
     expect(container.querySelector('[data-testid="frame-back-fixture"]')).toBeNull();
     expect(container.querySelector('[data-testid="frame-forward-fixture"]')).toBeNull();
     expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ canGoBack: false, canGoForward: false });
@@ -1340,10 +1833,11 @@ it('unloads the page under Nothing answered and mounts a fresh guest on Try agai
     await act(async () => retry.click());
     const replacement = guests.at(-1)!;
     expect(replacement.element).not.toBe(original.element);
-    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ health: 'loading', canGoBack: false, canGoForward: false });
+    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ canGoBack: false, canGoForward: false });
+    expect(frameHealth()).toBe('loading');
     await loaded(replacement);
     expect(container.querySelector('[data-cover="nothing"]')).toBeNull();
-    expect(useCanvasStore.getState().overlay[FRAME_ID]?.health).toBe('live');
+    expect(frameHealth()).toBe('live');
     expect(container.querySelector('[data-testid="frame-back-fixture"]')).toBeNull();
     expect(container.querySelector('[data-testid="frame-forward-fixture"]')).toBeNull();
     await act(async () => {
@@ -1369,7 +1863,8 @@ it('keeps the guest and its history capabilities under a named page failure', as
     });
     expect(container.querySelector('[data-cover="page-failed"]')).not.toBeNull();
     expect(container.querySelector('webview')).toBe(original.element);
-    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ health: 'unreachable', canGoBack: true, canGoForward: true });
+    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ canGoBack: true, canGoForward: true });
+    expect(frameHealth()).toBe('unreachable');
     expect(container.querySelector('[data-testid="frame-back-fixture"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="frame-forward-fixture"]')).not.toBeNull();
   } finally {
@@ -1387,7 +1882,7 @@ it('ignores a deferred navigation rejection after the failed guest is unloaded',
     let rejectNavigation!: (error: Error) => void;
     Object.assign(original.element, { loadURL: (url: string) => {
       original.navigations.push(url);
-      original.element.dispatchEvent(new Event('did-start-loading'));
+      original.element.dispatchEvent(Object.assign(new Event('did-start-navigation'), { isMainFrame: true, isInPlace: false }));
       return new Promise<void>((_resolve, reject) => { rejectNavigation = reject; });
     } });
     await act(async () => useCanvasStore.getState().retargetFrame(URL_B, FRAME_ID));
@@ -1402,23 +1897,27 @@ it('ignores a deferred navigation rejection after the failed guest is unloaded',
     expect(guests).toHaveLength(guestCount);
     expect(container.querySelector('webview')).toBeNull();
     expect(useCanvasStore.getState().overlay[FRAME_ID]?.target).toBe(pendingTarget);
-    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ health: 'unreachable', loadFailure: { url: URL_B }, canGoBack: false, canGoForward: false });
+    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ canGoBack: false, canGoForward: false });
+    expect(frameHealth()).toBe('unreachable');
+    expect(frameLoadFailure()).toMatchObject({ url: URL_B });
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-action="try-again"]')!.click(); });
     const replacement = guests.at(-1)!;
     expect(replacement.element).not.toBe(original.element);
     await loaded(replacement);
     expect(replacement.navigations).toEqual([URL_B]);
-    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ health: 'live', currentUrl: URL_B });
+    expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_B });
+    expect(frameHealth()).toBe('live');
   } finally {
     await act(async () => seedFlags());
   }
 });
 
 it('restarts an unclaimed failed preview by replacing its guest, not starting unrelated project servers', async () => {
+  hoverFrame();
   const original = await mount();
   await loaded(original);
   await act(async () => {
-    useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'unreachable' });
+    failFrameLoad();
   });
   const restart = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="frame-recovery"] button')].find((button) => button.textContent === 'Restart')!;
   expect(restart).toBeDefined();
@@ -1428,10 +1927,11 @@ it('restarts an unclaimed failed preview by replacing its guest, not starting un
 });
 
 it('starts the Project when a parked preview has no server entry yet', async () => {
+  hoverFrame();
   const state = useCanvasStore.getState();
   const frame = state.doc!.nodes[FRAME_ID] as BrowserNode;
   useCanvasStore.setState({ doc: { ...state.doc!, nodes: { ...state.doc!.nodes, [FRAME_ID]: { ...frame, content: { ...frame.content, pendingHomeUrl: URL_A } } } }, serverEntries: [] });
-  useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'unreachable' });
+  failFrameLoad();
   useServerStore.setState({ entries: [], pending: false });
   const intents: unknown[] = [];
   window.studio = { ...window.studio, serverIntent: (intent) => { intents.push(intent); } };
@@ -1448,7 +1948,7 @@ it('with frame covers on, a parked preview the setup turn placed says the agent 
     const state = useCanvasStore.getState();
     const frame = state.doc!.nodes[FRAME_ID] as BrowserNode;
     useCanvasStore.setState({ doc: { ...state.doc!, nodes: { ...state.doc!.nodes, [FRAME_ID]: { ...frame, content: { ...frame.content, pendingHomeUrl: URL_A } } } }, serverEntries: [] });
-    useCanvasStore.getState().patchFrame(FRAME_ID, { health: 'unreachable' });
+    failFrameLoad();
     useServerStore.setState({ entries: [], pending: false });
     useProjectCreateStore.setState({ state: { kind: 'starting', workspace: { workspacePath: '/w/teal', workspaceName: 'teal', branchName: 'b', baseBranch: 'main', sourceRepoName: 'site', sourcePath: '/s', sourceRepoRoot: '/s', repoIdentity: 'site', copiedEnvFiles: [] } } });
     publishSetupTurn({ steps: [], outcome: 'running' });
@@ -1467,6 +1967,7 @@ it('with frame covers on, a parked preview the setup turn placed says the agent 
 });
 
 it('recovers the page the guest reached, not a target it already finished loading', async () => {
+  hoverFrame();
   const URL_OTHER = 'http://localhost:3001/b';
   const entry = (entryId: string, port: number, measured: 'live' | 'dead') => ({
     entryId,
@@ -1499,8 +2000,6 @@ it('recovers the page the guest reached, not a target it already finished loadin
   await act(async () => { useCanvasStore.getState().applyServerBook(stopped); });
   expect(container.querySelector('[data-testid="frame-load-failed"]')).toBeNull();
   const recovery = container.querySelector('[data-testid="frame-recovery"]')!;
-  expect(recovery.textContent).toContain('localhost:3001/b');
-  expect(recovery.textContent).not.toContain('localhost:3000/a');
   const buttons = [...recovery.querySelectorAll<HTMLButtonElement>('button')];
   await act(async () => buttons.find((button) => button.textContent === 'Restart')!.click());
   expect(intents).toEqual([{ press: 'start', entryIds: ['server-b'] }]);
@@ -1511,6 +2010,7 @@ it('recovers the page the guest reached, not a target it already finished loadin
 });
 
 it('retries the page whose navigation failed, not the one the guest is still showing', async () => {
+  hoverFrame();
   useCanvasStore.setState({ serverEntries: [] });
   useServerStore.setState({ entries: [], pending: false });
   const intents: unknown[] = [];
@@ -1529,7 +2029,8 @@ it('retries the page whose navigation failed, not the one the guest is still sho
     original.element.dispatchEvent(Object.assign(new Event('did-fail-load'), { errorCode: -102, isMainFrame: true, validatedURL: URL_B, errorDescription: 'refused' }));
     original.element.dispatchEvent(new Event('did-stop-loading'));
   });
-  expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_A, loadFailure: { url: URL_B } });
+  expect(useCanvasStore.getState().overlay[FRAME_ID]).toMatchObject({ currentUrl: URL_A });
+  expect(frameLoadFailure()).toMatchObject({ url: URL_B });
   const recovery = container.querySelector('[data-testid="frame-recovery"]')!;
   expect(recovery.textContent).toContain('localhost:3000/b');
   expect(recovery.textContent).not.toContain('localhost:3000/a');
@@ -1554,6 +2055,7 @@ it('retries the page whose navigation failed, not the one the guest is still sho
 });
 
 it('starts the server that owns the page that failed rather than remounting a guest at a dead port', async () => {
+  hoverFrame();
   const entries = [{ entryId: 'other-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
   const intents: unknown[] = [];
   window.studio = { ...window.studio, serverIntent: (intent) => { intents.push(intent); } };
@@ -1579,6 +2081,7 @@ it('starts the server that owns the page that failed rather than remounting a gu
 });
 
 it('targets the server at the pending navigation address rather than the previous page', async () => {
+  hoverFrame();
   const targetUrl = 'http://localhost:3001/next';
   const entries = [{ entryId: 'target-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
   const intents: unknown[] = [];

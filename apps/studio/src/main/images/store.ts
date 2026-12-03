@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   classifyImageBytes,
@@ -17,16 +17,17 @@ import {
   type RegisterAttachmentResult,
   type FileRef,
   TEXT_ATTACHMENT_MAX_BYTES,
-  nextTaskPicturesIn,
-  SUGGEST_NEXT_TASKS_TOOL,
-  SUGGEST_NEXT_TASKS_TOOL_NAME,
 } from '@studio/events';
 import { WORKSPACE_HASH_LEN, workspaceHash, workspaceHashes } from '../lib/canonical-path.js';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { stateRoot } from '../state/root.js';
-import { canWriteStateFile } from '../state/file.js';
-import { readAllTranscripts, transcriptRootsComplete } from '../agent-host/transcript.js';
 import { harnessFor } from '../agent-host/harness.js';
+import { imageIdsInEvents } from './event-roots.js';
+import { collectImages } from '../agent-host/transcript.js';
+import { imageGcOwner, invalidateImageGc } from './gc-epoch.js';
+import { canvasDir } from '../canvas/dir.js';
+import { log } from '../log/index.js';
+export { imageIdsInEvents } from './event-roots.js';
 
 export { IMAGE_MAX_BYTES as MAX_BYTES };
 
@@ -40,16 +41,13 @@ const ID_SHAPE = new RegExp(
   `^[0-9a-f]{${String(WORKSPACE_HASH_LEN)}}-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
 );
 
-function idFor(hash: string, file: string): string {
-  return `${hash}-${file}`;
-}
-
 function blobPath(id: string): string {
   return join(blobRoot(), id.slice(0, WORKSPACE_HASH_LEN), id.slice(WORKSPACE_HASH_LEN + 1));
 }
 
 
 export function registerAttachment(cwd: string, bytes: Uint8Array, name: string, agent: HarnessId): RegisterAttachmentResult {
+  invalidateImageGc();
   const verdict = classifyAttachmentBytes(bytes, agent);
   if (!verdict.ok) return verdict;
   const hash = workspaceHash(cwd);
@@ -133,27 +131,14 @@ export interface CanvasRoots {
 
 // A node's image is in no transcript, and a closed project's document is in no live stack (ONL-2486).
 let canvasRootsProvider: (() => CanvasRoots) | undefined;
+let idleProvider: () => boolean = () => true;
+
+export function setImageGcIdleProvider(provider: () => boolean): void {
+  idleProvider = provider;
+}
 
 export function setCanvasRootsProvider(provider: (() => CanvasRoots) | undefined): void {
   canvasRootsProvider = provider;
-}
-
-export function imageIdsInEvents(events: readonly StudioEvent[]): Set<string> {
-  const ids = new Set<string>();
-  const offers = new Set<string>();
-  for (const event of events) {
-    if (event.type === 'message.user') {
-      for (const ref of event.attachments ?? []) if ('id' in ref) ids.add(ref.id);
-    } else if (event.type === 'tool.start') {
-      if (event.name === SUGGEST_NEXT_TASKS_TOOL || event.name === SUGGEST_NEXT_TASKS_TOOL_NAME) offers.add(event.toolCallId);
-    } else if (event.type === 'tool.end') {
-      for (const ref of event.images ?? []) ids.add(ref.id);
-      if (offers.has(event.toolCallId)) {
-        for (const picture of nextTaskPicturesIn(event.result) ?? []) if (picture !== undefined && 'clip' in picture) ids.add(picture.clip);
-      }
-    }
-  }
-  return ids;
 }
 
 // Agent captures pass hold: false — their tool.end root lands before any sweep, and a hold would pin them until session stop.
@@ -164,6 +149,7 @@ export function registerImage(
   bytes: Uint8Array,
   opts: { hold?: boolean; allowSvg?: boolean } = {},
 ): RegisterCanvasImageResult {
+  invalidateImageGc();
   const verdict = opts.allowSvg === true ? classifyCanvasImageBytes(bytes) : classifyImageBytes(bytes);
   if (!verdict.ok) return verdict;
   const { mediaType } = verdict;
@@ -221,81 +207,44 @@ export function clearWorkspaceImages(cwd: string, options: { strict?: boolean } 
   }
 }
 
-export function gcSweep(): void {
-  const root = blobRoot();
-  if (!existsSync(root)) return;
-  try {
-    if (!canWriteStateFile(join(stateRoot(), 'transcripts.json'), 2) ||
-      !canWriteStateFile(join(stateRoot(), 'chat-history.json'), 1) ||
-      !canWriteStateFile(join(stateRoot(), 'composer-drafts.json'), 1) ||
-      !transcriptRootsComplete()) return;
-  } catch {
-    return;
-  }
+type Collection = { phase: 'idle' } | { phase: 'scheduled'; timer: ReturnType<typeof setTimeout> } | { phase: 'scanning' };
+let collection: Collection = { phase: 'idle' };
 
-  const roots = new Set<string>(pending.keys());
-  for (const events of Object.values(readAllTranscripts())) {
-    for (const id of imageIdsInEvents(events)) roots.add(id);
-  }
-  if (liveRootsProvider) {
-    for (const id of imageIdsInEvents(liveRootsProvider())) roots.add(id);
-  }
-  if (draftRootsProvider) {
-    for (const id of draftRootsProvider()) roots.add(id);
-  }
-  if (archiveRootsProvider) {
-    for (const id of archiveRootsProvider()) roots.add(id);
-  }
-  let complete = true;
+export async function gcSweep(): Promise<void> {
+  if (!idleProvider()) return;
+  const roots = new Set(pending.keys());
+  if (liveRootsProvider) for (const id of imageIdsInEvents(liveRootsProvider())) roots.add(id);
+  if (draftRootsProvider) for (const id of draftRootsProvider()) roots.add(id);
+  if (archiveRootsProvider) for (const id of archiveRootsProvider()) roots.add(id);
   if (canvasRootsProvider) {
     const canvas = canvasRootsProvider();
+    if (!canvas.complete) return;
     for (const id of canvas.ids) roots.add(id);
-    complete = canvas.complete;
   }
-  // As with an unlistable blob root below: deleting against a partial root set is the loss the roots exist to prevent (ONL-2486).
-  if (!complete) return;
-
-  let dirs: string[];
-  try {
-    dirs = readdirSync(root);
-  } catch {
-    return;
-  }
-  for (const dir of dirs) {
-    let files: string[];
-    try {
-      files = readdirSync(join(root, dir));
-    } catch {
-      continue;
-    }
-    for (const file of files) {
-      if (roots.has(idFor(dir, file))) continue;
-      try {
-        rmSync(join(root, dir, file), { force: true });
-      } catch {
-        // A throw here escapes the bare timer; retried next sweep.
-      }
-    }
-  }
+  await collectImages({ root: stateRoot(), canvasDir: canvasDir(), roots: [...roots], ...imageGcOwner() }).catch((error: unknown) => {
+    log('images').error('image cleanup skipped', { error });
+  });
 }
 
-// Debounced: scheduleGc fires per logged event, one per token delta while streaming.
-const GC_DEBOUNCE_MS = 5_000;
-let gcTimer: ReturnType<typeof setTimeout> | undefined;
-
 export function scheduleGc(): void {
-  if (gcTimer !== undefined) clearTimeout(gcTimer);
-  gcTimer = setTimeout(() => {
-    gcTimer = undefined;
-    gcSweep();
-  }, GC_DEBOUNCE_MS);
+  if (collection.phase !== 'idle') return;
+  const scheduled = { phase: 'scheduled' as const, timer: setTimeout(() => {
+    if (collection !== scheduled) return;
+    const done = gcSweep();
+    const scanning = { phase: 'scanning' as const };
+    collection = scanning;
+    void done.catch((error: unknown) => { log('images').error('image cleanup skipped', { error }); }).finally(() => {
+      if (collection === scanning) collection = { phase: 'idle' };
+    });
+  }, 0) };
+  scheduled.timer.unref?.();
+  collection = scheduled;
 }
 
 export function resetImagesStore(): void {
-  if (gcTimer !== undefined) {
-    clearTimeout(gcTimer);
-    gcTimer = undefined;
-  }
+  invalidateImageGc();
+  if (collection.phase === 'scheduled') clearTimeout(collection.timer);
+  collection = { phase: 'idle' };
   pending.clear();
   removedProjects.clear();
   projectGenerations.clear();
@@ -303,4 +252,5 @@ export function resetImagesStore(): void {
   draftRootsProvider = undefined;
   archiveRootsProvider = undefined;
   canvasRootsProvider = undefined;
+  idleProvider = () => true;
 }

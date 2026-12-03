@@ -74,6 +74,11 @@ const ROW_RULES = `
    here — a hovered tool row must not borrow it. */
 .${ROW_CLASS}[data-expandable='true'] { cursor: pointer; }
 .${ROW_CLASS}[data-expandable='true']:hover { color: ${INK_VERB}; }
+.${ROW_CLASS}[data-expandable='true']:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: var(--radius-element);
+}
 
 .${ROW_CLASS}[data-status='error'],
 .${ROW_CLASS}[data-status='error'] .${VERB_CLASS} { color: ${INK_FAILED}; }
@@ -117,8 +122,8 @@ const ROW_RULES = `
   transition: transform 150ms ease;
 }
 .${ROW_CLASS}:hover .${CHEVRON_CLASS},
-.${ROW_CLASS}:focus-visible .${CHEVRON_CLASS} { opacity: 0.4; }
-.${ROW_CLASS} .${CHEVRON_CLASS}[data-open='true'] { transform: rotate(90deg); opacity: 0.4; }
+.${ROW_CLASS}:focus-visible .${CHEVRON_CLASS} { opacity: 1; }
+.${ROW_CLASS} .${CHEVRON_CLASS}[data-open='true'] { transform: rotate(90deg); opacity: 1; }
 `;
 
 export function ToolRowStyles(): React.JSX.Element {

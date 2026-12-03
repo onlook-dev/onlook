@@ -79,6 +79,28 @@
     corner-shape: superellipse(1.5);
   }
 
+  .frame-failure-recovery .frame-failure-action button {
+    opacity: 0.6;
+  }
+
+  .frame-failure-recovery .frame-failure-action-selected button,
+  .frame-failure-recovery .frame-failure-action button:hover,
+  .frame-failure-recovery .frame-failure-action button:focus-visible {
+    opacity: 1;
+  }
+
+  .frame-failure-action-idle {
+    opacity: 0;
+  }
+
+  .frame-failure-action-idle:focus-within {
+    opacity: 1;
+  }
+
+  .frame-failure-recovery .frame-failure-glyph {
+    display: none;
+  }
+
   .frame-failure-action button * {
     overflow: hidden;
     white-space: nowrap;
@@ -92,7 +114,16 @@
   }
 
   @container (max-width: 180px) or (max-height: 140px) {
-    .frame-failure-action {
+    .frame-failure:not(.frame-failure-recovery) .frame-failure-action {
+      display: none;
+    }
+  }
+
+  /* A recovery cover sheds its card instead, so the one way back from a
+     crashed page keeps its place (ONL-3415). */
+  @container ((max-width: 180px) or (max-height: 140px)) and (width >= 64px) and (height >= 12px) {
+    .frame-failure-recovery .frame-failure-card > [role="alert"],
+    .frame-failure-recovery .frame-failure-action > :first-child:not(:last-child) {
       display: none;
     }
   }
@@ -100,6 +131,31 @@
   @container (max-width: 110px) or (max-height: 84px) {
     .frame-failure-title {
       display: none;
+    }
+
+    .frame-failure-recovery:has(.frame-failure-action-idle) .frame-failure-glyph {
+      display: grid;
+    }
+
+    .frame-failure-recovery .frame-failure-action-idle {
+      display: none;
+    }
+
+    /* Alone now, so the action takes the frame, less the hairline the padding keeps. */
+    .frame-failure-recovery .frame-failure-card {
+      margin: calc(var(--spacing-1) - var(--spacing-4));
+    }
+  }
+
+  /* This box is the frame less the padding above, so 64×12 is the 96×44 on screen
+     that `COMPACT_ACTION_MIN` keeps: under it the frame's toolbar is the way back. */
+  @container (width < 64px) or (height < 12px) {
+    .frame-failure-recovery .frame-failure-action {
+      display: none;
+    }
+
+    .frame-failure-recovery .frame-failure-glyph {
+      display: grid;
     }
   }
 

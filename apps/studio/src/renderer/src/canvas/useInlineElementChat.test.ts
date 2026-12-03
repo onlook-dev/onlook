@@ -23,6 +23,7 @@ import {
   opensNodeChatOnKey,
   ownsInlineRecord,
   shownRecord,
+  paneClickClearsPicks,
 } from './useInlineElementChat.js';
 
 const OPEN: InlineChatRecord = {
@@ -391,6 +392,8 @@ describe('the ball and the input (ONL-2455)', () => {
     isComposing: false,
     defaultPrevented: false,
     isFieldTarget: false,
+    isRepeat: false,
+    isActionTarget: false,
     record: BALL,
   };
 
@@ -407,6 +410,8 @@ describe('the ball and the input (ONL-2455)', () => {
     expect(expandsOnKey({ ...KEY, isComposing: true })).toBe(false);
     expect(expandsOnKey({ ...KEY, defaultPrevented: true })).toBe(false);
     expect(expandsOnKey({ ...KEY, key: 'a' })).toBe(false);
+    expect(expandsOnKey({ ...KEY, isRepeat: true })).toBe(false);
+    expect(expandsOnKey({ ...KEY, isActionTarget: true })).toBe(false);
   });
 });
 
@@ -454,6 +459,8 @@ describe('Enter on a lone Frame or Artifact', () => {
     isComposing: false,
     defaultPrevented: false,
     isFieldTarget: false,
+    isRepeat: false,
+    isActionTarget: false,
   };
   const kinds: Record<string, string> = { f: 'browser', art: 'artifact', txt: 'text', img: 'image' };
   const CANVAS = {
@@ -512,6 +519,8 @@ describe('Enter on a lone Frame or Artifact', () => {
     expect(opensNodeChatOnKey({ ...NODE_KEY, isComposing: true }, 'f')).toBe(false);
     expect(opensNodeChatOnKey({ ...NODE_KEY, defaultPrevented: true }, 'f')).toBe(false);
     expect(opensNodeChatOnKey({ ...NODE_KEY, key: 'a' }, 'f')).toBe(false);
+    expect(opensNodeChatOnKey({ ...NODE_KEY, isRepeat: true }, 'f')).toBe(false);
+    expect(opensNodeChatOnKey({ ...NODE_KEY, isActionTarget: true }, 'f')).toBe(false);
   });
 
   it('opens expanded on the node, input first, and never over an open surface', () => {
@@ -530,5 +539,24 @@ describe('Enter on a lone Frame or Artifact', () => {
   it('sends the node as the subject, and an element chat its elements’ frames', () => {
     expect(inlineSubmitFrameIds(NODE_OPEN, ['x'])).toEqual(['f']);
     expect(inlineSubmitFrameIds(OPEN, ['x', 'y'])).toEqual(['x', 'y']);
+  });
+});
+
+describe('a click on the canvas pane', () => {
+  const pick = { evidence: { id: 'e1' }, frameNodeId: 'f1' } as never;
+  const bubble = { anchor: 'element', anchorId: 'e1' } as never;
+
+  it('lets go of the picks on a plain click, with the bubble open or already closed by a visit to chat', () => {
+    expect(paneClickClearsPicks({ inlineChat: bubble, elementSelections: [pick] }, false)).toBe(true);
+    expect(paneClickClearsPicks({ inlineChat: null, elementSelections: [pick] }, false)).toBe(true);
+  });
+
+  it('keeps them on a Shift-click, since Shift gathers picks', () => {
+    expect(paneClickClearsPicks({ inlineChat: null, elementSelections: [pick] }, true)).toBe(false);
+    expect(paneClickClearsPicks({ inlineChat: bubble, elementSelections: [pick] }, true)).toBe(false);
+  });
+
+  it('does nothing with nothing picked', () => {
+    expect(paneClickClearsPicks({ inlineChat: null, elementSelections: [] }, false)).toBe(false);
   });
 });

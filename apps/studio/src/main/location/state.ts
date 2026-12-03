@@ -116,18 +116,19 @@ export function writeWindows(next: readonly WindowRecord[]): void {
 export function forgetProjectLocation(cwd: string, spellings = pathSpellings(cwd)): void {
   for (const spelling of spellings) removedProjects.add(spelling);
   domain.update((current) => withoutRemovedProjects(sanitize(current)));
-  domain.flush();
+  void domain.flush();
 }
 
 export function reopenProjectLocation(cwd: string): void {
   for (const spelling of pathSpellings(cwd)) removedProjects.delete(spelling);
 }
 
-export function flushLocation(): void {
-  domain.flush();
+export function flushLocation(): Promise<void> {
+  return domain.flush();
 }
 
-export function resetLocationCache(): void {
-  domain.reset();
+export function resetLocationCache(): Promise<void> {
+  const flushed = domain.reset();
   removedProjects.clear();
+  return flushed;
 }

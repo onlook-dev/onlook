@@ -96,10 +96,11 @@ export function CanvasCorner({ cover }: { cover: PanelCover }): React.JSX.Elemen
 
 function CornerHelp(): React.JSX.Element {
   const menu = useHelpMenu('above');
+  const { triggerRef } = menu;
   return (
     <>
       <IconButton
-        ref={menu.triggerRef}
+        ref={triggerRef}
         variant="secondary"
         size="lg"
         label={t('canvas.help')}

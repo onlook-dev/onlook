@@ -2,6 +2,20 @@ import type { RefObject } from 'react';
 import type { ArtifactAttachment } from '@studio/events';
 import type { RecallHandle } from '@studio/chat-ui';
 
+export type RecallPhase = 'editing' | 'recall-ready' | 'recall-reading' | 'draft-reading';
+export type RecallEvent = 'recall-start' | 'recall-end' | 'read-start' | 'read-end';
+
+const RECALL_TRANSITIONS: Record<RecallPhase, Record<RecallEvent, RecallPhase>> = {
+  editing: { 'recall-start': 'recall-ready', 'recall-end': 'editing', 'read-start': 'draft-reading', 'read-end': 'editing' },
+  'recall-ready': { 'recall-start': 'recall-ready', 'recall-end': 'editing', 'read-start': 'recall-reading', 'read-end': 'recall-ready' },
+  'recall-reading': { 'recall-start': 'recall-reading', 'recall-end': 'draft-reading', 'read-start': 'recall-reading', 'read-end': 'recall-ready' },
+  'draft-reading': { 'recall-start': 'recall-reading', 'recall-end': 'draft-reading', 'read-start': 'draft-reading', 'read-end': 'editing' },
+};
+
+export function transitionRecall(phase: RecallPhase, event: RecallEvent): RecallPhase {
+  return RECALL_TRANSITIONS[phase][event];
+}
+
 /** One walk step's restoration; everything it started asks this before it lands. */
 export interface RecallRestorePass {
   readonly isCurrent: boolean;

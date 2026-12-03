@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { app } from 'electron';
 import type {
@@ -20,6 +21,39 @@ import { reopenRemovedState } from './removed-state.js';
 import { devSwitches } from '../env/dev-switches.js';
 import { flagOn } from '../flags/index.js';
 import { canonicalWslPath, isWslPath, wslProject, wslWorktreePath, wslWorktreeRoot } from '../env/wsl.js';
+
+const availability = new Map<string, boolean>();
+let availabilityRun: { phase: 'idle' | 'refreshing'; version: number } = { phase: 'idle', version: 0 };
+
+function invalidateAvailability(): void {
+  availabilityRun = { phase: 'idle', version: availabilityRun.version + 1 };
+}
+
+function cachedExists(path: string): boolean {
+  const cached = availability.get(path);
+  if (cached !== undefined) return cached;
+  const exists = existsSync(path);
+  availability.set(path, exists);
+  return exists;
+}
+
+export async function refreshWorkspaceAvailability(probe: (path: string) => Promise<boolean> = (path) => access(path).then(() => true, () => false)): Promise<boolean> {
+  const run = { phase: 'refreshing' as const, version: availabilityRun.version + 1 };
+  availabilityRun = run;
+  const paths = new Set(Object.values(domain.read().workspaces).flatMap(record => [record.workspacePath, record.sourcePath, record.sourceRepoRoot]));
+  let results: (readonly [string, boolean])[];
+  try { results = await Promise.all([...paths].map(async path => [path, await probe(path)] as const)); }
+  catch (error) { if (availabilityRun === run) invalidateAvailability(); throw error; }
+  if (run !== availabilityRun) return false;
+  availabilityRun = { phase: 'idle', version: run.version };
+  let changed = false;
+  for (const [path, exists] of results) {
+    if (availability.get(path) !== exists) changed = true;
+    availability.set(path, exists);
+  }
+  for (const path of availability.keys()) if (!paths.has(path)) availability.delete(path);
+  return changed;
+}
 
 // Without this door an e2e run cuts real worktrees in the real user-data directory and leaves them there.
 // Not behind `machine-check`: only that screen can choose a folder, and a build with it off must still find the projects a build with it on saved there (ONL-3111).
@@ -132,6 +166,8 @@ export const normalizePath = canonicalPath;
 export function rememberProject(
   workspace: WorkspaceCreated & Partial<Pick<ProjectRecord, 'createdAt' | 'lastOpenedAt'>>,
 ): void {
+  invalidateAvailability();
+  for (const path of [workspace.workspacePath, workspace.sourcePath, workspace.sourceRepoRoot]) availability.delete(path);
   const isNew = locate(domain.read().workspaces, workspace.workspacePath) === undefined;
   const now = new Date().toISOString();
   domain.update((state) => ({
@@ -355,13 +391,14 @@ function toProjectSummary(record: ProjectRecord, groupName: string): ProjectSumm
     lastOpenedAt: record.lastOpenedAt,
     createdAt: record.createdAt,
     // A gone directory stays listed.
-    missing: !existsSync(record.workspacePath),
+    missing: !cachedExists(record.workspacePath),
     ...(canonicalWslPath(record.workspacePath) === undefined ? {} : { runtime: 'wsl' as const }),
     archived: record.archivedAt !== undefined,
   };
 }
 
 export function listWorkspaces(): WorkspaceSummary[] {
+  const sourceFor = (record: ProjectRecord): string => workspaceOrigin(record) === 'imported' && cachedExists(record.sourcePath) ? record.sourcePath : record.sourceRepoRoot;
   const state = domain.read();
   const byRepo = new Map<string, ProjectRecord[]>();
   for (const record of Object.values(state.workspaces)) {
@@ -379,7 +416,7 @@ export function listWorkspaces(): WorkspaceSummary[] {
     // The founding project answers, so opening or archiving a sibling cannot move where the next one is cut from (ONL-2480).
     // The oldest whose source is still reachable, because nothing ever removes a record and a gone folder would answer forever.
     const ordered = [...records].sort(byFounding);
-    const founding = ordered.find((record) => existsSync(newProjectSource(record))) ?? newest;
+    const founding = ordered.find((record) => cachedExists(sourceFor(record))) ?? newest;
     // From the folder, not `sourceRepoName`, which can predate the local-origin repair.
     const name =
       state.workspaceNames[repoIdentity] ??
@@ -387,7 +424,7 @@ export function listWorkspaces(): WorkspaceSummary[] {
     summaries.push({
       repoIdentity,
       name,
-      sourcePath: newProjectSource(founding),
+      sourcePath: sourceFor(founding),
       lastOpenedAt: newest.lastOpenedAt,
       archived: state.archivedRepos[repoIdentity] !== undefined,
       addedAt: ordered[0]?.createdAt ?? newest.createdAt,
@@ -523,5 +560,7 @@ export function setWorkspaceArchived(repoIdentity: string, archived: boolean): v
 }
 
 export function resetWorkspaceCache(): void {
+  invalidateAvailability();
+  availability.clear();
   domain.reset();
 }

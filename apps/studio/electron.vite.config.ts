@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { defineConfig, externalizeDepsPlugin, type UserConfig } from 'electron-vite';
-import react from '@vitejs/plugin-react';
+import { studioReact } from './build/react.js';
 import { loadEnv } from 'vite';
 import { commitCount } from '../../scripts/version.js';
 // By path: the config loader leaves a package import to Node, which cannot load `@studio/events` from source.
@@ -31,6 +31,20 @@ export function editionStringsPlugin(cloud: boolean) {
       if (cloud || importer === undefined || !source.startsWith('.')) return null;
       return resolve(dirname(importer), source) === CLOUD_EDITION
         ? resolve(import.meta.dirname, '../../packages/i18n/src/edition/source.ts') : null;
+    },
+  };
+}
+
+function zodProseAnnotationPlugin() {
+  return {
+    name: 'zod-prose-annotation',
+    enforce: 'pre' as const,
+    transform(code: string, id: string) {
+      if (!/\/node_modules\/zod\/v4\/core\/(?:util|regexes)\.(?:js|cjs)$/.test(id.replaceAll('\\', '/'))) return null;
+      const corrected = code
+        .replace('// Wrapped in a `@__PURE__` IIFE:', '// Wrapped in an IIFE:')
+        .replace('esbuild will not drop a `@__PURE__` call whose own argument', 'esbuild will not drop a pure call whose own argument');
+      return corrected === code ? null : { code: corrected, map: null };
     },
   };
 }
@@ -110,7 +124,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
     },
     // Externalizes `dependencies`, bundles the rest: workspace packages are
     // devDependencies because electron-builder v26 mis-resolves `workspace:*`.
-    plugins: [externalizeDepsPlugin(), thirdPartyPlugin(envDir, REACT_PINS), editionStringsPlugin(cloud), {
+    plugins: [externalizeDepsPlugin(), thirdPartyPlugin(envDir, REACT_PINS), editionStringsPlugin(cloud), zodProseAnnotationPlugin(), {
       name: 'telemetry-build-selection',
       enforce: 'pre' as const,
       resolveId(source: string, importer: string | undefined) {
@@ -137,7 +151,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
    * `main/index.ts` and `main/frames/index.ts` with it.
    */
   preload: {
-    plugins: [thirdPartyPlugin(envDir, REACT_PINS)],
+    plugins: [thirdPartyPlugin(envDir, REACT_PINS), zodProseAnnotationPlugin()],
     envDir,
     build: {
       isolatedEntries: true,
@@ -188,7 +202,7 @@ function studioConfig(options: StudioConfigOptions, env: Record<string, string |
       exclude: ['@central-icons-react/round-outlined-radius-1-stroke-1.5'],
       include: ['@astryxdesign/core/[A-Z]*'],
     },
-    plugins: [react(), bootScript, thirdPartyPlugin(envDir, REACT_PINS), editionStringsPlugin(cloud), {
+    plugins: [studioReact(), bootScript, thirdPartyPlugin(envDir, REACT_PINS), editionStringsPlugin(cloud), zodProseAnnotationPlugin(), {
       name: 'replay-build-selection',
       enforce: 'pre' as const,
       resolveId(source: string, importer: string | undefined) {

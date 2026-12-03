@@ -1,5 +1,9 @@
 {
   "tabs.list": "已打开的标签页",
+  "tabs.recovery.failed": "此标签页无响应",
+  "tabs.recovery.retrying": "正在重新打开此标签页…",
+  "tabs.recovery.detail": "重新载入标签页以再试一次。其他标签页仍可使用。",
+  "tabs.recovery.otherTabs": "其他标签页仍可使用。",
   "tabs.new": "新建项目",
   "tabs.newAtLimit": "最多可同时打开 {max} 个项目。关闭一个项目后才能再打开新的。",
   "tabs.close": "关闭 {name}",

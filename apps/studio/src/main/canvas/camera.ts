@@ -41,7 +41,6 @@ const domain = defineDomain<CameraState>({
     if (from === 1) return { byDoc: salvageV1(data) };
     throw new Error(`no migration from version ${String(from)}`);
   },
-  // Every frame of a pan writes; the quit flush carries the last one.
   debounceMs: 750,
 });
 
@@ -72,6 +71,8 @@ export function writeCanvasCamera(
   camera: CanvasCamera,
 ): void {
   if (docId === '' || pageId === '' || !isSaneCamera(camera) || removedDocuments.has(docId)) return;
+  const previous = readCanvasCamera(docId, pageId);
+  if (previous?.x === camera.x && previous.y === camera.y && previous.zoom === camera.zoom) return;
   domain.update((state) => {
     const held = state.byDoc[docId];
     return {
@@ -119,7 +120,8 @@ export function forgetCanvasCamera(docId: CanvasDocId): void {
   });
 }
 
-export function resetCanvasCameraCache(): void {
-  domain.reset();
+export function resetCanvasCameraCache(): Promise<void> {
+  const flushed = domain.reset();
   removedDocuments.clear();
+  return flushed;
 }

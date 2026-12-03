@@ -6,14 +6,14 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import type { CodexSetupState } from '@studio/events';
 import { settle } from '@studio/fixtures';
 
-import { codexSetupStatus, prepareCodexForSession, registerCodexHost, startCodexBootPreCheck } from './index.js';
+import { codexSetupStatus, prepareCodexForSession, registerCodexHost } from './index.js';
 import type { DownloadProgress } from './acquire.js';
 import type { LoginHandle, LoginOutcome } from './login.js';
 import { CODEX_VERSION, codexInstallRoot } from './paths.js';
 import { configureLogExport, flushLog, peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 import type { ValidationResult } from './validate.js';
 
-const KEYS = ['STUDIO_CODEX_CACHE_ROOT', 'STUDIO_CODEX_SETUP', 'STUDIO_CODEX_ROOT'] as const;
+const KEYS = ['STUDIO_CODEX_CACHE_ROOT', 'STUDIO_CODEX_SETUP', 'STUDIO_CODEX_ROOT', 'STUDIO_STATE_ROOT', 'STUDIO_TELEMETRY'] as const;
 const saved = Object.fromEntries(KEYS.map((key) => [key, process.env[key]]));
 
 afterEach(() => {
@@ -491,6 +491,27 @@ describe('Codex setup operation ownership', () => {
     expect(host.current().status).toBe('signed-out');
   });
 
+  it('takes a sign-in away at quit so the agent it started does not outlive the app', async () => {
+    const completion = Promise.withResolvers<LoginOutcome>();
+    const opening = Promise.withResolvers<void>();
+    let cancellations = 0;
+    const host = registerCodexHost({
+      startLogin: async () => ({
+        authUrl: 'https://example.test/auth',
+        loginId: 'fixture',
+        completed: completion.promise,
+        cancel: async () => { cancellations += 1; completion.resolve({ success: false }); },
+      }),
+      openExternal: async () => { opening.resolve(); },
+    });
+    host.signIn();
+    await opening.promise;
+    host.cancelForQuit();
+    await settle();
+    expect(cancellations).toBe(1);
+    expect(host.current().status).toBe('signed-out');
+  });
+
   it('keeps validation authoritative when login completed before the sheet is dismissed', async () => {
     const validating = Promise.withResolvers<void>();
     const validation = Promise.withResolvers<void>();
@@ -595,6 +616,7 @@ describe('Codex validation recovery', () => {
 async function emptyCacheRoot(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'studio-codex-precheck-'));
   process.env['STUDIO_CODEX_CACHE_ROOT'] = root;
+  process.env['STUDIO_STATE_ROOT'] = await mkdtemp(join(tmpdir(), 'studio-codex-consent-'));
   return root;
 }
 
@@ -613,7 +635,10 @@ describe('Codex readiness after its copy disappears (ONL-3177)', () => {
   it('preserves pinned setup states even after a validated copy disappears', async () => {
     await emptyCacheRoot();
     const root = await cachedInstall(CODEX_VERSION);
-    const host = registerCodexHost({ validate: async () => ({ outcome: 'ok', message: 'signed in' }) });
+    const host = registerCodexHost({
+      validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+      acquire: async () => ({ outcome: 'failed', failure: 'metadata', message: 'offline' }),
+    });
     await host.preCheck();
     await rm(root, { recursive: true, force: true });
     process.env['STUDIO_CODEX_SETUP'] = 'ready';
@@ -622,7 +647,7 @@ describe('Codex readiness after its copy disappears (ONL-3177)', () => {
     expect(host.current().status).toBe('ready');
     delete process.env['STUDIO_CODEX_SETUP'];
     await host.preCheck();
-    expect(host.current().status).toBe('idle');
+    expect(host.current().status).toBe('failed');
   });
 
   it('leaves an active login in charge after its ready copy disappears', async () => {
@@ -726,20 +751,267 @@ describe('Codex readiness after its copy disappears (ONL-3177)', () => {
     expect(validations).toBe(1);
   });
 
-  it('revokes ready but waits for Set up when no previous install remains', async () => {
+  it('restores a missing ready copy using prior setup consent when no previous install remains', async () => {
     await emptyCacheRoot();
     const root = await cachedInstall(CODEX_VERSION);
     let acquisitions = 0;
     const host = registerCodexHost({
-      acquire: async () => { acquisitions += 1; throw new Error('requires consent'); },
+      acquire: async () => {
+        acquisitions += 1;
+        await cachedInstall(CODEX_VERSION);
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
       validate: async () => ({ outcome: 'ok', message: 'signed in' }),
     });
     await host.preCheck();
     expect(host.current().status).toBe('ready');
     await rm(root, { recursive: true, force: true });
     await host.preCheck();
+    expect(host.current().status).toBe('ready');
+    expect(acquisitions).toBe(1);
+  });
+
+  it('restores on a new launch after the entire cache is removed and joins session preparation', async () => {
+    const cache = await emptyCacheRoot();
+    const root = await cachedInstall(CODEX_VERSION);
+    await registerCodexHost({ validate: async () => ({ outcome: 'ok', message: 'signed in' }) }).preCheck();
+    await rm(cache, { recursive: true, force: true });
+    const release = Promise.withResolvers<void>();
+    let acquisitions = 0;
+    const host = registerCodexHost({
+      acquire: async () => {
+        acquisitions += 1;
+        await release.promise;
+        await cachedInstall(CODEX_VERSION);
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
+      validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+    });
+    const boot = host.preCheck();
+    let prepared = false;
+    const session = prepareCodexForSession().then(() => { prepared = true; });
+    await Promise.resolve();
+    expect(acquisitions).toBe(1);
+    expect(prepared).toBe(false);
+    release.resolve();
+    await Promise.all([boot, session]);
+    expect(host.current().status).toBe('ready');
+  });
+
+  it('keeps a failed restore actionable without automatically retrying each session', async () => {
+    await emptyCacheRoot();
+    const root = await cachedInstall(CODEX_VERSION);
+    await registerCodexHost({ validate: async () => ({ outcome: 'ok', message: 'signed in' }) }).preCheck();
+    await rm(root, { recursive: true, force: true });
+    let attempts = 0;
+    const host = registerCodexHost({
+      acquire: async () => {
+        attempts += 1;
+        return { outcome: 'failed', failure: 'metadata', message: 'synthetic private location' };
+      },
+    });
+    expect(await prepareCodexForSession()).toBe(false);
+    expect(host.current().status).toBe('failed');
+    expect(host.current().message).toContain('release metadata');
+    expect(host.current().message).not.toContain('synthetic private location');
+    expect(await prepareCodexForSession()).toBe(false);
+    expect(attempts).toBe(1);
+    host.install();
+    await host.preCheck();
+    expect(attempts).toBe(2);
+  });
+
+  it('takes a restore away at quit and ignores the progress and success that follow it', async () => {
+    await emptyCacheRoot();
+    const root = await cachedInstall(CODEX_VERSION);
+    const release = Promise.withResolvers<void>();
+    let signal: AbortSignal | undefined;
+    let attempts = 0;
+    const emitted: CodexSetupState[] = [];
+    const host = registerCodexHost({
+      onState: (state) => emitted.push(state),
+      acquire: async (options) => {
+        attempts += 1;
+        signal = options.signal;
+        options.onProgress?.({ receivedBytes: 1, totalBytes: 2 });
+        if (attempts === 1) await release.promise;
+        options.onProgress?.({ receivedBytes: 2, totalBytes: 2 });
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
+      validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+    });
+    await host.preCheck();
+    await rm(root, { recursive: true, force: true });
+    const restoring = host.preCheck();
+    expect(host.current().status).toBe('downloading');
+    host.cancelForQuit();
+    expect(signal?.aborted).toBe(true);
     expect(host.current().status).toBe('idle');
-    expect(acquisitions).toBe(0);
+    const joined = host.preCheck();
+    release.resolve();
+    await Promise.all([restoring, joined]);
+    expect(host.current().status).toBe('idle');
+    expect(attempts).toBe(1);
+    expect(emitted.filter((state) => state.status === 'ready')).toHaveLength(1);
+  });
+
+  it('keeps a healthy install ready when the setup sheet closes while the launch check runs', async () => {
+    await emptyCacheRoot();
+    await cachedInstall(CODEX_VERSION);
+    const validating = Promise.withResolvers<void>();
+    const validation = Promise.withResolvers<void>();
+    const host = registerCodexHost({
+      validate: async () => {
+        validating.resolve();
+        await validation.promise;
+        return { outcome: 'ok', message: 'signed in' };
+      },
+    });
+    const checking = host.preCheck();
+    await validating.promise;
+    await host.cancelSignIn();
+    validation.resolve();
+    await checking;
+    expect(host.current().status).toBe('ready');
+    expect(await prepareCodexForSession()).toBeUndefined();
+  });
+
+  it('finishes a download the designer asked for after the setup sheet closes', async () => {
+    await emptyCacheRoot();
+    const release = Promise.withResolvers<void>();
+    let signal: AbortSignal | undefined;
+    const host = registerCodexHost({
+      acquire: async (options) => {
+        signal = options.signal;
+        options.onProgress?.({ receivedBytes: 1, totalBytes: 2 });
+        await release.promise;
+        const root = await cachedInstall(CODEX_VERSION);
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
+      validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+    });
+    host.install();
+    const installing = host.preCheck();
+    expect(host.current().status).toBe('downloading');
+    await host.cancelSignIn();
+    expect(signal?.aborted).toBe(false);
+    expect(host.current().status).toBe('downloading');
+    release.resolve();
+    await installing;
+    expect(host.current().status).toBe('ready');
+  });
+
+  it('requires Set up on first session preparation without downloading', async () => {
+    await emptyCacheRoot();
+    let attempts = 0;
+    const host = registerCodexHost({ acquire: async () => { attempts += 1; throw new Error('no consent'); } });
+    expect(await prepareCodexForSession()).toBe(false);
+    expect(host.current().status).toBe('idle');
+    expect(attempts).toBe(0);
+  });
+
+  it('starts the session on a present runtime whose validation failed, and keeps the reason for Set up', async () => {
+    await emptyCacheRoot();
+    await cachedInstall(CODEX_VERSION);
+    const host = registerCodexHost({ validate: async () => ({ outcome: 'failed', failure: 'connection', message: 'synthetic detail' }) });
+    expect(await prepareCodexForSession()).toBeUndefined();
+    expect(host.current().status).toBe('failed');
+    expect(host.current().message).toContain('Could not connect');
+    expect(host.current().message).not.toContain('synthetic detail');
+  });
+
+  it('holds a quit cancellation through validation even when the downloaded files are healthy', async () => {
+    await emptyCacheRoot();
+    const validation = Promise.withResolvers<ValidationResult>();
+    const started = Promise.withResolvers<void>();
+    const emitted: CodexSetupState[] = [];
+    const host = registerCodexHost({
+      onState: (state) => emitted.push(state),
+      acquire: async () => {
+        const root = await cachedInstall(CODEX_VERSION);
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
+      validate: async () => { started.resolve(); return validation.promise; },
+    });
+    host.install();
+    await started.promise;
+    const preparing = prepareCodexForSession();
+    host.cancelForQuit();
+    validation.resolve({ outcome: 'ok', message: 'late result' });
+    await preparing;
+    expect(host.current().status).toBe('idle');
+    expect(emitted.some((state) => state.status === 'ready')).toBe(false);
+  });
+
+  it('retains observed consent after a failed write with telemetry off and restores after cache loss', async () => {
+    await emptyCacheRoot();
+    process.env['STUDIO_TELEMETRY'] = '0';
+    await mkdir(join(process.env['STUDIO_STATE_ROOT']!, 'codex-setup-consent.json'));
+    const root = await cachedInstall(CODEX_VERSION);
+    let acquisitions = 0;
+    const host = registerCodexHost({
+      acquire: async () => {
+        acquisitions += 1;
+        await cachedInstall(CODEX_VERSION);
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
+      validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+    });
+    await host.preCheck();
+    await rm(root, { recursive: true, force: true });
+    await host.preCheck();
+    expect(host.current().status).toBe('ready');
+    expect(acquisitions).toBe(1);
+  });
+
+  it('retries a failed restore download only when Set up asks, and starts the session once a copy is back', async () => {
+    await emptyCacheRoot();
+    const root = await cachedInstall(CODEX_VERSION);
+    await registerCodexHost({ validate: async () => ({ outcome: 'ok', message: 'signed in' }) }).preCheck();
+    await rm(root, { recursive: true, force: true });
+    let acquisitions = 0;
+    let validations = 0;
+    const host = registerCodexHost({
+      acquire: async () => {
+        if (++acquisitions === 1) return { outcome: 'failed', failure: 'download', message: 'offline' };
+        await cachedInstall(CODEX_VERSION);
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
+      validate: async () => { validations += 1; return { outcome: 'failed', failure: 'timeout', message: 'synthetic detail' }; },
+    });
+    expect(await prepareCodexForSession()).toBe(false);
+    expect(host.current().status).toBe('failed');
+    expect(await prepareCodexForSession()).toBe(false);
+    expect(acquisitions).toBe(1);
+    expect(validations).toBe(0);
+    host.install();
+    expect(await prepareCodexForSession()).toBeUndefined();
+    expect(host.current().status).toBe('failed');
+    expect(acquisitions).toBe(2);
+    expect(validations).toBe(1);
+  });
+
+  it('revalidates a restored copy on the next session start and recovers when it answers', async () => {
+    await emptyCacheRoot();
+    const root = await cachedInstall(CODEX_VERSION);
+    await registerCodexHost({ validate: async () => ({ outcome: 'ok', message: 'signed in' }) }).preCheck();
+    await rm(root, { recursive: true, force: true });
+    let validations = 0;
+    const host = registerCodexHost({
+      acquire: async () => {
+        await cachedInstall(CODEX_VERSION);
+        return { outcome: 'ok', root, bin: join(root, 'codex'), downloaded: true };
+      },
+      validate: async () => ++validations === 1
+        ? { outcome: 'failed', failure: 'connection', message: 'synthetic local detail' }
+        : { outcome: 'ok', message: 'signed in' },
+    });
+    expect(await prepareCodexForSession()).toBeUndefined();
+    expect(host.current().status).toBe('failed');
+    expect(host.current().message).not.toContain('synthetic local detail');
+    expect(await prepareCodexForSession()).toBeUndefined();
+    expect(host.current().status).toBe('ready');
+    expect(validations).toBe(2);
   });
 
   it('reacquires silently after ready when an older healthy install remains', async () => {
@@ -834,10 +1106,9 @@ describe('the codex boot pre-check', () => {
     host.install();
     await host.preCheck();
     expect(forces).toEqual([true]);
-    // The replacement the user asked for failed and took the pinned install with it; the next launch checks on its own.
     await rm(pinned, { recursive: true, force: true });
     await host.preCheck();
-    expect(forces).toEqual([true, false]);
+    expect(forces).toEqual([true]);
   });
 
   it('forces a fresh download from broken and outdated, but not a normal launch', async () => {
@@ -1003,9 +1274,6 @@ describe('the codex boot pre-check', () => {
   it('leaves an absent codex alone: idle, and NOT downloaded', async () => {
     await emptyCacheRoot();
     registerCodexHost();
-
-    startCodexBootPreCheck();
-    await Promise.resolve();
 
     expect(codexSetupStatus()).toBe('idle');
     expect(existsSync(codexInstallRoot())).toBe(false);

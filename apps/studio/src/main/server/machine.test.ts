@@ -208,7 +208,7 @@ describe('running', () => {
     machine.observed({ answered: true, ownership: 'unknown' });
     expect(machine.nextPoll()?.delayMs).toBe(6_000);
 
-    for (let i = 0; i < 40; i += 1) {
+    for (let index = 0; index < 13; index += 1) {
       machine.observed({ answered: true, ownership: 'foreign', pid: 999 });
     }
     expect(machine.nextPoll()?.delayMs).toBe(30_000);
@@ -217,6 +217,14 @@ describe('running', () => {
     expect(machine.nextPoll()?.delayMs).toBe(2_000);
     machine.observed({ answered: true, ownership: 'ours', pid: 222 });
     expect(machine.current()).toEqual({ status: 'running', port: 3000 });
+  });
+
+  it('ends recovery after the bounded budget even when the port stays quiet', () => {
+    const { machine } = build({ runningFailures: 1, recoveryAttempts: 3 });
+    reachRunning(machine);
+    machine.observed({ answered: false });
+    for (let attempt = 0; attempt < 3; attempt += 1) machine.observed({ answered: false });
+    expect(machine.nextPoll()).toBeUndefined();
   });
 
   it('asks who holds the port only while something is off', () => {

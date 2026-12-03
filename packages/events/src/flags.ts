@@ -33,7 +33,7 @@ export const FLAGS = {
   },
   /** Sections on the Canvas, in the toolbar and in the Designs list (ONL-2661). */
   sections: {
-    default: false,
+    default: true,
     removeWhen: 'Sections are available to everyone (ONL-2661)',
     renderer: true,
   },

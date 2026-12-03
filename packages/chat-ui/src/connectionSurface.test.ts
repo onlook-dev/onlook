@@ -35,6 +35,14 @@ describe('what answers a connection (ONL-2187)', () => {
     expect(connectionSurface({ status: 'error' }, true, dismissed)).toBe('banner');
   });
 
+  test('a failed restore resurfaces setup after the normal setup banner was dismissed', () => {
+    const missing = { status: 'cli_missing', harness: 'codex' } as const;
+    const failed = { ...missing, detail: 'Download failed. Try again.' };
+    expect(connectionSurface(failed, false, connectionVerdict(missing))).toBe('banner');
+    expect(connectionSurface(failed, false, connectionVerdict(failed))).toBe('none');
+    expect(connectionSurface({ ...failed, detail: 'Another failure' }, false, connectionVerdict(failed))).toBe('banner');
+  });
+
   test('the same status on different runtimes are different verdicts', () => {
     expect(connectionVerdict({ status: 'cli_missing' })).not.toBe(
       connectionVerdict({ status: 'cli_missing', harness: 'codex' }),

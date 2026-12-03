@@ -24,6 +24,32 @@ function timerAfter(ms: number): { fired: () => boolean } {
 }
 
 describe('createQuitTeardown', () => {
+  it('starts canvas persistence first and drains composer IPC before the final domain flush', async () => {
+    const calls: string[] = [];
+    const canvas = latch();
+    const composer = latch();
+    const done = latch();
+    const teardown = createQuitTeardown({
+      synchronous: [],
+      persistence: [
+        async () => { calls.push('canvas'); await canvas.done; },
+        async () => { calls.push('composer'); await composer.done; calls.push('draft domains'); },
+      ],
+      drainChain: [async () => { calls.push('services'); }],
+      beforeExit: async () => { calls.push('final domains'); },
+      capMs: 50,
+      onDone: done.signal,
+    });
+    teardown.run();
+    expect(calls).toEqual(['canvas', 'composer', 'services']);
+    canvas.signal();
+    await tick();
+    expect(done.fired()).toBe(false);
+    expect(calls).not.toContain('final domains');
+    composer.signal();
+    await done.done;
+    expect(calls).toEqual(['canvas', 'composer', 'services', 'draft domains', 'final domains']);
+  });
   it('runs once — a second invocation is a no-op', async () => {
     const calls: string[] = [];
     const onDone = latch();
@@ -96,6 +122,52 @@ describe('createQuitTeardown', () => {
 
     expect(sameDelayTimer.fired()).toBe(false);
     expect(shutdownRan).toBe(false);
+  });
+
+  it('waits for mandatory persistence after the service cleanup deadline expires', async () => {
+    const saving = latch();
+    const serviceDeadline = latch();
+    const onDone = latch();
+    const teardown = createQuitTeardown({
+      synchronous: [],
+      persistence: [() => saving.done],
+      drainChain: [() => new Promise(() => {})],
+      capMs: 10,
+      onDone: onDone.signal,
+    });
+    teardown.run();
+    setTimeout(serviceDeadline.signal, 25);
+    await serviceDeadline.done;
+    expect(onDone.fired()).toBe(false);
+    saving.signal();
+    await onDone.done;
+    expect(teardown.hasRun).toBe(true);
+  });
+
+  it('refuses repeated quit requests until mandatory and final persistence complete', async () => {
+    const saving = latch();
+    const finalizing = latch();
+    const startedFinalizing = latch();
+    const onDone = latch();
+    const teardown = createQuitTeardown({
+      synchronous: [], persistence: [() => saving.done], drainChain: [], capMs: 10,
+      beforeExit: () => { startedFinalizing.signal(); return finalizing.done; },
+      onDone: onDone.signal,
+    });
+    const quit = (): boolean => {
+      if (teardown.canExit) return true;
+      if (!teardown.hasRun) teardown.run();
+      return false;
+    };
+    expect(quit()).toBe(false);
+    expect(quit()).toBe(false);
+    saving.signal();
+    await startedFinalizing.done;
+    expect(quit()).toBe(false);
+    expect(onDone.fired()).toBe(false);
+    finalizing.signal();
+    await onDone.done;
+    expect(quit()).toBe(true);
   });
 
   it('a fast chain fires onDone before the cap', async () => {

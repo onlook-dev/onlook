@@ -1,8 +1,8 @@
 {
-  "notifications.event.finished": "{name} finished",
-  "notifications.event.failed": "{name} failed",
-  "notifications.event.question": "{name} has a question",
-  "notifications.event.approval": "{name} needs approval",
+  "notifications.event.finished": "Your agent finished in {name}",
+  "notifications.event.failed": "Your agent ran into a problem in {name}",
+  "notifications.event.question": "Your agent has a question in {name}",
+  "notifications.event.approval": "Your agent needs your OK in {name}",
   "notifications.open": "Open",
   "notifications.title": "Notifications",
   "notifications.description": "To know when another project finishes or needs you, get a silent notification.",
@@ -15,5 +15,9 @@
   "notifications.snooze": "Remind me in 7 days",
   "notifications.dismiss": "Not now",
   "notifications.dismissed": "You can change background notifications in Settings.",
-  "notifications.saveFailed": "Could not save notification settings. Try again."
+  "notifications.saveFailed": "Could not save notification settings. Try again.",
+  "notifications.dismissNotice": "Dismiss",
+  "notifications.action.view": "View",
+  "notifications.action.answer": "Answer",
+  "notifications.action.review": "Review"
 }

@@ -16,6 +16,20 @@ function mounted(): string {
 }
 
 describe('an image tile that has not resolved', () => {
+  it('renders an already-cached URL on its first render without a loading tile', () => {
+    const resolve = Object.assign(() => Promise.resolve('blob:ready'), { peek: () => 'blob:ready' });
+    const html = renderToStaticMarkup(<ImageThumbnail image={{ id: 'image', mediaType: 'image/png' }} resolve={resolve} alt="Page preview" unavailableLabel="Image unavailable" />);
+    expect(html).toContain('src="blob:ready"');
+    expect(html).not.toContain('chat-image-loading');
+  });
+
+  it('renders an already-cached missing answer without a loading tile', () => {
+    const resolve = Object.assign(() => Promise.resolve(null), { peek: () => null });
+    const html = renderToStaticMarkup(<ImageThumbnail image={{ id: 'image', mediaType: 'image/png' }} resolve={resolve} alt="Page preview" unavailableLabel="Image unavailable" />);
+    expect(html).toContain('chat-image-unavailable');
+    expect(html).not.toContain('chat-image-loading');
+  });
+
   it('renders the loading tile', () => {
     expect(mounted()).toContain('data-testid="chat-image-loading"');
   });

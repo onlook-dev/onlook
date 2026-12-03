@@ -1,14 +1,38 @@
 import type { AppUpdater } from 'electron-updater';
+import { CancellationToken } from 'builder-util-runtime';
 import { isDiskFull } from '@studio/events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { gt } from 'semver';
 import { log } from '../log/index.js';
-import { reportUpdateFailure, updateAuthorizationDenied, updateHttpStatus, type UpdateFailureStage } from './check.js';
+import { reportUpdateFailure, updateAuthorizationDenied, updateHttpStatus, updateSocketFailure, type UpdateFailureStage } from './check.js';
 import type { UpdateMachine } from './machine.js';
 import { capture } from '../telemetry/index.js';
 import { isWindows } from '../env/platform.js';
 
 const logger = log('updater');
+
+type RunPhase = 'checking' | 'downloading' | 'waiting-check' | 'waiting-download' | 'staging';
+interface UpdateRun {
+  phase: RunPhase;
+  onlineVersion: number;
+  requested: boolean;
+  error?: Error;
+  percent: number;
+  cancellation: CancellationToken;
+}
+type SessionState = { phase: 'idle' } | { phase: 'running'; run: UpdateRun } | { phase: 'backoff-offline'; requested: boolean } | { phase: 'disposed' };
+
+function disconnected(error: unknown): boolean {
+  return error instanceof Error && /^net::ERR_(?:INTERNET_DISCONNECTED|NETWORK_IO_SUSPENDED)\b/.test(error.message);
+}
+
+function retryable(error: unknown): boolean {
+  if (isDiskFull(error) || updateAuthorizationDenied(error)) return false;
+  const status = updateHttpStatus(error);
+  if (status !== undefined) return status >= 500 && status <= 599;
+  if (updateSocketFailure(error)) return true;
+  return error instanceof Error && /^net::ERR_(?:CONNECTION_RESET|CONNECTION_CLOSED|CONNECTION_ABORTED|CONNECTION_TIMED_OUT|TIMED_OUT|NETWORK_CHANGED|CONTENT_LENGTH_MISMATCH)\b/.test(error.message);
+}
 
 export interface NativeStageEmitter {
   on(event: 'update-downloaded', listener: () => void): unknown;
@@ -21,28 +45,30 @@ export function createUpdateSession(
   nativeUpdater?: NativeStageEmitter,
   report: typeof reportUpdateFailure = reportUpdateFailure,
   wait: (ms: number, signal: AbortSignal) => Promise<void> = (ms, signal) => delay(ms, undefined, { signal }),
-  recovery: { refusedVersion?: string | null; onRefusedVersionChange?: (version: string | null) => void } = {},
-): { check(requested?: boolean): Promise<void>; restart(): void; dispose(): void } {
-  let busy = false;
-  let stage: UpdateFailureStage = 'check';
+  options: { refusedVersion?: string | null; onRefusedVersionChange?: (version: string | null) => void; isOnline?: () => boolean } = {},
+): { check(requested?: boolean): Promise<void>; online(): Promise<void>; restart(): void; dispose(): void } {
+  let state: SessionState = { phase: 'idle' };
   const lifetime = new AbortController();
-  let attempting = false;
-  let attemptError: Error | undefined;
-  let refusedVersion = recovery.refusedVersion ?? null;
+  let refusedVersion = options.refusedVersion ?? null;
+  const isOnline = options.isOnline ?? (() => true);
+  let onlineVersion = 0;
   let attemptedVersion: string | undefined;
-  let checkRequested = false;
+  const currentRun = (): UpdateRun | undefined => state.phase === 'running' ? state.run : undefined;
+  const owns = (run: UpdateRun): boolean => currentRun() === run;
   const pauseAuthorization = (version: string | null): void => {
     if (refusedVersion === version) return;
     refusedVersion = version;
-    recovery.onRefusedVersionChange?.(version);
+    options.onRefusedVersionChange?.(version);
   };
-  const canAttempt = (version: string): boolean => checkRequested || version !== refusedVersion;
+  const canAttempt = (version: string): boolean => currentRun()?.requested === true || version !== refusedVersion;
   const reported = new WeakSet<Error>();
   const failure = (error: Error): void => {
     if (lifetime.signal.aborted) return;
     if (reported.has(error)) return;
     reported.add(error);
-    const failedStage = machine.isStaging() || (!busy && machine.current().status === 'downloaded') ? 'install' : stage;
+    const phase = currentRun()?.phase;
+    const failedStage: UpdateFailureStage = machine.isStaging() || phase === 'staging' || (!currentRun() && machine.current().status === 'downloaded')
+      ? 'install' : phase === 'downloading' || phase === 'waiting-download' ? 'download' : 'check';
     const denied = updateAuthorizationDenied(error) && attemptedVersion !== undefined;
     const alreadyPaused = refusedVersion === attemptedVersion;
     if (denied && attemptedVersion) {
@@ -54,24 +80,36 @@ export function createUpdateSession(
     machine.failed(denied ? 'UPDATE_AUTHORIZATION_DENIED' : isDiskFull(error) ? 'ENOSPC' : error.message.split('\n')[0] ?? error.message, denied ? 'install' : failedStage);
   };
   const onError = (error: Error): void => {
-    if (attempting) attemptError = error;
+    if (state.phase === 'backoff-offline') return;
+    const run = currentRun();
+    if (run && (run.phase === 'waiting-check' || run.phase === 'waiting-download') && run.error === error) return;
+    if (run && (run.phase === 'checking' || run.phase === 'downloading')) run.error = error;
     else failure(error);
   };
-  const checking = (): void => machine.checking();
+  const checking = (): void => { if (currentRun()?.phase === 'checking') machine.checking(); };
   const available = (info: { version: string }): void => {
-    if (canAttempt(info.version)) machine.available(info.version);
+    if (currentRun()?.phase === 'checking' && canAttempt(info.version)) machine.available(info.version);
   };
   const upToDate = (): void => {
-    if (checkRequested && refusedVersion) {
+    const run = currentRun();
+    if (run?.phase !== 'checking') return;
+    if (run.requested && refusedVersion) {
       pauseAuthorization(null);
       updater.autoInstallOnAppQuit = true;
     }
-    if (!refusedVersion || checkRequested) machine.upToDate();
+    if (!refusedVersion || run.requested) machine.upToDate();
   };
-  const progress = (info: { percent: number }): void => machine.downloading(Math.round(info.percent));
+  const progress = (info: { percent: number }): void => {
+    const run = currentRun();
+    if (run?.phase !== 'downloading') return;
+    run.percent = Math.max(run.percent, Math.round(info.percent));
+    machine.downloading(run.percent);
+  };
   const downloaded = (info: { version: string }): void => {
+    const run = currentRun();
+    if (run?.phase !== 'downloading' || info.version !== attemptedVersion) return;
+    run.phase = 'staging';
     logger.info('downloaded', { version: info.version });
-    stage = 'install';
     machine.downloaded(info.version);
   };
   const staged = (): void => {
@@ -80,20 +118,23 @@ export function createUpdateSession(
     machine.nativeStaged();
     if (prepared) pauseAuthorization(null);
   };
-  const retryServerErrors = async <Result>(run: () => Promise<Result>): Promise<Result> => {
+  const retry = async <Result>(run: UpdateRun, phase: 'checking' | 'downloading', perform: () => Promise<Result>): Promise<Result> => {
     for (let attempt = 0; ; attempt += 1) {
-      attempting = true;
-      attemptError = undefined;
+      lifetime.signal.throwIfAborted();
+      if (!owns(run)) throw new Error('Update run superseded');
+      if (!isOnline()) throw new Error('net::ERR_INTERNET_DISCONNECTED');
+      run.phase = phase;
+      run.error = undefined;
       try {
-        const result = await run();
-        if (attemptError) throw attemptError;
+        const result = await perform();
+        lifetime.signal.throwIfAborted();
+        if (!owns(run)) throw new Error('Update run superseded');
+        if (run.error) throw run.error;
         return result;
       } catch (error) {
-        const status = updateHttpStatus(error);
-        if (status === undefined || status < 500 || status > 599 || attempt >= 2) throw error;
-      } finally {
-        attempting = false;
+        if (!owns(run) || !isOnline() || disconnected(error) || currentRun()?.phase === 'staging' || !retryable(error) || attempt >= 2) throw error;
       }
+      run.phase = phase === 'checking' ? 'waiting-check' : 'waiting-download';
       await wait(1000 * 2 ** attempt, lifetime.signal);
       lifetime.signal.throwIfAborted();
     }
@@ -112,50 +153,68 @@ export function createUpdateSession(
 
   const session = {
     async check(requested = false): Promise<void> {
-      if (lifetime.signal.aborted) return;
-      // A click during a check in flight adopts it rather than queueing a second; only `busy` guarantees the `checkFinished()` that spends the claim (ONL-2620).
-      if (busy) {
+      if (state.phase === 'disposed') return;
+      if (state.phase === 'backoff-offline') {
+        state.requested ||= requested;
+        return;
+      }
+      if (state.phase === 'running') {
         if (requested) {
-          checkRequested = true;
+          state.run.requested = true;
           machine.claimCheck();
         }
         return;
       }
       if (machine.isStaging() || machine.current().restarting) return;
+      if (!isOnline()) {
+        state = { phase: 'backoff-offline', requested };
+        return;
+      }
       updater.autoInstallOnAppQuit = !refusedVersion;
-      busy = true;
+      const run: UpdateRun = { phase: 'checking', onlineVersion, requested, percent: 0, cancellation: new CancellationToken() };
+      state = { phase: 'running', run };
       capture('update_check_started', { requested });
-      checkRequested = requested;
-      stage = 'check';
       const prior = machine.current();
       const stagedVersion = prior.status === 'downloaded' ? prior.version : undefined;
       if (requested) machine.requestCheck();
       try {
-        const result = await retryServerErrors(() => updater.checkForUpdates());
-        if (lifetime.signal.aborted) return;
+        const result = await retry(run, 'checking', () => updater.checkForUpdates());
+        if (!owns(run)) return;
         capture('update_check_completed', { requested, outcome: result?.isUpdateAvailable ? 'available' : 'up_to_date' });
-        if (result && !result.isUpdateAvailable && checkRequested && refusedVersion) upToDate();
+        if (result && !result.isUpdateAvailable && run.requested && refusedVersion) upToDate();
         if (result?.isUpdateAvailable && canAttempt(result.updateInfo.version) && (!stagedVersion || gt(result.updateInfo.version, stagedVersion))) {
           attemptedVersion = result.updateInfo.version;
           updater.autoInstallOnAppQuit = true;
-          stage = 'download';
-          await retryServerErrors(() => updater.downloadUpdate());
+          await retry(run, 'downloading', () => updater.downloadUpdate(run.cancellation));
         }
       } catch (error) {
-        failure(error instanceof Error ? error : new Error(String(error)));
+        if (!owns(run)) return;
+        if (!isOnline() || disconnected(error)) {
+          failure(error instanceof Error ? error : new Error(String(error)));
+          state = { phase: 'backoff-offline', requested: run.requested };
+          machine.checkFinished();
+        } else failure(error instanceof Error ? error : new Error(String(error)));
       } finally {
-        busy = false;
-        checkRequested = false;
         const current = machine.current();
         if (!lifetime.signal.aborted && refusedVersion && current.status !== 'downloaded' && current.status !== 'error') {
           machine.failed('UPDATE_AUTHORIZATION_DENIED', 'install');
         }
-        if (!lifetime.signal.aborted) machine.checkFinished();
+        if (owns(run)) {
+          state = { phase: 'idle' };
+          machine.checkFinished();
+        }
       }
+      if (run.onlineVersion !== onlineVersion) await resumeOnline();
+    },
+    async online(): Promise<void> {
+      if (state.phase === 'disposed' || !isOnline()) return;
+      onlineVersion += 1;
+      await resumeOnline();
     },
     restart(): void {
       if (!machine.canRestart()) return;
-      if (!busy && !machine.isStaging()) void session.check();
+      if (state.phase === 'disposed') return;
+      if (state.phase === 'idle' && !machine.isStaging()) void session.check();
       machine.restart(() => {
         try {
           if (isWindows()) updater.quitAndInstall(true, true);
@@ -166,7 +225,10 @@ export function createUpdateSession(
       });
     },
     dispose(): void {
+      const run = currentRun();
+      state = { phase: 'disposed' };
       lifetime.abort();
+      run?.cancellation.cancel();
       updater.removeListener('checking-for-update', checking);
       updater.removeListener('update-available', available);
       updater.removeListener('update-not-available', upToDate);
@@ -177,5 +239,11 @@ export function createUpdateSession(
       machine.dispose();
     },
   };
+  async function resumeOnline(): Promise<void> {
+    if (state.phase !== 'backoff-offline' || !isOnline()) return;
+    const requested = state.requested;
+    state = { phase: 'idle' };
+    await session.check(requested);
+  }
   return session;
 }

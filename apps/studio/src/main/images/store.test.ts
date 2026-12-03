@@ -22,6 +22,7 @@ import {
   resetImagesStore,
   setCanvasRootsProvider,
   setDraftRootsProvider,
+  setImageGcIdleProvider,
   setLiveRootsProvider,
   settlePending,
   workspaceImagesGeneration,
@@ -36,18 +37,18 @@ const SVG = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></
 const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 let root: string;
 
-beforeEach(() => {
+beforeEach(async () => {
   root = mkdtempSync(join(tmpdir(), 'images-store-'));
   process.env['STUDIO_STATE_ROOT'] = root;
   resetImagesStore();
   resetTranscriptCache();
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
 });
 
-afterEach(() => {
+afterEach(async () => {
   resetImagesStore();
   resetTranscriptCache();
-  resetComposerDraftsCache();
+  await resetComposerDraftsCache();
   if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   rmSync(root, { recursive: true, force: true });
@@ -142,7 +143,34 @@ describe('readImage — id hygiene and the placeholder path', () => {
 });
 
 describe('gcSweep — the root set', () => {
-  it.each(['quarantine', 'legacy-refusal'])('keeps attachments behind unresolved %s transcript recovery across worker startup', recovery => {
+  it('waits for every live turn before collecting hold-free captures', async () => {
+    const image = registerImage('/project', PNG, { hold: false });
+    if (!image.ok) throw new Error('expected image');
+    setImageGcIdleProvider(() => false);
+    await gcSweep();
+    expect(readImage(image.image.id)).not.toBeNull();
+    setImageGcIdleProvider(() => true);
+    await gcSweep();
+    expect(readImage(image.image.id)).toBeNull();
+  });
+  it('collects in the transcript worker and keeps a closed project transcript and canvas', async () => {
+    const kept = registerImage('/closed-project', PNG, { hold: false });
+    const canvas = registerImage('/closed-canvas', PNG, { hold: false });
+    const dropped = registerImage('/open-project', PNG, { hold: false });
+    if (!kept.ok || !canvas.ok || !dropped.ok) throw new Error('expected images');
+    writeTranscript('/closed-project', 'claude', [userEvent([kept.image.id])]);
+    const canvases = join(root, 'canvases');
+    mkdirSync(canvases);
+    writeFileSync(join(canvases, 'closed.json'), JSON.stringify({ version: 1, data: { nodes: { image: { kind: 'image', content: { imageId: canvas.image.id } } } } }));
+    const { collectImages } = await import('../agent-host/transcript.js');
+    const { imageGcOwner } = await import('./gc-epoch.js');
+    await collectImages({ root, canvasDir: canvases, roots: [], ...imageGcOwner() });
+    expect(readImage(kept.image.id)).not.toBeNull();
+    expect(readImage(canvas.image.id)).not.toBeNull();
+    expect(readImage(dropped.image.id)).toBeNull();
+  });
+
+  it.each(['quarantine', 'legacy-refusal'])('keeps attachments behind unresolved %s transcript recovery across worker startup', async recovery => {
     const cwd = canonicalPath('/tmp/ws-a');
     const image = registerImage(cwd, PNG);
     if (!image.ok) throw new Error('expected ok');
@@ -160,14 +188,14 @@ describe('gcSweep — the root set', () => {
       } }));
       expect(() => storage.migrate()).toThrow('conflicting transcript migration identity');
     }
-    gcSweep();
+    await gcSweep();
     expect(readImage(image.image.id)).not.toBeNull();
     resetTranscriptCache();
-    gcSweep();
+    await gcSweep();
     expect(readImage(image.image.id)).not.toBeNull();
   });
 
-  it('does not collect attachments whose roots may belong to newer saved metadata', () => {
+  it('does not collect attachments whose roots may belong to newer saved metadata', async () => {
     for (const name of ['transcripts', 'chat-history', 'composer-drafts']) {
       const result = registerImage('/tmp/ws-a', PNG);
       if (!result.ok) throw new Error('expected ok');
@@ -175,129 +203,129 @@ describe('gcSweep — the root set', () => {
       const path = join(root, `${name}.json`);
       const bytes = '{"version":99,"data":{"futureShape":true}}\n';
       writeFileSync(path, bytes);
-      gcSweep();
+      await gcSweep();
       expect(readImage(result.image.id)).not.toBeNull();
       expect(readFileSync(path, 'utf8')).toBe(bytes);
       rmSync(path);
     }
   });
 
-  it('keeps a pending (registered, unsent) blob — the mid-compose case', () => {
+  it('keeps a pending (registered, unsent) blob — the mid-compose case', async () => {
     const result = registerImage('/tmp/ws-a', PNG);
     if (!result.ok) throw new Error('expected ok');
-    gcSweep();
+    await gcSweep();
     expect(readImage(result.image.id)).not.toBeNull();
   });
 
-  it('keeps blobs referenced by persisted transcripts, collects the unrooted', () => {
+  it('keeps blobs referenced by persisted transcripts, collects the unrooted', async () => {
     const kept = registerImage('/tmp/ws-a', PNG);
     const dropped = registerImage('/tmp/ws-a', JPEG);
     if (!kept.ok || !dropped.ok) throw new Error('expected ok');
 
     writeTranscript('/tmp/ws-a', 'claude', [userEvent([kept.image.id])]);
     settlePending('/tmp/ws-a', [kept.image.id, dropped.image.id]);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(kept.image.id)).not.toBeNull();
     expect(readImage(dropped.image.id)).toBeNull();
   });
 
-  it('keeps blobs referenced only by the live session log', () => {
+  it('keeps blobs referenced only by the live session log', async () => {
     const live = registerImage('/tmp/ws-a', PNG);
     if (!live.ok) throw new Error('expected ok');
     setLiveRootsProvider(() => [userEvent([live.image.id])]);
     settlePending('/tmp/ws-a', [live.image.id]);
-    gcSweep();
+    await gcSweep();
     expect(readImage(live.image.id)).not.toBeNull();
   });
 
-  it('never touches another project’s rooted blobs', () => {
+  it('never touches another project’s rooted blobs', async () => {
     const a = registerImage('/tmp/ws-a', PNG);
     const b = registerImage('/tmp/ws-b', JPEG);
     if (!a.ok || !b.ok) throw new Error('expected ok');
     writeTranscript('/tmp/ws-b', 'claude', [userEvent([b.image.id])]);
     settlePending('/tmp/ws-a', [a.image.id]);
     settlePending('/tmp/ws-b', [b.image.id]);
-    gcSweep();
+    await gcSweep();
     expect(readImage(a.image.id)).toBeNull();
     expect(readImage(b.image.id)).not.toBeNull();
   });
 });
 
 describe('settlePending — sent ids only', () => {
-  it('keeps a registered-but-unsent ref pending while others settle', () => {
+  it('keeps a registered-but-unsent ref pending while others settle', async () => {
     const sent = registerImage('/tmp/ws-a', PNG);
     const midAdmit = registerImage('/tmp/ws-a', JPEG);
     if (!sent.ok || !midAdmit.ok) throw new Error('expected ok');
 
     setLiveRootsProvider(() => [userEvent([sent.image.id])]);
     settlePending('/tmp/ws-a', [sent.image.id]);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(midAdmit.image.id)).not.toBeNull();
     expect(readImage(sent.image.id)).not.toBeNull();
   });
 
-  it('ignores a sent id that belongs to a different project', () => {
+  it('ignores a sent id that belongs to a different project', async () => {
     const foreign = registerImage('/tmp/ws-b', PNG);
     if (!foreign.ok) throw new Error('expected ok');
     settlePending('/tmp/ws-a', [foreign.image.id]);
-    gcSweep();
+    await gcSweep();
     expect(readImage(foreign.image.id)).not.toBeNull();
   });
 
-  it('drops the hold the registering cwd took, so one namespace covers attach and send (ONL-2549)', () => {
+  it('drops the hold the registering cwd took, so one namespace covers attach and send (ONL-2549)', async () => {
     const sent = registerImage('/tmp/worktrees/shop', PNG);
     if (!sent.ok) throw new Error('expected ok');
 
     settlePending('/tmp/worktrees/shop', [sent.image.id]);
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(sent.image.id)).toBeNull();
   });
 
-  it('a hold-free capture with no transcript root reclaims on sweep', () => {
+  it('a hold-free capture with no transcript root reclaims on sweep', async () => {
     const captured = registerImage('/tmp/ws-a', PNG, { hold: false });
     if (!captured.ok) throw new Error('expected ok');
-    gcSweep();
+    await gcSweep();
     expect(readImage(captured.image.id)).toBeNull();
   });
 });
 
 describe('releaseAllPending — the session-close reclaim', () => {
-  it('releases a project’s unsent holds so the sweep reclaims them', () => {
+  it('releases a project’s unsent holds so the sweep reclaims them', async () => {
     const abandoned = registerImage('/tmp/ws-a', PNG);
     if (!abandoned.ok) throw new Error('expected ok');
     releaseAllPending('/tmp/ws-a');
-    gcSweep();
+    await gcSweep();
     expect(readImage(abandoned.image.id)).toBeNull();
   });
 
-  it('never releases another project’s holds', () => {
+  it('never releases another project’s holds', async () => {
     const a = registerImage('/tmp/ws-a', PNG);
     const b = registerImage('/tmp/ws-b', JPEG);
     if (!a.ok || !b.ok) throw new Error('expected ok');
     releaseAllPending('/tmp/ws-a');
-    gcSweep();
+    await gcSweep();
     expect(readImage(a.image.id)).toBeNull();
     expect(readImage(b.image.id)).not.toBeNull();
   });
 });
 
 describe('a stored draft is a GC root (ONL-2207)', () => {
-  it('keeps an un-sent attachment through the session stop that released its hold', () => {
+  it('keeps an un-sent attachment through the session stop that released its hold', async () => {
     const unsent = registerImage('/tmp/ws-a', PNG);
     if (!unsent.ok) throw new Error('expected ok');
     setDraftRootsProvider(() => draftImageIds());
     writeComposerDraft('/tmp/ws-a', { text: 'still writing', images: [unsent.image] });
 
     releaseAllPending('/tmp/ws-a');
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(unsent.image.id)).not.toBeNull();
   });
 
-  it('reclaims it once the draft no longer holds it', () => {
+  it('reclaims it once the draft no longer holds it', async () => {
     const unsent = registerImage('/tmp/ws-a', PNG);
     if (!unsent.ok) throw new Error('expected ok');
     setDraftRootsProvider(() => draftImageIds());
@@ -305,46 +333,46 @@ describe('a stored draft is a GC root (ONL-2207)', () => {
     releaseAllPending('/tmp/ws-a');
 
     writeComposerDraft('/tmp/ws-a', { text: '', images: [] });
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(unsent.image.id)).toBeNull();
   });
 });
 
 describe('a canvas node is a GC root (ONL-2486)', () => {
-  it('keeps what the canvas names once the attach-time hold is gone, and takes the rest', () => {
+  it('keeps what the canvas names once the attach-time hold is gone, and takes the rest', async () => {
     const named = registerImage('/tmp/ws-a', PNG);
     const orphan = registerImage('/tmp/ws-a', JPEG);
     if (!named.ok || !orphan.ok) throw new Error('expected ok');
     setCanvasRootsProvider(() => ({ ids: [named.image.id], complete: true }));
 
     releaseAllPending('/tmp/ws-a');
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(named.image.id)).not.toBeNull();
     expect(readImage(orphan.image.id)).toBeNull();
   });
 
-  it('deletes nothing when the canvas could not name every document it holds', () => {
+  it('deletes nothing when the canvas could not name every document it holds', async () => {
     const named = registerImage('/tmp/ws-a', PNG);
     const unnamed = registerImage('/tmp/ws-a', JPEG);
     if (!named.ok || !unnamed.ok) throw new Error('expected ok');
     setCanvasRootsProvider(() => ({ ids: [named.image.id], complete: false }));
 
     releaseAllPending('/tmp/ws-a');
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(named.image.id)).not.toBeNull();
     expect(readImage(unnamed.image.id)).not.toBeNull();
   });
 
-  it('is dropped by the store reset, so no suite inherits the previous one’s canvas', () => {
+  it('is dropped by the store reset, so no suite inherits the previous one’s canvas', async () => {
     const named = registerImage('/tmp/ws-a', PNG);
     if (!named.ok) throw new Error('expected ok');
     setCanvasRootsProvider(() => ({ ids: [named.image.id], complete: true }));
 
     resetImagesStore();
-    gcSweep();
+    await gcSweep();
 
     expect(readImage(named.image.id)).toBeNull();
   });

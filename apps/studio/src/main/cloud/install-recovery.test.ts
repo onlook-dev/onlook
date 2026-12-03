@@ -2,6 +2,7 @@ import { afterAll, expect, it, mock, spyOn } from 'bun:test';
 import { ipcMain } from 'electron';
 import { held } from '@studio/fixtures';
 import { IPC_EMIT, IPC_INVOKE, type OnlookState } from '@studio/events';
+import type { OnlookClientOptions } from './client.js';
 
 const keys = ['MAIN_VITE_ONLOOK_CLOUD'] as const;
 const saved = keys.map((key) => process.env[key]);
@@ -14,6 +15,8 @@ const closing = held();
 let created = 0;
 let closeAsks = 0;
 let signIns = 0;
+const clients: OnlookClientOptions[] = [];
+const identities: unknown[] = [];
 
 mock.module('@onlook/cloud-provider', () => ({
   identity: {
@@ -23,7 +26,8 @@ mock.module('@onlook/cloud-provider', () => ({
     onSignInProgress: () => () => {}, onSessionChanged: () => () => {},
   },
   // The first two clients cannot open their connection; the third can (ONL-2950).
-  createOnlookClient: () => {
+  createOnlookClient: (options: OnlookClientOptions) => {
+    clients.push(options);
     created += 1;
     const broken = created <= 2;
     return {
@@ -36,7 +40,7 @@ mock.module('@onlook/cloud-provider', () => ({
     };
   },
 }));
-mock.module('../identity/ipc.js', () => ({ clearAccountIdentity: () => {}, onIdentity: () => {}, completeBrowserSignIn: (identity: unknown) => identity }));
+mock.module('../identity/ipc.js', () => ({ clearAccountIdentity: () => {}, onIdentity: () => {}, completeBrowserSignIn: (identity: unknown) => { identities.push(identity); return identity; }, focusAfterSignIn: () => {} }));
 mock.module('../identity/store.js', () => ({ readIdentity: () => null, writeIdentity: (record: unknown) => record, clearIdentity: () => {} }));
 mock.module('../identity/picture.js', () => ({ resolvePicture: async () => null }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: (channel: string, payload: unknown) => {
@@ -84,4 +88,12 @@ it('a later press installs the client the failed launch could not, and signs in'
   expect(created).toBe(3);
   expect(signIns).toBe(1);
   expect(await session()).toBe('signed-in');
+});
+
+it('identity callbacks from retired clients cannot publish after recovery', () => {
+  const identity = { source: 'provider' as const, subject: 'current-account', email: 'designer@example.test' };
+  for (const retired of clients.slice(0, -1)) retired.onIdentity?.(identity);
+  expect(identities).toEqual([]);
+  clients.at(-1)!.onIdentity?.(identity);
+  expect(identities).toEqual([identity]);
 });

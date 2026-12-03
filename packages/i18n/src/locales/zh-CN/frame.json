@@ -45,6 +45,8 @@
   "frame.covers.nothing.body": "{url} 没有响应。",
   "frame.covers.pageFailed.title": "重新打开页面",
   "frame.covers.pageFailed.body": "{url} 载入失败（{reason}）。应用仍在运行。",
+  "frame.covers.pageCrashed.title": "页面已停止",
+  "frame.covers.pageCrashed.body": "页面崩溃了。点击“重新启动”再次打开。",
   "frame.covers.ownServer.title": "服务器未在运行",
   "frame.covers.ownServer.body": "{url} 不是由 Onlook 启动的。请在原先运行它的地方重新启动，以重新连接。",
   "frame.covers.portTaken.title": "端口 {port} 已被占用",

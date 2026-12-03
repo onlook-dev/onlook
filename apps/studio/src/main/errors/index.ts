@@ -1,6 +1,6 @@
 import { failureOwner, scrubException, type ScrubbedException, type ProcessGone } from '@studio/events';
-import { FILE_ONLY_KEYS, log, scrubFields, type LogFields } from '../log/index.js';
-import { capture, captureException, flush } from '../telemetry/index.js';
+import { FILE_ONLY_KEYS, flushLogSync, log, scrubFields, type LogFields } from '../log/index.js';
+import { capture, captureException, flush, persistTelemetry } from '../telemetry/index.js';
 import type { RunningMarker } from './crash-marker.js';
 
 export type ErrorOwner = 'ours' | 'environment' | 'user_app' | 'expected';
@@ -56,13 +56,18 @@ export function setProcessCrashContextReader(read: typeof crashContextReader): v
   crashContextReader = read;
 }
 
-export function recordProcessExit(details: ProcessGone): Promise<void> | undefined {
+export function recordProcessExit(details: ProcessGone, deferException = false): Promise<void> | undefined {
   capture('process_gone', details);
+  if (deferException) return;
+  return recordNativeProcessCrash(details);
+}
+
+export function recordNativeProcessCrash(details: ProcessGone, fields: LogFields = {}): Promise<void> | undefined {
   if (details.reason !== 'crashed' && details.reason !== 'oom' && details.reason !== 'integrity-failure') return;
   if (details.process_class === 'frame' || details.process_class === 'dev_server') return;
   const processType = details.process_class === 'tab' || details.process_class === 'band' ? 'renderer' : details.process_class === 'gpu' || details.process_class === 'utility' ? details.process_class : 'other';
   const context = crashContextReader?.();
-  captureError({ type: 'NativeProcessCrash', value: `${processType}: ${details.reason} (${details.exit_code})` }, { owner: 'ours', subsystem: 'process', process_type: processType, ...details, ...context });
+  captureError({ type: 'NativeProcessCrash', value: `${processType}: ${details.reason} (${details.exit_code})` }, { owner: 'ours', subsystem: 'process', process_type: processType, ...details, ...context, ...fields });
   return flush();
 }
 
@@ -106,6 +111,8 @@ function report(error: unknown, mechanism: string): void {
     }
   }
   try {
+    persistTelemetry();
+    flushLogSync();
     void flush();
   } catch {
     // Same: a flush that cannot be scheduled is swallowed, not fatal.

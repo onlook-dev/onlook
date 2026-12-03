@@ -1,9 +1,10 @@
 import { app, dialog, shell } from 'electron';
 import { handle } from '../ipc/bridge.js';
+import { sendToRenderer } from '../tabs/broadcast.js';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
-import { IPC_INVOKE, verifiedSubject, type GithubImportCommand } from '@studio/events';
-import { githubBackend } from '../cloud/index.js';
+import { IPC_EMIT, IPC_INVOKE, verifiedSubject, type GithubImportCommand } from '@studio/events';
+import { githubBackend, onAccountSessionChanged } from '../cloud/index.js';
 import { readIdentity } from '../identity/store.js';
 import { flagOn } from '../flags/index.js';
 import { stateRoot } from '../state/root.js';
@@ -46,11 +47,35 @@ export function registerGithubImportHandlers(): void {
   const cleaned = flagOn('github-import') ? cleanupPendingClones() : Promise.resolve();
   const services = new Map<number, ReturnType<typeof createGithubImport>>();
   const connectionChanged = createGithubConnectionWatch();
+  type ConnectionRequest = {
+    service: ReturnType<typeof createGithubImport>;
+    subject: string | undefined;
+    phase: 'status' | 'identity' | 'settled' | 'superseded' | 'cancelled';
+  };
+  let connectionRequest: ConnectionRequest | undefined;
+  function beginConnectionRequest(service: ReturnType<typeof createGithubImport>): ConnectionRequest {
+    if (connectionRequest?.phase === 'status' || connectionRequest?.phase === 'identity') connectionRequest.phase = 'superseded';
+    connectionRequest = { service, subject: verifiedSubject(readIdentity()), phase: 'status' };
+    return connectionRequest;
+  }
+  function ownsConnectionRequest(request: ConnectionRequest, phase: 'status' | 'identity'): boolean {
+    if (connectionRequest !== request || request.phase !== phase) return false;
+    if (request.subject !== verifiedSubject(readIdentity())) { request.phase = 'cancelled'; return false; }
+    return true;
+  }
+  function cancelConnectionRequest(service: ReturnType<typeof createGithubImport>): void {
+    if (connectionRequest?.service === service) connectionRequest.phase = 'cancelled';
+  }
+  onAccountSessionChanged(() => {
+    for (const service of services.values()) {
+      if (service.accountChanged()) cancelConnectionRequest(service);
+    }
+  });
   if (proofSwitchOn('STUDIO_GITHUB_PROOF')) {
     const observations: GithubObservation[] = [];
     const hook = {
       install(deps: Partial<GithubImportDeps>): void {
-        for (const service of services.values()) service.dispose();
+        for (const service of services.values()) { cancelConnectionRequest(service); service.dispose(); }
         services.clear();
         fixture = deps;
       },
@@ -81,22 +106,43 @@ export function registerGithubImportHandlers(): void {
         existing: (repo) => listWorkspaces().find((workspace) => workspace.repoIdentity === repoIdentityFromRemoteUrl(`https://github.com/${repo.fullName}.git`))
           ?.projects.find((project) => !project.missing && existsSync(project.workspacePath))?.workspacePath,
         connectEvent: (outcome, next_action, entry_point) => capture('github_connect_finished', { outcome, next_action, entry_point }),
-        cloneEvent: (outcome, entry_point) => capture('github_clone', { outcome, entry_point }),
+        cloneEvent: (outcome, entry_point, reason) => capture('github_clone', { outcome, entry_point, ...(reason === undefined ? {} : { reason }) }),
+        publishNotice: (notice) => { sendToRenderer(event.sender, IPC_EMIT.githubImportNotice, notice); },
         creationEvent: (step) => { if (step === 'started') creationStarted('github'); else creationAbandoned('github'); },
         cloned: (path) => beginCreation(path, 'github', false),
         ...fixture,
       });
       services.set(event.sender.id, service);
-      event.sender.once('destroyed', () => { service?.dispose(); services.delete(event.sender.id); });
+      event.sender.once('destroyed', () => {
+        if (service !== undefined) { cancelConnectionRequest(service); service.dispose(); }
+        services.delete(event.sender.id);
+      });
     }
-    const state = await service.command(command);
+    const request = command.kind === 'status' || command.kind === 'start' ? beginConnectionRequest(service) : undefined;
+    const state = await service.command(command).catch((error: unknown) => {
+      if (request !== undefined && ownsConnectionRequest(request, 'status')) request.phase = 'settled';
+      throw error;
+    });
     const backend = githubImportBackend();
-    if ((command.kind === 'status' || command.kind === 'start') && hasGithubStatusReads(backend)) {
-      const subject = verifiedSubject(readIdentity());
-      const identity = state.connection.status === 'connected' ? await readGithubIdentity(backend) : undefined;
-      if (subject === verifiedSubject(readIdentity()) && connectionChanged(subject, state.connection, identity)) {
-        void gitStatusHost()?.refreshForConnection(identity).catch((error: unknown) => log('git-status').error('connection refresh failed', { error }));
-      }
+    if (request !== undefined && hasGithubStatusReads(backend)) {
+      setImmediate(() => {
+        if (!ownsConnectionRequest(request, 'status')) return;
+        request.phase = 'identity';
+        const identity = state.connection.status === 'connected' ? readGithubIdentity(backend) : Promise.resolve(undefined);
+        void identity.then((answer) => {
+          if (!ownsConnectionRequest(request, 'identity')) return undefined;
+          request.phase = 'settled';
+          if (connectionChanged(request.subject, state.connection, answer)) {
+            return gitStatusHost()?.refreshForConnection(answer);
+          }
+          return undefined;
+        }).catch((error: unknown) => {
+          if (ownsConnectionRequest(request, 'identity')) request.phase = 'settled';
+          log('git-status').error('connection refresh failed', { error });
+        });
+      });
+    } else if (request !== undefined && ownsConnectionRequest(request, 'status')) {
+      request.phase = 'settled';
     }
     return state;
   });

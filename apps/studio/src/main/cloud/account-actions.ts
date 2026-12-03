@@ -35,8 +35,13 @@ function refusal(error: unknown): { result: OnlookActionResult; failure: SignInF
 }
 
 export function createAccountActions(deps: AccountDeps) {
-  let active: 'sign-in' | 'account' | null = null;
-  let generation = 0;
+  type Operation = { phase: 'idle' | 'sign-in' | 'account' | 'disposed'; id: number };
+  let operation: Operation = { phase: 'idle', id: 0 };
+
+  function begin(phase: Operation['phase']): Operation {
+    operation = { phase, id: operation.id + 1 };
+    return operation;
+  }
   /** Failures reported per method, so a press can see whether one was reported for its own method while it was open (ONL-2950). */
   const reports: Record<OnlookSignInMethod, number> = { google: 0, github: 0, email: 0 };
   let lastReport: string | undefined;
@@ -50,26 +55,28 @@ export function createAccountActions(deps: AccountDeps) {
     deps.recordFailure?.(method, code);
   }
 
-  async function endSession(operation: () => Promise<void>, action: 'sign-out' | 'delete-account'): Promise<OnlookActionResult> {
-    if (active === 'account') return { ok: false, code: 'busy' };
-    active = 'account';
-    generation += 1;
+  async function endSession(perform: () => Promise<void>, action: 'sign-out' | 'delete-account'): Promise<OnlookActionResult> {
+    if (operation.phase === 'disposed') return { ok: false, code: 'superseded' };
+    if (operation.phase === 'account') return { ok: false, code: 'busy' };
+    const request = begin('account');
     deps.supersede();
     let result: OnlookActionResult;
     try {
-      await operation();
+      await perform();
+      // Quitting is the only thing that supersedes an account action, and the credentials it ended still have to go (ONL-3411).
       deps.clear();
-      result = { ok: true };
+      result = request === operation ? { ok: true } : { ok: false, code: 'superseded' };
     } catch (error) {
-      result = refusal(error).result;
+      result = request === operation ? refusal(error).result : { ok: false, code: 'superseded' };
     } finally {
-      active = null;
+      if (request === operation) begin('idle');
     }
     deps.record?.(action, result);
     return result;
   }
 
   return {
+    dispose(): void { begin('disposed'); },
     /** Reported as an event of its own and attributed to no press: the door names a method and a code, never an attempt, so which press it belongs to is not knowable here (ONL-2950). */
     noteSignInFailure(method: OnlookSignInMethod, code: SignInFailureCode): void {
       // `superseded` is the user choosing another method and `teardown` is quitting: neither is a failure they experienced (ONL-2950).
@@ -78,14 +85,14 @@ export function createAccountActions(deps: AccountDeps) {
     },
 
     async signIn(method: OnlookSignInMethod): Promise<OnlookActionResult> {
-      if (active === 'account') {
+      if (operation.phase === 'disposed') return { ok: false, code: 'superseded' };
+      if (operation.phase === 'account') {
         // Past the collapse on purpose: two presses refused while an account action runs are two refusals the user made.
         deps.recordFailure?.(method, 'busy');
         return { ok: false, code: 'busy' };
       }
-      const replacing = active === 'sign-in';
-      active = 'sign-in';
-      const ownGeneration = ++generation;
+      const replacing = operation.phase === 'sign-in';
+      const request = begin('sign-in');
       const reportsBefore = reports[method];
       // A press of its own: the provider may raise for it what it already raised for the last one.
       lastReport = undefined;
@@ -94,12 +101,12 @@ export function createAccountActions(deps: AccountDeps) {
       let failure: SignInFailureCode | undefined;
       try {
         await deps.signIn(method);
-        result = ownGeneration === generation ? { ok: true } : { ok: false, code: 'superseded' };
+        result = request === operation ? { ok: true } : { ok: false, code: 'superseded' };
       } catch (error) {
-        if (ownGeneration === generation) ({ result, failure } = refusal(error));
+        if (request === operation) ({ result, failure } = refusal(error));
         else result = { ok: false, code: 'superseded' };
       } finally {
-        if (ownGeneration === generation) active = null;
+        if (request === operation) begin('idle');
       }
       // A completion is a session, not a resolved promise: a provider that absorbed its own failure can resolve the press anyway (ONL-2950).
       if (result.ok && !deps.hasSession()) {

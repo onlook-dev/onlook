@@ -20,6 +20,8 @@ export function frameShownWords(shown: FrameShown | undefined, clearQuoteTool: s
       return `The user sees ${covers ? 'a cover' : 'a notice'} instead of this page: ${SERVER_WORDS[shown.cover]}`;
     case 'load-failed':
       return 'The user sees a notice that this page failed to load, instead of the page.';
+    case 'crashed':
+      return 'The user sees a notice that this page crashed, not that its server stopped. Restart opens the page again.';
     case 'unreachable':
       return 'The user sees a notice that this page is not answering, instead of the page.';
     case 'loading':

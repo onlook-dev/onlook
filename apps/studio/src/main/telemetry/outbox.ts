@@ -2,6 +2,7 @@
 // At-least-once: a kill between the 2xx and the unlink replays the batch, and the per-event `uuid` stops PostHog counting it twice.
 
 import { readdirSync, statSync } from 'node:fs';
+import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { canWriteStateFile, eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
@@ -56,6 +57,16 @@ export function pendingBatches(): string[] {
       .map((name) => join(outboxDir(), name));
   } catch {
     // The outbox directory does not exist yet; nothing is pending.
+    return [];
+  }
+}
+
+export async function pendingBatchesAsync(): Promise<string[]> {
+  try {
+    const directory = outboxDir();
+    const names = await readdir(directory);
+    return names.filter((name) => name.endsWith('.json')).sort().map((name) => join(directory, name));
+  } catch {
     return [];
   }
 }

@@ -62,7 +62,7 @@ export class TabOpener {
       ({ id, view } = spare);
     }
     const tab: Tab = { id, isWorking: false };
-    this.views.adopt(tab, view);
+    this.views.adopt(tab, view, spare?.hasPainted === true);
     if (holdsBack) this.presentation.holdBack(tab);
     this.book.enter(tab);
     this.window.layout();
@@ -82,7 +82,10 @@ export class TabOpener {
 
   openFromActive(method: 'plus' | 'hotkey' = 'plus'): string | undefined {
     if (!this.port.canCreate()) return undefined;
-    return this.open(this.book.sourceForActive(), method);
+    const createFrom = this.book.sourceForActive();
+    // A source of its own, always: `open(undefined)` mints a second Projects Tab, which nothing then shows (ONL-3410).
+    if (createFrom === undefined) return undefined;
+    return this.open(createFrom, method);
   }
 
   /** Answers the landing, so a caller can report an identity that exists (ONL-2212). */
