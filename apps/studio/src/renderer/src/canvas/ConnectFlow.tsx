@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type {
   CreationEntryPoint,
   PickedFolder,
@@ -112,17 +112,13 @@ export function ConnectFlowProvider({
     };
   }, [closePicker, isPickerOpen, step]);
 
+  const value = useMemo(() => ({
+    start: (planned: { entryPoint: CreationEntryPoint }): void => { void start(planned); },
+    openSwitcher: (): void => { setIsPickerOpen(true); },
+  }), [start]);
+
   return (
-    <ConnectFlowContext
-      value={{
-        start: (planned) => {
-          void start(planned);
-        },
-        openSwitcher: () => {
-          setIsPickerOpen(true);
-        },
-      }}
-    >
+    <ConnectFlowContext value={value}>
       {/* A view in place of `children`, not an overlay: the side panels are `zIndex: 1` siblings of the canvas and paint through an overlay (ONL-1901). */}
       {isPickerOpen ? (
         <VStack width="100%" height="100%" data-testid="project-picker">

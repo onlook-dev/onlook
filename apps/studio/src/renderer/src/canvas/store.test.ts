@@ -975,6 +975,42 @@ describe('user mutations become ops', () => {
     expect(selection()).toEqual(['a']);
   });
 
+  it('repeated frame facts leave the canvas state and subscribers untouched', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    const state = useCanvasStore.getState();
+    const facts = state.overlay['a']!;
+    let notifications = 0;
+    const unsubscribe = useCanvasStore.subscribe(() => { notifications += 1; });
+    state.patchFrame('a', {});
+    state.patchFrame('a', { currentUrl: facts.currentUrl, title: facts.title });
+    state.patchFrame('a', { load: { ...facts.load }, canGoBack: facts.canGoBack, canGoForward: facts.canGoForward });
+    unsubscribe();
+    expect(useCanvasStore.getState()).toBe(state);
+    expect(notifications).toBe(0);
+  });
+
+  it('equivalent frame failures and targets are quiet but a new navigation still advances', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    const failure = { url: 'http://localhost:3000/a', code: -105, description: 'Unavailable' };
+    useCanvasStore.getState().patchFrame('a', {
+      load: { phase: 'failed', navigation: 1, failure },
+      target: { url: 'http://localhost:3000/b', seq: 1 },
+    });
+    const state = useCanvasStore.getState();
+    state.patchFrame('a', {
+      load: { phase: 'failed', navigation: 1, failure: { ...failure } },
+      target: { url: 'http://localhost:3000/b', seq: 1 },
+    });
+    expect(useCanvasStore.getState()).toBe(state);
+    state.patchFrame('a', { load: { phase: 'failed', navigation: 2, failure } });
+    expect(useCanvasStore.getState().overlay['a']!.load.navigation).toBe(2);
+    expect(useCanvasStore.getState()).not.toBe(state);
+    useCanvasStore.getState().patchFrame('a', { load: { phase: 'failed', navigation: 2, failure: { ...failure, code: -106 } } });
+    expect(frameNodes()[0]!.data.loadFailure?.code).toBe(-106);
+    useCanvasStore.getState().patchFrame('a', { target: { url: 'http://localhost:3000/b', seq: 2 } });
+    expect(frameNodes()[0]!.data.target?.seq).toBe(2);
+  });
+
   it('the address bar commit authors a set-home-url op AND navigates through the request; in-page browsing authors nothing', async () => {
     const wire = await connect(docOf([browserNode('a')], 1));
 
@@ -4618,6 +4654,33 @@ describe('a reload under the bubble (ONL-2455, ONL-2518)', () => {
     useCanvasStore.getState().addElementSelection(evidence('picked'), 'a', false);
     useCanvasStore.getState().setElementAnchorRect('picked', { x: 0, y: 0, width: 10, height: 10 });
   };
+
+  it.each(['failed', 'gone'] as const)('an equivalent %s patch still stales a fresh selection without recomposing Frames', async (phase) => {
+    await picked();
+    if (phase === 'failed') failFrameLoad('a');
+    else useCanvasStore.getState().noteFrameLoad('a', { kind: 'render-process-gone' });
+    expect(useCanvasStore.getState().elementSelections[0]?.stale).toBe(false);
+    open('picked');
+    const before = useCanvasStore.getState();
+    const load = { ...before.overlay['a']!.load };
+    let notifications = 0;
+    const unsubscribe = useCanvasStore.subscribe(() => { notifications += 1; });
+    before.patchFrame('a', { load });
+    const after = useCanvasStore.getState();
+    expect(after).not.toBe(before);
+    expect(after.elementSelections[0]?.stale).toBe(true);
+    expect(after.inlineChat).toBe(before.inlineChat);
+    expect(after.inlineChat?.draft).toBe('Tighten this');
+    expect(after.overlay).toBe(before.overlay);
+    expect(after.nodes).toBe(before.nodes);
+    expect(after.elementAnchorRects).toBe(before.elementAnchorRects);
+    expect(after.elementMappings).toBe(before.elementMappings);
+    expect(notifications).toBe(1);
+    after.patchFrame('a', { load: { ...load } });
+    expect(useCanvasStore.getState()).toBe(after);
+    expect(notifications).toBe(1);
+    unsubscribe();
+  });
 
   it('keeps it whole, so the sentence the user was typing comes back with the page', async () => {
     await picked();
