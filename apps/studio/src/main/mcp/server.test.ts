@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { mcpClient } from '@studio/fixtures';
-import { DEFAULT_MCP_PORT, MAX_REQUEST_BYTES, mcpPortFor, startMcpServer, type RunningMcpServer } from './server.js';
+import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
+import { DEFAULT_MCP_PORT, MAX_REQUEST_BYTES, mcpPortFor, startMcpServer, type McpServerOptions, type RunningMcpServer } from './server.js';
 
 const running: RunningMcpServer[] = [];
 const roots: string[] = [];
@@ -20,10 +21,10 @@ function build(): McpServer {
   return server;
 }
 
-async function start(connectionFile?: string): Promise<{ server: RunningMcpServer; file: string }> {
+async function start(connectionFile?: string, sessions: Pick<McpServerOptions, 'sessionIdFor' | 'isCurrentSession'> = {}): Promise<{ server: RunningMcpServer; file: string }> {
   const file = connectionFile ?? join(mkdtempSync(join(tmpdir(), 'mcp-server-')), 'mcp.json');
   if (connectionFile === undefined) roots.push(join(file, '..'));
-  const server = await startMcpServer({ port: 0, connectionFile: file, build });
+  const server = await startMcpServer({ port: 0, connectionFile: file, build, ...sessions });
   if (server === undefined) throw new Error('the server did not listen');
   running.push(server);
   return { server, file };
@@ -125,6 +126,53 @@ describe('who the server answers', () => {
     });
     expect(reply.status).toBe(200);
     expect(reply.body).toMatchObject({ result: { tools: [{ name: 'ping' }] } });
+  });
+
+  describe('a session issued for what a client was shown', () => {
+    const sessions = { sessionIdFor: () => 'shown-now.1', isCurrentSession: (id: string) => Promise.resolve(id.startsWith('shown-now.')) };
+    const listTools = { jsonrpc: '2.0', id: 2, method: 'tools/list' };
+
+    it('is served after a restart while the client would still be shown the same tools', async () => {
+      const { server } = await start(undefined, sessions);
+      const reply = await mcpClient({ port: server.port, token: server.token }).post({ headers: { 'mcp-session-id': 'shown-now.before-a-restart' }, body: listTools });
+      expect(reply.status).toBe(200);
+    });
+
+    it('gets a 404 once they changed, so the client initializes again and lists the new ones', async () => {
+      const { server } = await start(undefined, sessions);
+      const reply = await mcpClient({ port: server.port, token: server.token }).post({ headers: { 'mcp-session-id': 'shown-before.1' }, body: listTools });
+      expect(reply.status).toBe(404);
+      expect(reply.body).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32001 } });
+    });
+
+    it('tells who issues the id whether the client said it initializes again on a 404, as the bridge does', async () => {
+      const said: boolean[] = [];
+      const { server } = await start(undefined, { sessionIdFor: (_client, request) => { said.push(request.reinitializes); return 'shown-now.1'; } });
+      const client = mcpClient({ port: server.port, token: server.token });
+      await client.post({ body: initialize });
+      await client.post({ headers: { 'onlook-reinitializes': '1' }, body: initialize });
+      expect(said).toEqual([false, true]);
+    });
+
+    it('logs a refused token even right after a stale session was refused', async () => {
+      recordLinesForTesting();
+      try {
+        const { server } = await start(undefined, sessions);
+        await mcpClient({ port: server.port, token: server.token }).post({ headers: { 'mcp-session-id': 'shown-before.1' }, body: listTools });
+        await mcpClient({ port: server.port, token: `${server.token.slice(0, -1)}${server.token.endsWith('A') ? 'B' : 'A'}` }).post({ body: initialize });
+        const reasons = peekLinesForTesting().filter((line) => line.msg === 'mcp request refused').map((line) => line['reason']);
+        expect(reasons).toEqual(['stale-session', 'wrong-token']);
+      } finally {
+        resetLogForTesting();
+      }
+    });
+
+    it('does not stand in the way of a request without one, or of initializing', async () => {
+      const { server } = await start(undefined, sessions);
+      const client = mcpClient({ port: server.port, token: server.token });
+      expect((await client.post({ body: listTools })).status).toBe(200);
+      expect((await client.post({ headers: { 'mcp-session-id': 'shown-before.1' }, body: initialize })).status).toBe(200);
+    });
   });
 });
 

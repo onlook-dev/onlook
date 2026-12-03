@@ -7,10 +7,11 @@ import { flagOn } from '../flags/index.js';
 import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
-import { outsideAgentNameOf } from '@studio/events';
-import { agentNameOfSession, kindOf, kindOfSession, sessionIdFor, telemetryKind } from './clients.js';
+import type { OutsideAgentName } from '@studio/events';
+import { agentNameOfSession, kindOf, kindOfSession, sessionPolicy, telemetryKind, type ClientKind } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
+import { shownFingerprint } from './shown.js';
 import { publishStdioBridge } from './stdio.js';
 import { registerTools } from './tools.js';
 
@@ -21,16 +22,28 @@ export async function startOutsideAgentServer(): Promise<void> {
   const port = mcpPortFor({ enabled: flagOn('local-mcp-server'), packaged: app.isPackaged, switches: devSwitches });
   if (port === undefined) return;
   const connectionFile = join(stateRoot(), 'mcp.json');
+  const serverFor = (clientKind: ClientKind, from: OutsideAgentName): McpServer => {
+    const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
+    registerTools(server, clientKind, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome }) }, from);
+    return server;
+  };
+  const shown = new Map<ClientKind, Promise<string>>();
+  const shownTo = (clientKind: ClientKind): Promise<string> => {
+    let fingerprint = shown.get(clientKind);
+    if (fingerprint === undefined) {
+      fingerprint = shownFingerprint(serverFor(clientKind, 'other')).catch((error: unknown) => {
+        logger.warn('mcp tool list not fingerprinted', { kind: clientKind, error: error instanceof Error ? error.message : 'unknown' });
+        return 'unknown';
+      });
+      shown.set(clientKind, fingerprint);
+    }
+    return fingerprint;
+  };
   const running = await startMcpServer({
     port,
     connectionFile,
-    build: (sessionId) => {
-      const clientKind = kindOfSession(sessionId);
-      const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
-      registerTools(server, clientKind, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome }) }, agentNameOfSession(sessionId));
-      return server;
-    },
-    sessionIdFor: (client) => sessionIdFor(kindOf(client.name), outsideAgentNameOf(client.name)),
+    build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId)),
+    ...sessionPolicy(shownTo),
     onConnect: (client) => {
       logger.info('mcp client connected', { client: client.name, version: client.version ?? 'none' });
       capture('outside_agent_connected', { client_kind: telemetryKind(kindOf(client.name)) });

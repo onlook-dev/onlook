@@ -14,6 +14,7 @@ const REFUSAL_LOG_EVERY_MS = 10_000;
 
 const logger = log('mcp');
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{32}$/;
+const SESSION_NOT_FOUND = { jsonrpc: '2.0', id: null, error: { code: -32001, message: 'Session not found' } };
 
 interface StdioEntry {
   command: string;
@@ -39,7 +40,10 @@ export interface McpServerOptions {
   connectionFile: string;
   build: (sessionId: string | undefined) => McpServer;
   onConnect?: (client: ClientInfo) => void;
-  sessionIdFor?: (client: ClientInfo) => string;
+  /** `reinitializes`: the client said, with the `onlook-reinitializes` header, that it initializes again on a 404, as the bridge does. */
+  sessionIdFor?: (client: ClientInfo, request: { reinitializes: boolean }) => string | Promise<string>;
+  /** False when what the session's client was shown has changed since: a 404 sends it back to initialize. */
+  isCurrentSession?: (sessionId: string) => boolean | Promise<boolean>;
 }
 
 export interface RunningMcpServer {
@@ -133,20 +137,21 @@ function clientOf(params: unknown): ClientInfo {
   };
 }
 
-type Refused = (reason: Refusal['reason'] | 'too-large' | 'not-json', status: number) => void;
+type Refused = (reason: Refusal['reason'] | 'too-large' | 'not-json' | 'stale-session', status: number) => void;
 
 function refusalLog(): Refused {
-  let lastLoggedAt = -Infinity;
-  let unlogged = 0;
+  const byReason = new Map<string, { lastLoggedAt: number; unlogged: number }>();
   return (reason, status) => {
     const now = Date.now();
-    if (now - lastLoggedAt < REFUSAL_LOG_EVERY_MS) {
-      unlogged += 1;
+    const seen = byReason.get(reason) ?? { lastLoggedAt: -Infinity, unlogged: 0 };
+    byReason.set(reason, seen);
+    if (now - seen.lastLoggedAt < REFUSAL_LOG_EVERY_MS) {
+      seen.unlogged += 1;
       return;
     }
-    logger.warn('mcp request refused', { reason, status, ...(unlogged > 0 ? { unlogged } : {}) });
-    lastLoggedAt = now;
-    unlogged = 0;
+    logger.warn('mcp request refused', { reason, status, ...(seen.unlogged > 0 ? { unlogged: seen.unlogged } : {}) });
+    seen.lastLoggedAt = now;
+    seen.unlogged = 0;
   };
 }
 
@@ -171,12 +176,17 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
   let sessionId: string | undefined;
   if (message?.method === 'initialize') {
     const client = clientOf(message.params);
-    sessionId = options.sessionIdFor?.(client) ?? randomUUID();
+    sessionId = (await options.sessionIdFor?.(client, { reinitializes: req.headers['onlook-reinitializes'] === '1' })) ?? randomUUID();
     res.setHeader('mcp-session-id', sessionId);
     options.onConnect?.(client);
   } else {
     const presented = req.headers['mcp-session-id'];
     sessionId = typeof presented === 'string' ? presented : undefined;
+    if (sessionId !== undefined && options.isCurrentSession !== undefined && !(await options.isCurrentSession(sessionId))) {
+      noteRefused('stale-session', 404);
+      res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify(SESSION_NOT_FOUND));
+      return;
+    }
   }
   const server = options.build(sessionId);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });

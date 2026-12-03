@@ -1,5 +1,5 @@
-import { expect, it } from 'bun:test';
-import { agentNameOfSession, kindOf, kindOfSession, sessionIdFor, telemetryKind } from './clients.js';
+import { describe, expect, it } from 'bun:test';
+import { agentNameOfSession, kindOf, kindOfSession, sessionIdFor, sessionPolicy, shownInSession, telemetryKind, type ClientKind } from './clients.js';
 
 it('names the kind of client from the name it introduced itself with, and any other as other', () => {
   expect(kindOf('claude-code')).toBe('claude-code');
@@ -12,9 +12,9 @@ it('names the kind of client from the name it introduced itself with, and any ot
 });
 
 it('reads the kind of client back from its session id, which outlives a restart, and an id it cannot read as other', () => {
-  expect(kindOfSession(sessionIdFor('codex'))).toBe('codex');
-  expect(kindOfSession(sessionIdFor('claude-code'))).toBe('claude-code');
-  expect(kindOfSession(sessionIdFor('claude-desktop-folder'))).toBe('claude-desktop-folder');
+  expect(kindOfSession(sessionIdFor('codex', 'codex', 'shown1'))).toBe('codex');
+  expect(kindOfSession(sessionIdFor('claude-code', 'claude-code', 'shown1'))).toBe('claude-code');
+  expect(kindOfSession(sessionIdFor('claude-desktop-folder', 'claude', 'shown1'))).toBe('claude-desktop-folder');
   expect(kindOfSession('3f2a-not-ours')).toBe('other');
   expect(kindOfSession(undefined)).toBe('other');
 });
@@ -28,7 +28,57 @@ it('reads which agent is calling back from its session id, and from the kind for
   expect(agentNameOfSession(undefined)).toBe('other');
 });
 
+it('reads back what the client was shown when its session began, and nothing from an id issued before that was recorded', () => {
+  expect(shownInSession(sessionIdFor('codex', 'codex', 'Ab_9-x'))).toBe('Ab_9-x');
+  expect(shownInSession('codex.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBeUndefined();
+  expect(shownInSession(undefined)).toBeUndefined();
+});
+
 it("reports Claude Desktop's folder mode to telemetry as Claude Desktop", () => {
   expect(telemetryKind('claude-desktop-folder')).toBe('claude-desktop');
   expect(telemetryKind('codex')).toBe('codex');
+});
+
+
+it('reads the name and what the client was shown from every id format a running bridge may still present', () => {
+  expect(agentNameOfSession('codex.codex.Ab_9-xYz01234.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBe('codex');
+  expect(shownInSession('codex.codex.Ab_9-xYz01234.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBe('Ab_9-xYz01234');
+  expect(agentNameOfSession('codex.Ab_9-xYz01234.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBe('codex');
+  expect(shownInSession('codex.Ab_9-xYz01234.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBe('Ab_9-xYz01234');
+  expect(agentNameOfSession('gemini.antigravity.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBe('antigravity');
+  expect(shownInSession('gemini.antigravity.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBeUndefined();
+});
+
+describe('which sessions can go stale (ONL-3481)', () => {
+  const policy = (shown: string) => sessionPolicy((_kind: ClientKind) => Promise.resolve(shown));
+  const plain = { reinitializes: false };
+
+  it('keeps the name the client introduced itself with beside what it was shown', async () => {
+    const id = await policy('now').sessionIdFor({ name: 'antigravity-client' }, { reinitializes: true });
+    expect([kindOfSession(id), agentNameOfSession(id), shownInSession(id)]).toEqual(['gemini', 'antigravity', 'now']);
+  });
+
+  it('records what Claude Code and Codex were shown, since both initialize again on a 404', async () => {
+    expect(shownInSession(await policy('now').sessionIdFor({ name: 'claude-code' }, plain))).toBe('now');
+    expect(shownInSession(await policy('now').sessionIdFor({ name: 'codex-mcp-client' }, plain))).toBe('now');
+  });
+
+  it("records it for Claude Desktop only through a bridge that says it initializes again, not one from an older build", async () => {
+    expect(shownInSession(await policy('now').sessionIdFor({ name: 'claude-ai' }, { reinitializes: true }))).toBe('now');
+    expect(shownInSession(await policy('now').sessionIdFor({ name: 'claude-ai' }, plain))).toBeUndefined();
+    expect(shownInSession(await policy('now').sessionIdFor({ name: 'local-agent-mode-onlook' }, plain))).toBeUndefined();
+  });
+
+  it('never records it for a client not known to recover from a 404', async () => {
+    expect(shownInSession(await policy('now').sessionIdFor({ name: 'gemini-cli' }, plain))).toBeUndefined();
+    expect(shownInSession(await policy('now').sessionIdFor({ name: 'Visual Studio Code' }, plain))).toBeUndefined();
+  });
+
+  it('serves an id issued before anything was recorded whatever changed, and a recorded one only while it still matches', async () => {
+    const before = await policy('before').sessionIdFor({ name: 'claude-code' }, plain);
+    expect(await policy('after').isCurrentSession('claude-desktop.0b6c4f0e-8e3a-4d2c-9d0e-6a1f1c2b3d4e')).toBe(true);
+    expect(await policy('after').isCurrentSession(await policy('after').sessionIdFor({ name: 'gemini-cli' }, plain))).toBe(true);
+    expect(await policy('before').isCurrentSession(before)).toBe(true);
+    expect(await policy('after').isCurrentSession(before)).toBe(false);
+  });
 });
