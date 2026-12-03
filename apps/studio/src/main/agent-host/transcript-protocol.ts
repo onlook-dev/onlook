@@ -1,8 +1,10 @@
 import type { StudioEvent } from '@studio/events';
 import type { MessagePort } from 'node:worker_threads';
 import type { SessionHarness } from './backend.js';
+import type { ImageSweep } from '../images/gc-worker.js';
 
 export type TranscriptOperation =
+  | { kind: 'collect-images'; request: ImageSweep }
   | { kind: 'read'; cwd: string; harness: SessionHarness }
   | { kind: 'answered'; cwd: string }
   | { kind: 'all' }

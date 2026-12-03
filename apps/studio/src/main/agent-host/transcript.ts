@@ -4,6 +4,7 @@ import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { SessionHarness } from './backend.js';
 import { TranscriptClient } from './transcript-client.js';
+import type { ImageSweep } from '../images/gc-worker.js';
 
 const logger = log('transcripts');
 let client: TranscriptClient | undefined;
@@ -72,16 +73,16 @@ export function readAllTranscripts(): Record<string, StudioEvent[]> {
   return persistence().all();
 }
 
-export function transcriptImageRoots(): readonly string[] {
-  return persistence().imageRoots();
-}
-
 export function transcriptRootsComplete(): boolean {
   return persistence().rootsComplete();
 }
 
 export function flushTranscripts(): Promise<void> {
   return client?.flush() ?? Promise.resolve();
+}
+
+export function collectImages(request: ImageSweep): Promise<void> {
+  return persistence().collectImages(request);
 }
 
 export function releaseTranscript(cwd: string, harness: SessionHarness, source: readonly StudioEvent[]): Promise<void> {

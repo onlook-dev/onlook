@@ -11,6 +11,7 @@ export {
   deactivateCanvas,
   flushCanvas,
   canvasImageIds,
+  liveCanvasImageIds,
   applyCanvasOps,
   frameShowsPage,
   frameShownOver,

@@ -8,6 +8,7 @@ export interface MonitorTiming {
   runningMs: number;
   runningFailures: number;
   recoveryBackoffSteps: number;
+  recoveryAttempts: number;
   stoppingMs: number;
   stopAttempts: number;
 }
@@ -19,6 +20,7 @@ export const DEFAULT_TIMING: MonitorTiming = {
   runningMs: 2_000,
   runningFailures: 3,
   recoveryBackoffSteps: 15,
+  recoveryAttempts: 20,
   stoppingMs: 500,
   stopAttempts: 20,
 };
@@ -62,8 +64,7 @@ export class ServerMachine {
   private failures = 0;
   private stopProbes = 0;
   private holderPid: number | undefined;
-  private recoveryPort: number | undefined;
-  private recoveryStrangerProbes = 0;
+  private recovery: { phase: 'inactive' } | { phase: 'watching'; port: number; strangers: number; attempts: number } = { phase: 'inactive' };
 
   private reported = false;
   private sawTurnStart = false;
@@ -88,7 +89,7 @@ export class ServerMachine {
 
   pressedStart(): void {
     this.port = undefined;
-    this.recoveryPort = undefined;
+    this.recovery = { phase: 'inactive' };
     this.holderPid = undefined;
     this.attempt = 0;
     this.failures = 0;
@@ -101,10 +102,10 @@ export class ServerMachine {
 
   pressedStop(): void {
     if (this.status === 'stopped') {
-      this.recoveryPort = undefined;
+      this.recovery = { phase: 'inactive' };
       return;
     }
-    this.recoveryPort = undefined;
+    this.recovery = { phase: 'inactive' };
     if (this.port === undefined) {
       this.set('stopped');
       return;
@@ -115,7 +116,7 @@ export class ServerMachine {
 
   reportedPort(port?: number, workspaceTelemetry?: WorkspaceTelemetryProperties): void {
     this.port = port ?? DEFAULT_DEV_PORT;
-    this.recoveryPort = undefined;
+    this.recovery = { phase: 'inactive' };
     this.workspaceTelemetry = workspaceTelemetry;
     this.holderPid = undefined;
     this.attempt = 0;
@@ -180,15 +181,13 @@ export class ServerMachine {
     if (!answered) {
       this.failures += 1;
       if (this.failures >= this.timing.runningFailures) {
-        this.recoveryPort = this.port;
-        this.recoveryStrangerProbes = 0;
+        this.beginRecovery(0);
         this.set('stopped');
       }
       return;
     }
     if (ownership === 'foreign') {
-      this.recoveryPort = this.port;
-      this.recoveryStrangerProbes = 1;
+      this.beginRecovery(1);
       this.set('stopped');
       return;
     }
@@ -197,18 +196,22 @@ export class ServerMachine {
   }
 
   private observedWhileRecovering({ answered, ownership, pid }: Observation): void {
-    if (this.recoveryPort === undefined) return;
+    if (this.recovery.phase !== 'watching') return;
+    this.recovery.attempts += 1;
+    if (this.recovery.attempts >= this.timing.recoveryAttempts && (!answered || ownership !== 'ours')) {
+      this.recovery = { phase: 'inactive' };
+      return;
+    }
     if (!answered) {
-      this.recoveryStrangerProbes = 0;
+      this.recovery.strangers = 0;
       return;
     }
     if (ownership !== 'ours') {
-      this.recoveryStrangerProbes += 1;
+      this.recovery.strangers += 1;
       return;
     }
-    this.port = this.recoveryPort;
-    this.recoveryPort = undefined;
-    this.recoveryStrangerProbes = 0;
+    this.port = this.recovery.port;
+    this.recovery = { phase: 'inactive' };
     this.failures = 0;
     this.holderPid = pid;
     this.set('running');
@@ -233,13 +236,13 @@ export class ServerMachine {
 
   nextPoll(): NextPoll | undefined {
     if (this.status === 'stopped') {
-      return this.recoveryPort === undefined
+      return this.recovery.phase === 'inactive'
         ? undefined
         : {
-            port: this.recoveryPort,
+            port: this.recovery.port,
             delayMs:
               this.timing.runningMs *
-              Math.min(1 + this.recoveryStrangerProbes, this.timing.recoveryBackoffSteps),
+              Math.min(1 + this.recovery.strangers, this.timing.recoveryBackoffSteps),
             resolveOwner: true,
           };
     }
@@ -269,9 +272,21 @@ export class ServerMachine {
     }
   }
 
+  childExited(observation: Observation): void {
+    if (this.status === 'starting' && !observation.answered) {
+      this.set('stopped');
+      this.recovery = { phase: 'inactive' };
+      return;
+    }
+    if (this.status !== 'starting' && this.status !== 'running' && this.status !== 'stopping' && this.status !== 'stop-failed') return;
+    if (this.status === 'running') this.failures = this.timing.runningFailures - 1;
+    this.observed(observation);
+    this.recovery = { phase: 'inactive' };
+  }
+
   reset(announce = true): void {
     this.port = undefined;
-    this.recoveryPort = undefined;
+    this.recovery = { phase: 'inactive' };
     this.holderPid = undefined;
     this.attempt = 0;
     this.failures = 0;
@@ -297,6 +312,10 @@ export class ServerMachine {
     if (this.lastEmitted?.status === next.status && this.lastEmitted.port === next.port) return;
     this.lastEmitted = next;
     this.emit(next);
+  }
+
+  private beginRecovery(strangers: number): void {
+    this.recovery = this.port === undefined ? { phase: 'inactive' } : { phase: 'watching', port: this.port, strangers, attempts: 0 };
   }
 
   /** `stopping` and `stop-failed` record as `live`: the shipped event describes the frame, not the button. */

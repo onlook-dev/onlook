@@ -66,6 +66,7 @@ import {
   heldWorkspaceAt,
   listWorkspaces,
   projectAt,
+  refreshWorkspaceAvailability,
   renameWorkspace,
   reorderWorkspaces,
   setProjectArchived,
@@ -292,6 +293,7 @@ async function openProject(req: OpenProjectRequest, focusExisting: () => boolean
   // Refused while its teardown runs: an open that completed mid-removal would leave a tab on a deleted path (ONL-2315).
   if (isRemovingProject(req.workspacePath)) return { ok: false, reason: 'removing' };
   const resolved = projectAt(req.workspacePath);
+  void refreshWorkspaceAvailability().then((changed) => { if (changed) broadcastWorkspacesChanged(); });
   if (!resolved.ok) return resolved;
   if (!req.background && focusExisting()) return { ok: true, focused: true };
   const presentation = await canvasPresentationFor(req.workspacePath);

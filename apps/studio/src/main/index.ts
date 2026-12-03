@@ -53,7 +53,8 @@ import { registerCodeHandlers } from './code/index.js';
 import { flushComposerDrafts, registerDraftsHandlers } from './drafts/index.js';
 import { registerSettingsHandlers } from './settings/index.js';
 import { stampTipsBaseline } from './settings/state.js';
-import { projectCount } from './workspace/store.js';
+import { projectCount, refreshWorkspaceAvailability } from './workspace/store.js';
+import { broadcastWorkspacesChanged } from './workspace/workspaces-changed.js';
 import { installFramePolicies, registerFrameHandlers } from './frames/index.js';
 import { gitStatusCadence, registerGitStatusCadence } from './git-status/cadence.js';
 import { registerGitStatusHost } from './git-status/index.js';
@@ -441,7 +442,6 @@ void app.whenReady().then(() => {
   registerPanelsHandlers();
   registerSidebarLayoutHandlers();
   registerCodeHandlers();
-  registerDraftsHandlers();
   stampTipsBaseline(projectCount);
   registerSettingsHandlers();
   registerReportHandlers();
@@ -453,8 +453,8 @@ void app.whenReady().then(() => {
   installArtifacts();
   // Before the agent host: a report into no book returns success to the model and drops silently. The starter is handed in, or every starter runs as `agent-started` (ONL-2152).
   // After `app` is ready, which `utilityProcess.fork` requires.
-  registerServerBook({ starter: registerStarter() });
   registerProjectSetup();
+  registerServerBook({ starter: registerStarter() });
   registerBlankCreateHandlers({
     begin: () => tabHost()?.beginDraftCreation() ?? false,
     finish: () => tabHost()?.setDraftCreating(false),
@@ -484,14 +484,21 @@ void app.whenReady().then(() => {
   registerGitStatusCadence({ check: (worktreePath, opts) => gitStatus.check(worktreePath, opts) });
   // Two sources: the window events stop once the app is views in a `BaseWindow`, and the app-level pair is macOS-only (ONL-2206, ONL-2222).
   app.on('browser-window-focus', (_event, window) => {
-    if (!isAuxiliaryWindow(window)) gitStatusCadence()?.focused();
+    if (!isAuxiliaryWindow(window)) {
+      gitStatusCadence()?.focused();
+      void refreshWorkspaceAvailability().then((changed) => { if (changed) broadcastWorkspacesChanged(); });
+    }
   });
   app.on('browser-window-blur', (_event, window) => {
     if (!isAuxiliaryWindow(window)) gitStatusCadence()?.blurred();
   });
-  app.on('did-become-active', () => gitStatusCadence()?.focused());
+  app.on('did-become-active', () => {
+    gitStatusCadence()?.focused();
+    void refreshWorkspaceAvailability().then((changed) => { if (changed) broadcastWorkspacesChanged(); });
+  });
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
   const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
+  registerDraftsHandlers((cwd) => agentHost.prepareSession(cwd));
   // The launch's own checks, and nothing agent-related before the person is signed in with an agent chosen (ONL-3438).
   launchAgentChecks = agentLaunchChecks({
     probe: () => agentHost.probe(),
