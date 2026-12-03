@@ -14,6 +14,7 @@ import {
 } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath, pathSpellings } from '../lib/canonical-path.js';
+import { canWriteStateFile } from '../state/file.js';
 import { defineDomain } from '../state/store.js';
 import { repoIdentityDirName } from './naming.js';
 import { heldBy } from './candidate.js';
@@ -66,7 +67,7 @@ export function workspaceRoot(): string {
 export function projectsFolderMayChange(): boolean {
   try { if (statSync(workspaceRoot()).isFile()) return true; } catch {}
   if (domain.degraded() || Object.keys(domain.read().workspaces).length > 0) return false;
-  try { return readdirSync(workspaceRoot()).every((name) => name === 'workspaces.json'); }
+  try { return readdirSync(workspaceRoot()).every((name) => name === 'workspaces.json' || name === `${IN_PLACE_PROJECTS_FILE}.json`); }
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
 }
 
@@ -106,7 +107,7 @@ interface RegistryState {
   appChoices?: Record<string, string>;
 }
 
-const domain = defineDomain<RegistryState>({
+const sharedFile = defineDomain<RegistryState>({
   name: 'workspaces',
   version: 4,
   fallback: () => ({ workspaces: {}, archivedRepos: {}, workspaceNames: {}, workspaceOrder: [] }),
@@ -158,6 +159,85 @@ const domain = defineDomain<RegistryState>({
     return { workspaces, archivedRepos: {}, workspaceNames: {}, workspaceOrder: [] };
   },
 });
+
+interface InPlaceState {
+  workspaces: Record<string, ProjectRecord>;
+}
+
+const IN_PLACE_PROJECTS_FILE = 'in-place-projects';
+
+/** Apart from `workspaces.json`, which builds before ONL-3462 read: they would treat a person's own folder as Onlook's to delete. */
+const IN_PLACE_PROJECTS_VERSION = 1;
+
+const inPlaceFile = defineDomain<InPlaceState>({
+  name: IN_PLACE_PROJECTS_FILE,
+  version: IN_PLACE_PROJECTS_VERSION,
+  fallback: () => ({ workspaces: {} }),
+  root: workspaceRoot,
+});
+
+function rereadInPlaceAfterFailure(): void {
+  if (inPlaceFile.degraded()) void inPlaceFile.reset();
+}
+
+export function inPlaceProjectsState(): 'ok' | 'unreadable' | 'newer' {
+  rereadInPlaceAfterFailure();
+  if (inPlaceFile.degraded()) return 'unreadable';
+  try {
+    return canWriteStateFile(join(workspaceRoot(), `${IN_PLACE_PROJECTS_FILE}.json`), IN_PLACE_PROJECTS_VERSION) ? 'ok' : 'newer';
+  } catch {
+    return 'unreadable';
+  }
+}
+
+function sameRecords(a: Record<string, ProjectRecord>, b: Record<string, ProjectRecord>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key]);
+}
+
+let merged: { shared: RegistryState; inPlace: InPlaceState; value: RegistryState } | undefined;
+
+const domain = {
+  read(): RegistryState {
+    const shared = sharedFile.read();
+    const inPlace = inPlaceFile.read();
+    if (merged?.shared === shared && merged.inPlace === inPlace) return merged.value;
+    const value = { ...shared, workspaces: { ...shared.workspaces, ...inPlace.workspaces } };
+    merged = { shared, inPlace, value };
+    return value;
+  },
+  update(fn: (current: RegistryState) => RegistryState): void {
+    rereadInPlaceAfterFailure();
+    const next = fn(domain.read());
+    const sharedRecords: Record<string, ProjectRecord> = {};
+    const inPlaceRecords: Record<string, ProjectRecord> = {};
+    for (const [key, record] of Object.entries(next.workspaces)) {
+      if (isInPlaceWorkspace(record)) inPlaceRecords[key] = record;
+      else sharedRecords[key] = record;
+    }
+    const shared = sharedFile.read();
+    const sharedNext: RegistryState = { ...next, workspaces: sharedRecords };
+    const keys = new Set([...Object.keys(shared), ...Object.keys(sharedNext)] as (keyof RegistryState)[]);
+    const sharedChanged = [...keys].some((key) => key === 'workspaces' ? !sameRecords(shared.workspaces, sharedRecords) : shared[key] !== sharedNext[key]);
+    if (!sameRecords(inPlaceFile.read().workspaces, inPlaceRecords)) {
+      try {
+        inPlaceFile.write({ workspaces: inPlaceRecords });
+      } catch (error) {
+        // A failed write leaves its value in the cache, and the next write would save it over the file (ONL-3462).
+        void inPlaceFile.reset();
+        throw error;
+      }
+    }
+    if (sharedChanged) sharedFile.write(sharedNext);
+  },
+  degraded(): boolean {
+    return sharedFile.degraded() || inPlaceFile.degraded();
+  },
+  async reset(): Promise<void> {
+    merged = undefined;
+    await Promise.all([sharedFile.reset(), inPlaceFile.reset()]);
+  },
+};
 
 // The key the session guard looks a project up by; `main/canvas/registry.ts` keys the same way.
 export const normalizePath = canonicalPath;
@@ -376,7 +456,7 @@ export function setProjectThumbnailProvider(
 
 function toProjectSummary(record: ProjectRecord, groupName: string): ProjectSummary {
   const derived =
-    workspaceOrigin(record) === 'blank'
+    workspaceOrigin(record) === 'blank' || isInPlaceWorkspace(record)
       ? record.workspaceName
       : t('project.card.name', { repo: groupName, copy: record.workspaceName });
   // From the provider's own memory, not a stat: this recomputes for every project on every broadcast.
