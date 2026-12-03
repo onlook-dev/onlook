@@ -32,7 +32,7 @@ export interface OutsideAgentGestureEvent {
   gesture: OutsideAgentGesture;
 }
 
-export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape' | 'tab';
+export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape' | 'tab' | 'page';
 
 export type OutsideAgentFollowChange = { following: true } | { following: false; why: OutsideAgentFollowEnd };
 

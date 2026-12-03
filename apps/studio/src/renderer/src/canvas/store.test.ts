@@ -3,8 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { seedFlags } from '../flags/store.js';
 import { useSettingsStore } from '../settings/store.js';
+import { receivePresence, resetAgentCursor, useAgentCursorStore } from './agentCursor/store.js';
 import type {
   InlineDismissMethod,
+  OutsideAgentFollowChange,
+  OutsideAgentPresence,
   ArtifactPreviewRequest,
   ArtifactPreviewResult,
   ArtifactSummary,
@@ -6627,6 +6630,36 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
       { docId: DOC_ID, pageId: 'pg_a' },
       { docId: DOC_ID, pageId: 'pg_b' },
     ]);
+  });
+
+  it("a page the person picks ends following an outside agent; a page following picks does not", async () => {
+    await connect(
+      pagedDoc([
+        textNode('a1', { pageId: 'pg_a', order: 0 }),
+        textNode('b1', { pageId: 'pg_b', order: 1 }),
+      ]),
+    );
+    const sent: OutsideAgentFollowChange[] = [];
+    Object.defineProperty(globalThis, 'window', {
+      value: { studio: { telemetryEvent: () => undefined, outsideAgentFollow: (change: OutsideAgentFollowChange) => sent.push(change) } },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const followedOn: OutsideAgentPresence = { agent: 'codex', move: 1, target: { nodeId: 'b1' }, parked: false, say: null, working: false, fit: 0 };
+      receivePresence(followedOn, true);
+      useCanvasStore.getState().setCurrentPage('pg_b', 'follow');
+      expect(useAgentCursorStore.getState().following).toBe(true);
+      for (const method of ['click', 'history'] as const) {
+        receivePresence(followedOn, true);
+        useCanvasStore.getState().setCurrentPage(pageOf() === 'pg_a' ? 'pg_b' : 'pg_a', method);
+        expect(useAgentCursorStore.getState().following).toBe(false);
+      }
+      expect(sent).toEqual([{ following: false, why: 'page' }, { following: false, why: 'page' }]);
+    } finally {
+      resetAgentCursor();
+      Reflect.deleteProperty(globalThis, 'window');
+    }
   });
 
   it('drops the selection, which on return would be a surprise rather than a memory', async () => {

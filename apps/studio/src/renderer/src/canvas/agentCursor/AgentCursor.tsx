@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useReactFlow, useStore as useFlowStore, ViewportPortal } from '@xyflow/react';
-import type { OutsideAgentPresence } from '@studio/events';
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
 import { prefersReducedMotion } from '../../reducedMotion.js';
 import { panelCoverNow } from '../panelCover.js';
 import { useCanvasStore } from '../store.js';
 import { createCursorEngine, type CursorEngine } from './engine.js';
-import { boxesOn, currentPageOf, followPageOf, targetOn, visibleView } from './geometry.js';
+import { boxesOn, currentPageOf, targetOn, visibleView } from './geometry.js';
+import { createPresenceDriver } from './presenceDriver.js';
 import { createAgentLine, type AgentLine } from './line.js';
 import { flashShutter, noteCursorGone, noteCursorLanded, receivePresence, resetAgentCursor, useAgentCursorStore } from './store.js';
 import { readView } from './viewReading.js';
@@ -85,28 +85,19 @@ export function AgentCursor(): React.JSX.Element | null {
       setCamera: (camera) => void setViewport(camera, { duration: 0 }),
     });
     engine = made;
-    let pageTurn = 0;
-    const applyPresence = (presence: OutsideAgentPresence | null, following: boolean): void => {
-      const { doc, currentPageId, setCurrentPage } = useCanvasStore.getState();
-      const page = followPageOf(doc, doc === null ? undefined : currentPageOf(doc, currentPageId), presence, following);
-      if (page === null) {
-        made.apply(presence);
-        return;
-      }
-      made.enterFresh();
-      setCurrentPage(page, 'follow');
-      pageTurn += 1;
-      const turn = pageTurn;
-      requestAnimationFrame(() =>
-        requestAnimationFrame(() => {
-          if (turn === pageTurn) made.apply(useAgentCursorStore.getState().presence);
-        }),
-      );
-    };
-    applyPresence(useAgentCursorStore.getState().presence, useAgentCursorStore.getState().following);
+    const driver = createPresenceDriver({
+      engine: made,
+      canvas: () => ({ doc: useCanvasStore.getState().doc, pageId: pageNow() }),
+      turnPage: (pageId) => useCanvasStore.getState().setCurrentPage(pageId, 'follow'),
+      presence: () => useAgentCursorStore.getState().presence,
+      afterLayout: (run) => requestAnimationFrame(() => requestAnimationFrame(run)),
+    });
+    driver.presenceChanged(useAgentCursorStore.getState(), { presence: null, following: false });
     const off = useAgentCursorStore.subscribe((state, before) => {
-      if (state.presence !== before.presence) applyPresence(state.presence, state.following);
-      if (state.following && !before.following) made.refollow();
+      if (state.presence !== before.presence || state.following !== before.following) driver.presenceChanged(state, before);
+    });
+    const offPage = useCanvasStore.subscribe((state, before) => {
+      if (state.currentPageId !== before.currentPageId) driver.pageChanged();
     });
     const offView = studio().onOutsideAgentView((request) => {
       if (request.docId !== useCanvasStore.getState().doc?.docId) return;
@@ -125,6 +116,7 @@ export function AgentCursor(): React.JSX.Element | null {
     });
     return () => {
       off();
+      offPage();
       offView();
       offGesture();
       made.dispose();

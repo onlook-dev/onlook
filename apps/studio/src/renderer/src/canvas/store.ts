@@ -85,6 +85,7 @@ import {
   type TextFields,
 } from './text/actions.js';
 import { canvasTransport, endCanvasSwitch, setCanvasDocSource } from './wire.js';
+import { stopFollowing } from './agentCursor/store.js';
 
 /** Where a page with no camera opens: keeping the outgoing page's pan strands the user on blank canvas at an arbitrary world position (ONL-2488). */
 const CANVAS_ORIGIN: CanvasCamera = { x: 0, y: 0, zoom: 1 };
@@ -517,6 +518,9 @@ const initialCanvasFields = () => ({
 /** When this session saw the open document arrive, so a switch can report how soon after it happened (ONL-2488). */
 let docOpenedAt: { docId: CanvasDocId; at: number } | null = null;
 
+/** A page the person chose; `vacated` is forced on them (an agent may have deleted their page) and `follow` is following itself. */
+const PERSON_PAGE_SWITCHES: ReadonlySet<CanvasPageSwitchMethod> = new Set(['click', 'keyboard', 'link', 'created', 'history']);
+
 export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
   ...initialCanvasFields(),
   ...createImageActions(set, get, api),
@@ -638,6 +642,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
   },
 
   setCurrentPage: (requested, method) => {
+    const left = currentCanvasPageId(get());
     set((state) => {
       const doc = state.doc;
       if (doc === null || doc.pages[requested] === undefined) return state;
@@ -675,6 +680,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
           camera === null ? null : { camera, seq: (state.viewportRequest?.seq ?? 0) + 1 },
       };
     });
+    if (PERSON_PAGE_SWITCHES.has(method) && currentCanvasPageId(get()) !== left) stopFollowing('page');
   },
 
   noteCameraSettled: (camera) => {
