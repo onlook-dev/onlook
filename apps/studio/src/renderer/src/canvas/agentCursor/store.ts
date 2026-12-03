@@ -9,9 +9,11 @@ export interface AgentCursorState {
   /** The last move the cursor finished travelling to. */
   landedMove: number | null;
   following: boolean;
+  /** The Frame a capture just answered for, flashed once per `seq`. */
+  shutter: { nodeId: string; seq: number } | null;
 }
 
-const EMPTY: AgentCursorState = { presence: null, shown: null, landedMove: null, following: true };
+const EMPTY: AgentCursorState = { presence: null, shown: null, landedMove: null, following: true, shutter: null };
 
 export const useAgentCursorStore = create<AgentCursorState>()(() => ({ ...EMPTY }));
 
@@ -38,6 +40,14 @@ export function noteCursorLanded(move: number): void {
 
 export function noteCursorGone(): void {
   if (useAgentCursorStore.getState().presence === null) useAgentCursorStore.setState({ shown: null, landedMove: null });
+}
+
+export function flashShutter(nodeId: string, seq: number): void {
+  useAgentCursorStore.setState({ shutter: { nodeId, seq } });
+}
+
+export function endShutter(seq: number): void {
+  if (useAgentCursorStore.getState().shutter?.seq === seq) useAgentCursorStore.setState({ shutter: null });
 }
 
 export function resetAgentCursor(): void {

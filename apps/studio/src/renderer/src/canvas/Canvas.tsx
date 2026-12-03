@@ -100,6 +100,7 @@ import { useZoomModifier } from './useZoomModifier.js';
 import { useNodeNudge } from './useNodeNudge.js';
 import { NodeMeasure } from './NodeMeasure.jsx';
 import { AgentCursor, useAgentCursorPresence } from './agentCursor/AgentCursor.jsx';
+import { AgentShutter } from './agentCursor/Shutter.jsx';
 import { stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/FollowOutline.jsx';
 import {
   useCanvasDocumentConnection,
@@ -879,6 +880,7 @@ export function Canvas({
         <TextSizeBar />
         <SelectionDimensionBadge />
         <AgentEmotes />
+        <AgentShutter />
         <AgentCursor />
       </Flow>
       </FrameRunIntentContext>

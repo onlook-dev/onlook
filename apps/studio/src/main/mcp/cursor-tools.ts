@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, type EvaluateResult, type OutsideAgentFollowChange, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
+import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, type EvaluateResult, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
 import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { on } from '../ipc/bridge.js';
@@ -52,6 +52,14 @@ function setFollowing(following: boolean, reason: string): void {
   isFollowing = following;
   logger.info(following ? 'follow started' : 'follow stopped', { reason });
   cursors.resend();
+}
+
+let gestures = 0;
+
+export function playGesture(cwd: string, kind: OutsideAgentGesture['kind'], nodeId: string): void {
+  const docId = knownCanvasDocId(cwd);
+  gestures += 1;
+  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentGesture, { docId, gesture: { seq: gestures, kind, nodeId } });
 }
 
 let revealTab: ((cwd: string) => void) | undefined;

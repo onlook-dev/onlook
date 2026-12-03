@@ -186,3 +186,60 @@ describe('the agent cursor on the canvas', () => {
     expect(onScreen(camera(), FRAME.outer)).toBe(true);
   });
 });
+
+const outsideBy = (p: { x: number; y: number }, box: Target['outer']): number =>
+  Math.hypot(Math.max(box.x - p.x, 0, p.x - (box.x + box.width)), Math.max(box.y - p.y, 0, p.y - (box.y + box.height)));
+
+describe('the trace a read plays (ONL-3478)', () => {
+  test('once the cursor has reached the Frame, it runs round its edge and rests on it', () => {
+    const { engine, run, tipAt, landed } = rig();
+    engine.apply(at(1));
+    engine.trace('f1', 1);
+    let offEdge = 0;
+    for (let ms = 0; ms < 5_000; ms += 16) {
+      run(16);
+      const tip = tipAt();
+      if (tip !== null && outsideBy(tip, FRAME.outer) > 0.5 && outsideBy(tip, FRAME.outer) < 14) offEdge += 1;
+    }
+    expect(offEdge * 16).toBeGreaterThan(1_000);
+    expect(landed).toEqual([1]);
+    expect(outsideBy(tipAt()!, FRAME.outer)).toBeLessThan(14);
+  });
+
+  test('never moves the view: a carried move eases the view exactly as it would without the trace', () => {
+    const plain = rig({ following: true });
+    plain.engine.apply(at(1));
+    plain.run(2_000);
+    plain.engine.apply(at(2, false, 'far'));
+    plain.run(6_000);
+    const traced = rig({ following: true });
+    traced.engine.apply(at(1));
+    traced.run(2_000);
+    traced.engine.apply(at(2, false, 'far'));
+    traced.engine.trace('far', 2);
+    traced.run(6_000);
+    expect(traced.cameras).toEqual(plain.cameras);
+  });
+
+  test("plays nothing for an object the cursor is not on, nor with Reduce motion", () => {
+    for (const [options, nodeId] of [[{}, 'far'], [{ reduced: true }, 'f1']] as const) {
+      const { engine, run, tipAt } = rig(options);
+      engine.apply(at(1));
+      run(2_000);
+      const rested = tipAt();
+      engine.trace(nodeId, 1);
+      run(3_000);
+      expect(tipAt()).toEqual(rested);
+    }
+  });
+
+  test('a new move during a trace takes the cursor there instead', () => {
+    const { engine, run, tipAt } = rig();
+    engine.apply(at(1));
+    engine.trace('f1', 1);
+    run(1_200);
+    engine.apply(at(2, false, 'far'));
+    run(4_000);
+    expect(inside(tipAt()!, FAR.box)).toBe(true);
+  });
+});

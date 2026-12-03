@@ -24,6 +24,14 @@ export interface OutsideAgentPresenceEvent {
   following: boolean;
 }
 
+/** Something the agent did to an object, played once; a newer `seq` replaces one still playing. */
+export type OutsideAgentGesture = { seq: number; kind: 'trace' | 'shutter'; nodeId: CanvasNodeId };
+
+export interface OutsideAgentGestureEvent {
+  docId: CanvasDocId;
+  gesture: OutsideAgentGesture;
+}
+
 export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape' | 'tab';
 
 export type OutsideAgentFollowChange = { following: true } | { following: false; why: OutsideAgentFollowEnd };

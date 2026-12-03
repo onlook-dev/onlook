@@ -1,5 +1,6 @@
 import type { OutsideAgentPresence } from '@studio/events';
 import { carryCamera, fillCamera, flightCamera, followCamera, startCarry, travelMs, type Carry, type Flight } from './camera.js';
+import { tracePath } from './trace.js';
 import { arrivalSpot, parkSpot, pathAt, pathEnd, planPath, restingPoint, toCanvas, toScreen, type Box, type Camera, type Point, type Segment, type View } from './motion.js';
 
 const ARRIVE_FADE_MS = 220;
@@ -53,6 +54,8 @@ export interface CursorEngine {
   refollow: () => void;
   /** The view moved to another page: the next move enters from the view's edge instead of crossing pages. */
   enterFresh: () => void;
+  /** Runs the cursor once round the edge of the object it is on, after any move still under way. */
+  trace: (nodeId: string, seed: number) => void;
   /** The arrow's tip in pane px, or null while no cursor shows. */
   tip: () => Point | null;
   isMoving: () => boolean;
@@ -68,6 +71,8 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
   let fade: Fade = { from: 0, to: 0, startedAt: 0, ms: 0 };
   let leaving = false;
   let move: number | null = null;
+  let targetId: string | null = null;
+  let moveEnd = 0;
   let landedMove: number | null = null;
   let parked = false;
   let lastTarget: Target | null = null;
@@ -95,9 +100,10 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       return;
     }
     if (carry !== null && pos !== null) {
-      const carried = path.length === 0 ? carryCamera({ ...carry, progress: 1 }, pos) : carryCamera(carry, pos);
+      const moved = now >= moveEnd;
+      const carried = moved ? carryCamera({ ...carry, progress: 1 }, pos) : carryCamera(carry, pos);
       deps.setCamera(carried.camera);
-      carry = path.length === 0 ? null : carried.carry;
+      carry = moved ? null : carried.carry;
       return;
     }
     if (flight !== null) {
@@ -171,6 +177,7 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
     }
     const planned = planPath(pos, velocity, to, { zoom: camera.zoom, targetSize: Math.min(target.box.width, target.box.height), now, seed });
     path = maxMs === undefined || pathEnd(planned) - now <= maxMs ? planned : planPath(pos, velocity, to, { zoom: camera.zoom, targetSize: 1e6, now, seed });
+    moveEnd = pathEnd(path);
   };
 
   const leave = (): void => {
@@ -207,6 +214,7 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
         wake();
         return;
       }
+      targetId = presence.target.nodeId;
       const fitAsked = presence.fit !== fitSeen;
       fitSeen = presence.fit;
       const isNew = presence.move !== move || presence.parked !== parked || leaving || fitAsked;
@@ -260,6 +268,13 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       move = null;
       fade = { from: 0, to: 0, startedAt: 0, ms: 0 };
       paint(deps.now());
+    },
+    trace(nodeId, seed) {
+      if (pos === null || leaving || parked || nodeId !== targetId || lastTarget === null || deps.reduced()) return;
+      const from = path.at(-1)?.to ?? pos;
+      const still = path.length === 0 ? velocity : { x: 0, y: 0 };
+      path = [...path, ...tracePath(lastTarget.outer, from, still, { zoom: deps.camera().zoom, now: Math.max(deps.now(), pathEnd(path)), seed })];
+      wake();
     },
     tip: () => (pos === null || leaving ? null : toScreen(deps.camera(), pos)),
     isMoving: () => busy(deps.now()),

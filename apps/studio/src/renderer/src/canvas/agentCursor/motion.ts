@@ -11,6 +11,8 @@ export interface Segment {
   to: Point;
   startedAt: number;
   ms: number;
+  /** Runs at an even pace instead of easing in and out, for a piece of a longer stroke. */
+  linear?: boolean;
 }
 
 function hash(n: number, seed: number): number {
@@ -96,7 +98,7 @@ export function pathAt(path: readonly Segment[], now: number): { pos: Point; don
   for (const segment of path) {
     if (now < segment.startedAt) return { pos: segment.from, done: false };
     const t = (now - segment.startedAt) / segment.ms;
-    if (t < 1) return { pos: bezier(segment, minimumJerk(t)), done: false };
+    if (t < 1) return { pos: bezier(segment, segment.linear === true ? t : minimumJerk(t)), done: false };
   }
   const last = path.at(-1);
   return { pos: last?.to ?? { x: 0, y: 0 }, done: true };

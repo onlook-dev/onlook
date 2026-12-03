@@ -50,7 +50,8 @@ import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js'
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind } from './clients.js';
-import { noteAgentCall, objectNamedIn, registerCursorTools, touchObject } from './cursor-tools.js';
+import { noteAgentCall, objectNamedIn, playGesture, registerCursorTools, touchObject } from './cursor-tools.js';
+import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
 const logger = log('mcp');
@@ -239,10 +240,11 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
   if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
   const open = await ensureOpen(cwd);
   if (!open.ok) return text(open.reason, true);
-  touchObject(cwd, agent, objectNamedIn(rest));
+  const named = objectNamedIn(rest);
+  touchObject(cwd, agent, named);
   const tool = canvasToolsFor(cwd, (nodeId) => touchObject(cwd, agent, nodeId)).find((candidate) => candidate.name === name);
   if (tool === undefined) return text(`${name} is not available in this Project.`, true);
-  const result = await tool.handler(rest, extra);
+  const result = await withGesture(name, named, (kind, nodeId) => playGesture(cwd, kind, nodeId), () => tool.handler(rest, extra));
   return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
 }
 

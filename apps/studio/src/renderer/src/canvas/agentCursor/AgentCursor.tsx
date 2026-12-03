@@ -9,7 +9,7 @@ import { useCanvasStore } from '../store.js';
 import { createCursorEngine, type CursorEngine } from './engine.js';
 import { boxesOn, currentPageOf, followPageOf, targetOn, visibleView } from './geometry.js';
 import { createAgentLine, type AgentLine } from './line.js';
-import { noteCursorGone, noteCursorLanded, receivePresence, resetAgentCursor, useAgentCursorStore } from './store.js';
+import { flashShutter, noteCursorGone, noteCursorLanded, receivePresence, resetAgentCursor, useAgentCursorStore } from './store.js';
 import { readView } from './viewReading.js';
 
 const LABEL_SEAT = { left: 15, top: 17 } as const;
@@ -118,9 +118,15 @@ export function AgentCursor(): React.JSX.Element | null {
         );
       });
     });
+    const offGesture = studio().onOutsideAgentGesture(({ docId, gesture }) => {
+      if (docId !== useCanvasStore.getState().doc?.docId) return;
+      if (gesture.kind === 'trace') made.trace(gesture.nodeId, gesture.seq);
+      else flashShutter(gesture.nodeId, gesture.seq);
+    });
     return () => {
       off();
       offView();
+      offGesture();
       made.dispose();
       if (engine === made) engine = null;
     };
