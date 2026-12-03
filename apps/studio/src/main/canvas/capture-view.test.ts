@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, test } from 'bun:test';
 import type { WebContents } from 'electron';
 import { IPC_SEND, type CaptureGeometry, type CaptureViewAnswer, type CaptureViewRequest } from '@studio/events';
-import { captureViewPort, imageRepeatsRows, MOVED_SHOOT_LIMIT_MS, PAINT_RETRY_MS, withCaptureView, type CaptureViewDeps, type CaptureViewPort, type Judged, type RevealFacts, type TabFreeze } from './capture-view.js';
+import { captureViewPort, imageRepeatsRows, MOVED_SHOOT_LIMIT_MS, PAINT_RETRY_MS, undrawnRetryMs, withCaptureView, type CaptureViewDeps, type CaptureViewPort, type Judged, type RevealFacts, type TabFreeze } from './capture-view.js';
 import { fromSubframe } from '../tabs/test-support.js';
 
 const TAB = { width: 1200, height: 500 };
@@ -40,6 +40,8 @@ function fakePort(replies: Partial<Record<Step, Reply>>, log: string[] = [], fro
   };
 }
 
+const RETRY_GAPS = new Set(Array.from({ length: 8 }, (_, undrawn) => undrawnRetryMs(undrawn + 1)));
+
 /** A retry's pause advances the clock at once; any other bound passes on the next task, after every settled step. */
 function clock(): CaptureViewDeps & { bounds: number[] } {
   let now = 0;
@@ -47,7 +49,7 @@ function clock(): CaptureViewDeps & { bounds: number[] } {
   return {
     now: () => now,
     sleep: (ms) => {
-      if (ms === PAINT_RETRY_MS) {
+      if (RETRY_GAPS.has(ms)) {
         now += ms;
         return Promise.resolve();
       }
@@ -171,6 +173,73 @@ describe('withCaptureView', () => {
     const failing = withCaptureView(port, 'f', () => Promise.reject(new Error('gone')), () => 'final', clock());
     expect(await failing.catch((error: unknown) => String(error))).toContain('gone');
     expect(port.log.slice(-2)).toEqual(['restore', 'unfreeze']);
+  });
+
+  test('a capture under the moved view that the compositor has not drawn yet is retried until it paints', async () => {
+    const port = fakePort(MOVES);
+    let taken = 0;
+    const capture = async (): Promise<Judged> => {
+      taken += 1;
+      if (taken < 3) throw new Error('Failed to capture page: UnknownVizError');
+      return 'whole';
+    };
+    const facts: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null };
+    expect(await withCaptureView(port, 'f', capture, (value) => value, clock(), facts)).toEqual({ value: 'whole' });
+    expect(taken).toBe(3);
+    expect([facts.attempts, facts.undrawnAttempts, facts.paintMs]).toEqual([3, 2, PAINT_RETRY_MS + 2 * PAINT_RETRY_MS]);
+    expect(port.log.slice(-2)).toEqual(['restore', 'unfreeze']);
+  });
+
+  test('a compositor that never draws the moved view fails with its own error once the shoot budget runs out', async () => {
+    const port = fakePort(MOVES);
+    let taken = 0;
+    const capture = async (): Promise<Judged> => {
+      taken += 1;
+      throw new Error('Failed to capture page: UnknownVizError');
+    };
+    const failing = withCaptureView(port, 'f', capture, (value) => value, clock());
+    expect(await failing.catch((error: unknown) => String(error))).toContain('UnknownVizError');
+    expect(taken).toBe(6);
+    expect(port.log.slice(-2)).toEqual(['restore', 'unfreeze']);
+  });
+
+  test('any other capture error under the moved view fails at once', async () => {
+    const port = fakePort(MOVES);
+    let taken = 0;
+    const capture = async (): Promise<Judged> => {
+      taken += 1;
+      throw new Error('Failed to capture page: the page is gone');
+    };
+    const failing = withCaptureView(port, 'f', capture, (value) => value, clock());
+    expect(await failing.catch((error: unknown) => String(error))).toContain('the page is gone');
+    expect(taken).toBe(1);
+    expect(port.log.slice(-2)).toEqual(['restore', 'unfreeze']);
+  });
+
+  test('a capture the compositor draws late still gets its full retry for a short image', async () => {
+    const port = fakePort(MOVES);
+    const sequence: (Judged | 'undrawn')[] = ['undrawn', 'undrawn', 'undrawn', 'undrawn', 'undrawn', 'short', 'whole'];
+    let taken = 0;
+    const capture = async (): Promise<Judged> => {
+      const next = sequence[Math.min(taken++, sequence.length - 1)]!;
+      if (next === 'undrawn') throw new Error('Failed to capture page: UnknownVizError');
+      return next;
+    };
+    const facts: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null };
+    expect(await withCaptureView(port, 'f', capture, (value) => value, clock(), facts)).toEqual({ value: 'whole' });
+    expect([facts.attempts, facts.undrawnAttempts]).toEqual([7, 5]);
+  });
+
+  test('the retries are counted when another error ends the capture after undrawn ones', async () => {
+    const port = fakePort(MOVES);
+    let taken = 0;
+    const capture = async (): Promise<Judged> => {
+      taken += 1;
+      throw new Error(taken < 3 ? 'Failed to capture page: UnknownVizError' : 'Failed to capture page: the page is gone');
+    };
+    const facts: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null };
+    expect(await withCaptureView(port, 'f', capture, (value) => value, clock(), facts).catch((error: unknown) => String(error))).toContain('the page is gone');
+    expect([facts.attempts, facts.undrawnAttempts, facts.paintMs]).toEqual([3, 2, PAINT_RETRY_MS + 2 * PAINT_RETRY_MS]);
   });
 
   test('a capture that comes back short is retried until it paints whole', async () => {

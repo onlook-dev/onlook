@@ -1085,6 +1085,12 @@ export interface TelemetryEventMap {
     /** How long the still picture covered the tab; 0 when none was held. */
     freeze_ms: number;
     move_answered_late: boolean;
+    /** Captures taken under the moved view; 0 when none was, including a move refused as not whole. */
+    paint_attempts: number;
+    /** Of those, how many the compositor had not drawn yet (ONL-3431). */
+    undrawn_attempts: number;
+    /** From the first capture under the moved view to the last one's end, waits included. */
+    paint_ms: number;
   };
 
   process_gone: ProcessGone;
