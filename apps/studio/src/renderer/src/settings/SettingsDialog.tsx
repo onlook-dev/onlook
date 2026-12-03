@@ -6,6 +6,7 @@ import { t, type StringKey } from '@studio/i18n';
 import { CloseIcon, Folder2Icon, SettingsIcon } from '../icons/glyphs.js';
 import { PANEL_HREF, PANEL_RULES } from '../panel/panelStyles.js';
 import { ProjectSetupSection } from '../project-setup/ProjectSetupSection.js';
+import { isInPlaceWorkspace } from '@studio/events';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { SettingsSurface } from './SettingsSurface.js';
 import { closeSettings, setSettingsArea, useSettingsDialogStore, type SettingsArea } from './settingsDialogStore.js';
@@ -35,12 +36,12 @@ const AREA_TESTID: Record<SettingsArea, string> = {
 export function SettingsDialog(): React.JSX.Element {
   const isOpen = useSettingsDialogStore((s) => s.isOpen);
   const area = useSettingsDialogStore((s) => s.area);
-  const hasProject = useWorkspaceStore((s) => s.workspace !== null);
+  const hasProjectSetup = useWorkspaceStore((s) => s.workspace !== null && !isInPlaceWorkspace(s.workspace));
   return (
     <SettingsDialogView
       isOpen={isOpen}
       area={area}
-      hasProject={hasProject}
+      hasProject={hasProjectSetup}
       onClose={closeSettings}
       onArea={setSettingsArea}
     />

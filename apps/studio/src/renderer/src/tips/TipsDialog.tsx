@@ -5,7 +5,7 @@ import { useCanvasStore } from '../canvas/store.js';
 import { requestComposerText } from '../chat/composerRequest.js';
 import { t, type StringKey } from '@studio/i18n';
 import { GlyphSearch, GlyphTipsHotkeys, GlyphTipsPrompts, OpenExternalIcon } from '../icons/glyphs.js';
-import { telemetryProjectFields } from '../workspace/store.js';
+import { telemetryProjectFields, useIsInPlace } from '../workspace/store.js';
 import { TABS, promptsFor, type PromptId, type PromptTab, type TipPrompt } from './content.js';
 import { HotkeyList, filterHotkeys } from './HotkeyList.js';
 import { HOTKEYS, shownHotkeys } from './hotkeys.js';
@@ -60,10 +60,12 @@ export function TipsDialog(): React.JSX.Element {
   const tab = useTipsStore((s) => s.tab);
   const query = useTipsStore((s) => s.query);
   const detail = useTipsStore((s) => s.detail);
+  const hasPrompts = !useIsInPlace();
   return (
     <TipsDialogView
       isOpen={isOpen}
-      view={view}
+      view={hasPrompts ? view : 'hotkeys'}
+      hasPrompts={hasPrompts}
       tab={tab}
       query={query}
       detail={detail}
@@ -91,6 +93,8 @@ export interface TipsDialogViewProps {
   onQuery: (query: string) => void;
   onDetail: (id: PromptId | null) => void;
   onChoose: (prompt: TipPrompt, key: StringKey) => void;
+  /** Prompts go to Project Chat, which a Project shown in place does not have (ONL-3462). */
+  hasPrompts?: boolean;
   /** Showroom only: renders without `showModal()` and its focus trap. */
   isInline?: boolean;
 }
@@ -114,6 +118,7 @@ export function TipsDialogView({
   onQuery,
   onDetail,
   onChoose,
+  hasPrompts = true,
   isInline,
 }: TipsDialogViewProps): React.JSX.Element {
   const scrubs = useMemo<ScrubRegistry>(() => new Map(), []);
@@ -201,7 +206,7 @@ export function TipsDialogView({
         <aside className="panel-side">
           <div className="panel-brand">{t('tips.heading')}</div>
           <nav className="panel-nav">
-            {NAV.map(({ view: item, Glyph }) => (
+            {NAV.filter(({ view: item }) => hasPrompts || item !== 'prompts').map(({ view: item, Glyph }) => (
               <button
                 key={item}
                 type="button"
