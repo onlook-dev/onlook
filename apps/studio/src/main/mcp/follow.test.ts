@@ -1,0 +1,103 @@
+import { describe, expect, it } from 'bun:test';
+import { createFollow } from './follow.js';
+
+const HOME = null;
+
+function rig(front: string | null) {
+  const state: { front: string | undefined } = { front: front ?? undefined };
+  const revealed: string[] = [];
+  const changes: string[] = [];
+  const queued: (() => void)[] = [];
+  const follow = createFollow(
+    {
+      frontPath: () => state.front,
+      reveal: (cwd) => {
+        revealed.push(cwd);
+        state.front = cwd;
+      },
+      changed: (why) => changes.push(why),
+    },
+    (run) => queued.push(run),
+  );
+  const settle = () => queued.splice(0).forEach((run) => run());
+  return { follow, state, revealed, changes, settle };
+}
+
+describe('following an outside agent', () => {
+  it('starts off, and starts when an agent\'s cursor first appears in the tab in front', () => {
+    const { follow, changes } = rig('/p/a');
+    expect(follow.isFollowingIn('/p/a')).toBe(false);
+    follow.appeared('codex-1', '/p/a');
+    expect(follow.isFollowing('codex-1', '/p/a')).toBe(true);
+    expect(changes).toEqual(['agent']);
+  });
+
+  it('never starts for a cursor that appears behind another tab, on Home, or while another agent is followed', () => {
+    const behind = rig('/p/b');
+    behind.follow.appeared('codex-1', '/p/a');
+    expect(behind.follow.isFollowingIn('/p/a')).toBe(false);
+    const home = rig(HOME);
+    home.follow.appeared('codex-1', '/p/a');
+    expect(home.follow.isFollowingIn('/p/a')).toBe(false);
+    const taken = rig('/p/a');
+    taken.follow.appeared('codex-1', '/p/a');
+    taken.follow.appeared('claude-2', '/p/a');
+    expect(taken.follow.isFollowing('claude-2', '/p/a')).toBe(false);
+  });
+
+  it('the followed agent carries the person to its next Project, from the followed tab only', () => {
+    const { follow, state, revealed } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    follow.touched('codex-1', '/p/b');
+    expect(revealed).toEqual(['/p/b']);
+    expect(follow.isFollowing('codex-1', '/p/b')).toBe(true);
+    state.front = undefined;
+    follow.touched('codex-1', '/p/c');
+    expect(revealed).toEqual(['/p/b']);
+  });
+
+  it("another agent's moves never switch the person's tab", () => {
+    const { follow, revealed } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    follow.touched('claude-2', '/p/b');
+    expect(revealed).toEqual([]);
+    expect(follow.mayFront('claude-2')).toBe(false);
+    expect(follow.mayFront('codex-1')).toBe(true);
+  });
+
+  it('nobody may bring a tab forward while the person is on Home, Settings, a draft or a tab they chose', () => {
+    const { follow, state } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    state.front = undefined;
+    expect(follow.mayFront('codex-1')).toBe(false);
+    state.front = '/p/other';
+    expect(follow.mayFront('codex-1')).toBe(false);
+  });
+
+  it('the person moving to another tab ends following; a switch an agent undoes before the turn ends does not', () => {
+    const away = rig('/p/a');
+    away.follow.appeared('codex-1', '/p/a');
+    away.state.front = undefined;
+    away.follow.personSwitched();
+    away.settle();
+    expect(away.follow.isFollowingIn('/p/a')).toBe(false);
+    expect(away.changes).toEqual(['agent', 'tab']);
+    const back = rig('/p/a');
+    back.follow.appeared('codex-1', '/p/a');
+    back.state.front = '/p/new';
+    back.follow.personSwitched();
+    back.state.front = '/p/a';
+    back.settle();
+    expect(back.follow.isFollowingIn('/p/a')).toBe(true);
+  });
+
+  it('a stop is a stop: the same cursor does not start following again until it appears anew', () => {
+    const { follow } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    follow.stop('pan');
+    follow.touched('codex-1', '/p/a');
+    expect(follow.isFollowingIn('/p/a')).toBe(false);
+    follow.appeared('codex-1', '/p/a');
+    expect(follow.isFollowingIn('/p/a')).toBe(true);
+  });
+});

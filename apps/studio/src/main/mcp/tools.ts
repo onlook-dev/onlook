@@ -50,7 +50,7 @@ import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js'
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind } from './clients.js';
-import { noteAgentCall, objectNamedIn, playGesture, registerCursorTools, touchObject } from './cursor-tools.js';
+import { agentMayFront, NOT_OPEN, noteAgentCall, objectNamedIn, playGesture, registerCursorTools, touchObject } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
@@ -118,8 +118,13 @@ function tabCapText(): string {
   );
 }
 
+/** Its tab is open with its canvas loaded: working there changes nothing on the person's screen. */
+async function isWarm(cwd: string): Promise<boolean> {
+  return openTabFor(cwd) !== undefined && (await canvasPagedSnapshotFor(cwd)).doc !== null;
+}
+
 async function ensureOpen(cwd: string): Promise<{ ok: true; opened: boolean } | { ok: false; reason: string }> {
-  if (openTabFor(cwd) !== undefined && (await canvasPagedSnapshotFor(cwd)).doc !== null) return { ok: true, opened: false };
+  if (await isWarm(cwd)) return { ok: true, opened: false };
   const record = knownProject(cwd);
   if (record === undefined) return { ok: false, reason: 'Onlook has no Project at that path.' };
   const host = tabHost();
@@ -234,21 +239,22 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
   };
 }
 
-async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null): Promise<AnyResult> {
+async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null, seat: string): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
   if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+  if (!(await isWarm(cwd)) && !agentMayFront(seat)) return text(NOT_OPEN, true);
   const open = await ensureOpen(cwd);
   if (!open.ok) return text(open.reason, true);
   const named = objectNamedIn(rest);
-  touchObject(cwd, agent, named);
-  const tool = canvasToolsFor(cwd, (nodeId) => touchObject(cwd, agent, nodeId)).find((candidate) => candidate.name === name);
+  touchObject(seat, cwd, agent, named);
+  const tool = canvasToolsFor(cwd, (nodeId) => touchObject(seat, cwd, agent, nodeId)).find((candidate) => candidate.name === name);
   if (tool === undefined) return text(`${name} is not available in this Project.`, true);
   const result = await withGesture(name, named, (kind, nodeId) => playGesture(cwd, kind, nodeId), () => tool.handler(rest, extra));
   return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
 }
 
-function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: OutsideAgentName | null): void {
+function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: OutsideAgentName | null, seat: string): void {
   for (const shape of canvasToolsFor('/')) {
     if (!isOfferedTool(shape.name)) continue;
     const name = shape.name;
@@ -259,7 +265,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: Outside
         inputSchema: { project: PROJECT_ARG, ...shape.inputSchema },
         annotations: outsideAnnotations(name, shape.annotations),
       },
-      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra, agent)) as never,
+      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra, agent, seat)) as never,
     );
   }
 
@@ -278,7 +284,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: Outside
     counted('resize_frame', hooks, (args, extra) => {
       const { project, frame_id, width, height } = args as { project: string; frame_id: string; width?: number; height?: number };
       if (width === undefined && height === undefined) return Promise.resolve(text('Give a width, a height or both.', true));
-      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent);
+      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent, seat);
     }) as never,
   );
 }
@@ -630,14 +636,17 @@ export function revealProject(cwd: string): void {
   if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
 }
 
-export function registerTools(server: McpServer, kind: ClientKind, given: ToolHooks, agent: OutsideAgentName): void {
+/** `seat` names this agent session's cursor; each session has its own. */
+export function registerTools(server: McpServer, kind: ClientKind, given: ToolHooks, agent: OutsideAgentName, seat = 'outside-agent'): void {
   const hooks: ToolHooks = { ...given, agent };
   registerOnlookTools(server, kind, hooks);
   registerFileTools(server, kind, hooks);
-  registerCanvasTools(server, hooks, agent);
+  registerCanvasTools(server, hooks, agent, seat);
   registerEmoteTool(server, agent, hooks);
-  registerCursorTools(server, agent, {
+  registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,
+    resolve: resolveProject,
+    isWarm,
     open: openForCursor,
     counted: (name, handler) => counted(name, hooks, handler),
     evaluate: evaluateInAgentFrame,

@@ -15,7 +15,7 @@ const presence: OutsideAgentPresence = { agent: 'codex', move: 1, target: { node
 
 function followed(): void {
   resetAgentCursor();
-  receivePresence(presence, true);
+  receivePresence('doc', presence, true);
 }
 
 const moved: string[] = [];
@@ -39,7 +39,7 @@ describe('a camera move the person makes ends following', () => {
       followed();
       personCameraControls(controls)[name]();
       expect(useAgentCursorStore.getState().following).toBe(false);
-      expect(sent).toEqual([{ following: false, why: 'zoom' }]);
+      expect(sent).toEqual([{ docId: 'doc', following: false, why: 'zoom' }]);
       expect(moved).toEqual([name]);
     });
   }
@@ -56,6 +56,6 @@ describe('a camera move the person makes ends following', () => {
     stopFollowingOnCameraMove(null);
     expect(useAgentCursorStore.getState().following).toBe(true);
     stopFollowingOnCameraMove({ type: 'wheel', ctrlKey: true });
-    expect(sent).toEqual([{ following: false, why: 'zoom' }]);
+    expect(sent).toEqual([{ docId: 'doc', following: false, why: 'zoom' }]);
   });
 });

@@ -23,9 +23,9 @@ export async function startOutsideAgentServer(): Promise<void> {
   const port = mcpPortFor({ enabled: flagOn('local-mcp-server'), packaged: app.isPackaged, switches: devSwitches });
   if (port === undefined) return;
   const connectionFile = join(stateRoot(), 'mcp.json');
-  const serverFor = (clientKind: ClientKind, from: OutsideAgentName): McpServer => {
+  const serverFor = (clientKind: ClientKind, from: OutsideAgentName, seat?: string): McpServer => {
     const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
-    registerTools(server, clientKind, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome }) }, from);
+    registerTools(server, clientKind, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome }) }, from, seat);
     return server;
   };
   const shown = new Map<ClientKind, Promise<string>>();
@@ -43,7 +43,7 @@ export async function startOutsideAgentServer(): Promise<void> {
   const running = await startMcpServer({
     port,
     connectionFile,
-    build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId)),
+    build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), sessionId),
     ...sessionPolicy(shownTo),
     onConnect: (client) => {
       logger.info('mcp client connected', { client: client.name, version: client.version ?? 'none' });

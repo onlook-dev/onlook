@@ -5,11 +5,11 @@ import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { on } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
-import { canonicalPath } from '../lib/canonical-path.js';
 import { tabHost } from '../tabs/host.js';
-import { observePersonLeavingTab } from '../tabs/signals.js';
+import { observePersonSwitchingTab } from '../tabs/signals.js';
 import { views } from '../tabs/views.js';
 import { createActivity } from './activity.js';
+import { createFollow } from './follow.js';
 import { text, type ToolResult } from './blank-projects.js';
 import { createPresences, IDLE_PARK_MS, LEAVE_MS, LINE_MS } from './presence.js';
 import { elementFound, elementProbeScript, SELECTOR_LIMIT } from './element-point.js';
@@ -22,18 +22,44 @@ type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<{ cont
 
 export interface ProjectAccess {
   projectArg: z.ZodType;
-  /** Resolves the Project and opens its tab, or answers why it can't. */
+  /** The Project's path, or undefined when Onlook has none there. */
+  resolve: (project: string) => string | undefined;
+  /** Its tab is open with its canvas loaded, so working there moves nothing on the person's screen. */
+  isWarm: (cwd: string) => Promise<boolean>;
+  /** Opens the Project's tab, which brings it to the front, or answers why it can't. */
   open: (project: string) => Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }>;
   counted: (name: OfferedToolName, handler: Handler) => Handler;
   /** Runs a script in a Frame's page, as evaluate_in_frame does. */
   evaluate: (cwd: string, frameId: string, script: string) => Promise<EvaluateResult>;
 }
 
-let isFollowing = true;
+/** The agent session whose cursor each Project shows. */
+const seatOn = new Map<string, string>();
+
+let revealTab: ((cwd: string) => void) | undefined;
+
+function frontPath(): string | undefined {
+  const tabs = tabHost()?.state();
+  return tabs?.tabs.find((tab) => tab.id === tabs.activeId)?.workspacePath;
+}
+
+const follow = createFollow({
+  frontPath,
+  reveal: (cwd) => revealTab?.(cwd),
+  changed: (why) => {
+    logger.info('follow changed', { why });
+    cursors.resend();
+  },
+});
+
+const followingIn = (cwd: string): boolean => {
+  const seat = seatOn.get(cwd);
+  return seat !== undefined && follow.isFollowing(seat, cwd);
+};
 
 const cursors = createPresences((cwd, presence) => {
   const docId = knownCanvasDocId(cwd);
-  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, { docId, presence, following: isFollowing });
+  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, { docId, presence, following: followingIn(cwd) });
 });
 
 const activity = createActivity({
@@ -47,13 +73,6 @@ export function noteAgentCall(agent: OutsideAgentName | null, cwd: string | unde
   return activity.began(agent, cwd);
 }
 
-function setFollowing(following: boolean, reason: string): void {
-  if (following === isFollowing) return;
-  isFollowing = following;
-  logger.info(following ? 'follow started' : 'follow stopped', { reason });
-  cursors.resend();
-}
-
 let gestures = 0;
 
 export function playGesture(cwd: string, kind: OutsideAgentGesture['kind'], nodeId: string): void {
@@ -62,28 +81,39 @@ export function playGesture(cwd: string, kind: OutsideAgentGesture['kind'], node
   if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentGesture, { docId, gesture: { seq: gestures, kind, nodeId } });
 }
 
-let revealTab: ((cwd: string) => void) | undefined;
-
-/** A following person goes where the agent works: its Project's Tab comes to the front inside Onlook. */
-function followInto(cwd: string): void {
-  if (isFollowing && tabPlaceOf(cwd) === 'behind') revealTab?.(cwd);
+/** Puts this session's cursor on a Project. A cursor that appears in the tab in front starts following; the followed one carries the person to its Project, from the followed tab only. */
+function place(seat: string, cwd: string, agent: OutsideAgentName | null, change: Parameters<typeof cursors.update>[2]): OutsideAgentPresence {
+  const appears = cursors.presenceOf(cwd) === undefined || seatOn.get(cwd) !== seat;
+  seatOn.set(cwd, seat);
+  follow.touched(seat, cwd);
+  if (appears) follow.appeared(seat, cwd);
+  return cursors.update(cwd, agent, change);
 }
+
+/** Whether this session may open a Project whose tab is closed or asleep: only the followed one, while the person watches it, since opening brings the tab to the front. */
+export function agentMayFront(seat: string): boolean {
+  return follow.mayFront(seat);
+}
+
+const docPath = (docId: string): string | undefined => [...seatOn.keys()].find((cwd) => knownCanvasDocId(cwd) === docId);
 
 /** `reveal` brings a Project's tab to the front inside Onlook, never the window. */
 export function hearFollowChanges(reveal: (cwd: string) => void): void {
   revealTab = reveal;
-  observePersonLeavingTab((left) => {
-    const key = canonicalPath(left);
-    if (cursors.paths().some((cwd) => canonicalPath(cwd) === key)) setFollowing(false, 'tab');
-  });
+  observePersonSwitchingTab(() => follow.personSwitched());
   on(IPC_SEND.outsideAgentFollow, (_event, change: OutsideAgentFollowChange | undefined) => {
-    if (change === undefined) return;
-    setFollowing(change.following, change.following ? 'pill' : change.why);
+    const cwd = change === undefined ? undefined : docPath(change.docId);
+    const seat = cwd === undefined ? undefined : seatOn.get(cwd);
+    if (change === undefined || cwd === undefined || seat === undefined) return;
+    if (change.following) follow.start(seat, cwd, 'pill');
+    else if (follow.isFollowing(seat, cwd)) follow.stop(change.why);
   });
   on(IPC_SEND.outsideAgentShow, () => {
     const cwd = activity.lastProject();
-    if (cwd !== undefined) reveal(cwd);
-    setFollowing(true, 'band');
+    if (cwd === undefined) return;
+    reveal(cwd);
+    const seat = seatOn.get(cwd);
+    if (seat !== undefined) follow.start(seat, cwd, 'band');
   });
 }
 
@@ -98,13 +128,12 @@ export function objectNamedIn(args: Record<string, unknown>): string | undefined
   return undefined;
 }
 
-export function touchObject(cwd: string, agent: OutsideAgentName | null, nodeId: string | undefined): void {
+export function touchObject(seat: string, cwd: string, agent: OutsideAgentName | null, nodeId: string | undefined): void {
   if (nodeId === undefined) {
     cursors.noteCall(cwd);
     return;
   }
-  followInto(cwd);
-  cursors.update(cwd, agent, { nodeId });
+  place(seat, cwd, agent, { nodeId });
 }
 
 async function objectName(cwd: string, nodeId: string): Promise<string | undefined> {
@@ -119,7 +148,10 @@ function lineText(presence: OutsideAgentPresence): string {
 }
 
 const LEFT_ALONE =
-  'The person stopped following you to look around on their own, so Onlook leaves their view where they put it. Your cursor still moves; they can press Follow to come back to you.';
+  'The person is not following you, so Onlook leaves their view where they put it. Your cursor still moves where they can see it; they can press Follow to watch you.';
+
+export const NOT_OPEN =
+  "This Project's tab is not open in Onlook, and the person is not following you, so Onlook leaves their screen as it is. open_project opens the tab, which brings it to the front.";
 
 function sightOf(view: OutsideAgentViewAnswer, nodeId: string, name: string): string {
   const shown = view.inView.find((entry) => entry.id === nodeId);
@@ -127,19 +159,19 @@ function sightOf(view: OutsideAgentViewAnswer, nodeId: string, name: string): st
   return shown.whole ? `shows all of ${name}` : `shows part of ${name}`;
 }
 
-async function whatThePersonSees(cwd: string, nodeId: string, name: string): Promise<string> {
+async function whatThePersonSees(seat: string, cwd: string, nodeId: string, name: string): Promise<string> {
   if (tabPlaceOf(cwd) !== 'front') return "This Project's tab is behind another tab in Onlook, so the person sees your cursor only when they switch to it.";
   const view = await readPersonView(cwd, true);
   if (view === null) return "Onlook could not read the person's view.";
   if (!view.windowShown) return `${OFF_SCREEN} Once it is back, their view ${sightOf(view, nodeId, name)}.`;
-  return isFollowing ? `The person is following you: their view ${sightOf(view, nodeId, name)}.` : `${LEFT_ALONE} Their view ${sightOf(view, nodeId, name)}.`;
+  return follow.isFollowing(seat, cwd) ? `The person is following you: their view ${sightOf(view, nodeId, name)}.` : `${LEFT_ALONE} Their view ${sightOf(view, nodeId, name)}.`;
 }
 
 const OFF_SCREEN = "Onlook's window is not on the person's screen right now (hidden, minimized or behind another window), so they see none of this until they bring it back.";
 
 const round = (value: number): number => Math.round(value);
 
-async function viewReport(cwd: string): Promise<ToolResult> {
+async function viewReport(seat: string, cwd: string): Promise<ToolResult> {
   const place = tabPlaceOf(cwd);
   const view = await readPersonView(cwd, false);
   if (view === null) return text("Onlook could not read the person's view of this Project.", true);
@@ -155,7 +187,7 @@ async function viewReport(cwd: string): Promise<ToolResult> {
       {
         tab: place === 'front' ? "Onlook's front tab: the person sees this canvas when Onlook is on their screen" : 'open behind another tab: the person does not see this canvas',
         window_on_screen: view.windowShown,
-        following: isFollowing,
+        following: follow.isFollowing(seat, cwd),
         page: view.pageId === null ? null : { page_id: view.pageId, name: doc?.pages[view.pageId]?.name ?? view.pageId },
         zoom: Math.round(view.zoom * 100) / 100,
         visible: { x: round(view.visible.x), y: round(view.visible.y), width: round(view.visible.width), height: round(view.visible.height) },
@@ -191,7 +223,14 @@ const WORKING = z
   .optional()
   .describe('Your choice: true writes the line with a shimmer, which tells the person you are thinking or working on something ("Trying a warmer palette"); leave it out when you are just stating something ("That reads better now").');
 
-export function registerCursorTools(server: McpServer, agent: OutsideAgentName | null, access: ProjectAccess): void {
+export function registerCursorTools(server: McpServer, agent: OutsideAgentName | null, seat: string, access: ProjectAccess): void {
+  const reach = async (project: string): Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }> => {
+    const cwd = access.resolve(project);
+    if (cwd === undefined) return access.open(project);
+    if (await access.isWarm(cwd)) return { ok: true, cwd };
+    return agentMayFront(seat) ? access.open(project) : { ok: false, result: text(NOT_OPEN) };
+  };
+
   server.registerTool(
     'point_at',
     {
@@ -214,7 +253,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       annotations: outsideAnnotations('point_at', { title: 'Point at an object', readOnlyHint: true }),
     },
     access.counted('point_at', async (args) => {
-      const opened = await access.open(args['project'] as string);
+      const opened = await reach(args['project'] as string);
       if (!opened.ok) return opened.result;
       const { cwd } = opened;
       const nodeId = args['frame_id'] as string;
@@ -223,15 +262,14 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       const selector = args['selector'] as string | undefined;
       const element = selector === undefined ? undefined : elementFound(await access.evaluate(cwd, nodeId, elementProbeScript(selector)));
       if (element !== undefined && !element.found) return text(`${element.why} Onlook did not move your cursor.`, true);
-      followInto(cwd);
-      const presence = cursors.update(cwd, agent, {
+      const presence = place(seat, cwd, agent, {
         nodeId,
         ...(selector === undefined ? {} : { selector }),
         ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }),
         ...(args['working'] === undefined ? {} : { working: args['working'] as boolean }),
       });
       const outlined = element === undefined ? '' : ` Onlook outlines ${element.label} for the person.`;
-      return text(`Your cursor is on ${name}.${outlined} ${lineText(presence)} ${await whatThePersonSees(cwd, nodeId, name)}`);
+      return text(`Your cursor is on ${name}.${outlined} ${lineText(presence)} ${await whatThePersonSees(seat, cwd, nodeId, name)}`);
     }) as never,
   );
 
@@ -245,13 +283,13 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       annotations: outsideAnnotations('park_cursor', { title: 'Park the cursor', readOnlyHint: true }),
     },
     access.counted('park_cursor', async (args) => {
-      const opened = await access.open(args['project'] as string);
+      const opened = await reach(args['project'] as string);
       if (!opened.ok) return opened.result;
       const { cwd } = opened;
       if (!cursors.hasCursor(cwd)) {
         return text('Your cursor is not on this canvas yet, so there is nothing to park. point_at puts it on an object.');
       }
-      const presence = cursors.update(cwd, agent, { parked: true, ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }) });
+      const presence = place(seat, cwd, agent, { parked: true, ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }) });
       return text(`Your cursor is parked beside your last object. ${lineText(presence)}`);
     }) as never,
   );
@@ -266,15 +304,14 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       annotations: outsideAnnotations('show_frame', { title: 'Show a Frame', readOnlyHint: true }),
     },
     access.counted('show_frame', async (args) => {
-      const opened = await access.open(args['project'] as string);
+      const opened = await reach(args['project'] as string);
       if (!opened.ok) return opened.result;
       const { cwd } = opened;
       const nodeId = args['frame_id'] as string;
       const name = await objectName(cwd, nodeId);
       if (name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
-      followInto(cwd);
-      cursors.update(cwd, agent, { nodeId, fit: true });
-      return text(await whatThePersonSees(cwd, nodeId, name));
+      place(seat, cwd, agent, { nodeId, fit: true });
+      return text(await whatThePersonSees(seat, cwd, nodeId, name));
     }) as never,
   );
 
@@ -287,10 +324,12 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       annotations: outsideAnnotations('get_view', { title: "Read the person's view", readOnlyHint: true }),
     },
     access.counted('get_view', async (args) => {
-      const opened = await access.open(args['project'] as string);
-      if (!opened.ok) return opened.result;
-      cursors.noteCall(opened.cwd);
-      return viewReport(opened.cwd);
+      const project = args['project'] as string;
+      const cwd = access.resolve(project);
+      if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+      if (!(await access.isWarm(cwd))) return text("This Project's tab is not open in Onlook, so the person sees none of its canvas. open_project opens the tab, which brings it to the front.");
+      cursors.noteCall(cwd);
+      return viewReport(seat, cwd);
     }) as never,
   );
 }

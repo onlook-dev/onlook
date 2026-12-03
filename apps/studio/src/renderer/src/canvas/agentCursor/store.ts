@@ -11,27 +11,30 @@ export interface AgentCursorState {
   following: boolean;
   /** The Frame a capture just answered for, flashed once per `seq`. */
   shutter: { nodeId: string; seq: number } | null;
+  /** The canvas these presences are for, named when the person presses Follow. */
+  docId: string | null;
 }
 
-const EMPTY: AgentCursorState = { presence: null, shown: null, landedMove: null, following: true, shutter: null };
+const EMPTY: AgentCursorState = { presence: null, shown: null, landedMove: null, following: false, shutter: null, docId: null };
 
 export const useAgentCursorStore = create<AgentCursorState>()(() => ({ ...EMPTY }));
 
-export function receivePresence(presence: OutsideAgentPresence | null, following: boolean): void {
-  useAgentCursorStore.setState((state) => ({ presence, shown: presence ?? state.shown, following }));
+export function receivePresence(docId: string, presence: OutsideAgentPresence | null, following: boolean): void {
+  useAgentCursorStore.setState((state) => ({ docId, presence, shown: presence ?? state.shown, following }));
 }
 
 export function stopFollowing(why: OutsideAgentFollowEnd): void {
-  const state = useAgentCursorStore.getState();
-  if (!state.following || state.presence === null) return;
+  const { following, docId } = useAgentCursorStore.getState();
+  if (!following || docId === null) return;
   useAgentCursorStore.setState({ following: false });
-  studio().outsideAgentFollow({ following: false, why });
+  studio().outsideAgentFollow({ docId, following: false, why });
 }
 
 export function startFollowing(): void {
-  if (useAgentCursorStore.getState().following) return;
+  const { following, docId } = useAgentCursorStore.getState();
+  if (following || docId === null) return;
   useAgentCursorStore.setState({ following: true });
-  studio().outsideAgentFollow({ following: true });
+  studio().outsideAgentFollow({ docId, following: true });
 }
 
 export function noteCursorLanded(move: number): void {

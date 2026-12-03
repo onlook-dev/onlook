@@ -34,7 +34,8 @@ export interface OutsideAgentGestureEvent {
 
 export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape' | 'tab' | 'page';
 
-export type OutsideAgentFollowChange = { following: true } | { following: false; why: OutsideAgentFollowEnd };
+/** `docId` names the canvas whose Follow control the person pressed. */
+export type OutsideAgentFollowChange = { docId: CanvasDocId } & ({ following: true } | { following: false; why: OutsideAgentFollowEnd });
 
 export interface OutsideAgentViewRequest {
   requestId: number;

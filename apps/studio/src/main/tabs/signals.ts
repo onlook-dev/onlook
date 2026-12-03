@@ -86,13 +86,13 @@ export function resetTabSignals(): void {
   onSettings = undefined;
 }
 
-let onPersonLeft: ((workspacePath: string) => void) | undefined;
+let onPersonSwitched: (() => void) | undefined;
 
-/** The person moved off a Project's Tab themselves, as a press or a chord, never as an agent's reveal. */
-export function observePersonLeavingTab(observer: ((workspacePath: string) => void) | undefined): void {
-  onPersonLeft = observer;
+/** The front tab changed by anything but an agent: a press, a chord, a new or closed tab. An agent's background open that gives the tab back within the same turn reads as no change to whoever checks after it. */
+export function observePersonSwitchingTab(observer: (() => void) | undefined): void {
+  onPersonSwitched = observer;
 }
 
-export function notePersonLeftTab(workspacePath: string): void {
-  onPersonLeft?.(workspacePath);
+export function notePersonSwitchedTab(): void {
+  onPersonSwitched?.();
 }
