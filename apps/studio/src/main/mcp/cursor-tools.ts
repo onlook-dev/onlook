@@ -159,7 +159,7 @@ const SAY = z
 const WORKING = z
   .boolean()
   .optional()
-  .describe('true makes the line shimmer: for something you are doing or checking right now ("Trying a warmer palette"), never for a plain statement ("That reads better now").');
+  .describe('Your choice: true writes the line with a shimmer, which tells the person you are thinking or working on something ("Trying a warmer palette"); leave it out when you are just stating something ("That reads better now").');
 
 export function registerCursorTools(server: McpServer, agent: OutsideAgentName | null, access: ProjectAccess): void {
   server.registerTool(

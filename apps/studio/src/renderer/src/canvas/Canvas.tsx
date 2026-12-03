@@ -100,7 +100,7 @@ import { useZoomModifier } from './useZoomModifier.js';
 import { useNodeNudge } from './useNodeNudge.js';
 import { NodeMeasure } from './NodeMeasure.jsx';
 import { AgentCursor, useAgentCursorPresence } from './agentCursor/AgentCursor.jsx';
-import { FollowOutline, stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/FollowOutline.jsx';
+import { stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/FollowOutline.jsx';
 import {
   useCanvasDocumentConnection,
   useServerStateConnection,
@@ -885,7 +885,6 @@ export function Canvas({
 
       {/* Outside `<ReactFlow>`: the outline marks the whole region, and inside the viewport portal it would pan with the camera. */}
       <ImageDropOutline />
-      <FollowOutline />
 
       <CanvasCenter style={{ pointerEvents: 'none' }}>
         <EmptyCanvasSlot

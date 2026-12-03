@@ -8,6 +8,9 @@ import { startFollowing, stopFollowing, useAgentCursorStore } from './store.js';
 
 const FOLLOW_CONTROL = 'data-follow-control';
 
+/** The theme paints a primary Button with these two; re-pointed here, the Following button wears the outline's teal with dark ink. */
+const FOLLOWING_FILL = { '--color-background-inverted': 'var(--color-accent)', '--color-on-light': 'var(--color-on-accent)' } as React.CSSProperties;
+
 function pillLabel(agent: OutsideAgentName | null, isFollowing: boolean): string {
   const name = agent === null ? null : outsideAgentDisplayName(agent);
   if (name === null) return isFollowing ? t('canvas.follow.followingYourAgent') : t('canvas.follow.followYourAgent');
@@ -48,11 +51,20 @@ export function FollowOutline(): React.JSX.Element | null {
         insetInlineStart: cover.start,
         insetInlineEnd: cover.end,
         pointerEvents: 'none',
-        zIndex: LAYER.over,
+        zIndex: LAYER.top,
         boxShadow: isFollowing ? 'inset 0 0 0 3px var(--color-accent)' : 'none',
       }}
     >
-      <div {...{ [FOLLOW_CONTROL]: '' }} style={{ position: 'absolute', insetBlockStart: 'var(--spacing-3)', insetInlineStart: 'var(--spacing-3)', pointerEvents: 'auto' }}>
+      <div
+        {...{ [FOLLOW_CONTROL]: '' }}
+        style={{
+          position: 'absolute',
+          insetBlockStart: 'var(--spacing-3)',
+          insetInlineStart: 'var(--spacing-3)',
+          pointerEvents: 'auto',
+          ...(isFollowing ? FOLLOWING_FILL : {}),
+        }}
+      >
         <Button
           size="sm"
           variant={isFollowing ? 'primary' : 'secondary'}

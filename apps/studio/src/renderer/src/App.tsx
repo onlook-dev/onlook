@@ -8,6 +8,7 @@ import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 import { Canvas } from './canvas/Canvas.js';
 import { CanvasModeSwitch } from './canvas/CanvasModeSwitch.js';
+import { FollowOutline } from './canvas/agentCursor/FollowOutline.js';
 import {
   PANEL_LIMITS,
   type PanelsState,
@@ -274,6 +275,7 @@ export function App({
         >
           {!(chromeHidden && !isInteract) && <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>}
         </Stack>
+        <FollowOutline />
       </Stack>
     </ConnectFlowProvider>
   );
