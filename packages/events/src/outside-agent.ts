@@ -7,7 +7,8 @@ export interface OutsideAgentPresence {
   agent: OutsideAgentName | null;
   /** A new value is a new move, even to the same object. */
   move: number;
-  target: { nodeId: CanvasNodeId } | null;
+  /** `selector` names one element in the target Frame's page for Onlook to outline. */
+  target: { nodeId: CanvasNodeId; selector?: string } | null;
   parked: boolean;
   /** The agent's own words, never empty. */
   say: string | null;

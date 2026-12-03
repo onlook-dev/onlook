@@ -626,5 +626,6 @@ export function registerTools(server: McpServer, kind: ClientKind, hooks: ToolHo
     projectArg: PROJECT_ARG,
     open: openForCursor,
     counted: (name, handler) => counted(name, hooks, handler),
+    evaluate: evaluateInAgentFrame,
   });
 }

@@ -20,6 +20,13 @@ describe('the outside agent cursor', () => {
     expect(again.target).toEqual({ nodeId: 'f1' });
   });
 
+  test('an element named on a move rides that move only', () => {
+    const { presences } = recorded();
+    expect(presences.update('/p', null, { nodeId: 'f1', selector: 'h1' }).target).toEqual({ nodeId: 'f1', selector: 'h1' });
+    expect(presences.update('/p', null, { say: 'Looking at the title' }).target).toEqual({ nodeId: 'f1', selector: 'h1' });
+    expect(presences.update('/p', null, { nodeId: 'f1' }).target).toEqual({ nodeId: 'f1' });
+  });
+
   test('a blank line shows no line at all', () => {
     const { presences } = recorded();
     expect(presences.update('/p', null, { nodeId: 'f1', say: '   \n ' }).say).toBeNull();

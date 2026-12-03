@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, type OutsideAgentFollowChange, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
+import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, type EvaluateResult, type OutsideAgentFollowChange, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
 import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { on } from '../ipc/bridge.js';
@@ -8,6 +8,7 @@ import { log } from '../log/index.js';
 import { views } from '../tabs/views.js';
 import { text, type ToolResult } from './blank-projects.js';
 import { createPresences, IDLE_PARK_MS, LEAVE_MS, LINE_MS } from './presence.js';
+import { elementFound, elementProbeScript, SELECTOR_LIMIT } from './element-point.js';
 import { outsideAnnotations, type OfferedToolName } from './offered.js';
 import { readPersonView, tabPlaceOf } from './view.js';
 
@@ -20,6 +21,8 @@ export interface ProjectAccess {
   /** Resolves the Project and opens its tab, or answers why it can't. */
   open: (project: string) => Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }>;
   counted: (name: OfferedToolName, handler: Handler) => Handler;
+  /** Runs a script in a Frame's page, as evaluate_in_frame does. */
+  evaluate: (cwd: string, frameId: string, script: string) => Promise<EvaluateResult>;
 }
 
 let isFollowing = true;
@@ -145,6 +148,12 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       inputSchema: {
         project: access.projectArg,
         frame_id: z.string().min(1).describe('The Frame or other object, by the id list_frames gives.'),
+        selector: z
+          .string()
+          .min(1)
+          .max(SELECTOR_LIMIT)
+          .optional()
+          .describe("A CSS selector for one element in the Frame's page. Once your cursor arrives, Onlook outlines that element for the person until your cursor moves on or parks."),
         say: SAY,
         working: WORKING,
       },
@@ -157,12 +166,17 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       const nodeId = args['frame_id'] as string;
       const name = await objectName(cwd, nodeId);
       if (name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
+      const selector = args['selector'] as string | undefined;
+      const element = selector === undefined ? undefined : elementFound(await access.evaluate(cwd, nodeId, elementProbeScript(selector)));
+      if (element !== undefined && !element.found) return text(`${element.why} Onlook did not move your cursor.`, true);
       const presence = cursors.update(cwd, agent, {
         nodeId,
+        ...(selector === undefined ? {} : { selector }),
         ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }),
         ...(args['working'] === undefined ? {} : { working: args['working'] as boolean }),
       });
-      return text(`Your cursor is on ${name}. ${lineText(presence)} ${await whatThePersonSees(cwd, nodeId, name)}`);
+      const outlined = element === undefined ? '' : ` Onlook outlines ${element.label} for the person.`;
+      return text(`Your cursor is on ${name}.${outlined} ${lineText(presence)} ${await whatThePersonSees(cwd, nodeId, name)}`);
     }) as never,
   );
 
