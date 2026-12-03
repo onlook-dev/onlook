@@ -57,9 +57,12 @@ const followingIn = (cwd: string): boolean => {
   return seat !== undefined && follow.isFollowing(seat, cwd);
 };
 
+/** The person's last Follow press or stop per canvas, echoed so the tab knows which of main's answers already heard it. */
+const intents = new Map<string, number>();
+
 const cursors = createPresences((cwd, presence) => {
   const docId = knownCanvasDocId(cwd);
-  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, { docId, presence, following: followingIn(cwd) });
+  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, { docId, presence, following: followingIn(cwd), intent: intents.get(docId) ?? 0 });
 });
 
 const activity = createActivity({
@@ -102,11 +105,13 @@ export function hearFollowChanges(reveal: (cwd: string) => void): void {
   revealTab = reveal;
   observePersonSwitchingTab(() => follow.personSwitched());
   on(IPC_SEND.outsideAgentFollow, (_event, change: OutsideAgentFollowChange | undefined) => {
+    if (change !== undefined) intents.set(change.docId, Math.max(intents.get(change.docId) ?? 0, change.intent));
     const cwd = change === undefined ? undefined : docPath(change.docId);
     const seat = cwd === undefined ? undefined : seatOn.get(cwd);
     if (change === undefined || cwd === undefined || seat === undefined) return;
     if (change.following) follow.start(seat, cwd, 'pill');
     else if (follow.isFollowing(seat, cwd)) follow.stop(change.why);
+    cursors.resend();
   });
   on(IPC_SEND.outsideAgentShow, () => {
     const cwd = activity.lastProject();

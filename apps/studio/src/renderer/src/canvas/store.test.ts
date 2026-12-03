@@ -6647,15 +6647,15 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
     });
     try {
       const followedOn: OutsideAgentPresence = { agent: 'codex', move: 1, target: { nodeId: 'b1' }, parked: false, say: null, working: false, fit: 0 };
-      receivePresence(DOC_ID, followedOn, true);
+      receivePresence({ docId: DOC_ID, presence: followedOn, following: true, intent: useAgentCursorStore.getState().intent });
       useCanvasStore.getState().setCurrentPage('pg_b', 'follow');
       expect(useAgentCursorStore.getState().following).toBe(true);
       for (const method of ['click', 'history'] as const) {
-        receivePresence(DOC_ID, followedOn, true);
+        receivePresence({ docId: DOC_ID, presence: followedOn, following: true, intent: useAgentCursorStore.getState().intent });
         useCanvasStore.getState().setCurrentPage(pageOf() === 'pg_a' ? 'pg_b' : 'pg_a', method);
         expect(useAgentCursorStore.getState().following).toBe(false);
       }
-      expect(sent).toEqual([{ docId: DOC_ID, following: false, why: 'page' }, { docId: DOC_ID, following: false, why: 'page' }]);
+      expect(sent).toEqual([{ docId: DOC_ID, intent: 1, following: false, why: 'page' }, { docId: DOC_ID, intent: 2, following: false, why: 'page' }]);
     } finally {
       resetAgentCursor();
       Reflect.deleteProperty(globalThis, 'window');

@@ -31,7 +31,7 @@ export function useAgentCursorPresence(): void {
     resetAgentCursor();
     if (docId === undefined) return;
     return studio().onOutsideAgentPresence((event) => {
-      if (event.docId === docId) receivePresence(event.docId, event.presence, event.following);
+      if (event.docId === docId) receivePresence(event);
     });
   }, [docId]);
 }

@@ -22,6 +22,8 @@ export interface OutsideAgentPresenceEvent {
   presence: OutsideAgentPresence | null;
   /** The person follows the agent's cursor: their view moves with it. */
   following: boolean;
+  /** The last Follow press or stop from this canvas that main has seen; the tab trusts `following` only once this reaches its own. */
+  intent: number;
 }
 
 /** Something the agent did to an object, played once; a newer `seq` replaces one still playing. */
@@ -35,7 +37,7 @@ export interface OutsideAgentGestureEvent {
 export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape' | 'tab' | 'page';
 
 /** `docId` names the canvas whose Follow control the person pressed. */
-export type OutsideAgentFollowChange = { docId: CanvasDocId } & ({ following: true } | { following: false; why: OutsideAgentFollowEnd });
+export type OutsideAgentFollowChange = { docId: CanvasDocId; intent: number } & ({ following: true } | { following: false; why: OutsideAgentFollowEnd });
 
 export interface OutsideAgentViewRequest {
   requestId: number;
