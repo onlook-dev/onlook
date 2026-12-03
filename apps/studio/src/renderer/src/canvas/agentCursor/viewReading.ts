@@ -10,6 +10,7 @@ export interface ViewFacts {
   presence: OutsideAgentPresence | null;
   landedMove: number | null;
   tip: Point | null;
+  windowShown: boolean;
 }
 
 export function readView(requestId: number, facts: ViewFacts): OutsideAgentViewAnswer {
@@ -37,5 +38,28 @@ export function readView(requestId: number, facts: ViewFacts): OutsideAgentViewA
           arrived: facts.landedMove === presence.move,
           onScreen: tip !== null && tip.x >= view.left && tip.x <= view.left + view.width && tip.y >= 0 && tip.y <= view.height,
         };
-  return { requestId, pageId: facts.pageId ?? null, zoom: camera.zoom, visible, inView, cursor };
+  return { requestId, pageId: facts.pageId ?? null, zoom: camera.zoom, visible, inView, cursor, windowShown: facts.windowShown };
+}
+
+const SETTLE_LIMIT_MS = 2_500;
+const FRAME_LIMIT_MS = 50;
+
+export interface StillDeps {
+  isMoving: () => boolean;
+  /** False while the window is hidden, minimized or covered, when frames stop coming. */
+  isShown: () => boolean;
+  frame: (step: () => void) => void;
+  timer: (step: () => void, ms: number) => void;
+  now: () => number;
+}
+
+/** Waits for the cursor and camera to stop, within a bound; a window off screen answers at once, since a throttled window may never paint another frame. */
+export async function whenStill(deps: StillDeps): Promise<void> {
+  const began = deps.now();
+  while (deps.isShown() && deps.isMoving() && deps.now() - began < SETTLE_LIMIT_MS) {
+    await new Promise<void>((done) => {
+      deps.frame(done);
+      deps.timer(done, FRAME_LIMIT_MS);
+    });
+  }
 }

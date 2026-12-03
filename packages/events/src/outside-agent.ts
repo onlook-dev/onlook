@@ -51,4 +51,6 @@ export interface OutsideAgentViewAnswer {
   visible: { x: number; y: number; width: number; height: number };
   inView: { id: CanvasNodeId; whole: boolean }[];
   cursor: { nodeId: CanvasNodeId | null; arrived: boolean; onScreen: boolean } | null;
+  /** Onlook's window is on the person's screen: not hidden, minimized or covered. */
+  windowShown: boolean;
 }

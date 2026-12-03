@@ -131,8 +131,11 @@ async function whatThePersonSees(cwd: string, nodeId: string, name: string): Pro
   if (tabPlaceOf(cwd) !== 'front') return "This Project's tab is behind another tab in Onlook, so the person sees your cursor only when they switch to it.";
   const view = await readPersonView(cwd, true);
   if (view === null) return "Onlook could not read the person's view.";
+  if (!view.windowShown) return `${OFF_SCREEN} Once it is back, their view ${sightOf(view, nodeId, name)}.`;
   return isFollowing ? `The person is following you: their view ${sightOf(view, nodeId, name)}.` : `${LEFT_ALONE} Their view ${sightOf(view, nodeId, name)}.`;
 }
+
+const OFF_SCREEN = "Onlook's window is not on the person's screen right now (hidden, minimized or behind another window), so they see none of this until they bring it back.";
 
 const round = (value: number): number => Math.round(value);
 
@@ -151,6 +154,7 @@ async function viewReport(cwd: string): Promise<ToolResult> {
     JSON.stringify(
       {
         tab: place === 'front' ? "Onlook's front tab: the person sees this canvas when Onlook is on their screen" : 'open behind another tab: the person does not see this canvas',
+        window_on_screen: view.windowShown,
         following: isFollowing,
         page: view.pageId === null ? null : { page_id: view.pageId, name: doc?.pages[view.pageId]?.name ?? view.pageId },
         zoom: Math.round(view.zoom * 100) / 100,

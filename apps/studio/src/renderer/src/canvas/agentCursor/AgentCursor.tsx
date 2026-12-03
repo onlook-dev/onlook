@@ -10,7 +10,7 @@ import { boxesOn, currentPageOf, targetOn, visibleView } from './geometry.js';
 import { createPresenceDriver } from './presenceDriver.js';
 import { createAgentLine, type AgentLine } from './line.js';
 import { flashShutter, noteCursorGone, noteCursorLanded, receivePresence, resetAgentCursor, useAgentCursorStore } from './store.js';
-import { readView } from './viewReading.js';
+import { readView, whenStill } from './viewReading.js';
 
 const LABEL_SEAT = { left: 15, top: 17 } as const;
 const TIP = { x: 3, y: 3 } as const;
@@ -38,11 +38,16 @@ export function useAgentCursorPresence(): void {
 
 let engine: CursorEngine | null = null;
 
-const SETTLE_LIMIT_MS = 2_500;
+const windowShown = (): boolean => document.visibilityState === 'visible';
 
-async function whenStill(made: CursorEngine): Promise<void> {
-  const began = performance.now();
-  while (made.isMoving() && performance.now() - began < SETTLE_LIMIT_MS) await new Promise((done) => requestAnimationFrame(() => done(undefined)));
+function settled(made: CursorEngine): Promise<void> {
+  return whenStill({
+    isMoving: made.isMoving,
+    isShown: windowShown,
+    frame: (step) => requestAnimationFrame(() => step()),
+    timer: (step, ms) => setTimeout(step, ms),
+    now: () => performance.now(),
+  });
 }
 
 function LineSeat({ say, working }: { say: string | null; working: boolean }): React.JSX.Element {
@@ -101,11 +106,11 @@ export function AgentCursor(): React.JSX.Element | null {
     });
     const offView = studio().onOutsideAgentView((request) => {
       if (request.docId !== useCanvasStore.getState().doc?.docId) return;
-      void (request.settle ? whenStill(made) : Promise.resolve()).then(() => {
+      void (request.settle ? settled(made) : Promise.resolve()).then(() => {
         const { doc } = useCanvasStore.getState();
         const { presence, landedMove } = useAgentCursorStore.getState();
         studio().outsideAgentViewed(
-          readView(request.requestId, { camera: getViewport(), view: visibleView(panelCoverNow(), paneSize()), doc, pageId: pageNow(), presence, landedMove, tip: made.tip() }),
+          readView(request.requestId, { camera: getViewport(), view: visibleView(panelCoverNow(), paneSize()), doc, pageId: pageNow(), presence, landedMove, tip: made.tip(), windowShown: windowShown() }),
         );
       });
     });

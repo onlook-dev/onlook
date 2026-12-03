@@ -1,6 +1,6 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import type { CanvasDoc, CanvasNode } from '@studio/events';
-import { readView } from './viewReading.js';
+import { readView, whenStill, type StillDeps } from './viewReading.js';
 
 const text = (id: string, x: number, y: number): CanvasNode => ({ id, pageId: 'p1', name: id, x, y, width: 200, height: 100, order: 0, kind: 'text', content: { text: id } }) as unknown as CanvasNode;
 
@@ -21,6 +21,7 @@ test("reads which objects the person sees, whole or in part, beside the panels t
     presence: { agent: null, move: 3, target: { nodeId: 'whole' }, parked: false, say: null, working: false, fit: 0 },
     landedMove: 3,
     tip: { x: 150, y: 130 },
+    windowShown: true,
   });
   expect(answer.inView).toEqual([
     { id: 'whole', whole: true },
@@ -38,7 +39,50 @@ test('a cursor still travelling, or under a panel, is not reported as seen', () 
     presence: { agent: null, move: 4, target: { nodeId: 'whole' }, parked: false, say: null, working: false, fit: 0 },
     landedMove: 3,
     tip: { x: 150, y: 130 },
+    windowShown: true,
   });
   expect(answer.cursor).toEqual({ nodeId: 'whole', arrived: false, onScreen: false });
   expect(answer.inView.find((entry) => entry.id === 'whole')).toBeUndefined();
+});
+
+function still(over: Partial<StillDeps>): { deps: StillDeps; frames: () => number } {
+  let asked = 0;
+  return {
+    deps: {
+      isMoving: () => true,
+      isShown: () => true,
+      frame: () => {
+        asked += 1;
+      },
+      timer: (step, ms) => setTimeout(step, ms),
+      now: () => Date.now(),
+      ...over,
+    },
+    frames: () => asked,
+  };
+}
+
+test('a window off screen answers at once, without waiting for a frame that will not come', async () => {
+  const { deps, frames } = still({ isShown: () => false });
+  await whenStill(deps);
+  expect(frames()).toBe(0);
+});
+
+test('a window that stops painting mid-wait still answers within the bound', async () => {
+  jest.useFakeTimers();
+  try {
+    const { deps } = still({});
+    let answered = false;
+    void whenStill(deps).then(() => {
+      answered = true;
+    });
+    for (let step = 0; step < 60 && !answered; step += 1) {
+      jest.advanceTimersByTime(50);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(answered).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
 });
