@@ -15,11 +15,18 @@ const REFUSAL_LOG_EVERY_MS = 10_000;
 const logger = log('mcp');
 const TOKEN_SHAPE = /^[A-Za-z0-9_-]{32}$/;
 
-interface McpConnectionFile {
+interface StdioEntry {
+  command: string;
+  args: string[];
+}
+
+export interface McpConnectionFile {
   url: string;
   tokenUrl: string;
   token: string;
   port: number;
+  pid: number;
+  stdio?: StdioEntry;
 }
 
 interface ClientInfo {
@@ -38,6 +45,7 @@ export interface McpServerOptions {
 export interface RunningMcpServer {
   port: number;
   token: string;
+  connection: McpConnectionFile;
   close: () => Promise<void>;
 }
 
@@ -52,6 +60,14 @@ export function mcpPortFor(options: { enabled: boolean; packaged: boolean; switc
   }
   const bypassesInstanceLock = options.switches.stateRoot !== undefined || options.switches.agentHeadless !== undefined;
   return options.packaged && !bypassesInstanceLock ? DEFAULT_MCP_PORT : undefined;
+}
+
+export function writeConnectionFile(file: string, connection: McpConnectionFile): void {
+  try {
+    writeAtomicFile(file, `${JSON.stringify(connection, null, 2)}\n`, { mode: 0o600 });
+  } catch (error) {
+    logger.warn('mcp connection file not written', { error: error instanceof Error ? error.message : 'unknown' });
+  }
 }
 
 function storedToken(file: string): string | undefined {
@@ -194,16 +210,14 @@ export function startMcpServer(options: McpServerOptions): Promise<RunningMcpSer
         tokenUrl: `http://127.0.0.1:${String(port)}/mcp/${token}`,
         token,
         port,
+        pid: process.pid,
       };
-      try {
-        writeAtomicFile(options.connectionFile, `${JSON.stringify(connection, null, 2)}\n`, { mode: 0o600 });
-      } catch (error) {
-        logger.warn('mcp connection file not written', { error: error instanceof Error ? error.message : 'unknown' });
-      }
+      writeConnectionFile(options.connectionFile, connection);
       logger.info('mcp server listening', { port });
       resolve({
         port,
         token,
+        connection,
         close: () => new Promise<void>((done) => {
           http.closeAllConnections();
           http.close(() => done());
