@@ -20,6 +20,7 @@ import { repoIdentityDirName } from './naming.js';
 import { heldBy } from './candidate.js';
 import { chosenProjectsFolder } from './root.js';
 import { reopenRemovedState } from './removed-state.js';
+import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import { devSwitches } from '../env/dev-switches.js';
 import { wslProject, wslWorktreePath, wslWorktreeRoot } from '../env/wsl.js';
 
@@ -278,6 +279,12 @@ export function projectShownInPlace(path: string): boolean {
 export function knownProject(path: string): ProjectRecord | undefined {
   const workspaces = domain.read().workspaces;
   return workspaces[normalizePath(path)] ?? (wslProject(path) === undefined ? undefined : locate(workspaces, path)?.record);
+}
+
+/** A folder shown in place with no app of its own to run: Onlook serves its files from outside it (ONL-3462). */
+export function servesPlainFolder(path: string): boolean {
+  const project = knownProject(path);
+  return project !== undefined && isInPlaceWorkspace(project) && !existsSync(join(path, 'package.json')) && !existsSync(join(path, STARTER_SERVER_FILE));
 }
 
 export function projectHasNoHistory(path: string): boolean {

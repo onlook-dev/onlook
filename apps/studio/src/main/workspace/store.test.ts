@@ -1,6 +1,6 @@
 import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import type { WorkspaceCreated } from '@studio/events';
@@ -32,6 +32,7 @@ const {
   heldWorkspaceAt,
   inPlaceProjectsState,
   refreshWorkspaceAvailability,
+  servesPlainFolder,
 } = await import('./store.js');
 
 afterAll(() => {
@@ -1138,5 +1139,21 @@ describe('a Project shown in place (ONL-3462)', () => {
     touchProject(made);
     expect(savedPaths(root, 'workspaces.json')).toEqual([made]);
     expect(savedPaths(root, 'in-place-projects.json')).toEqual([own]);
+  });
+});
+
+describe('which folder shown in place Onlook serves (ONL-3462)', () => {
+  it('serves a folder with no app of its own, and leaves one with a package.json to its own server', () => {
+    const { root } = useOwnWorkspaceRoot('serves-plain');
+    const plain = join(root, 'plain');
+    const app = join(root, 'app');
+    const made = join(root, 'made');
+    for (const folder of [plain, app, made]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(app, 'package.json'), '{}');
+    for (const [folder, placement] of [[plain, 'in-place'], [app, 'in-place'], [made, undefined]] as const) {
+      rememberProject({ ...record(folder), workspaceName: basename(folder), ...(placement === undefined ? {} : { placement }) });
+    }
+
+    expect([plain, app, made].map(servesPlainFolder)).toEqual([true, false, false]);
   });
 });

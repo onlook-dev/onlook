@@ -53,6 +53,8 @@ export interface StarterRunnerDeps {
   pickPort?: (preferred?: number, holder?: object) => Promise<number>;
   /** The script the child runs, always with the worktree as its cwd; the worktree's own `server.mjs` unless given. */
   modulePath?: (worktree: string) => string;
+  /** Served with Studio's static server from outside the folder, so it carries no `server.mjs` of its own. */
+  servedFromOutside?: (worktree: string) => boolean;
   timing?: Partial<StarterTiming>;
   log?: (line: string) => void;
   activity?: WorkActivity;
@@ -126,7 +128,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
       const key = keyFor(worktree);
       const running = entries.get(key);
       if (running) return running.port;
-      if (!existsSync(join(key, STARTER_SERVER_FILE))) throw new Error(`no ${STARTER_SERVER_FILE} in ${worktree}`);
+      if (!existsSync(join(key, STARTER_SERVER_FILE)) && deps.servedFromOutside?.(key) !== true) throw new Error(`no ${STARTER_SERVER_FILE} in ${worktree}`);
 
       const holder = {};
       const port = await pickPort(preferred, holder);
