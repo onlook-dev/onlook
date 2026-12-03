@@ -409,7 +409,7 @@ export interface TelemetryEventMap {
     duration_ms?: number;
   };
 
-  /** A recovery, not an activation, so it stays out of `project_created`, which the activation funnel is built on. `project_id`, `origin` and `completed_by` are absent for a refusal that never resolved an identity (ONL-2522). */
+  /** A recovery, not an activation, so it stays out of `project_created`, which the activation funnel is built on; a folder an outside agent opens that Onlook held no record of sends both (ONL-3465). `project_id`, `origin` and `completed_by` are absent for a refusal that never resolved an identity (ONL-2522). */
   project_imported: {
     project_id?: string;
     origin?: WorkspaceOrigin;
