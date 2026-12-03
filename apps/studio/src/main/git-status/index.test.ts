@@ -1098,3 +1098,21 @@ describe('the check seam and onApplied', () => {
     expect(emitted[1]?.row.trigger).toBe('turn-end');
   });
 });
+
+it('never reads or fetches in a Project shown in place, which is the person’s own repository (ONL-3462)', async () => {
+  const own = join(workspaceRootDir, 'repo', 'own-folder');
+  mkdirSync(own, { recursive: true });
+  rememberProject({ ...workspaceRecord(own), workspaceName: 'own-folder', branchName: 'main', placement: 'in-place' });
+  const measured: string[] = [];
+  const host = createGitStatusHost({
+    emit: () => {},
+    measure: async (path) => { measured.push(path); return { measurement: facts(), fetched: undefined }; },
+  });
+
+  await host.opened(own);
+  await host.check(own, { trigger: 'focus', fetch: false });
+  await host.invalidateEveryProject();
+
+  expect(measured).not.toContain(own);
+  expect(measured).toContain(worktree);
+});
