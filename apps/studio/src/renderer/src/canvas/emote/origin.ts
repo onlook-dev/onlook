@@ -14,6 +14,10 @@ export function setEmoteCursor(read: (() => Point | null) | null): void {
   cursorTip = read;
 }
 
+export function paneToCanvas(point: Point, camera: Camera): Point {
+  return { x: (point.x - camera.x) / camera.zoom, y: (point.y - camera.y) / camera.zoom };
+}
+
 export function cursorNow(): Point | null {
   return cursorTip?.() ?? null;
 }
@@ -24,7 +28,7 @@ const clamp = (value: number, low: number, high: number): number => Math.min(Mat
 export function emoteOrigin({ frame, camera, span }: { frame: Box | null; camera: Camera; span: Span }): { at: Point; from: 'cursor' | 'frame' | 'canvas' } {
   const cursor = cursorNow();
   if (cursor !== null) return { at: cursor, from: 'cursor' };
-  const toCanvas = (x: number, y: number): Point => ({ x: (x - camera.x) / camera.zoom, y: (y - camera.y) / camera.zoom });
+  const toCanvas = (x: number, y: number): Point => paneToCanvas({ x, y }, camera);
   const floor = span.bottom - CANVAS_LIFT;
   if (frame !== null) {
     const left = frame.x * camera.zoom + camera.x;

@@ -618,7 +618,7 @@ function registerEmoteTool(server: McpServer, from: OutsideAgentName, hooks: Too
     {
       description:
         "React to your own work the way someone on a video call does: a burst of emoji floats up on the person's canvas and fades, marked with your name. " +
-        'It rises from the Frame you name, else from the bottom of the canvas. ' +
+        'It rises from your cursor when Onlook shows it, else from the Frame you name, else from the bottom of the canvas. ' +
         'love when something you made came out well, thinking while you weigh a choice, underwhelmed when a result came out flat and you are about to change it, applause when a step landed, celebrate when the whole thing is done. ' +
         'Use it now and then, when you honestly feel it about what is on screen, not on every step. Onlook shows at most one every few seconds in a Project and never opens a tab for one.',
       inputSchema: {

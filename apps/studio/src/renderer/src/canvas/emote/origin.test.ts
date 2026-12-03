@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { CANVAS_LIFT, emoteOrigin, setEmoteCursor } from './origin.js';
+import { CANVAS_LIFT, emoteOrigin, paneToCanvas, setEmoteCursor } from './origin.js';
 
 const CAMERA = { x: 0, y: 0, zoom: 1 };
 const SPAN = { left: 300, right: 1100, top: 0, bottom: 800 };
@@ -26,5 +26,11 @@ describe('where an agent’s emote rises from', () => {
     const centre = { at: { x: (SPAN.left + SPAN.right) / 2, y: SPAN.bottom - CANVAS_LIFT }, from: 'canvas' } as const;
     expect(emoteOrigin({ frame: null, camera: CAMERA, span: SPAN })).toEqual(centre);
     expect(emoteOrigin({ frame: { x: 5_000, y: 0, width: 400, height: 300 }, camera: CAMERA, span: SPAN })).toEqual(centre);
+  });
+
+  it('a cursor tip read in pane px is drawn back at that same pane point at any camera', () => {
+    const camera = { x: -140, y: 60, zoom: 2.5 };
+    const at = paneToCanvas({ x: 500, y: 320 }, camera);
+    expect({ x: at.x * camera.zoom + camera.x, y: at.y * camera.zoom + camera.y }).toEqual({ x: 500, y: 320 });
   });
 });

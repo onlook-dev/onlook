@@ -3,6 +3,7 @@ import { useReactFlow, useStore as useFlowStore, ViewportPortal } from '@xyflow/
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
 import { prefersReducedMotion } from '../../reducedMotion.js';
+import { paneToCanvas, setEmoteCursor } from '../emote/origin.js';
 import { panelCoverNow } from '../panelCover.js';
 import { useCanvasStore } from '../store.js';
 import { FRAME_CHROME_ABOVE } from '../frame/geometry.js';
@@ -94,6 +95,10 @@ export function AgentCursor(): React.JSX.Element | null {
       setCamera: (camera) => void setViewport(camera, { duration: 0 }),
     });
     engine = made;
+    setEmoteCursor(() => {
+      const tip = made.tip();
+      return tip === null ? null : paneToCanvas(tip, getViewport());
+    });
     const driver = createPresenceDriver({
       engine: made,
       canvas: () => ({ doc: useCanvasStore.getState().doc, pageId: pageNow() }),
@@ -157,7 +162,10 @@ export function AgentCursor(): React.JSX.Element | null {
       stage.dispose();
       sheet.remove();
       made.dispose();
-      if (engine === made) engine = null;
+      if (engine === made) {
+        engine = null;
+        setEmoteCursor(null);
+      }
     };
   }, [getViewport, setViewport]);
 
