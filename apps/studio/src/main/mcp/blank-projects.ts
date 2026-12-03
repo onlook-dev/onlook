@@ -1,0 +1,171 @@
+import { canonicalPath } from '../lib/canonical-path.js';
+import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
+import type { OutsideAgentClientKind } from '../telemetry/events.js';
+import type { BlankInNewTabResult } from '../workspace/create-blank.js';
+import { slugify } from '../workspace/naming.js';
+import { normalizeProjectName } from '../workspace/rename.js';
+import { checkFirstPage, FIRST_PAGE_ENTRY, type FileReply } from './files.js';
+
+export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: true };
+
+export function text(value: string, isError = false): ToolResult {
+  return { content: [{ type: 'text', text: value }], ...(isError ? { isError: true as const } : {}) };
+}
+
+export interface BlankFrame {
+  id: string;
+  homeUrl?: string;
+  health?: string;
+}
+
+type Opened = { ok: true; opened: boolean } | { ok: false; reason: string };
+
+export interface BlankProjectDeps {
+  project(cwd: string): { repoIdentity: string; name: string } | undefined;
+  starter(): { portFor(cwd: string): number | undefined } | undefined;
+  startServer(cwd: string): Promise<void>;
+  frames(cwd: string, repoIdentity: string): Promise<BlankFrame[]>;
+  addFrame(cwd: string, frame: { url: string; name: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
+  ensureOpen(cwd: string): Promise<Opened>;
+  fileToolsReach(cwd: string): boolean;
+  reachedProduct(): boolean;
+  atProjectLimit(): boolean | undefined;
+  tabCapText(): string;
+  create(request: { workspaceName: string; displayName: string }, files: Record<string, string>): Promise<BlankInNewTabResult>;
+  reachFor(kind: OutsideAgentClientKind, cwd: string): string;
+  firstPaintLimitMs?: number;
+  turnLimitMs?: number;
+}
+
+interface ShownPage {
+  text: string;
+  frameId?: string;
+}
+
+const NO_FRAME = 'It has no Frame yet: run its dev server and show it with create_frame by url.';
+const MADE_NOTHING = 'Onlook made nothing.';
+
+const SUBTITLE_DASH = /\s+[–—]\s+/u;
+
+/** An agent's title often carries a subtitle after a spaced dash; the title before it names the Project. */
+function titleOf(name: string): string {
+  return normalizeProjectName(name.split(SUBTITLE_DASH).find((part) => part.trim() !== '') ?? '');
+}
+
+function servesPort(homeUrl: string | undefined, port: number): boolean {
+  if (homeUrl === undefined) return false;
+  try {
+    const url = new URL(homeUrl);
+    return url.port === String(port) && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
+  } catch {
+    return false;
+  }
+}
+
+function bounded(step: Promise<unknown>, limitMs: number): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise((done) => {
+    timer = setTimeout(done, limitMs);
+  });
+  return Promise.race([step, limit]).finally(() => clearTimeout(timer));
+}
+
+export function blankProjects(deps: BlankProjectDeps) {
+  const queues = new Map<string, Promise<unknown>>();
+
+  function inTurn<T>(cwd: string, run: () => Promise<T>): Promise<T> {
+    const key = canonicalPath(cwd);
+    const next = bounded(queues.get(key) ?? Promise.resolve(), deps.turnLimitMs ?? 30_000).then(run, run);
+    queues.set(key, next);
+    const clear = (): void => {
+      if (queues.get(key) === next) queues.delete(key);
+    };
+    void next.then(clear, clear);
+    return next;
+  }
+
+  async function show(cwd: string): Promise<ShownPage> {
+    const starter = deps.starter();
+    const record = deps.project(cwd);
+    if (starter === undefined || record === undefined || !deps.fileToolsReach(cwd)) return { text: '' };
+    let port = starter.portFor(cwd);
+    if (port === undefined) {
+      await deps.startServer(cwd).catch(() => undefined);
+      port = starter.portFor(cwd);
+      if (port === undefined) return { text: 'Onlook could not start its server for this folder.' };
+    }
+    const url = `http://localhost:${String(port)}`;
+    const shown = (await deps.frames(cwd, record.repoIdentity)).find((frame) => servesPort(frame.homeUrl, port));
+    if (shown !== undefined) return { text: `Onlook serves this folder at ${url}, and Frame ${shown.id} shows it, reloading on every save in the folder.`, frameId: shown.id };
+    const made = await deps.addFrame(cwd, { url, name: record.name });
+    if (!made.ok) return { text: `Onlook serves this folder at ${url}, but no Frame shows it: ${made.reason}` };
+    return { text: `Onlook serves this folder at ${url} and put Frame ${made.id} on the canvas to show it, reloading on every save in the folder.`, frameId: made.id };
+  }
+
+  async function untilLive(cwd: string, frameId: string): Promise<boolean> {
+    const until = Date.now() + (deps.firstPaintLimitMs ?? 5_000);
+    const repoIdentity = deps.project(cwd)?.repoIdentity ?? '';
+    while (Date.now() < until) {
+      const frame = (await deps.frames(cwd, repoIdentity)).find((candidate) => candidate.id === frameId);
+      if (frame?.health === 'live') return true;
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    return false;
+  }
+
+  return {
+    withFiles(cwd: string, run: () => Promise<ToolResult>): Promise<ToolResult> {
+      if (deps.fileToolsReach(cwd)) return run();
+      return Promise.resolve(text(`Onlook's file tools work only in blank Projects Onlook still serves as a plain page, and ${cwd} is not one: it is a copy of the person's own work or a folder shown in place, or it has a dev server, a saved setup or a package.json of its own. Use your own file tools there, or ask the person.`, true));
+    },
+
+    onOpen(cwd: string): Promise<string> {
+      if (deps.fileToolsReach(cwd)) return inTurn(cwd, async () => (await show(cwd)).text);
+      const record = deps.project(cwd);
+      if (record === undefined) return Promise.resolve('');
+      return deps.frames(cwd, record.repoIdentity).then((frames) => (frames.length === 0 ? NO_FRAME : ''));
+    },
+
+    afterSave(cwd: string, result: FileReply): Promise<ToolResult> {
+      if (!result.ok) return Promise.resolve(text(result.text, true));
+      return inTurn(cwd, async () => {
+        const open = await deps.ensureOpen(cwd);
+        if (!open.ok) return text(`${result.text} Onlook could not show it: ${open.reason}`);
+        const page = (await show(cwd)).text;
+        return text(`${result.text}${open.opened ? " Onlook opened this Project's tab." : ''}${page === '' ? '' : ` ${page}`}`);
+      });
+    },
+
+    async createProject(name: string, files: Record<string, string>, kind: OutsideAgentClientKind): Promise<ToolResult> {
+      const page = checkFirstPage(files);
+      if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
+      const displayName = titleOf(name);
+      const workspaceName = slugify(displayName);
+      if (workspaceName === '') return text(`${MADE_NOTHING} Give the Project a name with letters or digits in it.`, true);
+      const atLimit = deps.atProjectLimit();
+      if (atLimit === undefined) return text(`${MADE_NOTHING} Onlook has no window.`, true);
+      if (!deps.reachedProduct()) {
+        return text(`${MADE_NOTHING} Onlook is not set up yet: the person finishes setting it up in its window, which includes choosing where new Projects go. After that, create_project works.`, true);
+      }
+      if (atLimit) return text(`${MADE_NOTHING} A new Project opens in a tab of its own. ${deps.tabCapText()}`, true);
+      const created = await deps.create({ workspaceName, displayName }, page.files);
+      if ('busy' in created) return text(`${MADE_NOTHING} Onlook is already making a Project; call create_project again once it is done.`, true);
+      if (!created.ok) {
+        const why = created.cause === 'git_not_found' ? 'Onlook needs git on this Mac to make a Project.' : (created.explanation ?? created.detail ?? 'It did not start.');
+        return text(`Onlook could not make the Project, and nothing of it is left. ${why}`, true);
+      }
+      const cwd = created.workspace.workspacePath;
+      const others = Object.keys(page.files).filter((path) => path !== FIRST_PAGE_ENTRY);
+      const shown = await inTurn(cwd, () => show(cwd));
+      const frame = shown.frameId === undefined
+        ? `${shown.text === '' ? '' : `${shown.text} `}No Frame shows the page yet.`
+        : `${shown.text} The Frame opens ${FIRST_PAGE_ENTRY}${(await untilLive(cwd, shown.frameId)) ? ' and has painted it' : ' and is still loading it'}.`;
+      return text(
+        `Project: ${cwd}\n` +
+          `Onlook made this folder in its projects folder with your files (${[FIRST_PAGE_ENTRY, ...others].join(', ')}) and opened it in a tab of its own. ` +
+          `${frame} ${STARTER_SERVER_FILE} beside your files is Onlook's server for the folder; leave it as it is.\n` +
+          deps.reachFor(kind, cwd),
+      );
+    },
+  };
+}

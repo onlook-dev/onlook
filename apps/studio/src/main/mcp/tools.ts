@@ -38,24 +38,21 @@ import { isContainedIn } from '../server/owner.js';
 import { withPageFiles } from '../starter/adapter.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { starterHost } from '../starter/index.js';
-import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import { tabHost } from '../tabs/host.js';
 import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importWorktreeAt } from '../workspace/import.js';
-import { slugify } from '../workspace/naming.js';
-import { normalizeProjectName } from '../workspace/rename.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder } from '../workspace/store.js';
-import { checkFirstPage, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
+import { blankProjects, text, type ToolResult } from './blank-projects.js';
+import { editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
 import { prepareFolder } from './folder.js';
+import { fileToolsReach, imageInsideProject } from './inside.js';
 import { openFolder } from './open-folder.js';
-import { imageInsideProject, madeBlank } from './inside.js';
 import { guideText, reachFor } from './primer.js';
 import type { OutsideAgentClientKind } from '../telemetry/events.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
 const logger = log('mcp');
 
-type ToolResult = { content: { type: 'text'; text: string }[]; isError?: true };
 type AnyResult = { content: unknown[]; isError?: boolean };
 type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<AnyResult>;
 
@@ -71,10 +68,6 @@ type ToolOutcome = 'ok' | 'error';
 
 export interface ToolHooks {
   called: (tool: OfferedToolName, outcome: ToolOutcome) => void;
-}
-
-function text(value: string, isError = false): ToolResult {
-  return { content: [{ type: 'text', text: value }], ...(isError ? { isError: true as const } : {}) };
 }
 
 function resolveProject(path: string): string | undefined {
@@ -248,70 +241,26 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
   }
 }
 
-function servesPort(homeUrl: string | undefined, port: number): boolean {
-  if (homeUrl === undefined) return false;
-  try {
-    const url = new URL(homeUrl);
-    return url.port === String(port) && (url.hostname === 'localhost' || url.hostname === '127.0.0.1');
-  } catch {
-    return false;
-  }
-}
-
-const NO_FRAME = 'It has no Frame yet: run its dev server and show it with create_frame by url.';
-
-async function showBlankPage(cwd: string): Promise<string> {
-  const starter = starterHost();
-  const server = serverHost();
-  const record = knownProject(cwd);
-  if (starter === undefined || server === undefined || record === undefined) return '';
-  let port = starter.portFor(cwd);
-  if (port === undefined) {
-    if (!starter.isPresent(cwd)) return `Onlook does not serve this folder: its ${STARTER_SERVER_FILE} is no longer Onlook's.`;
-    await server.startStarter(cwd, studioStarterEntry(cwd)?.ports.at(-1)?.port).catch(() => undefined);
-    port = starter.portFor(cwd);
-    if (port === undefined) return 'Onlook could not start its server for this folder.';
-  }
-  const url = `http://localhost:${String(port)}`;
-  const shown = (await listAgentFrames(cwd, record.repoIdentity)).find((frame) => servesPort(frame.homeUrl, port));
-  if (shown !== undefined) return `Onlook serves this folder at ${url}, and Frame ${shown.id} shows it, reloading on every save in the folder.`;
-  const made = await applyAgentCreateFrame(cwd, { url, name: workspaceDisplayName(record) });
-  if (!made.ok) return `Onlook serves this folder at ${url}, but no Frame shows it: ${made.reason}`;
-  return `Onlook serves this folder at ${url} and put Frame ${made.node.id} on the canvas to show it, reloading on every save in the folder.`;
-}
-
-const MADE_NOTHING = 'Onlook made nothing.';
-
-async function createProject(name: string, files: Record<string, string>, kind: OutsideAgentClientKind): Promise<ToolResult> {
-  const page = checkFirstPage(files);
-  if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
-  const displayName = normalizeProjectName(name);
-  const workspaceName = slugify(displayName);
-  if (workspaceName === '') return text(`${MADE_NOTHING} Give the Project a name with letters or digits in it.`, true);
-  const host = tabHost();
-  if (host === undefined) return text(`${MADE_NOTHING} Onlook has no window.`, true);
-  if (!hasReachedProduct()) {
-    return text(`${MADE_NOTHING} Onlook is not set up yet: the person finishes setting it up in its window, which includes choosing where new Projects go. After that, create_project works.`, true);
-  }
-  if (host.isAtProjectLimit()) return text(`${MADE_NOTHING} A new Project opens in a tab of its own. ${tabCapText()}`, true);
-  const created = await createBlankInNewTab(
-    { entryPoint: 'outside-agent', workspaceName, displayName },
-    withPageFiles(STATIC_ADAPTER, page.files),
-  );
-  if ('busy' in created) return text(`${MADE_NOTHING} Onlook is already making a Project; call create_project again once it is done.`, true);
-  if (!created.ok) {
-    const why = created.cause === 'git_not_found' ? 'Onlook needs git on this Mac to make a Project.' : (created.explanation ?? created.detail ?? 'It did not start.');
-    return text(`Onlook could not make the Project, and nothing of it is left. ${why}`, true);
-  }
-  const cwd = created.workspace.workspacePath;
-  const others = Object.keys(page.files).filter((path) => path !== FIRST_PAGE_ENTRY);
-  return text(
-    `Project: ${cwd}\n` +
-      `Onlook made this folder in its projects folder with your ${[FIRST_PAGE_ENTRY, ...others].join(', ')} and opened it in a tab of its own. ` +
-      `${await showBlankPage(cwd)} The Frame opens ${FIRST_PAGE_ENTRY}. ${STARTER_SERVER_FILE} beside your files is Onlook's server for the folder; leave it as it is.\n` +
-      reachFor(kind, cwd),
-  );
-}
+const blank = blankProjects({
+  project: (cwd) => {
+    const record = knownProject(cwd);
+    return record === undefined ? undefined : { repoIdentity: record.repoIdentity, name: workspaceDisplayName(record) };
+  },
+  starter: starterHost,
+  startServer: (cwd) => serverHost()?.startStarter(cwd, studioStarterEntry(cwd)?.ports.at(-1)?.port) ?? Promise.resolve(),
+  frames: (cwd, repoIdentity) => listAgentFrames(cwd, repoIdentity, { drainConsole: false }),
+  addFrame: async (cwd, frame) => {
+    const made = await applyAgentCreateFrame(cwd, frame);
+    return made.ok ? { ok: true, id: made.node.id } : { ok: false, reason: made.reason };
+  },
+  ensureOpen,
+  fileToolsReach,
+  reachedProduct: hasReachedProduct,
+  atProjectLimit: () => tabHost()?.isAtProjectLimit(),
+  tabCapText,
+  create: (request, files) => createBlankInNewTab({ entryPoint: 'outside-agent', ...request }, withPageFiles(STATIC_ADAPTER, files)),
+  reachFor,
+});
 
 function projectList(): unknown {
   const tabs = tabHost()?.state();
@@ -323,7 +272,7 @@ function projectList(): unknown {
       name: project.name,
       branch: project.branchName,
       missing: project.missing,
-      fileTools: madeBlank(project.workspacePath),
+      fileTools: fileToolsReach(project.workspacePath),
       openInTab: openTabFor(project.workspacePath) !== undefined,
       activeTab: activePath !== undefined && canonicalPath(activePath) === canonicalPath(project.workspacePath),
     })),
@@ -395,7 +344,7 @@ function registerOnlookTools(server: McpServer, kind: OutsideAgentClientKind, ho
       },
       annotations: outsideAnnotations('create_project', { title: 'Make a new Project' }),
     },
-    counted('create_project', hooks, (args) => createProject(args['name'] as string, args['files'] as Record<string, string>, kind)) as never,
+    counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind)) as never,
   );
 
   server.registerTool(
@@ -435,7 +384,7 @@ function registerOnlookTools(server: McpServer, kind: OutsideAgentClientKind, ho
     'open_project',
     {
       description:
-        "Open an Onlook Project in a tab, or bring its tab to the front if it is already open. It changes none of the Project's files. In a Project Onlook made blank, it also starts Onlook's server for the folder if it stopped, and puts a Frame on the page if none shows it.",
+        "Open an Onlook Project in a tab, or bring its tab to the front if it is already open. It changes none of the Project's files. In a blank Project Onlook still serves as a plain page, it also starts Onlook's server for the folder if it stopped, and puts a Frame on the page if none shows it.",
       inputSchema: { project: PROJECT_ARG },
       annotations: outsideAnnotations('open_project', { title: 'Open a Project' }),
     },
@@ -447,7 +396,7 @@ function registerOnlookTools(server: McpServer, kind: OutsideAgentClientKind, ho
       if (!open.ok) return text(open.reason, true);
       const record = knownProject(cwd)!;
       tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
-      const page = madeBlank(cwd) ? await showBlankPage(cwd) : (await listAgentFrames(cwd, record.repoIdentity)).length === 0 ? NO_FRAME : '';
+      const page = await blank.onOpen(cwd);
       return text(`Project ${cwd} is open in the front tab.${page === '' ? '' : ` ${page}`}`);
     }) as never,
   );
@@ -504,7 +453,7 @@ function registerOnlookTools(server: McpServer, kind: OutsideAgentClientKind, ho
 }
 
 const FILE_TOOLS_NOTE =
-  "They work in Projects Onlook made blank, such as create_project's (list_projects marks them fileTools), for when your own file tools can't reach the folder; when they can, use yours.";
+  "They work in blank Projects Onlook still serves as a plain page, such as create_project's (list_projects marks them fileTools), for when your own file tools can't reach the folder; when they can, use yours.";
 const PROJECT_FILE_ARG = z.string().min(1).describe('A path relative to the Project (an absolute path inside it also works).');
 
 type FileHandler<A> = (cwd: string, args: A) => Promise<ToolResult>;
@@ -514,22 +463,11 @@ function inBlankProject<A extends Record<string, unknown>>(run: FileHandler<A>):
     const asked = args['project'] as string;
     const cwd = resolveProject(asked);
     if (cwd === undefined) return Promise.resolve(text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true));
-    if (!madeBlank(cwd)) {
-      return Promise.resolve(text(`Onlook's file tools work only in Projects Onlook made blank, and ${cwd} holds a copy of the person's own work. Use your own file tools there, or ask the person.`, true));
-    }
-    return run(cwd, args as A);
+    return blank.withFiles(cwd, () => run(cwd, args as A));
   };
 }
 
 const reply = (result: FileReply): ToolResult => text(result.text, !result.ok);
-
-async function afterSave(cwd: string, result: FileReply): Promise<ToolResult> {
-  if (!result.ok) return reply(result);
-  const open = await ensureOpen(cwd);
-  if (!open.ok) return text(`${result.text} Onlook could not show it: ${open.reason}`);
-  const page = await showBlankPage(cwd);
-  return text(`${result.text}${open.opened ? " Onlook opened this Project's tab." : ''}${page === '' ? '' : ` ${page}`}`);
-}
 
 function registerFileTools(server: McpServer, hooks: ToolHooks): void {
   server.registerTool(
@@ -575,7 +513,7 @@ function registerFileTools(server: McpServer, hooks: ToolHooks): void {
       annotations: outsideAnnotations('write_project_file', { title: 'Write a file', destructiveHint: true }),
     },
     counted('write_project_file', hooks, inBlankProject<{ path: string; content: string }>((cwd, args) =>
-      afterSave(cwd, writeFile(cwd, args.path, args.content)))) as never,
+      blank.afterSave(cwd, writeFile(cwd, args.path, args.content)))) as never,
   );
 
   server.registerTool(
@@ -592,7 +530,7 @@ function registerFileTools(server: McpServer, hooks: ToolHooks): void {
       annotations: outsideAnnotations('edit_project_file', { title: 'Edit a file', destructiveHint: true }),
     },
     counted('edit_project_file', hooks, inBlankProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>((cwd, args) =>
-      afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true)))) as never,
+      blank.afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true)))) as never,
   );
 }
 
