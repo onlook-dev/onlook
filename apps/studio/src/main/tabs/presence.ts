@@ -13,10 +13,12 @@ import type { TabWindow } from './window.js';
 export class TabPresence {
   private readonly book: TabBook;
   private readonly window: TabWindow;
+  private readonly refreshServerVisibility: () => void;
 
-  constructor(book: TabBook, window: TabWindow) {
+  constructor(book: TabBook, window: TabWindow, refreshServerVisibility: () => void = () => undefined) {
     this.book = book;
     this.window = window;
+    this.refreshServerVisibility = refreshServerVisibility;
   }
 
   onScreenFrom(sender: WebContents): TabPresenceFacts {
@@ -25,6 +27,7 @@ export class TabPresence {
   }
 
   pushOnScreen(): void {
+    this.refreshServerVisibility();
     for (const id of this.book.tabIds) {
       const contents = this.book.contentsFor(id);
       if (contents !== undefined) send(contents, IPC_EMIT.tabOnScreen, this.onScreenFrom(contents));

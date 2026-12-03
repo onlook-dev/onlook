@@ -1,5 +1,6 @@
 import { IPC_EMIT, type WindowRecord } from '@studio/events';
 import { flushComposerDrafts } from '../drafts/index.js';
+import { serverHost } from '../server/index.js';
 import { TabActivation } from './activation.js';
 import { TabBook } from './book.js';
 import { ChordHint } from './chord-hint.js';
@@ -86,7 +87,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     tabsChanged,
   });
   const presentation = new TabPresentation(book, window, views, tabsChanged);
-  const presence = new TabPresence(book, window);
+  const presence = new TabPresence(book, window, () => serverHost()?.refreshVisibility());
   const activation = new TabActivation(book, window, views, presentation, presence, {
     followSettingsRequest: (leavingId) => pieces.settingsRequest.follow(leavingId),
     tabsChanged,
