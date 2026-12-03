@@ -1,6 +1,6 @@
 import { failureOwner, scrubException, type ScrubbedException, type ProcessGone } from '@studio/events';
-import { FILE_ONLY_KEYS, log, scrubFields, type LogFields } from '../log/index.js';
-import { capture, captureException, flush } from '../telemetry/index.js';
+import { FILE_ONLY_KEYS, flushLogSync, log, scrubFields, type LogFields } from '../log/index.js';
+import { capture, captureException, flush, persistTelemetry } from '../telemetry/index.js';
 import type { RunningMarker } from './crash-marker.js';
 
 export type ErrorOwner = 'ours' | 'environment' | 'user_app' | 'expected';
@@ -111,6 +111,8 @@ function report(error: unknown, mechanism: string): void {
     }
   }
   try {
+    persistTelemetry();
+    flushLogSync();
     void flush();
   } catch {
     // Same: a flush that cannot be scheduled is swallowed, not fatal.

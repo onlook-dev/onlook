@@ -55,7 +55,7 @@ apps/studio/src/main/telemetry/identify.test.ts → posthog 32
 apps/studio/src/main/telemetry/identify.test.ts → workos 9
 apps/studio/src/main/telemetry/index.test.ts → posthog 58
 apps/studio/src/main/telemetry/index.test.ts → workos 5
-apps/studio/src/main/telemetry/index.ts → posthog 13
+apps/studio/src/main/telemetry/index.ts → posthog 12
 apps/studio/src/main/telemetry/index.ts → workos 1
 apps/studio/src/main/telemetry/ipc.test.ts → posthog 52
 apps/studio/src/main/telemetry/open-link.test.ts → posthog 9

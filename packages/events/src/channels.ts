@@ -339,6 +339,7 @@ export const CHANNELS = {
     codeDirty: { name: 'code:dirty', from: TAB, request: one<CodeDirtyReport>(), tab: 'codeDirty' },
     updateRestart: { name: 'update:restart', from: ANY, request: none, tab: 'updateRestart', chrome: 'updateRestart' },
     updateCheck: { name: 'update:check', from: TAB, request: none, tab: 'updateCheck' },
+    updateOnline: { name: 'update:online', from: CHROME, request: none },
     /** One of the application menu's own commands, asked for from the rail's logo menu (ONL-2563). */
     runAppCommand: { name: 'appCommands:run', from: ANY, request: one<AppCommandRequest>(), tab: 'runAppCommand', chrome: 'runAppCommand' },
     /** The app menu's Help row, forwarded by main to the active tab. */

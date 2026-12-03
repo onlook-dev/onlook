@@ -115,8 +115,7 @@ describe('analytics consent', () => {
         process.env[ANALYTICS_KEY] = 'phc_test';
         offline();
         initTelemetry();
-        capture('dead_end_shown', { state: 'other' });
-        await flush();
+        expect(await captureDurable('dead_end_shown', { state: 'other' })).toBe('queued');
         const original = pendingBatches();
         expect(original).toHaveLength(1);
         const originalGrant = batchGrant(original[0]!);
@@ -134,8 +133,7 @@ describe('analytics consent', () => {
           refreshTelemetryConsent();
         }
         expect(readDirectory).toHaveBeenCalledTimes(2);
-        capture('frame_tool_armed', {});
-        await flush();
+        expect(await captureDurable('frame_tool_armed', {})).toBe('queued');
         const paths = pendingBatches();
         expect(paths).toHaveLength(transition === 'telemetry reset and reinit' ? 2 : 1);
         const saved = paths.map((path) => readBatch(path));
@@ -1197,13 +1195,15 @@ const REPORT = {
   $ip: null,
 } as const;
 
-const hangingFetch = (): { started: () => number } => {
+const hangingFetch = (): { started: () => number; first: Promise<void> } => {
   let started = 0;
+  const first = Promise.withResolvers<void>();
   globalThis.fetch = (() => {
     started += 1;
+    first.resolve();
     return new Promise(() => {});
   }) as unknown as typeof fetch;
-  return { started: () => started };
+  return { started: () => started, first: first.promise };
 };
 
 describe('captureDurable (ONL-2350)', () => {
@@ -1275,9 +1275,10 @@ describe('captureDurable (ONL-2350)', () => {
 
     capture('frame_tool_armed', {});
     void flush();
+    await network.first;
     capture('frame_tool_armed', {});
     void flush();
-    expect(pendingBatches()).toHaveLength(2);
+    expect(pendingBatches()).toHaveLength(0);
 
     // A macrotask sentinel: an answer that waited on the hung replay can never win this race.
     const answer = await Promise.race([

@@ -66,7 +66,7 @@ import { githubImportBackend, registerGithubImportHandlers } from './github-impo
 import { initAutoUpdater, registerUpdaterHandlers } from './updater/index.js';
 import { offerMoveToApplications } from './updater/location.js';
 import { beginTurnSeenQuit } from './telemetry/turn-seen.js';
-import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, currentTelemetryConfig, noteAppShown, onTelemetryIdentityChanged, prepareTelemetry, receiveOpenLink, receiveWebAttribution, setCrashContextRecorder, setPreviewDiagnosticsRestorer, shutdownTelemetry } from './telemetry/index.js';
+import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, currentTelemetryConfig, noteAppShown, onTelemetryIdentityChanged, persistTelemetry, prepareTelemetry, receiveOpenLink, receiveWebAttribution, setCrashContextRecorder, setPreviewDiagnosticsRestorer, shutdownTelemetry } from './telemetry/index.js';
 import { restoreProjectPreviewDiagnostics } from './workspace/preview-diagnostics.js';
 import { registerAttributionLinks } from './telemetry/attribution-links.js';
 import { checkSetupAbandoned } from './telemetry/setup-step.js';
@@ -558,7 +558,10 @@ const quitTeardown = createQuitTeardown({
         pendingProjects: transcriptPersistenceStatus().pendingProjects,
       });
     })]),
-  onDone: () => app.quit(),
+  onDone: () => {
+    persistTelemetry();
+    app.quit();
+  },
 });
 
 onTelemetryIdentityChanged(() => {
