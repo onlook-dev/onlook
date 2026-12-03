@@ -112,7 +112,9 @@ export type DeadEndErrorClass = ActivationErrorClass;
 
 export type CpuFamily = 'apple-m1' | 'apple-m2' | 'apple-m3' | 'apple-m4' | 'apple-other' | 'intel' | 'other';
 
-export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy';
+export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy' | 'not-drawing';
+
+export type FrameNotDrawing = 'none' | 'minimized' | 'background-tab' | 'off-screen';
 
 export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
@@ -1137,6 +1139,8 @@ export interface TelemetryEventMap {
     undrawn_attempts: number;
     /** From the first capture under the moved view to the last one's end, waits included. */
     paint_ms: number;
+    /** Why Chromium was not drawing the Frame's view, whether or not a fresh page then stood in (ONL-3479). */
+    not_drawing: FrameNotDrawing;
   };
 
   process_gone: ProcessGone;

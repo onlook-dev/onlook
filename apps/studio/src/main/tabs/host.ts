@@ -17,6 +17,8 @@ import {
   type WorkspaceCreated,
 } from '@studio/events';
 import { seatTabFreezer, type TabFreeze } from '../canvas/capture-view.js';
+import { seatTabDrawing } from '../canvas/not-drawing.js';
+import { hiddenViewsDraw } from '../env/headless.js';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { readWindows } from '../location/state.js';
 import { announceImportLanding, setNotificationHost } from '../notifications/index.js';
@@ -389,6 +391,11 @@ export function createTabHost(): TabHost {
   // The window is a `BaseWindow` of views; fan-out or a lookup written against `BrowserWindow` reaches none of them (ONL-2206).
   setRendererSource(() => host?.everyRenderer() ?? []);
   seatTabFreezer((contentsId) => host?.freezeTab(contentsId) ?? Promise.resolve({ state: 'not-shown' }));
+  seatTabDrawing((contentsId) => host === undefined || host.window.isDestroyed() ? undefined : {
+    minimized: host.window.isMinimized(),
+    tabShown: host.activeContents()?.id === contentsId,
+    hiddenViewsDraw: hiddenViewsDraw(),
+  });
   setViewSource({
     active: () => host?.activeContents(),
     all: () => host?.everyRenderer() ?? [],

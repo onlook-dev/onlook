@@ -39,6 +39,8 @@ import type { CanvasDocLoad, CanvasDocumentStore } from './adapter.js';
 import { createReverifyMoveAuthor, resolveCreateArtifactOps } from './authors.js';
 import { createOffPageCaptures, withOffPageCapture } from './off-page-capture.js';
 import * as offPageCapture from './off-page.js';
+import * as captureGate from './gate.js';
+import { notDrawingReason } from './not-drawing.js';
 import { createArtifactStore } from '../artifacts/store.js';
 import { prepareArtifactPlacements } from '../artifacts/copy.js';
 import { resetArtifactIndexCache } from '../artifacts/state.js';
@@ -70,6 +72,7 @@ import {
   listAgentPages,
   applyCanvasOps,
   captureAgentFrame,
+  clipAgentFramePictures,
   captureThumbnailOnLeave,
   canvasSnapshot,
   canvasSnapshotFor,
@@ -2329,6 +2332,26 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
       expect(JSON.stringify(completions)).not.toContain(worktree);
     } finally {
       capture.mockRestore();
+      await flushCanvas();
+    }
+  });
+});
+
+describe('a next-task picture of a Frame Chromium is not drawing (ONL-3479)', () => {
+  it('falls back to the Frame’s remembered picture, labelled with why the live one was missed', async () => {
+    const root = useOwnWorkspaceRoot('not-drawing-clip');
+    const worktree = join(root, 'repo', 'a');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const clip = spyOn(captureGate, 'clipFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('off-screen'), retried: false, remembered: png });
+    try {
+      await openCanvasForProject(worktree);
+      const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
+      if (!made.ok) throw new Error(made.reason);
+      const report = await clipAgentFramePictures(worktree, made.node.id, [{}]);
+      expect(report.captureFailure).toBe('not-drawing');
+      expect(report.pictures).toEqual([{ ok: true, id: expect.any(String), source: 'remembered', missed: 'not-drawing' }]);
+    } finally {
+      clip.mockRestore();
       await flushCanvas();
     }
   });

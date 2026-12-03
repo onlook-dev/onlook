@@ -4,6 +4,7 @@ import { log } from '../log/index.js';
 import { capture } from '../telemetry/index.js';
 import type { FrameCaptureFailure, TelemetryEventMap } from '../telemetry/events.js';
 import type { RevealFacts } from './capture-view.js';
+import { NOT_DRAWING_PREFIX } from './not-drawing.js';
 
 type FailureReason = FrameCaptureFailure;
 
@@ -15,6 +16,7 @@ export function frameCaptureFailureReason(reason: string): FailureReason {
   if (reason.startsWith('FRAME_CAPTURE_CANCELLED:')) return 'fresh-cancelled';
   if (reason.startsWith('FRAME_CAPTURE_BUSY:')) return 'fresh-busy';
   if (reason.startsWith('FRAME_VIEW_BUSY:')) return 'view-busy';
+  if (reason.startsWith(NOT_DRAWING_PREFIX)) return 'not-drawing';
   if (reason.startsWith('FRAME_VIEW_LATE:')) return 'view-late';
   if (reason.startsWith('FRAME_PAGE_CHANGED:')) return 'page-changed';
   if (reason.startsWith('FRAME_VIEWPORT_CHANGED:')) return 'viewport-changed';
@@ -49,6 +51,7 @@ export async function measureFrameCapture(
       paint_attempts: revealed.attempts ?? 0,
       undrawn_attempts: revealed.undrawnAttempts ?? 0,
       paint_ms: revealed.paintMs ?? 0,
+      not_drawing: revealed.notDrawing ?? 'none',
     };
     capture('frame_capture_completed', properties);
     log('canvas').info('capture_frame completed', properties);
