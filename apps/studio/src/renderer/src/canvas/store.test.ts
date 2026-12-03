@@ -2920,8 +2920,8 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
     await connect(docOf([browserNode('a', { content: { homeUrl: previewUrl } }), browserNode('b', { order: 1, content: { homeUrl: 'https://elsewhere.test/' } })], 2));
     const server = serverEntry(3000, { measured: 'live', everLive: true, status: 'running' });
     useCanvasStore.getState().applyServerBook([{ ...server, ports: [{ ...server.ports[0]!, previewUrl }] }]);
-    useCanvasStore.getState().patchFrame('a', { health: 'unreachable' });
-    useCanvasStore.getState().patchFrame('b', { health: 'unreachable' });
+    failFrameLoad('a');
+    failFrameLoad('b');
     useCanvasStore.getState().followServerPort(3000);
     expect(targets()).toEqual([previewUrl, undefined]);
   });
@@ -2931,7 +2931,7 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
     await connect(docOf([browserNode('a', { content: { homeUrl: previewUrl } })], 1));
     const server = serverEntry(3000, { measured: 'live', everLive: true, status: 'running' });
     useCanvasStore.getState().applyServerBook([{ ...server, ports: [{ ...server.ports[0]!, previewUrl }] }]);
-    useCanvasStore.getState().patchFrame('a', { health: 'live' });
+    settleFrameLoad('a');
     useCanvasStore.getState().followServerPort(3000);
     expect(targets()).toEqual([previewUrl]);
   });
