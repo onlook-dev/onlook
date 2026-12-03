@@ -397,6 +397,13 @@ export interface RendererTelemetryEventMap {
     outcome: DiscoverCtaOutcome;
   };
 
+  /** Once per card becoming visible; like the discover card's, it names no project (ONL-3480). */
+  agent_setup_card_shown: Record<string, never>;
+
+  agent_setup_card_resolved: {
+    outcome: AgentSetupCardOutcome;
+  };
+
   /** The app is the one the person picked in Onlook, which can differ from the name it connects with; no config path or file text ships (ONL-3472). */
   outside_agent_setup_step: {
     step: OutsideAgentSetupStep;
@@ -504,6 +511,9 @@ export type GitPillOutcome = (typeof GIT_PILL_OUTCOMES)[number];
 /** `starred` is the press that opened the repository, which reports no outcome of its own (ONL-2443). */
 export const DISCOVER_CTA_OUTCOMES = ['starred', 'dismissed'] as const;
 export type DiscoverCtaOutcome = (typeof DISCOVER_CTA_OUTCOMES)[number];
+
+export const AGENT_SETUP_CARD_OUTCOMES = ['opened', 'dismissed'] as const;
+export type AgentSetupCardOutcome = (typeof AGENT_SETUP_CARD_OUTCOMES)[number];
 
 /** The agent apps Onlook tells apart: Antigravity and Gemini CLI are both `gemini` (ONL-3465). */
 export const OUTSIDE_AGENT_CLIENT_KINDS = ['claude-code', 'codex', 'claude-desktop', 'gemini', 'other'] as const;

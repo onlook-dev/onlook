@@ -202,6 +202,10 @@ function fakeBridge(): {
       order.push('resolveDiscoverCta');
       return nextAnswer instanceof Error ? Promise.reject(nextAnswer) : Promise.resolve(nextAnswer);
     },
+    settingsResolveAgentSetupCard(): Promise<SettingsState> {
+      order.push('resolveAgentSetupCard');
+      return nextAnswer instanceof Error ? Promise.reject(nextAnswer) : Promise.resolve(nextAnswer);
+    },
     settingsSetNotificationSound(): Promise<SettingsState> {
       return nextAnswer instanceof Error ? Promise.reject(nextAnswer) : Promise.resolve(nextAnswer);
     },
@@ -472,6 +476,26 @@ describe('the discover CTA resolution (ONL-2443)', () => {
 
     expect(useSettingsStore.getState().discoverCtaResolved).toBe(false);
     expect(useSettingsStore.getState().isDiscoverResolvedInSession).toBe(true);
+  });
+});
+
+describe('the agent setup card resolution (ONL-3480)', () => {
+  it("holds main's answer after the write", async () => {
+    bridge.answer({ agentSetupCardResolved: true });
+    await useSettingsStore.getState().resolveAgentSetupCard();
+
+    expect(bridge.order()).toEqual(['resolveAgentSetupCard']);
+    expect(useSettingsStore.getState().agentSetupCardResolved).toBe(true);
+  });
+
+  it('keeps the click answered for the session when the write never lands, and rejects so the call site can log it', async () => {
+    bridge.answer(new Error('refused'));
+
+    await expect(useSettingsStore.getState().resolveAgentSetupCard()).rejects.toThrow('refused');
+    bridge.broadcast({ harness: 'codex' });
+
+    expect(useSettingsStore.getState().agentSetupCardResolved).toBe(false);
+    expect(useSettingsStore.getState().isAgentSetupResolvedInSession).toBe(true);
   });
 });
 

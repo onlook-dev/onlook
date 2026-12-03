@@ -1604,6 +1604,17 @@ describe('the outside-agent setup steps (ONL-3472)', () => {
     initTelemetry();
   });
 
+  it("the Projects screen's card reports being shown and how it was answered, nothing else (ONL-3480)", () => {
+    receiveRendererTelemetry({ event: 'agent_setup_card_shown', properties: { url: 'https://example.invalid' } } as unknown as RendererTelemetryEvent);
+    receiveRendererTelemetry({ event: 'agent_setup_card_resolved', properties: { outcome: 'opened' } });
+    receiveRendererTelemetry({ event: 'agent_setup_card_resolved', properties: { outcome: 'dismissed' } });
+    receiveRendererTelemetry({ event: 'agent_setup_card_resolved', properties: { outcome: 'starred' } } as unknown as RendererTelemetryEvent);
+
+    expect(captured('agent_setup_card_shown')).toHaveLength(1);
+    expect(captured('agent_setup_card_shown')[0]!['url']).toBeUndefined();
+    expect(captured('agent_setup_card_resolved').map((props) => props['outcome'])).toEqual(['opened', 'dismissed']);
+  });
+
   it('a step reaches capture with its closed fields only, and one off its lists is dropped', () => {
     receiveRendererTelemetry({ event: 'outside_agent_setup_step', properties: { step: 'opened', entry_point: 'projects' } });
     receiveRendererTelemetry({

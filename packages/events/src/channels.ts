@@ -288,6 +288,7 @@ export const CHANNELS = {
     settingsSetAnalytics: { name: 'settings:setAnalytics', from: TAB, request: one<boolean>(), response: of<SettingsState>(), tab: 'settingsSetAnalytics' },
     /** One direction: a resolved card never comes back, so there is no request shape and no un-resolve (ONL-2443). */
     settingsResolveDiscoverCta: { name: 'settings:resolveDiscoverCta', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsResolveDiscoverCta' },
+    settingsResolveAgentSetupCard: { name: 'settings:resolveAgentSetupCard', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsResolveAgentSetupCard' },
     settingsDismissTipsPill: { name: 'settings:dismissTipsPill', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsDismissTipsPill' },
     settingsDismissConnectorsNotice: { name: 'settings:dismissConnectorsNotice', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsDismissConnectorsNotice' },
     settingsMarkTourSeen: { name: 'settings:markTourSeen', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsMarkTourSeen' },

@@ -92,6 +92,12 @@ export const FLAGS = {
     default: true,
     removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',
   },
+  /** Setting up the person's own coding agent, from onboarding and from a card on the Projects screen (ONL-3466, ONL-3480). */
+  'outside-agent-setup': {
+    default: false,
+    removeWhen: 'Setting up your own coding agent from onboarding and the Projects screen has held up with users (ONL-3466)',
+    renderer: 'outsideAgentSetup',
+  },
   'wsl-projects': {
     default: false,
     removeWhen: 'Projects in WSL open, start and pick up edits reliably on Windows (ONL-3395)',

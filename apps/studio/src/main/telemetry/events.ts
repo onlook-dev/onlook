@@ -1297,6 +1297,10 @@ export interface TelemetryEventMap {
 
   outside_agent_setup_step: Forwarded<'outside_agent_setup_step'>;
 
+  agent_setup_card_shown: Record<string, never>;
+
+  agent_setup_card_resolved: Forwarded<'agent_setup_card_resolved'>;
+
   publish_triggered: {
     project_id: string;
     export_type: 'pr' | 'push' | 'merge';

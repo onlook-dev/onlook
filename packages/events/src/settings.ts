@@ -13,6 +13,7 @@ export interface SettingsState {
   harness?: HarnessId;
   /** Absent means unresolved, so every broadcast carries it and no live view resurrects a resolved card (ONL-2443). */
   discoverCtaResolved?: boolean;
+  agentSetupCardResolved?: boolean;
   /** The composer's one-time Tips pill, gone for good once dismissed (ONL-2744). */
   tipsPillDismissed?: boolean;
   connectorsNoticeDismissed?: boolean;

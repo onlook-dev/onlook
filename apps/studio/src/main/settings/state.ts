@@ -58,6 +58,15 @@ export function resolveDiscoverCta(): void {
   domain.update((current) => ({ ...fields(current), discoverCtaResolved: true }));
 }
 
+export function agentSetupCardResolved(): boolean {
+  return fields(domain.read()).agentSetupCardResolved === true;
+}
+
+export function resolveAgentSetupCard(): void {
+  if (forced() !== undefined && !stateRootOverridden()) return;
+  domain.update((current) => ({ ...fields(current), agentSetupCardResolved: true }));
+}
+
 export function tipsPillDismissed(): boolean {
   const state = domain.read() as Partial<SettingsState> | null;
   return state?.tipsPillDismissed === true;
@@ -86,7 +95,7 @@ export function markTourSeen(): void {
 
 export function resetTips(now: Date = new Date()): void {
   domain.update((current) => {
-    const { discoverCtaResolved: _resolved, tipsPillDismissed: _pill, connectorsNoticeDismissed: _connectors, tourSeen: _tour, ...kept } = fields(current);
+    const { discoverCtaResolved: _resolved, agentSetupCardResolved: _agentCard, tipsPillDismissed: _pill, connectorsNoticeDismissed: _connectors, tourSeen: _tour, ...kept } = fields(current);
     const rest = { ...kept, tipsBaseline: { at: now.toISOString(), projects: 0 } };
     if (rest.notifications === undefined) return rest;
     const { snoozedUntil: _snoozed, ...notifications } = notificationPreference(rest.notifications);
