@@ -2,14 +2,15 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { app } from 'electron';
-import type {
-  DisplayNameSource,
-  HarnessId,
-  HeldOrigin,
-  ProjectSummary,
-  WorkspaceCreated,
-  WorkspaceOrigin,
-  WorkspaceSummary,
+import {
+  isInPlaceWorkspace,
+  type DisplayNameSource,
+  type HarnessId,
+  type HeldOrigin,
+  type ProjectSummary,
+  type WorkspaceCreated,
+  type WorkspaceOrigin,
+  type WorkspaceSummary,
 } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath, pathSpellings } from '../lib/canonical-path.js';
@@ -189,6 +190,11 @@ export function workspaceOrigin(record: Pick<WorkspaceCreated, 'origin'>): Works
 }
 
 // The session guard's oracle.
+export function projectShownInPlace(path: string): boolean {
+  const record = knownProject(path);
+  return record !== undefined && isInPlaceWorkspace(record);
+}
+
 export function knownProject(path: string): ProjectRecord | undefined {
   const workspaces = domain.read().workspaces;
   return workspaces[normalizePath(path)] ?? (wslProject(path) === undefined ? undefined : locate(workspaces, path)?.record);

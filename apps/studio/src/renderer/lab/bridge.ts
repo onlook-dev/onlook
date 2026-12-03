@@ -149,7 +149,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
     platform: 'darwin',
     isPackaged: false,
   }),
-  appFlags: async () => ({ sections: false, connectors: false, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true }),
+  appFlags: async () => ({ sections: false, connectors: false, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false }),
   ptyEcho: async () => ({ output: '', error: 'no pty in the lab harness' }),
 
   agentCommand: async (command) => {

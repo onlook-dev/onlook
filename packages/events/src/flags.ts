@@ -82,6 +82,12 @@ export const FLAGS = {
     removeWhen: 'The machine check before the first project has held up with users (ONL-3111)',
     renderer: true,
   },
+  /** Project Chat in a folder an outside agent opened, shown in place; off, no Onlook Agent starts there and its chat panel stays empty (ONL-3462). */
+  'in-place-chat': {
+    default: false,
+    removeWhen: 'Project Chat in a folder an outside agent opened has held up with the team (ONL-3462)',
+    renderer: true,
+  },
   'local-mcp-server': {
     default: true,
     removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',

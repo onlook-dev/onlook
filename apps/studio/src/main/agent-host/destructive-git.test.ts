@@ -214,3 +214,69 @@ describe('a command that publishes work, which is asked about every time (ONL-29
     expect(externallyVisibleGit('')).toBe(false);
   });
 });
+
+describe("a folder shown in place, which is the person's own (ONL-3462)", () => {
+  test('discarding changes, stashing, cleaning, resetting and switching branches ask there', () => {
+    for (const command of ['git checkout -- .', 'git checkout feature', 'git checkout -b topic', 'git switch main', 'git restore --staged .', 'git clean -fdx', 'git stash push -m wip', 'git stash pop', 'git reset', 'git reset --soft HEAD~1']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: 'discard_or_switch' });
+    }
+    expect(classifyDestructiveGit('git reset --hard', 'in-place')).toBe('hard_reset');
+  });
+
+  test('reading stays quiet there, and none of it asks in a worktree Onlook made', () => {
+    for (const command of ['git status', 'git stash list', 'git stash show -p', 'git clean -n', 'git clean --dry-run -d', 'git diff']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: undefined });
+    }
+    for (const command of ['git checkout -- .', 'git switch main', 'git stash', 'git clean -fd', 'git reset HEAD~1']) {
+      expect({ command, found: classifyDestructiveGit(command) }).toEqual({ command, found: undefined });
+    }
+  });
+});
+
+describe('what else drops work or moves HEAD in a folder shown in place', () => {
+  test('a clean whose -e or --exclude value holds an n still deletes, so it asks', () => {
+    for (const command of ['git clean -fdx -enode_modules', 'git clean -fdx -e node_modules', 'git clean -fdxenone', 'git clean -fd --exclude=dist', 'git clean -fd --exclude dist']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: 'discard_or_switch' });
+    }
+    for (const command of ['git clean -fdn', 'git clean -nfd -e node_modules', 'git clean -fd --dry-run --exclude=dist']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: undefined });
+    }
+  });
+
+  test('pulling with a rebase or an autostash, aborting a merge or a rebase, rebasing and amending ask', () => {
+    for (const command of ['git pull --rebase', 'git pull -r origin main', 'git pull --rebase=interactive', 'git pull --autostash', 'git merge --abort', 'git rebase --abort', 'git rebase main', 'git cherry-pick --abort', 'git commit --amend --no-edit']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: 'discard_or_switch' });
+    }
+  });
+
+  test("committing everything takes another agent's changes too, so it asks", () => {
+    for (const command of ['git commit -a -m wip', 'git commit -am wip', 'git commit --all -m wip']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: 'discard_or_switch' });
+    }
+  });
+
+  test('renaming, forcing or deleting a branch, and the plumbing that rewrites refs or the working tree, ask', () => {
+    for (const command of ['git branch -m new', 'git branch -M new', 'git branch --move old new', 'git branch -f main HEAD~3', 'git branch --force main HEAD~3', 'git rm -f index.html', 'git rm --force index.html', 'git checkout-index -f -a', 'git read-tree -u --reset HEAD', 'git update-ref -d refs/heads/main', 'git update-ref refs/heads/main HEAD~2', 'git symbolic-ref HEAD refs/heads/x', 'git symbolic-ref --delete HEAD', 'git worktree remove --force ../x', 'git worktree remove -f ../x', 'gh pr checkout 12']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: 'discard_or_switch' });
+    }
+    expect(classifyDestructiveGit('git branch -D old', 'in-place')).toBe('branch_delete');
+  });
+
+  test('the wrappers a parser sees through ask too', () => {
+    for (const command of ['exec git checkout main', 'eval "git stash"', 'echo $(git stash)', 'echo `git stash`', '\\git checkout .', 'sudo git checkout .', 'sudo -u someone git checkout .', 'timeout -s KILL 30 git checkout .', 'git -c alias.co=checkout co main', 'find . -name x -exec git checkout {} \\;']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: 'discard_or_switch' });
+    }
+  });
+
+  test('reading and ordinary writing stay quiet there', () => {
+    for (const command of ['git commit -m "a message"', 'git commit -m "all done"', 'git commit -mamend', 'git pull', 'git branch', 'git branch --list', 'git branch -a', 'git branch -v', 'git rm --cached a.txt', 'git symbolic-ref HEAD', 'git symbolic-ref --short HEAD', 'git worktree list', 'git rebase --show-current-patch', 'git merge feature', 'echo "$(git status)"', 'echo `git rev-parse HEAD`', 'gh pr view 12', 'git log']) {
+      expect({ command, found: classifyDestructiveGit(command, 'in-place') }).toEqual({ command, found: undefined });
+    }
+  });
+
+  test('none of the new spellings change what asks in a worktree Onlook made', () => {
+    for (const command of ['git clean -fdx -enode_modules', 'git pull --rebase', 'git merge --abort', 'git commit -am wip', 'git branch -m new', 'git rm -f a', 'git update-ref -d refs/heads/x', 'gh pr checkout 12', 'exec git checkout main', 'eval "git stash"', 'echo $(git stash)', 'sudo git checkout .', 'sudo -u someone git checkout .', 'timeout -s KILL 30 git checkout .', 'eval "git push --force"', 'echo $(git reset --hard)']) {
+      expect({ command, found: classifyDestructiveGit(command) }).toEqual({ command, found: undefined });
+    }
+  });
+});

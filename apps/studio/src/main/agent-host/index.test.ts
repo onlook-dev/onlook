@@ -36,7 +36,7 @@ import type { AgentBackend, BackendState, ModelPick } from './backend.js';
 import { createCancelToken } from '../workspace/cancel.js';
 import { awaitStartOutcome, resetSetupSignals } from '../workspace/setup-signals.js';
 import { knownProject, rememberProject, renameProject, resetWorkspaceCache, setProjectHarness } from '../workspace/store.js';
-import type { StudioToolSinks } from './studio-tools.js';
+import { studioToolDefinitions, type StudioToolSinks } from './studio-tools.js';
 import { deriveClaudeConnection, marksSessionsStale } from './claude-connection.js';
 import { DISPOSE_SESSION_LIMIT_MS } from './close-limits.js';
 import { AgentHost, sessionResumable, startModel } from './index.js';
@@ -560,6 +560,57 @@ describe('AgentHost with two live sessions (ONL-2243)', () => {
 
     expect(a.closed()).toBe(false);
     expect(map.get(held)).toBe(a.session);
+  });
+
+  async function withInPlaceChat<T>(on: boolean, run: () => Promise<T>): Promise<T> {
+    const saved = process.env['STUDIO_FLAGS'];
+    process.env['STUDIO_FLAGS'] = on ? 'in-place-chat' : '-in-place-chat';
+    try {
+      return await run();
+    } finally {
+      if (saved === undefined) delete process.env['STUDIO_FLAGS'];
+      else process.env['STUDIO_FLAGS'] = saved;
+    }
+  }
+
+  test('a Project shown in place starts a session only with in-place-chat on, and one Onlook made beside it always does (ONL-3462)', async () => {
+    const started = async (on: boolean): Promise<string[]> => {
+      const [inPlace, made] = registerWorkspaces(`in-place-session-${String(on)}`, ['in-place', 'made']) as [string, string];
+      rememberProject({ ...knownProject(inPlace)!, placement: 'in-place' });
+      const opened: string[] = [];
+      const host = new AgentHost(false, new SessionMap(), (cwd) => {
+        opened.push(cwd);
+        return fakeSession(cwd).session;
+      });
+      await withInPlaceChat(on, async () => {
+        await host.command({ type: 'session.start', cwd: inPlace }, inPlace);
+        await host.command({ type: 'session.start', cwd: made }, made);
+      });
+      return opened.map((cwd) => (cwd === inPlace ? 'in-place' : 'made'));
+    };
+
+    expect(await started(false)).toEqual(['made']);
+    expect(await started(true)).toEqual(['in-place', 'made']);
+  });
+
+  test('a session in a Project shown in place is offered no setup, server or new-tab tool, and one Onlook made keeps them (ONL-3462)', async () => {
+    const [inPlace, made] = registerWorkspaces('in-place-tools', ['in-place', 'made']) as [string, string];
+    rememberProject({ ...knownProject(inPlace)!, placement: 'in-place' });
+    const sinks = new Map<string, StudioToolSinks>();
+    const host = new AgentHost(false, new SessionMap(), (cwd, _harness, tools) => {
+      sinks.set(cwd, tools);
+      return fakeSession(cwd).session;
+    });
+
+    await withInPlaceChat(true, async () => {
+      await host.command({ type: 'session.start', cwd: inPlace }, inPlace);
+      await host.command({ type: 'session.start', cwd: made }, made);
+    });
+
+    const withheld = ['get_project_setup', 'server_running', 'create_project_tab'];
+    const offered = (cwd: string): string[] => studioToolDefinitions(sinks.get(cwd)!).map((definition) => definition.name).filter((name) => withheld.includes(name));
+    expect(offered(inPlace)).toEqual([]);
+    expect(offered(made).sort()).toEqual([...withheld].sort());
   });
 
   test('a tab closing stops that project and no other', async () => {
@@ -1292,11 +1343,11 @@ describe("the session's server_running report reaches the setup machine (ONL-217
 
     const declined = { kind: 'not-placed', reason: 'no canvas in this test' } as const;
     const named = awaitStartOutcome(cwd, createCancelToken(), async () => declined);
-    expect(await sinks.onServerRunning(4321, undefined)).toEqual({ frame: declined });
+    expect(await sinks.onServerRunning!(4321, undefined)).toEqual({ frame: declined });
     expect(await named).toEqual({ kind: 'reported', port: 4321, frame: declined });
 
     const unnamed = awaitStartOutcome(cwd, createCancelToken(), async () => declined);
-    await sinks.onServerRunning(undefined, undefined);
+    await sinks.onServerRunning!(undefined, undefined);
     expect(await unnamed).toEqual({ kind: 'reported', port: DEFAULT_DEV_PORT, frame: declined });
   });
 
@@ -1322,7 +1373,7 @@ describe("the session's server_running report reaches the setup machine (ONL-217
       return { kind: 'not-placed', reason: 'released' };
     });
     let answered = false;
-    const ack = sinks.onServerRunning(4321, undefined);
+    const ack = sinks.onServerRunning!(4321, undefined);
     void Promise.resolve(ack).then(() => {
       answered = true;
     });
@@ -1331,7 +1382,7 @@ describe("the session's server_running report reaches the setup machine (ONL-217
     release();
     expect(await ack).toEqual({ frame: { kind: 'not-placed', reason: 'released' } });
 
-    expect(await sinks.onServerRunning(4321, undefined)).toEqual({ frame: { kind: 'no-setup' } });
+    expect(await sinks.onServerRunning!(4321, undefined)).toEqual({ frame: { kind: 'no-setup' } });
   });
 });
 
@@ -3373,6 +3424,44 @@ describe('each Project keeps the runtime that answered it (ONL-2914)', () => {
     await h.host.command({ type: 'session.start', cwd }, cwd);
     expect(h.picks).toEqual(['appserver']);
     expect(readTranscript(cwd, 'claude').map((event) => event.type)).toEqual(['text.start']);
+  });
+
+  describe('a Project shown in place runs only Claude, which Onlook can gate (ONL-3462)', () => {
+    async function withInPlaceChat<T>(run: () => Promise<T>): Promise<T> {
+      const savedFlags = process.env['STUDIO_FLAGS'];
+      process.env['STUDIO_FLAGS'] = 'in-place-chat';
+      try {
+        return await run();
+      } finally {
+        if (savedFlags === undefined) delete process.env['STUDIO_FLAGS'];
+        else process.env['STUDIO_FLAGS'] = savedFlags;
+      }
+    }
+
+    test('starts Claude there whatever the default or its saved agent, and a Project Onlook made keeps Codex', async () => {
+      const [inPlace, made] = projects('in-place-claude', ['in-place', 'made']) as [string, string];
+      rememberProject({ ...knownProject(inPlace)!, placement: 'in-place' });
+      setSettingsHarness('codex');
+      setProjectHarness(inPlace, 'codex');
+      const h = host();
+      await withInPlaceChat(async () => {
+        await h.host.command({ type: 'session.start', cwd: inPlace }, inPlace);
+        await h.host.command({ type: 'session.start', cwd: made }, made);
+      });
+      expect(h.picks).toEqual(['claude', 'appserver']);
+    });
+
+    test('refuses a switch to Codex there and keeps the Claude chat running', async () => {
+      const [inPlace] = projects('in-place-switch', ['in-place']) as [string];
+      rememberProject({ ...knownProject(inPlace)!, placement: 'in-place' });
+      const h = host();
+      await withInPlaceChat(async () => {
+        await h.host.command({ type: 'session.start', cwd: inPlace }, inPlace);
+        expect(await h.host.command({ type: 'session.switchHarness', harness: 'codex', entry: 'menu' }, inPlace)).toEqual({ accepted: false });
+      });
+      expect(h.picks).toEqual(['claude']);
+      expect(h.live(inPlace)?.harness).toBe('claude');
+    });
   });
 
   describe('switching one Project to the other agent (ONL-2903)', () => {

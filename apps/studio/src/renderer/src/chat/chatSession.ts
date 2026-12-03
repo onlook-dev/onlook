@@ -61,6 +61,9 @@ export interface SwitchSurfaces {
   workspacePath: string | undefined;
   openSetup: (harness: HarnessId) => void;
   refused: () => void;
+  /** The person's own folder, shown in place, where only Claude runs (ONL-3462). */
+  onlyClaudeHere?: boolean;
+  refusedHere?: () => void;
 }
 
 /** The chat as the refill finds it. */
@@ -288,6 +291,10 @@ export function createChatSession(commit: (state: ChatSessionState, textOnly: bo
     submit: (run) => switching !== undefined ? Promise.resolve({ outcome: 'in-flight' }) : run(inFlight),
     switchTo: (harness, ready, failed, manual, surfaces) => {
       if (switching !== undefined || surfaces.facts.current.busy) return;
+      if (surfaces.onlyClaudeHere === true && harness !== 'claude') {
+        surfaces.refusedHere?.();
+        return;
+      }
       if (!ready) {
         surfaces.openSetup(harness);
         return;

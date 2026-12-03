@@ -1,7 +1,11 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterAll, afterEach, describe, expect, it } from 'bun:test';
+import { makeStateRoot, makeWorkspaceRoot } from '@studio/fixtures';
 import type { WelcomeProject } from '@studio/events';
 import { briefing } from '../../instructions/context.js';
 import { setLocale } from '@studio/i18n';
+import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import { sessionBriefingContext } from './briefing-context.js';
 
 const workspace: WelcomeProject = {
@@ -30,5 +34,45 @@ describe('the interface language reaches the agent (ONL-3139)', () => {
       expect(briefing(workspace, sessionBriefingContext('claude'))).toBe(unchosen);
     }
     expect(unchosen).not.toContain("Onlook's interface is in");
+  });
+});
+
+describe("a Project shown in place reaches each harness's briefing (ONL-3462)", () => {
+  const saved = { state: process.env['STUDIO_STATE_ROOT'], workspaces: process.env['STUDIO_WORKSPACE_ROOT'] };
+  afterAll(() => {
+    for (const [key, value] of [['STUDIO_STATE_ROOT', saved.state], ['STUDIO_WORKSPACE_ROOT', saved.workspaces]] as const) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetWorkspaceCache();
+  });
+
+  it("reads the record's placement from the registry for both harnesses, and none for a worktree Onlook made", () => {
+    process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'briefing-placement' });
+    const root = makeWorkspaceRoot({ name: 'briefing-placement' });
+    process.env['STUDIO_WORKSPACE_ROOT'] = root;
+    resetWorkspaceCache();
+    const [own, made] = ['own', 'made'].map((name) => {
+      const workspacePath = join(root, name);
+      mkdirSync(workspacePath, { recursive: true });
+      rememberProject({
+        workspacePath,
+        workspaceName: name,
+        branchName: 'main',
+        baseBranch: 'main',
+        sourceRepoName: name,
+        sourcePath: workspacePath,
+        sourceRepoRoot: workspacePath,
+        repoIdentity: `briefing-${name}`,
+        copiedEnvFiles: [],
+        ...(name === 'own' ? { placement: 'in-place' as const } : {}),
+      });
+      return workspacePath;
+    }) as [string, string];
+
+    for (const harness of ['claude', 'codex'] as const) {
+      expect({ harness, own: briefing(workspace, sessionBriefingContext(harness, own))?.includes("the person's own folder") }).toEqual({ harness, own: true });
+      expect({ harness, made: briefing(workspace, sessionBriefingContext(harness, made))?.includes("the person's own folder") }).toEqual({ harness, made: false });
+    }
   });
 });
