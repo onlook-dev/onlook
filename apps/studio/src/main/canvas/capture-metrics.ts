@@ -46,6 +46,9 @@ export async function measureFrameCapture(
       stalled_step: revealed.stalledStep ?? 'none',
       freeze_ms: revealed.freezeMs ?? 0,
       move_answered_late: revealed.moveAnsweredLate ?? false,
+      paint_attempts: revealed.attempts ?? 0,
+      undrawn_attempts: revealed.undrawnAttempts ?? 0,
+      paint_ms: revealed.paintMs ?? 0,
     };
     capture('frame_capture_completed', properties);
     log('canvas').info('capture_frame completed', properties);
