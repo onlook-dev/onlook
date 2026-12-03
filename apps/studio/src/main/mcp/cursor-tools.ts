@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, type EvaluateResult, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
+import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, resolveNodePageId, type CanvasDoc, type CanvasPageId, type EvaluateResult, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
 import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { on } from '../ipc/bridge.js';
@@ -31,6 +31,8 @@ export interface ProjectAccess {
   counted: (name: OfferedToolName, handler: Handler) => Handler;
   /** Runs a script in a Frame's page, as evaluate_in_frame does. */
   evaluate: (cwd: string, frameId: string, script: string) => Promise<EvaluateResult>;
+  /** The canvas as main holds it, with the page its tab shows. */
+  canvas: (cwd: string) => Promise<{ doc: CanvasDoc | null; currentPageId: CanvasPageId | undefined }>;
 }
 
 /** The agent session whose cursor each Project shows. */
@@ -141,10 +143,22 @@ export function touchObject(seat: string, cwd: string, agent: OutsideAgentName |
   place(seat, cwd, agent, { nodeId });
 }
 
-async function objectName(cwd: string, nodeId: string): Promise<string | undefined> {
-  const node = (await canvasPagedSnapshotFor(cwd)).doc?.nodes[nodeId];
+function objectName(doc: CanvasDoc | null, nodeId: string): string | undefined {
+  const node = doc?.nodes[nodeId];
   if (node === undefined) return undefined;
   return node.name.trim() === '' ? nodeId : node.name;
+}
+
+const PAGE_TURN_LIMIT_MS = 4_000;
+const PAGE_TURN_POLL_MS = 100;
+
+/** The page a Frame sits on when it is not the one the person's tab shows; null when it is. */
+function otherPage(doc: CanvasDoc, currentPageId: CanvasPageId | undefined, nodeId: string): { pageId: CanvasPageId; name: string; current: string } | null {
+  const node = doc.nodes[nodeId];
+  if (node === undefined) return null;
+  const pageId = resolveNodePageId(doc, node);
+  if (pageId === currentPageId) return null;
+  return { pageId, name: doc.pages[pageId]?.name ?? pageId, current: currentPageId === undefined ? 'another page' : `"${doc.pages[currentPageId]?.name ?? currentPageId}"` };
 }
 
 function lineText(presence: OutsideAgentPresence): string {
@@ -180,7 +194,7 @@ async function viewReport(seat: string, cwd: string): Promise<ToolResult> {
   const place = tabPlaceOf(cwd);
   const view = await readPersonView(cwd, false);
   if (view === null) return text("Onlook could not read the person's view of this Project.", true);
-  const doc = (await canvasPagedSnapshotFor(cwd)).doc;
+  const { doc } = await canvasPagedSnapshotFor(cwd);
   const nameOf = (id: string): string => {
     const node = doc?.nodes[id];
     return node === undefined || node.name.trim() === '' ? id : node.name;
@@ -229,6 +243,21 @@ const WORKING = z
   .describe('Your choice: true writes the line with a shimmer, which tells the person you are thinking or working on something ("Trying a warmer palette"); leave it out when you are just stating something ("That reads better now").');
 
 export function registerCursorTools(server: McpServer, agent: OutsideAgentName | null, seat: string, access: ProjectAccess): void {
+  /** Looks for the element. While the person follows, their view may still be reaching the Frame's page, or its page still loading after a follow, so it waits for both, within a bound. */
+  const probe = async (cwd: string, nodeId: string, selector: string, pageId: CanvasPageId | undefined): Promise<EvaluateResult> => {
+    const script = elementProbeScript(selector);
+    if (!follow.isFollowing(seat, cwd)) return access.evaluate(cwd, nodeId, script);
+    const until = Date.now() + PAGE_TURN_LIMIT_MS;
+    let result: EvaluateResult = { ok: false, reason: "the person's view did not reach that page in time" };
+    while (Date.now() < until) {
+      if (pageId === undefined || (await access.canvas(cwd)).currentPageId === pageId) {
+        result = await access.evaluate(cwd, nodeId, script);
+        if (result.ok) return result;
+      }
+      await new Promise((done) => setTimeout(done, PAGE_TURN_POLL_MS));
+    }
+    return result;
+  };
   const reach = async (project: string): Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }> => {
     const cwd = access.resolve(project);
     if (cwd === undefined) return access.open(project);
@@ -262,17 +291,25 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       if (!opened.ok) return opened.result;
       const { cwd } = opened;
       const nodeId = args['frame_id'] as string;
-      const name = await objectName(cwd, nodeId);
-      if (name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
+      const { doc, currentPageId } = await access.canvas(cwd);
+      const name = objectName(doc, nodeId);
+      if (doc === null || name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
       const selector = args['selector'] as string | undefined;
-      const element = selector === undefined ? undefined : elementFound(await access.evaluate(cwd, nodeId, elementProbeScript(selector)));
-      if (element !== undefined && !element.found) return text(`${element.why} Onlook did not move your cursor.`, true);
-      const presence = place(seat, cwd, agent, {
-        nodeId,
-        ...(selector === undefined ? {} : { selector }),
+      const line = {
         ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }),
         ...(args['working'] === undefined ? {} : { working: args['working'] as boolean }),
-      });
+      };
+      const away = selector === undefined ? null : otherPage(doc, currentPageId, nodeId);
+      if (away !== null && !follow.isFollowing(seat, cwd)) {
+        return text(
+          `${name} is on the page "${away.name}", and the person is looking at ${away.current} without following you, so Onlook cannot look inside it to find the element. point_at it without a selector; if they follow you, their view goes to that page and a selector works.`,
+          true,
+        );
+      }
+      if (away !== null) place(seat, cwd, agent, { nodeId, ...line });
+      const element = selector === undefined ? undefined : elementFound(await probe(cwd, nodeId, selector, away?.pageId));
+      if (element !== undefined && !element.found) return text(`${element.why} ${away === null ? 'Onlook did not move your cursor.' : `Your cursor is on ${name}, with nothing outlined.`}`, true);
+      const presence = away === null ? place(seat, cwd, agent, { nodeId, ...(selector === undefined ? {} : { selector }), ...line }) : place(seat, cwd, agent, { selector: selector! });
       const outlined = element === undefined ? '' : ` Onlook outlines ${element.label} for the person.`;
       return text(`Your cursor is on ${name}.${outlined} ${lineText(presence)} ${await whatThePersonSees(seat, cwd, nodeId, name)}`);
     }) as never,
@@ -313,7 +350,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       if (!opened.ok) return opened.result;
       const { cwd } = opened;
       const nodeId = args['frame_id'] as string;
-      const name = await objectName(cwd, nodeId);
+      const name = objectName((await access.canvas(cwd)).doc, nodeId);
       if (name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
       place(seat, cwd, agent, { nodeId, fit: true });
       return text(await whatThePersonSees(seat, cwd, nodeId, name));

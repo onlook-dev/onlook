@@ -95,7 +95,11 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
       const next: OutsideAgentPresence = {
         agent: agent ?? before.agent,
         move: moved ? moves : before.move,
-        target: moved ? { nodeId: change.nodeId!, ...(change.selector === undefined ? {} : { selector: change.selector }) } : before.target,
+        target: moved
+          ? { nodeId: change.nodeId!, ...(change.selector === undefined ? {} : { selector: change.selector }) }
+          : change.selector !== undefined && before.target !== null
+            ? { ...before.target, selector: change.selector }
+            : before.target,
         parked: change.parked ?? (moved ? false : before.parked),
         say,
         working: say === null ? false : said ? change.working === true : change.working ?? before.working,

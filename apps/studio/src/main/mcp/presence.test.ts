@@ -27,6 +27,14 @@ describe('the outside agent cursor', () => {
     expect(presences.update('/p', null, { nodeId: 'f1' }).target).toEqual({ nodeId: 'f1' });
   });
 
+  test('an element found once the view reached its page joins the move already made, without moving the cursor again', () => {
+    const { presences } = recorded();
+    const moved = presences.update('/p', null, { nodeId: 'f2' });
+    const outlined = presences.update('/p', null, { selector: '#buy' });
+    expect(outlined.move).toBe(moved.move);
+    expect(outlined.target).toEqual({ nodeId: 'f2', selector: '#buy' });
+  });
+
   test('a blank line shows no line at all', () => {
     const { presences } = recorded();
     expect(presences.update('/p', null, { nodeId: 'f1', say: '   \n ' }).say).toBeNull();

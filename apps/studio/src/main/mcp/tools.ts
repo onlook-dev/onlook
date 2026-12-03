@@ -647,6 +647,7 @@ export function registerTools(server: McpServer, kind: ClientKind, given: ToolHo
     projectArg: PROJECT_ARG,
     resolve: resolveProject,
     isWarm,
+    canvas: canvasPagedSnapshotFor,
     open: openForCursor,
     counted: (name, handler) => counted(name, hooks, handler),
     evaluate: evaluateInAgentFrame,
