@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
-import type { OutsideAgentClientKind } from '../telemetry/events.js';
+import type { ClientKind } from './clients.js';
 import type { BlankInNewTabResult } from '../workspace/create-blank.js';
 import { slugify } from '../workspace/naming.js';
 import { normalizeProjectName } from '../workspace/rename.js';
@@ -37,7 +37,7 @@ export interface BlankProjectDeps {
   atProjectLimit(): boolean | undefined;
   tabCapText(): string;
   create(request: { workspaceName: string; displayName: string }, files: Record<string, string>): Promise<BlankInNewTabResult>;
-  reachFor(kind: OutsideAgentClientKind, cwd: string): string;
+  reachFor(kind: ClientKind, cwd: string): string;
   servesPlainFolder(cwd: string): boolean;
   firstPaintLimitMs?: number;
   turnLimitMs?: number;
@@ -144,9 +144,12 @@ export function blankProjects(deps: BlankProjectDeps) {
   }
 
   return {
-    withFiles(cwd: string, run: () => Promise<ToolResult>): Promise<ToolResult> {
+    withFiles(cwd: string, kind: ClientKind, run: () => Promise<ToolResult>): Promise<ToolResult> {
       if (deps.fileToolsReach(cwd)) return run();
-      return Promise.resolve(text(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd) ?? 'not-plain']}, so write its files with your own tools.`, true));
+      const instead = kind === 'claude-desktop'
+        ? "Your own tools can't reach this Mac either, so ask the person to make the change, or to open the folder with an agent that can."
+        : 'Write its files with your own tools.';
+      return Promise.resolve(text(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd) ?? 'not-plain']}. ${instead}`, true));
     },
 
     onOpen(cwd: string): Promise<string> {
@@ -177,7 +180,7 @@ export function blankProjects(deps: BlankProjectDeps) {
       });
     },
 
-    async createProject(name: string, files: Record<string, string>, kind: OutsideAgentClientKind): Promise<ToolResult> {
+    async createProject(name: string, files: Record<string, string>, kind: ClientKind): Promise<ToolResult> {
       const page = checkFirstPage(files);
       if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
       const displayName = titleOf(name);

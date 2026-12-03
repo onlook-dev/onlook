@@ -1,5 +1,5 @@
 import { MAX_PROJECT_TABS } from '@studio/events';
-import type { OutsideAgentClientKind } from '../telemetry/events.js';
+import type { ClientKind } from './clients.js';
 import { PAGE_FILE_TYPES } from './files.js';
 
 const PRIMER = `Onlook is a desktop app on this Mac. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
@@ -32,7 +32,7 @@ const DETAILS = `More on how Onlook works:
 - Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.
 - Project setup, Artifacts and renaming a Project are not offered to outside agents.`;
 
-const WHERE_YOU_ARE: Record<OutsideAgentClientKind, string | undefined> = {
+const WHERE_YOU_ARE: Record<ClientKind, string> = {
   'claude-code':
     'You run in a terminal, started in one folder. Folders outside it, such as a new Project in Onlook\'s projects folder, your own tools reach by absolute path, and Claude Code may ask the person before each write there.',
   codex:
@@ -41,27 +41,30 @@ const WHERE_YOU_ARE: Record<OutsideAgentClientKind, string | undefined> = {
   gemini:
     "You are Antigravity, as the agy CLI started in one folder or the desktop app, where reading a file outside the conversation's folder asks the person; or the Gemini CLI, started in one folder. " +
     "Antigravity asks the person before each Onlook call unless they allowed Onlook's tools in its settings. If the questions get in their way, tell them that; never change those settings yourself.",
-  'claude-desktop': undefined,
+  'claude-desktop':
+    "You are Claude Desktop, in a chat with no folder of your own. Your shell is a Linux VM that can't reach this Mac, so nothing you start or install there reaches Onlook: build with create_project and Onlook's file tools.",
+  'claude-desktop-folder':
+    "You are Claude Desktop, working in a folder on this Mac. Show it with open_folder and write its files with your own tools; Onlook's file tools work only in Projects Onlook made.",
   other: 'Your client was not recognised: before you choose between your own file tools and Onlook\'s, check which folders you can write to.',
 };
 
-export function primerFor(kind: OutsideAgentClientKind): string {
-  const where = WHERE_YOU_ARE[kind];
-  return where === undefined ? PRIMER : `${PRIMER}\n\nWhere you are:\n${where}`;
+export function primerFor(kind: ClientKind): string {
+  return `${PRIMER}\n\nWhere you are:\n${WHERE_YOU_ARE[kind]}`;
 }
 
-export function guideText(kind: OutsideAgentClientKind): string {
+export function guideText(kind: ClientKind): string {
   return `${primerFor(kind)}\n\n${DETAILS}`;
 }
 
-const REACH: Record<OutsideAgentClientKind, (folder: string) => string> = {
+const REACH: Record<ClientKind, (folder: string) => string> = {
   'claude-code': (folder) => `${folder} is outside the folder you started in: your own tools reach it by absolute path, and Claude Code may ask the person before each write there. Onlook's file tools reach it from here.`,
   codex: (folder) => `${folder} is outside your working directory, so a write there with your own tools asks the person in the ChatGPT app and needs their approval in the Codex CLI. Onlook's file tools reach it from here.`,
   gemini: (folder) => `${folder} is outside the folder you started in: the agy CLI reaches it by absolute path, though it may ask the person first, and the desktop app asks them before reading a file there. Onlook's file tools reach it from here.`,
   'claude-desktop': () => "Onlook's file tools reach this folder from here.",
+  'claude-desktop-folder': (folder) => `${folder} is outside the folder you work in: Onlook's file tools reach it from here.`,
   other: (folder) => `${folder} may be outside the folders you can write to. Onlook's file tools reach it from here.`,
 };
 
-export function reachFor(kind: OutsideAgentClientKind, folder: string): string {
+export function reachFor(kind: ClientKind, folder: string): string {
   return REACH[kind](folder);
 }
