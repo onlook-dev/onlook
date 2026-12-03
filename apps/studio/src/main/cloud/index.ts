@@ -1,9 +1,9 @@
 import { handle } from '../ipc/bridge.js';
-import { identity as cloudIdentity } from '@onlook/cloud-provider';
+import { identity as cloudIdentity, createOnlookClient as createProviderOnlookClient } from '@onlook/cloud-provider';
 import { FOUND_US_QUESTION, IPC_EMIT, ROLE_QUESTION, isRoleOption, IPC_INVOKE, SIGN_IN_FAILURE_CODES, isFoundUsOption, type OnlookSignInMethod, type OnlookState, type SignInFailureCode, type StudioIdentity, type SurveyAnswer } from '@studio/events';
 import { everyRenderer } from '../window/host.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
-import { clearAccountIdentity, completeBrowserSignIn, onIdentity } from '../identity/ipc.js';
+import { clearAccountIdentity, completeBrowserSignIn, focusAfterSignIn, onIdentity } from '../identity/ipc.js';
 import { readIdentity } from '../identity/store.js';
 import { neutralState } from '../identity/provider-shape.js';
 import { resolvePicture } from '../identity/picture.js';
@@ -23,6 +23,7 @@ import { flagOn } from '../flags/index.js';
 import { createLaunchSessionCheck } from './launch-session.js';
 import { trackLaunchActivity } from './launch-activity.js';
 import { launchSessionProofProvider } from './launch-session-proof.js';
+import { createSessionLifecycle } from './session-lifecycle.js';
 
 let proof: ReturnType<typeof launchSessionProofProvider>;
 let proofRead = false;
@@ -39,6 +40,12 @@ function providerIdentity(): CloudIdentity {
   return proofProvider()?.identity ?? cloudIdentity;
 }
 let client: OnlookClient = createLocalOnlookClient();
+const sessionListeners = new Set<() => void>();
+
+export function onAccountSessionChanged(listener: () => void): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
 
 export function githubBackend(): OnlookClient['github'] {
   return flagOn('github-import') ? client.github : undefined;
@@ -48,7 +55,6 @@ export function reportSubmission(): OnlookClient['submitReport'] {
   return client.submitReport?.bind(client);
 }
 let initialized = false;
-let disposed = false;
 let picture: KeptPicture | null = null;
 let unsubscribeTokens: (() => void) | undefined;
 let unsubscribeState: (() => void) | undefined;
@@ -63,7 +69,15 @@ let previousProviderState: OnlookState | undefined;
 let accountState: OnlookState | undefined;
 let launchSession: ReturnType<typeof createLaunchSessionCheck> | undefined;
 let launchActivity: ReturnType<typeof trackLaunchActivity> | undefined;
-let sessionEnded = false;
+const session = createSessionLifecycle({
+  setSession(signedIn) {
+    if (!signedIn) { verifiedSubject = undefined; attributedSubject = undefined; }
+    client.setSession(signedIn);
+  },
+  namedSubject: () => verifiedSubject,
+});
+type ProfileRequest = { phase: 'idle' } | { phase: 'loading'; owner: number; url: string };
+let profileRequest: ProfileRequest = { phase: 'idle' };
 
 /** The last account the server named, so a dropped connection cannot un-name a contradiction it already reported (ONL-2882). */
 let verifiedSubject: string | undefined;
@@ -106,10 +120,14 @@ function accountSnapshot(): OnlookState {
   const providerChanged = state !== previousProviderState;
   const teamsEnabled = flagOn('teams') && capabilities().teams;
   const step = providerIdentity().signInStep();
+  const sessionEnded = session.ended();
   if (accountState === undefined || providerChanged || epoch !== accountState.sessionEpoch || teamsEnabled !== accountState.teamsEnabled || step !== accountState.signInStep || sessionEnded !== accountState.sessionEnded) {
     const previous = accountState;
     accountState = { ...state, revision: (previous?.revision ?? -1) + 1, sessionEpoch: epoch, teamsEnabled, signInStep: step, sessionEnded };
     previousProviderState = state;
+    if (previous?.sessionEpoch !== epoch) {
+      for (const listener of sessionListeners) listener();
+    }
     if (previous !== undefined && !providerChanged) broadcastToRenderers(IPC_EMIT.onlookState, accountState);
   }
   return accountState;
@@ -125,6 +143,7 @@ function recordSignInFailure(method: OnlookSignInMethod, code: SignInFailureCode
 
 function recordSignInCompleted(method: OnlookSignInMethod): void {
   capture('sign_in_completed', { method });
+  focusAfterSignIn();
 }
 
 /** The provider compiles elsewhere, so both arguments are bounded on arrival rather than typed at the seam (ONL-2950). */
@@ -153,10 +172,13 @@ const account = createAccountActions({
   recordCompletion: recordSignInCompleted,
   clear() {
     launchSession?.supersede();
-    sessionEnded = false;
     retireAccountIdentity();
-    providerIdentity().clearSession();
-    client.setSession(false);
+    session.signOut();
+    try {
+      providerIdentity().clearSession();
+    } catch {
+      log('cloud').warn('session clear refused', { code: 'session_clear' });
+    }
   },
 });
 
@@ -166,11 +188,19 @@ function syncProfile(): void {
   client.setProfile(profile);
   const url = identity?.pictureUrl;
   if (url === undefined || profile?.picture !== null) return;
+  const owner = session.owner();
+  if (profileRequest.phase === 'loading' && profileRequest.owner === owner && profileRequest.url === url) return;
+  const request: ProfileRequest = { phase: 'loading', owner, url };
+  profileRequest = request;
   // Unawaited by design: an avatar shows initials until the bytes land, and nothing waits on them.
   void resolvePicture(url).then((next) => {
-    if (next === null || disposed) return;
+    if (profileRequest !== request) return;
+    profileRequest = { phase: 'idle' };
+    if (next === null || !session.current(owner) || sessionIdentity(providerState())?.pictureUrl !== url) return;
     picture = { url, data: next };
     syncProfile();
+  }, () => {
+    if (profileRequest === request) profileRequest = { phase: 'idle' };
   });
 }
 
@@ -188,11 +218,12 @@ function retireAccountIdentity(): void {
 }
 
 function syncSession(reported: SessionChange | null): void {
-  const signedIn = !sessionEnded && providerIdentity().hasSession();
-  if (!signedIn && reported === 'signed-out') retireAccountIdentity();
+  const available = providerIdentity().hasSession();
+  if (!available && reported === 'signed-out') retireAccountIdentity();
+  session.reportSession(available, readIdentity());
+  const signedIn = session.signedIn();
   // A later session may belong to another account, so the last one named does not carry into it.
   if (!signedIn) { verifiedSubject = undefined; attributedSubject = undefined; }
-  client.setSession(signedIn);
   syncProfile();
 }
 
@@ -257,21 +288,23 @@ export function registerOnlookHandlers(): void {
 }
 
 async function initializeCloud(): Promise<void> {
-  if (initialized || disposed || !capabilities().account) return;
+  if (initialized || session.disposed() || !capabilities().account) return;
   let installed: OnlookClient | undefined;
   const started: (() => void)[] = [];
   try {
-    const provider = proofProvider() ?? await import('@onlook/cloud-provider');
-    if (disposed) return;
+    const createClient = proofProvider()?.createOnlookClient ?? await Promise.resolve(createProviderOnlookClient);
+    if (session.disposed()) return;
     const prepared = providerIdentity().prepareSession();
     if (prepared === null) return;
     const options = {
       url: prepared.url ?? import.meta.env.MAIN_VITE_CLOUD_URL as string,
       build: cloudBuildForProof() ?? Number(import.meta.env.MAIN_VITE_CLOUD_BUILD),
-      onIdentity: completeBrowserSignIn,
+      onIdentity: (identity: Parameters<typeof completeBrowserSignIn>[0]) => {
+        if (!session.disposed() && client === installed) completeBrowserSignIn(identity);
+      },
       onSignInFailure: noteProviderFailure,
     };
-    installed = provider.createOnlookClient(options);
+    installed = createClient(options);
     client = installed;
     // Set once a client exists: earlier, a throw from the line above latches a failed install for the launch; later, a retry would leak this client's listeners (ONL-2950).
     initialized = true;
@@ -298,12 +331,13 @@ async function initializeCloud(): Promise<void> {
     if (!identityObserved) {
       identityObserved = true;
       onIdentity((identity) => {
+        if (session.disposed()) return;
         launchSession?.supersede();
-        sessionEnded = false;
-        // A record written here is a fresh sign-in or a typed email, which no earlier answer named.
-        verifiedSubject = undefined;
-        attributedSubject = undefined;
-        client.setSession(false);
+        const changed = session.reportIdentity(identity, providerIdentity().hasSession());
+        if (changed) {
+          verifiedSubject = undefined;
+          attributedSubject = undefined;
+        }
         // Only a `provider` record re-reads the session, and a press is a completion only once that reads signed-in (ONL-2950).
         if (identity.source === 'provider') syncSession(null);
       });
@@ -317,11 +351,11 @@ async function initializeCloud(): Promise<void> {
       launchSession = createLaunchSessionCheck({
         check: (signal) => sessionProvider.checkLaunchSession!(signal),
         ended(reason) {
-          sessionEnded = true;
           const properties = { reason, unopened_ms: launchActivity?.unopenedMs ?? null };
           log('cloud').warn('session ended at launch', properties);
           capture('session_ended_at_launch', properties);
           retireAccountIdentity();
+          session.end();
           try {
             sessionProvider.clearSession();
           } catch {
@@ -359,6 +393,7 @@ function discardInstall(started: readonly (() => void)[], installed: OnlookClien
   initialized = false;
   if (installed === undefined) return;
   client = createLocalOnlookClient();
+  session.signOut();
   // Asked before the publish below, which can throw through a provider half-loaded, and which would then leave this client open (ONL-2950).
   void closeRetired(installed);
   // The discarded client may already have published its own state, and a renderer holding that reads a session this launch does not have (ONL-2950).
@@ -385,14 +420,16 @@ export function initializeOnlook(): Promise<void> {
 }
 
 export async function disposeOnlook(): Promise<void> {
-  disposed = true;
+  session.dispose();
+  account.dispose();
   launchSession?.dispose();
-  launchActivity?.dispose();
+  const activityFlushed = launchActivity?.dispose();
   supersedePending();
   unsubscribeTokens?.();
   unsubscribeState?.();
   unsubscribeSignIn?.();
   await client.close();
+  await activityFlushed;
 }
 
 function isSurveyAnswer(value: unknown): value is SurveyAnswer {

@@ -4,6 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { after, describe, it } from 'node:test';
 
 const workDir = mkdtempSync(join(tmpdir(), 'appserver-transport-node-'));
@@ -91,7 +92,7 @@ function endGroup(pid: number): void {
 after(() => {
   for (const pid of [...groups]) endGroup(pid);
   // `-ww` because the default truncates to the terminal, which would hide a survivor.
-  const survivors = execFileSync('ps', ['-A', '-ww', '-o', 'command='], { encoding: 'utf8' })
+  const survivors = execFileSync('ps', ['-A', '-ww', '-o', 'command='], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
     .split('\n')
     .filter((line) => line.includes(FAKE));
   rmSync(workDir, { recursive: true, force: true });
@@ -100,7 +101,8 @@ after(() => {
 
 async function run(mode: string): Promise<Ran> {
   // Its own group: the fake is a grandchild, so only a group kill reaches it.
-  const child = spawn(process.execPath, [SCENARIO, mode, FAKE], {
+  const resolver = pathToFileURL(join(process.cwd(), 'tests/apparatus/node-ts-resolve.ts')).href;
+  const child = spawn(process.execPath, ['--import', resolver, SCENARIO, mode, FAKE], {
     cwd: workDir,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,

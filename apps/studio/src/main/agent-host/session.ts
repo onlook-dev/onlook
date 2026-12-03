@@ -1,6 +1,8 @@
 // A parked `canUseTool` promise has no deadline: a leaked one wedges the session silently, so every abort route goes through `settleAll()`. No `ANTHROPIC_API_KEY`, no credential reads.
 
 import { randomUUID } from 'node:crypto';
+import { wslProject } from '../env/wsl.js';
+import { startWslAgent } from './wsl.js';
 import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { t } from '@studio/i18n';
 import { claudeConnectors, ConnectorMonitor } from './connectors.js';
@@ -43,7 +45,7 @@ import { claudeSkills, selectedSkillsAvailable } from './skills.js';
 import { publishChangedSkills, recordQuestionReply, settleQuestionPark, type PublishedSkills } from './session-core.js';
 import { projectSkillBody, readProjectContext, type ProjectSkill } from './project-context.js';
 import type { AgentSkill } from '@studio/events';
-import { userEnvSync, type Env } from '../env/shell-env.js';
+import { mergeEnv, userEnvSync, type Env } from '../env/shell-env.js';
 import { pinClaudeConfigDir } from '../claude/env.js';
 import { log } from '../log/index.js';
 import { claudeExecutablePath } from './cli-path.js';
@@ -141,10 +143,9 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
 }
 
-/** `undefined` before the capture settles: the child then inherits `process.env`, which already carries the pin. */
-function claudeChildSdkEnv(): Env | undefined {
-  const env = userEnvSync();
-  return env === undefined ? undefined : pinClaudeConfigDir(env);
+/** Before the login-shell capture settles, `process.env` stands in, pinned here all the same (ONL-3438). */
+function claudeChildSdkEnv(): Env {
+  return pinClaudeConfigDir(userEnvSync() ?? mergeEnv(process.env));
 }
 
 /** The SDK's own, narrowed to what a host may read; set only when an `ask` rule forced the prompt. */
@@ -395,6 +396,7 @@ export class AgentSession {
   }
 
   get isRestoringTranscript(): boolean { return this.log.isRestoringTranscript; }
+  get storedRows(): number { return this.log.storedRows; }
 
   /** Before the first live push, and only once the caller has confirmed the session resumes (ONL-2125). */
   restoreTranscript(rows: readonly StudioEvent[]): void {
@@ -985,6 +987,7 @@ export class AgentSession {
   }
 
   private start(): void {
+    const wsl = wslProject(this.cwd);
     const project = readProjectContext(this.cwd);
     const workspaceBriefing = [briefing(this.opts.workspace, {
       ...sessionBriefingContext('claude', this.cwd),
@@ -997,8 +1000,9 @@ export class AgentSession {
     this.q = (this.opts.query ?? query)({
       prompt: this.prompts(),
       options: {
-        cwd: this.cwd,
-        pathToClaudeCodeExecutable: claudeExecutablePath(),
+        cwd: wsl?.linuxPath ?? this.cwd,
+        pathToClaudeCodeExecutable: wsl === undefined ? claudeExecutablePath() : 'claude',
+        ...(wsl === undefined ? {} : { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => startWslAgent('claude', options.args, this.cwd, { env: options.env, signal: options.signal }) }),
         // REPLACES the child env, no merge with `process.env`; `pinClaudeConfigDir` keeps a driven run's store scratch, not its login.
         env: claudeChildSdkEnv(),
         // Verbatim, no alias table. An explicit `model` OVERRIDES the one a resume restores; with no choice, `'default'` moves a resume off the model it was started on, which an SDK bump retires (ONL-2435).

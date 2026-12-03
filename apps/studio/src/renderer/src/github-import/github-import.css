@@ -8,3 +8,19 @@
 .github-repository-list [role='listbox']:focus-visible {
   outline: none;
 }
+
+.github-inline-link {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.github-inline-link:hover:not(:disabled) { color: var(--color-text-primary); text-decoration-color: currentColor; }
+.github-inline-link:disabled { color: var(--color-text-disabled); cursor: default; }

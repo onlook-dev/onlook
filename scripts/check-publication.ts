@@ -20,7 +20,7 @@ const FIXTURE_USERS: Record<string, readonly string[]> = {
   'apps/studio/src/main/claude/index.test.ts': ['someone'],
   'apps/studio/src/main/code/mapper/sources.test.ts': ['me', 'd'],
   'apps/studio/src/main/code/scope.test.ts': ['someone'],
-  'apps/studio/src/main/codex/machine.test.ts': ['o'],
+  'apps/studio/src/main/codex/model.test.ts': ['o'],
   'apps/studio/src/main/env/shell-env.test.ts': ['someone'],
   'apps/studio/src/main/errors/crash-marker.test.ts': ['wren'],
   'apps/studio/src/main/errors/index.test.ts': ['wren'],

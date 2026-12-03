@@ -3,6 +3,7 @@ import type { OpenProjectResult, ProjectCreateState, WorkspaceCreated } from '@s
 import { deferred, type Deferred } from '../testing/bridge.js';
 import {
   abandonProject,
+  activateRestoredProject,
   beginCreate,
   closeProject,
   createPrimed,
@@ -12,6 +13,7 @@ import {
   landProject,
   leaveProject,
   openCreated,
+  openAssignedProject,
   openProject,
   outgoingProject,
   replaceProject,
@@ -39,9 +41,10 @@ const CAMERA = { x: 1, y: 2, zoom: 0.5 };
 /** Every step the session takes, in the order it took it, with each bridge answer held open. */
 function rig() {
   const steps: string[] = [];
-  const opens: { path: string; answer: Deferred<OpenProjectResult> }[] = [];
+  const opens: { path: string; background?: boolean; answer: Deferred<OpenProjectResult> }[] = [];
   const primes: Deferred<void>[] = [];
   const locations: { path: string; answer: Deferred<void> }[] = [];
+  const restores: { path: string; answer: Deferred<void> }[] = [];
   const resyncs: Deferred<void>[] = [];
   const announces: { path: string; devUrl?: string; answer: Deferred<void> }[] = [];
   installProjectSession(
@@ -67,10 +70,10 @@ function rig() {
         return answer.promise;
       },
       bridge: () => ({
-        openProject: ({ workspacePath }) => {
+        openProject: ({ workspacePath, background }) => {
           steps.push(`ask main ${workspacePath}`);
           const answer = deferred<OpenProjectResult>();
-          opens.push({ path: workspacePath, answer });
+          opens.push({ path: workspacePath, ...(background === undefined ? {} : { background }), answer });
           return answer.promise;
         },
         locationSet: (location) => {
@@ -78,6 +81,13 @@ function rig() {
           steps.push(`location ${path}`);
           const answer = deferred<void>();
           locations.push({ path, answer });
+          return answer.promise;
+        },
+        locationRestore: (location) => {
+          const path = location.kind === 'project' ? (location.workspacePath ?? location.repoIdentity) : location.kind;
+          steps.push(`restore ${path}`);
+          const answer = deferred<void>();
+          restores.push({ path, answer });
           return answer.promise;
         },
         notifyProjectSelected: ({ path, devUrl }) => {
@@ -89,7 +99,7 @@ function rig() {
       }),
     },
   );
-  return { steps, opens, primes, locations, resyncs, announces };
+  return { steps, opens, primes, locations, restores, resyncs, announces };
 }
 
 const phase = () => useWorkspaceStore.getState().session;
@@ -107,22 +117,82 @@ beforeEach(() => {
 });
 
 /** Opens and lands `workspace` with every answer given at once. */
-async function settleOpen(workspace: WorkspaceCreated): Promise<void> {
-  const opened = openProject(workspace.workspacePath);
+async function settleOpen(workspace: WorkspaceCreated, background = false): Promise<void> {
+  const opened = openProject(workspace.workspacePath, background);
   main.opens.at(-1)!.answer.settle(held(workspace));
   await turn();
   main.primes.at(-1)!.settle();
   expect(await opened).toEqual({ kind: 'ready', workspace });
   const landed = landProject(workspace);
-  main.locations.at(-1)!.answer.settle();
+  (background ? main.restores : main.locations).at(-1)!.answer.settle();
   await turn();
   main.resyncs.at(-1)!.settle();
-  await turn();
-  main.announces.at(-1)!.answer.settle();
+  if (!background) {
+    await turn();
+    main.announces.at(-1)!.answer.settle();
+  }
   await landed;
 }
 
 describe('opening a project', () => {
+  it('a focused reply keeps Projects open without preparing an editor', async () => {
+    const opened = openProject(A.workspacePath);
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await opened).toEqual({ kind: 'superseded' });
+    expect(phase()).toEqual({ kind: 'none' });
+    expect(covered()).toBe(false);
+    expect(useWorkspaceStore.getState().workspace).toBeNull();
+    expect(main.steps).toEqual(['ask main /ws/a']);
+    expect(main.primes).toEqual([]);
+    expect(main.locations).toEqual([]);
+    expect(main.announces).toEqual([]);
+  });
+
+  it('a focused reply settles back to the held Project without clearing its canvas', async () => {
+    await settleOpen(A);
+    main.steps.length = 0;
+    const opened = openProject(B.workspacePath);
+    main.opens[1]!.answer.settle({ ok: true, focused: true });
+    expect(await opened).toEqual({ kind: 'superseded' });
+    expect(phase()).toEqual({ kind: 'open', workspacePath: A.workspacePath });
+    expect(useWorkspaceStore.getState().workspace).toBe(A);
+    expect(main.steps).toEqual(['ask main /ws/b']);
+    expect(main.primes).toHaveLength(1);
+  });
+
+  it('a stale focused reply cannot settle a newer open', async () => {
+    const first = openProject(A.workspacePath);
+    const second = openProject(B.workspacePath);
+    const run = useWorkspaceStore.getState().run;
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await first).toEqual({ kind: 'superseded' });
+    expect(useWorkspaceStore.getState().run).toBe(run);
+    expect(phase()).toEqual({ kind: 'opening', covered: true, workspacePath: B.workspacePath });
+    expect(main.steps).toEqual(['ask main /ws/a', 'ask main /ws/b']);
+    main.opens[1]!.answer.settle(held(B));
+    await turn();
+    main.primes[0]!.settle();
+    expect(await second).toEqual({ kind: 'ready', workspace: B });
+  });
+
+  it('a focused reply after abandoning the run cannot reopen the session', async () => {
+    const opened = openProject(A.workspacePath);
+    abandonProject();
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await opened).toEqual({ kind: 'superseded' });
+    expect(phase()).toEqual({ kind: 'closing' });
+    expect(main.steps).toEqual(['ask main /ws/a']);
+  });
+
+  it('a routed open can be retried without joining its completed run', async () => {
+    const first = openProject(A.workspacePath);
+    main.opens[0]!.answer.settle({ ok: true, focused: true });
+    expect(await first).toEqual({ kind: 'superseded' });
+    await settleOpen(A);
+    expect(main.opens).toHaveLength(2);
+    expect(phase()).toEqual({ kind: 'open', workspacePath: A.workspacePath });
+  });
+
   it('runs its steps in one order, from the ask to the announce', async () => {
     await settleOpen(A);
     expect(main.steps).toEqual([
@@ -349,6 +419,251 @@ describe('landing', () => {
     await first;
     await landProject(A);
     expect(main.locations).toHaveLength(1);
+  });
+});
+
+describe('restoring a background project', () => {
+  it('opens and lands its canvas without selecting the project or announcing it', async () => {
+    await settleOpen(A, true);
+    expect(main.opens[0]?.background).toBe(true);
+    expect(main.steps).toEqual([
+      'ask main /ws/a',
+      'clear frames',
+      'clear code',
+      'seed 0.5',
+      'prime',
+      'show /ws/a',
+      'restore /ws/a',
+      'resync',
+    ]);
+    expect(main.restores.map((restore) => restore.path)).toEqual([A.workspacePath]);
+    expect(main.locations).toEqual([]);
+    expect(main.announces).toEqual([]);
+    expect(useWorkspaceStore.getState().workspace).toBe(A);
+    expect(phase()).toEqual({ kind: 'open', workspacePath: A.workspacePath });
+    expect(covered()).toBe(false);
+  });
+
+  it('waits for the restored location before resyncing, and for the canvas before lowering the cover', async () => {
+    const opened = openProject(A.workspacePath, true);
+    main.opens[0]!.answer.settle(held(A));
+    await turn();
+    main.primes[0]!.settle();
+    await opened;
+    const landed = landProject(A);
+    expect(main.restores).toHaveLength(1);
+    expect(main.resyncs).toEqual([]);
+    expect(covered()).toBe(true);
+    main.restores[0]!.answer.settle();
+    await turn();
+    expect(main.resyncs).toHaveLength(1);
+    expect(covered()).toBe(true);
+    main.resyncs[0]!.settle();
+    await landed;
+    expect(covered()).toBe(false);
+    expect(main.locations).toEqual([]);
+    expect(main.announces).toEqual([]);
+  });
+
+  it('activation after landing selects and announces once without reopening or remounting', async () => {
+    await settleOpen(A, true);
+    main.steps.length = 0;
+    const activated = activateRestoredProject(A.workspacePath);
+    await activateRestoredProject(A.workspacePath);
+    expect(main.steps).toEqual(['location /ws/a']);
+    expect(main.announces).toEqual([]);
+    main.locations[0]!.answer.settle();
+    await turn();
+    expect(main.announces).toHaveLength(1);
+    expect(main.announces[0]!.devUrl).toBe('http://localhost:5180/');
+    main.announces[0]!.answer.settle();
+    await activated;
+    await activateRestoredProject(A.workspacePath);
+    await landProject(A);
+    expect(main.steps).toEqual(['location /ws/a', 'announce /ws/a']);
+    expect(main.opens).toHaveLength(1);
+    expect(main.primes).toHaveLength(1);
+    expect(main.restores).toHaveLength(1);
+    expect(main.resyncs).toHaveLength(1);
+    expect(main.locations).toHaveLength(1);
+    expect(main.announces).toHaveLength(1);
+    expect(useWorkspaceStore.getState().workspace).toBe(A);
+    expect(phase()).toEqual({ kind: 'open', workspacePath: A.workspacePath });
+  });
+
+  it('activation for another project leaves the restore available for its own activation', async () => {
+    await settleOpen(A, true);
+    main.steps.length = 0;
+    await activateRestoredProject(B.workspacePath);
+    expect(main.steps).toEqual([]);
+    const activated = activateRestoredProject(A.workspacePath);
+    main.locations[0]!.answer.settle();
+    await turn();
+    main.announces[0]!.answer.settle();
+    await activated;
+    expect(main.steps).toEqual(['location /ws/a', 'announce /ws/a']);
+  });
+
+  it.each(['opening', 'priming', 'ready'] as const)('activation while %s promotes the normal landing', async (stage) => {
+    const opened = openProject(A.workspacePath, true);
+    if (stage === 'opening') await activateRestoredProject(A.workspacePath);
+    main.opens[0]!.answer.settle(held(A));
+    await turn();
+    if (stage === 'priming') await activateRestoredProject(A.workspacePath);
+    main.primes[0]!.settle();
+    expect(await opened).toEqual({ kind: 'ready', workspace: A });
+    if (stage === 'ready') await activateRestoredProject(A.workspacePath);
+    expect(main.locations).toEqual([]);
+    const landed = landProject(A);
+    expect(main.restores).toEqual([]);
+    main.locations[0]!.answer.settle();
+    await turn();
+    main.resyncs[0]!.settle();
+    await turn();
+    main.announces[0]!.answer.settle();
+    await landed;
+    expect(main.opens).toHaveLength(1);
+    expect(main.locations).toHaveLength(1);
+    expect(main.resyncs).toHaveLength(1);
+    expect(main.announces.map((announce) => announce.path)).toEqual([A.workspacePath]);
+    expect(phase()).toEqual({ kind: 'open', workspacePath: A.workspacePath });
+  });
+
+  it.each(['restoring', 'resyncing'] as const)('activation while %s promotes the existing landing', async (stage) => {
+    const opened = openProject(A.workspacePath, true);
+    main.opens[0]!.answer.settle(held(A));
+    await turn();
+    main.primes[0]!.settle();
+    await opened;
+    const landed = landProject(A);
+    if (stage === 'restoring') await activateRestoredProject(A.workspacePath);
+    main.restores[0]!.answer.settle();
+    await turn();
+    if (stage === 'resyncing') await activateRestoredProject(A.workspacePath);
+    expect(main.locations).toEqual([]);
+    expect(main.announces).toEqual([]);
+    main.resyncs[0]!.settle();
+    await turn();
+    expect(main.locations).toHaveLength(1);
+    expect(main.announces).toEqual([]);
+    main.locations[0]!.answer.settle();
+    await turn();
+    main.announces[0]!.answer.settle();
+    await landed;
+    await activateRestoredProject(A.workspacePath);
+    expect(main.opens).toHaveLength(1);
+    expect(main.primes).toHaveLength(1);
+    expect(main.restores).toHaveLength(1);
+    expect(main.resyncs).toHaveLength(1);
+    expect(main.locations).toHaveLength(1);
+    expect(main.announces).toHaveLength(1);
+    expect(covered()).toBe(false);
+  });
+
+  it.each(['close', 'abandon'] as const)('a %s during restoration prevents late resync and announcements', async (action) => {
+    const opened = openProject(A.workspacePath, true);
+    main.opens[0]!.answer.settle(held(A));
+    await turn();
+    main.primes[0]!.settle();
+    await opened;
+    const landed = landProject(A);
+    await activateRestoredProject(A.workspacePath);
+    if (action === 'close') closeProject();
+    else abandonProject();
+    main.restores[0]!.answer.settle();
+    await landed;
+    expect(main.resyncs).toEqual([]);
+    expect(main.locations).toEqual([]);
+    expect(main.announces).toEqual([]);
+    expect(phase()).toEqual(action === 'close'
+      ? { kind: 'opening', covered: true, workspacePath: A.workspacePath }
+      : { kind: 'closing' });
+  });
+
+  it.each(['close', 'abandon'] as const)('a %s during the promoted resync prevents late selection and announcements', async (action) => {
+    const opened = openProject(A.workspacePath, true);
+    main.opens[0]!.answer.settle(held(A));
+    await turn();
+    main.primes[0]!.settle();
+    await opened;
+    const landed = landProject(A);
+    main.restores[0]!.answer.settle();
+    await turn();
+    await activateRestoredProject(A.workspacePath);
+    if (action === 'close') closeProject();
+    else abandonProject();
+    main.resyncs[0]!.settle();
+    await landed;
+    expect(main.locations).toEqual([]);
+    expect(main.announces).toEqual([]);
+    expect(phase()).toEqual(action === 'close'
+      ? { kind: 'opening', covered: true, workspacePath: A.workspacePath }
+      : { kind: 'closing' });
+  });
+
+  it.each(['close', 'abandon'] as const)('a %s during activation prevents a late announcement', async (action) => {
+    await settleOpen(A, true);
+    const activated = activateRestoredProject(A.workspacePath);
+    if (action === 'close') closeProject();
+    else abandonProject();
+    main.locations[0]!.answer.settle();
+    await activated;
+    expect(main.locations).toHaveLength(1);
+    expect(main.announces).toEqual([]);
+    expect(phase()).toEqual({ kind: action === 'close' ? 'none' : 'closing' });
+  });
+
+  it.each(['location', 'announcement'] as const)('a closed assignment does not reopen after its late %s response', async (stage) => {
+    await settleOpen(A, true);
+    const assigned = openAssignedProject(A.workspacePath);
+    if (stage === 'announcement') {
+      main.locations[0]!.answer.settle();
+      await turn();
+    }
+    leaveProject();
+    closeProject();
+
+    if (stage === 'location') main.locations[0]!.answer.settle();
+    else main.announces[0]!.answer.settle();
+
+    expect(await assigned).toEqual({ kind: 'superseded' });
+    expect(main.opens.map((open) => open.path)).toEqual([A.workspacePath]);
+    expect(phase()).toEqual({ kind: 'none' });
+    expect(useWorkspaceStore.getState().workspace).toBeNull();
+  });
+
+  it.each(['location', 'announcement'] as const)('a newer Project opening survives the old assignment\'s late %s response', async (stage) => {
+    await settleOpen(A, true);
+    const assigned = openAssignedProject(A.workspacePath);
+    if (stage === 'announcement') {
+      main.locations[0]!.answer.settle();
+      await turn();
+    }
+    leaveProject();
+    closeProject();
+    const next = openProject(B.workspacePath);
+
+    if (stage === 'location') main.locations[0]!.answer.settle();
+    else main.announces[0]!.answer.settle();
+
+    expect(await assigned).toEqual({ kind: 'superseded' });
+    expect(main.opens.map((open) => open.path)).toEqual([A.workspacePath, B.workspacePath]);
+    expect(phase()).toEqual({ kind: 'opening', covered: true, workspacePath: B.workspacePath });
+    main.opens[1]!.answer.settle(held(B));
+    await turn();
+    main.primes[1]!.settle();
+    expect(await next).toEqual({ kind: 'ready', workspace: B });
+  });
+
+  it.each(['close', 'abandon'] as const)('a %s before activation refuses late selection and announcements', async (action) => {
+    await settleOpen(A, true);
+    if (action === 'close') closeProject();
+    else abandonProject();
+    const activated = activateRestoredProject(A.workspacePath);
+    expect(main.locations).toEqual([]);
+    await activated;
+    expect(main.announces).toEqual([]);
+    expect(phase()).toEqual({ kind: action === 'close' ? 'none' : 'closing' });
   });
 });
 

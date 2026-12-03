@@ -657,14 +657,16 @@ describe('a non-steerable prompt waits in main (ONL-2294)', () => {
     await host.command({ type: 'prompt', text: 'second', attachments: [registered.image] }, cwd);
     expect(host.pen(cwd)?.attachments).toEqual([registered.image]);
 
-    gcSweep();
+    await gcSweep();
     expect(readImage(id)).not.toBeNull();
 
     const penId = host.pen(cwd)?.penId;
     expect(penId).toBeDefined();
     if (penId === undefined) throw new Error('nothing was held');
     host.penAction(cwd, { type: 'discard', penId });
-    gcSweep();
+    sdk.push(RESULT_OK);
+    await drain();
+    await gcSweep();
     expect(readImage(id)).toBeNull();
   });
 
@@ -1058,7 +1060,7 @@ describe('leaving does not lose the waiting prompt (ONL-2294)', () => {
     const { host, cwd, image } = await withImage('close-image');
 
     await host.releaseWorkspace(cwd);
-    gcSweep();
+    await gcSweep();
 
     expect(readComposerDraft(cwd)).toEqual({ text: 'with a picture', images: [image] });
     expect(readImage(image.id)).not.toBeNull();
@@ -1111,7 +1113,7 @@ describe('leaving does not lose the waiting prompt (ONL-2294)', () => {
     const { host, cwd, image } = await withImage('new-chat-image');
 
     expect(await host.command({ type: 'session.newChat' }, cwd)).toEqual({ accepted: true });
-    gcSweep();
+    await gcSweep();
 
     expect(host.pen(cwd)?.attachments).toEqual([image]);
     expect(readImage(image.id)).not.toBeNull();

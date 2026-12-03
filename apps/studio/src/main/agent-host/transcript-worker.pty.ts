@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import type { StudioEvent } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { TranscriptClient } from './transcript-client.js';
-import { transcriptFilePath } from './transcript-storage.js';
+import { TranscriptStorage, transcriptFilePath } from './transcript-storage.js';
 
 const bundle = process.env['STUDIO_TRANSCRIPT_WORKER_BUNDLE'];
 const workerUrl = bundle === undefined ? new URL('./transcript-worker.ts', import.meta.url) : pathToFileURL(resolve(bundle));
@@ -39,11 +39,9 @@ test('the worker reopens a forgotten Project while retaining its sibling and bot
     assert.equal(client.read(cwd, 'claude').length, 3);
     assert.equal(client.read(cwd, 'appserver').length, 5);
     assert.equal(client.read(sibling, 'claude').length, 4);
-    const saved = JSON.parse(readFileSync(transcriptFilePath(root, cwd), 'utf8')) as {
-      data: { byHarness: { claude: StudioEvent[]; appserver: StudioEvent[] } };
-    };
-    assert.equal(saved.data.byHarness.claude.length, 3);
-    assert.equal(saved.data.byHarness.appserver.length, 5);
+    const saved = new TranscriptStorage(root);
+    assert.equal(saved.read(cwd, 'claude').length, 3);
+    assert.equal(saved.read(cwd, 'appserver').length, 5);
   } finally {
     await client.close();
   }
@@ -182,10 +180,7 @@ test('Node quit persists the final tail before reaching quit', async () => {
     assert.equal(transcriptPersistenceStatus().pendingProjects, 0);
     await shutdownTranscripts();
   `);
-  const file = JSON.parse(readFileSync(transcriptFilePath(root, cwd), 'utf8')) as {
-    data: { byHarness: { claude: StudioEvent[] } };
-  };
-  assert.deepEqual(file.data.byHarness.claude, events);
+  assert.deepEqual(new TranscriptStorage(root).read(cwd, 'claude'), events);
 });
 
 test('real Node worker persists long histories, changed suffixes, both Harnesses and quit tail', async () => {
@@ -198,7 +193,7 @@ test('real Node worker persists long histories, changed suffixes, both Harnesses
   events.push(...rows(2));
   client.write(cwd, 'claude', events);
   events[4_101] = { ...events[4_101], text: 'changed suffix' } as StudioEvent;
-  client.write(cwd, 'claude', events);
+  client.write(cwd, 'claude', [...events]);
   await client.close();
   const restarted = new TranscriptClient(root, workerUrl, (error) => failures.push(error));
   try {
@@ -249,31 +244,28 @@ test('failed worker startup is visible and a real restarted worker retries the u
     await client.flush();
     assert.equal(client.status().pendingProjects, 0);
     assert.equal(client.status().error, undefined);
-    const file = JSON.parse(readFileSync(transcriptFilePath(root, cwd), 'utf8')) as {
-      data: { byHarness: { claude: StudioEvent[] } };
-    };
-    assert.equal(file.data.byHarness.claude.length, 5);
+    assert.equal(new TranscriptStorage(root).read(cwd, 'claude').length, 5);
   } finally {
     await client.close();
   }
 });
 
-test('real replacement failure remains pending and retries without acknowledging lost events', async () => {
+test('real append failure remains pending and retries without acknowledging lost events', async () => {
   const { root, cwd } = fixture();
   const failures: string[] = [];
   const client = new TranscriptClient(root, workerUrl, (error) => failures.push(error));
   client.write(cwd, 'claude', rows(3));
   await client.flush();
-  const path = transcriptFilePath(root, cwd);
-  const before = readFileSync(path, 'utf8');
-  const blocked = `${path}.${String(process.pid)}.tmp`;
-  mkdirSync(blocked);
+  // The fold absorbed the first save's record, so the journal the next one needs is in the way.
+  const path = `${transcriptFilePath(root, cwd)}l`;
+  assert.equal(existsSync(path), false);
+  mkdirSync(path);
   client.write(cwd, 'claude', rows(4));
   await assert.rejects(client.flush());
-  assert.equal(readFileSync(path, 'utf8'), before);
+  assert.equal(existsSync(path), true);
   assert.equal(client.status().pendingProjects, 1);
   assert.ok(failures.length > 0);
-  rmSync(blocked, { recursive: true });
+  rmSync(path, { recursive: true });
   try {
     await client.flush();
     assert.equal(client.status().pendingProjects, 0);
@@ -285,22 +277,66 @@ test('real replacement failure remains pending and retries without acknowledging
   }
 });
 
-test('GC snapshots and the Node event loop stay responsive during an 8 MB save paused at replacement', async () => {
+test('retries an appended transaction after a sync failure without duplicating its rows', async () => {
+  const { root, cwd } = fixture();
+  const failingWorker = join(root, 'sync-failure-worker.mjs');
+  writeFileSync(failingWorker, `
+    import fs from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    const sync = fs.fsyncSync;
+    const open = fs.openSync;
+    const close = fs.closeSync;
+    const journals = new Set();
+    fs.openSync = (path, ...args) => {
+      const descriptor = open(path, ...args);
+      if (typeof path === 'string' && path.endsWith('.jsonl')) journals.add(descriptor);
+      return descriptor;
+    };
+    fs.closeSync = (descriptor) => {
+      journals.delete(descriptor);
+      return close(descriptor);
+    };
+    let phase = 'waiting';
+    fs.fsyncSync = (descriptor) => {
+      if (phase === 'waiting' && journals.has(descriptor)) {
+        phase = 'failed';
+        throw new Error('injected journal sync failure');
+      }
+      return sync(descriptor);
+    };
+    syncBuiltinESMExports();
+    await import(${JSON.stringify(workerUrl.href)});
+  `);
+  const client = new TranscriptClient(root, pathToFileURL(failingWorker), () => {});
+  client.write(cwd, 'claude', rows(3));
+  await assert.rejects(client.flush(), /sync failure/);
+  assert.equal(client.status().pendingProjects, 1);
+  client.write(cwd, 'claude', rows(4));
+  try {
+    await client.flush();
+    assert.equal(client.status().pendingProjects, 0);
+    assert.equal(new TranscriptStorage(root).read(cwd, 'claude').length, 4);
+  } finally {
+    await client.close();
+  }
+});
+
+test('GC image roots and the Node event loop stay responsive during an 8 MB save paused at append', async () => {
   const { root, cwd } = fixture();
   const pausedWorker = join(root, 'paused-worker.mjs');
   writeFileSync(pausedWorker, `
     import fs from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
-    const rename = fs.renameSync;
-    fs.renameSync = (...args) => {
+    const sync = fs.fsyncSync;
+    fs.fsyncSync = (...args) => {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300);
-      return rename(...args);
+      return sync(...args);
     };
     syncBuiltinESMExports();
     await import(${JSON.stringify(workerUrl.href)});
   `);
   const client = new TranscriptClient(root, pathToFileURL(pausedWorker), () => {});
-  client.all();
+  client.imageRoots();
   assert.equal(client.rootsComplete(), true);
   const events = rows(8_192, 1_024);
   client.write(cwd, 'claude', events);
@@ -314,7 +350,7 @@ test('GC snapshots and the Node event loop stay responsive during an 8 MB save p
     const started = performance.now();
     client.write(cwd, 'claude', events);
     const draining = client.flush();
-    assert.equal(client.all()[`${cwd}::claude`]?.length, 8_193);
+    assert.deepEqual(client.imageRoots(), []);
     assert.equal(client.rootsComplete(), true);
     assert.ok(performance.now() - started < 150, 'cached GC calls waited behind worker replacement');
     await draining;

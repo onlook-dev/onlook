@@ -33,7 +33,7 @@ export const FLAGS = {
   },
   /** Sections on the Canvas, in the toolbar and in the Designs list (ONL-2661). */
   sections: {
-    default: false,
+    default: true,
     removeWhen: 'Sections are available to everyone (ONL-2661)',
     renderer: true,
   },
@@ -81,6 +81,10 @@ export const FLAGS = {
     default: false,
     removeWhen: 'The machine check before the first project has held up with users (ONL-3111)',
     renderer: true,
+  },
+  'wsl-projects': {
+    default: false,
+    removeWhen: 'Projects in WSL open, start and pick up edits reliably on Windows (ONL-3395)',
   },
 } as const satisfies Record<string, FlagDef>;
 

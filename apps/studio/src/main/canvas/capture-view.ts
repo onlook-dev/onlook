@@ -29,6 +29,8 @@ export interface RevealFacts {
   /** From the moved camera's answer to the last capture, and how many captures that took. */
   paintMs?: number;
   attempts?: number;
+  /** Captures under the moved view that threw because the compositor had not drawn it yet (ONL-3431). */
+  undrawnAttempts?: number;
   restore?: 'restored' | 'kept' | 'silent';
   /** How long the still picture covered the tab; 0 when none was held. */
   freezeMs?: number;
@@ -67,6 +69,16 @@ export interface CaptureViewOutcome<T> {
 }
 
 const STALLED = Symbol('stalled');
+
+/** The compositor has no frame yet for a view that just moved; a later frame usually has one (ONL-3431). */
+function isUndrawnSurface(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('UnknownVizError');
+}
+
+/** Doubles from one frame, so a compositor that never draws costs a handful of captures, not one per frame (ONL-3431). */
+export function undrawnRetryMs(undrawnSoFar: number): number {
+  return PAINT_RETRY_MS * 2 ** Math.max(0, undrawnSoFar - 1);
+}
 
 const tails = new Map<number, Promise<void>>();
 let nextRequestId = 0;
@@ -149,19 +161,46 @@ export async function withCaptureView<T>(
       shot.catch(() => undefined);
       return Promise.race([shot, deps.sleep(left).then((): typeof STALLED => STALLED)]);
     };
-    let value = await paint();
-    let attempts = 1;
-    let judged: Judged | typeof STALLED = value === STALLED ? STALLED : judge(value);
-    while (judged === 'short' && deps.now() - painting < PAINT_LIMIT_MS) {
-      await deps.sleep(PAINT_RETRY_MS);
-      value = await paint();
-      judged = value === STALLED ? STALLED : judge(value);
+    let undrawn = 0;
+    let attempts = 0;
+    let drawnAt: number | undefined;
+    const attempt = async (): Promise<{ shot: T | typeof STALLED } | { undrawn: unknown }> => {
       attempts += 1;
+      try {
+        const shot = await paint();
+        if (shot !== STALLED) drawnAt ??= deps.now();
+        return { shot };
+      } catch (error) {
+        if (!isUndrawnSurface(error)) throw error;
+        undrawn += 1;
+        return { undrawn: error };
+      }
+    };
+    const verdict = (tried: { shot: T | typeof STALLED } | { undrawn: unknown }): Judged | typeof STALLED | 'undrawn' =>
+      'undrawn' in tried ? 'undrawn' : tried.shot === STALLED ? STALLED : judge(tried.shot);
+    let tried: { shot: T | typeof STALLED } | { undrawn: unknown };
+    let judged: Judged | typeof STALLED | 'undrawn';
+    try {
+      tried = await attempt();
+      judged = verdict(tried);
+      const gap = (): number => (judged === 'undrawn' ? undrawnRetryMs(undrawn) : PAINT_RETRY_MS);
+      while (
+        (judged === 'short' && deps.now() - (drawnAt ?? painting) < PAINT_LIMIT_MS) ||
+        (judged === 'undrawn' && deps.now() - painting + gap() < MOVED_SHOOT_LIMIT_MS)
+      ) {
+        await deps.sleep(gap());
+        tried = await attempt();
+        judged = verdict(tried);
+      }
+    } finally {
+      if (facts) {
+        facts.paintMs = (facts.paintMs ?? 0) + Math.round(deps.now() - painting);
+        facts.attempts = (facts.attempts ?? 0) + attempts;
+        facts.undrawnAttempts = (facts.undrawnAttempts ?? 0) + undrawn;
+      }
     }
-    if (facts) {
-      facts.paintMs = (facts.paintMs ?? 0) + Math.round(deps.now() - painting);
-      facts.attempts = (facts.attempts ?? 0) + attempts;
-    }
+    if ('undrawn' in tried) throw tried.undrawn;
+    const value = tried.shot;
     if (value === STALLED) {
       if (facts) facts.stalledStep = 'capture';
       return { refusal: { kind: 'stalled' } };

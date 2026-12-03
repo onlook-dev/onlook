@@ -10,7 +10,7 @@ import { isFrameFlowNode } from '../canvas/model.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { isReplayRecording } from '../replay/index.js';
 import { longFrame, overlapping, totals, type LoafEntry, type LongFrame } from './loaf.js';
-import { createPanWindow, type PanWindow } from './pan.js';
+import { createPanWindow, type PanOwner, type PanWindow } from './pan.js';
 import { createTypingWindow, phasesOf, type EventTimingEntry, type TypingCell, type TypingWindow } from './typing.js';
 import { studio } from '../bridge.js';
 
@@ -37,24 +37,28 @@ interface InputCell {
 type PerfScope = Performance & { interactionCount?: number; memory?: { usedJSHeapSize: number } };
 
 interface Recorder {
-  panStarted(kind: PanKind, framesVisible: number): void;
-  panMoved(): void;
-  panEnded(): void;
+  panStarted(kind: PanKind, framesVisible: number, event: object): void;
+  panMoved(event: object | null): void;
+  panEnded(event: object | null): void;
 }
 
-let recorder: Recorder | undefined;
-let installing = false;
+type RecorderPhase =
+  | { phase: 'idle' | 'disabled' | 'stopped' }
+  | { phase: 'installing'; owner: symbol }
+  | { phase: 'active'; owner: symbol; recorder: Recorder; dispose(): void };
 
-export function notePanStart(kind: PanKind, framesVisible: number): void {
-  recorder?.panStarted(kind, framesVisible);
+let recorderState: RecorderPhase = { phase: 'idle' };
+
+export function notePanStart(kind: PanKind, framesVisible: number, event: object): void {
+  if (recorderState.phase === 'active') recorderState.recorder.panStarted(kind, framesVisible, event);
 }
 
-export function notePanMove(): void {
-  recorder?.panMoved();
+export function notePanMove(event: object | null): void {
+  if (recorderState.phase === 'active') recorderState.recorder.panMoved(event);
 }
 
-export function notePanEnd(): void {
-  recorder?.panEnded();
+export function notePanEnd(event: object | null): void {
+  if (recorderState.phase === 'active') recorderState.recorder.panEnded(event);
 }
 
 function surfaceOf(target: unknown): InteractionSurface {
@@ -83,22 +87,43 @@ function supports(type: string): boolean {
 
 /** Product surface only, and only while telemetry is on: off, nothing is observed. */
 export async function initPerfTelemetry(): Promise<void> {
-  if (installing) return;
-  installing = true;
+  if (recorderState.phase !== 'idle') return;
+  const owner = Symbol('perf-install');
+  recorderState = { phase: 'installing', owner };
+  const isCurrent = (): boolean => (recorderState.phase === 'installing' || recorderState.phase === 'active') && recorderState.owner === owner;
+  const stop = (): void => {
+    if (!isCurrent()) return;
+    const closing = recorderState;
+    recorderState = { phase: 'stopped' };
+    if (closing.phase === 'active') closing.dispose();
+  };
+  window.addEventListener('pagehide', stop, { once: true });
   let windowMs = WINDOW_MS;
   try {
     const config = await studio().telemetryConfig();
-    if (!config.enabled) return;
+    if (!isCurrent()) return;
+    if (!config.enabled) {
+      recorderState = { phase: 'disabled' };
+      window.removeEventListener('pagehide', stop);
+      return;
+    }
     windowMs = config.perfWindowMs ?? WINDOW_MS;
   } catch {
+    if (isCurrent()) recorderState = { phase: 'disabled' };
     return;
   }
-  if (!supports('event')) return;
+  if (!supports('event')) {
+    recorderState = { phase: 'disabled' };
+    window.removeEventListener('pagehide', stop);
+    return;
+  }
 
   const scope = performance as PerfScope;
   const jsHeapMb = (): number => (scope.memory?.usedJSHeapSize ?? 0) / 1_048_576;
   let typing: TypingWindow = createTypingWindow();
   let pan: PanWindow = createPanWindow();
+  const panOwners = new WeakMap<object, PanOwner>();
+  let dragState: { phase: 'idle' } | { phase: 'active'; owner: PanOwner; endType: 'mouseup' | 'touchend' | 'pointerup' } = { phase: 'idle' };
   let openedAt = performance.now();
   let panOpenedAt = openedAt;
   let bestFrameMs = Number.POSITIVE_INFINITY;
@@ -115,10 +140,12 @@ export async function initPerfTelemetry(): Promise<void> {
   const slowPending = new Map<number, { entry: EventTimingEntry; surface: InteractionSurface; input: 'key' | 'pointer'; busy: boolean; otherTabBusy: boolean }>();
   const slowReported = new Set<number>();
   let frameHandle: number | undefined;
+  const observers: PerformanceObserver[] = [];
 
   const timed =
     <A extends unknown[]>(charge: (ms: number) => void, work: (...args: A) => void) =>
     (...args: A): void => {
+      if (!isCurrent()) return;
       const began = performance.now();
       try {
         work(...args);
@@ -171,8 +198,6 @@ export async function initPerfTelemetry(): Promise<void> {
         loaf_blocking_ms: Math.round(loafs.blockingMs),
         style_layout_ms: Math.round(loafs.styleLayoutMs),
         forced_style_layout_ms: Math.round(loafs.forcedStyleLayoutMs),
-        top_script: loafs.topScript,
-        top_script_ms: Math.round(loafs.topScriptMs),
         frames_on_page: framesOnPage(),
         js_heap_mb: Math.round(jsHeapMb()),
       },
@@ -203,32 +228,28 @@ export async function initPerfTelemetry(): Promise<void> {
     }, SLOW_REPORT_DELAY_MS);
   };
 
-  new PerformanceObserver(
-    timed(chargeTyping, (list: PerformanceObserverEntryList) => {
-      for (const raw of list.getEntries() as ObservedEntry[]) {
-        const { interactionId, startTime, duration, processingStart, processingEnd } = raw;
-        if (!interactionId || startTime === undefined || duration === undefined) continue;
-        if (processingStart === undefined || processingEnd === undefined) continue;
-        const entry = { interactionId, startTime, duration, processingStart, processingEnd };
-        const inputCell = interactionCells.get(interactionId) ?? inputCells.get(startTime);
-        if (inputCell !== undefined) {
-          interactionCells.set(interactionId, inputCell);
-          if (interactionCells.size > PENDING_KEYSTROKES) interactionCells.delete(interactionCells.keys().next().value!);
-        }
-        noteSlow(raw, entry);
-        const cell = keystrokeCells.get(startTime) ?? typing.cellOf(interactionId);
-        if (cell !== undefined) {
-          typing.noteInteraction(cell, entry);
-          continue;
-        }
-        const surface = surfaceOf(raw.target);
-        if (isTypingSurface(surface)) typing.noteInteraction({ surface, agentBusy: agentBusy(), otherTabAgentBusy: inputCell?.otherTabAgentBusy ?? false }, entry);
+  const recordInteractions = (entries: readonly ObservedEntry[]): void => {
+    for (const raw of entries) {
+      const { interactionId, startTime, duration, processingStart, processingEnd } = raw;
+      if (!interactionId || startTime === undefined || duration === undefined) continue;
+      if (processingStart === undefined || processingEnd === undefined) continue;
+      const entry = { interactionId, startTime, duration, processingStart, processingEnd };
+      const inputCell = interactionCells.get(interactionId) ?? inputCells.get(startTime);
+      if (inputCell !== undefined) {
+        interactionCells.set(interactionId, inputCell);
+        if (interactionCells.size > PENDING_KEYSTROKES) interactionCells.delete(interactionCells.keys().next().value!);
       }
-    }),
-  ).observe({ type: 'event', durationThreshold: EVENT_TIMING_FLOOR_MS, buffered: true } as PerformanceObserverInit);
+      noteSlow(raw, entry);
+      const cell = raw.name?.startsWith('key') === true ? keystrokeCells.get(startTime) ?? typing.cellOf(interactionId) : undefined;
+      if (cell !== undefined) typing.noteInteraction(cell, entry);
+    }
+  };
+  const interactionObserver = new PerformanceObserver(timed(chargeTyping, (list: PerformanceObserverEntryList) => recordInteractions(list.getEntries() as ObservedEntry[])));
+  interactionObserver.observe({ type: 'event', durationThreshold: EVENT_TIMING_FLOOR_MS, buffered: true } as PerformanceObserverInit);
+  observers.push(interactionObserver);
 
   if (supports('long-animation-frame')) {
-    new PerformanceObserver(
+    const frameObserver = new PerformanceObserver(
       timed(chargeTyping, (list: PerformanceObserverEntryList) => {
         for (const raw of list.getEntries() as ObservedEntry[]) {
           if (raw.startTime === undefined || raw.duration === undefined) continue;
@@ -241,7 +262,9 @@ export async function initPerfTelemetry(): Promise<void> {
           if (longFrames.length > LONG_FRAMES_KEPT) longFrames.shift();
         }
       }),
-    ).observe({ type: 'long-animation-frame' });
+    );
+    frameObserver.observe({ type: 'long-animation-frame' });
+    observers.push(frameObserver);
   }
 
   const tick = timed(chargePan, (at: number) => {
@@ -249,21 +272,41 @@ export async function initPerfTelemetry(): Promise<void> {
     frameHandle = pan.isOpen() ? requestAnimationFrame(tick) : undefined;
   });
 
-  recorder = {
-    panStarted: timed(chargePan, (kind: PanKind, framesVisible: number) => {
-      pan.begin({ kind, agentBusy: agentBusy(), framesOnPage: framesOnPage(), framesVisible }, performance.now());
+  const dragEndEvents = ['mouseup', 'touchend', 'touchcancel', 'pointerup', 'pointercancel'];
+  const captureDragEnd = (event: Event): void => {
+    if (dragState.phase !== 'active') return;
+    const cancelType = dragState.endType === 'touchend' ? 'touchcancel' : dragState.endType === 'pointerup' ? 'pointercancel' : undefined;
+    if (event.type !== dragState.endType && event.type !== cancelType) return;
+    const owner = dragState.owner;
+    dragState = { phase: 'idle' };
+    panOwners.set(event, owner);
+    pan.end(owner);
+  };
+  for (const name of dragEndEvents) window.addEventListener(name, captureDragEnd, { capture: true, passive: true });
+
+  const recorder: Recorder = {
+    panStarted: timed(chargePan, (kind: PanKind, framesVisible: number, event: object) => {
+      const owner = pan.begin({ kind, agentBusy: agentBusy(), framesOnPage: framesOnPage(), framesVisible }, performance.now());
+      panOwners.set(event, owner);
+      if (kind === 'drag') {
+        const type = 'type' in event ? event.type : undefined;
+        dragState = { phase: 'active', owner, endType: type === 'touchstart' ? 'touchend' : type === 'pointerdown' ? 'pointerup' : 'mouseup' };
+      }
       frameHandle ??= requestAnimationFrame(tick);
     }),
-    panMoved: timed(chargePan, () => {
-      pan.move(performance.now());
+    panMoved: timed(chargePan, (event: object | null) => {
+      const owner = pan.move(performance.now());
+      if (event !== null && owner !== undefined) panOwners.set(event, owner);
     }),
-    panEnded: timed(chargePan, () => {
-      pan.end();
+    panEnded: timed(chargePan, (event: object | null) => {
+      const owner = event === null ? undefined : panOwners.get(event);
+      if (owner !== undefined) pan.end(owner);
     }),
   };
 
   const flush = (): void => {
     const began = performance.now();
+    recordInteractions(interactionObserver.takeRecords() as ObservedEntry[]);
     const elapsed = began - openedAt;
     const replayRecording = isReplayRecording();
     if (typing.hasKeystrokes()) {
@@ -310,9 +353,23 @@ export async function initPerfTelemetry(): Promise<void> {
     keystrokeCells.clear();
   };
 
-  setInterval(flush, windowMs);
-  document.addEventListener('visibilitychange', () => {
+  const interval = setInterval(flush, windowMs);
+  const onVisibility = (): void => {
     if (document.visibilityState === 'hidden') flush();
-  });
-  window.addEventListener('pagehide', flush);
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  recorderState = { phase: 'active', owner, recorder, dispose: () => {
+    pan.end();
+    flush();
+    clearInterval(interval);
+    if (frameHandle !== undefined) cancelAnimationFrame(frameHandle);
+    for (const observer of observers) observer.disconnect();
+    for (const name of dragEndEvents) window.removeEventListener(name, captureDragEnd, true);
+    dragState = { phase: 'idle' };
+    for (const name of ['keydown', 'keyup', 'pointerdown', 'pointerup', 'click']) document.removeEventListener(name, captureInput, true);
+    document.removeEventListener('visibilitychange', onVisibility);
+    slowPending.clear();
+    inputCells.clear();
+    interactionCells.clear();
+  } };
 }

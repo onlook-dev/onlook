@@ -20,7 +20,7 @@ import {
   type ImageContent,
   type ServerEntryState,
 } from '@studio/events';
-import type { FrameLoadFailure } from './frame/loadFailure.js';
+import { FRAME_LOAD_SEED, frameHealthOf, frameLoadFailureOf, type FrameLoad } from './frame/frameLoad.js';
 import { renderedCanvasText } from './text/placement.js';
 import {
   ARTIFACT_NODE_TYPE,
@@ -32,7 +32,6 @@ import {
   type ArtifactFlowNode,
   type ArtifactNodeData,
   type CanvasFlowNode,
-  type FrameHealth,
   type FrameNode,
   type FrameNodeData,
   type ImageFlowNode,
@@ -52,9 +51,9 @@ export interface FrameOverlay {
    */
   mountUrl: string;
   currentUrl: string;
-  health: FrameHealth;
+  /** The one owner of what this Frame is doing; `FrameNodeData.health` and `loadFailure` are projections of it (ONL-3407). */
+  load: FrameLoad;
   guestEpoch?: number;
-  sourceGeneration?: number;
   title: string;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -63,8 +62,6 @@ export interface FrameOverlay {
   acceptedTarget?: { url: string; seq: number };
   /** See `FrameNodeData.working` (ONL-2194). */
   working?: boolean;
-  /** See `FrameNodeData.loadFailure` (ONL-2336). */
-  loadFailure?: FrameLoadFailure;
 }
 
 /**
@@ -84,7 +81,7 @@ export function defaultOverlay(node: BrowserNode): FrameOverlay {
   return {
     mountUrl: node.content.homeUrl,
     currentUrl: node.content.pendingHomeUrl ?? node.content.homeUrl,
-    health: 'loading',
+    load: FRAME_LOAD_SEED,
     title: '',
     canGoBack: false,
     canGoForward: false,
@@ -278,6 +275,8 @@ function isFrameDataUnchanged(a: FrameNodeData, b: FrameNodeData): boolean {
     a.name === b.name &&
     a.currentUrl === b.currentUrl &&
     a.health === b.health &&
+    a.loadPhase === b.loadPhase &&
+    a.loadFailure === b.loadFailure &&
     a.title === b.title &&
     a.canGoBack === b.canGoBack &&
     a.canGoForward === b.canGoForward &&
@@ -439,6 +438,7 @@ export function composeCanvasNodes(
 
           case 'browser': {
             const facts = overlay[node.id] ?? defaultOverlay(node);
+            const failure = frameLoadFailureOf(facts.load);
             const pointed = framePointedUrl(facts);
             const { cover, serverLive, serverStarting } = frameServerFacts(input.serverEntries, {
               pointedUrl: pointed,
@@ -457,7 +457,8 @@ export function composeCanvasNodes(
                 homeUrl: facts.mountUrl,
                 name: node.name,
                 currentUrl: facts.currentUrl,
-                health: facts.health,
+                health: frameHealthOf(facts.load),
+                loadPhase: facts.load.phase,
                 title: facts.title,
                 canGoBack: facts.canGoBack,
                 canGoForward: facts.canGoForward,
@@ -466,7 +467,7 @@ export function composeCanvasNodes(
                 ...(cover ? { serverCover: cover } : {}),
                 ...(serverLive ? { serverLive } : {}),
                 ...(serverStarting ? { serverStarting } : {}),
-                ...(facts.loadFailure ? { loadFailure: facts.loadFailure } : {}),
+                ...(failure ? { loadFailure: failure } : {}),
                 ...(facts.working ? { working: facts.working } : {}),
                 ...(quote === undefined ? {} : { quote, quoteTurnRunning: input.frameQuotes.turnRunning }),
               },

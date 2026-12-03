@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'bun:test';
 import { NO_FRAME_QUOTES, nextCurrentPage } from '@studio/events';
 import type { CanvasDoc, CanvasNode, CanvasOp, CanvasPageId } from '@studio/events';
-import { applyEntryToMirror, composeCanvasNodes, composedPageId, type CompositionInput } from './readModel.js';
+import { applyEntryToMirror, composeCanvasNodes, composedPageId, defaultOverlay, type CompositionInput } from './readModel.js';
+import { frameLoadAfter } from './frame/frameLoad.js';
 
 function node(id: string, pageId: CanvasPageId, order: number): CanvasNode {
   return {
@@ -58,6 +59,21 @@ function artifactNode(id: string, pageId: CanvasPageId, order = 0): CanvasNode {
     content: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing idea' },
   };
 }
+
+it('projects the crash phase even when the previous node had the same unreachable health (ONL-3412)', () => {
+  const frame = {
+    ...node('page', 'pg_a', 0), kind: 'browser' as const,
+    content: { homeUrl: 'http://localhost:4700/' },
+  };
+  const input = inputOf(docOf([frame]), 'pg_a');
+  const facts = defaultOverlay(frame);
+  const failed = composeCanvasNodes({ ...input, overlay: { page: { ...facts, load: { phase: 'failed', navigation: 1 } } } });
+  const gone = composeCanvasNodes({ ...input, overlay: { page: { ...facts, load: { phase: 'gone', navigation: 1 } } } }, failed);
+  expect(gone[0]).not.toBe(failed[0]);
+  expect(gone[0]?.data).toMatchObject({ health: 'unreachable', loadPhase: 'gone' });
+  const restarted = composeCanvasNodes({ ...input, overlay: { page: { ...facts, load: frameLoadAfter({ phase: 'gone', navigation: 1 }, { kind: 'restart' }) } } }, gone);
+  expect(restarted[0]?.data).toMatchObject({ health: 'loading', loadPhase: 'starting' });
+});
 
 describe('the sections flag (ONL-2661)', () => {
   const section: CanvasNode = { ...node('section', 'pg_a', 2), kind: 'section', content: {}, width: 1000, height: 800 };

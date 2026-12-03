@@ -112,7 +112,7 @@ describe('explicit setup requests to the agent', () => {
     expect(await ask('.')).toEqual({ ok: false, reason: 'busy' });
     resolve(false);
     expect(await first).toEqual({ ok: false, reason: 'unavailable' });
-    const working = createProjectSetupAsk({ read: () => ({ ...snapshot(), state: 'running', failure: null }), busy: () => false, detect: async () => undefined, deliver: async () => { throw new Error('not reached'); }, completed });
+    const working = createProjectSetupAsk({ read: () => ({ ...snapshot(), state: 'installing', failure: null }), busy: () => false, detect: async () => undefined, deliver: async () => { throw new Error('not reached'); }, completed });
     expect(await working('.')).toEqual({ ok: false, reason: 'not-applicable' });
     const rejected = createProjectSetupAsk({ read: snapshot, busy: () => false, detect: async () => undefined, deliver: async () => { throw new Error('private delivery error'); }, completed });
     expect(await rejected('.')).toEqual({ ok: false, reason: 'unavailable' });

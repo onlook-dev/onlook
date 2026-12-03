@@ -14,7 +14,9 @@ import type {
 import { GIT_PILL_SHIPPED_DEFAULTS } from '@studio/events';
 import { MEASUREMENT_FIXTURES, measurement, row } from '@studio/git-ui/measurement-fixtures';
 import type { GitPillState } from '@studio/git-ui/state';
+import { useOnScreenStore } from '../tips/onScreen.js';
 import {
+  noteGitStatusAssignment,
   noteBrowserOpen,
   noteNoActionPress,
   noteOpenWorktree,
@@ -24,6 +26,7 @@ import {
   resetGitStatusPrimeForTests,
   takeBackFor,
   useGitStatusStore,
+  watchOpenWorktree,
 } from './store.js';
 
 const logged: RendererLogLine[] = [];
@@ -168,13 +171,25 @@ let bridge: ReturnType<typeof fakeBridge>;
 beforeEach(() => {
   logged.length = 0;
   resetGitStatusPrimeForTests();
+  useOnScreenStore.setState({ isOnScreen: true });
   bridge = fakeBridge();
   bridge.install();
 });
 
 afterEach(() => {
   resetGitStatusPrimeForTests();
+  useOnScreenStore.setState({ isOnScreen: false });
   Reflect.deleteProperty(globalThis, 'window');
+});
+
+it('immediately retires an old account’s visible actions on invalidation', () => {
+  const store = useGitStatusStore.getState();
+  store.apply({ worktreePath: WT, row: row(MEASUREMENT_FIXTURES['ready-to-merge']) });
+  expect(pillStateOf(useGitStatusStore.getState().rows[WT], GIT_PILL_SHIPPED_DEFAULTS, undefined).id).toBe('ready-to-merge');
+  store.apply({ worktreePath: WT, row: row(MEASUREMENT_FIXTURES['first-paint'], { invalidated: true }) });
+  const next = useGitStatusStore.getState();
+  expect(pillStateOf(next.rows[WT], GIT_PILL_SHIPPED_DEFAULTS, undefined).id).toBe('first-paint');
+  expect(next.failures[WT]).toBeUndefined();
 });
 
 it('the inert-press producer records the state without sending an agent prompt', () => {
@@ -192,6 +207,81 @@ const pill = (): GitPillState => {
 };
 
 describe('primeGitStatus', () => {
+  it('records selected tab state changes in an unfocused window', async () => {
+    useOnScreenStore.setState({ isOnScreen: false });
+    watchOpenWorktree(() => () => {}, WT);
+    const primed = primeGitStatus();
+    await bridge.releaseReads({ [WT]: row(MEASUREMENT_FIXTURES['create-pr']) });
+    await primed;
+    bridge.broadcast(change(row(MEASUREMENT_FIXTURES['checks-running'], { measuredAt: at(1_000) })));
+    expect(bridge.telemetry.filter((event) => event.event === 'git_pill_shown')
+      .map((event) => event.properties['state'])).toEqual(['create-pr', 'checks-running']);
+  });
+
+  it('does not report a prepared background tab until selected, then reports its current state once', async () => {
+    useOnScreenStore.setState({ isOnScreen: false });
+    const assignment = { tabId: 'tab-a', purpose: 'project', workspacePath: WT, repoIdentity: 'repo-a' } as const;
+    noteGitStatusAssignment({ ...assignment, restoring: true });
+    watchOpenWorktree(() => () => {}, WT);
+    const primed = primeGitStatus();
+    await bridge.releaseReads(
+      { [WT]: row(MEASUREMENT_FIXTURES['create-pr'], { measuredAt: at(0), trigger: 'open' }) },
+      { noPr: 'push', ready: 'merge' },
+    );
+    await primed;
+    const shown = (): string[] => bridge.telemetry
+      .filter((event) => event.event === 'git_pill_shown')
+      .map((event) => String(event.properties['state']));
+    expect(pill().id).toBe('push');
+    expect(shown()).toEqual([]);
+
+    bridge.broadcast(change(row(MEASUREMENT_FIXTURES['checks-running'], { measuredAt: at(1_000) })));
+    useOnScreenStore.setState({ isOnScreen: true });
+    expect(shown()).toEqual([]);
+    useOnScreenStore.setState({ isOnScreen: false });
+    noteGitStatusAssignment(assignment);
+    expect(shown()).toEqual(['checks-running']);
+    noteGitStatusAssignment(assignment);
+    bridge.broadcast(change(row(MEASUREMENT_FIXTURES['checks-running'], { measuredAt: at(2_000) })));
+    useOnScreenStore.setState({ isOnScreen: true });
+    expect(shown()).toEqual(['checks-running']);
+    useOnScreenStore.setState({ isOnScreen: false });
+    bridge.broadcast(change(row(MEASUREMENT_FIXTURES['ready-to-merge'], { measuredAt: at(3_000) })));
+    expect(shown()).toEqual(['checks-running', 'ready-to-merge']);
+  });
+
+  it.each([1, 3])('matches main Git pill event counts with %i tabs in an unfocused window', async (tabCount) => {
+    useOnScreenStore.setState({ isOnScreen: false });
+    const countShown = async (prepareBackground: boolean): Promise<number> => {
+      let total = 0;
+      for (let tabIndex = 0; tabIndex < tabCount; tabIndex += 1) {
+        resetGitStatusPrimeForTests();
+        bridge = fakeBridge();
+        bridge.install();
+        const assignment = { tabId: `tab-${tabIndex}`, purpose: 'project', workspacePath: WT, repoIdentity: 'repo-a' } as const;
+        const isPrepared = prepareBackground && tabIndex === 1;
+        noteGitStatusAssignment(isPrepared ? { ...assignment, restoring: true } : assignment);
+        watchOpenWorktree(() => () => {}, WT);
+        const primed = primeGitStatus();
+        const initial = tabIndex === 1 && !isPrepared ? 'checks-running' : 'create-pr';
+        await bridge.releaseReads({ [WT]: row(MEASUREMENT_FIXTURES[initial]) });
+        await primed;
+        if (tabIndex !== 1 || isPrepared) {
+          bridge.broadcast(change(row(MEASUREMENT_FIXTURES['checks-running'], { measuredAt: at(1_000) })));
+        }
+        if (isPrepared) {
+          expect(bridge.telemetry.filter((event) => event.event === 'git_pill_shown')).toHaveLength(0);
+          noteGitStatusAssignment(assignment);
+        }
+        total += bridge.telemetry.filter((event) => event.event === 'git_pill_shown').length;
+      }
+      return total;
+    };
+    const mainCount = await countShown(false);
+    expect(mainCount).toBe(tabCount === 1 ? 2 : 5);
+    expect(await countShown(true)).toBe(mainCount);
+  });
+
   it('reads and subscribes once however many times it is called', async () => {
     const first = primeGitStatus();
     const second = primeGitStatus();
@@ -571,6 +661,120 @@ describe('apply against a working form', () => {
     useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['local-only'], { trigger: 'open', measuredAt: new Date(clickedAt() + 1_000).toISOString() })));
 
     expect(pill()).toEqual({ id: 'local-only' });
+  });
+});
+
+describe('an account change while a press is in flight', () => {
+  const invalidate = (): void => {
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['first-paint'], { invalidated: true })));
+  };
+  const armed = (): number => {
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['create-pr'], { measuredAt: at(-60_000) })));
+    void useGitStatusStore.getState().click(WT, 'create-pr', 'open a pull request');
+    return useGitStatusStore.getState().working[WT]?.clickedAt ?? Number.NaN;
+  };
+  const outcomes = (): Record<string, unknown>[] =>
+    bridge.telemetry.filter((e) => e.event === 'git_pill_outcome').map((e) => e.properties);
+
+  it('keeps tracking the press while the retired account’s action is offered to nobody', () => {
+    armed();
+    invalidate();
+
+    expect(useGitStatusStore.getState().working[WT]?.action).toBe('create-pr');
+    expect(pill()).toEqual({ id: 'first-paint' });
+  });
+
+  it('ends the press on a turn-end row the measurement never answered, so no project is left pressing nothing', () => {
+    const clickedAt = armed();
+    useGitStatusStore.getState().apply(change({
+      ...row(MEASUREMENT_FIXTURES['first-paint'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() }),
+      invalidated: true,
+    }));
+
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+    expect(outcomes()).toMatchObject([{ outcome: 'unchanged', from_state: 'create-pr' }]);
+  });
+
+  it('drops a held press whose turn ended while the facts were retired', async () => {
+    const clicked = useGitStatusStore.getState().click(WT, 'create-pr', PROMPT);
+    bridge.answerCommand({ accepted: true, held: true });
+    await clicked;
+    await settle();
+    const heldAt = useGitStatusStore.getState().held[WT]!.heldAt;
+    useGitStatusStore.getState().apply(change({
+      ...row(MEASUREMENT_FIXTURES['first-paint'], { trigger: 'turn-end', measuredAt: new Date(heldAt + 1_000).toISOString() }),
+      invalidated: true,
+    }));
+
+    expect(useGitStatusStore.getState().held[WT]).toBeUndefined();
+  });
+
+  it('reads as working again once the new account’s facts arrive, so the press cannot be sent twice', () => {
+    const clickedAt = armed();
+    invalidate();
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['create-pr'], { trigger: 'open', measuredAt: new Date(clickedAt + 1_000).toISOString() })));
+
+    expect(pill()).toMatchObject({ id: 'create-pr', mode: 'working' });
+  });
+
+  it('reports the press when the turn that carried it ends', () => {
+    const clickedAt = armed();
+    invalidate();
+    useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['ready-to-merge'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() })));
+
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(outcomes()).toMatchObject([{ outcome: 'advanced', from_state: 'create-pr', to_state: 'ready-to-merge' }]);
+  });
+
+  it('reports a press the agent refused after the facts were retired', async () => {
+    const clicked = useGitStatusStore.getState().click(WT, 'create-pr', 'open a pull request');
+    invalidate();
+    bridge.answerCommand({ accepted: false });
+    await clicked;
+
+    expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
+    expect(useGitStatusStore.getState().failures[WT]).toBe('unknown');
+    expect(outcomes()).toMatchObject([{ outcome: 'refused' }]);
+  });
+
+  it('keeps a press the pen is still holding', async () => {
+    const clicked = useGitStatusStore.getState().click(WT, 'create-pr', PROMPT);
+    bridge.answerCommand({ accepted: true, held: true });
+    await clicked;
+    await settle();
+    invalidate();
+
+    expect(useGitStatusStore.getState().held[WT]?.action).toBe('create-pr');
+    expect(queuedActionFor(useGitStatusStore.getState().held[WT], penOf())).toBe('create-pr');
+  });
+
+  it('claims no failure when the window runs out with the facts still retired', () => {
+    jest.useFakeTimers();
+    try {
+      const clickedAt = armed();
+      useGitStatusStore.getState().apply(change({ ...row(MEASUREMENT_FIXTURES['create-pr'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() }), stale: true }));
+      invalidate();
+      jest.advanceTimersByTime(20_000);
+
+      expect(useGitStatusStore.getState().failures[WT]).toBeUndefined();
+      expect(outcomes()).toMatchObject([{ outcome: 'unchanged' }]);
+      expect(outcomes()[0]).not.toHaveProperty('failure_class');
+    } finally { jest.useRealTimers(); }
+  });
+
+  it('gives a settled press a fresh window to find facts, rather than failing it against the skeleton', () => {
+    jest.useFakeTimers();
+    try {
+      const clickedAt = armed();
+      useGitStatusStore.getState().apply(change({ ...row(MEASUREMENT_FIXTURES['create-pr'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 1_000).toISOString() }), stale: true }));
+      jest.advanceTimersByTime(10_000);
+      invalidate();
+      jest.advanceTimersByTime(10_000);
+      expect(outcomes()).toHaveLength(0);
+      useGitStatusStore.getState().apply(change(row(MEASUREMENT_FIXTURES['ready-to-merge'], { trigger: 'turn-end', measuredAt: new Date(clickedAt + 20_000).toISOString() })));
+      expect(outcomes()).toMatchObject([{ outcome: 'advanced' }]);
+    } finally { jest.useRealTimers(); }
   });
 });
 

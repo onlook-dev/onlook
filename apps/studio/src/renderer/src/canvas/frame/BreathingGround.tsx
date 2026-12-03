@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
+import { useAnimationVisibility } from '../../perf/useAnimationVisibility.js';
 import './frame.css';
 
 const FILL: CSSProperties = { position: 'absolute', inset: 0 };
@@ -20,6 +21,7 @@ export interface BreathingGroundProps {
 
 /** The frame's card grey; while active, an edge and the words lit by one sweep, over a glow breathing in step (ONL-2901). */
 export function BreathingGround({ width, pixel, isActive, words, wordsStyle }: BreathingGroundProps): React.JSX.Element {
+  const animationRef = useAnimationVisibility<HTMLDivElement>();
   const edge = Math.max(pixel, width * EDGE_SHARE);
   const centred: CSSProperties = { ...FILL, display: 'flex', alignItems: 'center', justifyContent: 'center', textAlign: 'center', ...wordsStyle };
   if (!isActive) {
@@ -31,6 +33,7 @@ export function BreathingGround({ width, pixel, isActive, words, wordsStyle }: B
   }
   return (
     <div
+      ref={animationRef}
       data-breathing="active"
       className="breath"
       style={{ ...FILL, overflow: 'hidden', background: 'var(--color-background-card)', ['--breath-edge' as string]: `${String(edge)}px`, ['--breath-glow' as string]: `${String(width * GLOW_SHARE)}px` }}

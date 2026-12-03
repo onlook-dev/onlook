@@ -45,6 +45,8 @@
   "frame.covers.nothing.body": "Nothing answered at {url}.",
   "frame.covers.pageFailed.title": "Let’s open your page",
   "frame.covers.pageFailed.body": "{url} failed with {reason}. Your app is still running.",
+  "frame.covers.pageCrashed.title": "Your page stopped",
+  "frame.covers.pageCrashed.body": "The page crashed. Restart to open it again.",
   "frame.covers.ownServer.title": "Your server isn’t running",
   "frame.covers.ownServer.body": "Onlook didn’t start {url}. To reconnect, restart it where you ran it.",
   "frame.covers.portTaken.title": "Port {port} is in use",

@@ -1,8 +1,8 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, expect, jest, test } from 'bun:test';
 import { takeComplaints } from '../testing/dom.js';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { GithubImportCommand, GithubImportState } from '@studio/events';
+import type { GithubConnection, GithubImportCommand, GithubImportState } from '@studio/events';
 import { seedCapabilities } from '../capabilities.js';
 import { seedFlags } from '../flags/store.js';
 import { t } from '@studio/i18n';
@@ -10,13 +10,13 @@ import { deferred, installBridge } from '../testing/bridge.js';
 import { FolderIcon } from '../icons/glyphs.js';
 import { SidebarRow, SIDEBAR_ROW_HEIGHT } from '../projects/SidebarRow.js';
 import { AddCodebase } from './AddCodebase.js';
-import { GithubImportFlow } from './GithubImport.js';
-import { EMPTY_GITHUB, githubCommand, useGithubImport } from './store.js';
+import { GithubImportFlow, GithubSettings } from './GithubImport.js';
+import { EMPTY_GITHUB, GITHUB_STATUS_TIMEOUT_MS, githubCommand, useGithubImport } from './store.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 
-const disconnected = { ...EMPTY_GITHUB, enabled: true };
+const disconnected = { ...EMPTY_GITHUB, enabled: true, connection: { status: 'disconnected' as const } };
 
 async function mount(bridge: Parameters<typeof installBridge>[0], canOpen = true): Promise<void> {
   seedFlags({ sections: false, connectors: false, githubImport: true });
@@ -72,19 +72,167 @@ test('the repository choice opens a modal and focus moves in once preparation en
   expect(source).not.toBeNull();
   await act(async () => { source!.click(); });
   expect(dialog()).not.toBeNull();
-  const connect = dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-import-connect"] button');
-  expect(connect?.disabled).toBe(true);
+  expect(dialog()!.textContent).toContain(t('github.checking'));
+  expect(dialog()!.querySelector('[data-testid="github-import-connect"] button')).toBeNull();
   await act(async () => { beginning.settle(disconnected); });
+  const connect = dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-import-connect"] button');
   expect(connect?.disabled).toBe(false);
   expect(document.activeElement).toBe(connect);
 });
 
-test('Back closes the modal without reopening the choices and ignores preparation that finishes later', async () => {
+test('Settings shows Checking without Connect GitHub until the first answer arrives', async () => {
+  const answer = deferred<GithubImportState>();
+  await mount({ githubImport: () => answer.promise });
+  await act(async () => { root!.render(<GithubSettings />); });
+  const row = document.querySelector('[data-testid="github-settings"]')!;
+  expect(row.textContent).toContain(t('github.checking'));
+  expect(row.textContent?.split(t('github.checking')).length).toBe(2);
+  expect(row.textContent).not.toContain(t('github.connect'));
+  expect(row.querySelector<HTMLButtonElement>('button')?.disabled).toBe(true);
+  const checking = githubCommand({ kind: 'status' });
+  await act(async () => {
+    answer.settle({ ...EMPTY_GITHUB, enabled: true, connection: { status: 'connected', scopes: [], expiresAt: null } });
+    await checking;
+  });
+  expect(row.textContent).toContain(t('github.manage'));
+  expect(row.textContent).not.toContain(t('github.connect'));
+});
+
+test('Settings settles to a pressable Connect GitHub when no account is available', async () => {
+  await mount({ githubImport: async () => ({ ...disconnected, enabled: false }) });
+  await act(async () => {
+    root!.render(<GithubSettings />);
+    await githubCommand({ kind: 'status' });
+  });
+  const row = document.querySelector('[data-testid="github-settings"]')!;
+  const connect = row.querySelector<HTMLButtonElement>('button')!;
+  expect(connect.textContent).toBe(t('github.connect'));
+  expect(connect.disabled).toBe(false);
+  expect(row.textContent).not.toContain(t('github.checking'));
+});
+
+test('an immediate connected status keeps Settings and both dialogs available beyond the identity deadline', async () => {
+  const connected: GithubImportState = { ...EMPTY_GITHUB, enabled: true, connection: { status: 'connected', scopes: [], expiresAt: null } };
+  await mount({ githubImport: async () => connected });
+  await act(async () => {
+    root!.render(<>
+      <GithubSettings />
+      <GithubImportFlow entryPoint="projects" onClose={() => {}} onOpen={() => {}} />
+      <GithubImportFlow entryPoint="settings" onClose={() => {}} onOpen={() => {}} />
+    </>);
+    await githubCommand({ kind: 'status' });
+  });
+  const assertConnected = (): void => {
+    expect(useGithubImport.getState().state.connection.status).toBe('connected');
+    expect(document.querySelector('[data-testid="github-settings"]')?.textContent).toContain(t('github.manage'));
+    expect(document.querySelectorAll('[data-testid="github-import-flow"]')).toHaveLength(2);
+    expect(container!.textContent).not.toContain(t('github.unavailable'));
+    expect(container!.textContent).not.toContain(t('github.checking'));
+  };
+  assertConnected();
+  jest.useFakeTimers();
+  try {
+    await act(async () => { jest.advanceTimersByTime(GITHUB_STATUS_TIMEOUT_MS + 1); });
+    assertConnected();
+    await act(async () => { jest.advanceTimersByTime(18_000); });
+    assertConnected();
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('Settings replaces an unanswered initial check with a pressable Try again', async () => {
+  const answer = deferred<GithubImportState>();
+  await mount({ githubImport: () => answer.promise });
+  await act(async () => { root!.render(<GithubSettings />); });
+  jest.useFakeTimers();
+  try {
+    let checking!: Promise<GithubImportState>;
+    await act(async () => { checking = githubCommand({ kind: 'status' }); });
+    const row = document.querySelector('[data-testid="github-settings"]')!;
+    expect(row.querySelector<HTMLButtonElement>('button')!.disabled).toBe(true);
+    await act(async () => {
+      jest.advanceTimersByTime(GITHUB_STATUS_TIMEOUT_MS);
+      await checking;
+    });
+    const retry = row.querySelector<HTMLButtonElement>('button')!;
+    expect(row.textContent).toContain(t('github.unavailable'));
+    expect(row.textContent).not.toContain(t('github.checking'));
+    expect(retry.textContent).toBe(t('github.tryAgain'));
+    expect(retry.disabled).toBe(false);
+    await act(async () => { answer.settle(disconnected); });
+  } finally { jest.useRealTimers(); }
+});
+
+for (const connection of [{ status: 'connected', scopes: [], expiresAt: null }, { status: 'disconnected' }, { status: 'reconnect', reason: 'expired' }] satisfies GithubConnection[]) test(`Settings applies a late ${connection.status} answer after both waiting deadlines`, async () => {
+  const answer = deferred<GithubImportState>();
+  const state: GithubImportState = { ...disconnected, connection };
+  let calls = 0;
+  await mount({ githubImport: (command) => {
+    if (command.kind !== 'status') return Promise.resolve(state);
+    calls += 1;
+    return answer.promise;
+  } });
+  jest.useFakeTimers();
+  try {
+    let checking!: Promise<GithubImportState>;
+    await act(async () => { root!.render(<GithubSettings />); checking = githubCommand({ kind: 'status' }); });
+    await act(async () => { jest.advanceTimersByTime(GITHUB_STATUS_TIMEOUT_MS); await checking; });
+    const row = document.querySelector('[data-testid="github-settings"]')!;
+    await act(async () => { row.querySelector<HTMLButtonElement>('button')!.click(); });
+    await act(async () => { jest.advanceTimersByTime(GITHUB_STATUS_TIMEOUT_MS); });
+    expect(calls).toBe(1);
+    expect(row.querySelector<HTMLButtonElement>('button')!.textContent).toBe(t('github.tryAgain'));
+    await act(async () => { answer.settle(state); });
+    expect(row.querySelector<HTMLButtonElement>('button')!.textContent).toBe(t(connection.status === 'connected' ? 'github.manage' : connection.status === 'reconnect' ? 'github.reconnect' : 'github.connect'));
+    expect(row.textContent).not.toContain(t('github.unavailable'));
+    expect(document.querySelector('[data-testid="github-import-flow"]')!.textContent).not.toContain(t('github.unavailable'));
+  } finally { jest.useRealTimers(); }
+});
+
+test('Settings offers a working Try again action after the first check fails', async () => {
+  const commands: GithubImportCommand[] = [];
+  await mount({ githubImport: async (command) => {
+    commands.push(command);
+    return { ...EMPTY_GITHUB, enabled: true, connection: { status: 'connected', scopes: [], expiresAt: null } };
+  } });
+  await act(async () => {
+    useGithubImport.setState({ state: { ...EMPTY_GITHUB, enabled: true, connection: { status: 'unavailable', reason: 'provider_unavailable' } } });
+    root!.render(<GithubSettings />);
+  });
+  const row = document.querySelector('[data-testid="github-settings"]')!;
+  expect(row.textContent).toContain(t('github.unavailable'));
+  const retry = row.querySelector<HTMLButtonElement>('button')!;
+  expect(retry.textContent).toBe(t('github.tryAgain'));
+  expect(retry.disabled).toBe(false);
+  await act(async () => { retry.click(); });
+  expect(commands.some((command) => command.kind === 'status')).toBe(true);
+  expect(row.textContent).toContain(t('github.manage'));
+});
+
+for (const entryPoint of ['projects', 'settings'] as const) test(`${entryPoint} dialog retries an unavailable first check`, async () => {
+  const commands: GithubImportCommand[] = [];
+  await mount({ githubImport: async (command) => {
+    commands.push(command);
+    return { ...EMPTY_GITHUB, enabled: true, connection: { status: 'connected', scopes: [], expiresAt: null } };
+  } });
+  await act(async () => {
+    useGithubImport.setState({ state: { ...EMPTY_GITHUB, enabled: true, connection: { status: 'unavailable', reason: 'provider_unavailable' } } });
+    root!.render(<GithubImportFlow entryPoint={entryPoint} onClose={() => {}} onOpen={() => {}} />);
+  });
+  const retry = [...container!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === t('github.tryAgain'))!;
+  expect(retry.disabled).toBe(false);
+  await act(async () => { retry.click(); });
+  expect(commands.some((command) => command.kind === 'status')).toBe(true);
+  expect(container!.textContent).not.toContain(t('github.unavailable'));
+});
+
+test('The cross closes the modal without reopening the choices and ignores preparation that finishes later', async () => {
   const beginning = deferred<GithubImportState>();
   await mount({ githubImport: (command: GithubImportCommand) => command.kind === 'begin' ? beginning.promise : Promise.resolve(disconnected) });
   await act(async () => { document.querySelector<HTMLButtonElement>('[data-testid="codebase-from-github"]')!.click(); });
   expect(flow()).not.toBeNull();
-  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.click(); });
+  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.click(); });
   expect(flow()).toBeNull();
   expect(document.querySelector<HTMLButtonElement>('[data-testid="add-codebase"]')!.getAttribute('aria-expanded')).toBe('false');
   await act(async () => { beginning.settle(disconnected); });
@@ -104,7 +252,7 @@ test('preparation from a closed dialog cannot focus the reopened dialog before i
   } });
   const choose = (): void => document.querySelector<HTMLButtonElement>('[data-testid="codebase-from-github"]')!.click();
   await act(async () => { choose(); });
-  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.click(); });
+  await act(async () => { dialog()!.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.click(); });
   expect(flow()).toBeNull();
   await act(async () => { choose(); });
   const trigger = document.querySelector<HTMLButtonElement>('[data-testid="add-codebase"]')!;
@@ -186,6 +334,62 @@ test('background checks leave every picker control unchanged and selection is im
   expect(row.getAttribute('aria-disabled')).not.toBe('true');
 });
 
+test('the top bar opens the connection view, credited to the top bar and not to Settings', async () => {
+  const repository = { id: 1, fullName: 'team/website', private: false, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
+  for (const entryPoint of ['topbar', 'settings'] as const) {
+    const calls: GithubImportCommand[] = [];
+    const answer = deferred<GithubImportState>();
+    await mount({ githubImport: (command) => { calls.push(command); return answer.promise; } });
+    await act(async () => {
+      useGithubImport.setState({ state: { ...disconnected, connection: { status: 'connected', scopes: [], expiresAt: null }, repositories: [repository] } });
+      root!.render(<GithubImportFlow entryPoint={entryPoint} onClose={() => {}} onOpen={() => {}} />);
+    });
+    expect(document.querySelector('[data-testid="github-search"]'), entryPoint).toBeNull();
+    expect(flow()!.textContent, entryPoint).toContain(t('github.connected'));
+
+    await act(async () => { useGithubImport.setState({ state: { ...disconnected, connectionAttempted: true } }); });
+    const connect = document.querySelector<HTMLButtonElement>('[data-testid="github-import-connect"] button')!;
+    await act(async () => { connect.click(); });
+    expect(calls, entryPoint).toEqual([{ kind: 'start', entryPoint }]);
+    await act(async () => { answer.settle({ ...disconnected, connectionAttempted: true }); });
+    await act(async () => { root?.unmount(); });
+    container?.remove();
+  }
+});
+
+test('Connections keeps GitHub connected while one clone asks to reconnect', async () => {
+  const repository = { id: 1, fullName: 'team/website', private: false, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
+  await mount({ githubImport: () => Promise.resolve(disconnected) });
+  await act(async () => {
+    useGithubImport.setState({ state: { ...disconnected, connection: { status: 'connected', scopes: [], expiresAt: null }, repositories: [repository],
+      repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'reconnect' } });
+    root!.render(<GithubSettings />);
+  });
+  const row = document.querySelector<HTMLElement>('[data-testid="github-settings"]')!;
+  expect(row.textContent).toContain(t('github.manage'));
+  expect(row.textContent).toContain(t('github.connected'));
+  expect(row.textContent).not.toContain(t('github.reconnect'));
+});
+
+test('Reconnect after a rejected clone asks GitHub for a connection and keeps the list in place', async () => {
+  const repository = { id: 1, fullName: 'team/website', private: false, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
+  const rejected: GithubImportState = { ...disconnected, connection: { status: 'connected', scopes: [], expiresAt: null }, repositories: [repository],
+    repositoryId: 1, branches: ['main'], destination: '/clones', phase: 'failed', failure: 'access', recovery: 'reconnect' };
+  const answer = deferred<GithubImportState>();
+  const calls: GithubImportCommand[] = [];
+  await mount({ githubImport: (command) => { calls.push(command); return answer.promise; } });
+  await act(async () => {
+    useGithubImport.setState({ state: rejected });
+    root!.render(<GithubImportFlow entryPoint="projects" onClose={() => {}} onOpen={() => {}} />);
+  });
+  const reconnect = [...document.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === t('github.reconnect'));
+  expect(reconnect).toBeDefined();
+  await act(async () => { reconnect!.click(); });
+  expect(calls).toEqual([{ kind: 'start', entryPoint: 'projects' }]);
+  expect(document.querySelector('[data-testid="github-repo-1"]')).not.toBeNull();
+  await act(async () => { answer.settle(rejected); });
+});
+
 test('a submitted clone immediately shows progress and locks navigation and duplicates', async () => {
   const repository = { id: 1, fullName: 'team/website', private: false, defaultBranch: 'main', archived: false, canPull: true, canPush: true };
   const connected: GithubImportState = { ...disconnected, connection: { status: 'connected', scopes: [], expiresAt: null }, repositories: [repository], repositoryId: 1, branches: ['main', 'design'], destination: '/clones' };
@@ -200,7 +404,7 @@ test('a submitted clone immediately shows progress and locks navigation and dupl
   await act(async () => { clone.click(); clone.click(); });
   expect(clone.disabled).toBe(true);
   expect(document.querySelector('[data-testid="github-repositories"]')).toBeNull();
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(true);
   expect(document.querySelector('[data-testid="github-cancel"]')).not.toBeNull();
   expect(calls).toEqual([{ kind: 'clone', repositoryId: 1, branch: 'main', entryPoint: 'projects' }]);
   await act(async () => { answer.settle(connected); });
@@ -224,7 +428,7 @@ test('pointerdown selection queues one default-branch clone before selection IPC
   await act(async () => { row.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
   expect(row.getAttribute('aria-selected')).toBe('true');
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
-  const back = document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!;
+  const back = document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!;
   expect(clone.disabled).toBe(false);
   expect(useGithubImport.getState().state.destination).toBeUndefined();
   expect(calls).toEqual([{ kind: 'select', repositoryId: 1 }]);
@@ -279,7 +483,7 @@ test('a queued clone never reaches the bridge when replacement selection IPC rej
     queuedClone = githubCommand(cloneCommand);
   });
   expect(calls).toEqual([{ kind: 'select', repositoryId: repository.id }]);
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.disabled).toBe(true);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(true);
   expect(useGithubImport.getState().pendingCommands).toEqual([{ kind: 'select', repositoryId: repository.id }, cloneCommand]);
   await act(async () => {
     selection.refuse(new Error('Selection IPC failed'));
@@ -289,7 +493,7 @@ test('a queued clone never reaches the bridge when replacement selection IPC rej
   expect(useGithubImport.getState().state).toMatchObject({ repositoryId: repository.id, phase: 'failed', failure: 'network', branches: [] });
   expect(useGithubImport.getState().pendingCommands).toEqual([]);
   expect(useGithubImport.getState().progressCommands).toEqual([]);
-  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-back"]')!.disabled).toBe(false);
+  expect(document.querySelector<HTMLButtonElement>('[data-testid="github-close"]')!.disabled).toBe(false);
   expect(document.querySelector('[data-testid="github-cancel"]')).toBeNull();
 });
 
@@ -533,7 +737,8 @@ test('choosing a repository changes nothing outside the list', async () => {
   await act(async () => { document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!.dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
   expect(document.querySelector('[data-testid="github-repo-1"]')!.getAttribute('aria-selected')).toBe('true');
   expect(frame()).toBe(before);
-  expect(document.querySelector('[data-testid="github-list"] [data-testid="github-list-actions"]')).not.toBeNull();
+  expect(document.querySelector('[data-testid="github-list"] [data-testid="github-list-actions"]')).toBeNull();
+  expect(document.querySelector('[data-testid="github-import-body"] [data-testid="github-list-actions"]')).not.toBeNull();
 });
 
 test('a refresh that adds and drops repositories keeps the same list node, and its scroll with it', async () => {
@@ -566,12 +771,11 @@ test('a selected row turns its name and its label white', async () => {
   });
   const row = (): HTMLElement => document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!;
   const label = (): HTMLElement => row().querySelector<HTMLElement>('[data-testid="github-repo-label"]')!;
-  expect(row().style.color).toBe('#e6e6e6');
+  expect(row().style.color).toBe('var(--color-text-primary)');
   /* The label rests behind the name, as the handoff's `.meta` does, and only selection brings them together. */
-  expect(label().style.color).toBe('#8a8a8a');
+  expect(label().style.color).toBe('var(--color-text-gray)');
   await act(async () => { row().dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true })); });
-  expect(row().style.color).toBe('#fff');
-  expect(label().style.color).toBe('#fff');
+  expect(label().style.color).toBe('var(--color-text-primary)');
 });
 
 test('one explanation is open at a time and the list scrolls it into view', async () => {

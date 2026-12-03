@@ -10,12 +10,14 @@ import {
   makeWorkspaceRoot,
   restoreWorkspaceRoot,
 } from '@studio/fixtures';
-import type { WorkspaceCreated } from '@studio/events';
+import type { StudioEvent, WorkspaceCreated } from '@studio/events';
 import { MEASUREMENT_FIXTURES, row as fixtureRow } from '@studio/git-ui/measurement-fixtures';
 import { readComposerDraft, resetComposerDraftsCache, writeComposerDraft } from '../drafts/state.js';
 import { defaultPreference, preferenceFor, rememberDefault, rememberModelChoice, resetPreferencesCache } from '../agent-host/preferences.js';
 import { archiveChat, readArchivedChats, resetChatHistoryCache } from '../agent-host/chat-history.js';
 import { capturePath, openCapture } from '../agent-host/appserver/capture.js';
+import { selectedHarness } from '../agent-host/appserver/index.js';
+import { prefetchProjectHarness, projectHarness } from '../agent-host/project-harness.js';
 import { gitStatusRowFor, resetGitStatusCache, writeGitStatusRow } from '../git-status/store.js';
 import { flushAllDomains } from '../state/store.js';
 import { flushLocation, readWindows, resetLocationCache, setLocation, writeWindows } from '../location/state.js';
@@ -42,6 +44,7 @@ import { importWorktreeAt } from './import.js';
 import { type RemoveProjectDeps, teardownProject } from './remove.js';
 import { forgetProjectState } from './project-state.js';
 import {
+  knownProject,
   listWorkspaces,
   forgetProject,
   rememberProject,
@@ -751,6 +754,28 @@ describe('the stores a Remove forgets', () => {
     expect(readComposerDraft(worktree).text).toBe('fresh');
   });
 
+  it('does not hand a Project registered where a removed one ran the runtime that answered there', async () => {
+    useOwnWorkspaceRoot('reregistered-harness');
+    const worktree = workspacePathFor('fixture/app', 'teal-skylark');
+    mkdirSync(worktree, { recursive: true });
+    remember({ workspacePath: worktree });
+    writeTranscript(worktree, 'appserver', [
+      { type: 'text.start', blockId: 'b1', sessionId: 's', cwd: worktree, eventId: 'e1', seq: 1, ts: 0 },
+      { type: 'text.end', blockId: 'b1', text: 'an answer', sessionId: 's', cwd: worktree, eventId: 'e2', seq: 2, ts: 0 },
+    ] as StudioEvent[]);
+    await flushTranscripts();
+    await prefetchProjectHarness(worktree);
+    expect(projectHarness(worktree)).toBe('codex');
+
+    forgetProjectState(worktree);
+    forgetProject(worktree);
+    remember({ workspacePath: worktree });
+    // The chats that answered are gone, so the Project registered here now follows the default.
+    await prefetchProjectHarness(worktree);
+    expect(projectHarness(worktree)).toBe(selectedHarness());
+    expect(knownProject(worktree)?.harness).toBeUndefined();
+  });
+
   it('reopens a deterministic copied bucket after rollback before it was ever registered', async () => {
     useOwnWorkspaceRoot('same-path-copy-rollback');
     const repoIdentity = 'copied/rollback-feedback';
@@ -791,7 +816,7 @@ describe('the stores a Remove forgets', () => {
       remember({ workspacePath: worktree });
       writeSidebarLayout(worktree, { pagesHeight: 280 });
       writeTranscript(worktree, 'claude', [{ type: 'message.user', seq: 1, text: 'refused' } as never]);
-      flushAllDomains();
+      await flushAllDomains();
       await expect(flushTranscripts()).rejects.toThrow();
       expect(readFileSync(transcriptPath, 'utf8')).toBe(transcriptBytes);
       expect(readFileSync(sidebarPath, 'utf8')).toBe(sidebarBytes);
@@ -867,7 +892,7 @@ describe('the stores a Remove forgets', () => {
     staleCapture.write('in', { text: 'stale owner' });
     expect(readFileSync(capture.path!, 'utf8')).toBe(captureBytes);
     expect(existsSync(siblingCapture.path!)).toBe(true);
-    flushAllDomains();
+    await flushAllDomains();
     await flushTranscripts();
 
     expect(storedClaudeSession(worktree)).toBe('new-claude');
@@ -929,7 +954,7 @@ describe('the stores a Remove forgets', () => {
     const keptTab = { workspacePath: sibling, repoIdentity: 'fixture/app' };
     setLocation({ kind: 'project', ...removedTab });
     writeWindows([{ tabs: [removedTab, keptTab], active: { kind: 'home' } }]);
-    flushLocation();
+    await flushLocation();
     const locationPath = join(stateRoot(), 'location.json');
     expect(readFileSync(locationPath, 'utf8')).toContain(worktree);
 
@@ -941,7 +966,7 @@ describe('the stores a Remove forgets', () => {
     });
     setLocation({ kind: 'project', ...removedTab });
     writeWindows([{ tabs: [removedTab, keptTab], active: { kind: 'tab', workspacePath: worktree } }]);
-    flushAllDomains();
+    await flushAllDomains();
     expect(readFileSync(locationPath, 'utf8')).not.toContain(worktree);
     expect(readWindows()).toEqual([{ tabs: [keptTab], active: { kind: 'home' } }]);
     expect(existsSync(sibling)).toBe(true);
@@ -1004,7 +1029,7 @@ describe('the stores a Remove forgets', () => {
     mkdirSync(worktree, { recursive: true });
     remember({ workspacePath: worktree });
     setLocation({ kind: 'project', workspacePath: worktree, repoIdentity: 'fixture/app' });
-    flushLocation();
+    await flushLocation();
     const path = join(stateRoot(), 'location.json');
     const previousBytes = readFileSync(path, 'utf8');
     const bytes = '{"version":99,"data":{"futureLocation":true}}\n';
@@ -1017,7 +1042,7 @@ describe('the stores a Remove forgets', () => {
       expect(readFileSync(path, 'utf8')).toBe(bytes);
     } finally {
       writeFileSync(path, previousBytes);
-      resetLocationCache();
+      await resetLocationCache();
     }
   });
 
@@ -1029,6 +1054,22 @@ describe('the stores a Remove forgets', () => {
     const path = `${transcriptFilePath(stateRoot(), realpathSync(worktree))}.corrupt-00000000-0000-0000-0000-000000000000`;
     mkdirSync(dirname(path), { recursive: true });
     const bytes = '{"version":99,"data":{"futureRecovery":true}}\n';
+    writeFileSync(path, bytes);
+    const deps = recorder();
+    expect(await teardownProject(worktree, deps.deps)).toMatchObject({ ok: false });
+    expect(deps.order).toEqual([]);
+    expect(existsSync(worktree)).toBe(true);
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+  });
+
+  it('preflights newer transcript journal bytes before removing its Project folder', async () => {
+    useOwnWorkspaceRoot('future-transcript-journal');
+    const worktree = workspacePathFor('fixture/app', 'teal-skylark');
+    mkdirSync(worktree, { recursive: true });
+    remember({ workspacePath: worktree });
+    const path = `${transcriptFilePath(stateRoot(), realpathSync(worktree))}l`;
+    mkdirSync(dirname(path), { recursive: true });
+    const bytes = '{"version":99}\n';
     writeFileSync(path, bytes);
     const deps = recorder();
     expect(await teardownProject(worktree, deps.deps)).toMatchObject({ ok: false });
@@ -1058,7 +1099,7 @@ describe('the stores a Remove forgets', () => {
     writeSidebarLayout(worktree, { pagesHeight: 240 });
     rememberSession(worktree, 'a-late-session');
     createServerEntry(worktree, { folder: worktree, port: 4321, ownership: 'agent-started' });
-    flushAllDomains();
+    await flushAllDomains();
     expect(readComposerDraft(worktree).text).toBe('');
     expect(gitStatusRowFor(worktree)).toBeUndefined();
     expect(readSidebarLayout(worktree)).toEqual({});

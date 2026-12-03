@@ -132,6 +132,8 @@
      */
     --studio-git-pill-height: 26px;
     --studio-git-card-label-size: 11px;
+    --studio-git-preview-label-size: 10px;
+    --studio-git-preview-pill-height: 18px;
     --studio-git-divider-gap: 10px;
     --studio-git-skeleton-width: 56px;
     --studio-git-error-hue: #ff8ba7;
@@ -408,6 +410,7 @@
     box-shadow: inset 0 0 0 var(--breath-edge) rgb(225 230 240 / 0.45), inset 0 0 var(--breath-glow) rgb(225 230 240 / 0.1);
     opacity: 0;
     animation: breath-peak var(--breath-period) ease-in-out infinite;
+    animation-play-state: var(--studio-animation-state, running);
   }
 
   .breath-band {
@@ -418,6 +421,7 @@
     height: 100%;
     mask-image: linear-gradient(100deg, transparent 44%, #000 50%, transparent 56%);
     animation: breath-sweep var(--breath-period) linear infinite;
+    animation-play-state: var(--studio-animation-state, running);
   }
 
   .breath-lit {
@@ -427,6 +431,7 @@
     width: calc(100% / 3);
     height: 100%;
     animation: breath-hold var(--breath-period) linear infinite;
+    animation-play-state: var(--studio-animation-state, running);
   }
 
   .breath-dim {
@@ -507,6 +512,14 @@
     50% {
       opacity: 0.25;
     }
+  }
+
+  .chat-finished-row {
+    content-visibility: auto;
+  }
+
+  .chat-finished-row:focus-within {
+    content-visibility: visible;
   }
 
   .chat-message-body {
@@ -742,13 +755,19 @@
     border-radius: var(--radius-element);
   }
 
+  /* A row that picks something, not one that opens a submenu. */
+  .composer-menu-item:not([aria-haspopup], [aria-disabled='true'], [data-disabled='true']) {
+    cursor: pointer;
+  }
+
   .composer-menu-item:hover,
   .composer-menu-item:focus-visible,
-  .composer-menu-item[data-selected='true'] {
+  .composer-menu-item[data-selected='true'],
+  [data-submenu-open='true'] .composer-menu-item {
     --color-text-primary: var(--color-on-dark);
     --menu-detail-color: var(--color-on-dark);
     color: var(--color-on-dark);
-    background-color: var(--color-overlay-hover);
+    background-color: var(--color-overlay-pressed);
   }
 
   /* Tool-call groups carry their own `margin-block-start` from the library,
@@ -1451,7 +1470,7 @@
 .chat-scroll-button {
   display: flex;
   justify-content: center;
-  padding-block-end: var(--spacing-3);
+  padding-block-end: var(--spacing-1);
 }
 .chat-scroll-button[data-expanded='true'] > div {
   max-width: 200px;

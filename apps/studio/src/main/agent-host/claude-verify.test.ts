@@ -504,9 +504,9 @@ describe('the log line (ONL-2496)', () => {
     expect(line?.['api_error_status']).toBe(403);
     expect(line?.['terminal_reason']).toBe('api_error');
 
+    await flushLog();
     const file = readFileSync(join(root, 'logs', 'studio.log'), 'utf8');
     expect(file).toContain('gateway.corp:8443');
-    await flushLog();
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).not.toContain('gateway.corp');
     expect(bodies[0]).not.toContain('123456789012');
@@ -527,8 +527,8 @@ describe('the log line (ONL-2496)', () => {
     });
 
     expect(peekLinesForTesting().at(-1)?.['error_class']).toBe('executable_not_found');
-    expect(readFileSync(join(root, 'logs', 'studio.log'), 'utf8')).toContain('executable_not_found');
     await flushLog();
+    expect(readFileSync(join(root, 'logs', 'studio.log'), 'utf8')).toContain('executable_not_found');
     expect(bodies[0]).not.toContain('executable_not_found');
     expect(FILE_ONLY_KEYS.has('error_class')).toBe(true);
   });

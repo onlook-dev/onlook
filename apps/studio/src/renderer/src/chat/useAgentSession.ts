@@ -1,13 +1,11 @@
-import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   emptyState,
-  foldSessionState,
   type AgentConnection,
   type AgentCommandAcceptance,
   type ResumeMethod,
   type AgentSwitchEntry,
   type AgentSnapshot,
-  type AgentSnapshotRequest,
   type ClientCommand,
   type HarnessId,
   type InterruptCause,
@@ -21,89 +19,19 @@ import {
   type PermissionMode,
   type StudioEvent,
   type SuggestionSend,
-  type TranscriptItem,
 } from '@studio/events';
-import { appendEvents, applyGapFill, emptyBuffer, resetBuffer, type EventBuffer } from './eventBuffer.js';
 import { NO_LIVE_ERRORS, recordLiveError, type LiveErrors } from './limitCopy.js';
 import { log } from '../log.js';
 import { studio } from '../bridge.js';
+import { mirror } from '../mirror.js';
+import { readBounds } from './readBounds.js';
+import { SessionViewModel } from './sessionViewModel.js';
+import { visibleBatch } from './visibleBatch.js';
 
 const chatLog = log('chat');
 
-/** Comparing a still-streaming row per fold is O(response²) over a stream; the comparison starts once it settles. */
-function isStillStreamingRow(item: TranscriptItem): boolean {
-  return (
-    (item.kind === 'assistant-text' || item.kind === 'assistant-thinking') && item.isStreaming
-  );
-}
-
-function sameValue(previous: unknown, next: unknown): boolean {
-  if (Object.is(previous, next)) return true;
-  if (previous === null || next === null || typeof previous !== 'object' || typeof next !== 'object') {
-    return false;
-  }
-  if (Array.isArray(previous) || Array.isArray(next)) {
-    if (!Array.isArray(previous) || !Array.isArray(next) || previous.length !== next.length) return false;
-    for (let index = 0; index < previous.length; index++) {
-      if (!sameValue(previous[index], next[index])) return false;
-    }
-    return true;
-  }
-  const before = previous as Record<string, unknown>;
-  const after = next as Record<string, unknown>;
-  // An undefined value reads as an absent key, as the serialisation this replaced did: the fold clears a resolved permission by assigning `undefined` (ONL-2650).
-  // `JSON.parse` makes `__proto__` an own key, and reading it through the chain answers `Object.prototype`, equal to any empty object (ONL-2650).
-  let keys = 0;
-  for (const key in before) {
-    if (!Object.hasOwn(before, key)) continue;
-    const value = before[key];
-    if (value === undefined) continue;
-    if (!Object.hasOwn(after, key) || !sameValue(value, after[key])) return false;
-    keys++;
-  }
-  for (const key in after) {
-    if (!Object.hasOwn(after, key)) continue;
-    if (after[key] !== undefined) keys--;
-  }
-  return keys === 0;
-}
-
-function sameRow(previous: TranscriptItem, next: TranscriptItem): boolean {
-  switch (next.kind) {
-    // The arms carry no shape: a variant added to `TranscriptItem` fails to compile here (ONL-2650).
-    case 'welcome':
-    case 'user':
-    case 'assistant-text':
-    case 'assistant-thinking':
-    case 'tools':
-    case 'boundary':
-    case 'error':
-      return sameValue(previous, next);
-    default: {
-      const unhandled: never = next;
-      return unhandled;
-    }
-  }
-}
-
-export function keepTouchedFileIdentities(next: SessionState['touchedFiles'], previous: SessionState['touchedFiles']): SessionState['touchedFiles'] {
-  return sameValue(previous, next) ? previous : next;
-}
-
-export function keepRowIdentities(
-  items: readonly TranscriptItem[],
-  previous: ReadonlyMap<string, TranscriptItem>,
-): [TranscriptItem[], Map<string, TranscriptItem>] {
-  const next = new Map<string, TranscriptItem>();
-  const kept = items.map((item) => {
-    if (isStillStreamingRow(item)) return item;
-    const hit = previous.get(item.id);
-    const stable = hit !== undefined && sameRow(hit, item) ? hit : item;
-    next.set(item.id, stable);
-    return stable;
-  });
-  return [kept, next];
-}
+/** How long a transcript read may hold the rows behind it before they are released without it. */
+const SNAPSHOT_BOUND_MS = 2_000;
 
 export interface AgentSessionHandle {
   state: SessionState;
@@ -174,19 +102,10 @@ export function withLiveFacts(
     pen?: PenView;
     pause?: AgentPause;
     isForeign: boolean;
+    latestPromptAt?: number;
   },
-  events: readonly StudioEvent[] = [],
 ): SessionState {
-  let turnStartedAt = folded.turnStartedAt;
-  if (!live.isForeign && live.isStreaming && turnStartedAt === undefined) {
-    for (let index = events.length - 1; index >= 0; index--) {
-      const event = events[index];
-      if (event?.type === 'turn.started' || event?.type === 'message.user') {
-        turnStartedAt = event.ts;
-        break;
-      }
-    }
-  }
+  const turnStartedAt = folded.turnStartedAt ?? (!live.isForeign && live.isStreaming ? live.latestPromptAt : undefined);
   return {
     ...folded,
     isStreaming: live.isForeign ? false : live.isStreaming,
@@ -197,19 +116,10 @@ export function withLiveFacts(
   };
 }
 
-export async function readAnnouncedSession(
-  read: (req: AgentSnapshotRequest) => Promise<AgentSnapshot>,
-  held: EventBuffer,
-  sessionId: string,
-): Promise<(buffer: EventBuffer) => EventBuffer> {
-  const snapshot = await read({ sinceSeq: held.sessionId === sessionId ? held.lastSeq : 0 });
-  return (buffer) => applyGapFill(buffer, sessionId, snapshot.events);
-}
-
 export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   const liveErrors = useRef<LiveErrors>(NO_LIVE_ERRORS);
   const openedAt = useRef(Date.now());
-  const [buffer, setBuffer] = useState<EventBuffer>(emptyBuffer);
+  const [view, setView] = useState<{ state: SessionState; sessionId?: string; latestPromptAt?: number }>({ state: emptyState });
   const [connection, setConnection] = useState<AgentConnection>({ status: 'unknown' });
   // Host-owned, not derived from the fold: only the host knows it asked to stop and suppresses the straggler `stream_event`s after an interrupt.
   const [isStreaming, setIsStreaming] = useState(false);
@@ -220,59 +130,96 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   const [pen, setPen] = useState<PenView | undefined>(undefined);
   const [sessionCwd, setSessionCwd] = useState<string | undefined>(undefined);
 
-  // Read by the mount effect: a `useState` capture there is the mount-time value forever, and reading it inside the setState updater is impure under StrictMode.
-  const bufferRef = useRef(buffer);
   useEffect(() => {
-    bufferRef.current = buffer;
-  }, [buffer]);
-
-  // `resyncingFrom`, not `buffer.gap`, holds the one-ask-per-gap rule; the snapshot goes through `applyGapFill` because the missing events sit below the mark `appendEvents` drops at (ONL-2353).
-  const resyncingFrom = useRef<number | undefined>(undefined);
-  useEffect(() => {
-    const gap = buffer.gap;
-    if (gap === undefined || buffer.sessionId === undefined || resyncingFrom.current === gap.from) return;
-    resyncingFrom.current = gap.from;
-    const agentSessionId = buffer.sessionId;
-    chatLog.warn('transcript skipped events; resyncing', { agent_session_id: agentSessionId, from_seq: gap.from, to_seq: gap.to });
-    studio().telemetryEvent({ event: 'transcript_gap', properties: { agent_session_id: agentSessionId, from_seq: gap.from, to_seq: gap.to } });
-    void studio()
-      .agentSnapshot({ sinceSeq: gap.from })
-      .then((snapshot) => {
-        setBuffer((previous) => applyGapFill(previous, agentSessionId, snapshot.events));
-      })
-      .catch(() => {
-        setBuffer((previous) => applyGapFill(previous, agentSessionId, []));
-      })
-      .finally(() => {
-        resyncingFrom.current = undefined;
-      });
-  }, [buffer]);
-
-  useEffect(() => {
-    // The timer beside the rAF is load-bearing: a never-shown window may never service rAF.
+    // Shown until main says otherwise: a refused or slow presence read must leave the transcript flushing, never frozen.
+    let presence: 'shown' | 'hidden' | 'disposed' = 'shown';
+    const model = new SessionViewModel();
     const pending: StudioEvent[] = [];
-    let rafHandle: number | null = null;
-    let timerHandle: ReturnType<typeof setTimeout> | null = null;
-    const cancelScheduled = (): void => {
-      if (rafHandle !== null) cancelAnimationFrame(rafHandle);
-      if (timerHandle !== null) clearTimeout(timerHandle);
-      rafHandle = null;
-      timerHandle = null;
+    const answers: (() => void)[] = [];
+    const reads = new Map<number, Promise<AgentSnapshot | undefined>>();
+    const bounds = readBounds({
+      delay: (callback, ms) => setTimeout(callback, ms),
+      clear: (id) => clearTimeout(id),
+    }, SNAPSHOT_BOUND_MS);
+    const publish = (): void => {
+      setView((previous) => previous.state === model.state && previous.sessionId === model.sessionId
+        ? previous
+        : { state: model.state, sessionId: model.sessionId, latestPromptAt: model.latestPromptAt });
     };
     const flush = (): void => {
-      cancelScheduled();
       const batch = pending.splice(0, pending.length);
-      setBuffer((previous) => appendEvents(previous, batch));
+      const gap = model.append(batch);
+      if (gap !== undefined) {
+        // A session whose first delivered event is not its first reads its prefix the same way, but it is no hole: `transcript_gap` counts only events main had and the renderer lost (ONL-2353).
+        if (gap.sinceSeq > 0) {
+          chatLog.warn('transcript skipped events; resyncing', { agent_session_id: model.sessionId, from_seq: gap.sinceSeq });
+          studio().telemetryEvent({ event: 'transcript_gap', properties: { agent_session_id: model.sessionId ?? '', from_seq: gap.sinceSeq, to_seq: batch.at(-1)?.seq ?? gap.sinceSeq } });
+        }
+        void read(gap);
+      }
+      for (const answer of answers.splice(0)) answer();
+      publish();
+    };
+    const scheduler = visibleBatch({
+      hidden: () => presence !== 'shown' || document.hidden,
+      request: (callback) => requestAnimationFrame(callback),
+      cancel: (id) => cancelAnimationFrame(id),
+      delay: (callback) => setTimeout(callback, 50),
+      clear: (id) => clearTimeout(id),
+    }, flush);
+    document.addEventListener('visibilitychange', scheduler.visibilityChanged);
+    const onScreen = mirror({
+      name: ['chat', 'tab presence read'],
+      read: async () => await studio().tabOnScreen(),
+      subscribe: (listener) => studio().onTabOnScreen(listener),
+      // `isShown`, not `isOnScreen`: an unfocused window still draws its Tab, and a transcript that stopped there would freeze in view (ONL-3440).
+      apply: ({ isShown }) => {
+        if (presence === 'disposed') return;
+        const next = isShown ? 'shown' : 'hidden';
+        if (presence === next) return;
+        presence = next;
+        scheduler.visibilityChanged();
+      },
+    });
+    const read = (request: ReturnType<SessionViewModel['read']>): Promise<AgentSnapshot | undefined> => {
+      const held = reads.get(request.id);
+      if (held !== undefined) return held;
+      // Armed beside the call, never in front of it, so an answered read is applied on its own tick (ONL-3440).
+      bounds.arm(request.id, () => {
+        if (disposed || !reads.has(request.id)) return;
+        reads.delete(request.id);
+        answers.push(() => { model.finish(request); });
+        scheduler.schedule();
+      });
+      const promise = (async (): Promise<AgentSnapshot | undefined> => {
+      try {
+        const snapshot = await studio().agentSnapshot({ sinceSeq: request.sinceSeq });
+        bounds.settle(request.id);
+        if (disposed) return undefined;
+        answers.push(() => {
+          reads.delete(request.id);
+          const completed = model.finish(request, snapshot);
+          if (completed.phase === 'reading') void read(completed.request);
+        });
+        scheduler.schedule();
+        return snapshot;
+      } catch {
+        bounds.settle(request.id);
+        if (!disposed) {
+          answers.push(() => { reads.delete(request.id); model.finish(request); });
+          scheduler.schedule();
+        }
+        return undefined;
+      }
+      })();
+      reads.set(request.id, promise);
+      return promise;
     };
 
-    // Subscribed before the snapshot: overlap is deduped by `appendEvents`, a hole is not recoverable.
     const offEvent = studio().onAgentEvent((event) => {
       liveErrors.current = recordLiveError(liveErrors.current, event, openedAt.current);
       pending.push(event);
-      if (rafHandle === null && timerHandle === null) {
-        rafHandle = requestAnimationFrame(flush);
-        timerHandle = setTimeout(flush, 50);
-      }
+      scheduler.schedule();
     });
     // `disposed`: StrictMode reruns this effect on the same instance, so a dead pass's late snapshot would write through still-live setters.
     const heard = { streaming: false, connection: false, session: false };
@@ -300,33 +247,26 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       heard.session = true;
       const announcement = ++announcementRevision;
       const connectionAtRead = connectionRevision;
-      const held = bufferRef.current;
-      // Drained before the reset: a queued old-session event applied after it re-adopts the dead session.
-      flush();
-      setBuffer((previous) => resetBuffer(previous, sessionId));
+      if (model.sessionId !== sessionId) { pending.length = 0; reads.clear(); }
+      model.reset(sessionId);
+      scheduler.schedule();
       setSessionCwd(cwd);
       announcedConnectionPending = sessionId !== undefined;
       if (sessionId === undefined) return;
       // A live session re-announced after the mount read sends no rows of its own (ONL-2456).
-      void readAnnouncedSession(async (req) => {
-        const snapshot = await studio().agentSnapshot(req);
-        if (!disposed && announcement === announcementRevision && connectionAtRead === connectionRevision && snapshot.sessionId === sessionId) {
+      void read(model.read()).then((snapshot) => {
+        if (snapshot && !disposed && announcement === announcementRevision && connectionAtRead === connectionRevision && snapshot.sessionId === sessionId) {
           heard.connection = true;
           setConnection(snapshot.connection);
         }
         if (announcement === announcementRevision) announcedConnectionPending = false;
-        return snapshot;
-      }, held, sessionId).then((fill) => {
-        if (!disposed) setBuffer(fill);
       });
     });
 
-    void studio()
-      .agentSnapshot({ sinceSeq: bufferRef.current.lastSeq })
+    void read(model.read())
       .then((snapshot) => {
-        if (disposed) return;
-        setBuffer((previous) => appendEvents(previous, snapshot.events));
-        if (!heard.streaming) {
+        if (disposed || snapshot === undefined) return;
+        if (!heard.streaming && announcementRevision === 0) {
           setIsStreaming(snapshot.isStreaming);
           setMidTurn(snapshot.midTurn);
           setPause((previous) =>
@@ -352,8 +292,14 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       offState();
       offConnection();
       offSession();
-      cancelScheduled();
+      presence = 'disposed';
+      onScreen.stop();
+      scheduler.dispose();
+      document.removeEventListener('visibilitychange', scheduler.visibilityChanged);
       pending.length = 0;
+      answers.length = 0;
+      reads.clear();
+      bounds.dispose();
     };
   }, []);
 
@@ -363,22 +309,8 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
     [],
   );
 
-  const itemCacheRef = useRef(new Map<string, TranscriptItem>());
-  const fileCacheRef = useRef(emptyState.touchedFiles);
-
   const isForeign = isForeignSession({ expectedCwd, sessionCwd });
-
-  const [foldedState, itemCache] = useMemo<
-    [SessionState, Map<string, TranscriptItem>]
-  >(() => {
-    if (isForeign || buffer.events.length === 0) {
-      return [emptyState, new Map()];
-    }
-    const folded = foldSessionState(buffer.events);
-    const [items, next] = keepRowIdentities(folded.items, itemCacheRef.current);
-    const touchedFiles = keepTouchedFileIdentities(folded.touchedFiles, fileCacheRef.current);
-    return [{ ...folded, items, touchedFiles }, next];
-  }, [buffer, isForeign]);
+  const foldedState = isForeign ? emptyState : view.state;
 
   const reportedUnknown = useRef<{ sessionId: string | undefined; types: Set<string> }>({ sessionId: undefined, types: new Set() });
   useEffect(() => {
@@ -398,15 +330,9 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   }, [foldedState.unknownEventTypes, foldedState.sessionId]);
 
   const state = useMemo<SessionState>(
-    () => withLiveFacts(foldedState, { isStreaming, midTurn, pen, pause, isForeign }, buffer.events),
-    [foldedState, isStreaming, midTurn, pen, pause, isForeign, buffer.events],
+    () => withLiveFacts(foldedState, { isStreaming, midTurn, pen, pause, isForeign, latestPromptAt: view.latestPromptAt }),
+    [foldedState, isStreaming, midTurn, pen, pause, isForeign, view.latestPromptAt],
   );
-
-  // `useInsertionEffect` runs in commit before anything reads the ref; `useEffect` flushes after paint and a render in between reads the previous fold's map.
-  useInsertionEffect(() => {
-    itemCacheRef.current = itemCache;
-    fileCacheRef.current = foldedState.touchedFiles;
-  }, [itemCache, foldedState.touchedFiles]);
 
   const send = useCallback(
     (text: string, attachments?: PromptAttachment[], context?: string, options?: { answersQuestion?: boolean; suggestion?: SuggestionSend; resends?: 'suggestion' }) =>
@@ -466,7 +392,7 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       connection,
       liveErrors: liveErrors.current,
       sessionCwd,
-      ...(buffer.sessionId === undefined ? {} : { announcedSessionId: buffer.sessionId }),
+      ...(view.sessionId === undefined ? {} : { announcedSessionId: view.sessionId }),
       send,
       interrupt,
       dismissQuestion,
@@ -479,6 +405,6 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       setEffort,
       setPermissionMode,
     }),
-    [state, connection, sessionCwd, buffer.sessionId, send, interrupt, resume, newChat, switchAgent, respond, startSession, setModel, setEffort, setPermissionMode],
+    [state, connection, sessionCwd, view.sessionId, send, interrupt, resume, newChat, switchAgent, respond, startSession, setModel, setEffort, setPermissionMode],
   );
 }

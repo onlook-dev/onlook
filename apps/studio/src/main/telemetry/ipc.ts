@@ -1,6 +1,7 @@
 // A compromised renderer is not bound by the type: every value is re-checked and dropped silently (an explained rejection helps the probe), and properties are picked field by field, since a spread lets a smuggled path cross the `events.ts` guardrail.
 
 import { handle, on } from '../ipc/bridge.js';
+import { gpuTelemetry } from './gpu.js';
 import { registerTelemetryRequestGuard } from './renderer-requests.js';
 import {
   ARTIFACT_EXPORT_BATCH_OUTCOMES,
@@ -38,7 +39,6 @@ import {
   CHAT_TYPING_COUNTS,
   INTERACTION_INPUTS,
   INTERACTION_SURFACES,
-  SCRIPT_CATEGORIES,
   SLOW_INTERACTION_COUNTS,
   type CanvasPanSummary,
   type ChatTypingSummary,
@@ -194,14 +194,14 @@ function typingSummary(properties: unknown): ChatTypingSummary | undefined {
 
 function slowInteraction(properties: unknown): SlowInteraction | undefined {
   if (!isRecord(properties)) return undefined;
-  const { surface, input, top_script, agent_busy, other_tab_agent_busy, replay_recording } = properties;
-  if (!oneOf(INTERACTION_SURFACES, surface) || !oneOf(INTERACTION_INPUTS, input) || !oneOf(SCRIPT_CATEGORIES, top_script)) {
+  const { surface, input, agent_busy, other_tab_agent_busy, replay_recording } = properties;
+  if (!oneOf(INTERACTION_SURFACES, surface) || !oneOf(INTERACTION_INPUTS, input)) {
     return undefined;
   }
   if (typeof agent_busy !== 'boolean' || typeof other_tab_agent_busy !== 'boolean' || typeof replay_recording !== 'boolean') return undefined;
   const counts = pickCounts(properties, SLOW_INTERACTION_COUNTS);
   if (counts === undefined) return undefined;
-  return { ...counts, surface, input, top_script, agent_busy, other_tab_agent_busy, replay_recording };
+  return { ...counts, surface, input, agent_busy, other_tab_agent_busy, replay_recording };
 }
 
 function panSummary(properties: unknown): CanvasPanSummary | undefined {
@@ -826,7 +826,7 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
     }
     case 'canvas_pan_measured': {
       const summary = panSummary(payload.properties);
-      if (summary !== undefined) capture('canvas_pan_measured', summary);
+      if (summary !== undefined) capture('canvas_pan_measured', { ...summary, ...gpuTelemetry.snapshot(summary.window_ms) });
       return;
     }
     case 'rate_limit_card_shown': {

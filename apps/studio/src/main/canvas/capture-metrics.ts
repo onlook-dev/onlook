@@ -12,6 +12,8 @@ export function frameCaptureFailureReason(reason: string): FailureReason {
   if (reason.includes('which the canvas is not showing')) return 'off-page';
   if (reason.includes('has no live page') || reason.includes('page went away before the command ran')) return 'missing-page';
   if (reason.startsWith('FRAME_CAPTURE_TIMEOUT:')) return 'timeout';
+  if (reason.startsWith('FRAME_CAPTURE_CANCELLED:')) return 'fresh-cancelled';
+  if (reason.startsWith('FRAME_CAPTURE_BUSY:')) return 'fresh-busy';
   if (reason.startsWith('FRAME_VIEW_BUSY:')) return 'view-busy';
   if (reason.startsWith('FRAME_VIEW_LATE:')) return 'view-late';
   if (reason.startsWith('FRAME_PAGE_CHANGED:')) return 'page-changed';
@@ -44,6 +46,9 @@ export async function measureFrameCapture(
       stalled_step: revealed.stalledStep ?? 'none',
       freeze_ms: revealed.freezeMs ?? 0,
       move_answered_late: revealed.moveAnsweredLate ?? false,
+      paint_attempts: revealed.attempts ?? 0,
+      undrawn_attempts: revealed.undrawnAttempts ?? 0,
+      paint_ms: revealed.paintMs ?? 0,
     };
     capture('frame_capture_completed', properties);
     log('canvas').info('capture_frame completed', properties);

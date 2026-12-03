@@ -8,15 +8,17 @@ import { readIdentity, resetIdentityCache, writeIdentity } from '../identity/sto
 import { createFakeProvider } from './provider-fake.js';
 
 let resets = 0;
+let focuses = 0;
+let restores = 0;
 const snapshots: OnlookState[] = [];
 const announced: StudioIdentity[] = [];
 const provider = createFakeProvider();
 const handlers = new Map<string, Parameters<typeof ipcMain.handle>[1]>();
 const registration = spyOn(ipcMain, 'handle').mockImplementation((channel, handler) => { handlers.set(channel, handler); });
 const originalFocus = app.focus;
-app.focus = () => {};
+app.focus = () => { focuses += 1; };
 mock.module('@onlook/cloud-provider', () => provider.module);
-mock.module('../window/host.js', () => ({ everyRenderer: () => [], restoreAllMinimized: () => {} }));
+mock.module('../window/host.js', () => ({ everyRenderer: () => [], restoreAllMinimized: () => { restores += 1; } }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: (channel: string, payload: unknown) => {
   if (channel === IPC_EMIT.onlookState) snapshots.push(payload as OnlookState);
   if (channel === IPC_EMIT.authChanged) announced.push(payload as StudioIdentity);
@@ -41,7 +43,9 @@ afterAll(() => {
 test('sign-out and deletion supersede a pending sign-in first, and a deletion confirmed for one session epoch cannot act on another', async () => {
   process.env['STUDIO_STATE_ROOT'] = root;
   resetIdentityCache();
-  const { initializeOnlook, registerOnlookHandlers, disposeOnlook } = await import('./index.js');
+  const { initializeOnlook, registerOnlookHandlers, disposeOnlook, onAccountSessionChanged } = await import('./index.js');
+  let sessionChanges = 0;
+  const unsubscribeSession = onAccountSessionChanged(() => { sessionChanges += 1; });
   const { completeBrowserSignIn } = await import('../identity/ipc.js');
   const ask = async (channel: string, argument?: unknown) => handlers.get(channel)!({} as Electron.IpcMainInvokeEvent, argument);
   const state = async () => await ask(IPC_INVOKE.onlookState) as OnlookState;
@@ -62,13 +66,29 @@ test('sign-out and deletion supersede a pending sign-in first, and a deletion co
 
     provider.signInResult = { email: 'designer@onlook.test', source: 'provider', subject: 'first-user' };
     expect(await ask(IPC_INVOKE.onlookSignIn, 'email')).toEqual({ ok: true });
+    expect(focuses).toBe(1);
+    expect(restores).toBe(1);
     expect(announced).toEqual([{ email: 'designer@onlook.test', source: 'provider', subject: 'first-user' }]);
     const original = await state();
     expect(original.session).toBe('signed-in');
     expect(original.sessionEpoch).not.toBe(before.sessionEpoch);
+    const signedInChanges = sessionChanges;
+    expect(signedInChanges).toBeGreaterThan(0);
     // A rotated credential is the same session.
     provider.setSession(true);
     expect((await state()).sessionEpoch).toBe(original.sessionEpoch);
+    expect(sessionChanges).toBe(signedInChanges);
+
+    provider.sessions.length = 0;
+    completeBrowserSignIn({ email: 'updated@onlook.test', source: 'provider', subject: 'first-user' });
+    expect(provider.sessions).toEqual([]);
+    expect((await state()).sessionEpoch).toBe(original.sessionEpoch);
+    expect(sessionChanges).toBe(signedInChanges);
+    expect((await state()).profile?.email).toBe('updated@onlook.test');
+    provider.setSession(true);
+    expect(provider.sessions).toEqual([]);
+    expect(focuses).toBe(1);
+    expect(restores).toBe(1);
 
     provider.calls.length = 0;
     expect(await ask(IPC_INVOKE.onlookSignOut)).toEqual({ ok: true });
@@ -79,6 +99,8 @@ test('sign-out and deletion supersede a pending sign-in first, and a deletion co
     expect(readIdentity()).toBeNull();
     expect(resets).toBe(1);
     expect((await state()).session).toBe('signed-out');
+    expect(sessionChanges).toBeGreaterThan(signedInChanges);
+    unsubscribeSession();
 
     const enriching = writeIdentity({ email: 'legacy@onlook.test', source: 'provider' });
     provider.setSession(true);

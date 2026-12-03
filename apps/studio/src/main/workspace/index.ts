@@ -1,6 +1,8 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { handle } from '../ipc/bridge.js';
+import { checkWslTools } from '../env/wsl-tools.js';
+import { wslProject } from '../env/wsl.js';
 import {
   IPC_EMIT,
   IPC_INVOKE,
@@ -27,7 +29,7 @@ import { capture, workspaceTelemetryProperties } from '../telemetry/index.js';
 import { captureError } from '../errors/index.js';
 import { log } from '../log/index.js';
 import { beginCreation } from '../github-import/telemetry.js';
-import { judgeWorktreeHead } from './head-check.js';
+import { judgeWorktreeHead, worktreeHeadError } from './head-check.js';
 import { initCopiedSource, planCopiedWorkspace, rollbackCopied } from './copy.js';
 import { copyGitFailure } from './creation-failure.js';
 import { copyEnvFiles } from './env-files.js';
@@ -45,7 +47,7 @@ import {
   removeWorktree,
   repoRoot,
   resolveBaseRef,
-  resolveCommit,
+  readCommit,
   resolveLocalBaseRef,
   worktreeHead,
   type GitResult,
@@ -64,6 +66,7 @@ import {
   heldWorkspaceAt,
   listWorkspaces,
   projectAt,
+  refreshWorkspaceAvailability,
   renameWorkspace,
   reorderWorkspaces,
   setProjectArchived,
@@ -77,6 +80,16 @@ const logger = log('workspace');
 
 // Inspects and creates nothing, so every refusal lands before anything is touched (ONL-1829).
 export async function planWorkspace(sourcePath: string): Promise<WorkspacePlan> {
+  try {
+    await checkWslTools(sourcePath, ['git', 'node']);
+    return await planWorkspaceInRuntime(sourcePath);
+  } catch (error) {
+    if (wslProject(sourcePath) === undefined) throw error;
+    return { kind: 'refused', reason: 'runtime-unavailable', detail: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+async function planWorkspaceInRuntime(sourcePath: string): Promise<WorkspacePlan> {
   beginCreation(sourcePath, 'folder');
   const blankSibling = planBlankSibling(sourcePath);
   if (blankSibling !== undefined) return blankSibling;
@@ -146,7 +159,7 @@ async function proposeName(
   for (let attempt = 0; attempt < NAME_ATTEMPTS; attempt += 1) {
     const workspaceName = generateWorkspaceName();
     const branchName = `${handle}/${workspaceName}`;
-    const workspacePath = workspacePathFor(repoIdentity, workspaceName);
+    const workspacePath = workspacePathFor(repoIdentity, workspaceName, root);
     if (existsSync(workspacePath)) continue;
     if (await branchExists(root, branchName)) continue;
     return { workspaceName, branchName, workspacePath };
@@ -186,7 +199,7 @@ export async function createWorkspaceFromPlan(
   onCutFailed?: (result: GitResult) => void,
 ): Promise<WorkspaceCreateResult> {
   // Resolved before the add: the ref can move while it runs.
-  const expectedCommit = await resolveCommit(plan.sourceRepoRoot, plan.baseRef);
+  const expectedCommit = await readCommit(plan.sourceRepoRoot, plan.baseRef);
 
   const added = await addWorktree({
     root: plan.sourceRepoRoot,
@@ -200,9 +213,9 @@ export async function createWorkspaceFromPlan(
     // `worktree add` propagates a failing `post-checkout` hook's code, so a non-zero exit can sit on a complete worktree (ONL-1871); a timed-out hook leaves contents nobody can vouch for.
     const healthy =
       !added.timedOut &&
-      expectedCommit !== undefined &&
+      expectedCommit.kind === 'read' &&
       existsSync(plan.workspacePath) &&
-      (await worktreeHead(plan.workspacePath)) === expectedCommit;
+      (await worktreeHead(plan.workspacePath)) === expectedCommit.commit;
 
     if (!healthy) {
       await removeWorktree(plan.sourceRepoRoot, plan.workspacePath);
@@ -223,18 +236,19 @@ export async function createWorkspaceFromPlan(
   // Runs on the success path too; a mismatch is recorded as ours and the user's flow continues (ONL-2351).
   const judged = judgeWorktreeHead({
     expectedCommit,
-    actualHead: await worktreeHead(plan.workspacePath),
+    actualHead: await readCommit(plan.workspacePath, 'HEAD'),
     baseRefSource: plan.baseRefSource,
   });
   const workspaceTelemetry = workspaceTelemetryProperties(plan.repoIdentity);
   logger.info('worktree cut', { project_id: workspaceTelemetry.project_id, ...judged });
   capture('workspace_created', { ...workspaceTelemetry, ...judged });
-  if (!judged.head_matches) {
-    captureError(new Error(`worktree head does not match the ${judged.base_kind} base`), {
+  const headError = worktreeHeadError(judged);
+  if (headError !== undefined) {
+    captureError(headError, {
       owner: 'ours',
       subsystem: 'workspace',
       ...workspaceTelemetry,
-      base_kind: judged.base_kind,
+      ...judged,
     });
   }
 
@@ -275,11 +289,13 @@ export function noteWorkspaceOpened(path: string): void {
 }
 
 // Starts nothing: a session started here is a second door into `session.start`, past `agent-host`'s isolation guard.
-async function openProject(req: OpenProjectRequest): Promise<OpenProjectResult> {
+async function openProject(req: OpenProjectRequest, focusExisting: () => boolean): Promise<OpenProjectResult> {
   // Refused while its teardown runs: an open that completed mid-removal would leave a tab on a deleted path (ONL-2315).
   if (isRemovingProject(req.workspacePath)) return { ok: false, reason: 'removing' };
   const resolved = projectAt(req.workspacePath);
+  void refreshWorkspaceAvailability().then((changed) => { if (changed) broadcastWorkspacesChanged(); });
   if (!resolved.ok) return resolved;
+  if (!req.background && focusExisting()) return { ok: true, focused: true };
   const presentation = await canvasPresentationFor(req.workspacePath);
   return { ok: true, workspace: resolved.workspace, ...presentation };
 }
@@ -294,7 +310,7 @@ function setArchived(req: SetArchivedRequest): void {
 // The imported row leaves the list here, not in `import.ts`, which owns the one registry write and no channel (ONL-2522).
 async function importWorktree(req: ProjectImportRequest): Promise<ProjectImportOutcome> {
   const result = await importWorktreeAt(req.handle, req.entryPoint);
-  if (!result.ok) return { ok: false, reason: result.reason };
+  if (!result.ok) return result;
   broadcastToRenderers(IPC_EMIT.discoveredWorktreesChanged, await discoveredWorktrees());
   return { ok: true };
 }
@@ -309,9 +325,10 @@ function rename(req: RenameRequest): void {
 }
 
 export function registerWorkspaceHandlers(tabs: {
+  focusOpen(viewId: number, workspacePath: string): boolean;
   reserveOpen(viewId: number, workspacePath: string): boolean;
   releaseOpen(viewId: number, workspacePath: string): void;
-} = { reserveOpen: () => true, releaseOpen: () => {} }): void {
+} = { focusOpen: () => false, reserveOpen: () => true, releaseOpen: () => {} }): void {
   installSetupProofHook();
   handle(IPC_INVOKE.workspacePlan, async (_event, req: WorkspacePlanRequest) => {
     const plan = await planWorkspace(req.sourcePath);
@@ -326,8 +343,8 @@ export function registerWorkspaceHandlers(tabs: {
   handle(IPC_INVOKE.openProject, async (event, req: OpenProjectRequest) => {
     if (!tabs.reserveOpen(event.sender.id, req.workspacePath)) return { ok: false, reason: 'at-limit' } as const;
     try {
-      const result = await openProject(req);
-      if (!result.ok) tabs.releaseOpen(event.sender.id, req.workspacePath);
+      const result = await openProject(req, () => tabs.focusOpen(event.sender.id, req.workspacePath));
+      if (!result.ok || 'focused' in result) tabs.releaseOpen(event.sender.id, req.workspacePath);
       return result;
     } catch (error) {
       tabs.releaseOpen(event.sender.id, req.workspacePath);

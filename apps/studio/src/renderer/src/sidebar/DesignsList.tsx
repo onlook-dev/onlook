@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
@@ -10,12 +10,11 @@ import { CORNER_FOOTPRINT } from '../canvas/cornerPlacement.js';
 import { artifactAccentAttrs } from '../canvas/artifactAccent.js';
 import { CanvasNodeMenu } from '../canvas/menu/CanvasNodeMenu.jsx';
 import { focusedFrameId } from '../canvas/elementPicking.js';
-import type { CanvasFlowNode } from '../canvas/model.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { telemetryProjectFields } from '../workspace/store.js';
 import { t } from '@studio/i18n';
-import { designRowFacts, designRowGlyph, type DesignRowFacts } from './designRow.js';
-import { designTreeRows, isReorderableRow } from './designTree.js';
+import { designRowEmptyName, designRowGlyph, type DesignRowFacts } from './designRow.js';
+import { createDesignsProjectionSelector, type DesignListRow } from './designsProjection.js';
 import { canvasNodeLabeller } from '../nodeLabel.js';
 import { useArtifactListing } from '../canvas/artifact/listing.js';
 import { dropMarkFor, orderForDrop } from './designOrder.js';
@@ -38,6 +37,7 @@ import {
   SELECTED_INK,
 } from '../panels/rowGeometry.js';
 import { studio } from '../bridge.js';
+import { useLatestRef } from '../useLatestRef.js';
 import './sidebar.css';
 
 // The row is hand-stacked: the library's nav rows are 28/32/36 against this design's 23, a gap for the design-system owner (ONL-2486).
@@ -90,6 +90,9 @@ const ROW_WORKING_PULSE = `
 }
 `;
 
+/** How far the glyph pulls in toward the caret, out of the gap the row would otherwise leave. */
+const CARET_TUCK = 4;
+
 /** The caret beside a Section row, not inside it: a row is a `<button>`, which may not hold another one. */
 function RowCaret({ id, isOpen, depth, isSelected }: {
   id: string;
@@ -100,6 +103,7 @@ function RowCaret({ id, isOpen, depth, isSelected }: {
 }): React.JSX.Element {
   const toggleSectionClosed = useCanvasStore((state) => state.toggleSectionClosed);
   const hoverNode = useCanvasStore((state) => state.hoverNode);
+  const isHighlighted = useCanvasStore((state) => state.hoveredNodeId === id);
   return (
     <button
       type="button"
@@ -125,7 +129,7 @@ function RowCaret({ id, isOpen, depth, isSelected }: {
         appearance: 'none', border: 0, background: 'transparent', padding: 0, margin: 0,
         width: ROW_CARET_BOX, height: ROW_CARET_BOX,
         display: 'grid', placeItems: 'center', cursor: 'pointer',
-        color: isSelected ? SELECTED_INK : 'var(--color-text-secondary)',
+        color: isSelected ? SELECTED_INK : isHighlighted ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
       }}
     >
       <Icon
@@ -260,7 +264,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
       } as React.CSSProperties}
     >
       {/* The caret's box, held open whether or not this row has one, so every glyph in the list sits on one line; a list with no caret in it reserves nothing (ONL-2661). */}
-      {reservesCaret && <span aria-hidden style={{ width: ROW_CARET_BOX, flexShrink: 0 }} />}
+      {reservesCaret && <span aria-hidden style={{ width: ROW_CARET_BOX - CARET_TUCK, flexShrink: 0 }} />}
       <Icon
         icon={designRowGlyph(facts)}
         color="inherit"
@@ -274,6 +278,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
           label={t('sidebar.frame.renameLabel')}
           name={facts.kind === 'artifact' ? label : facts.name}
           testId="sidebar-frame-rename"
+          emptyName={designRowEmptyName(facts)}
           onCommit={(name) => {
             // An artifact's row renames the artifact, the one name it shows (ONL-2593).
             if (facts.kind === 'artifact') {
@@ -325,38 +330,71 @@ function DesignsEmptyState(): React.JSX.Element {
   );
 }
 
+const MemoDesignRow = memo(DesignRow);
+
+const DesignListItem = memo(function DesignListItem({ row, label, phase, reservesCaret, isDragging, dropEdge, isAtListEnd, beginDrag }: {
+  row: DesignListRow;
+  label: string;
+  phase: number;
+  reservesCaret: boolean;
+  isDragging: boolean;
+  dropEdge: 'before' | 'after' | null;
+  isAtListEnd: boolean;
+  beginDrag: (id: string, event: React.PointerEvent) => void;
+}): React.JSX.Element {
+  const isDragSource = row.dropIndex !== -1;
+  return (
+    <CanvasNodeMenu nodeId={row.id}>
+      <div
+        {...(isDragSource ? { 'data-design-row': row.id } : {})}
+        data-row-selected={row.isSelected ? 'true' : undefined}
+        style={{ position: 'relative', userSelect: 'none', opacity: isDragging ? 0.5 : 1 }}
+        onPointerDown={(event) => {
+          if (isDragSource) beginDrag(row.id, event);
+        }}
+      >
+        <MemoDesignRow
+          id={row.id}
+          facts={row.facts}
+          label={label}
+          isSelected={row.isSelected}
+          isWorking={row.isWorking}
+          phase={phase}
+          depth={row.depth}
+          reservesCaret={reservesCaret}
+        />
+        {row.hasChildren && (
+          <RowCaret id={row.id} isOpen={row.isOpen} depth={row.depth} isSelected={row.isSelected} />
+        )}
+        {dropEdge === null ? null : <DropLine edge={dropEdge} isAtListEnd={isAtListEnd} />}
+      </div>
+    </CanvasNodeMenu>
+  );
+});
+
 /** The current page's objects: the top level front first, each Section followed by what it holds (ONL-2488, ONL-2661). */
 export function DesignsList(): React.JSX.Element {
-  const frames = useCanvasStore((state) => state.nodes);
+  const selectDesigns = useMemo(() => createDesignsProjectionSelector(), []);
+  const { rows, stack, reservesCaret, selectedId } = useCanvasStore(selectDesigns);
   const artifacts = useArtifactListing((state) => state.records);
   const artifactTitles = useMemo(() => new Map((artifacts ?? []).map((artifact) => [artifact.id, artifact.title])), [artifacts]);
   /** The designs list has scrolled — the heading's hairline turns on. */
   const [isScrolled, setIsScrolled] = useState(false);
   const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const closedSectionIds = useCanvasStore((state) => state.closedSectionIds);
-  const closed = useMemo(() => new Set(closedSectionIds), [closedSectionIds]);
-  // The canvas paints later nodes above; the list reads like a layers panel, front first.
-  const frontFirst = [...frames].sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0));
-  const tree = designTreeRows(frontFirst, closed);
-  const rows = tree.map((row) => ({ ...row, facts: designRowFacts(row.node) }));
-  /* One answer for the whole list: a Project with no Section pays no indent for one, on any build (ONL-2661). */
-  const reservesCaret = rows.some((row) => row.hasChildren);
   const labelOf = canvasNodeLabeller(rows.map((row) => row.facts), t, artifactTitles);
   const reorderFrame = useCanvasStore((state) => state.reorderFrame);
-  const docNodes = useCanvasStore((state) => state.doc?.nodes);
-  /* The stack a drop reads: top-level objects alone — a Section sorts last on the document's highest `order`, which would make the sequence non-monotone. */
-  const reorderable: CanvasFlowNode[] = [];
-  for (const row of tree) if (isReorderableRow(row)) reorderable.push(row.node);
-  const stack = reorderable.map((node) => ({ id: node.id, order: docNodes?.[node.id]?.order ?? 0 }));
   const drag = useRowDrag(scrollerRef, DESIGN_ROW_SELECTOR, (id, index) => {
     const order = orderForDrop(stack, id, index);
     if (order === null) return;
     reorderFrame(id, order);
     studio().telemetryEvent({ event: 'frame_reordered', properties: telemetryProjectFields() });
   });
+  const beginDragRef = useLatestRef(drag.begin);
+  const beginDrag = useCallback((id: string, event: React.PointerEvent) => {
+    beginDragRef.current(id, event);
+  }, [beginDragRef]);
 
   /* Keyed on the selected id alone: a re-render from hover, rename or a node moving must not yank a scroll the user is doing by hand. */
-  const selectedId = frames.find((frame) => frame.selected === true)?.id ?? null;
   useEffect(() => {
     if (selectedId === null) return;
     /* Astryx's layout primitives do not promise to forward a ref, so a dropped one must not make this silently do nothing. */
@@ -397,7 +435,7 @@ export function DesignsList(): React.JSX.Element {
           {t('sidebar.designs')}
         </Text>
       </HStack>
-      {frames.length === 0 ? (
+      {rows.length === 0 ? (
         <DesignsEmptyState />
       ) : (
         <VStack
@@ -418,56 +456,32 @@ export function DesignsList(): React.JSX.Element {
             setIsScrolled(e.currentTarget.scrollTop > 0);
           }}
         >
-          {rows.map(({ node: frame, facts, depth, hasChildren }, index) => {
+          {rows.map((row, index) => {
             /* The gap a Section's contents span belongs to the top-level row below them. */
-            const dropRow = reorderable.indexOf(frame);
+            const dropRow = row.dropIndex;
             const isDragSource = dropRow !== -1;
             // Always drawn while dragging, at the gap nearest the pointer — even the dragged row's own, where the drop is no move.
             const mark =
               drag.drag === null || !isDragSource
                 ? null
-                : dropMarkFor(drag.drag.index, dropRow, reorderable.length);
+                : dropMarkFor(drag.drag.index, dropRow, stack.length);
             /* `isAtListEnd` is the scroller's own edge, which a Section's rows sit past, so it reads the rendered list and not the reorderable one. */
             const dropMark =
               mark === null
                 ? null
                 : { ...mark, isAtListEnd: mark.edge === 'before' ? index === 0 : index === rows.length - 1 };
             return (
-              // The node's own menu, so a row and its node cannot offer different verbs (ONL-2486).
-              <CanvasNodeMenu key={frame.id} nodeId={frame.id}>
-                <div
-                  {...(isDragSource ? { 'data-design-row': frame.id } : {})}
-                  data-row-selected={frame.selected === true ? 'true' : undefined}
-                  style={{
-                    position: 'relative',
-                    userSelect: 'none',
-                    opacity: drag.drag?.id === frame.id ? 0.5 : 1,
-                  }}
-                  onPointerDown={(event) => {
-                    if (isDragSource) drag.begin(frame.id, event);
-                  }}
-                >
-                  <DesignRow
-                    id={frame.id}
-                    facts={facts}
-                    label={labelOf(facts)}
-                    isSelected={frame.selected === true}
-                    isWorking={frame.data.working === true}
-                    phase={index}
-                    depth={depth}
-                    reservesCaret={reservesCaret}
-                  />
-                  {hasChildren && (
-                    <RowCaret
-                      id={frame.id}
-                      isOpen={!closed.has(frame.id)}
-                      depth={depth}
-                      isSelected={frame.selected === true}
-                    />
-                  )}
-                  {dropMark === null ? null : <DropLine edge={dropMark.edge} isAtListEnd={dropMark.isAtListEnd} />}
-                </div>
-              </CanvasNodeMenu>
+              <DesignListItem
+                key={row.id}
+                row={row}
+                label={labelOf(row.facts)}
+                phase={index}
+                reservesCaret={reservesCaret}
+                isDragging={drag.drag?.id === row.id}
+                dropEdge={dropMark?.edge ?? null}
+                isAtListEnd={dropMark?.isAtListEnd ?? false}
+                beginDrag={beginDrag}
+              />
             );
           })}
         </VStack>

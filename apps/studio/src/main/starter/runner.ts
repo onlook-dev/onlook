@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { StarterFailure } from './failure.js';
-import { pickStarterPort } from './port.js';
+import { holdPort, isPortFree, pickStarterPort, releasePorts } from './port.js';
 import { READY_LINE_PATTERN, STARTER_SERVER_FILE } from './scaffold.js';
 import { log } from '../log/index.js';
 import { terminateWindowsTree } from '../env/windows.js';
@@ -13,6 +13,7 @@ import { previewStderrTail, type PreviewDiagnostics } from '../telemetry/preview
 const logger = log('starter');
 
 export interface StarterChildLike {
+  readonly runtime?: 'wsl';
   readonly pid: number | undefined;
   readonly stdout: NodeJS.ReadableStream | null;
   readonly stderr: NodeJS.ReadableStream | null;
@@ -48,8 +49,8 @@ export const DEFAULT_STARTER_TIMING: StarterTiming = {
 
 export interface StarterRunnerDeps {
   fork: StarterFork;
-  env: () => Promise<Record<string, string>>;
-  pickPort?: (preferred?: number) => Promise<number>;
+  env: (cwd: string) => Promise<Record<string, string>>;
+  pickPort?: (preferred?: number, holder?: object) => Promise<number>;
   /** The script the child runs, always with the worktree as its cwd; the worktree's own `server.mjs` unless given. */
   modulePath?: (worktree: string) => string;
   timing?: Partial<StarterTiming>;
@@ -60,6 +61,7 @@ export interface StarterRunnerDeps {
 }
 
 export interface StarterRunner {
+  onExit(listener: (cwd: string, port: number) => void): () => void;
   spawn(worktree: string, preferred?: number): Promise<number>;
   stop(worktree: string): Promise<void>;
   portFor(worktree: string): number | undefined;
@@ -85,10 +87,12 @@ function tail(text: string, lines = 5): string {
 export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   const activity = deps.activity ?? workActivity;
   const timing: StarterTiming = { ...DEFAULT_STARTER_TIMING, ...deps.timing };
-  const pickPort = deps.pickPort ?? ((preferred?: number) => pickStarterPort(preferred));
+  const pickPort = deps.pickPort ?? ((preferred?: number, holder: object = {}) =>
+    pickStarterPort(preferred, async (port) => await isPortFree(port) && holdPort(port, holder)));
   const log = deps.log ?? ((line: string) => logger.info(line));
   const modulePathFor = deps.modulePath ?? ((worktree: string) => join(worktree, STARTER_SERVER_FILE));
   const entries = new Map<string, Entry>();
+  const exitListeners = new Set<(cwd: string, port: number) => void>();
   let disposed = false;
 
   const keyFor = canonicalPath;
@@ -96,6 +100,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   const kill = (entry: Entry): void => {
     if (entry.stopping) return;
     entry.stopping = true;
+    if (entry.child.runtime === 'wsl') { entry.child.kill(); return; }
     const pid = entry.child.pid;
     if (isWindows() && pid !== undefined) {
       void terminateWindowsTree(pid).catch(() => entry.child.kill());
@@ -115,6 +120,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   };
 
   return {
+    onExit(listener) { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
     async spawn(worktree, preferred) {
       if (disposed) throw new Error('starter runner is disposed');
       const key = keyFor(worktree);
@@ -122,19 +128,28 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
       if (running) return running.port;
       if (!existsSync(join(key, STARTER_SERVER_FILE))) throw new Error(`no ${STARTER_SERVER_FILE} in ${worktree}`);
 
-      const port = await pickPort(preferred);
+      const holder = {};
+      const port = await pickPort(preferred, holder);
+      holdPort(port, holder);
       const measure = (patch: Partial<PreviewDiagnostics>, reset = false): void => {
         try { deps.diagnostics?.(key, patch, reset); }
         catch { logger.warn('starter analytics callback failed'); }
       };
       measure({ project_source: 'template', expected_port: port, port_occupied: null }, true);
-      const env = { ...(await deps.env()), PORT: String(port), STARTER_PARENT_PID: String(process.pid) };
-      const spawnedAt = Date.now();
-      const child = deps.fork(modulePathFor(key), {
-        cwd: key,
-        env,
-        serviceName: `${STARTER_SERVICE_PREFIX}${basename(key)}`,
-      });
+      let spawnedAt = Date.now();
+      let child: StarterChildLike;
+      try {
+        const env = { ...(await deps.env(key)), PORT: String(port), STARTER_PARENT_PID: String(process.pid) };
+        spawnedAt = Date.now();
+        child = deps.fork(modulePathFor(key), {
+          cwd: key,
+          env,
+          serviceName: `${STARTER_SERVICE_PREFIX}${basename(key)}`,
+        });
+      } catch (error) {
+        releasePorts(holder);
+        throw error;
+      }
 
       let stderr = '';
       let stdout = '';
@@ -153,7 +168,13 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
             }
           }
           stopHeartbeat();
-          if (entries.get(key)?.child === child) entries.delete(key);
+          releasePorts(holder);
+          if (entries.get(key)?.child === child) {
+            entries.delete(key);
+            for (const listener of exitListeners) {
+              try { listener(key, entry.port); } catch { logger.warn('starter exit listener failed'); }
+            }
+          }
           log(`exited (code ${String(code)})`);
           resolveExit();
         });
@@ -202,6 +223,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
           readyPort = bound;
           measure({ actual_port: bound, reported_port: bound, process_exited: false, install_succeeded: true });
           entry.port = bound;
+          holdPort(bound, holder);
           log(`ready on ${String(bound)}`);
           resolveReady(bound);
         });
@@ -246,6 +268,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     },
 
     dispose() {
+      exitListeners.clear();
       disposed = true;
       for (const entry of entries.values()) kill(entry);
       entries.clear();

@@ -66,6 +66,7 @@ export type FrameShown =
   | { kind: 'quote'; quote: string }
   | { kind: 'cover'; cover: FrameServerCover }
   | { kind: 'load-failed' }
+  | { kind: 'crashed' }
   | { kind: 'unreachable' };
 
 export type FrameShownUnderQuote = Exclude<FrameShown, { kind: 'quote' }>;
@@ -77,16 +78,20 @@ export interface FrameShownFacts {
   /** A Start is pending or the frame's server reads `starting`. */
   serverStarting: boolean;
   loadFailed: boolean;
+  crashed: boolean;
   quote: string | undefined;
   turnRunning: boolean;
 }
 
-/** A named load failure needs the server answering: with it down, "the page failed" would hide the real cause (ONL-2336). */
+/** A named load failure needs the server answering: with it down, "the page failed" would hide the real cause (ONL-2336). A crash is the page's own, so no server reading can name it (ONL-3412). */
 export function frameUnderQuote(facts: Omit<FrameShownFacts, 'quote' | 'turnRunning'>): FrameShownUnderQuote {
   if (facts.cover !== undefined) {
     return isStartableCover(facts.cover) && facts.serverStarting ? { kind: 'starting' } : { kind: 'cover', cover: facts.cover };
   }
-  if (facts.health === 'unreachable') return facts.serverLive && facts.loadFailed ? { kind: 'load-failed' } : { kind: 'unreachable' };
+  if (facts.health === 'unreachable') {
+    if (facts.crashed) return { kind: 'crashed' };
+    return facts.serverLive && facts.loadFailed ? { kind: 'load-failed' } : { kind: 'unreachable' };
+  }
   return facts.health === 'loading' ? { kind: 'loading' } : { kind: 'page' };
 }
 

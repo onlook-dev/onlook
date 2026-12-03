@@ -5,6 +5,7 @@ export type GithubFailure =
   | { status: 'forbidden' | 'not_found' | 'invalid_request' };
 
 export type GithubConnection = GithubFailure | { status: 'connected'; scopes: string[]; expiresAt: number | null };
+export type GithubReadFailure = GithubFailure | { status: 'sso_required' | 'approval_required' };
 export type GithubStart = GithubFailure | { status: 'connecting'; url: string };
 export interface GithubRepository {
   id: number;
@@ -20,7 +21,11 @@ export interface GithubRepository {
 }
 export type GithubRepositoryPage = GithubFailure | { status: 'connected'; repositories: GithubRepository[]; nextPage: number | null };
 export type GithubCloneFailure = 'network' | 'access' | 'disk' | 'empty' | 'cancelled' | 'destination' | 'existing' | 'cleanup' | 'unknown';
-export type GithubEntryPoint = 'onboarding' | 'projects' | 'settings';
+/** The way out of one repository's `access` failure: the account's grant is gone, or the repository is not shared with Onlook (ONL-3389). */
+export type GithubRecovery = 'reconnect' | 'access';
+/** A clone that stopped with nobody left to answer it, told to the account that replaced the one that pressed Clone (ONL-3389). */
+export type GithubImportNotice = 'account-changed';
+export type GithubEntryPoint = 'onboarding' | 'projects' | 'settings' | 'topbar';
 export type GithubImportCommand =
   | { kind: 'begin'; entryPoint: GithubEntryPoint }
   | { kind: 'status' }
@@ -41,7 +46,7 @@ export type GithubImportCommand =
 
 export interface GithubImportState {
   enabled: boolean;
-  connection: GithubConnection | { status: 'connecting' };
+  connection: GithubConnection | { status: 'checking' | 'connecting' };
   repositories: GithubRepository[];
   repositoryId?: number;
   branches: string[];
@@ -57,5 +62,9 @@ export interface GithubImportState {
   cloneStage?: 'cloning' | 'slow';
   progress: number;
   failure?: GithubCloneFailure;
+  /** Belongs to the failure above, never to the account, so one repository's refusal never asks for the whole connection back. */
+  recovery?: GithubRecovery;
+  /** Read only by the account that replaced the one whose clone stopped, until that account's first press. */
+  notice?: GithubImportNotice;
   sourcePath?: string;
 }

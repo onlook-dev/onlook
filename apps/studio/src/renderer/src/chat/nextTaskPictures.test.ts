@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { createPictureLoads, PICTURE_WAIT_MS } from './nextTaskPictures.js';
+import { createImageCache } from './imageCache.js';
 
 function harness(settled: Record<string, string | null> = {}) {
   const answers = new Map<string, (url: string | null) => void>();
@@ -21,6 +22,83 @@ function harness(settled: Record<string, string | null> = {}) {
 }
 
 describe('loading the clips a next-tasks card pictures (ONL-2977)', () => {
+  test('reloads a usable clip on Project A to B to A and notifies subscribers on clear', async () => {
+    const cache = createImageCache(async () => ({ bytes: new Uint8Array([1]), mediaType: 'image/png' }));
+    const loads = createPictureLoads({ ...cache, schedule: () => undefined });
+    const clips = [{ id: 'clip-a', ended: true }];
+    let heard = 0;
+    loads.subscribe(() => { heard += 1; });
+    loads.track(clips);
+    await cache.resolve({ id: 'clip-a' });
+    await Promise.resolve();
+    const oldUrl = loads.read('clip-a');
+    expect(oldUrl).toStartWith('blob:');
+    const beforeClear = heard;
+    cache.clear();
+    expect(heard).toBe(beforeClear + 1);
+    expect(loads.read('clip-a')).toBeUndefined();
+    await expect(fetch(oldUrl!)).rejects.toThrow();
+    loads.track([{ id: 'clip-b', ended: true }]);
+    await cache.resolve({ id: 'clip-b' });
+    cache.clear();
+    loads.track(clips);
+    await cache.resolve({ id: 'clip-a' });
+    await Promise.resolve();
+    const url = loads.read('clip-a');
+    expect(url).toStartWith('blob:');
+    expect(url).not.toBe(oldUrl);
+    expect((await fetch(url!)).ok).toBe(true);
+    loads.track([]);
+    cache.clear();
+  });
+
+  test('ignores old read completions and timeouts after clear and reacquisition of the same id', async () => {
+    const answers: ((url: string | null) => void)[] = [];
+    const timers: (() => void)[] = [];
+    let clear: () => void = () => undefined;
+    let owners = 0;
+    const loads = createPictureLoads({
+      peek: () => undefined,
+      resolve: () => new Promise((resolve) => { answers.push(resolve); }),
+      retain: () => { owners += 1; return () => { owners -= 1; }; },
+      subscribeClear: (listener) => { clear = listener; return () => undefined; },
+      schedule: (_, run) => { timers.push(run); },
+    });
+    loads.track([{ id: 'clip', ended: true }]);
+    clear();
+    loads.track([{ id: 'clip', ended: true }]);
+    timers[0]!();
+    answers[0]!('blob:old');
+    await Promise.resolve();
+    expect(loads.read('clip')).toBeUndefined();
+    expect(owners).toBe(1);
+    answers[1]!('blob:new');
+    await Promise.resolve();
+    expect(loads.read('clip')).toBe('blob:new');
+    loads.track([]);
+    expect(owners).toBe(0);
+  });
+
+  test('releases clips removed from the transcript or given up as text', () => {
+    let owners = 0;
+    const timers: (() => void)[] = [];
+    const loads = createPictureLoads({
+      peek: () => undefined,
+      resolve: () => new Promise(() => undefined),
+      retain: () => { owners += 1; return () => { owners -= 1; }; },
+      schedule: (_, run) => { timers.push(run); },
+    });
+    loads.track([{ id: 'first', ended: true }, { id: 'second', ended: true }]);
+    expect(owners).toBe(2);
+    loads.track([{ id: 'second', ended: true }]);
+    expect(owners).toBe(1);
+    timers[0]!();
+    expect(loads.read('second')).toBeUndefined();
+    timers[1]!();
+    expect(loads.read('second')).toBeNull();
+    expect(owners).toBe(0);
+  });
+
   test('starts a clip loading as soon as its call answers, before the turn ends, and asks once', () => {
     const { loads, asked, timers } = harness();
     loads.track([{ id: 'c1', ended: false }]);

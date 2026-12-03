@@ -31,7 +31,7 @@ function hostShowingHome() {
     spare: { take: mock(() => undefined), schedule: mock(), arm: mock() },
     newView: mock(() => view), observeHealth: mock(), layout: mock(), attach: mock(),
     destroyView: mock(), isAtProjectLimit: () => false, startCreate: mock(),
-    slots: { forget: mock(), forTab: () => ({ showFolder: true }) },
+    slots: { adopt: mock(), freeze: mock(), resume: mock(), rekey: mock(), forget: mock(), forTab: () => ({ showFolder: true }) },
     cooling: { forget: mock(), touch: mock(), start: mock() },
     purposeOf: () => 'project', hasReachedProduct: () => true,
     raiseChrome: mock(), broadcastTabs: mock(), persistWindows: mock(),

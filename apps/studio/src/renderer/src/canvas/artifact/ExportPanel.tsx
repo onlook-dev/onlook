@@ -18,6 +18,7 @@ import { isRailHidden, useCanvasStore } from '../store.js';
 import { addExportFormat, closeExportPanel, compatibleExportFormats, exportOperations, EXPORT_FORMATS, IMAGE_FORMATS, exportPanelEpoch, removeExportFormat, replaceExportFormat, selectedExportNodes, selectedUnexportableKind, useExportPanel, type ExportTarget, type UnexportableKind } from './exportPanelState.js';
 import { useArtifactListing } from './listing.js';
 import { artifactPreviewDemand, type PreviewState } from './previewDemand.js';
+import { ArtifactLoading } from './ArtifactLoading.js';
 import './gallery.css';
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
@@ -44,7 +45,7 @@ function PreviewImage({ artifact }: { artifact: ArtifactSummary }): React.JSX.El
   return preview.image !== undefined
     ? <img src={preview.image} alt="" draggable={false} />
     : preview.outcome === 'reading'
-      ? <div className="artifact-page-loading" aria-hidden="true" />
+      ? <ArtifactLoading />
       : <Text size="2xs" color="secondary">{t('artifact.preview.unavailable')}</Text>;
 }
 

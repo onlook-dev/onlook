@@ -11,6 +11,7 @@ import {
   type GitStatusChange,
   type PenView,
   type RendererTelemetryEvent,
+  type TabAssignment,
 } from '@studio/events';
 import { derivePillState, pillStateOf as derivePillStateOf } from '@studio/git-ui/derive';
 import { ignoreRefusal } from '../refusal.js';
@@ -83,6 +84,7 @@ function sendTelemetry(event: RendererTelemetryEvent): void {
 }
 
 let openWorktree: string | undefined;
+let preparingWorktree: string | undefined;
 let shownStateId: string | undefined;
 let defaultsGeneration = 0;
 const prFailures = new WeakMap<WorkingEntry, GitPrFailure>();
@@ -93,6 +95,17 @@ const queuedPrs = new Map<string, { entry: WorkingEntry; text: string }>();
 const prPrompts = new WeakMap<WorkingEntry, string>();
 const dispatchedPrs = new WeakSet<WorkingEntry>();
 
+/** How long a settled Create PR waits for facts complete enough to say whether it worked. */
+const RECONCILE_MS = 15_000;
+
+/** The facts it was waiting on were retired, so the window starts again for the ones replacing them. */
+function restartReconciliation(worktreePath: string): void {
+  const pending = reconcilingPrs.get(worktreePath);
+  if (pending === undefined) return;
+  clearTimeout(pending.timer);
+  pending.timer = setTimeout(() => finishReconciliation(worktreePath, true), RECONCILE_MS);
+}
+
 function finishReconciliation(worktreePath: string, report: boolean): void {
   const pending = reconcilingPrs.get(worktreePath);
   if (pending === undefined) return;
@@ -101,14 +114,16 @@ function finishReconciliation(worktreePath: string, report: boolean): void {
   if (!report) return;
   const { rows, defaults } = useGitStatusStore.getState();
   const row = rows[worktreePath];
-  const failure = row?.measurement.pr === undefined ? 'unknown' : undefined;
+  // Retired facts can neither credit the press nor blame it, so it ends unjudged rather than reported as a pull request that was never created.
+  const retired = row?.invalidated === true;
+  const failure = retired ? undefined : row?.measurement.pr === undefined ? 'unknown' : undefined;
   failureMarks.delete(worktreePath);
   useGitStatusStore.setState((state) => ({ failures: failure === undefined ? without(state.failures, worktreePath) : { ...state.failures, [worktreePath]: failure } }));
-  emitOutcome(worktreePath, pending.entry, row === undefined ? pending.entry.fromState : derivePillState(row, defaults).id, failure === undefined ? 'advanced' : 'unchanged', failure);
+  emitOutcome(worktreePath, pending.entry, row === undefined || retired ? pending.entry.fromState : derivePillState(row, defaults).id, failure === undefined && !retired ? 'advanced' : 'unchanged', failure);
 }
 
 function emitShownIfChanged(): void {
-  if (openWorktree === undefined) return;
+  if (openWorktree === undefined || openWorktree === preparingWorktree) return;
   const { rows, defaults } = useGitStatusStore.getState();
   const row = rows[openWorktree];
   if (row === undefined) return;
@@ -123,6 +138,13 @@ export function noteOpenWorktree(worktreePath: string | undefined): void {
   if (worktreePath === openWorktree) return;
   openWorktree = worktreePath;
   shownStateId = undefined;
+  emitShownIfChanged();
+}
+
+export function noteGitStatusAssignment(assignment: TabAssignment): void {
+  preparingWorktree = assignment.purpose === 'project' && assignment.restoring === true
+    ? assignment.workspacePath
+    : undefined;
   emitShownIfChanged();
 }
 
@@ -176,12 +198,32 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
   failures: {},
 
   apply: ({ worktreePath, row }) => {
+    if (row.invalidated) {
+      // A press the agent already accepted keeps running, so its tracking outlives the facts it was pressed against: dropping it would let the pill offer the same press again (ONL-3371).
+      const entry = get().working[worktreePath] ?? reconcilingPrs.get(worktreePath)?.entry;
+      // The turn that carried the press still ends it, whatever became of the facts, or nothing ever would.
+      const ended = entry !== undefined && settles(row, entry);
+      const waiting = get().held[worktreePath];
+      const ranOut = waiting !== undefined && settles(row, { clickedAt: waiting.heldAt });
+      if (ended) finishReconciliation(worktreePath, false);
+      else restartReconciliation(worktreePath);
+      failureMarks.delete(worktreePath);
+      set((state) => ({
+        rows: { ...state.rows, [worktreePath]: row },
+        working: ended ? without(state.working, worktreePath) : state.working,
+        held: ranOut ? without(state.held, worktreePath) : state.held,
+        failures: without(state.failures, worktreePath),
+      }));
+      if (ended && entry !== undefined) emitOutcome(worktreePath, entry, entry.fromState, 'unchanged');
+      if (worktreePath === openWorktree) emitShownIfChanged();
+      return;
+    }
     const { working, held, defaults } = get();
     const entry = working[worktreePath] ?? reconcilingPrs.get(worktreePath)?.entry;
     const finished = settles(row, entry) || (entry !== undefined && reconcilingPrs.has(worktreePath) && Date.parse(row.measuredAt) > entry.clickedAt);
     const awaitingFacts = finished && entry?.action === 'create-pr' && (row.stale || row.measurement.partial) && prFailures.get(entry) === undefined;
     if (awaitingFacts && !reconcilingPrs.has(worktreePath)) {
-      reconcilingPrs.set(worktreePath, { entry, timer: setTimeout(() => finishReconciliation(worktreePath, true), 15_000) });
+      reconcilingPrs.set(worktreePath, { entry, timer: setTimeout(() => finishReconciliation(worktreePath, true), RECONCILE_MS) });
     } else if (finished && !awaitingFacts) finishReconciliation(worktreePath, false);
     const settled = finished && !awaitingFacts;
     const failed = settled && entry?.action === 'create-pr' && !row.measurement.pr;
@@ -325,6 +367,7 @@ export function noteNoActionPress(worktreePath: string, reason: GitPillNoActionR
 export function resetGitStatusPrimeForTests(): void {
   priming = undefined;
   openWorktree = undefined;
+  preparingWorktree = undefined;
   shownStateId = undefined;
   defaultsGeneration = 0;
   queuedPrs.clear();

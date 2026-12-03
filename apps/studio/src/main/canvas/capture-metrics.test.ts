@@ -36,6 +36,16 @@ describe('Frame capture attempt metrics', () => {
     ]);
   });
 
+  it('records how many captures under a moved view the compositor had not drawn, and the time they took (ONL-3431)', async () => {
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image' }), { viewMoved: true, revealMs: 0, geometry: null, attempts: 3, undrawnAttempts: 2, paintMs: 34 });
+    await measureFrameCapture(async () => ({ ok: false, reason: 'FRAME_NOT_VISIBLE: the frame could not be captured (UnknownVizError)' }), { viewMoved: true, revealMs: 0, geometry: null, attempts: 6, undrawnAttempts: 6, paintMs: 527 });
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image' }));
+    const lines = peekLinesForTesting().filter((line) => line.msg === 'capture_frame completed');
+    expect(lines.map((line) => [line['failure_reason'], line['paint_attempts'], line['undrawn_attempts'], line['paint_ms']])).toEqual([
+      ['none', 3, 2, 34], ['compositor-error', 6, 6, 527], ['none', 0, 0, 0],
+    ]);
+  });
+
   it('counts a successful screenshot once without recording the image', async () => {
     const result = { ok: true as const, pngBase64: 'private image' };
     expect(await measureFrameCapture(async () => result)).toBe(result);

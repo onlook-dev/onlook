@@ -30,38 +30,79 @@ export interface PictureLoads {
 interface PictureLoadsDeps {
   resolve: (ref: { id: string }) => Promise<string | null>;
   peek: (ref: { id: string }) => string | null | undefined;
+  retain?: (ref: { id: string }) => () => void;
+  subscribeClear?: (listener: () => void) => () => void;
   schedule?: (ms: number, run: () => void) => void;
 }
 
 /** A clip given up on stays text even if its bytes arrive later, so a shown card never changes height (ONL-2977). */
-export function createPictureLoads({ resolve, peek, schedule = (ms, run) => void setTimeout(run, ms) }: PictureLoadsDeps): PictureLoads {
-  const loads = new Map<string, string | null | undefined>();
-  const waiting = new Set<string>();
+export function createPictureLoads({ resolve, peek, retain, subscribeClear, schedule = (ms, run) => void setTimeout(run, ms) }: PictureLoadsDeps): PictureLoads {
+  type Phase =
+    | { phase: 'loading' }
+    | { phase: 'waiting' }
+    | { phase: 'ready'; url: string | null }
+    | { phase: 'cleared' };
+  type Load = { state: Phase; release?: () => void };
+  const loads = new Map<string, Load>();
   const listeners = new Set<() => void>();
   let version = 0;
-  const settle = (id: string, url: string | null): void => {
-    if (loads.get(id) !== undefined || !loads.has(id)) return;
-    loads.set(id, url);
+  const notify = (): void => {
     version += 1;
     for (const listener of listeners) listener();
   };
+  const settle = (id: string, load: Load, url: string | null): void => {
+    if (loads.get(id) !== load || (load.state.phase !== 'loading' && load.state.phase !== 'waiting')) return;
+    load.state = { phase: 'ready', url };
+    if (url === null) {
+      load.release?.();
+      load.release = undefined;
+    }
+    notify();
+  };
+  const clear = (load: Load): void => {
+    load.state = { phase: 'cleared' };
+    load.release?.();
+    load.release = undefined;
+  };
+  subscribeClear?.(() => {
+    for (const load of loads.values()) clear(load);
+    loads.clear();
+    notify();
+  });
 
   return {
     track(clips) {
+      const wanted = new Set(clips.map(({ id }) => id));
+      for (const [id, load] of loads) {
+        if (wanted.has(id)) continue;
+        loads.delete(id);
+        clear(load);
+      }
       for (const { id, ended } of clips) {
-        if (!loads.has(id)) {
+        let load = loads.get(id);
+        if (load === undefined) {
+          const release = retain?.({ id });
           const known = peek({ id });
-          loads.set(id, known);
-          if (known === undefined) void resolve({ id }).then((url) => settle(id, url));
+          const entry: Load = { state: known === undefined ? { phase: 'loading' } : { phase: 'ready', url: known }, release };
+          loads.set(id, entry);
+          load = entry;
+          if (entry.state.phase === 'loading') void resolve({ id }).then((url) => settle(id, entry, url));
+          else if (entry.state.phase === 'ready' && entry.state.url === null) {
+            entry.release?.();
+            entry.release = undefined;
+          }
         }
-        if (ended && loads.get(id) === undefined && !waiting.has(id)) {
-          waiting.add(id);
-          schedule(PICTURE_WAIT_MS, () => settle(id, null));
+        if (ended && load.state.phase === 'loading') {
+          load.state = { phase: 'waiting' };
+          const entry = load;
+          schedule(PICTURE_WAIT_MS, () => settle(id, entry, null));
         }
       }
     },
     read(id) {
-      return loads.has(id) ? loads.get(id) : peek({ id });
+      const load = loads.get(id);
+      if (load === undefined) return peek({ id });
+      return load.state.phase === 'ready' ? load.state.url : undefined;
     },
     subscribe(listener) {
       listeners.add(listener);

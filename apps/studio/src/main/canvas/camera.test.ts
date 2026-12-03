@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CanvasDoc, CanvasPage } from '@studio/events';
@@ -33,27 +33,58 @@ const docWithPages = (docId: string, ...pages: CanvasPage[]): CanvasDoc => ({
   pages: Object.fromEntries(pages.map((page) => [page.id, page])),
 });
 
-beforeEach(() => {
-  resetCanvasCameraCache();
+beforeEach(async () => {
+  await resetCanvasCameraCache();
   stateRoot = makeStateRoot({ name: 'canvas-camera' });
   process.env['STUDIO_STATE_ROOT'] = stateRoot;
 });
 
-afterAll(() => {
-  resetCanvasCameraCache();
+afterAll(async () => {
+  await resetCanvasCameraCache();
   if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   cleanupTempFixtures();
 });
 
 describe('canvas camera persistence', () => {
-  it('brings back each page of each document independently, and no camera for a page never left', () => {
+  it('does not reset persistence work for an unchanged camera', () => {
+    const timer = spyOn(globalThis, 'setTimeout');
+    try {
+      writeCanvasCamera('doc', 'page', { x: 3, y: 7, zoom: 0.6 });
+      const calls = timer.mock.calls.length;
+      expect(calls).toBeGreaterThan(0);
+      writeCanvasCamera('doc', 'page', { x: 3, y: 7, zoom: 0.6 });
+      expect(timer.mock.calls.length).toBe(calls);
+      writeCanvasCamera('doc', 'page', { x: 4, y: 7, zoom: 0.6 });
+      expect(timer.mock.calls.length).toBe(calls + 1);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+  it('does not schedule another save for an unchanged camera after reloading persisted state', async () => {
+    const camera = { x: 3, y: 7, zoom: 0.6 };
+    writeCanvasCamera('doc', 'page', camera);
+    await relaunch();
+    expect(readCanvasCamera('doc', 'page')).toEqual(camera);
+    const timer = spyOn(globalThis, 'setTimeout');
+    try {
+      writeCanvasCamera('doc', 'page', camera);
+      expect(timer).not.toHaveBeenCalled();
+      writeCanvasCamera('doc', 'page', { ...camera, zoom: 0.8 });
+      expect(timer).toHaveBeenCalledTimes(1);
+    } finally {
+      timer.mockRestore();
+    }
+    await relaunch();
+    expect(readCanvasCamera('doc', 'page')).toEqual({ ...camera, zoom: 0.8 });
+  });
+  it('brings back each page of each document independently, and no camera for a page never left', async () => {
     writeCanvasCamera('doc_a', 'page_1', { x: -120, y: 48, zoom: 0.5 });
     writeCanvasCamera('doc_a', 'page_2', { x: 300, y: -20, zoom: 1.25 });
     writeCanvasCamera('doc_b', 'page_1', { x: 7, y: 7, zoom: 2 });
     writeCanvasCamera('doc_a', 'page_1', { x: -240, y: 96, zoom: 0.75 });
 
-    relaunch();
+    await relaunch();
 
     expect(readCanvasCamera('doc_a', 'page_1')).toEqual({ x: -240, y: 96, zoom: 0.75 });
     expect(readCanvasCamera('doc_a', 'page_2')).toEqual({ x: 300, y: -20, zoom: 1.25 });
@@ -62,12 +93,12 @@ describe('canvas camera persistence', () => {
     expect(readCanvasCamera('doc_c', 'page_1')).toBeUndefined();
   });
 
-  it("carries a viewport written before pages onto that document's first page, and keeps it", () => {
+  it("carries a viewport written before pages onto that document's first page, and keeps it", async () => {
     plantV1({ doc_a: { x: -240, y: 96, zoom: 0.75 }, doc_b: { x: 12, y: 0, zoom: 2 } });
 
     expect(readCanvasCamera('doc_a', firstCanvasPageId('doc_a'))).toEqual({ x: -240, y: 96, zoom: 0.75 });
     // The salvaged value is written straight back over the file; a second read proves what landed.
-    relaunch();
+    await relaunch();
     expect(readCanvasCamera('doc_a', firstCanvasPageId('doc_a'))).toEqual({ x: -240, y: 96, zoom: 0.75 });
     expect(readCanvasCamera('doc_b', firstCanvasPageId('doc_b'))).toEqual({ x: 12, y: 0, zoom: 2 });
     expect(readCanvasCamera('doc_a', 'page_other')).toBeUndefined();
@@ -87,7 +118,7 @@ describe('canvas camera persistence', () => {
     expect(readFileSync(join(stateRoot, 'canvas-camera.json'), 'utf8')).toBe(bytes);
   });
 
-  it('never saves a camera the canvas cannot be panned back from, nor restores one found on disk', () => {
+  it('never saves a camera the canvas cannot be panned back from, nor restores one found on disk', async () => {
     writeCanvasCamera('doc_a', 'page_1', { x: 10, y: 20, zoom: 1 });
     for (const zoom of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
       writeCanvasCamera('doc_a', 'page_1', { x: 0, y: 0, zoom });
@@ -95,7 +126,7 @@ describe('canvas camera persistence', () => {
     writeCanvasCamera('doc_a', 'page_1', { x: Number.NaN, y: 0, zoom: 1 });
     expect(readCanvasCamera('doc_a', 'page_1')).toEqual({ x: 10, y: 20, zoom: 1 });
 
-    relaunch();
+    await relaunch();
     writeFileSync(
       join(stateRoot, 'canvas-camera.json'),
       JSON.stringify({
@@ -110,7 +141,7 @@ describe('canvas camera persistence', () => {
         },
       }),
     );
-    relaunch();
+    await relaunch();
 
     // Refused per page: one unreadable viewport never costs the page beside it.
     expect(readCanvasCamera('doc_a', 'page_1')).toBeUndefined();
@@ -118,14 +149,14 @@ describe('canvas camera persistence', () => {
     expect(readCanvasCamera('doc_b', 'page_1')).toBeUndefined();
   });
 
-  it('forgets every page of a document at once', () => {
+  it('forgets every page of a document at once', async () => {
     writeCanvasCamera('doc_a', 'page_1', { x: 1, y: 1, zoom: 1 });
     writeCanvasCamera('doc_a', 'page_2', { x: 2, y: 2, zoom: 1 });
     writeCurrentPage('doc_a', 'page_2');
     writeCanvasCamera('doc_b', 'page_1', { x: 3, y: 3, zoom: 1 });
 
     forgetCanvasCamera('doc_a');
-    relaunch();
+    await relaunch();
 
     expect(readCanvasCamera('doc_a', 'page_1')).toBeUndefined();
     expect(readCanvasCamera('doc_a', 'page_2')).toBeUndefined();
@@ -133,12 +164,12 @@ describe('canvas camera persistence', () => {
     expect(readCanvasCamera('doc_b', 'page_1')).toEqual({ x: 3, y: 3, zoom: 1 });
   });
 
-  it('hands the renderer every page it has a camera for, and invents none for the rest', () => {
+  it('hands the renderer every page it has a camera for, and invents none for the rest', async () => {
     writeCanvasCamera('doc_a', 'page_1', { x: -240, y: 96, zoom: 0.75 });
     writeCanvasCamera('doc_a', 'page_2', { x: 300, y: -20, zoom: 1.25 });
     writeCanvasCamera('doc_b', 'page_1', { x: 7, y: 7, zoom: 2 });
 
-    relaunch();
+    await relaunch();
 
     expect(readCanvasPageCameras('doc_a')).toEqual({
       page_1: { x: -240, y: 96, zoom: 0.75 },
@@ -147,7 +178,7 @@ describe('canvas camera persistence', () => {
     expect(readCanvasPageCameras('doc_c')).toEqual({});
   });
 
-  it('leaves out a page whose stored camera the canvas cannot be panned back from', () => {
+  it('leaves out a page whose stored camera the canvas cannot be panned back from', async () => {
     writeFileSync(
       join(stateRoot, 'canvas-camera.json'),
       JSON.stringify({
@@ -159,16 +190,16 @@ describe('canvas camera persistence', () => {
         },
       }),
     );
-    relaunch();
+    await relaunch();
 
     expect(readCanvasPageCameras('doc_a')).toEqual({ page_2: { x: -5, y: 5, zoom: 1 } });
   });
 
-  it("brings back the page the user left, and keeps it beside that page's camera", () => {
+  it("brings back the page the user left, and keeps it beside that page's camera", async () => {
     writeCanvasCamera('doc_a', 'page_2', { x: 4, y: 4, zoom: 1 });
     writeCurrentPage('doc_a', 'page_2');
 
-    relaunch();
+    await relaunch();
 
     expect(readStoredCurrentPage('doc_a')).toBe('page_2');
     expect(readCanvasCamera('doc_a', 'page_2')).toEqual({ x: 4, y: 4, zoom: 1 });

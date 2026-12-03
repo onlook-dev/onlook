@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
 import { app } from 'electron';
 import type {
@@ -18,6 +19,40 @@ import { heldBy } from './candidate.js';
 import { chosenProjectsFolder } from './root.js';
 import { reopenRemovedState } from './removed-state.js';
 import { devSwitches } from '../env/dev-switches.js';
+import { wslProject, wslWorktreePath, wslWorktreeRoot } from '../env/wsl.js';
+
+const availability = new Map<string, boolean>();
+let availabilityRun: { phase: 'idle' | 'refreshing'; version: number } = { phase: 'idle', version: 0 };
+
+function invalidateAvailability(): void {
+  availabilityRun = { phase: 'idle', version: availabilityRun.version + 1 };
+}
+
+function cachedExists(path: string): boolean {
+  const cached = availability.get(path);
+  if (cached !== undefined) return cached;
+  const exists = existsSync(path);
+  availability.set(path, exists);
+  return exists;
+}
+
+export async function refreshWorkspaceAvailability(probe: (path: string) => Promise<boolean> = (path) => access(path).then(() => true, () => false)): Promise<boolean> {
+  const run = { phase: 'refreshing' as const, version: availabilityRun.version + 1 };
+  availabilityRun = run;
+  const paths = new Set(Object.values(domain.read().workspaces).flatMap(record => [record.workspacePath, record.sourcePath, record.sourceRepoRoot]));
+  let results: (readonly [string, boolean])[];
+  try { results = await Promise.all([...paths].map(async path => [path, await probe(path)] as const)); }
+  catch (error) { if (availabilityRun === run) invalidateAvailability(); throw error; }
+  if (run !== availabilityRun) return false;
+  availabilityRun = { phase: 'idle', version: run.version };
+  let changed = false;
+  for (const [path, exists] of results) {
+    if (availability.get(path) !== exists) changed = true;
+    availability.set(path, exists);
+  }
+  for (const path of availability.keys()) if (!paths.has(path)) availability.delete(path);
+  return changed;
+}
 
 // Without this door an e2e run cuts real worktrees in the real user-data directory and leaves them there.
 // Not behind `machine-check`: only that screen can choose a folder, and a build with it off must still find the projects a build with it on saved there (ONL-3111).
@@ -34,8 +69,14 @@ export function projectsFolderMayChange(): boolean {
   catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT'; }
 }
 
-export function workspacePathFor(repoIdentity: string, workspaceName: string): string {
-  return join(workspaceRoot(), repoIdentityDirName(repoIdentity), workspaceName);
+export function workspacePathFor(repoIdentity: string, workspaceName: string, source?: string): string {
+  const project = wslProject(source);
+  return project === undefined ? join(workspaceRoot(), repoIdentityDirName(repoIdentity), workspaceName) : wslWorktreePath(project, repoIdentityDirName(repoIdentity), workspaceName);
+}
+
+export function workspaceProcessRoot(worktree: string): string {
+  const project = wslProject(worktree);
+  return project === undefined ? workspaceRoot() : wslWorktreeRoot(project);
 }
 
 export interface ProjectRecord extends WorkspaceCreated {
@@ -124,6 +165,8 @@ export const normalizePath = canonicalPath;
 export function rememberProject(
   workspace: WorkspaceCreated & Partial<Pick<ProjectRecord, 'createdAt' | 'lastOpenedAt'>>,
 ): void {
+  invalidateAvailability();
+  for (const path of [workspace.workspacePath, workspace.sourcePath, workspace.sourceRepoRoot]) availability.delete(path);
   const isNew = locate(domain.read().workspaces, workspace.workspacePath) === undefined;
   const now = new Date().toISOString();
   domain.update((state) => ({
@@ -147,7 +190,8 @@ export function workspaceOrigin(record: Pick<WorkspaceCreated, 'origin'>): Works
 
 // The session guard's oracle.
 export function knownProject(path: string): ProjectRecord | undefined {
-  return domain.read().workspaces[normalizePath(path)];
+  const workspaces = domain.read().workspaces;
+  return workspaces[normalizePath(path)] ?? (wslProject(path) === undefined ? undefined : locate(workspaces, path)?.record);
 }
 
 export function projectHasNoHistory(path: string): boolean {
@@ -165,6 +209,7 @@ function locate(
   if (direct) return { key, record: direct };
   const target = resolve(workspacePath);
   for (const [held, record] of Object.entries(workspaces)) {
+    if (wslProject(workspacePath) !== undefined && normalizePath(record.workspacePath) === key) return { key: held, record };
     if (resolve(record.workspacePath) === target) return { key: held, record };
   }
   return undefined;
@@ -224,7 +269,7 @@ export function newProjectSource(record: Pick<WorkspaceCreated, 'origin' | 'sour
 }
 
 export function workspaceHeldOrigin(record: WorkspaceCreated): HeldOrigin | undefined {
-  const identityDir = dirname(workspacePathFor(record.repoIdentity, record.workspaceName));
+  const identityDir = dirname(workspacePathFor(record.repoIdentity, record.workspaceName, record.sourcePath));
   const classified = heldBy(basename(identityDir));
   if (classified === undefined || classified.repoIdentity !== record.repoIdentity) return undefined;
   const origin = workspaceOrigin(record);
@@ -233,7 +278,7 @@ export function workspaceHeldOrigin(record: WorkspaceCreated): HeldOrigin | unde
     : origin === 'blank' || origin === 'copied' ? origin : undefined;
   if (heldOrigin !== classified.origin) return undefined;
   const canonicalBucket = normalizePath(identityDir);
-  if (canonicalBucket !== join(normalizePath(workspaceRoot()), basename(identityDir))) return undefined;
+  if (wslProject(record.sourcePath) === undefined && canonicalBucket !== join(normalizePath(workspaceRoot()), basename(identityDir))) return undefined;
   const source = existsSync(record.sourceRepoRoot)
     ? normalizePath(record.sourceRepoRoot)
     : join(normalizePath(dirname(record.sourceRepoRoot)), basename(record.sourceRepoRoot));
@@ -340,12 +385,13 @@ function toProjectSummary(record: ProjectRecord, groupName: string): ProjectSumm
     lastOpenedAt: record.lastOpenedAt,
     createdAt: record.createdAt,
     // A gone directory stays listed.
-    missing: !existsSync(record.workspacePath),
+    missing: !cachedExists(record.workspacePath),
     archived: record.archivedAt !== undefined,
   };
 }
 
 export function listWorkspaces(): WorkspaceSummary[] {
+  const sourceFor = (record: ProjectRecord): string => workspaceOrigin(record) === 'imported' && cachedExists(record.sourcePath) ? record.sourcePath : record.sourceRepoRoot;
   const state = domain.read();
   const byRepo = new Map<string, ProjectRecord[]>();
   for (const record of Object.values(state.workspaces)) {
@@ -363,7 +409,7 @@ export function listWorkspaces(): WorkspaceSummary[] {
     // The founding project answers, so opening or archiving a sibling cannot move where the next one is cut from (ONL-2480).
     // The oldest whose source is still reachable, because nothing ever removes a record and a gone folder would answer forever.
     const ordered = [...records].sort(byFounding);
-    const founding = ordered.find((record) => existsSync(newProjectSource(record))) ?? newest;
+    const founding = ordered.find((record) => cachedExists(sourceFor(record))) ?? newest;
     // From the folder, not `sourceRepoName`, which can predate the local-origin repair.
     const name =
       state.workspaceNames[repoIdentity] ??
@@ -371,7 +417,7 @@ export function listWorkspaces(): WorkspaceSummary[] {
     summaries.push({
       repoIdentity,
       name,
-      sourcePath: newProjectSource(founding),
+      sourcePath: sourceFor(founding),
       lastOpenedAt: newest.lastOpenedAt,
       archived: state.archivedRepos[repoIdentity] !== undefined,
       addedAt: ordered[0]?.createdAt ?? newest.createdAt,
@@ -507,5 +553,7 @@ export function setWorkspaceArchived(repoIdentity: string, archived: boolean): v
 }
 
 export function resetWorkspaceCache(): void {
+  invalidateAvailability();
+  availability.clear();
   domain.reset();
 }

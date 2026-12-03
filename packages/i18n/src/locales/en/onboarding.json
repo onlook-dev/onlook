@@ -156,6 +156,7 @@
   "onboarding.setup.codex.outOfDate.body": "It runs, but Onlook drives a newer version. The download is the current one.",
   "onboarding.setup.codex.detail.unsupported": "The ChatGPT agent is not published for {platform}/{arch}.",
   "onboarding.setup.codex.detail.metadata": "Could not read the ChatGPT agent’s release metadata.",
+  "onboarding.setup.codex.detail.download": "Could not download the ChatGPT agent. Check your connection and try again.",
   "onboarding.setup.codex.detail.prepare": "Could not prepare the folder the ChatGPT agent downloads into.",
   "onboarding.setup.codex.detail.integrity": "The ChatGPT agent download failed its integrity check.",
   "onboarding.setup.codex.detail.unusable": "The downloaded ChatGPT agent is not one we can drive.",

@@ -13,7 +13,10 @@ export function signInPlacement(state: Pick<SessionState, 'failedTurn'>): SignIn
 }
 
 export function connectionVerdict(connection: AgentConnection): string {
-  return `${connection.harness ?? 'claude'}:${connection.status}`;
+  const verdict = `${connection.harness ?? 'claude'}:${connection.status}`;
+  return connection.harness === 'codex' && connection.status === 'cli_missing' && connection.detail
+    ? `${verdict}:${connection.detail}`
+    : verdict;
 }
 
 // Codex excluded: the card drives Claude's sign-in only; codex's banner carries its own (ONL-2187, ONL-2114).

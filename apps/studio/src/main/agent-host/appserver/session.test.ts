@@ -1,4 +1,4 @@
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
@@ -13,13 +13,15 @@ import { resetUserEnvForTests } from '../../env/shell-env.js';
 import { rememberAppServerThread, resetSessionsCache } from '../sessions.js';
 import { prepareCodexForSession, registerCodexHost } from '../../codex/index.js';
 import type { LoginOutcome } from '../../codex/login.js';
+import { codexInstallRoot } from '../../codex/paths.js';
 import { resetTranscriptCache } from '../transcript.js';
+import { TranscriptClient } from '../transcript-client.js';
 import { QUESTION_TOOL } from '../reduce.js';
 import { TurnNotifications } from '../turn-notifications.js';
 import { AppServerSession, type AppServerSessionOptions, type SessionTransport } from './session.js';
 import { inertToolSinks } from './tools.js';
 import type { TransportHandlers } from './transport.js';
-import { DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
+import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../../project-setup/state.js';
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
@@ -178,6 +180,61 @@ it('keeps the accepted prompt available for Retry when Codex starts the turn aft
   wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'failed', error: { message: 'Service unavailable', codexErrorInfo: { httpConnectionFailed: { httpStatusCode: 503 } } } } } });
   const failure = foldSessionState(emitted).items.find((item) => item.kind === 'error');
   expect(failure).toMatchObject({ code: 'api_error', apiErrorStatus: 503, retry: { text: 'Polish the notes layout.' } });
+});
+
+it('keeps a stable transcript writer through startup clear and releases it after close', async () => {
+  const { session } = await openedSession();
+  const client = new TranscriptClient(mkdtempSync(join(scratch, 'writer-')), new URL('../transcript-worker.ts', import.meta.url), () => {});
+  const log = Reflect.get(session, 'log') as { events: StudioEvent[] };
+  const events = log.events;
+  const firstSeq = events.length;
+  events.push(...Array.from({ length: 8_192 }, (_, index) => ({ type: 'message.user', seq: firstSeq + index + 1, text: 'Earlier prompt.' } as StudioEvent)));
+  let reads = 0;
+  Reflect.set(log, 'events', new Proxy(events, { get(target, key, receiver) {
+    if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+    return Reflect.get(target, key, receiver) as unknown;
+  } }));
+  const source = session.events;
+  expect(session.events).toBe(source);
+  try {
+    client.write(session.cwd, 'appserver', source);
+    await client.flush();
+    reads = 0;
+    events.push({ type: 'message.user', seq: events.length + 1, text: 'Next prompt.' } as StudioEvent);
+    client.write(session.cwd, 'appserver', session.events);
+    expect(reads).toBeLessThanOrEqual(3);
+    await client.flush();
+    client.clear(session.cwd, 'appserver', source);
+    client.write(session.cwd, 'appserver', session.events);
+    await client.flush();
+    await session.close();
+    client.write(session.cwd, 'appserver', session.events);
+    await client.release(session.cwd, 'appserver', session.events);
+    expect((Reflect.get(client, 'snapshots') as Map<string, unknown>).size).toBe(0);
+    expect(client.read(session.cwd, 'appserver')).toEqual([...session.events]);
+  } finally { await client.close(); }
+});
+
+it('saves the reply a session closed mid-stream', async () => {
+  const { wire, session } = await openedSession();
+  const client = new TranscriptClient(mkdtempSync(join(scratch, 'interrupted-')), new URL('../transcript-worker.ts', import.meta.url), () => {});
+  try {
+    expect(session.prompt('Rename the header.')).toBe(true);
+    await until(() => wire.sent.some(sent => sent.method === 'turn/start'));
+    wire.frame({ method: 'item/started', params: { item: { type: 'agentMessage', id: 'item-1' } } });
+    wire.frame({ method: 'item/agentMessage/delta', params: { itemId: 'item-1', delta: 'Renaming the header now.' } });
+    client.write(session.cwd, 'appserver', session.events);
+    await client.flush();
+    // An open block is volatile: its own chunks reach the save only once the block ends.
+    expect(client.read(session.cwd, 'appserver').some(event => event.type === 'text.end')).toBe(false);
+    await session.close();
+    client.write(session.cwd, 'appserver', session.events);
+    await client.flush();
+    const saved = client.read(session.cwd, 'appserver');
+    expect(saved.filter(event => event.type === 'message.user').map(event => event.type === 'message.user' ? event.text : '')).toEqual(['Rename the header.']);
+    expect(saved.find(event => event.type === 'text.end')).toMatchObject({ text: 'Renaming the header now.' });
+    expect(saved.some(event => event.type === 'text.delta')).toBe(false);
+  } finally { await client.close(); }
 });
 
 describe("where ChatGPT saves this chat (ONL-2903)", () => {
@@ -459,6 +516,13 @@ const STOPPED_ELEMENT: ElementEvidence = {
 
 describe('a ChatGPT sign-in that owns setup', () => {
   it('lets a project opened behind it send a prompt instead of waiting the login out (ONL-3107)', async () => {
+    const savedCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = mkdtempSync(join(scratch, 'login-cache-'));
+    cpSync(codexRoot, codexInstallRoot(), { recursive: true });
+    cleanups.push(async () => {
+      if (savedCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = savedCache;
+    });
     const savedCodexRoot = process.env['STUDIO_CODEX_ROOT'];
     delete process.env['STUDIO_CODEX_ROOT'];
     if (savedCodexRoot !== undefined) cleanups.push(async () => { process.env['STUDIO_CODEX_ROOT'] = savedCodexRoot; });
@@ -498,6 +562,81 @@ describe('a ChatGPT sign-in that owns setup', () => {
 });
 
 describe('a runtime upgrade during project startup', () => {
+  it('restores a previously set-up runtime on a new launch before a session sends its queued prompt', async () => {
+    const previousCache = process.env['STUDIO_CODEX_CACHE_ROOT'];
+    const previousRoot = process.env['STUDIO_CODEX_ROOT'];
+    delete process.env['STUDIO_CODEX_ROOT'];
+    process.env['STUDIO_CODEX_CACHE_ROOT'] = mkdtempSync(join(scratch, 'restore-cache-'));
+    cleanups.push(async () => {
+      if (previousCache === undefined) delete process.env['STUDIO_CODEX_CACHE_ROOT'];
+      else process.env['STUDIO_CODEX_CACHE_ROOT'] = previousCache;
+      if (previousRoot === undefined) delete process.env['STUDIO_CODEX_ROOT'];
+      else process.env['STUDIO_CODEX_ROOT'] = previousRoot;
+    });
+    const managedRoot = codexInstallRoot();
+    cpSync(codexRoot, managedRoot, { recursive: true });
+    await registerCodexHost({ validate: async () => ({ outcome: 'ok', message: 'signed in' }) }).preCheck();
+    rmSync(managedRoot, { recursive: true, force: true });
+    const release = Promise.withResolvers<void>();
+    let acquisitions = 0;
+    const host = registerCodexHost({
+      acquire: async () => {
+        acquisitions += 1;
+        await release.promise;
+        cpSync(codexRoot, managedRoot, { recursive: true });
+        return { outcome: 'ok', root: managedRoot, bin: join(managedRoot, 'codex'), downloaded: true };
+      },
+      validate: async () => ({ outcome: 'ok', message: 'signed in' }),
+    });
+    const boot = host.preCheck();
+    const wire = fakeWire(HANDSHAKE);
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({
+      cwd: mkdtempSync(join(scratch, 'restored-cwd-')),
+      codexRoot: managedRoot,
+      captureRoot: mkdtempSync(join(scratch, 'restored-capture-')),
+      prepare: prepareCodexForSession,
+      connect: wire.connect,
+      onEvent: (event) => emitted.push(event),
+      onState: () => undefined,
+      onConnection: () => undefined,
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    expect(session.prompt('Make the heading larger')).toBe(true);
+    expect(wire.sent).toHaveLength(0);
+    release.resolve();
+    await boot;
+    await until(() => wire.sent.some((request) => request.method === 'turn/start'));
+    expect(acquisitions).toBe(1);
+    expect(host.current().status).toBe('ready');
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+  });
+
+  it('offers setup without a refusal error or a running turn when preparation needs consent or a retry', async () => {
+    const wire = fakeWire(HANDSHAKE);
+    const emitted: StudioEvent[] = [];
+    const connections: AgentConnection[] = [];
+    const preparation = Promise.withResolvers<void | false>();
+    const session = new AppServerSession({
+      cwd: mkdtempSync(join(scratch, 'setup-needed-cwd-')),
+      codexRoot,
+      captureRoot: mkdtempSync(join(scratch, 'setup-needed-capture-')),
+      prepare: () => preparation.promise,
+      connect: wire.connect,
+      onEvent: (event) => emitted.push(event),
+      onState: () => undefined,
+      onConnection: (connection) => connections.push(connection),
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    expect(session.prompt('Make the heading larger')).toBe(true);
+    preparation.resolve(false);
+    await until(() => connections.some((connection) => connection.status === 'cli_missing') && !session.isStreaming);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(wire.sent).toHaveLength(0);
+  });
+
   it('waits for installation before checking health or sending a queued prompt', async () => {
     const root = mkdtempSync(join(scratch, 'upgraded-codex-'));
     const wire = fakeWire(HANDSHAKE);
@@ -773,6 +912,30 @@ describe('a runtime upgrade during project startup', () => {
     await until(() => wire.sent.some((request) => request.method === 'turn/start'));
     const texts = foldSessionState(emitted).items.flatMap((item) => (item.kind === 'user' ? [item.text] : []));
     expect(texts).toEqual(['Make the hero two columns', 'Keep this project working']);
+  });
+
+  it('opens a restored conversation above its own session row, so the next save appends', () => {
+    const cwd = mkdtempSync(join(scratch, 'restore-adopt-cwd-'));
+    rememberAppServerThread(cwd, 'thread-1');
+    const wire = fakeWire((method) => (method === 'thread/resume' ? { thread: { id: 'thread-1' } } : HANDSHAKE(method)));
+    const emitted: StudioEvent[] = [];
+    const saved = savedConversation(cwd);
+    const session = new AppServerSession({
+      cwd,
+      codexRoot,
+      captureRoot: mkdtempSync(join(scratch, 'restore-adopt-capture-')),
+      restoredEvents: saved,
+      connect: wire.connect,
+      onEvent: (event) => emitted.push(event),
+      onState: () => undefined,
+      onConnection: () => undefined,
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    // The saved rows are the session's leading rows, so the save that follows appends under them (ONL-3441).
+    expect(session.storedRows).toBe(saved.length);
+    expect(emitted.slice(0, saved.length).map((event) => event.type)).toEqual(saved.map((event) => event.type));
+    expect(session.events.slice(saved.length).map((event) => event.type)).toEqual(['session.started', 'session.settings']);
   });
 
   it('keeps the saved conversation on screen when codex refuses to resume it, and says so', async () => {
@@ -2155,6 +2318,41 @@ describe('AppServerSession — destructive project file deletion approval', () =
       expect(wire.answered).toMatchObject([{ id: 2606, result: { success: decision === 'allow_once' } }]);
     });
   }
+});
+
+describe('AppServerSession — Stop reaches a tool that is still working (ONL-3400)', () => {
+  test('a capture running when the user stops sees its signal aborted, and the next turn starts on a fresh one', async () => {
+    const held: (() => void)[] = [];
+    const seen: (AbortSignal | undefined)[] = [];
+    const { wire, session } = await openedSession(HANDSHAKE, {
+      tools: {
+        ...inertToolSinks(),
+        onCaptureFrame: async ({ signal }) => {
+          seen.push(signal);
+          await new Promise<void>((resolve) => held.push(resolve));
+          return { ok: false as const, reason: 'stopped' };
+        },
+      },
+    });
+    const call = (id: number): void => wire.ask('item/tool/call', id, {
+      threadId: 'thread-1', turnId: 'turn-1', callId: `capture_${String(id)}`,
+      tool: CAPTURE_FRAME_TOOL_NAME, arguments: { frame_id: 'frame-1' },
+    });
+
+    call(3400);
+    await until(() => seen.length === 1);
+    expect(seen[0]?.aborted).toBe(false);
+
+    await session.interrupt();
+
+    expect(seen[0]?.aborted).toBe(true);
+    call(3401);
+    await until(() => seen.length === 2);
+    expect(seen[1]?.aborted).toBe(false);
+    expect(seen[1]).not.toBe(seen[0]);
+    for (const release of held.splice(0)) release();
+    await until(() => wire.answered.length === 2);
+  });
 });
 
 describe('AppServerSession — a declined host tool ends denied (ONL-2304)', () => {

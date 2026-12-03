@@ -1,12 +1,22 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, mock } from 'bun:test';
+import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import electron, { type WebContents } from 'electron';
 import { IPC_EMIT, IPC_SEND } from '@studio/events';
 import { fromMainFrame, seatedTabs } from './test-support.js';
+
+const contentsForSharing: WebContents[] = [];
+let restoreContents = (): void => {};
+
+afterEach(() => {
+  restoreContents();
+  contentsForSharing.length = 0;
+});
 
 function rig() {
   const calls: string[] = [];
   const contents = Object.assign(new EventEmitter(), {
     id: 2894, ipc: new EventEmitter(), isDestroyed: () => false, getOSProcessId: () => 2894,
+    mainFrame: { framesInSubtree: [{ frameTreeNodeId: 2894, osProcessId: 2894, detached: false }] },
     send: (_channel: string, value: { discarded: boolean; request: number }) => {
       expect(_channel).toBe(IPC_EMIT.tabFrames);
       calls.push(value.discarded ? 'discard-guests' : 'mount-guests');
@@ -20,6 +30,11 @@ function rig() {
         if (method === 'Runtime.evaluate') contents.debugger.emit('message', {}, 'Debugger.paused');
       } }),
   });
+  if (contentsForSharing.length === 0) {
+    const lookup = spyOn(electron.webContents, 'getAllWebContents').mockImplementation(() => contentsForSharing);
+    restoreContents = () => { lookup.mockRestore(); };
+  }
+  contentsForSharing.push(contents as unknown as WebContents);
   let attached = false;
   let refuse = false;
   const view = { webContents: contents, setVisible: mock() };

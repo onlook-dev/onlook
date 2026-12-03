@@ -1,11 +1,11 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { HStack } from '@astryxdesign/core/Layout';
 import type { ElementEvidence, FrameAttachment, ImageRef, PromptAttachment, SkillAttachment } from '@studio/events';
 import { artifactTitleLabels } from '@studio/events';
 import { AttachmentPill } from './AttachmentPill.js';
 
 import { ImagePreview } from './ImagePreview.js';
-import type { ResolveImage } from './ImageThumbnail.js';
+import { useResolvedImage, type ResolveImage } from './ImageThumbnail.js';
 
 export function isSkillAttachment(attachment: PromptAttachment): attachment is SkillAttachment {
   return 'kind' in attachment && attachment.kind === 'skill';
@@ -62,48 +62,38 @@ function SubmittedImage({
   alt: string;
   unavailableLabel: string;
 }): React.JSX.Element {
-  const [url, setUrl] = useState<string | null | undefined>(undefined);
-
-  useEffect(() => {
-    let alive = true;
-    if (resolve) {
-      void resolve(image).then((resolved) => {
-        if (alive) setUrl(resolved);
-      });
-    }
-    return () => {
-      alive = false;
-    };
-  }, [image, resolve]);
+  const url = useResolvedImage(image, resolve);
 
   return (
     <ImagePreview url={url} alt={alt} unavailableLabel={unavailableLabel}>
-      <AttachmentPill
-        state="submitted"
-        label={label}
-        testId="chat-submitted-attachment-pill"
-        flushLeading
-        leading={
-          <HStack
-            width="var(--studio-attachment-pill-height)"
-            height="var(--studio-attachment-pill-height)"
-            aria-hidden={url ? undefined : true}
-            style={{
-              flex: '0 0 auto',
-              overflow: 'hidden',
-              background: 'var(--color-background-card)',
-            }}
-          >
-            {url ? (
-              <img
-                src={url}
-                alt={alt}
-                style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
-              />
-            ) : null}
-          </HStack>
-        }
-      />
+      <button type="button" style={{ display: 'inline-flex', flex: 'none', padding: 0, border: 0, background: 'none', color: 'inherit', font: 'inherit', textAlign: 'inherit' }}>
+        <AttachmentPill
+          state="submitted"
+          label={label}
+          testId="chat-submitted-attachment-pill"
+          flushLeading
+          leading={
+            <HStack
+              width="var(--studio-attachment-pill-height)"
+              height="var(--studio-attachment-pill-height)"
+              aria-hidden={url ? undefined : true}
+              style={{
+                flex: '0 0 auto',
+                overflow: 'hidden',
+                background: 'var(--color-background-card)',
+              }}
+            >
+              {url ? (
+                <img
+                  src={url}
+                  alt={alt}
+                  style={{ display: 'block', width: '100%', height: '100%', objectFit: 'cover' }}
+                />
+              ) : null}
+            </HStack>
+          }
+        />
+      </button>
     </ImagePreview>
   );
 }
@@ -211,7 +201,7 @@ export function SubmittedAttachments({
           // `contents`: the accent scope re-points the pill's colours without adding a box to the row.
           <span
             key={nextFrameKey(seenFrameNames, attachment.name)}
-            {...(isFrameArtifact?.(attachment.name) ? { 'data-accent': 'artifact' } : {})}
+            data-accent={isFrameArtifact?.(attachment.name) ? 'artifact' : 'canvas'}
             style={{ display: 'contents' }}
           >
           <AttachmentPill

@@ -14,6 +14,7 @@ export interface TabSummary {
   workspacePath?: string;
   purpose: 'projects' | 'project';
   health?: 'gone' | 'failed';
+  recovery?: 'retrying' | 'failed';
 }
 
 /** Each tab holds a live renderer and dev server; past this a machine starts to struggle. */
@@ -21,16 +22,19 @@ export const MAX_PROJECT_TABS = 9;
 
 export interface TabsState {
   tabs: TabSummary[];
+  chrome?: ChromeSlotsPush;
   activeId?: string;
   canCreate: boolean;
   isHome: boolean;
   canReopen?: true;
   isCreatingDraft?: boolean;
+  canGoBack?: true;
+  canGoForward?: true;
 }
 
 export type TabAssignment =
   | { tabId: string; purpose: 'projects' }
-  | { tabId: string; purpose: 'project'; workspacePath: string; repoIdentity: string };
+  | { tabId: string; purpose: 'project'; workspacePath: string; repoIdentity: string; restoring?: true };
 
 export interface ChromeSlots {
   showFolder?: boolean;
@@ -56,6 +60,7 @@ export interface ChromeSlots {
 export interface ChromeSlotsPush {
   tabId: string;
   slots: ChromeSlots;
+  phase?: 'thawing' | 'live';
 }
 
 export type ChromeSlotAction =
@@ -80,6 +85,13 @@ export interface TabPreview {
   previewUrl?: string;
   editedAt?: string;
   git?: { row: GitSnapshotRow; defaults: GitPillDefaults };
+}
+
+export interface TabPresenceFacts {
+  /** In front of the person: the active Tab of a focused window. */
+  isOnScreen: boolean;
+  /** Drawn by the window, focused or not. Work whose result the person can see keys off this one (ONL-3440). */
+  isShown: boolean;
 }
 
 /** Which end of the band the operating system draws its window buttons over; `none` leaves them in a native title bar above it. */

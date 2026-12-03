@@ -7,6 +7,7 @@ import { otlpBody } from './export.js';
 import {
   configureLogExport,
   flushLog,
+  flushLogFile,
   initLog,
   log,
   peekLinesForTesting,
@@ -39,11 +40,13 @@ const IDS = {
 let root: string;
 const realFetch = globalThis.fetch;
 const filePath = (): string => join(root, 'logs', 'studio.log');
-const fileLines = (): Array<Record<string, unknown>> =>
-  readFileSync(filePath(), 'utf8')
+const fileLines = async (): Promise<Array<Record<string, unknown>>> => {
+  await flushLogFile();
+  return readFileSync(filePath(), 'utf8')
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line) as Record<string, unknown>);
+};
 
 beforeEach(() => {
   resetLogForTesting();
@@ -64,10 +67,10 @@ afterAll(() => {
 });
 
 describe('a line', () => {
-  it('carries level, subsystem, msg, the ids and the field, as one JSON row', () => {
+  it('carries level, subsystem, msg, the ids and the field, as one JSON row', async () => {
     setLogCorrelation(IDS);
     log('workspace').info('cut', { head_matches: true });
-    const [row] = fileLines();
+    const [row] = await fileLines();
     expect(row).toEqual({
       ts: expect.any(String),
       level: 'info',
@@ -84,31 +87,33 @@ describe('a line', () => {
     expect(statSync(filePath()).mode & 0o777).toBe(0o600);
   });
 
-  it('writes the ids known at the time, and none before any exist', () => {
+  it('writes the ids known at the time, and none before any exist', async () => {
     log('boot').info('early');
-    expect(fileLines()[0]).not.toHaveProperty('launch_id');
+    expect((await fileLines())[0]).not.toHaveProperty('launch_id');
     setLogCorrelation(IDS);
     log('boot').info('late');
-    expect(fileLines()[1]).toHaveProperty('launch_id', IDS.launchId);
+    expect((await fileLines())[1]).toHaveProperty('launch_id', IDS.launchId);
   });
 
-  it('is on disk before the call returns', () => {
+  it('writes to disk when the stream flush completes', async () => {
     log('x').info('now');
+    await flushLogFile();
     expect(existsSync(filePath())).toBe(true);
     expect(readFileSync(filePath(), 'utf8')).toContain('"msg":"now"');
   });
 });
 
 describe('the privacy guardrail', () => {
-  it('scrubs a path in the message, a field, and an Error field', () => {
+  it('scrubs a path in the message, a field, and an Error field', async () => {
     log('git').warn('failed at /Users/wren/repo/src/x.ts', {
       where: 'file:///Users/wren/repo/out/main/index.js',
       error: new Error('open /Users/wren/repo/.env'),
     });
+    await flushLogFile();
     const raw = readFileSync(filePath(), 'utf8');
     expect(raw).not.toContain('/Users/');
     expect(raw).not.toContain('wren');
-    const [row] = fileLines();
+    const [row] = await fileLines();
     expect(row['msg']).toBe('failed at <path>');
     expect(row['where']).toBe('<path>');
     expect((row['error'] as { message: string }).message).toBe('open <path>');
@@ -121,18 +126,18 @@ describe('the privacy guardrail', () => {
     });
   });
 
-  it('drops a field that would shadow a stamped line key (ONL-2343 review)', () => {
+  it('drops a field that would shadow a stamped line key (ONL-2343 review)', async () => {
     expect(scrubFields({ level: 'debug', session_id: 'forged', process: 'chrome', ok: 1 })).toEqual({ ok: 1 });
     setLogCorrelation(IDS);
     log('x').error('real', { level: 'debug', session_id: 'forged' } as never);
-    const row = fileLines()[0]!;
+    const row = (await fileLines())[0]!;
     expect(row['level']).toBe('error');
     expect(row['session_id']).toBe(IDS.sessionId);
   });
 
-  it('truncates a long string field', () => {
+  it('truncates a long string field', async () => {
     log('x').info('long', { note: 'a'.repeat(2_000) });
-    const note = fileLines()[0]!['note'] as string;
+    const note = (await fileLines())[0]!['note'] as string;
     expect(note.length).toBeLessThan(2_000);
     expect(note.endsWith('…')).toBe(true);
   });
@@ -146,7 +151,7 @@ describe('the privacy guardrail', () => {
       return Promise.resolve(new Response('{}'));
     }) as unknown as typeof fetch;
     log('workspace').warn('worktree add failed', { stderr: "fatal: 'origin/feature-x' at https://github.com/org/repo.git" });
-    expect(fileLines()[0]!['stderr']).toBe("fatal: 'origin/feature-x' at <path>");
+    expect((await fileLines())[0]!['stderr']).toBe("fatal: 'origin/feature-x' at <path>");
     await flushLog();
     expect(bodies).toHaveLength(1);
     expect(bodies[0]).not.toContain('feature-x');
@@ -155,22 +160,23 @@ describe('the privacy guardrail', () => {
 });
 
 describe('the sinks never throw', () => {
-  it('an unwritable directory: every level returns, and writes resume once it can', () => {
+  it('an unwritable directory: every level returns, and writes resume once it can', async () => {
     mkdirSync(join(root, 'logs'), { recursive: true });
     chmodSync(join(root, 'logs'), 0o500);
     try {
       expect(() => log('x').error('boom')).not.toThrow();
       expect(() => log('x').debug('quiet')).not.toThrow();
+      await flushLogFile();
     } finally {
       chmodSync(join(root, 'logs'), 0o700);
     }
     log('x').info('after');
-    expect(fileLines().map((row) => row['msg'])).toEqual(['after']);
+    expect((await fileLines()).map((row) => row['msg'])).toEqual(['after']);
   });
 });
 
 describe('a closed stderr', () => {
-  it('stops the mirror instead of feeding the error reporter, and says so once', () => {
+  it('stops the mirror instead of feeding the error reporter, and says so once', async () => {
     const written: string[] = [];
     const pipe = new PassThrough();
     pipe.on('data', (chunk: Buffer) => written.push(chunk.toString()));
@@ -182,25 +188,25 @@ describe('a closed stderr', () => {
     expect(() => pipe.emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' }))).not.toThrow();
     log('x').info('after');
     expect(written).toHaveLength(1);
-    expect(fileLines().map((row) => row['msg'])).toEqual(['before', 'a write to stderr failed', 'after']);
+    expect((await fileLines()).map((row) => row['msg'])).toEqual(['before', 'a write to stderr failed', 'after']);
   });
 
-  it('is heard on a packaged build, which mirrors nothing (ONL-2944)', () => {
+  it('is heard on a packaged build, which mirrors nothing (ONL-2944)', async () => {
     const pipe = new PassThrough();
     initLog({ mirror: false }, pipe as unknown as NodeJS.WriteStream);
 
     expect(() => pipe.emit('error', Object.assign(new Error('EPIPE: broken pipe, write'), { code: 'EPIPE' }))).not.toThrow();
-    const [row] = fileLines();
+    const [row] = await fileLines();
     expect(row).toMatchObject({ level: 'warn', subsystem: 'log', msg: 'a write to stderr failed', owner: 'environment', code: 'EPIPE' });
     expect(row!['error']).toMatchObject({ type: 'Error', message: 'EPIPE: broken pipe, write' });
   });
 
-  it('keeps the failure legible when it is not a closed pipe and carries no code', () => {
+  it('keeps the failure legible when it is not a closed pipe and carries no code', async () => {
     const pipe = new PassThrough();
     initLog({ mirror: false }, pipe as unknown as NodeJS.WriteStream);
 
     expect(() => pipe.emit('error', new RangeError('stderr went sideways'))).not.toThrow();
-    const [row] = fileLines();
+    const [row] = await fileLines();
     expect(row).toMatchObject({ msg: 'a write to stderr failed', owner: 'environment' });
     expect(row).not.toHaveProperty('code');
     expect(row!['error']).toMatchObject({ type: 'RangeError', message: 'stderr went sideways' });
@@ -261,15 +267,15 @@ describe('the PostHog Logs mirror', () => {
     await flushLog();
     log('x').info('two');
     await flushLog();
-    const refusals = (): Array<Record<string, unknown>> =>
-      fileLines().filter((row) => row['subsystem'] === 'log' && row['status'] !== undefined);
-    expect(refusals()).toHaveLength(1);
-    expect(refusals()[0]!['status']).toBe(401);
+    const refusals = async (): Promise<Array<Record<string, unknown>>> =>
+      (await fileLines()).filter((row) => row['subsystem'] === 'log' && row['status'] !== undefined);
+    expect(await refusals()).toHaveLength(1);
+    expect((await refusals())[0]!['status']).toBe(401);
 
     status = 413;
     log('x').info('three');
     await flushLog();
-    expect(refusals()).toHaveLength(2);
+    expect(await refusals()).toHaveLength(2);
   });
 
   it('with no target, fetch is never called', async () => {

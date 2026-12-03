@@ -243,12 +243,12 @@ export function CanvasNodeMenu({
     <ContextMenu
       ref={triggerRef}
       label={t('canvas.node.menu.label')}
-      menuContent={
+      menuContent={isMenuOpen ? (
         <CanvasNodeMenuItems
           nodeId={nodeId}
           isMenuOpen={isMenuOpen}
         />
-      }
+      ) : null}
       menuWidth={200}
       style={MENU_SURFACE}
       // The verbs act on the selection, so opening on an unselected node claims it first.

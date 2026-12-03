@@ -1,9 +1,13 @@
 import { EventEmitter } from 'node:events';
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
 import type { WebContentsView } from 'electron';
-import { IPC_SEND } from '@studio/events';
+import { IPC_EMIT, IPC_SEND } from '@studio/events';
+import * as pageLifecycle from '../canvas/cdp.js';
+import * as errors from '../errors/index.js';
 import { TabBook } from './book.js';
 import { SPARE_IDLE_MS } from './spare.js';
+import { TAB_FIRST_PAINT_TIMEOUT_MS } from './paint.js';
+import { SlotBook } from './slot-book.js';
 import type { Tab } from './tab.js';
 import { fromMainFrame, fromSubframe } from './test-support.js';
 import { TabViewPool, type ViewPoolPort } from './view-pool.js';
@@ -24,8 +28,10 @@ function fakeView(id: number, log: string[] = []) {
   return { view: view as unknown as WebContentsView, contents, bounds };
 }
 
-function rig() {
+function rig(onPhase?: ViewPoolPort['viewPhase']) {
   const log: string[] = [];
+  const phases: Parameters<ViewPoolPort['viewPhase']>[] = [];
+  const attached: WebContentsView[] = [];
   let shownId: string | undefined;
   let wakingId: string | undefined;
   const book = new TabBook(undefined);
@@ -34,14 +40,16 @@ function rig() {
     body: { x: 0, y: 40, width: 800, height: 560 },
     quitting: false,
     chromeContents: { id: 1, isDestroyed: () => false },
-    attach: () => { log.push('attach'); },
+    attach: (view: WebContentsView) => { attached.push(view); log.push('attach'); },
     detach: () => { log.push('detach'); },
   };
   const port: ViewPoolPort = {
+    viewPhase: (...phase) => { phases.push(phase); onPhase?.(...phase); },
     shownId: () => shownId,
     wakingId: () => wakingId,
     viewReleased: (viewId) => { log.push(`released:${String(viewId)}`); },
     healthReported: (tab) => { log.push(`health-reported:${tab.id}`); },
+    viewReplaced: () => undefined,
     viewDiscarded: (tab) => { log.push(`discarded:${tab.id}:view=${String(tab.view !== undefined)}:health=${String(tab.health)}`); },
     retire: (worktree) => { log.push(`retire:${worktree}`); },
     tabsChanged: () => { log.push('tabs-changed'); },
@@ -55,7 +63,7 @@ function rig() {
     pool.adopt(tab, made.view);
     return { tab, contents: made.contents };
   };
-  return { book, pool, log, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
+  return { book, pool, log, phases, attached, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
 }
 
 afterEach(() => { jest.useRealTimers(); });
@@ -146,6 +154,208 @@ describe('the view pool watching a view\'s health', () => {
   });
 });
 
+describe('recovering a tab renderer', () => {
+  const spies: { mockRestore(): void }[] = [];
+  afterEach(() => { for (const spy of spies.splice(0)) spy.mockRestore(); });
+
+  function recoveryRig() {
+    jest.useFakeTimers();
+    const subject = rig();
+    const initial = subject.enter('a', 7);
+    const replacements = [fakeView(8, subject.log), fakeView(9, subject.log), fakeView(10, subject.log)];
+    let next = 0;
+    const create = spyOn(subject.pool, 'newView').mockImplementation(() => replacements[next++]!.view);
+    const report = spyOn(errors, 'captureError').mockImplementation(() => undefined);
+    const nativeReport = spyOn(errors, 'recordNativeProcessCrash').mockImplementation(() => undefined);
+    spies.push(create, report, nativeReport);
+    const fail = (contents = initial.contents!, reason = 'launch-failed'): void => {
+      contents.emit('render-process-gone', {}, { reason, exitCode: 18 });
+    };
+    const ready = (contents: ReturnType<typeof fakeView>['contents']): void => {
+      contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
+    };
+    return { ...subject, ...initial, replacements, create, report, nativeReport, fail, ready };
+  }
+
+  it('recreates a launch-failed renderer after backoff and accepts only its current ready acknowledgement', () => {
+    const { tab, contents, replacements, create, report, fail, ready } = recoveryRig();
+    expect(tab.lifecycle?.state.phase).toBe('creating');
+    fail();
+    expect(tab.lifecycle?.state.phase).toBe('retrying');
+    jest.advanceTimersByTime(499);
+    expect(create).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(1);
+    expect(tab.view).toBe(replacements[0]!.view);
+    expect(contents!.isDestroyed()).toBe(true);
+    ready(contents!);
+    contents!.emit('did-finish-load');
+    fail(contents!);
+    expect(tab.lifecycle?.state.phase).toBe('creating');
+    ready(replacements[0]!.contents);
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.health).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'recovered', retry_attempts: 1 });
+    jest.advanceTimersByTime(20_000);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops after two retries and leaves a failed tab that Reload recreates with a new budget', () => {
+    const { tab, pool, replacements, create, report, fail, ready } = recoveryRig();
+    fail();
+    jest.advanceTimersByTime(500);
+    fail(replacements[0]!.contents);
+    jest.advanceTimersByTime(1499);
+    expect(create).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(1);
+    fail(replacements[1]!.contents);
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+    ready(replacements[1]!.contents);
+    replacements[1]!.contents.emit('did-finish-load');
+    expect(tab.health).toBe('gone');
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+    jest.advanceTimersByTime(30_000);
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'exhausted', retry_attempts: 2 });
+    pool.reload('a');
+    expect(tab.view).toBe(replacements[2]!.view);
+    ready(replacements[2]!.contents);
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.health).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['recovered', 'exhausted', 'cancelled'] as const)('reports a crashed retry after a launch failure once when %s', (outcome) => {
+    const { pool, tab, replacements, report, nativeReport, fail, ready } = recoveryRig();
+    fail();
+    jest.advanceTimersByTime(500);
+    fail(replacements[0]!.contents, 'crashed');
+    if (outcome === 'cancelled') pool.release(tab);
+    else {
+      jest.advanceTimersByTime(1500);
+      if (outcome === 'recovered') ready(replacements[1]!.contents);
+      else fail(replacements[1]!.contents);
+    }
+    expect(report).not.toHaveBeenCalled();
+    expect(nativeReport).toHaveBeenCalledTimes(1);
+    expect(nativeReport.mock.calls[0]).toEqual([
+      { process_class: 'tab', reason: 'crashed', exit_code: 18 },
+      { retry_reason: outcome, retry_attempts: outcome === 'cancelled' ? 1 : 2 },
+    ]);
+    if (outcome === 'exhausted') {
+      pool.reload('a');
+      ready(replacements[2]!.contents);
+      expect(nativeReport).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('does not report an already-recorded live crash again after successful Reload', () => {
+    const { pool, contents, replacements, nativeReport, fail, ready } = recoveryRig();
+    ready(contents!);
+    fail(contents!, 'crashed');
+    pool.reload('a');
+    ready(replacements[0]!.contents);
+    expect(nativeReport).not.toHaveBeenCalled();
+  });
+
+  it('reports a new abnormal exit during manual Reload instead of swallowing it as display context', () => {
+    const { pool, contents, replacements, report, fail, ready } = recoveryRig();
+    ready(contents!);
+    fail(contents!, 'crashed');
+    pool.reload('a');
+    fail(replacements[0]!.contents, 'abnormal-exit');
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[0]).toMatchObject({ message: 'tab view renderer gone: abnormal-exit' });
+  });
+
+  it('closing the tab during backoff cancels recreation and ignores late results', () => {
+    const { tab, book, pool, create, report, fail, ready, contents } = recoveryRig();
+    fail();
+    const run = tab.lifecycle;
+    book.remove('a');
+    pool.destroyView(tab.view!);
+    ready(contents!);
+    jest.advanceTimersByTime(30_000);
+    expect(run?.state.phase).toBe('gone');
+    expect(create).not.toHaveBeenCalled();
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'cancelled', retry_attempts: 0 });
+  });
+
+  it('retries a startup crash but never automatically recreates a renderer that was already live', () => {
+    const { tab, contents, replacements, create, fail, ready } = recoveryRig();
+    fail(contents, 'crashed');
+    jest.advanceTimersByTime(500);
+    expect(create).toHaveBeenCalledTimes(1);
+    ready(replacements[0]!.contents);
+    fail(replacements[0]!.contents, 'crashed');
+    jest.advanceTimersByTime(30_000);
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+  });
+
+  it('healthy tabs keep the same view and never schedule recreation or a recovery report', () => {
+    const { tab, contents, create, report, ready } = recoveryRig();
+    const view = tab.view;
+    ready(contents!);
+    contents!.emit('did-finish-load');
+    jest.advanceTimersByTime(30_000);
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.view).toBe(view);
+    expect(tab.health).toBeUndefined();
+    expect(create).not.toHaveBeenCalled();
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it('a replacement that never reports ready ends in recovery rather than spinning forever', () => {
+    const { tab, create, report, fail } = recoveryRig();
+    fail();
+    jest.advanceTimersByTime(500 + TAB_FIRST_PAINT_TIMEOUT_MS);
+    expect(tab.lifecycle?.state.phase).toBe('failed');
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(report.mock.calls[0]?.[1]).toMatchObject({ retry_reason: 'exhausted', retry_attempts: 1 });
+  });
+
+  it('superseding a view during backoff cancels the old owner without affecting the replacement', () => {
+    const { tab, pool, create, fail, ready } = recoveryRig();
+    fail();
+    const old = tab.lifecycle;
+    const replacement = fakeView(50);
+    pool.adopt(tab, replacement.view);
+    ready(replacement.contents);
+    jest.advanceTimersByTime(30_000);
+    expect(old?.state.phase).toBe('gone');
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.view).toBe(replacement.view);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('disposing the pool cancels an outstanding retry', () => {
+    const { tab, pool, create, fail } = recoveryRig();
+    fail();
+    pool.dispose();
+    jest.advanceTimersByTime(30_000);
+    expect(tab.lifecycle?.state.phase).toBe('gone');
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('attaches a replacement that recovers in the background without replacing the selected tab', () => {
+    const { book, enter, tab, replacements, attached, fail, ready } = recoveryRig();
+    const other = enter('b', 50);
+    const healthyView = other.tab.view;
+    fail();
+    book.select('b');
+    jest.advanceTimersByTime(500);
+    ready(replacements[0]!.contents);
+    expect(attached).toContain(replacements[0]!.view);
+    expect(book.selectedId).toBe('b');
+    expect(other.tab.view).toBe(healthyView);
+    expect(other.tab.health).toBeUndefined();
+    book.select('a');
+    expect(tab.lifecycle?.state.phase).toBe('live');
+    expect(tab.view).toBe(replacements[0]!.view);
+  });
+});
+
 describe('the view pool putting a Tab to sleep', () => {
   it('refuses the selected Tab, the one on screen and the one a press is waking', () => {
     const { book, pool, enter, show, wake } = rig();
@@ -158,6 +368,195 @@ describe('the view pool putting a Tab to sleep', () => {
     show(undefined);
     wake('a');
     expect(pool.cool('a')).toBeUndefined();
+    expect(tab.idle).toBeUndefined();
+  });
+});
+
+describe('the view pool lifecycle notification ownership', () => {
+  const lifecycleSpies: { mockRestore(): void }[] = [];
+
+  afterEach(() => {
+    for (const spy of lifecycleSpies.splice(0)) spy.mockRestore();
+  });
+
+  function deferred() {
+    let resolve = (): void => {};
+    const promise = new Promise<void>((done) => { resolve = done; });
+    return { promise, resolve: () => { resolve(); } };
+  }
+
+  function lifecycleRig(onPhase?: ViewPoolPort['viewPhase']) {
+    const subject = rig(onPhase);
+    const { tab, contents } = subject.enter('a', 7, '/p/a');
+    const transitions: string[] = [];
+    Object.assign(contents!, {
+      send: (channel: string, payload: { discarded: boolean; request: number }): void => {
+        expect(channel).toBe(IPC_EMIT.tabFrames);
+        transitions.push(payload.discarded ? 'discard' : 'remount');
+        contents!.ipc.emit(IPC_SEND.tabFramesApplied, fromMainFrame(contents!), payload.request);
+      },
+    });
+    const lifecycle = spyOn(pageLifecycle, 'setPageLifecycleState').mockImplementation(async (_contents, state) => {
+      transitions.push(state);
+    });
+    lifecycleSpies.push(lifecycle);
+    subject.phases.length = 0;
+    return { ...subject, tab, contents: contents!, transitions, lifecycle };
+  }
+
+  it('names the renderer being adopted and released, not another Tab’s renderer', () => {
+    const { pool, enter, phases } = rig();
+    const { tab } = enter('a', 7, '/p/a');
+    const other = enter('b', 8, '/p/b');
+    pool.release(tab);
+    expect(phases).toEqual([[tab, 7, 'thawing'], [other.tab, 8, 'thawing'], [tab, 7, 'frozen']]);
+  });
+
+  it('accepts current-owner slots during activation when wake overtakes an in-flight freeze', async () => {
+    const slots = new SlotBook();
+    const { pool, tab, lifecycle } = lifecycleRig((ownerTab, owner, phase) => {
+      if (phase === 'thawing') slots.adopt(ownerTab.id, owner);
+      else if (phase === 'frozen') slots.freeze(ownerTab.id, owner);
+      else slots.resume(ownerTab.id, owner);
+    });
+    const previous = { showFolder: true, rails: { left: false, right: false } };
+    const updated = { showFolder: true, rails: { left: true, right: true } };
+    expect(slots.record(tab.id, 7, previous)).toBe(true);
+    const freezing = deferred();
+    const frozen = deferred();
+    let accepted = false;
+    lifecycle.mockImplementation(async (_contents, phase) => {
+      if (phase === 'frozen') {
+        freezing.resolve();
+        await frozen.promise;
+      } else {
+        expect(slots.record(tab.id, 6, previous)).toBe(false);
+        accepted = slots.record(tab.id, 7, updated);
+      }
+    });
+    const sleeping = pool.cool(tab.id);
+    await freezing.promise;
+    const waking = pool.resume(tab);
+    frozen.resolve();
+    await Promise.all([sleeping, waking]);
+    expect(accepted).toBe(true);
+    expect(slots.forTab(tab.id, 'project', true)).toEqual(updated);
+  });
+
+  it('reports frozen only after the freeze completes and live only after Frame remount acknowledgement', async () => {
+    const { pool, tab, contents, phases, transitions, lifecycle } = lifecycleRig();
+    const freezing = deferred();
+    const frozen = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      transitions.push(state);
+      if (state === 'frozen') {
+        freezing.resolve();
+        await frozen.promise;
+      }
+    });
+    const sleeping = pool.cool('a');
+    await freezing.promise;
+    expect(phases).toEqual([]);
+    frozen.resolve();
+    await sleeping;
+    expect(phases).toEqual([[tab, 7, 'frozen']]);
+    const remounting = deferred();
+    let acknowledge = (): void => {};
+    Object.assign(contents, {
+      send: (_channel: string, payload: { request: number }): void => {
+        transitions.push('remount');
+        acknowledge = () => { contents.ipc.emit(IPC_SEND.tabFramesApplied, fromMainFrame(contents), payload.request); };
+        remounting.resolve();
+      },
+    });
+    const waking = pool.resume(tab);
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing']]);
+    await remounting.promise;
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing']]);
+    acknowledge();
+    await waking;
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing'], [tab, 7, 'live']]);
+    expect(transitions).toEqual(['discard', 'frozen', 'active', 'remount']);
+    expect(tab.idle).toBeUndefined();
+  });
+
+  it.each(['closed', 'replaced view', 'replaced Tab'] as const)('does not publish live when a delayed wake loses its %s owner', async (change) => {
+    const { book, pool, tab, phases, lifecycle } = lifecycleRig();
+    await pool.cool('a');
+    const activating = deferred();
+    const active = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      if (state === 'active') {
+        activating.resolve();
+        await active.promise;
+      }
+    });
+    const waking = pool.resume(tab);
+    await activating.promise;
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing']]);
+    if (change === 'closed') {
+      pool.teardown('a');
+      book.remove('a');
+    } else if (change === 'replaced view') {
+      pool.release(tab);
+      pool.adopt(tab, fakeView(8).view);
+    } else {
+      book.remove('a');
+      const replacement: Tab = { id: 'a', workspacePath: '/p/a', isWorking: false };
+      book.enter(replacement);
+      pool.adopt(replacement, tab.view!);
+    }
+    const beforeCompletion = [...phases];
+    active.resolve();
+    if (change === 'closed') await expect(waking).rejects.toThrow('tab closed while changing Frame lifetime');
+    else await waking;
+    expect(phases).toEqual(beforeCompletion);
+    expect(phases.some(([, , phase]) => phase === 'live')).toBe(false);
+    if (change === 'replaced view') expect(tab.view?.webContents.id).toBe(8);
+    if (change === 'replaced Tab') expect(book.tabById('a')).not.toBe(tab);
+  });
+
+  it('does not report an old owner frozen when its in-flight freeze completes after replacement', async () => {
+    const { pool, tab, phases, lifecycle } = lifecycleRig();
+    const freezing = deferred();
+    const frozen = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      if (state === 'frozen') {
+        freezing.resolve();
+        await frozen.promise;
+      }
+    });
+    const sleeping = pool.cool('a');
+    await freezing.promise;
+    pool.release(tab);
+    pool.adopt(tab, fakeView(8).view);
+    const beforeCompletion = [...phases];
+    frozen.resolve();
+    await sleeping;
+    expect(phases).toEqual(beforeCompletion);
+    expect(tab.view?.webContents.id).toBe(8);
+  });
+
+  it('keeps rapid resumes thawing until their shared wake finishes without duplicating the thaw', async () => {
+    const { pool, tab, phases, transitions, lifecycle } = lifecycleRig();
+    await pool.cool('a');
+    const activating = deferred();
+    const active = deferred();
+    lifecycle.mockImplementation(async (_contents, state) => {
+      transitions.push(state);
+      if (state === 'active') {
+        activating.resolve();
+        await active.promise;
+      }
+    });
+    const first = pool.resume(tab);
+    await activating.promise;
+    const second = pool.resume(tab);
+    expect(phases).toEqual([[tab, 7, 'frozen'], [tab, 7, 'thawing'], [tab, 7, 'thawing'], [tab, 7, 'thawing']]);
+    active.resolve();
+    await Promise.all([first, second]);
+    expect(phases.filter(([, , phase]) => phase === 'live')).toEqual([[tab, 7, 'live'], [tab, 7, 'live']]);
+    expect(transitions).toEqual(['discard', 'frozen', 'active', 'remount']);
     expect(tab.idle).toBeUndefined();
   });
 });

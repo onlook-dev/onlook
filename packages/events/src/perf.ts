@@ -9,20 +9,6 @@ export type InteractionSurface = (typeof INTERACTION_SURFACES)[number];
 export const INTERACTION_INPUTS = ['key', 'pointer'] as const;
 export type InteractionInput = (typeof INTERACTION_INPUTS)[number];
 
-/** What ran inside a long animation frame, folded from `invokerType` and `invoker`; the script's URL and function name never leave the page. */
-export const SCRIPT_CATEGORIES = [
-  'event_listener',
-  'message',
-  'animation_frame',
-  'timer',
-  'observer',
-  'promise',
-  'script_load',
-  'other',
-  'none',
-] as const;
-export type ScriptCategory = (typeof SCRIPT_CATEGORIES)[number];
-
 const SURFACE_TYPING_FIELDS = [
   'keystrokes',
   'from_50_to_100',
@@ -70,7 +56,6 @@ export const SLOW_INTERACTION_COUNTS = [
   'loaf_blocking_ms',
   'style_layout_ms',
   'forced_style_layout_ms',
-  'top_script_ms',
   'frames_on_page',
   'js_heap_mb',
 ] as const;
@@ -78,7 +63,6 @@ export const SLOW_INTERACTION_COUNTS = [
 export type SlowInteraction = Record<(typeof SLOW_INTERACTION_COUNTS)[number], number> & {
   surface: InteractionSurface;
   input: InteractionInput;
-  top_script: ScriptCategory;
   agent_busy: boolean;
   other_tab_agent_busy: boolean;
   replay_recording: boolean;
@@ -89,6 +73,7 @@ export const CANVAS_PAN_COUNTS = [
   'gestures',
   'wheel_gestures',
   'pinch_gestures',
+  'zoom_gestures',
   'drag_gestures',
   'busy_gestures',
   'gesture_ms',
@@ -101,6 +86,16 @@ export const CANVAS_PAN_COUNTS = [
   'from_50_to_100',
   'gte_100',
   'p95_interval_ms',
+  'p50_interval_ms',
+  'p99_interval_ms',
+  'pan_intervals',
+  'pan_p50_interval_ms',
+  'pan_p95_interval_ms',
+  'pan_p99_interval_ms',
+  'zoom_intervals',
+  'zoom_p50_interval_ms',
+  'zoom_p95_interval_ms',
+  'zoom_p99_interval_ms',
   'max_interval_ms',
   'loaf_count',
   'loaf_blocking_ms',
@@ -116,7 +111,7 @@ export type CanvasPanSummary = Record<(typeof CANVAS_PAN_COUNTS)[number], number
   replay_recording: boolean;
 };
 
-export const PAN_KINDS = ['wheel', 'pinch', 'drag'] as const;
+export const PAN_KINDS = ['wheel', 'pinch', 'wheel-zoom', 'drag'] as const;
 export type PanKind = (typeof PAN_KINDS)[number];
 
 /** Electron's own processes come from `app.getAppMetrics()`; the rest are main's descendants, read by `ps` and labelled by what they descend from. */
@@ -135,7 +130,22 @@ export const PROCESS_CLASSES = [
 ] as const;
 export type ProcessClass = (typeof PROCESS_CLASSES)[number];
 
+/** Only a process list names these, so each field is `null`, never `0`, where none is read (ONL-2582). */
+export const DESCENDANT_PROCESS_CLASSES = ['claude_cli', 'codex', 'terminal'] as const satisfies readonly ProcessClass[];
+export type DescendantProcessClass = (typeof DESCENDANT_PROCESS_CLASSES)[number];
+
 type ClassFields = `${ProcessClass}_${'count' | 'mb' | 'cpu_pct'}`;
+type DescendantFields = `${DescendantProcessClass}_${'count' | 'mb' | 'cpu_pct'}`;
+
+export const RESOURCE_MEASURES = [
+  ...PROCESS_CLASSES.flatMap((processClass) => ['count', 'mb', 'cpu_pct'].map((field) => `${processClass}_${field}` as ClassFields)),
+  'total_mb', 'total_cpu_pct', 'tab_mb_max', 'tab_mb_median', 'open_tabs', 'webviews',
+] as const;
+export type ResourceMeasure = (typeof RESOURCE_MEASURES)[number];
+
+/** `tab_mb_max` is a reading's own field, so the tab class's memory takes no `_min` or `_max` companion over it (ONL-2582). */
+export const UNBOUNDED_RESOURCE_MEASURES = ['tab_mb'] as const satisfies readonly ResourceMeasure[];
+export type BoundedResourceMeasure = Exclude<ResourceMeasure, (typeof UNBOUNDED_RESOURCE_MEASURES)[number]>;
 
 export const THERMAL_STATES = ['unknown', 'nominal', 'fair', 'serious', 'critical'] as const;
 export type ThermalState = (typeof THERMAL_STATES)[number];
@@ -143,8 +153,10 @@ export type ThermalState = (typeof THERMAL_STATES)[number];
 export const RAM_BUCKETS = ['lte_8', 'lte_16', 'lte_32', 'lte_64', 'gt_64'] as const;
 export type RamBucket = (typeof RAM_BUCKETS)[number];
 
+export type ResourceClassReading = Record<Exclude<ClassFields, DescendantFields>, number> & Record<DescendantFields, number | null>;
+
 /** `*_mb` is resident size (`memory_measure`), not the footprint Activity Monitor shows; `*_cpu_pct` is the window's average share of one core. */
-export type AppResourcesSample = Record<ClassFields, number> & {
+export type AppResourcesReading = ResourceClassReading & {
   memory_measure: 'resident';
   total_mb: number;
   total_cpu_pct: number;
@@ -161,6 +173,11 @@ export type AppResourcesSample = Record<ClassFields, number> & {
   instrument_ms: number;
 };
 
+export type AppResourcesSample = AppResourcesReading
+  & Record<`${Exclude<BoundedResourceMeasure, DescendantFields>}_${'min' | 'max'}`, number>
+  & Record<`${DescendantFields}_${'min' | 'max'}`, number | null>
+  & { sample_count: number };
+
 export const GONE_REASONS = [
   'abnormal-exit',
   'killed',
@@ -174,6 +191,7 @@ export type GoneReason = (typeof GONE_REASONS)[number];
 
 export interface ProcessGone {
   process_class: ProcessClass;
+  utility_service?: 'dev_server' | 'machine_check' | 'network' | 'audio' | 'video_capture' | 'storage' | 'unknown';
   reason: GoneReason;
   exit_code: number;
 }

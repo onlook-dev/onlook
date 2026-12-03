@@ -22,6 +22,18 @@ function render(items: TranscriptItem[], isStreaming = false, notificationSlot?:
   return renderToStaticMarkup(<ChatPanel state={{ ...emptyState, items, isStreaming }} connection={{ status: 'ok' }} strings={strings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} onRetry={() => {}} chevronIcon={() => <span />} {...(notificationSlot ? { notificationSlot } : {})} />);
 }
 
+it('keeps finished-row paint containment in a class so focus can disable it', () => {
+  const finished: TranscriptItem[] = [
+    { kind: 'assistant-text', id: 'reply', text: 'Done.', isStreaming: false },
+    { kind: 'assistant-text', id: 'other-reply', text: 'Checked.', isStreaming: false },
+  ];
+  const markup = render(finished);
+  expect(markup.match(/chat-finished-row/g)).toHaveLength(2);
+  expect(markup).toContain('contain-intrinsic-size:auto 100px');
+  expect(markup).not.toContain('content-visibility:');
+  expect(render([{ kind: 'assistant-text', id: 'live', text: 'Working', isStreaming: true }], true)).not.toContain('chat-finished-row');
+});
+
 describe('chat scroll control wiring', () => {
   /* A server render always follows the bottom, so isVisible is false here and the glyph cannot be
      observed: ChatScrollButton.test.tsx carries the streaming cases (ONL-2578). */

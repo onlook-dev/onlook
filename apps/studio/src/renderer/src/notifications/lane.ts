@@ -4,9 +4,8 @@ const TOAST_LANE_POSITION = 'bottomStart';
 /** How much of the window's lower-left corner is taken, in pixels, written by `foot.ts`; absent, the floor below stands (ONL-3182). */
 export const TOAST_FOOT_PROPERTY = '--studio-toast-foot';
 
-/* The `--size-element-lg` floor is the box `cornerPlacement.ts` keeps clear, which a
-   shorter measurement must not lower the lane into. */
-export const TOAST_LANE_BOTTOM = `calc(var(--spacing-4) + var(--spacing-2) + max(var(--size-element-lg), var(${TOAST_FOOT_PROPERTY}, 0px)))`;
+/* An 8px gap over whatever the corner holds, less the `--spacing-3` the library puts under every toast; the floor is the corner's own box, its inset plus a large control. */
+export const TOAST_LANE_BOTTOM = `calc(var(--spacing-2) - var(--spacing-3) + max(calc(var(--spacing-4) + var(--size-element-lg)), var(${TOAST_FOOT_PROPERTY}, 0px)))`;
 export const TOAST_LANE_START = 'var(--spacing-4)';
 
 /* The library types an inset as pixels and writes whatever it is given straight onto the

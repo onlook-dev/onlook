@@ -1,4 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { CanvasNotice } from './canvas/CanvasNotice.js';
+import { Dialog } from './overlay/Dialog.js';
+import { GithubImportFlow, SETTINGS_FLOW_HEIGHT, SETTINGS_FLOW_WIDTH } from './github-import/GithubImport.js';
+import { dismissGithub, githubCommand } from './github-import/store.js';
 import { ReactFlowProvider } from '@xyflow/react';
 import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
@@ -39,6 +43,12 @@ import { useTipsShortcut } from './tips/TipsButton.js';
 import { useTipMoments } from './tips/moment.js';
 import { useShortcut } from './shortcuts/index.js';
 import { LAYER } from './overlay/layers.js';
+
+const CanvasSurface = memo(Canvas);
+const ChatSurface = memo(ChatRegion);
+const SidebarSurface = memo(Sidebar);
+const ArtifactsSurface = memo(ArtifactSidebar);
+const CodeSurface = memo(CodePanelSurface);
 
 export function App({
   restoredWorkspace,
@@ -85,7 +95,7 @@ export function App({
 
   const isApplyingBroadcast = useRef(false);
   const setWidth = usePanelsStore((state) => state.setWidth);
-  const clearance = useSwitchClearance();
+  const { clearance, switchRef } = useSwitchClearance();
   // The left panels sit beside the rail; the chat takes the window's right edge.
   const clearanceFor = (panel: keyof PanelsState): number =>
     clearance === null ? Infinity : panel === 'end' ? clearance.right : clearance.left - REGION.rail;
@@ -123,6 +133,13 @@ export function App({
   const left = isCode ? code : designs;
 
   const covered = usePanelCover();
+  const [githubOpen, setGithubOpen] = useState(false);
+  const closeGithub = (): void => { dismissGithub(); setGithubOpen(false); };
+  // The band's press handler re-subscribes whenever this identity changes, so it keeps one across renders.
+  const openGithub = useCallback(() => {
+    setGithubOpen(true);
+    void githubCommand({ kind: 'start', entryPoint: 'topbar' });
+  }, []);
 
 
   return (
@@ -135,7 +152,11 @@ export function App({
             them for the project switcher, and unmounting with them takes Create
             PR off a screen where submitting lands in an unseen transcript
             (ONL-1935). */}
-        <EditorBarSlot onExitToProjects={onExitToProjects} />
+        <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} />
+        <Dialog isOpen={githubOpen} onOpenChange={(open) => { if (!open) closeGithub(); }}
+          purpose="form" width={SETTINGS_FLOW_WIDTH} maxHeight={SETTINGS_FLOW_HEIGHT} style={{ height: SETTINGS_FLOW_HEIGHT }} data-testid="github-status-dialog">
+          {githubOpen && <GithubImportFlow entryPoint="topbar" onClose={closeGithub} onOpen={closeGithub} />}
+        </Dialog>
 
         {/* THE PANELS ARE OVERLAYS, NOT COLUMNS: `inset: 0` is what keeps a
             panel from moving React Flow's bounds, measured at 259px of jump on
@@ -148,7 +169,7 @@ export function App({
         >
           <RegionErrorBoundary region="canvas">
             <ReactFlowProvider>
-              <Canvas />
+              <CanvasSurface />
             </ReactFlowProvider>
           </RegionErrorBoundary>
         </Stack>
@@ -183,7 +204,7 @@ export function App({
           <RegionErrorBoundary region="sidebar" key={leftPanelView}
             fallbackStyle={{ flex: '1 1 auto', minWidth: 0, ...SURFACE, borderRight: HAIRLINE }}>
             <LeftPanelContent view={leftPanelView} width={left.size - 1}>
-              {isCode ? <CodePanelSurface /> : leftPanelView === 'artifacts' ? <ArtifactSidebar /> : <Sidebar />}
+              {isCode ? <CodeSurface /> : leftPanelView === 'artifacts' ? <ArtifactsSurface /> : <SidebarSurface />}
             </LeftPanelContent>
           </RegionErrorBoundary>
           {!leftHidden && <ResizeHandle
@@ -217,7 +238,7 @@ export function App({
             <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
               {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
               <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                <ChatRegion />
+                <ChatSurface />
               </div>
               <ExportPanel />
             </div>
@@ -248,7 +269,13 @@ export function App({
           }}
           data-testid="mode-band"
         >
-          <CanvasModeSwitch />
+          <CanvasModeSwitch ref={switchRef} />
+        </Stack>
+        <Stack
+          align="center"
+          style={{ position: 'absolute', top: REGION.modeBand, insetInline: 0, pointerEvents: 'none', zIndex: LAYER.over, ...(chromeHidden && !isInteract ? { display: 'none' } : {}) }}
+        >
+          {!(chromeHidden && !isInteract) && <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>}
         </Stack>
       </Stack>
     </ConnectFlowProvider>

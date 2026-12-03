@@ -9,6 +9,15 @@ const noop = (): void => {};
 const props = { onCommand: noop, onClose: noop, onOpen: noop, entryPoint: 'projects' as const };
 const repository = { id: 1, fullName: 'team/repo', private: true, defaultBranch: 'main', canPull: true, canPush: true, archived: false };
 const CONNECTED = { ...EMPTY_GITHUB, connection: { status: 'connected' as const, scopes: [], expiresAt: null } };
+const DISCONNECTED = { ...EMPTY_GITHUB, connection: { status: 'disconnected' as const } };
+
+test('the initial import and Settings dialogs show Checking without Connect GitHub', () => {
+  for (const view of [<GithubImportView key="import" {...props} state={EMPTY_GITHUB} />, <GithubSettingsView key="settings" {...props} state={EMPTY_GITHUB} />]) {
+    const html = renderToStaticMarkup(view);
+    expect(html).toContain('Checking');
+    expect(html).not.toContain(t('github.connect'));
+  }
+});
 
 test('a listed repository lights Clone immediately, before selection IPC or destination checks finish', () => {
   const command = { kind: 'select' as const, repositoryId: 1 };
@@ -24,8 +33,8 @@ test('the unselected Clone action uses the handoff disabled colors without opaci
   const document = new DOMParser().parseFromString(html, 'text/html');
   const clone = document.querySelector<HTMLButtonElement>('[data-testid="github-clone"]')!;
   expect(clone.disabled).toBe(true);
-  expect(clone.style.backgroundColor).toBe('#2a2a2a');
-  expect(clone.style.color).toBe('#6a6a6a');
+  expect(clone.style.backgroundColor).toBe('var(--color-background-gray)');
+  expect(clone.style.color).toBe('var(--color-text-disabled)');
   expect(clone.style.opacity).toBe('1');
   expect(clone.style.transition).toBe('none');
 });
@@ -49,8 +58,55 @@ test('a clone rejected after receiving credentials keeps its repository and offe
   expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(false);
 });
 
+test('a clone whose token GitHub rejected asks to reconnect while the account reads connected', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'reconnect' }} />);
+  expect(html).toContain(t('github.reconnect.body'));
+  expect(html).toContain(`>${t('github.reconnect')}<`);
+  expect(html).not.toContain(t('github.error.access'));
+  expect(html).not.toContain('data-testid="github-import-connect"');
+  /* The list keeps its own door to the repositories GitHub shares, since the note no longer holds it. */
+  expect(html.match(new RegExp(`>(${t('github.access')}|${t('github.missing.select')})<`, 'g'))).toHaveLength(1);
+  expect(html).toContain('data-testid="github-select-repositories"');
+});
+
+test('a repository the clone cannot reach keeps the access door and never asks to reconnect', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access', recovery: 'access' }} />);
+  expect(html).toContain(t('github.error.access'));
+  expect(html).not.toContain(t('github.reconnect.body'));
+  expect(html).not.toContain(`>${t('github.reconnect')}<`);
+  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+});
+
+test('a clone the account change stopped says so on the connect screen the picker falls to', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connection: { status: 'disconnected' }, notice: 'account-changed' }} />);
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
+  /* The element a screen reader reads as news on its own, rather than a role written over a span. */
+  expect(document.querySelector('[data-testid="github-notice"]')?.tagName.toLowerCase()).toBe('output');
+  expect(html).toContain(t('github.connect'));
+});
+
+test('the same line follows the picker to the new account list, above the repositories', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props}
+    state={{ ...CONNECTED, repositories: [repository], notice: 'account-changed' }} />);
+  const document = new DOMParser().parseFromString(html, 'text/html');
+  expect(document.querySelector('[data-testid="github-notice"]')?.textContent).toBe(t('github.accountChanged'));
+  /* It is news, not a failure: no clone error and no recovery button ride with it. */
+  expect(html).not.toContain(t('github.error.access'));
+  expect(html).not.toContain(`>${t('github.reconnect')}<`);
+  expect(document.querySelector('[data-testid="github-repo-1"]')).not.toBeNull();
+});
+
+test('a picker nobody left a clone behind in says nothing at all', () => {
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository] }} />);
+  expect(html).not.toContain('data-testid="github-notice"');
+  expect(html).not.toContain(t('github.accountChanged'));
+});
+
 test('a fresh connection offers one next step without recovery actions', () => {
-  const html = renderToStaticMarkup(<GithubImportView {...props} state={EMPTY_GITHUB} onFolder={noop} />);
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={DISCONNECTED} onFolder={noop} />);
   expect(html).toContain(t('github.connect'));
   expect(html).toContain(t('github.connect.body'));
   expect(html).toContain(t('github.folder'));
@@ -68,7 +124,7 @@ test('connecting replaces Connect GitHub with Check again', () => {
 });
 
 test('returning without a connection offers retry and contextual access review', () => {
-  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connectionAttempted: true }} />);
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...DISCONNECTED, connectionAttempted: true }} />);
   expect(html).toContain(t('github.noConnection'));
   expect(html).toContain(t('github.connect'));
   expect(html).toContain(t('github.check'));
@@ -81,7 +137,7 @@ test('unavailable explains the problem once and preserves the folder exit', () =
     const html = renderToStaticMarkup(<GithubImportView {...props} onFolder={noop} state={{ ...EMPTY_GITHUB, connectionAttempted, connection: { status: 'unavailable', reason: 'provider_unavailable' } }} />);
     expect(html).toContain(t('github.unavailable'));
     expect(html).toContain(t('github.folder'));
-    expect(html.includes(t('github.check'))).toBe(connectionAttempted);
+    expect(html).toContain(t('github.tryAgain'));
     expect(html).not.toContain(t('github.connect'));
     expect(html).not.toContain(t('github.access'));
   }
@@ -97,7 +153,7 @@ test('approval recovery only appears when access is denied', () => {
 });
 
 test('waiting shows one explanation and does not ask for acknowledgement again', () => {
-  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connectionAttempted: true, waitingForApproval: true }} />);
+  const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...DISCONNECTED, connectionAttempted: true, waitingForApproval: true }} />);
   expect(html).toContain(t('github.waiting.body'));
   expect(html).toContain(t('github.check'));
   expect(html).not.toContain(t('github.waiting'));
@@ -114,7 +170,7 @@ test('other connection failures do not look like a fresh connection', () => {
   for (const status of ['not_found', 'invalid_request'] as const) {
     const html = renderToStaticMarkup(<GithubImportView {...props} state={{ ...EMPTY_GITHUB, connectionAttempted: true, connection: { status } }} />);
     expect(html).toContain(t('github.connectionFailed'));
-    expect(html).toContain(t('github.check'));
+    expect(html).toContain(t('github.tryAgain'));
     expect(html).not.toContain(t('github.connect'));
     expect(html).not.toContain(t('github.access'));
   }
@@ -127,7 +183,7 @@ test('an existing Workspace offers Open Workspace instead of Clone repository', 
 });
 
 test('Settings only manages the connection and cannot silently clone a repository', () => {
-  const html = renderToStaticMarkup(<GithubSettingsView state={CONNECTED} onCommand={noop} onClose={noop} />);
+  const html = renderToStaticMarkup(<GithubSettingsView state={CONNECTED} entryPoint="settings" onCommand={noop} onClose={noop} />);
   expect(html).toContain(t('github.connected'));
   expect(html).not.toContain(t('github.clone'));
   expect(html).not.toContain(t('github.search'));
@@ -136,7 +192,7 @@ test('Settings only manages the connection and cannot silently clone a repositor
 /* Settings is the dialog it was before the picker grew: the library's own chrome, not the modal's (ONL-3182). */
 test('the Settings dialog keeps the library chrome and none of the import modal styling', () => {
   for (const state of [CONNECTED, { ...EMPTY_GITHUB, enabled: true, connectionAttempted: true }]) {
-    const html = renderToStaticMarkup(<GithubSettingsView state={state} onCommand={noop} onClose={noop} />);
+    const html = renderToStaticMarkup(<GithubSettingsView state={state} entryPoint="settings" onCommand={noop} onClose={noop} />);
     expect(html).toContain(t('github.name'));
     expect(html).not.toContain('background:#000');
     expect(html).not.toContain('font-size:19px');
@@ -153,7 +209,7 @@ test('the repository list uses flat rows and holds one Clone repository action',
   expect(html).not.toContain('astryx-card');
   expect(html.match(new RegExp(`>${t('github.clone')}<`, 'g'))).toHaveLength(1);
   expect(html).not.toContain('github-clone-options');
-  expect(html.match(new RegExp(`>${t('github.access')}<`, 'g'))).toHaveLength(1);
+  expect(html.match(new RegExp(`>${t('github.missing.select')}<`, 'g'))).toHaveLength(1);
 });
 
 test('the picker keeps only the repository choice instead of waiting on branch controls', () => {
@@ -170,8 +226,8 @@ test('search is outside the only scrolling list and matches the handoff dimensio
   expect(list.contains(search)).toBe(false);
   expect(list.getAttribute('style')).toContain('overflow-y:auto');
   expect(document.querySelectorAll('[style*="overflow-y:auto"]')).toHaveLength(1);
-  expect(search.getAttribute('style')).toContain('height:36px');
-  expect(search.getAttribute('style')).toContain('border-radius:6px');
+  expect(search.getAttribute('style')).toContain('height:var(--spacing-7)');
+  expect(search.getAttribute('style')).toContain('border-radius:var(--radius-element)');
 });
 
 test('a known local repository stays in the list with an immediately enabled Open project action', () => {
@@ -204,11 +260,12 @@ test('credential recovery leaves the repository list and its selection visible',
   expect(html).not.toContain('data-testid="github-import-connect"');
 });
 
-test('every action beside the primary one is a secondary button, never a ghost', () => {
+test('every action beside the primary one is a secondary button; the corner cross is the one ghost', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} onFolder={noop} state={{ ...CONNECTED, repositories: [repository], connectionAttempted: true }} />);
-  expect(html).toContain(t('github.back'));
+  expect(html).not.toContain(t('github.back'));
   expect(html).toContain(t('github.folder'));
-  expect(html).not.toContain('data-variant="ghost"');
+  expect(html.split('data-variant="ghost"').length - 1).toBe(1);
+  expect(html).toContain('data-testid="github-close"');
 });
 
 test('clone progress has one cancel action and no premature clone button', () => {
@@ -228,7 +285,7 @@ test('the progress bar names what it measures, so a screen reader is not read â€
 });
 
 test('one door to GitHub access at a time, wherever the list offers it', () => {
-  const once = (html: string): number => (html.match(new RegExp(`>${t('github.access')}<`, 'g')) ?? []).length;
+  const once = (html: string): number => (html.match(new RegExp(`>(${t('github.access')}|${t('github.missing.select')})<`, 'g')) ?? []).length;
   expect(once(renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository] }} />))).toBe(1);
   expect(once(renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'access' }} />))).toBe(1);
   expect(once(renderToStaticMarkup(<GithubImportView {...props} state={{ ...CONNECTED, repositories: [repository], repositoryId: 1, phase: 'failed', failure: 'network' }} />))).toBe(1);
@@ -263,8 +320,8 @@ test('a repository an organization blocks is greyed, explains itself and leaves 
     const row = document.querySelector<HTMLElement>('[data-testid="github-repo-1"]')!;
     expect(row.getAttribute('data-state')).toBe(access);
     expect(row.style.cursor).toBe('not-allowed');
-    expect(row.style.background).toBe('#262626');
-    expect(row.style.color).toBe('#9a9a9a');
+    expect(row.style.backgroundColor).toBe('var(--color-overlay-hover)');
+    expect(row.style.color).toBe('var(--color-text-gray)');
     expect(html).toContain(t(access === 'sso' ? 'github.blocked.sso' : 'github.blocked.approval'));
     expect(document.querySelector('[data-testid="github-repo-explanation"]')?.textContent).toContain(t(access === 'sso' ? 'github.blocked.sso.action' : 'github.blocked.approval.action'));
     expect(document.querySelector('[data-testid="github-clone"]')?.hasAttribute('disabled')).toBe(true);
@@ -282,6 +339,6 @@ test('an organization block stops the clone, never the copy already on this comp
 
 test('an empty repository list offers one refresh action without duplicate access links', () => {
   const html = renderToStaticMarkup(<GithubImportView {...props} state={CONNECTED} />);
-  expect(html.match(new RegExp(`>${t('github.refresh')}<`, 'g'))).toHaveLength(1);
-  expect(html).toContain(t('github.access'));
+  expect(html.match(new RegExp(`>${t('github.missing.refresh')}<`, 'g'))).toHaveLength(1);
+  expect(html).toContain(t('github.missing.select'));
 });

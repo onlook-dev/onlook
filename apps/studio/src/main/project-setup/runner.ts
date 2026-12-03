@@ -8,7 +8,7 @@ import { userEnv } from '../env/shell-env.js';
 import { log } from '../log/index.js';
 import { identifyListener, isAlive, verifiesFor, type IdentifyListener, type ListenerIdentity } from '../server/owner.js';
 import { probePort } from '../server/probe.js';
-import { pickStarterPort } from '../starter/port.js';
+import { holdPort, isPortHeld, pickStarterPort, releasePort, releasePorts } from '../starter/port.js';
 import type { SetupRunFailureReason, TelemetryProperties } from '../telemetry/events.js';
 import { previewStderrTail, reportedPreviewPort, type PreviewDiagnostics } from '../telemetry/preview-diagnostics.js';
 import { previewProjectTools } from '../workspace/preview-tools.js';
@@ -17,6 +17,9 @@ import { containedPath, setupState, snapshotOf, validatePaths, versionDefinition
 import { setupShell } from './shell.js';
 import { isWindows } from '../env/platform.js';
 import { envWithout, leadsOwnGroup, signalGroup, startChild } from '../env/child.js';
+import { wslEnvironment, wslProject } from '../env/wsl.js';
+import { signalWslListener } from '../env/wsl-processes.js';
+import { ensureWslEnvironment } from '../env/wsl-env.js';
 import { restoreRetiredStarterServerFile } from '../starter/retire.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 
@@ -32,6 +35,7 @@ interface ReconnectedEndpoint extends RuntimeEndpoint {
   folder: string;
   pid: number;
   listenerFolder: string;
+  creationTime?: string;
 }
 interface ProcessHandle extends RuntimeEndpoint {
   child: ChildProcess;
@@ -112,7 +116,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   const identify = deps.identify ?? identifyListener;
   const identityOf = async (port: number, folder: string, signal: AbortSignal): Promise<ListenerIdentity | undefined> => {
     for (let attempt = 1; ; attempt += 1) {
-      const identity = await untilAborted(identify(port), signal);
+      const identity = await untilAborted(identify(port, { workspacePath: folder }), signal);
       const ownership = verifiesFor(identity, folder);
       if (ownership !== 'unknown' || attempt === IDENTIFY_ATTEMPTS) return identity;
       await delay(deps.identifyRetryMs ?? 250, undefined, { signal }).catch(() => undefined);
@@ -121,12 +125,14 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   };
   const ownershipOf = async (port: number, folder: string, signal: AbortSignal): Promise<ServerOwnership> => verifiesFor(await identityOf(port, folder, signal), folder);
   const handles = new Map<string, Set<ProcessHandle>>();
+  const exitListeners = new Set<(cwd: string, port: number) => void>();
   const phases = new Map<string, RunPhase>();
   const reconnected = new Map<string, Set<ReconnectedEndpoint>>();
-  const reservedPorts = new Map<number, ActiveRun>();
   const portMoves = new Map<string, NonNullable<ProjectSetupSnapshot['portMoves']>>();
   const sameListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity | undefined): boolean =>
-    identity?.pid === endpoint.pid && identity.cwd !== undefined && canonicalPath(identity.cwd) === endpoint.listenerFolder && verifiesFor(identity, endpoint.folder) === 'ours';
+    identity?.pid === endpoint.pid && (endpoint.creationTime === undefined || identity.creationTime === endpoint.creationTime) && identity.cwd !== undefined && canonicalPath(identity.cwd) === endpoint.listenerFolder && verifiesFor(identity, endpoint.folder) === 'ours';
+  const replacedListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity): boolean =>
+    identity.pid !== endpoint.pid || (endpoint.creationTime !== undefined && identity.creationTime !== undefined && identity.creationTime !== endpoint.creationTime);
   const cancellations = new Map<string, number>();
   const retainedFailures = new Map<string, ProjectSetupFailure>();
   const failureReasons = new WeakMap<ProjectSetupResult, SetupRunFailureReason>();
@@ -136,23 +142,26 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     catch { logger.error('setup analytics callback failed'); }
   };
   const allowed = (cwd: string) => { if (deps.allowed && !deps.allowed(cwd)) throw new Error(t('projectSetup.failure.unregistered')); };
-  const read = (cwd: string): ProjectSetupSnapshot => {
-    allowed(cwd);
+  const snapshot = (cwd: string): ProjectSetupSnapshot => {
     cwd = store.key(cwd);
     const record = store.read(cwd);
     const phase = phases.get(cwd);
     const failure = phase?.state === 'failed' ? phase.failure : retainedFailures.get(cwd) ?? record.failure;
     return structuredClone({ ...snapshotOf({ ...record, failure }, phase?.state), ...(portMoves.has(cwd) ? { portMoves: portMoves.get(cwd) } : {}) });
   };
+  const read = (cwd: string): ProjectSetupSnapshot => {
+    allowed(cwd);
+    return snapshot(cwd);
+  };
   const publish = (cwd: string, phase: RunPhase): void => {
     phases.set(cwd, phase);
-    deps.changed?.(cwd, read(cwd));
+    deps.changed?.(cwd, snapshot(cwd));
   };
   const publishRun = (cwd: string, run: ActiveRun, state: 'preparing' | 'installing' | 'starting'): void => {
     const phase = phases.get(cwd);
     if (pendingRun(phase) === run && phase?.state !== 'stopping') publish(cwd, { state, run });
   };
-  const result = (cwd: string, reason?: string): ProjectSetupResult => reason === undefined ? { ok: true, snapshot: read(cwd) } : { ok: false, snapshot: read(cwd), reason };
+  const result = (cwd: string, reason?: string): ProjectSetupResult => reason === undefined ? { ok: true, snapshot: snapshot(cwd) } : { ok: false, snapshot: snapshot(cwd), reason };
   const retainFailure = (cwd: string, failure: ProjectSetupFailure): void => {
     retainedFailures.set(cwd, failure);
     try { store.write(cwd, { ...store.read(cwd), failure }); }
@@ -191,7 +200,13 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const handle: ProcessHandle = { child, output: '', stderr: '', spawnedAt: Date.now(), exit: undefined, error: undefined, done: Promise.resolve(), closed: Promise.resolve(), version, termination: { state: 'live' }, safeCommand: redactSetupOutput(server?.start ?? command, env), ...(server ? { server, folder: canonicalPath(containedPath(cwd, server.cwd)) } : {}) };
     handle.done = new Promise((done) => {
       child.once('error', (error) => { handle.error = error.message; done(); });
-      child.once('exit', (code, signal) => { handle.exit = { code, signal }; done(); });
+      child.once('exit', (code, signal) => {
+        handle.exit = { code, signal };
+        if (server) for (const listener of exitListeners) {
+          try { listener(cwd, server.port); } catch { logger.warn('server exit listener failed'); }
+        }
+        done();
+      });
     });
     handle.closed = new Promise((closed) => { child.once('close', () => closed()); });
     const collect = (chunk: Buffer) => { handle.output = (handle.output + chunk.toString()).slice(-32768); };
@@ -238,7 +253,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     portMoves.delete(cwd);
     for (const server of version.definition.servers) {
       if (ids !== undefined && !ids.includes(server.id)) continue;
-      if (!reservedPorts.has(server.port)) reservedPorts.set(server.port, run);
+      holdPort(server.port, run);
     }
     const started = Date.now();
     const launched = new Set<ProcessHandle>();
@@ -287,7 +302,10 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     };
     try {
       measure({}, true);
+      await untilAborted(ensureWslEnvironment(cwd), controller.signal);
       env = await untilAborted<NodeJS.ProcessEnv>((deps.env ?? userEnv)(), controller.signal);
+      const project = wslProject(cwd);
+      if (project !== undefined) env = wslEnvironment(project, env);
       check();
       validatePaths(cwd, version.definition);
       const commands = [version.definition.prepare, version.definition.install.script, ...version.definition.servers.map((server) => server.start)];
@@ -339,10 +357,10 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         check();
         const port = await pickStarterPort(undefined, async (candidate) => {
           check();
-          if (reservedPorts.has(candidate) || version.definition.servers.some((saved) => saved.port === candidate)) return false;
-          reservedPorts.set(candidate, run);
+          if (isPortHeld(candidate) || version.definition.servers.some((saved) => saved.port === candidate)) return false;
+          holdPort(candidate, run);
           if (!await probe(candidate)) return true;
-          reservedPorts.delete(candidate);
+          releasePort(candidate, run);
           return false;
         }).catch(() => { throw new Error(t('projectSetup.failure.occupiedPort', { port: server.port })); });
         check();
@@ -358,7 +376,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         check();
         const folder = containedPath(cwd, server.cwd);
         measure({ ...previewProjectTools(folder), expected_port: server.port, actual_port: null, reported_port: null, port_occupied: null, port_owner: null });
-        command = `${version.definition.prepare}\ncd ${quote(folder)}\n${server.start.replaceAll('{{port}}', String(server.port))}`;
+        command = `${version.definition.prepare}\ncd ${quote(wslProject(folder)?.linuxPath ?? folder)}\n${server.start.replaceAll('{{port}}', String(server.port))}`;
         const owned = ownedForServer([...live, ...endpoints], cwd, server, version.definition.servers);
         if (owned.length > 1) throw new Error(t('projectSetup.failure.ambiguousServer'));
         const existing = owned.find((handle): handle is ProcessHandle => 'child' in handle && !handle.exit && !handle.error);
@@ -401,7 +419,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (ownership === 'unknown') fail('ready', command, t('projectSetup.failure.listenerUnseen', { port: server.port }), undefined, 'listener_unseen');
           if (ownership !== 'ours') fail('ready', command, t('projectSetup.failure.occupiedPort', { port: server.port }), undefined, 'port_occupied');
           const endpoint: ReconnectedEndpoint = {
-            server, folder: canonicalPath(folder), version: originalVersion, safeCommand: redactSetupOutput(server.start, env), pid: identity!.pid, listenerFolder: canonicalPath(identity!.cwd!),
+            server, folder: canonicalPath(folder), version: originalVersion, safeCommand: redactSetupOutput(server.start, env), pid: identity!.pid, listenerFolder: canonicalPath(identity!.cwd!), ...(wslProject(folder) === undefined ? {} : { creationTime: identity!.creationTime }),
           };
           if (remembered) endpoints.delete(remembered);
           endpoints.add(endpoint);
@@ -558,7 +576,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       if (failureReason) failureReasons.set(failed, failureReason);
       return failed;
     } finally {
-      for (const [port, owner] of reservedPorts) if (owner === run) reservedPorts.delete(port);
+      releasePorts(run);
     }
   };
   const terminateReconnected = async (endpoint: ReconnectedEndpoint): Promise<void> => {
@@ -568,24 +586,45 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       if (!await probe(port)) return;
       const identity = await identityOf(port, endpoint.folder, signal);
       const ownership = verifiesFor(identity, endpoint.folder);
-      if (ownership === 'unknown' || !sameListener(endpoint, identity) || !Number.isInteger(endpoint.pid) || endpoint.pid <= 1 || endpoint.pid === process.pid) {
+      if (name === 'SIGKILL' && identity && ownership !== 'unknown' && replacedListener(endpoint, identity)) return;
+      if (ownership === 'unknown' || !sameListener(endpoint, identity) || !Number.isInteger(endpoint.pid) || endpoint.pid <= 1 || (wslProject(endpoint.folder) === undefined && endpoint.pid === process.pid)) {
         if (!await probe(port)) return;
         throw new Error(ownership === 'unknown' ? t('projectSetup.failure.listenerUnseen', { port }) : t('projectSetup.failure.unverifiedListener'));
       }
-      try { process.kill(endpoint.pid, name); }
+      try {
+        if (wslProject(endpoint.folder) !== undefined) await signalWslListener(endpoint.folder, endpoint.pid, name, identity?.creationTime, identity?.cwd);
+        else process.kill(endpoint.pid, name);
+      }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
     };
     if (!await probe(port)) return;
     await signalListener('SIGTERM');
+    const observe = async (): Promise<'stopped' | 'ours' | 'port-taken' | 'unknown'> => {
+      if (!await probe(port)) return 'stopped';
+      const identity = await identityOf(port, endpoint.folder, signal);
+      if (identity?.cwd === undefined) return await probe(port) ? 'unknown' : 'stopped';
+      if (replacedListener(endpoint, identity)) return 'port-taken';
+      return sameListener(endpoint, identity) ? 'ours' : 'unknown';
+    };
     const deadline = Date.now() + (deps.stopGraceMs ?? 2000);
-    while (await probe(port) && Date.now() < deadline) await delay(25);
-    if (await probe(port)) await signalListener('SIGKILL');
+    let state = await observe();
+    while (state === 'ours' && Date.now() < deadline) { await delay(25); state = await observe(); }
+    if (state === 'stopped' || state === 'port-taken') return;
+    if (state === 'unknown') throw new Error(t('projectSetup.failure.listenerUnseen', { port }));
+    await signalListener('SIGKILL');
+    const killedDeadline = Date.now() + 2000;
+    state = await observe();
+    while (state === 'ours' && Date.now() < killedDeadline) { await delay(50); state = await observe(); }
+    if (state === 'ours' || state === 'unknown') throw new Error(t('projectSetup.failure.stopListener'));
   };
   const stop = (cwd: string, serverIds?: string[], includeReconnected = true): Promise<ProjectSetupResult> => {
+    let stoppedSnapshot = snapshot(cwd);
+    const stoppedResult = (reason?: string): ProjectSetupResult => reason === undefined ? { ok: true, snapshot: stoppedSnapshot } : { ok: false, snapshot: stoppedSnapshot, reason };
     const phase = phases.get(cwd);
     const previous = phase?.state === 'stopping' ? phase.stop : undefined;
     const pending = pendingRun(phase);
     const live = handles.get(cwd);
+    const connected = reconnected.get(cwd);
     const failureBeforeStop = retainedFailures.get(cwd);
     let selected: (ProcessHandle | ReconnectedEndpoint)[];
     try { selected = selectedHandles(cwd, serverIds, includeReconnected); }
@@ -595,15 +634,21 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       const current = phases.get(cwd);
       return current?.state === 'stopping' && current.stop === operation;
     };
-    const settle = (next: RunPhase): void => {
-      if (owns()) publish(cwd, next);
+    const settle = (next: { state: 'idle' | 'running' } | { state: 'failed'; failure: ProjectSetupFailure }): void => {
+      if (owns()) {
+        publish(cwd, next);
+        stoppedSnapshot = snapshot(cwd);
+      } else {
+        stoppedSnapshot = { ...stoppedSnapshot, ...next };
+      }
     };
     /** A superseded stop keeps its reason for its own caller and leaves the successor's snapshot alone. */
     const settleFailure = (failure: ProjectSetupFailure): ProjectSetupResult => {
-      if (!owns()) return result(cwd, failure.reason);
-      recordFailure(cwd, failure);
+      if (owns()) {
+        recordFailure(cwd, failure);
+      }
       settle({ state: 'failed', failure });
-      return result(cwd, failure.reason);
+      return stoppedResult(failure.reason);
     };
     let observed: ProcessHandle | ReconnectedEndpoint | undefined;
     const operation: StopRun = { pending, promise: Promise.resolve().then(async () => {
@@ -630,28 +675,29 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       for (const handle of selected) {
         if (!handle.server) continue;
         observed = handle;
-        const deadline = Date.now() + 2000;
-        while (await probe(handle.server.port) && Date.now() < deadline) await delay(50);
-        if (await probe(handle.server.port)) return settleFailure({ revision: handle.version.revision, stage: 'stop', serverId: handle.server.id, command: handle.safeCommand, reason: t('projectSetup.failure.stopListener'), outputTail: '', elapsedMs: 0 });
-        if (!('child' in handle)) reconnected.get(cwd)?.delete(handle);
+        if (!('child' in handle)) connected?.delete(handle);
       }
-      const running = [...live ?? []].find((handle) => handle.server && !handle.exit && !handle.error && handle.termination.state === 'live') ?? [...reconnected.get(cwd) ?? []][0];
-      if (!running) portMoves.delete(cwd);
+      const running = [...live ?? []].find((handle) => handle.server && !handle.exit && !handle.error && handle.termination.state === 'live') ?? [...connected ?? []][0];
+      if (!running && owns()) portMoves.delete(cwd);
       settle(running ? { state: 'running' } : { state: 'idle' });
-      return result(cwd);
+      return stoppedResult();
     }).catch(() => {
       const owner = observed ?? selected[0];
-      const version = owner?.version ?? pending?.version ?? store.read(cwd).saved;
+      const version = owner?.version ?? pending?.version ?? stoppedSnapshot.saved;
       const reason = t('projectSetup.failure.stopListener');
       if (version) return settleFailure({ revision: version.revision, stage: 'stop', ...(owner?.server ? { serverId: owner.server.id } : {}), command: owner?.safeCommand ?? '', reason, outputTail: '', elapsedMs: 0 });
       settle({ state: 'idle' });
-      return result(cwd, reason);
+      return stoppedResult(reason);
     }) };
     publish(cwd, { state: 'stopping', stop: operation });
     return operation.promise;
   };
   return {
     read,
+    onExit(listener: (cwd: string, port: number) => void): () => void { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
+    watchesPort(cwd: string, port: number): boolean {
+      return [...handles.get(store.key(cwd)) ?? []].some(handle => handle.server?.port === port && handle.exit === undefined && handle.error === undefined);
+    },
     /** Unmerged: a live in-flight failure would otherwise sit over the stored record's invalid marker, which the approval predicate reads (ONL-2499). */
     readStored(cwd: string): ProjectSetupSnapshot {
       allowed(cwd);
@@ -763,12 +809,14 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       reconnected.delete(cwd);
     },
     async dispose() {
+      exitListeners.clear();
       await Promise.all([...new Set([...handles.keys(), ...reconnected.keys(), ...phases.keys()])].map((cwd) => {
         cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
         return stop(cwd, undefined, false).then(() => { reconnected.delete(cwd); });
       }));
     },
     disposeNow() {
+      exitListeners.clear();
       for (const cwd of new Set([...handles.keys(), ...reconnected.keys(), ...phases.keys()])) cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
       for (const phase of phases.values()) pendingRun(phase)?.controller.abort();
       reconnected.clear();

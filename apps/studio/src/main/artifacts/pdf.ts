@@ -1,6 +1,6 @@
 import { PDFDocument } from 'pdf-lib';
 import type { ArtifactManifest } from '@studio/events';
-import { artifactRenderQueue } from './render-queue.js';
+import { offscreenRenderQueue } from './render-queue.js';
 import { withArtifactPageContents } from './preview.js';
 
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -22,7 +22,7 @@ export function artifactPdfPrintOptions(title: string, pageName: string): Electr
 
 export function printArtifactPage(manifest: ArtifactManifest, page: ArtifactManifest['pages'][number], wanted: () => boolean): Promise<Uint8Array> {
   const request = { artifactId: manifest.id, pagePath: page.path, updatedAt: manifest.updatedAt };
-  return artifactRenderQueue.run(wanted, () => withArtifactPageContents(request, (contents) => contents.printToPDF(artifactPdfPrintOptions(manifest.title, page.name)), 20_000));
+  return offscreenRenderQueue.run(wanted, () => withArtifactPageContents(request, (contents) => contents.printToPDF(artifactPdfPrintOptions(manifest.title, page.name)), 20_000));
 }
 
 export async function joinArtifactPdf(manifest: ArtifactManifest, deps: {

@@ -41,6 +41,7 @@ import { seedFlags } from '../../flags/store.js';
 import { CANVAS_SECTIONS } from './canvasSections.js';
 import { FRAME_SCROLLBAR } from './frameScrollbar.js';
 import { FRAME_COVERS } from './frameCovers.js';
+import { EDITOR_POLISH_CATEGORY } from './editorPolish.js';
 import { READY_CANVAS } from './readyCanvas.js';
 import { SelectPreview, PanPreview, FrameToolPreview, SectionToolPreview, ArtifactToolPreview, TextToolPreview, ImageToolPreview, RunPreview } from '../../canvas/toolPreview/illustrations.js';
 
@@ -126,7 +127,7 @@ const RECOVERY_STORIES =
       render: () => (
         <Focused selector={state === 'focus' || state === 'hover' ? 'button' : undefined} hover={state === 'hover'}>
           <div style={{ position: 'relative', width: state === 'compact' ? 240 : 480, height: state === 'compact' ? 260 : 380, border: 'var(--border-width) solid var(--color-border)', borderRadius: 'var(--radius-element)', overflow: 'hidden' }}>
-            <FrameRecoverySurface detail="Nothing answered at localhost:3000." canAsk={state !== 'unavailable'} sending={state === 'sending'} restarting={state === 'restarting'} failed={state === 'failed'} onAsk={noop} onRestart={noop} />
+            <FrameRecoverySurface note="Nothing answered at localhost:3000." canAsk={state !== 'unavailable'} sending={state === 'sending'} restarting={state === 'restarting'} failed={state === 'failed'} onAsk={noop} onRestart={noop} />
           </div>
         </Focused>
       ),
@@ -942,5 +943,5 @@ export const CANVAS_GALLERY: Gallery = {
   title: 'Canvas',
   subtitle:
     'The editor frame at every rail configuration (ONL-2256), the frame’s loading label (ONL-2179), the text and image nodes’ states, their size bar and their resize controls (ONL-2486), and the artifact node’s three read states (ONL-2568).',
-  categories: [RAILS, READY_CANVAS, TOOL_PREVIEWS, CANVAS_SECTIONS, FRAME, FRAME_COVERS, FRAME_SCROLLBAR, TEXT, IMAGE, ARTIFACT],
+  categories: [RAILS, READY_CANVAS, TOOL_PREVIEWS, CANVAS_SECTIONS, FRAME, FRAME_COVERS, FRAME_SCROLLBAR, TEXT, IMAGE, ARTIFACT, EDITOR_POLISH_CATEGORY],
 };

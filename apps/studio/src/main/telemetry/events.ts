@@ -45,8 +45,9 @@ import type {
   RendererTelemetryEventMap,
   RendererTelemetryEventName,
 } from '@studio/events';
+import type { GpuProperties } from './gpu.js';
 import type { Locale } from '@studio/i18n/locale';
-import type { GitStateReason } from './git-state.js';
+import type { GitStateReader, GitStateReason } from './git-state.js';
 import type { PreviewDiagnostics } from './preview-diagnostics.js';
 import type { AgentSetupErrorClass } from './setup-failure.js';
 
@@ -110,12 +111,22 @@ export type DeadEndErrorClass = ActivationErrorClass;
 
 export type CpuFamily = 'apple-m1' | 'apple-m2' | 'apple-m3' | 'apple-m4' | 'apple-other' | 'intel' | 'other';
 
-export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error';
+export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy';
 
 export interface WorkspaceTelemetryProperties {
   project_id: string;
   workspace_instance_id: string;
 }
+
+export type CommitReadFailure = 'command-failed' | 'timed-out' | 'not-a-repository' | 'missing-ref';
+
+export type HeadJudgement = {
+  base_kind: 'remote' | 'local-main';
+} & (
+  | { head_check: 'match'; head_matches: true }
+  | { head_check: 'mismatch'; head_matches: false }
+  | { head_check: 'read-failed'; head_matches: null; base_read_failure: CommitReadFailure | null; head_read_failure: CommitReadFailure | null }
+);
 
 export interface TelemetrySuperProperties {
   build_kind: 'official' | 'source';
@@ -190,7 +201,10 @@ export interface TelemetryEventMap {
     entry_point: import('@studio/events').GithubEntryPoint;
   };
   github_clone: {
-    outcome: 'started' | 'done' | import('@studio/events').GithubCloneFailure;
+    /** `superseded` is a clone no retry and no cancel accounts for: nobody was left to answer it (ONL-3389). */
+    outcome: 'started' | 'done' | 'superseded' | import('@studio/events').GithubCloneFailure;
+    /** Who was left: a different account signed in, nobody did, or GitHub import was switched off. Only `superseded` carries it. */
+    reason?: 'account' | 'signed_out' | 'disabled';
     entry_point: import('@studio/events').GithubEntryPoint;
   };
   workspace_creation_flow: {
@@ -232,6 +246,8 @@ export interface TelemetryEventMap {
     origin: import('@studio/events').GitOriginKind | null;
     head: import('@studio/events').GitHead | null;
     access: import('@studio/events').GitRepoAccess | null;
+    reader: GitStateReader | null;
+    read_failure: import('@studio/events').GithubReadFailure['status'] | null;
     partial: boolean | null;
     fetch_succeeded: boolean | null;
     ahead: number | null;
@@ -284,6 +300,11 @@ export interface TelemetryEventMap {
     boot_outcome?: 'reported' | 'timeout' | 'renderer-gone';
     // Its own property, not folded into `startup_ms`, which measures from process start (ONL-2950).
     flag_wait_ms?: number;
+  };
+  app_boot_completed: {
+    boot_outcome: 'reported' | 'timeout' | 'renderer-gone';
+    window_shown_ms: number;
+    ui_ready_ms: number;
   };
 
   app_closed: {
@@ -375,10 +396,8 @@ export interface TelemetryEventMap {
     error_code?: number;
   };
 
-  workspace_created: {
+  workspace_created: HeadJudgement & {
     project_id: string;
-    head_matches: boolean;
-    base_kind: 'remote' | 'local-main';
   };
 
   /** Setup details stay local: tool output can contain arbitrary repo names and contents. */
@@ -938,11 +957,15 @@ export interface TelemetryEventMap {
       | 'fallback'
       | 'cancelled'
       | 'install_started'
+      /** A copy an earlier setup had was downloaded again with nobody watching (ONL-3405). */
+      | 'restored'
       | 'skipped';
     browser_choice?: 'default' | 'other';
     outcome?: AgentSetupOutcome;
     entry_point: 'onboarding' | 'editor' | 'settings' | 'startup' | 'unknown';
     reason?: SetupSkipReason;
+    /** Which ChatGPT runtime operation the step belongs to: validating the copy on disk, restoring a vanished one, or a download the designer asked for. */
+    setup_operation?: 'check' | 'restore' | 'install';
   };
 
   /** `setting: 'harness'` is the default agent itself moving; `'model'` is that harness's own model or effort default. `model` and `effort` ride only in the enumerated-id shape. */
@@ -1031,7 +1054,8 @@ export interface TelemetryEventMap {
 
   slow_interaction: Forwarded<'slow_interaction'>;
 
-  canvas_pan_measured: Forwarded<'canvas_pan_measured'>;
+  gpu_measured: GpuProperties;
+  canvas_pan_measured: Forwarded<'canvas_pan_measured'> & GpuProperties;
 
   app_resources_sampled: AppResourcesSample;
 
@@ -1061,6 +1085,12 @@ export interface TelemetryEventMap {
     /** How long the still picture covered the tab; 0 when none was held. */
     freeze_ms: number;
     move_answered_late: boolean;
+    /** Captures taken under the moved view; 0 when none was, including a move refused as not whole. */
+    paint_attempts: number;
+    /** Of those, how many the compositor had not drawn yet (ONL-3431). */
+    undrawn_attempts: number;
+    /** From the first capture under the moved view to the last one's end, waits included. */
+    paint_ms: number;
   };
 
   process_gone: ProcessGone;
