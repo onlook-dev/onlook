@@ -35,6 +35,7 @@ import { isContainedIn } from '../server/owner.js';
 import { tabHost } from '../tabs/host.js';
 import { knownProject, listWorkspaces } from '../workspace/store.js';
 import { imageInsideProject } from './inside.js';
+import { guideText } from './primer.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
 const logger = log('mcp');
@@ -256,6 +257,15 @@ const LOSS_WORDS = {
 } as const;
 
 function registerOnlookTools(server: McpServer, hooks: ToolHooks): void {
+  server.registerTool(
+    'get_onlook_guide',
+    {
+      description: "Onlook's guidance for working on its canvas: how Projects, tabs, Frames and pages work, and how the person watches you. Worth one call before your first canvas work.",
+      annotations: outsideAnnotations('get_onlook_guide', { title: 'Read the Onlook guide', readOnlyHint: true }),
+    },
+    counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText()))) as never,
+  );
+
   server.registerTool(
     'list_projects',
     {
