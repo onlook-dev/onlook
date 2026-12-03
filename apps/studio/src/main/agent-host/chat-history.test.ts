@@ -232,7 +232,7 @@ describe('retention', () => {
 });
 
 describe('the image GC root', () => {
-  it('keeps a blob referenced only by an archived chat', () => {
+  it('keeps a blob referenced only by an archived chat', async () => {
     const registered = registerImage(a, PNG, { hold: false });
     expect(registered.ok).toBe(true);
     if (!registered.ok) return;
@@ -242,18 +242,18 @@ describe('the image GC root', () => {
     expect([...archivedImageIds()]).toEqual([id]);
 
     setArchiveRootsProvider(() => archivedImageIds());
-    gcSweep();
+    await gcSweep();
     expect(readImage(id)).not.toBeNull();
   });
 
-  it('is the only thing keeping it: without the provider the sweep takes it', () => {
+  it('keeps a persisted archive even without a live provider', async () => {
     const registered = registerImage(a, PNG, { hold: false });
     if (!registered.ok) return;
     const { id } = registered.image;
 
     archiveChat(a, 'claude', { sessionId: 's1', events: [row(1, [id])] });
-    gcSweep();
-    expect(readImage(id)).toBeNull();
+    await gcSweep();
+    expect(readImage(id)).not.toBeNull();
   });
 });
 

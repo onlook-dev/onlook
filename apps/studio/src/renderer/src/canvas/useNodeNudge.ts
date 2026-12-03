@@ -18,10 +18,13 @@ const DIRECTION: Record<string, readonly [number, number]> = {
 /** Arrow keys move the selected nodes a pixel, ⇧ ten, as in a design tool. */
 export function useNodeNudge(): void {
   useEffect(() => {
+    // Capture phase, and its own listener: ⌘Z or Delete mid-burst would act on a document that has not
+    // seen the nudge yet, and the shared shortcut dispatcher can bubble before the listener below.
+    const flushBeforeKeyDown = (event: KeyboardEvent): void => {
+      if (DIRECTION[event.key] === undefined && !MODIFIERS.has(event.key)) useCanvasStore.getState().flushNudges();
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       const direction = DIRECTION[event.key];
-      // ⌘Z or Delete mid-burst would act on a document that has not seen the nudge yet.
-      if (direction === undefined && !MODIFIERS.has(event.key)) useCanvasStore.getState().flushNudges();
       // ⌥ allowed: nudging under the measuring chord shows the distance change as it happens.
       if (direction === undefined || event.metaKey || event.ctrlKey) return;
       // A menu or list that owns the arrows claims them with preventDefault and lets them bubble on.
@@ -36,11 +39,13 @@ export function useNodeNudge(): void {
     const flush = (): void => {
       useCanvasStore.getState().flushNudges();
     };
+    window.addEventListener('keydown', flushBeforeKeyDown, true);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('pointerdown', flush, true);
     window.addEventListener('blur', flush);
     window.addEventListener('beforeunload', flush);
     return () => {
+      window.removeEventListener('keydown', flushBeforeKeyDown, true);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('pointerdown', flush, true);
       window.removeEventListener('blur', flush);

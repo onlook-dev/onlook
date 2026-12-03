@@ -61,6 +61,7 @@ export interface StarterRunnerDeps {
 }
 
 export interface StarterRunner {
+  onExit(listener: (cwd: string, port: number) => void): () => void;
   spawn(worktree: string, preferred?: number): Promise<number>;
   stop(worktree: string): Promise<void>;
   portFor(worktree: string): number | undefined;
@@ -90,6 +91,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   const log = deps.log ?? ((line: string) => logger.info(line));
   const modulePathFor = deps.modulePath ?? ((worktree: string) => join(worktree, STARTER_SERVER_FILE));
   const entries = new Map<string, Entry>();
+  const exitListeners = new Set<(cwd: string, port: number) => void>();
   let disposed = false;
 
   const keyFor = canonicalPath;
@@ -117,6 +119,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   };
 
   return {
+    onExit(listener) { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
     async spawn(worktree, preferred) {
       if (disposed) throw new Error('starter runner is disposed');
       const key = keyFor(worktree);
@@ -155,7 +158,12 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
             }
           }
           stopHeartbeat();
-          if (entries.get(key)?.child === child) entries.delete(key);
+          if (entries.get(key)?.child === child) {
+            entries.delete(key);
+            for (const listener of exitListeners) {
+              try { listener(key, entry.port); } catch { logger.warn('starter exit listener failed'); }
+            }
+          }
           log(`exited (code ${String(code)})`);
           resolveExit();
         });
@@ -248,6 +256,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     },
 
     dispose() {
+      exitListeners.clear();
       disposed = true;
       for (const entry of entries.values()) kill(entry);
       entries.clear();

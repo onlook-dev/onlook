@@ -111,7 +111,7 @@ export interface AppServerSessionOptions {
   readonly tools?: StudioToolSinks;
   readonly reasoningSummary?: string;
   readonly setupProblem?: string;
-  readonly prepare?: () => Promise<void>;
+  readonly prepare?: () => Promise<void | false>;
   readonly connect?: (
     handlers: TransportHandlers,
     spawn: () => Promise<SpawnOptions>,
@@ -178,6 +178,8 @@ export class AppServerSession implements AgentBackend {
   >();
   private readonly dismissing = new Set<string>();
   private readonly runTool?: (tool: string, args: unknown) => Promise<DynamicToolResult>;
+  /** The signal a running tool holds; a Stop aborts it and arms a fresh one for whatever comes next (ONL-3400). */
+  private toolCancels = new AbortController();
   private readonly toolTitles: Record<string, string>;
   private transport?: SessionTransport;
   private skills: AgentSkill[] = [];
@@ -198,7 +200,7 @@ export class AppServerSession implements AgentBackend {
   private get outstanding(): number { return this.lifecycle.outstanding; }
   private get threadActive(): boolean { return this.lifecycle.threadActive; }
   private get interruptPending(): boolean { return this.lifecycle.interruptPending; }
-  private prepared = false;
+  private startup: 'pending' | 'ready' | 'setup-required' = 'pending';
   private pendingPromptId?: string;
   private runSeq = 0;
   /** Each `run()` holds one unit of `outstanding` under the epoch it entered on; `stopStreaming()` moves it on (ONL-2925). */
@@ -237,7 +239,7 @@ export class AppServerSession implements AgentBackend {
     this.opts = options;
     this.cwd = options.cwd;
     this.model = options.model;
-    this.runTool = options.tools ? appServerToolRunner(options.tools) : undefined;
+    this.runTool = options.tools ? appServerToolRunner(options.tools, () => this.toolCancels.signal) : undefined;
     this.toolTitles = options.tools ? appServerToolTitles(options.tools) : {};
     this.log = new EventLog({
       sessionId: this.id,
@@ -264,10 +266,11 @@ export class AppServerSession implements AgentBackend {
   }
 
   get events(): readonly StudioEvent[] {
-    return this.log.since();
+    return this.log.events;
   }
 
   get isRestoringTranscript(): boolean { return this.log.isRestoringTranscript; }
+  get storedRows(): number { return this.log.storedRows; }
   get isStreaming(): boolean {
     return this.streaming;
   }
@@ -305,6 +308,9 @@ export class AppServerSession implements AgentBackend {
   }
 
   open(): void {
+    // Above the refusal below, so a missing install and a broken one show the same screen (ONL-2925).
+    // First of all, so the saved rows are the session's leading rows and the next save appends (ONL-3441).
+    this.restoreTranscript();
     this.log.push({
       type: 'session.started',
       cwd: this.cwd,
@@ -314,9 +320,6 @@ export class AppServerSession implements AgentBackend {
     });
     // The renderer refuses to send until a connection is reported.
     this.opts.onConnection({ status: 'ok', harness: 'codex' });
-
-    // Above the refusal below, so a missing install and a broken one show the same screen (ONL-2925).
-    this.restoreTranscript();
     this.log.push({ type: 'session.settings', connectors: null });
     if (this.opts.setupProblem !== undefined) {
       if (this.restored === undefined && this.opts.workspace) this.welcome(this.opts.workspace);
@@ -332,7 +335,7 @@ export class AppServerSession implements AgentBackend {
       this.reportError(t('chat.codex.failedToStart'), 'spawn_failed');
       this.stopStreaming();
     }).finally(() => {
-      this.prepared = true;
+      if (this.startup === 'pending') this.startup = 'ready';
     });
   }
 
@@ -345,14 +348,6 @@ export class AppServerSession implements AgentBackend {
     if (thread === undefined) return;
     this.restored = thread;
     this.log.restore(rows);
-    // Re-announced: the restored stream carries its own stale `session.started`.
-    this.log.push({
-      type: 'session.started',
-      cwd: this.cwd,
-      model: this.opts.model,
-      harnessId: 'codex',
-      permissionMode: APPSERVER_SANDBOX,
-    });
   }
 
   async unsubscribeThread(timeoutMs = 10_000): Promise<unknown> {
@@ -432,7 +427,7 @@ export class AppServerSession implements AgentBackend {
     // Registered before the wait below: a frame arriving first would otherwise call this steer delivered (ONL-2596).
     if (this.turnId === undefined) this.steersAwaitingTurn.add(messageId);
     // `STEER_ADDRESSABLE_MS` is sized for a `turn/start` round trip, and a runtime still installing outlasts it (ONL-2925).
-    if (!this.prepared) await this.ready;
+    if (this.startup === 'pending') await this.ready;
     const addressableUntil = Date.now() + STEER_ADDRESSABLE_MS;
     while (this.turnId === undefined) {
       const ready = await this.addressable(Math.max(0, addressableUntil - Date.now()));
@@ -590,6 +585,7 @@ export class AppServerSession implements AgentBackend {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.cancelRunningTools();
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
     this.settleParked();
@@ -616,14 +612,25 @@ export class AppServerSession implements AgentBackend {
     }).catch(() => {});
   }
 
+  private cancelRunningTools(): void {
+    const running = this.toolCancels;
+    this.toolCancels = new AbortController();
+    running.abort();
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.cancelRunningTools();
+    // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
+    this.toolCancels.abort();
     this.connectors?.close();
     this.connectorSignIn?.close();
     this.steersInFlight.clear();
     this.wakeAddressable();
     const wasStreaming = this.streaming;
+    // Nothing else ends a block on this path, and an interrupted turn leaves one open (ONL-3441).
+    this.log.settleStreamedBlocks();
     this.settleParked();
     settleUndelivered(this.log, this.undelivered, 'discarded');
     // The turn this close killed, before the teardown await, on the same grounds the
@@ -900,8 +907,13 @@ export class AppServerSession implements AgentBackend {
   }
 
   private async start(): Promise<void> {
-    await this.opts.prepare?.();
+    const preparation = await this.opts.prepare?.();
     if (this.closed) return;
+    if (preparation === false) {
+      this.startup = 'setup-required';
+      this.opts.onConnection({ status: 'cli_missing', harness: 'codex' });
+      return;
+    }
     const wsl = wslProject(this.cwd);
     if (wsl !== undefined) await checkWslTools(this.cwd, ['codex']);
     const resolved = wsl === undefined ? resolveCodex(this.opts.codexRoot) : { bin: 'codex', descriptor: null, via: 'explicit-binary' as const };
@@ -1115,7 +1127,8 @@ export class AppServerSession implements AgentBackend {
       const message = this.promptedBeforeThread ? t('chat.codex.cannotContinueAfterPrompt') : t('chat.codex.cannotContinue');
       if (marked !== true) this.log.push({ type: 'session.boundary', message, threadId: lost });
     } else if (!resumed) {
-      clearTranscript(this.cwd, 'appserver');
+      clearTranscript(this.cwd, 'appserver', this.log.events);
+      this.log.forgetStoredRows();
       // GC, not a workspace delete: the Claude drawer may still reference these images (ONL-2124).
       scheduleGc();
       if (this.opts.workspace) this.welcome(this.opts.workspace);
@@ -1323,7 +1336,7 @@ export class AppServerSession implements AgentBackend {
     let ending: 'error' | 'interrupted' = 'error';
     try {
       // The install this waits on is Studio's, and it outlasts the provider-silence window on its own (ONL-2925).
-      const holding = !this.prepared;
+      const holding = this.startup === 'pending';
       if (holding) this.log.holdTurnSilence();
       try {
         await this.ready;
@@ -1340,6 +1353,10 @@ export class AppServerSession implements AgentBackend {
       if (this.interruptPending) {
         this.lifecycle.dispatch({ type: 'interrupt-settled' });
         ending = 'interrupted';
+        this.discardPrompt(queuedMessageId);
+        return;
+      }
+      if (this.startup === 'setup-required') {
         this.discardPrompt(queuedMessageId);
         return;
       }

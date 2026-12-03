@@ -1,4 +1,9 @@
-import { useCallback, useMemo } from 'react';
+import { memo, useCallback, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { scheduleFrameReload } from './frame/reloadRequests.js';
+import { CanvasNotice } from './CanvasNotice.js';
+import { CanvasReady } from './CanvasReady.js';
+import { NOTICE_RISE_MS, showStageNotice } from '../notifications/stageNotice.js';
 import type { RunIntent } from '@studio/events';
 import { FrameRunIntentContext } from './frame/runIntent.js';
 import { useFrameZoomStyle } from './frame/useFrameZoomStyle.js';
@@ -15,6 +20,8 @@ import {
   useStore as useFlowStore,
   ViewportPortal,
   type NodeTypes,
+  type Edge,
+  type ReactFlowProps,
   SelectionMode,
 } from '@xyflow/react';
 import { Center } from '@astryxdesign/core/Center';
@@ -64,6 +71,7 @@ import {
   isArtifactFlowNode,
   TEXT_NODE_TYPE,
   ZOOM_BOUNDS,
+  type CanvasFlowNode,
 } from './model.js';
 import { ArtifactNode } from './artifact/ArtifactNode.jsx';
 import { DeleteArtifactDialog } from './artifact/DeleteArtifactDialog.jsx';
@@ -109,12 +117,52 @@ import { studio } from '../bridge.js';
 import { LAYER } from '../overlay/layers.js';
 
 const nodeTypes: NodeTypes = {
-  [SECTION_NODE_TYPE]: SectionNode,
-  [FRAME_NODE_TYPE]: FrameNode,
-  [TEXT_NODE_TYPE]: TextNode,
-  [IMAGE_NODE_TYPE]: ImageNode,
-  [ARTIFACT_NODE_TYPE]: ArtifactNode,
+  [SECTION_NODE_TYPE]: memo(SectionNode),
+  [FRAME_NODE_TYPE]: memo(FrameNode),
+  [TEXT_NODE_TYPE]: memo(TextNode),
+  [IMAGE_NODE_TYPE]: memo(ImageNode),
+  [ARTIFACT_NODE_TYPE]: memo(ArtifactNode),
 };
+
+const EMPTY_EDGES: Edge[] = [];
+const MULTI_SELECTION_KEYS = ['Shift', 'Meta'];
+const PRO_OPTIONS = { hideAttribution: true };
+
+type CameraSync = Omit<Parameters<typeof useCanvasCameraSync>[0], 'nodes' | 'cover'>;
+
+function Flow({ cameraSync, ...props }: Omit<ReactFlowProps<CanvasFlowNode>, 'nodes'> & { cameraSync: CameraSync }): React.JSX.Element {
+  const nodes = useCanvasStore((state) => state.nodes);
+  const docId = useCanvasStore((state) => state.doc?.docId ?? null);
+  const cover = usePanelCover();
+  useCameraFollowsLeftPanel();
+  useCanvasCameraSync({ ...cameraSync, nodes, cover });
+  return <ReactFlow {...props} nodes={nodes}>
+    <CanvasReady key={docId} docId={docId} nodes={nodes} />
+    {props.children}
+  </ReactFlow>;
+}
+
+function CanvasCenter({ children, style }: { children: ReactNode; style: CSSProperties }): React.JSX.Element {
+  const cover = usePanelCover();
+  return <Center style={{ ...canvasSpan(cover), ...style }}>{children}</Center>;
+}
+
+const onCanvasDragOver: NonNullable<ReactFlowProps['onDragOver']> = (event) => {
+  if (event.dataTransfer.types.includes(ARTIFACT_PLACEMENT_TYPE)) {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    return;
+  }
+  if (!event.dataTransfer.types.includes(CANVAS_CLIPBOARD_TYPE)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+};
+
+const onNodeMouseEnter: NonNullable<ReactFlowProps['onNodeMouseEnter']> = (_event, node) => {
+  useCanvasStore.getState().hoverNode(node.id);
+};
+const onNodeMouseLeave = (): void => { useCanvasStore.getState().hoverNode(null); };
+const onMove: NonNullable<ReactFlowProps['onMove']> = (event) => { noteCameraMotion(); notePanMove(event); };
 
 function canvasSpan(cover: PanelCover): React.CSSProperties {
   return {
@@ -403,9 +451,9 @@ export function Canvas({
 } = {}): React.JSX.Element {
   useSelectionMappingRequest();
   // In the store, not `useNodesState`: a guest's load and a user's drag would race two copies.
-  const nodes = useCanvasStore((state) => state.nodes);
+  const nodeCount = useCanvasStore((state) => state.nodes.length);
+  const activationFrames = useCanvasStore(useShallow((state) => frameFlowNodes(state.nodes).map((frame) => frame.data)));
   const onNodesChange = useCanvasStore((state) => state.onNodesChange);
-  const hoverNode = useCanvasStore((state) => state.hoverNode);
   const tool = useCanvasStore((state) => state.tool);
   const artifactDeleteAsk = useCanvasStore((state) => state.artifactDeleteAsk);
   const endDeleteArtifactAsk = useCanvasStore((state) => state.endDeleteArtifactAsk);
@@ -426,9 +474,7 @@ export function Canvas({
   });
   const textPlaceSeat = useWindowEventSeat();
   const camera = useCameraControls();
-  useCameraFollowsLeftPanel();
   useInspireCanvasSource();
-  const cover = usePanelCover();
   const flyTo = useCanvasStore((state) => state.flyTo);
   const fitRequest = useCanvasStore((state) => state.fitRequest);
   const viewportRequest = useCanvasStore((state) => state.viewportRequest);
@@ -441,10 +487,8 @@ export function Canvas({
   useProjectSetupConnection();
   useSetupLandingConnection();
   useCanvasDocumentConnection();
-  useCanvasCameraSync({
-    nodes,
+  const cameraSync = {
     flyTo,
-    cover,
     fitRequest,
     viewportRequest,
     getViewport,
@@ -454,7 +498,7 @@ export function Canvas({
     zoomOut,
     zoomTo,
     camera,
-  });
+  };
   useCaptureReveal({ getViewport, setViewport });
   useCanvasServerBook(followServerPort);
   const { openImagePicker, ingestImages } = useCanvasFileDrop(screenToFlowPosition);
@@ -467,7 +511,7 @@ export function Canvas({
   const serverStopPressed = useServerStore((state) => state.stopPressed);
   const projectSetup = useProjectSetupStore(selectProjectSetupSnapshot);
   const hasSavedSetup = projectSetup?.saved != null;
-  const frameUrls = useMemo(() => framePointedUrls(nodes), [nodes]);
+  const frameUrls = useMemo(() => activationFrames.map(framePointedUrl), [activationFrames]);
   /** `hasStarter` bypasses `canRun`: a press on Studio's own starter is main's to act on and needs no session (ONL-2152). */
   const { runState: measuredRunState, hasStarter } = useMemo(
     () => deriveRunControl(serverEntries, serverPending,
@@ -488,37 +532,36 @@ export function Canvas({
   const isBlankProject = isBlankWorkspace(workspace);
   const create = ownCreateState(useProjectCreateStore((state) => state.state), workspace);
   const isCreating = create?.kind === 'planning' || create?.kind === 'copying' || create?.kind === 'installing' || create?.kind === 'starting';
-  const hasNodes = nodes.length > 0;
+  const hasNodes = nodeCount > 0;
   const inspirationId = useCanvasStore((state) => state.inspiration?.frameId ?? null);
   const hasSavedFrames = useCanvasStore((state) => hasSavedAppFramesOnAnyPage(state.doc, inspirationId));
-  const isOnlyInspiration = nodes.length === 1 && nodes[0]?.id === inspirationId;
+  const isOnlyInspiration = useCanvasStore((state) => state.nodes.length === 1 && state.nodes[0]?.id === inspirationId);
   const emptyState = useEmptyCanvasState({ hasLiveServer, hasNodes: hasNodes && !isOnlyInspiration });
   const holdsForInspiration = isOnlyInspiration && (emptyState.kind === 'ideas' || emptyState.kind === 'quiet');
   const agentFailed = useSetupTurnStore((state) => state.agentFailed);
   const centre = canvasCentre({ progress: setupProgress, snapshot: projectSetup, agentFailed, hasNodes, isCreateFailed: paintedCreate?.kind === 'failed', isFootOn });
   const copyStartedAt = useProjectCreateStore((state) => state.copyStartedAt);
-  const activationFrames = frameFlowNodes(nodes);
-  const activationFailed = emptyState.kind === 'failed' && nodes.length === 0 && !chromeHidden;
-  const activation = canvasSurface({ ...(activationFailed ? { emptyFailure: emptyState.stage } : {}), copying: emptyState.kind === 'copying', starting: runState === 'starting' || runState === 'stopping', nodeCount: nodes.length, servers: serverEntries, frames: activationFrames.map((frame) => ({ ...frame.data, pointedUrl: framePointedUrl(frame.data) })) });
+  const activationFailed = emptyState.kind === 'failed' && nodeCount === 0 && !chromeHidden;
+  const activation = canvasSurface({ ...(activationFailed ? { emptyFailure: emptyState.stage } : {}), copying: emptyState.kind === 'copying', starting: runState === 'starting' || runState === 'stopping', nodeCount, servers: serverEntries, frames: activationFrames.map((frame) => ({ ...frame, pointedUrl: framePointedUrl(frame) })) });
   useSurface('canvas', activation.surface, activation.dead_end?.state, activation.dead_end);
-  const showsSetupPending = setupPhase !== null && nodes.length === 0;
+  const showsSetupPending = setupPhase !== null && nodeCount === 0;
   /** `canSubmitPrompt` alone: the agent host refuses a session outside a project (ONL-1829), and the workspace store misses `workspace:created` after a remount. */
   const canRun = useAgentStore(canSubmitPrompt);
 
   /** Settle points only, lossy: main debounces, and a lost one costs a `fitView`. */
-  const onMoveEnd = (event: { type: string } | null): void => {
+  const onMoveEnd = useCallback((event: { type: string } | null): void => {
     endCameraMotion(event);
-    notePanEnd();
+    notePanEnd(event);
     useCanvasStore.getState().noteCameraSettled(getViewport());
-  };
+  }, [getViewport]);
 
-  const onMoveStart = (event: { type: string; ctrlKey?: boolean } | null): void => {
+  const onMoveStart = useCallback((event: { type: string; ctrlKey?: boolean } | null): void => {
     beginCameraMotion(event);
-    const kind = panKindOf(event);
-    if (kind === undefined) return;
+    const kind = panKindOf(event, isZoomHeld);
+    if (kind === undefined || event === null) return;
     const frames = frameFlowNodes(useCanvasStore.getState().nodes);
-    notePanStart(kind, framesVisible(frames, windowViewRect(screenToFlowPosition, window)));
-  };
+    notePanStart(kind, framesVisible(frames, windowViewRect(screenToFlowPosition, window)), event);
+  }, [isZoomHeld, screenToFlowPosition]);
 
   useCameraMotionLifetime();
 
@@ -567,6 +610,15 @@ export function Canvas({
   };
   useShortcut('canvas.bring-to-front', () => stackSelected('front'));
   useShortcut('canvas.send-to-back', () => stackSelected('back'));
+
+  useShortcut('canvas.reload-frames', () => {
+    const { nodes, selectedNodeIds } = useCanvasStore.getState();
+    const selected = new Set(selectedNodeIds);
+    const frameIds = nodes.filter((node) => node.type === 'frame' && selected.has(node.id)).map((node) => node.id);
+    if (frameIds.length === 0) return;
+    scheduleFrameReload(frameIds, NOTICE_RISE_MS);
+    showStageNotice('toolbar', frameIds.length === 1 ? t('canvas.reload.one') : t('canvas.reload.many', { count: frameIds.length }));
+  });
 
   useShortcut('canvas.duplicate-frame', () => {
     useCanvasStore.getState().duplicateSelectedFrame();
@@ -715,6 +767,40 @@ export function Canvas({
     );
   }, []);
 
+  const onDrop = useCallback<NonNullable<ReactFlowProps['onDrop']>>((event) => {
+    if (event.dataTransfer.types.includes(ARTIFACT_PLACEMENT_TYPE)) {
+      event.preventDefault();
+      void dropLibraryArtifact(event.dataTransfer.getData(ARTIFACT_PLACEMENT_TYPE), screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+      return;
+    }
+    if (!event.dataTransfer.types.includes(CANVAS_CLIPBOARD_TYPE)) return;
+    event.preventDefault();
+    const state = useCanvasStore.getState();
+    const pasted = classifyPaste({ get: (type) => event.dataTransfer.getData(type), files: [], promisesImage: false }, { docId: state.doc?.docId ?? null });
+    if (pasted.kind === 'nodes') state.pasteCanvasNodes(pasted.nodes, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+  }, [screenToFlowPosition]);
+
+  const onNodeDragStart = useCallback<NonNullable<ReactFlowProps<CanvasFlowNode>['onNodeDragStart']>>((event, node) => {
+    useCanvasStore.getState().beginSectionDrag(node.id);
+    if (!event.altKey) return;
+    duplicateDragSeat.replace(
+      installDuplicateDragWindowSeat(window, {
+        onAltRelease: () => useCanvasStore.getState().cancelDuplicateDrag(),
+        onBlur: () => {
+          useCanvasStore.getState().cancelDuplicateDrag();
+          useCanvasStore.getState().endDuplicateDrag();
+        },
+      }),
+    );
+    useCanvasStore.getState().beginDuplicateDrag(node.id);
+  }, [duplicateDragSeat]);
+
+  const onNodeDragStop = useCallback((): void => {
+    useCanvasStore.getState().endSectionDrag();
+    duplicateDragSeat.finish();
+    useCanvasStore.getState().endDuplicateDrag();
+  }, [duplicateDragSeat]);
+
   return (
     // `data-tool` scopes the frame tool's pane cursor in styles.css.
     <CanvasPaneMenu fitAll={camera.fitAll} paste={pasteFromMenu}>
@@ -725,43 +811,19 @@ export function Canvas({
       onPointerDown={onFramePointerDown}
     >
       <FrameRunIntentContext value={onFrameRunIntent}>
-      <ReactFlow
-        onDragOver={(event) => {
-          if (event.dataTransfer.types.includes(ARTIFACT_PLACEMENT_TYPE)) {
-            event.preventDefault();
-            event.dataTransfer.dropEffect = 'move';
-            return;
-          }
-          if (!event.dataTransfer.types.includes(CANVAS_CLIPBOARD_TYPE)) return;
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'copy';
-        }}
-        onDrop={(event) => {
-          if (event.dataTransfer.types.includes(ARTIFACT_PLACEMENT_TYPE)) {
-            event.preventDefault();
-            void dropLibraryArtifact(event.dataTransfer.getData(ARTIFACT_PLACEMENT_TYPE), screenToFlowPosition({x: event.clientX, y: event.clientY}));
-            return;
-          }
-          if (!event.dataTransfer.types.includes(CANVAS_CLIPBOARD_TYPE)) return;
-          event.preventDefault();
-          const state = useCanvasStore.getState();
-          const pasted = classifyPaste({ get: (type) => event.dataTransfer.getData(type), files: [], promisesImage: false }, { docId: state.doc?.docId ?? null });
-          if (pasted.kind === 'nodes') state.pasteCanvasNodes(pasted.nodes, screenToFlowPosition({ x: event.clientX, y: event.clientY }));
-        }}
-        nodes={nodes}
-        edges={[]}
+      <Flow
+        cameraSync={cameraSync}
+        onDragOver={onCanvasDragOver}
+        onDrop={onDrop}
+        edges={EMPTY_EDGES}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         // Its own arrow-key move on a focused node reports as a live drag the store never settles; `useNodeNudge` owns the arrows.
         disableKeyboardA11y
         // The stack is the document's `order`, set from the Designs list; a selection that jumped to the front would contradict it.
         elevateNodesOnSelect={false}
-        onNodeMouseEnter={(_event, node) => {
-          hoverNode(node.id);
-        }}
-        onNodeMouseLeave={() => {
-          hoverNode(null);
-        }}
+        onNodeMouseEnter={onNodeMouseEnter}
+        onNodeMouseLeave={onNodeMouseLeave}
         colorMode="dark"
         minZoom={ZOOM_BOUNDS.min}
         maxZoom={ZOOM_BOUNDS.max}
@@ -770,39 +832,19 @@ export function Canvas({
         /* Never React Flow's own: with no nodes at mount it defers the fit onto whatever arrives first, which made a placed label jump (ONL-2486). */
         fitView={false}
         onMoveStart={onMoveStart}
-        onMove={() => { noteCameraMotion(); notePanMove(); }}
+        onMove={onMove}
         onMoveEnd={onMoveEnd}
         onPaneClick={onPaneClick}
         nodeClickDistance={GESTURE_TOLERANCE}
         nodeDragThreshold={GESTURE_TOLERANCE}
         /* `onNodeDragStop` is cleanup, not the settle: React Flow emits the final position change before it, and none when nothing moved. */
-        onNodeDragStart={(event, node) => {
-          useCanvasStore.getState().beginSectionDrag(node.id);
-          if (event.altKey) {
-            duplicateDragSeat.replace(
-              installDuplicateDragWindowSeat(window, {
-                onAltRelease: () => useCanvasStore.getState().cancelDuplicateDrag(),
-                onBlur: () => {
-                  useCanvasStore.getState().cancelDuplicateDrag();
-                  useCanvasStore.getState().endDuplicateDrag();
-                },
-              }),
-            );
-            useCanvasStore
-              .getState()
-              .beginDuplicateDrag(node.id);
-          }
-        }}
-        onNodeDragStop={() => {
-          useCanvasStore.getState().endSectionDrag();
-          duplicateDragSeat.finish();
-          useCanvasStore.getState().endDuplicateDrag();
-        }}
+        onNodeDragStart={onNodeDragStart}
+        onNodeDragStop={onNodeDragStop}
         panOnScroll={!isZoomHeld}
         zoomOnScroll={isZoomHeld}
         zoomActivationKeyCode={null}
         /* Meta stays: this prop replaces React Flow's ⌘ default rather than adding to it (ONL-2043). */
-        multiSelectionKeyCode={['Shift', 'Meta']}
+        multiSelectionKeyCode={MULTI_SELECTION_KEYS}
         selectionKeyCode={selectionGesture.selectionKeyCode}
         selectionOnDrag={selectionGesture.selectionOnDrag}
         /* Partial: frames are large and run off screen, so a containment marquee may not fit the viewport. */
@@ -811,7 +853,7 @@ export function Canvas({
         /* False while panning: d3-drag stops the mousedown it accepts, so the pan never sees it (ONL-1864). */
         nodesDraggable={tool !== 'pan' && !isSpacePanning}
         /* Hidden (ONL-1814): `@xyflow/react` is MIT and its notice ships in the bundle's licence text; the panel is a request, not an obligation. */
-        proOptions={{ hideAttribution: true }}
+        proOptions={PRO_OPTIONS}
         data-testid="canvas"
         data-perf-surface="canvas"
         /* The hand shows over the pane, a frame and a frame's shield: three subtrees reachable only from this root. */
@@ -826,24 +868,24 @@ export function Canvas({
         <TextDraftNode />
         <TextSizeBar />
         <SelectionDimensionBadge />
-      </ReactFlow>
+      </Flow>
       </FrameRunIntentContext>
 
       {/* Outside `<ReactFlow>`: the outline marks the whole region, and inside the viewport portal it would pan with the camera. */}
       <ImageDropOutline />
 
-      <Center style={{ ...canvasSpan(cover), pointerEvents: 'none' }}>
+      <CanvasCenter style={{ pointerEvents: 'none' }}>
         <EmptyCanvasSlot
           state={emptyState}
           copyStartedAt={copyStartedAt}
-          shown={emptyState.kind !== 'unknown' && centre.kind === 'illustration' && (nodes.length === 0 || holdsForInspiration) && !chromeHidden}
+          shown={emptyState.kind !== 'unknown' && centre.kind === 'illustration' && (nodeCount === 0 || holdsForInspiration) && !chromeHidden}
           isCaptionHidden={isCopyYielding && isInspireTipShown && emptyState.kind === 'ready'}
           onPick={sendIdea}
         />
-      </Center>
-      <Center style={{ ...canvasSpan(cover), pointerEvents: 'none' }}>
+      </CanvasCenter>
+      <CanvasCenter style={{ pointerEvents: 'none' }}>
         <SetupFailureCardSlot card={centre.kind === 'card' && !chromeHidden ? centre.card : null} />
-      </Center>
+      </CanvasCenter>
 
 
       {/* A canvas-side shadow ramp runs a straight edge past the panels' rounded corners: they are unclipped overlays, each carrying its own shadow (ONL-1889). */}
@@ -852,9 +894,8 @@ export function Canvas({
       <RecenterButton />
       <OffscreenSelectionMarks />
 
-      <Center
+      <CanvasCenter
         style={{
-          ...canvasSpan(cover),
           insetBlockStart: 'auto',
           bottom: 'var(--spacing-4)',
           pointerEvents: 'none',
@@ -867,6 +908,7 @@ export function Canvas({
               the canvas's own news, and the canvas is where the user was looking (ONL-2486). */}
           <CanvasRefusalBand />
           <ImageRefusalBand />
+          <CanvasNotice place="toolbar" />
           <CanvasToolbar
             /* Display only: `tool` stays untouched, so releasing Space restores the user's choice. */
             tool={isSpacePanning ? 'pan' : tool}
@@ -878,13 +920,13 @@ export function Canvas({
               : {})}
             onRunToggle={onRunToggle}
             isPreview={!canAdd}
-            hasFrames={nodes.some((node) => node.type === 'frame')}
+            hasFrames={activationFrames.length > 0}
             hasSectionTool={hasSections}
             hasRunControl={startControlShown({ isOn: isStartControlOn, isBlankProject, isImportSettingUp: setupHidesRunControl(setupProgress, paintedCreate), hasBeenUp: wasAppUp || hasLiveServer, serverEntries, hasFrames: hasSavedFrames, isCreating })}
             isRunEnabled={showsSetupPending || hasSavedSetup || canRun || hasStarter}
           />
         </Stack>
-      </Center>
+      </CanvasCenter>
 
       {/* One dialog for the whole canvas: a per-node one would unmount with the node it stands over. */}
       <DeleteArtifactDialog

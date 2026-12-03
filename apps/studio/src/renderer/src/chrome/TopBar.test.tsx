@@ -10,9 +10,10 @@ const noop = (): void => {};
 
 const APP_MENU = <AppMenuView sections={appMenuSections(['new-tab', 'quit'], [], true)} onCommand={noop} onHelp={noop} />;
 
-function bar(slots: ChromeSlots, isHome = true, update?: UpdateState, windowControls: WindowControlsEdge = 'leading'): string {
+function bar(slots: ChromeSlots, isHome = true, update?: UpdateState, windowControls: WindowControlsEdge = 'leading', history: { canGoBack?: boolean; canGoForward?: boolean } = {}): string {
   return renderToStaticMarkup(
     <TopBarView
+      {...history}
       update={update ? <UpdatePillView state={update} onRestart={noop} onRetry={noop} /> : null}
       appMenu={APP_MENU}
       tabs={[]}
@@ -33,6 +34,12 @@ function bar(slots: ChromeSlots, isHome = true, update?: UpdateState, windowCont
       onGitPick={noop}
     />,
   );
+}
+
+function tagOf(markup: string, testId: string): string {
+  const at = markup.indexOf(`data-testid="${testId}"`);
+  if (at === -1) return '';
+  return markup.slice(markup.lastIndexOf('<', at), markup.indexOf('>', at) + 1);
 }
 
 const ONBOARDING: ChromeSlots = { blendsIntoScreen: true };
@@ -109,7 +116,7 @@ describe('Projects control visibility (ONL-2625)', () => {
     const markup = bar({ showFolder: true, rails: { left: false, right: false } }, false);
     expect(markup).toContain('data-testid="topbar-folder"');
     expect(markup).not.toContain('aria-pressed="true"');
-    expect(markup).not.toContain('aria-disabled="true"');
+    expect(tagOf(markup, 'topbar-folder')).not.toContain('aria-disabled');
   });
 
   it('restores both rail controls with the editor slots', () => {
@@ -153,4 +160,20 @@ describe('Band fill (ONL-2625)', () => {
       expect(markup).toContain('data-testid="topbar-divider"');
     },
   );
+});
+
+describe('back and forward', () => {
+  const EDITOR: ChromeSlots = { showFolder: true, rails: { left: false, right: false } };
+
+  it('are both inert with no history', () => {
+    const markup = bar(EDITOR, false);
+    expect(tagOf(markup, 'topbar-back')).toContain('aria-disabled="true"');
+    expect(tagOf(markup, 'topbar-forward')).toContain('aria-disabled="true"');
+  });
+
+  it('each answers only when there is somewhere to go', () => {
+    const markup = bar(EDITOR, false, undefined, 'leading', { canGoBack: true });
+    expect(tagOf(markup, 'topbar-back')).not.toContain('aria-disabled');
+    expect(tagOf(markup, 'topbar-forward')).toContain('aria-disabled="true"');
+  });
 });

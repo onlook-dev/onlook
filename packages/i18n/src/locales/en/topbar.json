@@ -11,5 +11,7 @@
   "topbar.update.upToDate": "Up to date",
   "topbar.update.failed": "Update failed",
   "topbar.update.authorizationDenied": "Update needs administrator access. Click to retry.",
-  "topbar.update.diskFull": "Disk full. Free up space to update."
+  "topbar.update.diskFull": "Disk full. Free up space to update.",
+  "topbar.back": "Back",
+  "topbar.forward": "Forward"
 }

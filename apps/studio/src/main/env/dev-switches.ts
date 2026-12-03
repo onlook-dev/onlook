@@ -13,6 +13,7 @@ export const SWITCH_NAMES = {
   claudeBin: 'STUDIO_CLAUDE_BIN',
   claudeOpen: 'STUDIO_CLAUDE_OPEN',
   cloudTestBuild: 'STUDIO_CLOUD_TEST_BUILD',
+  codexAcquireFixture: 'STUDIO_CODEX_ACQUIRE_PROOF',
   codexCacheRoot: 'STUDIO_CODEX_CACHE_ROOT',
   codexRoot: 'STUDIO_CODEX_ROOT',
   codexSetup: 'STUDIO_CODEX_SETUP',

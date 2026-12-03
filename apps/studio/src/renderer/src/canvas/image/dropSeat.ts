@@ -159,8 +159,13 @@ function liveImageIngestDeps(cwd: string): ImageIngestDeps {
   return {
     register: ({ bytes, name }) => studio().registerImage({ cwd, bytes, name, target: 'canvas' }),
     measure: async (ref: { id: string }) => {
-      const url = await resolveImage(ref);
-      return url === null ? null : decodeImageSize(url);
+      const release = resolveImage.retain(ref);
+      try {
+        const url = await resolveImage(ref);
+        return url === null ? null : await decodeImageSize(url);
+      } finally {
+        release();
+      }
     },
   };
 }

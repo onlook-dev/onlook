@@ -68,7 +68,6 @@ import {
   applyAgentRenamePage,
   applyAgentReorderFrame,
   applyAgentReorderPage,
-  canvasImageIds,
   captureAgentFrame,
   readAgentFrame,
   clipAgentFramePictures,
@@ -122,6 +121,7 @@ import { setProjectHarness, workspaceOrigin } from '../workspace/store.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
 import { codexSetupStatus } from '../codex/index.js';
 import { pinnedHarness, readOnboardingState } from '../onboarding/state.js';
+import { hasReachedProduct } from '../onboarding/reached.js';
 import { broadcastSettingsChanged } from '../settings/changed.js';
 import { probeConnection, probeMemo } from './connection.js';
 import { canvasHistorySinks } from './canvas-history-sinks.js';
@@ -130,7 +130,6 @@ import { holdStartForProof, installLandingProofHook } from './landing-proof.js';
 import { deriveClaudeConnection, marksSessionsStale, sameConnection } from './claude-connection.js';
 import { overlayMove, WorkingFrames, type FrameChangeWords } from './working-frames.js';
 import { probeCodexConnection } from './codex-connection.js';
-import { shareInFlight, type InFlight } from './single-flight.js';
 import { recordProjectOpened } from './project-opened.js';
 import {
   recordAgentError,
@@ -188,14 +187,14 @@ import {
   seedPreference,
   usableAllowRules,
 } from './preferences.js';
-import { clearTranscript, readTranscript, writeTranscript } from './transcript.js';
+import { clearTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
 import {
   releaseAllPending,
   scheduleGc,
   setArchiveRootsProvider,
   setCanvasRootsProvider,
   setDraftRootsProvider,
-  setLiveRootsProvider,
+  setImageGcIdleProvider,
   settlePending,
 } from '../images/store.js';
 import { splitAttachments } from './prompt-content.js';
@@ -212,14 +211,21 @@ import { harnessStoredAs, STORED_HARNESSES } from './harness.js';
 import { saveAttachment } from '../images/save-attachment.js';
 import type { AgentBackend, BackendState, ModelPick } from './backend.js';
 import { SessionMap } from './session-map.js';
+import { IdleProcesses } from './idle-process.js';
+import { invalidateImageGc } from '../images/gc-epoch.js';
+import { liveCanvasImageIds } from '../canvas/index.js';
 import { codexRoot, createAppServerSession, selectedHarness } from './appserver/index.js';
-import { bindProjectHarness, hasAgentAnswer, projectHarness } from './project-harness.js';
+import { bindProjectHarness, prefetchProjectHarness, projectHarness } from './project-harness.js';
+import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
 import { devSwitches } from '../env/dev-switches.js';
 
 const logger = log('agent-host');
 
 const CODEX_REFUSED: AgentConnection = { status: 'unauthenticated', harness: 'codex' };
+
+/** A restore reaches the chat in sends this size: one send of a long chat holds the window while it is serialised (ONL-3441). */
+const RESTORED_ROWS_PER_SEND = 1_000;
 
 /** A `replaced` stop keeps the pen loaded: the view stays open, and it reads a draft once per landing, so one written now is never read back (ONL-2294). */
 // `revived` is the only stop the user did not ask for, so it is the only one a pending setup outlives (ONL-3343).
@@ -270,6 +276,23 @@ function backendState(session: AgentBackend | undefined): BackendState {
   };
 }
 
+/** Its own owner: a result or a cancel applies only while this object is still `probeRun`. */
+interface ProbeRunning {
+  phase: 'running';
+  abort: AbortController;
+  promise: Promise<AgentConnection>;
+}
+
+type ProbeRun = { phase: 'idle' } | ProbeRunning | { phase: 'stopped' };
+
+/**
+ * A restored Tab asks for its own Project's connection while the sign-in prompt is still up, so
+ * carrying a cwd is no invitation: the launch has to have reached the product either way (ONL-3438).
+ */
+function probeIsInvited(): boolean {
+  return hasReachedProduct();
+}
+
 /** A stored `'default'` is no choice: older builds persisted it as a model. */
 export function startModel(requested: string | undefined, stored: string | undefined): string | undefined {
   const model = requested ?? stored;
@@ -282,7 +305,7 @@ export class AgentHost {
   private machine: AgentConnection = { status: 'unknown' };
   private readonly machineByHarness = new Map<SessionHarness, AgentConnection>();
   private readonly own = projectMap<{ cwd: string; harness: SessionHarness; connection: AgentConnection }>('agent.connection');
-  private readonly probing: InFlight<AgentConnection> = {};
+  private probeRun: ProbeRun = { phase: 'idle' };
   /** Kept apart from `machine`, which sessions and the setup machines overwrite. */
   private probed: AgentConnection | undefined;
   private claudeSetup: ClaudeSetupStatus = 'idle';
@@ -295,6 +318,7 @@ export class AgentHost {
   private readonly intents = projectMap<{ wanted: boolean; generation: number }>('agent.intent');
   private generation = 0;
   private readonly lifecycle = createKeyedQueue<string>();
+  private readonly idleProcesses: IdleProcesses<AgentBackend>;
   private readonly workingFrames = projectMap<WorkingFrames>('agent.working-frames');
   private readonly artifactReporters = projectMap<ArtifactToolReport>('agent.artifact-reporter');
   /** A prompt waiting in main; it becomes a `message.user` row only once it is sent (ONL-2294). */
@@ -302,6 +326,7 @@ export class AgentHost {
   private readonly inspirationsOpened = new Set<string>();
   /** Workspaces with a verdict pass already scheduled on this falling edge (ONL-2519). */
   private readonly unreported = new Set<string>();
+  private readonly restorations = new WeakMap<AgentBackend, StudioEvent[]>();
 
   constructor(
     private readonly isDev: boolean,
@@ -315,18 +340,39 @@ export class AgentHost {
       onState: (state: BackendState) => void,
     ) => AgentBackend,
     private readonly onClaudeUnauthenticated: (cause: 'signed-out' | 'rejected') => void = () => undefined,
+    private readonly checkClaudeConnection: (signal: AbortSignal) => Promise<AgentConnection> = (signal) => probeConnection(2_500, signal),
+    idleMs = 10 * 60_000,
   ) {
+    this.idleProcesses = new IdleProcesses<AgentBackend>(
+      (session) => this.lifecycle.run(projectKey(session.cwd), async () => {
+        if (this.sessions.get(session.cwd) !== session || session.isStreaming || session.isTurnLive || session.needsAttention) return false;
+        this.superseded.add(session);
+        this.notifications.cancel(session);
+        await session.close();
+        return true;
+      }),
+      (cwd) => this.lifecycle.run(projectKey(cwd), async () => {
+        if (!this.isWanted(cwd)) return;
+        const previous = this.sessions.get(cwd);
+        if (previous !== undefined && !this.superseded.has(previous)) return;
+        this.sessions.delete(cwd);
+        await this.startSession(cwd);
+      }),
+      idleMs,
+      (error) => logger.error('idle agent teardown failed', { error }),
+    );
     for (const session of this.sessions.values()) {
+      this.idleProcesses.adopt(projectKey(session.cwd), session);
       if (session.isStreaming) this.busySessions.add(projectKey(session.cwd));
     }
     // One root set over every live session, never re-pointed per start (ONL-2226).
-    setLiveRootsProvider(() => this.sessions.values().flatMap((session) => session.events));
     // Beside it, and not per session: `stopSession` releases the holds a cooled tab's un-sent attachment had (ONL-2207).
     setDraftRootsProvider(() => draftImageIds());
+    setImageGcIdleProvider(() => this.sessions.values().every(session => !session.isStreaming && !session.isTurnLive));
     // An archived chat is no longer in any transcript, so the sweep would take its blobs (ONL-2198).
     setArchiveRootsProvider(() => archivedImageIds());
     // Every document on disk, so one chat message in project B cannot collect project A's reference images (ONL-2486).
-    setCanvasRootsProvider(() => canvasImageIds());
+    setCanvasRootsProvider(() => liveCanvasImageIds());
     setFrameQuoteSource({
       view: (cwd) => this.frameQuotes.view(cwd),
       guestLoaded: (cwd, frameId) => this.frameQuotes.guestLoaded(cwd, frameId),
@@ -362,6 +408,24 @@ export class AgentHost {
   private handleEvent(event: StudioEvent, own: AgentBackend | undefined): void {
     // Before the route and the transcript write: one late row from a replaced session would empty the fresh chat (ONL-2198).
     if (own !== undefined && this.superseded.has(own)) return;
+    // A restored row reaches the chat and the transcript only: it is a dead turn, so it must not raise a
+    // notification, claim the pen, re-count a Frame quote or mark a Canvas dirty (ONL-3441).
+    if (own?.isRestoringTranscript) {
+      if (event.type === 'session.settings' && event.connectors !== undefined) {
+        if (event.connectors === null) this.connectorInventories.delete(own);
+        else this.connectorInventories.set(own, event.connectors);
+      }
+      const rows = this.restorations.get(own);
+      if (rows !== undefined) rows.push(event);
+      else {
+        const pending = [event];
+        this.restorations.set(own, pending);
+        queueMicrotask(() => {
+          if (this.restorations.get(own) === pending) this.flushRestoration(own);
+        });
+      }
+      return;
+    }
     if (!own?.isRestoringTranscript) noteSetupEvent(event);
     if (own !== undefined && event.type === 'session.settings' && event.connectors !== undefined) {
       if (event.connectors === null) this.connectorInventories.delete(own);
@@ -375,7 +439,11 @@ export class AgentHost {
       if (properties !== undefined) capture('connector_tool_used', properties);
     }
     this.notifications.observe(event, own);
-    views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
+    // Into the restore's own sends while one is still crossing: a session pushes its first live row in the
+    // same task as the restore, and the chat must not show it above the conversation it continues (ONL-3441).
+    const restoring = own === undefined ? undefined : this.restorations.get(own);
+    if (restoring !== undefined) restoring.push(event);
+    else views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
     if (event.cwd !== undefined) {
       this.frameQuotes.observe(event.cwd, event);
       if (event.type === 'permission.requested') noteSetupParked(event.cwd, 1);
@@ -390,7 +458,9 @@ export class AgentHost {
         }
       }
     }
-    if (own !== undefined) writeTranscript(own.cwd, own.harness, own.events);
+    // Not on a streamed chunk: only a completed block is durable, so a per-chunk save writes nothing (ONL-3441).
+    const streamedChunk = event.type === 'text.delta' || event.type === 'thinking.delta';
+    if (own !== undefined && !own.isRestoringTranscript && !streamedChunk) writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     if (own !== undefined && hasAgentAnswer([event])) bindProjectHarness(own.cwd, own.harness);
     // An empty report means "told us nothing", not "no models" (ONL-2115).
     if (own !== undefined && event.type === 'session.settings' && event.models?.length) {
@@ -398,6 +468,28 @@ export class AgentHost {
     }
     // After the route: a release pushes its own rows, and they must land behind this one (ONL-2294).
     if (own !== undefined) this.observeTurn(event, own);
+    if (!streamedChunk && !own?.isRestoringTranscript) invalidateImageGc();
+    if (event.type === 'turn.ended' && !own?.isRestoringTranscript) scheduleGc();
+  }
+
+  /** Sends what fits and comes back for the rest, so no one send holds the window with a whole conversation. */
+  private flushRestoration(own: AgentBackend): void {
+    const events = this.restorations.get(own);
+    if (events === undefined) return;
+    if (this.superseded.has(own)) {
+      this.restorations.delete(own);
+      return;
+    }
+    if (events.length > RESTORED_ROWS_PER_SEND) {
+      views.routeTo(own.cwd, IPC_EMIT.agentEvents, events.splice(0, RESTORED_ROWS_PER_SEND));
+      setImmediate(() => {
+        if (this.restorations.get(own) === events) this.flushRestoration(own);
+      });
+      return;
+    }
+    this.restorations.delete(own);
+    views.routeTo(own.cwd, IPC_EMIT.agentEvents, events);
+    writeTranscript(own.cwd, own.harness, own.events, own.storedRows);
     scheduleGc();
   }
 
@@ -835,7 +927,10 @@ export class AgentHost {
   }
 
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
+    if (this.probeRun.phase === 'stopped') return this.machine;
+    if (!probeIsInvited()) return this.machine;
     if (cwd !== undefined && wslProject(cwd) !== undefined) {
+      await prefetchProjectHarness(cwd);
       const harness = projectHarness(cwd);
       let connection: AgentConnection;
       try {
@@ -856,15 +951,29 @@ export class AgentHost {
   private async probeMachine(req: AgentProbeRequest, runtimeOfAsker?: SessionHarness): Promise<AgentConnection> {
     this.machine = probeMemo(this.machine, req);
     if (this.machine.status !== 'unknown') return this.machine;
-    return shareInFlight(this.probing, async () => {
-      const runtime = runtimeOfAsker ?? this.defaultHarness();
-      const result = await (runtime === 'appserver'
-        ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
-        : probeConnection());
-      this.probed = result;
-      this.emitMachine(result, runtime);
-      return result;
-    });
+    // A run starts from `idle` alone: `running` joins it and `stopped` is final.
+    if (this.probeRun.phase === 'running') return this.probeRun.promise;
+    if (this.probeRun.phase !== 'idle') return this.machine;
+    const abort = new AbortController();
+    const run: ProbeRunning = {
+      phase: 'running',
+      abort,
+      promise: Promise.resolve().then(async () => {
+        if (abort.signal.aborted) return this.machine;
+        const runtime = runtimeOfAsker ?? this.defaultHarness();
+        const result = await (runtime === 'appserver'
+          ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
+          : this.checkClaudeConnection(abort.signal));
+        if (this.probeRun !== run) return this.machine;
+        this.probed = result;
+        this.emitMachine(result, runtime);
+        return result;
+      }).finally(() => {
+        if (this.probeRun === run) this.probeRun = { phase: 'idle' };
+      }),
+    };
+    this.probeRun = run;
+    return run.promise;
   }
 
   // Unlike codex, a live Claude session never reports its own `ok`, so no verdict here yields to one.
@@ -886,12 +995,17 @@ export class AgentHost {
   }
 
   async noteHarnessDefaultChanged(): Promise<void> {
-    if (this.sessions.size > 0) return;
+    if (this.probeRun.phase === 'stopped' || this.sessions.size > 0) return;
     this.probed = undefined;
     this.machine = { status: 'unknown' };
-    // Cleared with the memo, or `shareInFlight` hands back the previous default's probe.
-    this.probing.current = undefined;
+    this.stopProbe('idle');
     await this.probe();
+  }
+
+  private stopProbe(phase: 'idle' | 'stopped'): void {
+    const previous = this.probeRun;
+    this.probeRun = { phase };
+    if (previous.phase === 'running') previous.abort.abort();
   }
 
   private intend(cwd: string, wanted: boolean): { key: ProjectKey; generation: number } {
@@ -992,6 +1106,7 @@ export class AgentHost {
   private async restartIfStale(cwd: string | undefined): Promise<AgentBackend | undefined> {
     if (cwd === undefined) return undefined;
     const key = projectKey(cwd);
+    await this.idleProcesses.resume(key);
     const inFlight = this.restarting.get(key);
     if (inFlight !== undefined) {
       await inFlight;
@@ -1055,7 +1170,12 @@ export class AgentHost {
     };
   }
 
+  prepareSession(cwd: string): void {
+    this.idleProcesses.prepare(projectKey(cwd));
+  }
+
   async command(command: ClientCommand, cwd: string | undefined): Promise<AgentCommandAcceptance> {
+    if (cwd !== undefined && command.type !== 'session.stop' && command.type !== 'session.start') await this.idleProcesses.resume(projectKey(cwd));
     const session = cwd === undefined ? undefined : this.sessions.get(cwd);
     const harness = session?.harness ?? 'claude';
     switch (command.type) {
@@ -1307,6 +1427,8 @@ export class AgentHost {
     // Here, not in `projects:open`: two entries skip that channel (ONL-1913).
     noteWorkspaceOpened(cwd);
 
+    // Before the choice, so a Project from before the Harness field reads its history off this thread (ONL-3441).
+    await prefetchProjectHarness(cwd);
     const harness = storedHarness(projectHarness(cwd));
     await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
 
@@ -1336,7 +1458,9 @@ export class AgentHost {
     const allowRules = held.length === 0 ? {} : { allowRules: held };
 
     // A transcript beside a fresh session shows a conversation the agent has no memory of (ONL-1913).
-    const restored = plan.kind === 'resume' ? readTranscript(cwd, 'claude') : [];
+    const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude') : [];
+    // The read left this thread, so the Tab may have closed while it ran (ONL-2264).
+    if (!this.isWanted(cwd)) return;
     if (plan.kind === 'fresh') {
       clearTranscript(cwd, 'claude');
       // GC, not a workspace-wide delete: the other runtime's drawer may reference blobs here (ONL-2124).
@@ -1595,9 +1719,12 @@ export class AgentHost {
         markFrame(frameId);
         return evaluateInAgentFrame(cwd, frameId, script);
       },
-      onCaptureFrame: ({ frameId }) => {
+      onCaptureFrame: ({ frameId, mode, signal }) => {
         markFrame(frameId);
-        return captureAgentFrame(cwd, frameId);
+        return captureAgentFrame(cwd, frameId, undefined, {
+          ...(mode === undefined ? {} : { mode }),
+          ...(signal === undefined ? {} : { signal }),
+        });
       },
       onReadFrame: ({ frameId, scope }) => {
         markFrame(frameId);
@@ -1611,6 +1738,8 @@ export class AgentHost {
     const own: { current?: AgentBackend } = {};
     const publishState = this.makeEmitState(cwd, sessionId, sessionWorkingFrames);
     const emitState = (state: BackendState): void => {
+      if (own.current !== undefined && this.superseded.has(own.current)) return;
+      if (own.current !== undefined) this.idleProcesses.activity(projectKey(cwd), own.current);
       if (own.current !== undefined && !this.superseded.has(own.current)) this.notifications.update(own.current, state);
       publishState(state);
     };
@@ -1624,6 +1753,7 @@ export class AgentHost {
     const adopt = (backend: AgentBackend): void => {
       own.current = backend;
       this.sessions.set(backend);
+      this.idleProcesses.adopt(projectKey(cwd), backend);
       sessionId.current = backend.id;
       this.emitSession({ sessionId: backend.id, cwd: backend.cwd });
       backend.open();
@@ -1637,7 +1767,8 @@ export class AgentHost {
 
     // No transcript clear: only `thread/resume` knows whether the stored rows are honest (ONL-2124).
     if (plan.kind === 'appserver') {
-      const restoredAppServer = readTranscript(cwd, 'appserver');
+      const restoredAppServer = await restoredTranscript(cwd, 'appserver');
+      if (!this.isWanted(cwd)) return;
 
       const appserver = createAppServerSession({
         cwd,
@@ -1739,6 +1870,7 @@ export class AgentHost {
     });
     own.current = session;
     this.sessions.set(session);
+    this.idleProcesses.adopt(projectKey(cwd), session);
     sessionId.current = session.id;
     // Closed over by the callbacks above, which cannot fire before this line.
     const ref: AgentSessionRef = {
@@ -1788,6 +1920,7 @@ export class AgentHost {
   }
 
   private async stopSession(cwd: string, stop: SessionStop): Promise<void> {
+    this.idleProcesses.forget(projectKey(cwd));
     this.artifactReporters.delete(projectKey(cwd));
     const session = this.sessions.get(cwd);
     if (session === undefined) {
@@ -1815,8 +1948,14 @@ export class AgentHost {
     if (stop === 'destroyed') this.frameQuotes.forget(cwd);
     // The server book outlives the session (ONL-1994); `location/index.ts` owns that teardown.
     this.notifications.cancel(session);
-    await session.close();
-    this.superseded.add(session);
+    try {
+      await session.close();
+    } finally {
+      this.superseded.add(session);
+      void releaseTranscript(session.cwd, session.harness, session.events).catch((error: unknown) => {
+        logger.error('transcript release failed', { error: error instanceof Error ? error.message : 'transcript drain failed' });
+      });
+    }
     if (stop !== 'revived') noteSetupTurnStopped(cwd);
     // Not on a replacement: the view, its composer chips and its pen all outlive one (ONL-2294).
     if (stop === 'destroyed') releaseAllPending(session.cwd);
@@ -1828,6 +1967,8 @@ export class AgentHost {
   }
 
   async dispose(): Promise<void> {
+    this.idleProcesses.dispose();
+    this.stopProbe('stopped');
     const cwds = new Set([
       ...this.sessions.values().map((session) => projectKey(session.cwd)),
       ...this.lifecycle.keys(),
@@ -1961,6 +2102,7 @@ export function diagnosticArtifactTool(request: DebugArtifactToolRequest): Promi
 
 /** A fresh start clears the stored transcript (ONL-1913), so cooling asks this before it frees anything (ONL-2210). */
 export async function sessionResumable(cwd: string): Promise<boolean> {
+  await prefetchProjectHarness(cwd);
   const harness = storedHarness(projectHarness(cwd));
   if (harness === 'appserver') return storedAppServerThread(cwd) !== undefined;
   const plan = await planSession(cwd);

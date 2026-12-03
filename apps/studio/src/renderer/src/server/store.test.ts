@@ -84,7 +84,7 @@ describe('the frame↔server join — per origin, per port', () => {
 describe('the honest cover — the state matrix, row by row', () => {
   it('shows startup rather than failure while an owned server is starting', () => {
     const starting = entry({ status: 'starting', ports: [claimed(3000, { measured: 'dead', everLive: true })] });
-    const shown = (entries: readonly ServerEntryState[]) => frameUnderQuote({ ...frameServerFacts(entries, { pointedUrl: 'http://localhost:3000/', pendingHome: false }), health: 'loading', loadFailed: false });
+    const shown = (entries: readonly ServerEntryState[]) => frameUnderQuote({ ...frameServerFacts(entries, { pointedUrl: 'http://localhost:3000/', pendingHome: false }), health: 'loading', loadFailed: false, crashed: false });
     expect(shown([starting])).toEqual({ kind: 'starting' });
     expect(shown([{ ...starting, status: 'stopped' }])).toEqual({ kind: 'cover', cover: 'dead' });
     expect(shown([{ ...starting, ports: [claimed(3000, { measured: 'live' })] }])).toEqual({ kind: 'loading' });

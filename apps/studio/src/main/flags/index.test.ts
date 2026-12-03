@@ -78,9 +78,9 @@ async function builtFlagOn(defaults: string[]): Promise<(key: FlagKey) => boolea
   return (await builtFlags(defaults)).flagOn;
 }
 
-test('sections is off for every build until STUDIO_FLAGS names it (ONL-2661)', async () => {
-  expect(flagOn('sections')).toBe(false);
-  expect((await builtFlagOn([]))('sections')).toBe(false);
+test('sections is on for every build unless STUDIO_FLAGS turns it off (ONL-2661)', async () => {
+  expect(flagOn('sections')).toBe(true);
+  expect((await builtFlagOn([]))('sections')).toBe(true);
   process.env['STUDIO_FLAGS'] = 'sections';
   expect(flagOn('sections')).toBe(true);
 });
@@ -115,42 +115,42 @@ test('an empty runtime override does not disable a baked default', async () => {
   expect((await builtFlagOn(['teams']))('teams')).toBe(true);
 });
 
-test('sections stays off in a build that bakes teams alone', async () => {
-  expect(flagOn('sections')).toBe(false);
-  expect((await builtFlagOn([]))('sections')).toBe(false);
-  expect((await builtFlagOn(['teams']))('sections')).toBe(false);
+test('a default-off flag stays off in a build that bakes teams alone', async () => {
+  expect(flagOn('connectors')).toBe(false);
+  expect((await builtFlagOn([]))('connectors')).toBe(false);
+  expect((await builtFlagOn(['teams']))('connectors')).toBe(false);
 });
 
 test('lookup order is override then provider then build then compiled default', async () => {
-  const flags = await builtFlags(['sections', 'teams']);
+  const flags = await builtFlags(['connectors', 'teams']);
   flags.primeFlags(() => false);
   expect(flags.flagOn('teams')).toBe(false);
   process.env['STUDIO_FLAGS'] = 'teams';
   expect(flags.flagOn('teams')).toBe(true);
-  expect(flags.flagOn('sections')).toBe(false);
+  expect(flags.flagOn('connectors')).toBe(false);
   const enabled = await builtFlags([]);
   enabled.primeFlags(() => true);
-  expect(enabled.flagOn('sections')).toBe(true);
+  expect(enabled.flagOn('connectors')).toBe(true);
 });
 
 test('unknown keys are ignored because only registry keys reach the provider', async () => {
   const flags = await builtFlags([]);
   const calls: string[] = [];
-  const provider: Record<string, boolean> = { sections: true, unknown: true };
+  const provider: Record<string, boolean> = { connectors: true, unknown: true };
   flags.primeFlags((key) => { calls.push(key); return provider[key]; });
   expect(calls).toEqual(Object.keys(FLAGS));
   expect(calls).not.toContain('unknown');
-  expect(flags.flagOn('sections')).toBe(true);
+  expect(flags.flagOn('connectors')).toBe(true);
   expect(flags.flagOn('teams')).toBe(false);
 });
 
 test('no provider means no change to source or build defaults', async () => {
-  for (const defaults of [[], ['teams'], ['sections', 'teams']]) {
+  for (const defaults of [[], ['teams'], ['connectors', 'teams']]) {
     const flags = await builtFlags(defaults);
     flags.primeFlags(undefined);
     for (const key of Object.keys(FLAGS) as FlagKey[]) expect(flags.flagOn(key)).toBe(defaults.includes(key) || FLAGS[key].default);
-    process.env['STUDIO_FLAGS'] = 'sections';
-    expect(flags.flagOn('sections')).toBe(true);
+    process.env['STUDIO_FLAGS'] = 'connectors';
+    expect(flags.flagOn('connectors')).toBe(true);
     delete process.env['STUDIO_FLAGS'];
   }
 });
@@ -159,7 +159,7 @@ test('undefined provider values fall through to build and compiled defaults', as
   const flags = await builtFlags(['teams']);
   flags.primeFlags(() => undefined);
   expect(flags.flagOn('teams')).toBe(true);
-  expect(flags.flagOn('sections')).toBe(false);
+  expect(flags.flagOn('connectors')).toBe(false);
 });
 
 test('provider values resolve only once at boot and stay pinned for every read', async () => {
@@ -176,20 +176,20 @@ test('provider values resolve only once at boot and stay pinned for every read',
 test('invalid or throwing provider values leave defaults defined', async () => {
   const flags = await builtFlags(['teams']);
   flags.primeFlags((key) => {
-    if (key === 'sections') return 'on' as unknown as boolean;
+    if (key === 'connectors') return 'on' as unknown as boolean;
     if (key === 'teams') throw new Error('unavailable');
     return false;
   });
-  expect(flags.flagOn('sections')).toBe(false);
+  expect(flags.flagOn('connectors')).toBe(false);
   expect(flags.flagOn('teams')).toBe(true);
 });
 
 test('a -key entry in STUDIO_FLAGS forces a flag off over every other source', async () => {
   const flags = await builtFlags(['teams']);
   flags.primeFlags(() => true);
-  process.env['STUDIO_FLAGS'] = 'sections, -teams';
+  process.env['STUDIO_FLAGS'] = 'connectors, -teams';
   expect(flags.flagOn('teams')).toBe(false);
-  expect(flags.flagOn('sections')).toBe(true);
+  expect(flags.flagOn('connectors')).toBe(true);
   process.env['STUDIO_FLAGS'] = 'teams,-teams';
   expect(flags.flagOn('teams')).toBe(false);
 });

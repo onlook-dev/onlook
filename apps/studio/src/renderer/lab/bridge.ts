@@ -243,7 +243,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
 
   notificationAction: async () => ({}),
 
-  tabOnScreen: async () => ({ isOnScreen: true }),
+  tabOnScreen: async () => ({ isOnScreen: true, isShown: true }),
 
   onboardingState: async () => ({ hasOnboarded: true }),
   onboardingProgress: async () => {},
@@ -308,6 +308,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   tabCreateState: async () => null,
   tabAssignment: async () => null,
   locationSet: async () => {},
+  locationRestore: async () => {},
   tabsState: async () => ({ tabs: [], canCreate: false, isHome: true }),
 
   canvasSnapshot: async () => ({ doc: LAB_CANVAS_DOC }),

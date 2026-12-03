@@ -5,11 +5,44 @@
  * reference can outlive its bytes), and renders an explicit unavailable tile.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Text } from '@astryxdesign/core/Text';
 import type { ImageRef } from '@studio/events';
 
-export type ResolveImage = (ref: ImageRef) => Promise<string | null>;
+export type ResolveImage = ((ref: ImageRef) => Promise<string | null>) & {
+  retain?: (ref: ImageRef) => () => void;
+  subscribe?: (listener: () => void) => () => void;
+  version?: () => number;
+  peek?: (ref: ImageRef) => string | null | undefined;
+};
+
+const subscribeNothing = (): (() => void) => () => undefined;
+const initialVersion = (): number => 0;
+
+export function useResolvedImage(image: ImageRef, resolve?: ResolveImage): string | null | undefined {
+  type Read =
+    | { phase: 'loading' }
+    | { phase: 'ready'; id: string; resolver: ResolveImage; version: number; url: string | null };
+  const version = useSyncExternalStore(resolve?.subscribe ?? subscribeNothing, resolve?.version ?? initialVersion, initialVersion);
+  const [read, setRead] = useState<Read>({ phase: 'loading' });
+  const held = resolve?.peek?.(image);
+
+  useEffect(() => {
+    if (resolve === undefined) return;
+    let alive = true;
+    const release = resolve.retain?.(image);
+    void resolve(image).then((url) => {
+      if (alive && (resolve.version?.() ?? 0) === version) setRead({ phase: 'ready', id: image.id, resolver: resolve, version, url });
+    });
+    return () => {
+      alive = false;
+      release?.();
+    };
+  }, [image, resolve, version]);
+
+  if (held !== undefined) return held;
+  return read.phase === 'ready' && read.id === image.id && read.resolver === resolve && read.version === version ? read.url : undefined;
+}
 
 const TILE: React.CSSProperties = {
   maxWidth: 220,
@@ -33,18 +66,7 @@ export function ImageThumbnail({
   alt,
   unavailableLabel,
 }: ImageThumbnailProps): React.JSX.Element {
-  // undefined = resolving; null = the bytes are gone, a state and not an error (ONL-1881).
-  const [url, setUrl] = useState<string | null | undefined>(undefined);
-
-  useEffect(() => {
-    let alive = true;
-    void resolve(image).then((resolved) => {
-      if (alive) setUrl(resolved);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [image, resolve]);
+  const url = useResolvedImage(image, resolve);
 
   if (url == null) {
     return (

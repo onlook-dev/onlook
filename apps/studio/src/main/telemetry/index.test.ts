@@ -1,7 +1,8 @@
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import * as fsPromises from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import os from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import type { AppLike } from './index.js';
 
@@ -36,7 +37,7 @@ const { views, workspaceOf } = await import('../tabs/views.js');
 const { rememberProject, resetWorkspaceCache } = await import('../workspace/store.js');
 const { isUuidV7 } = await import('./session-id.js');
 const { primeFlags, resetFlagsForTesting } = await import('../flags/index.js');
-const { outboxDir, pendingBatches, readBatch } = await import('./outbox.js');
+const { batchGrant, outboxDir, pendingBatches, readBatch } = await import('./outbox.js');
 const { analyticsEnabled, dismissTipsPill, resetSettingsCache, setAnalyticsEnabled } = await import('../settings/state.js');
 const { readWebAttribution } = await import('./attribution.js');
 const { createQuitTeardown } = await import('../quit-teardown.js');
@@ -101,6 +102,68 @@ describe('analytics consent', () => {
     }) as unknown as typeof fetch;
     return posted;
   }
+
+  it.each(['consent refresh', 'consent withdrawal and regrant', 'telemetry reset and reinit'] as const)(
+    'ignores a stale startup enumeration after %s',
+    async (transition) => {
+      const stale = Promise.withResolvers<string[]>();
+      const current = Promise.withResolvers<string[]>();
+      const readDirectory = spyOn(fsPromises, 'readdir')
+        .mockImplementationOnce((() => stale.promise) as unknown as typeof fsPromises.readdir)
+        .mockImplementationOnce((() => current.promise) as unknown as typeof fsPromises.readdir);
+      try {
+        process.env[ANALYTICS_KEY] = 'phc_test';
+        offline();
+        initTelemetry();
+        expect(await captureDurable('dead_end_shown', { state: 'other' })).toBe('queued');
+        const original = pendingBatches();
+        expect(original).toHaveLength(1);
+        const originalGrant = batchGrant(original[0]!);
+        expect(originalGrant).toBeDefined();
+
+        if (transition === 'telemetry reset and reinit') {
+          relaunch();
+        } else {
+          if (transition === 'consent withdrawal and regrant') {
+            setAnalyticsEnabled(false);
+            refreshTelemetryConsent();
+            expect(pendingBatches()).toEqual([]);
+            setAnalyticsEnabled(true);
+          }
+          refreshTelemetryConsent();
+        }
+        expect(readDirectory).toHaveBeenCalledTimes(2);
+        expect(await captureDurable('frame_tool_armed', {})).toBe('queued');
+        const paths = pendingBatches();
+        expect(paths).toHaveLength(transition === 'telemetry reset and reinit' ? 2 : 1);
+        const saved = paths.map((path) => readBatch(path));
+        expect(saved.every((batch) => batch !== undefined)).toBe(true);
+        if (transition === 'consent withdrawal and regrant') {
+          expect(batchGrant(paths[0]!)).not.toBe(originalGrant);
+        } else {
+          expect(batchGrant(paths[0]!)).toBe(originalGrant);
+        }
+
+        const posted = recordPosts();
+        const names = paths.map((path) => basename(path));
+        stale.resolve(names);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(posted).toEqual([]);
+        expect(pendingBatches()).toEqual(paths);
+
+        current.resolve(names);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(posted.map((body) => JSON.parse(body).batch)).toEqual(saved);
+        expect(pendingBatches()).toEqual([]);
+        await flush();
+        expect(posted.map((body) => JSON.parse(body).batch)).toEqual(saved);
+      } finally {
+        stale.resolve([]);
+        current.resolve([]);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+    },
+  );
 
   it('never sends a withdrawn batch whose file could not be erased, and keeps delivering new events', async () => {
     process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
@@ -1132,13 +1195,15 @@ const REPORT = {
   $ip: null,
 } as const;
 
-const hangingFetch = (): { started: () => number } => {
+const hangingFetch = (): { started: () => number; first: Promise<void> } => {
   let started = 0;
+  const first = Promise.withResolvers<void>();
   globalThis.fetch = (() => {
     started += 1;
+    first.resolve();
     return new Promise(() => {});
   }) as unknown as typeof fetch;
-  return { started: () => started };
+  return { started: () => started, first: first.promise };
 };
 
 describe('captureDurable (ONL-2350)', () => {
@@ -1210,9 +1275,10 @@ describe('captureDurable (ONL-2350)', () => {
 
     capture('frame_tool_armed', {});
     void flush();
+    await network.first;
     capture('frame_tool_armed', {});
     void flush();
-    expect(pendingBatches()).toHaveLength(2);
+    expect(pendingBatches()).toHaveLength(0);
 
     // A macrotask sentinel: an answer that waited on the hung replay can never win this race.
     const answer = await Promise.race([

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ToolRow } from './ToolRow.js';
 import type { ToolRowsStrings } from './types.js';
 
-const STRINGS: ToolRowsStrings = { failedSuffix: ' — failed', canceledSuffix: ' — stopped', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' }, overflow: '+{count} more', lineCount: '{count} lines' };
+const STRINGS: ToolRowsStrings = { failedSuffix: ' — failed', canceledSuffix: ' — stopped', commandCount: '{count} commands', stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' }, overflow: '+{count} more', lineCount: '{count} lines' };
 const frameLinks = { icon: () => <svg data-testid="frame-glyph" />, onActivate: () => {} };
 const frameLink = { frameId: 'f1', before: 'Looked at ', name: 'Landing', after: '' };
 

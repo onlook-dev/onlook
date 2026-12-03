@@ -44,7 +44,7 @@ export async function showMapping(mapping: CodeMapping, evidenceId: string): Pro
   if (mapping.via !== 'owner-stack' && mapping.via !== 'component-stack') return;
   if (useCodeStore.getState().followedEvidenceId === evidenceId) return;
   const selection = canvas.elementSelections.find(item => item.evidence.id === evidenceId);
-  const generation = selection === undefined ? 0 : (canvas.overlay[selection.frameNodeId]?.sourceGeneration ?? 0);
+  const generation = selection === undefined ? 0 : (canvas.overlay[selection.frameNodeId]?.load.navigation ?? 0);
   useCodeStore.setState({ followedEvidenceId: evidenceId });
   await useCodeStore.getState().followSelection(mapping.path, false);
   if (useCodeStore.getState().followedEvidenceId !== evidenceId || useCodeStore.getState().activePath !== mapping.path) return;
@@ -60,8 +60,8 @@ export function sourceRequestIsCurrent(evidence: ElementEvidence, frameNodeId: s
   const current = useCanvasStore.getState();
   const held = current.elementSelections.find((item) => item.evidence.id === evidence.id);
   const frame = current.overlay[frameNodeId];
-  return useSettingsStore.getState().experimentalCodePanel && (allowHidden || isCodePanelVisible(current)) && held?.evidence === evidence && (frame?.sourceGeneration ?? 0) === generation
-    && frame?.health !== 'loading' && frame?.health !== 'unreachable';
+  return useSettingsStore.getState().experimentalCodePanel && (allowHidden || isCodePanelVisible(current)) && held?.evidence === evidence && (frame?.load.navigation ?? 0) === generation
+    && frame?.load.phase === 'ready';
 }
 
 /** An explicit demand is for an open context menu; ordinary picks follow Code visibility. */
@@ -70,8 +70,8 @@ export function useSelectionMappingRequest(isRequested?: boolean): void {
   const isVisible = useCanvasStore(isCodePanelVisible);
   const isEnabled = codeEnabled && (isRequested ?? isVisible);
   const selection = useCanvasStore((state) => isEnabled ? (state.elementSelections[0] ?? null) : null);
-  const health = useCanvasStore((state) => selection === null ? null : state.overlay[selection.frameNodeId]?.health);
-  const generation = useCanvasStore((state) => selection === null ? 0 : (state.overlay[selection.frameNodeId]?.sourceGeneration ?? 0));
+  const phase = useCanvasStore((state) => selection === null ? null : state.overlay[selection.frameNodeId]?.load.phase);
+  const generation = useCanvasStore((state) => selection === null ? 0 : (state.overlay[selection.frameNodeId]?.load.navigation ?? 0));
   const mappings = useCanvasStore((state) => isEnabled ? state.elementMappings : null);
   const setElementMapping = useCanvasStore((state) => state.setElementMapping);
   const docId = useCanvasStore((state) => state.doc?.docId ?? null);
@@ -81,7 +81,7 @@ export function useSelectionMappingRequest(isRequested?: boolean): void {
   const asked = evidenceId !== null && mappings !== null && evidenceId in mappings;
 
   useEffect(() => {
-    if (!isEnabled || selection === null || docId === null || asked || health === 'loading' || health === 'unreachable') return;
+    if (!isEnabled || selection === null || docId === null || asked || phase !== 'ready') return;
     let live = true;
     void studio()
       .codeMap({
@@ -110,7 +110,7 @@ export function useSelectionMappingRequest(isRequested?: boolean): void {
     return () => {
       live = false;
     };
-  }, [isEnabled, isRequested, selection, docId, asked, health, generation, setElementMapping]);
+  }, [isEnabled, isRequested, selection, docId, asked, phase, generation, setElementMapping]);
 }
 
 export interface SelectionMapping {
@@ -141,7 +141,7 @@ export function useFollowHeldMapping(): void {
 /** What the panel draws from. Read-only: `useSelectionMappingRequest` is the one asker (ONL-2563). */
 export function useSelectionMapping(activePath: string | null): SelectionMapping {
   const selection = useCanvasStore((state) => state.elementSelections[0] ?? null);
-  const health = useCanvasStore((state) => selection === null ? null : state.overlay[selection.frameNodeId]?.health);
+  const phase = useCanvasStore((state) => selection === null ? null : state.overlay[selection.frameNodeId]?.load.phase);
   const mappings = useCanvasStore((state) => state.elementMappings);
   const tabs = useCodeStore((state) => state.tabs);
 
@@ -152,7 +152,7 @@ export function useSelectionMapping(activePath: string | null): SelectionMapping
   return {
     hasSelection: selection !== null,
     // The same test the request hook makes: a decline is STORED as null, so an absent key is unasked.
-    isAsking: evidenceId !== null && !(evidenceId in mappings) && health !== 'unreachable',
+    isAsking: evidenceId !== null && !(evidenceId in mappings) && phase !== 'failed' && phase !== 'gone',
     mapping,
     isStale: mappingIsStale({
       isSelectionStale: selection?.stale ?? false,

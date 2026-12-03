@@ -261,8 +261,17 @@ export function probeOutput(text: string): void {
   }
 }
 
-export function flushLog(): Promise<void> {
-  return exporter.flush();
+export async function flushLog(): Promise<void> {
+  await exporter.flush();
+  await flushLogFile();
+}
+
+export function flushLogFile(): Promise<void> {
+  return file?.flush() ?? Promise.resolve();
+}
+
+export function flushLogSync(): void {
+  file?.flushSync();
 }
 
 export function recordLinesForTesting(): void {
@@ -276,6 +285,7 @@ export function peekLinesForTesting(): readonly LogLine[] {
 
 export function resetLogForTesting(): void {
   correlation = undefined;
+  void file?.close();
   file = undefined;
   stderr.off('error', onStderrError);
   stderr = process.stderr;

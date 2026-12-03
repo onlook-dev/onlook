@@ -1,5 +1,5 @@
 import { LEFT_PANEL_HEADER } from '../../panels/headerGeometry.js';
-import { lazy, Suspense, useId, useRef, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useDeferredValue, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconButton } from '@astryxdesign/core/IconButton';
 import { Item } from '@astryxdesign/core/Item';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
@@ -20,6 +20,9 @@ import { Highlighted } from './Highlighted.js';
 import { ImageFileHoverPreview } from './ImageFileHoverPreview.js';
 import { suggestedFiles } from './suggested.js';
 import { treeRows } from './tree.js';
+import type { TreeRow } from './tree.js';
+import { useAnimationVisibility } from '../../perf/useAnimationVisibility.js';
+import { useLatestRef } from '../../useLatestRef.js';
 import './files.css';
 
 const SyntaxSnippet = lazy(() => import('./SyntaxSnippet.js'));
@@ -47,7 +50,18 @@ export interface FilesViewProps {
 }
 
 const ROW = { minHeight: 26, paddingInline: 'var(--spacing-2)' } as const;
+/**
+ * Every row's own height, which the window below is arithmetic over, so a row has to stay one line: Astryx
+ * truncates a string label to one, and a `ReactNode` label would wrap and overlap its place (ONL-3450).
+ */
+const ROW_HEIGHT = 36;
+/** Rows held either side of the scroller, and the whole window wherever the scroller reports no height yet. */
+const OVERSCAN = 6;
+/** A panel's worth for the first render, which happens before the scroller has been read. */
+const FIRST_ROWS = Math.ceil(600 / ROW_HEIGHT) + OVERSCAN * 2;
+type RowWindow = { first: number; last: number };
 const GLYPH = { width: 14, height: 14, flexShrink: 0 } as const;
+type TreePosition = Pick<React.AriaAttributes, 'aria-level' | 'aria-posinset' | 'aria-setsize'>;
 
 /** A plain field, as the sidebar's own rename field is: Astryx ships no input. */
 const SEARCH: React.CSSProperties = {
@@ -63,7 +77,7 @@ const SEARCH: React.CSSProperties = {
   boxSizing: 'border-box',
 };
 
-export function FilesView({
+export const FilesView = memo(function FilesView({
   files,
   scope,
   onScope,
@@ -80,30 +94,39 @@ export function FilesView({
   onClose,
 }: FilesViewProps): React.JSX.Element {
   const searchRef = useRef<HTMLInputElement | null>(null);
+  // The element, not a ref: React attaches an ancestor's ref after its children's layout effects, so the
+  // tree below would have looked for this scroller before it existed and never found it (ONL-3450).
+  const [scroller, setScroller] = useState<HTMLElement | null>(null);
+  const animationRef = useAnimationVisibility<HTMLDivElement>();
+  const onOpenRef = useLatestRef(onOpen);
+  const openFile = useCallback((path: string, line?: number) => onOpenRef.current(path, line), [onOpenRef]);
+  // One object, never a field beside it: anything the search draws reads the snapshot its results came from,
+  // so no line about them judges or labels a render they are not in yet (ONL-3450).
+  const deferred = useDeferredValue(useMemo(() => ({ query, names, contents, isSearching }), [query, names, contents, isSearching]));
   const suggestedId = useId();
   const [isSuggestedOpen, setSuggestedOpen] = useState(true);
   const [overrides, setOverrides] = useState<ReadonlyMap<string, boolean>>(new Map());
-  const inScope = filesInScope(files, scope);
+  const inScope = useMemo(() => filesInScope(files, scope), [files, scope]);
   const projectLabel = scope === 'design' ? t('code.files.group.projectDesign') : t('code.files.group.project');
-  const scopedNames = names.filter((path) => scope === 'all' || designKind(path) !== null);
-  const scopedContents = contents.filter((file) => scope === 'all' || designKind(file.path) !== null);
-  const isSearch = query.trim().length > 0;
-  const rows = treeRows(inScope, { openPath, overrides, isExpandedAll: isSearch });
-  const suggested = suggestedFiles({
+  const scopedNames = useMemo(() => deferred.names.filter((path) => scope === 'all' || designKind(path) !== null), [deferred.names, scope]);
+  const scopedContents = useMemo(() => deferred.contents.filter((file) => scope === 'all' || designKind(file.path) !== null), [deferred.contents, scope]);
+  const isSearch = deferred.query.trim().length > 0;
+  const rows = useMemo(() => treeRows(inScope, { openPath, overrides }), [inScope, openPath, overrides]);
+  const suggested = useMemo(() => suggestedFiles({
     files: inScope,
     mappedFile,
     componentFile,
     ...(relatedFiles === undefined ? {} : { related: relatedFiles }),
-  });
-  const nothingFound = isSearch && !isSearching && scopedNames.length === 0 && scopedContents.length === 0;
+  }), [inScope, mappedFile, componentFile, relatedFiles]);
+  const nothingFound = isSearch && !deferred.isSearching && scopedNames.length === 0 && scopedContents.length === 0;
 
-  const toggle = (path: string, isOpen: boolean): void => {
+  const toggle = useCallback((path: string, isOpen: boolean): void => {
     setOverrides((current) => {
       const next = new Map(current);
       next.set(path, !isOpen);
       return next;
     });
-  };
+  }, []);
 
   return (
     <VStack height="100%" data-testid="code-files" style={{ flex: '1 1 auto', minHeight: 0, overflow: 'hidden' }}
@@ -161,7 +184,7 @@ export function FilesView({
             style={SEARCH}
           />
           {query === '' && (
-            <div className="code-files-search-placeholder" aria-hidden="true" data-testid="code-files-search-placeholder">
+            <div ref={animationRef} className="code-files-search-placeholder" aria-hidden="true" data-testid="code-files-search-placeholder">
               <ShimmerText isActive type="supporting" weight="normal" hasGlow={false} maxLines={1}
                 base="var(--color-text-disabled)" crest="var(--color-text-secondary)"
                 periodCh={36} crestCh={5} sweepMs={6000}>
@@ -206,24 +229,7 @@ export function FilesView({
         </div>
       </HStack>
 
-      <VStack gap={0} data-testid="code-files-content" style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto' }}>
-      {isSearching && (
-        <Text type="supporting" color="secondary" style={{ padding: 'var(--spacing-2)' }}>
-          {t('code.files.searching')}
-        </Text>
-      )}
-
-      {nothingFound && (
-        <Text
-          type="supporting"
-          color="secondary"
-          data-testid="code-files-empty"
-          style={{ padding: 'var(--spacing-2)' }}
-        >
-          {t('code.files.noMatches')}
-        </Text>
-      )}
-
+      <VStack ref={setScroller} gap={0} data-testid="code-files-content" style={{ flex: '1 1 auto', minHeight: 0, overflow: 'auto', position: 'relative' }}>
       {!isSearch && suggested.length > 0 && (
         <VStack hidden gap={0} data-testid="code-files-suggested" className="code-files-suggested">
           <button type="button" aria-expanded={isSuggestedOpen} aria-controls={suggestedId}
@@ -261,9 +267,47 @@ export function FilesView({
       )}
 
       {isSearch ? (
-        <VStack gap={0}>
-          {scopedNames.length > 0 && <Group label={t('code.files.group.names')} />}
-          {scopedNames.map((path) => (
+        // Inside the branch: these two lines belong to the search, and drawn beside the tree instead they
+        // would shift it under the reader for as long as a search runs (ONL-3450).
+        <>
+          {deferred.isSearching && (
+            <Text type="supporting" color="secondary" style={{ padding: 'var(--spacing-2)' }}>
+              {t('code.files.searching')}
+            </Text>
+          )}
+          {nothingFound && (
+            <Text
+              type="supporting"
+              color="secondary"
+              data-testid="code-files-empty"
+              style={{ padding: 'var(--spacing-2)' }}
+            >
+              {t('code.files.noMatches')}
+            </Text>
+          )}
+          <SearchResults query={deferred.query} names={scopedNames} contents={scopedContents} onOpen={openFile} />
+        </>
+      ) : (
+        <VStack gap={1}>
+          <Group label={projectLabel} />
+          <VirtualFilesTree rows={rows} openPath={openPath} onOpen={openFile} toggle={toggle} label={projectLabel} scroller={scroller} />
+        </VStack>
+      )}
+      </VStack>
+    </VStack>
+  );
+});
+
+const SearchResults = memo(function SearchResults({ query, names, contents, onOpen }: {
+  query: string;
+  names: readonly string[];
+  contents: readonly CodeSearchFileMatches[];
+  onOpen: FilesViewProps['onOpen'];
+}): React.JSX.Element {
+  return (
+    <VStack gap={0}>
+          {names.length > 0 && <Group label={t('code.files.group.names')} />}
+          {names.map((path) => (
             <Item
               key={path}
               as="div"
@@ -281,8 +325,8 @@ export function FilesView({
               style={ROW}
             />
           ))}
-          {scopedContents.length > 0 && <Group label={t('code.files.group.lines')} />}
-          {scopedContents.map((file) => (
+          {contents.length > 0 && <Group label={t('code.files.group.lines')} />}
+          {contents.map((file) => (
             <VStack key={file.path} gap={0} className="code-search-file" data-testid="code-search-file">
               <HStack align="center" gap={2} className="code-search-file-heading">
                 <FileTypeIcon path={file.path} />
@@ -313,13 +357,86 @@ export function FilesView({
               ))}
             </VStack>
           ))}
-        </VStack>
-      ) : (
-        <VStack gap={1}>
-          <Group label={projectLabel} />
-          <VStack gap={0} data-testid="code-files-tree" role="tree" aria-label={projectLabel}>
-          {rows.map((row) =>
-            row.kind === 'file' ? (
+    </VStack>
+  );
+});
+
+const VirtualFilesTree = memo(function VirtualFilesTree({ rows, openPath, onOpen, toggle, label, scroller }: {
+  rows: readonly TreeRow[];
+  openPath: string | null;
+  onOpen: FilesViewProps['onOpen'];
+  toggle: (path: string, isOpen: boolean) => void;
+  label: string;
+  scroller: HTMLElement | null;
+}): React.JSX.Element {
+  const treeRef = useRef<HTMLDivElement | null>(null);
+  const [shown, setShown] = useState<RowWindow>({ first: 0, last: Math.min(rows.length, FIRST_ROWS) });
+  const [focusedPath, setFocusedPath] = useState<string | null>(null);
+  const count = rows.length;
+  const focusedIndex = useMemo(() => rows.findIndex((row) => row.path === focusedPath), [rows, focusedPath]);
+  const positions = useMemo(() => {
+    const parents: string[] = [];
+    const siblings = new Map<string, number[]>();
+    rows.forEach((row, index) => {
+      parents.length = row.depth;
+      const parent = parents.at(-1) ?? '';
+      const group = siblings.get(parent) ?? [];
+      group.push(index);
+      siblings.set(parent, group);
+      parents.push(row.path);
+    });
+    const positions = new Map<number, TreePosition>();
+    for (const group of siblings.values()) group.forEach((index, siblingIndex) => {
+      positions.set(index, { 'aria-level': (rows[index]?.depth ?? 0) + 1, 'aria-posinset': siblingIndex + 1, 'aria-setsize': group.length });
+    });
+    return positions;
+  }, [rows]);
+  useLayoutEffect(() => {
+    const tree = treeRef.current;
+    if (tree === null || scroller === null) return;
+    // Measured on every pass, not cached: whatever is drawn above the tree moves it inside the scroller
+    // without resizing the scroller, and a scroll event reads geometry after layout has settled.
+    const update = (): void => {
+      const margin = tree.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+      const first = Math.max(0, Math.floor((scroller.scrollTop - margin) / ROW_HEIGHT) - OVERSCAN);
+      const last = Math.min(count, first + Math.ceil(scroller.clientHeight / ROW_HEIGHT) + OVERSCAN * 2);
+      setShown((held) => (held.first === first && held.last === last ? held : { first, last }));
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    scroller.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', update);
+    };
+  }, [scroller, count]);
+  const indices = useMemo(() => {
+    const visible: number[] = [];
+    for (let index = shown.first; index < shown.last; index += 1) visible.push(index);
+    if (focusedIndex === -1) return visible;
+    // The focused row and its neighbours stay mounted, so Tab walks the list instead of leaving it.
+    const held = [focusedIndex - 1, focusedIndex, focusedIndex + 1]
+      .filter((index) => index >= 0 && index < count && (index < shown.first || index >= shown.last));
+    return held.length === 0 ? visible : [...visible, ...held].sort((first, second) => first - second);
+  }, [shown, focusedIndex, count]);
+  return (
+    <div ref={treeRef} data-testid="code-files-tree" role="tree" aria-label={label}
+      onFocusCapture={(event) => {
+        const path = (event.target as HTMLElement).closest<HTMLElement>('[data-path]')?.dataset.path;
+        if (path !== undefined) setFocusedPath(path);
+      }}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setFocusedPath(null);
+      }}
+      style={{ position: 'relative', height: count * ROW_HEIGHT, flexShrink: 0 }}>
+      {indices.map((index) => {
+        const row = rows[index];
+        if (row === undefined) return null;
+        return (
+          <div key={row.path} role="presentation" data-index={index}
+            style={{ position: 'absolute', top: index * ROW_HEIGHT, insetInline: 0 }}>
+          {row.kind === 'file' ? (
               <FileRow
                 key={row.path}
                 path={row.path}
@@ -328,12 +445,14 @@ export function FilesView({
                 isOpen={row.path === openPath}
                 testId="code-files-file"
                 onOpen={onOpen}
+                treePosition={positions.get(index)}
               />
             ) : (
               <Item
                 key={row.path}
                 as="div"
                 role="treeitem"
+                {...positions.get(index)}
                 tabIndex={0}
                 aria-expanded={row.isOpen === true}
                 label={row.label}
@@ -355,15 +474,13 @@ export function FilesView({
                 }}
                 style={{ ...ROW, paddingInlineStart: `calc(var(--spacing-2) + ${String(row.depth * 12)}px)` }}
               />
-            ),
-          )}
-          </VStack>
-        </VStack>
-      )}
-      </VStack>
-    </VStack>
+            )}
+          </div>
+        );
+      })}
+    </div>
   );
-}
+});
 
 function FileRow({
   path,
@@ -372,6 +489,7 @@ function FileRow({
   isOpen,
   testId,
   onOpen,
+  treePosition,
 }: {
   path: string;
   label: string;
@@ -379,11 +497,13 @@ function FileRow({
   isOpen: boolean;
   testId: string;
   onOpen: (path: string) => void;
+  treePosition?: TreePosition | undefined;
 }): React.JSX.Element {
   return (
     <Item
       as="div"
       role="treeitem"
+      {...treePosition}
       tabIndex={0}
       aria-current={isOpen ? 'true' : undefined}
       label={label}

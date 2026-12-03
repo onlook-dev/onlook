@@ -1,5 +1,19 @@
 # Telemetry properties
 
+## Performance
+
+Typing summaries attribute Event Timing entries only to captured, non-composing keyboard interactions in the same measurement window. Pointer interactions and unmatched or retired entries do not enter the typing buckets. Slow interactions keep timing and layout measurements, without script attribution.
+
+Resource readings run every five minutes. The first reading is sent immediately; subsequent reports summarize up to twelve readings or one hour, with a partial report on shutdown. Existing memory, CPU, process-count, tab-count and webview-count fields hold medians; their `_min` and `_max` companions hold extrema. `sample_count` counts successful readings and `window_ms` sums their measured durations. Machine-state labels describe the latest reading.
+
+`tab_mb_max` and `tab_mb_median` are the largest and the median tab of one reading, each tab counted with its Frames, and they keep that meaning across a report; `tab_mb_max_min` and `tab_mb_max_max` bound the largest tab over the window. The tab class's own `tab_mb` therefore takes no `_min` or `_max`, because `_max` over it would name the field `tab_mb_max` already holds.
+
+A reading always takes Electron's own processes, Frames included, from `app.getAppMetrics()` in process. macOS and Linux also read `/bin/ps` for the processes Onlook starts outside Electron. Windows reads no process list, because every list it offers runs a program per reading, which a measurement must not cost: there `claude_cli_*`, `codex_*` and `terminal_*` are `null`, never `0`, `dev_server_*` covers the supervisor Onlook starts rather than the command it runs, and `total_mb` and `total_cpu_pct` cover Electron's processes alone. A measure no reading in a report's window could take stays `null` through its median, `_min` and `_max`. Only fixed process classes reach telemetry; no command line, path or process name does.
+
+Canceling quit leaves sampling active. Accepted quit flushes the partial report before telemetry shuts down. Turning analytics off stops sampling and discards unreported readings; turning it back on starts a fresh CPU baseline and report window.
+
+Utility exits carry an allowlisted `utility_service`, never the raw service name. Canvas reports retain per-window p50, p95 and p99 frame intervals. Per-window percentiles do not reconstruct exact pooled percentiles across windows.
+
 ## Workspace properties
 
 Events about a Workspace carry two properties. Neither contains a repository name, URL, path or account id.

@@ -93,8 +93,8 @@ function Group({
 }
 
 /** The Onlook mark, and the application menu's own commands behind it. Every item asks main to run the dispatch `main/menu/index.ts` uses, so the two cannot drift (ONL-2563). */
-/** The selected rail toggle's fill and ink, worn while the menu is open (ONL-2593). */
-const OPEN = { background: 'var(--color-background-gray)', color: 'var(--color-icon-primary)' } as const;
+const MARK = { ...RAIL_CONTROL, color: 'var(--color-icon-primary)' } as const;
+const OPEN = { ...MARK, background: 'var(--color-background-gray)' } as const;
 
 export function LogoMenu(): React.JSX.Element {
   const offered = useOfferedCommands();
@@ -104,18 +104,18 @@ export function LogoMenu(): React.JSX.Element {
     placement: 'end',
     hasSubmenus: true,
   });
+  const { triggerRef } = menu;
 
   return (
     <>
-      {/* The mock's own control, so the mark wears the hover, press and focus the items beside it do. */}
       <Tooltip content={t('rail.logoMenu.tooltip')} placement="end" isEnabled={!menu.isOpen}>
         <IconButton
-          ref={menu.triggerRef}
+          ref={triggerRef}
           variant="ghost"
           size="lg"
           label={t('rail.mark')}
           icon={<OnlookMark />}
-          style={menu.isOpen ? { ...RAIL_CONTROL, ...OPEN } : RAIL_CONTROL}
+          style={menu.isOpen ? OPEN : MARK}
           aria-haspopup="menu"
           aria-expanded={menu.isOpen}
           data-testid="rail-mark"

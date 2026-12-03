@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { WebContents } from 'electron';
-import { IPC_EMIT, MAX_PROJECT_TABS, type TabsState } from '@studio/events';
+import { IPC_EMIT, MAX_PROJECT_TABS, type ChromeSlotsPush, type TabsState } from '@studio/events';
 import { TabBook } from './book.js';
 import { TabStrip, type TabStripFacts } from './strip.js';
 import type { Tab } from './tab.js';
@@ -11,14 +11,14 @@ function rig(facts: Partial<TabStripFacts> = {}) {
   const sent: [number, string, TabsState][] = [];
   const book = new TabBook(undefined);
   book.finishBoot();
-  Object.assign(book, { persist: () => { log.push('persist'); }, sourceForActive: () => '/src' });
+  Object.assign(book, { persist: () => { log.push('persist'); }, sourceForActive: () => '/src', hasReachedProduct: () => true });
   const renderer = (id: number) => ({ id, isDestroyed: () => false, send: (channel: string, state: TabsState) => { sent.push([id, channel, state]); } }) as unknown as WebContents;
   const views = {
     everyRenderer: () => [renderer(1), renderer(2)],
     noteActivity: (id: string) => { log.push(`activity:${id}`); },
     resume: async (tab: Tab) => { log.push(`resume:${tab.id}`); },
   } as unknown as TabViewPool;
-  const strip = new TabStrip(book, views, { isCreatingDraft: () => false, reservedOpenCount: () => 0, canReopen: () => false, ...facts });
+  const strip = new TabStrip(book, views, { chrome: () => undefined, isCreatingDraft: () => false, reservedOpenCount: () => 0, canReopen: () => false, canGoBack: () => false, canGoForward: () => false, ...facts });
   const enter = (tab: Tab): Tab => { book.enter(tab); return tab; };
   return { book, strip, log, sent, enter };
 }
@@ -58,9 +58,52 @@ describe('the strip\'s state', () => {
     expect(drafting.strip.state()).toMatchObject({ canCreate: false, isCreatingDraft: true });
   });
 
+  it('says Back and Forward are possible only when the history says so', () => {
+    const state = rig().strip.state();
+    expect(state).not.toHaveProperty('canGoBack');
+    expect(state).not.toHaveProperty('canGoForward');
+    expect(rig({ canGoBack: () => true }).strip.state().canGoBack).toBe(true);
+    expect(rig({ canGoForward: () => true }).strip.state().canGoForward).toBe(true);
+  });
+
   it('says a closed Tab can be reopened only when the closer says so', () => {
     expect(rig().strip.state()).not.toHaveProperty('canReopen');
     expect(rig({ canReopen: () => true }).strip.state().canReopen).toBe(true);
+  });
+
+  it('offers New Blank Draft on Projects without a source workspace after reaching the product', () => {
+    const { book, strip, enter } = rig();
+    Object.assign(book, { sourceForActive: () => undefined });
+    enter({ id: 'home', isWorking: false });
+    book.select('home');
+    expect(strip.state()).toMatchObject({ isHome: true, canCreate: true });
+  });
+
+  it('withholds New Blank Draft during pending setup or signout even with a source workspace', () => {
+    const { book, strip, enter } = rig();
+    Object.assign(book, { hasReachedProduct: () => false });
+    enter({ id: 'home', isWorking: false });
+    book.select('home');
+    expect(strip.state().canCreate).toBe(false);
+    enter({ id: 'a', workspacePath: '/p/a', isWorking: false });
+    book.select('a');
+    expect(strip.state().canCreate).toBe(false);
+  });
+
+  it('includes only the selected Tab’s chrome in the same state snapshot', () => {
+    let chrome: ChromeSlotsPush | undefined = { tabId: 'a', slots: { rails: { left: true, right: true } } };
+    const { book, strip, enter } = rig({ chrome: () => chrome });
+    enter({ id: 'home', isWorking: false });
+    enter({ id: 'a', workspacePath: '/p/a', isWorking: false });
+    expect(strip.state()).not.toHaveProperty('chrome');
+    book.select('a');
+    expect(strip.state()).toMatchObject({ activeId: 'a', isHome: false, chrome });
+    book.select('home');
+    expect(strip.state()).not.toHaveProperty('chrome');
+    chrome = { tabId: 'home', slots: { showFolder: true } };
+    expect(strip.state()).toMatchObject({ activeId: 'home', isHome: true, chrome });
+    chrome = undefined;
+    expect(strip.state()).not.toHaveProperty('chrome');
   });
 });
 

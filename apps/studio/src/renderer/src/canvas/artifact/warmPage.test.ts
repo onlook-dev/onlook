@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
 import type {
   ArtifactPreviewRequest,
   ArtifactSummary,
@@ -8,7 +8,17 @@ import type {
   CanvasNode,
 } from '@studio/events';
 import { createPreviewDemand } from './previewDemand.js';
+import { previewImages } from './previewImages.js';
 import { createPageWarmer, PAGE_WARM_LIMIT } from './warmPage.js';
+
+const PICTURE = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMQ9az9DwADLQHb2guCxQAAAABJRU5ErkJggg==';
+const demands: ReturnType<typeof createPreviewDemand>[] = [];
+function demandFor(read: Parameters<typeof createPreviewDemand>[0]) {
+  const demand = createPreviewDemand(read, undefined, undefined, { ...previewImages, decode: async () => {} });
+  demands.push(demand);
+  return demand;
+}
+afterEach(() => { for (const demand of demands.splice(0)) demand.retain([]); });
 
 const PAGES: CanvasDoc['pages'] = {
   one: { id: 'one', name: 'One', order: 0 },
@@ -79,9 +89,9 @@ function summaryOf(artifactId: string, over: Partial<ArtifactSummary> = {}): Art
 function harness(records: (artifactId: string) => ArtifactSummary | null = (id) => summaryOf(id)) {
   const asked: ArtifactPreviewRequest[] = [];
   const resolved: string[] = [];
-  const demand = createPreviewDemand(async (request) => {
+  const demand = demandFor(async (request) => {
     asked.push(request);
-    return { outcome: 'ready', image: 'data:image/png;base64,AAAA' };
+    return { outcome: 'ready', image: PICTURE };
   });
   let frames: (() => void)[] = [];
   const warmer = createPageWarmer({
@@ -95,6 +105,7 @@ function harness(records: (artifactId: string) => ArtifactSummary | null = (id) 
     },
   });
   return {
+    demand,
     asked,
     resolved,
     warmer,
@@ -129,15 +140,16 @@ describe('warming a Page from its rail row (ONL-2791)', () => {
     await settle();
     expect(run.resolved).toEqual(['art-c']);
     expect(run.asked.map((request) => request.artifactId)).toEqual(['art-c']);
+    expect(run.demand.peek(run.asked[0]!)).toEqual({ outcome: 'ready', image: expect.stringMatching(/^blob:/) });
   });
 
   it('withdraws a passed-over row’s queued reads, so the row rested on takes the next slot', async () => {
     const asked: ArtifactPreviewRequest[] = [];
     const gates: (() => void)[] = [];
-    const demand = createPreviewDemand(async (request) => {
+    const demand = demandFor(async (request) => {
       asked.push(request);
       await new Promise<void>((open) => gates.push(open));
-      return { outcome: 'ready', image: 'data:image/png;base64,AAAA' };
+      return { outcome: 'ready', image: PICTURE };
     });
     let frames: (() => void)[] = [];
     const warmer = createPageWarmer({

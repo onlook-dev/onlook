@@ -1,0 +1,96 @@
+import { takeComplaints } from '../../testing/dom.js';
+import { afterEach, expect, it } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { FrameCover, type FrameCoverProps } from './FrameCover.js';
+import type { CoverAction } from './coverState.js';
+
+let root: Root | undefined;
+let container: HTMLDivElement | undefined;
+
+afterEach(async () => {
+  await act(async () => root?.unmount());
+  container?.remove();
+  expect(takeComplaints()).toEqual([]);
+});
+
+async function mount(props: Partial<FrameCoverProps> = {}, bubbledKeys: string[] = [], onClick = () => {}) {
+  container = document.createElement('div');
+  document.body.append(container);
+  container.addEventListener('keydown', (event) => bubbledKeys.push(event.key));
+  container.addEventListener('click', onClick);
+  const surface = document.createElement('div');
+  container.append(surface);
+  root = createRoot(surface);
+  await act(async () => root!.render(
+    <FrameCover cover="page-crashed" actions={['restart']} width={98} height={211} url="http://localhost:3000/page" homeUrl="http://localhost:3000/" onAction={() => {}} {...props} />,
+  ));
+}
+
+const RECOVERY = [
+  { cover: 'page-crashed', actions: ['restart'], action: 'restart', label: 'Restart' },
+  { cover: 'nothing', actions: ['ask-agent', 'try-again'], action: 'try-again', label: 'Try again' },
+] as const;
+
+for (const { cover, actions, action, label } of RECOVERY) {
+  for (const { width, height, band } of [
+    { width: 98, height: 211, band: 'art' },
+    { width: 195, height: 422, band: 'short' },
+    { width: 170, height: 120, band: 'title' },
+    { width: 100, height: 70, band: 'art' },
+    { width: 96, height: 44, band: 'art' },
+  ]) {
+    it(`keeps ${label} named and usable for ${cover} at ${String(width)}×${String(height)} (ONL-3415)`, async () => {
+      const pressed: CoverAction[] = [];
+      await mount({ cover, actions: [action, ...actions.filter((candidate) => candidate !== action)], width, height, onAction: (pressedAction) => pressed.push(pressedAction) });
+      expect(container!.querySelector('[data-testid="frame-cover"]')?.getAttribute('data-band')).toBe(band);
+      const button = container!.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`)!;
+      expect(button).not.toBeNull();
+      expect(button.textContent).toBe(label);
+      expect(button.disabled).toBe(false);
+      expect(container!.querySelectorAll('button')).toHaveLength(1);
+      expect(container!.querySelector('[data-testid="frame-cover-mark"]')).toBeNull();
+      expect(pressed).toEqual([]);
+      await act(async () => button.click());
+      expect(pressed).toEqual([action]);
+    });
+  }
+
+  for (const key of ['Enter', ' ']) {
+    it(`stops ${JSON.stringify(key)} and click bubbling from compact ${label}`, async () => {
+      const bubbledKeys: string[] = [];
+      const pressed: CoverAction[] = [];
+      let bubbledClicks = 0;
+      await mount({ cover, actions, onAction: (pressedAction) => pressed.push(pressedAction) }, bubbledKeys, () => { bubbledClicks += 1; });
+      const button = container!.querySelector<HTMLButtonElement>(`button[data-action="${action}"]`)!;
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      await act(async () => button.dispatchEvent(event));
+      expect(event.defaultPrevented).toBe(false);
+      expect(bubbledKeys).toEqual([]);
+      expect(pressed).toEqual([]);
+      await act(async () => button.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+      expect(bubbledKeys).toEqual(['ArrowRight']);
+      await act(async () => button.click());
+      expect(bubbledClicks).toBe(0);
+      expect(pressed).toEqual([action]);
+    });
+  }
+
+  for (const size of [{ width: 48, height: 60 }, { width: 95, height: 211 }, { width: 98, height: 43 }]) {
+    it(`leaves ${cover} as a non-action mark at ${String(size.width)}×${String(size.height)}`, async () => {
+      await mount({ cover, actions, ...size });
+      expect(container!.querySelector('[data-testid="frame-cover-mark"]')).not.toBeNull();
+      expect(container!.querySelector('button')).toBeNull();
+      expect(container!.querySelector('[data-action]')).toBeNull();
+    });
+  }
+}
+
+for (const actions of [[], ['ask-agent'], ['start'], ['back']] as const) {
+  it(`keeps a non-action mark without a compact recovery action: ${JSON.stringify(actions)}`, async () => {
+    await mount({ actions });
+    expect(container!.querySelector('[data-testid="frame-cover-mark"]')).not.toBeNull();
+    expect(container!.querySelector('button')).toBeNull();
+    expect(container!.querySelector('[data-action]')).toBeNull();
+  });
+}

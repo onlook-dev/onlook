@@ -50,6 +50,15 @@ describe('what an update failure is owned by', () => {
     expect(updateFailureOwner(new Error('500 Internal Server Error'))).toBe('environment');
     expect(updateFailureOwner(new Error('sha512 checksum mismatch'))).toBe('ours');
   });
+
+  it('files a socket-level failure as environmental, like the net:: code for the same drop', () => {
+    for (const code of ['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE']) {
+      expect(updateFailureOwner(Object.assign(new Error('connection lost'), { code }))).toBe('environment');
+    }
+    expect(updateFailureOwner(new Error('socket hang up'))).toBe('environment');
+    expect(updateFailureOwner(new Error('socket hang up while writing the manifest'))).toBe('ours');
+    expect(updateFailureOwner(Object.assign(new Error('read failed'), { code: 'EBADF' }))).toBe('ours');
+  });
 });
 
 it('classifies native authorization errors and download HTTP statuses without hiding unrelated errors', () => {

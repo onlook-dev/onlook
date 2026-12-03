@@ -24,6 +24,25 @@ import { useCanvasStore, type CanvasState } from './store.js';
 import { studio } from '../bridge.js';
 
 const attachLog = log('canvas');
+const previewOwners = new Map<AttachmentDraft, () => void>();
+let observingPreviews = false;
+
+function ownPreview(draft: AttachmentDraft, release: (() => void) | undefined): void {
+  if (release === undefined) return;
+  previewOwners.set(draft, release);
+  if (observingPreviews) return;
+  observingPreviews = true;
+  useCanvasStore.subscribe((state, previous) => {
+    const drafts = openInlineAttachments(state).drafts;
+    if (drafts === openInlineAttachments(previous).drafts) return;
+    const kept = new Set(drafts);
+    for (const [held, surrender] of previewOwners) {
+      if (kept.has(held)) continue;
+      previewOwners.delete(held);
+      surrender();
+    }
+  });
+}
 
 export interface InlineAttachmentFields {
   /** Read through `openInlineAttachments`, never directly: a closed bubble has none by construction, so no close path cleans up (ONL-2549). */
@@ -46,7 +65,6 @@ export function addInlineAttachment(draft: AttachmentDraft): void {
 
 export function removeInlineAttachment(id: string): void {
   useCanvasStore.setState((state) => {
-    // The surrendered URL is the shared image cache's, which the transcript and the composer read by the same id; revoking it would blank them (ONL-2549).
     const { state: next } = removeDraft(state.inlineAttachments, id);
     return next === state.inlineAttachments
       ? state
@@ -58,7 +76,6 @@ export function removeInlineAttachment(id: string): void {
 export function clearInlineAttachments(ids: readonly string[]): void {
   useCanvasStore.setState((state) => {
     let next = state.inlineAttachments;
-    // The surrendered URLs are the shared cache's too, and dropping them unrevoked is the point (ONL-2549).
     for (const id of ids) next = removeDraft(next, id).state;
     return next === state.inlineAttachments ? state : { inlineAttachments: next };
   });
@@ -82,10 +99,13 @@ export interface InlineAttachDeps {
   register: (input: { bytes: Uint8Array; name: string }) => Promise<RegisterCanvasImageResult>;
   /** The stored bytes, read back so the preview shows what was kept, not what was offered. */
   resolve: (ref: ImageRef) => Promise<string | null>;
+  retain?: (ref: ImageRef) => () => void;
   measure: (url: string) => Promise<{ width: number; height: number } | null>;
 }
 
-type Admission = { draft: AttachmentDraft } | { reason: ImageRejectReason };
+type Admission =
+  | { phase: 'ready'; draft: AttachmentDraft; release?: () => void }
+  | { phase: 'rejected'; reason: ImageRejectReason };
 
 async function admit(
   file: ImageIngestSource,
@@ -96,16 +116,23 @@ async function admit(
   try {
     registered = await deps.register({ bytes: await file.bytes(), name });
   } catch {
-    return { reason: 'unreadable' };
+    return { phase: 'rejected', reason: 'unreadable' };
   }
-  if (!registered.ok) return { reason: registered.reason };
-  if (registered.image.mediaType === 'image/svg+xml') return { reason: 'unsupported-format' };
+  if (!registered.ok) return { phase: 'rejected', reason: registered.reason };
+  if (registered.image.mediaType === 'image/svg+xml') return { phase: 'rejected', reason: 'unsupported-format' };
   const image: ImageRef = { ...registered.image, mediaType: registered.image.mediaType };
-  const previewUrl = await deps.resolve(image);
-  if (previewUrl === null) return { reason: 'unreadable' };
-  const size = await deps.measure(previewUrl);
-  if (size === null) return { reason: 'unreadable' };
-  return { draft: { ref: { ...image, ...size }, name, previewUrl } };
+  const release = deps.retain?.(image);
+  let admission: Admission = { phase: 'rejected', reason: 'unreadable' };
+  try {
+    const previewUrl = await deps.resolve(image);
+    if (previewUrl === null) return admission;
+    const size = await deps.measure(previewUrl);
+    if (size === null) return admission;
+    admission = { phase: 'ready', draft: { ref: { ...image, ...size }, name, previewUrl }, release };
+    return admission;
+  } finally {
+    if (admission.phase === 'rejected') release?.();
+  }
 }
 
 export async function attachInlineFiles(
@@ -114,7 +141,10 @@ export async function attachInlineFiles(
   deps: InlineAttachDeps,
 ): Promise<void> {
   const stamp = useCanvasStore.getState().inlineChatOpenToken;
-  const moved = (): boolean => useCanvasStore.getState().inlineChatOpenToken !== stamp;
+  const moved = (): boolean => {
+    const state = useCanvasStore.getState();
+    return state.inlineChat === null || state.inlineChatOpenToken !== stamp;
+  };
   let refused = false;
   for (const file of files) {
     if (moved()) return;
@@ -126,14 +156,18 @@ export async function attachInlineFiles(
       continue;
     }
     const admission = await admit(file, name, deps);
-    if (moved()) return;
-    if ('reason' in admission) {
+    if (moved()) {
+      if (admission.phase === 'ready') admission.release?.();
+      return;
+    }
+    if (admission.phase === 'rejected') {
       refused = true;
       noteInlineAttachFailure({ reason: admission.reason, name });
       continue;
     }
     // This gesture's own refusals stand; one left by an earlier paste is answered by the file that did attach (ONL-2549).
     if (!refused) dismissInlineAttachFailure();
+    ownPreview(admission.draft, admission.release);
     addInlineAttachment(admission.draft);
   }
 }
@@ -147,6 +181,7 @@ function liveInlineAttachDeps(cwd: string): InlineAttachDeps {
   return {
     register: ({ bytes, name }) => studio().registerImage({ cwd, bytes, name }),
     resolve: resolveImage,
+    retain: resolveImage.retain,
     measure: decodeImageSize,
   };
 }

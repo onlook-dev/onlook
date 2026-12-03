@@ -10,6 +10,7 @@ import {
   type TabAssignment,
   type TabCommand,
   type TabLinkTarget,
+  type TabPresenceFacts,
   type TabPreview,
   type TabStatus,
   type TabsState,
@@ -65,6 +66,10 @@ export class TabHost {
 
   isBandContents(webContentsId: number): boolean {
     return this.pieces.window.isBandContents(webContentsId);
+  }
+
+  defersStartupCrash(webContentsId: number): boolean {
+    return this.pieces.book.defersStartupCrash(webContentsId);
   }
 
   expand(extent: ChromeExtent): ChromeExtentApplied {
@@ -150,6 +155,7 @@ export class TabHost {
   }
 
   beginQuit(): void {
+    this.pieces.presentation.cancelRestoration();
     this.pieces.window.beginQuit();
     this.pieces.presentation.clearPresentDeadline();
     this.pieces.views.dispose();
@@ -157,6 +163,30 @@ export class TabHost {
 
   activate(id: string, method: TabSelectMethod = 'click', tookSpare = false): void {
     this.pieces.activation.activate(id, method, tookSpare);
+  }
+
+  navigate(delta: -1 | 1): void {
+    const place = this.pieces.navigation.step(delta);
+    if (place === undefined) return;
+    if (this.pieces.book.selectedId !== place.tabId) this.activate(place.tabId, 'click');
+    const contents = this.pieces.book.contentsFor(place.tabId);
+    if (place.pageId !== undefined && contents !== undefined) send(contents, IPC_EMIT.navGoToPage, { pageId: place.pageId });
+    this.pieces.strip.broadcast();
+  }
+
+  pageVisited(sender: WebContents, pageId: string): void {
+    const tab = this.pieces.book.tabFor(sender);
+    if (tab === undefined) return;
+    const redirect = this.pieces.navigation.pageShown(tab.id, pageId, this.pieces.book.selectedId === tab.id);
+    if (redirect !== undefined) send(sender, IPC_EMIT.navGoToPage, { pageId: redirect });
+    this.pieces.strip.broadcast();
+  }
+
+  pagesGone(sender: WebContents, pageIds: readonly string[]): void {
+    const tab = this.pieces.book.tabFor(sender);
+    if (tab === undefined) return;
+    this.pieces.navigation.pagesGone(tab.id, pageIds);
+    this.pieces.strip.broadcast();
   }
 
   assignmentFrom(sender: WebContents): TabAssignment | null {
@@ -171,7 +201,7 @@ export class TabHost {
     return this.pieces.presentation.freezeTab(contentsId);
   }
 
-  onScreenFrom(sender: WebContents): { isOnScreen: boolean } {
+  onScreenFrom(sender: WebContents): TabPresenceFacts {
     return this.pieces.presence.onScreenFrom(sender);
   }
 
@@ -251,6 +281,10 @@ export class TabHost {
     return this.pieces.opens.takeDraftRequest(senderId);
   }
 
+  focusProjectOpen(viewId: number, workspacePath: string): boolean {
+    return this.pieces.opens.focusProjectOpen(viewId, workspacePath);
+  }
+
   reserveProjectOpen(viewId: number, workspacePath: string): boolean {
     return this.pieces.opens.reserveProjectOpen(viewId, workspacePath);
   }
@@ -279,8 +313,8 @@ export class TabHost {
       return false;
     }
     if (command.kind === 'new') {
-      if (!this.state().canCreate) return true;
-      this.openFromActive('hotkey');
+      // Still consumed, but nothing below runs: the focus would pull out of a rename in the band (ONL-3410).
+      if (this.openFromActive('hotkey') === undefined) return true;
     } else if (command.kind === 'reopen') {
       this.reopenClosed();
     } else {
@@ -301,7 +335,10 @@ export class TabHost {
     }
     if (action.tabId !== this.pieces.book.selectedId || action.tabId !== this.pieces.presentation.shownId) return;
     const contents = this.contentsFor(action.tabId);
-    if (contents) send(contents, IPC_EMIT.chromeActionForwarded, action);
+    if (contents === undefined) return;
+    // Refused, not queued: a kept control shows a band the renderer now thawing never published, so its press belongs to no one (ONL-3410).
+    if (this.pieces.presentation.settledSlotOwner(action.tabId) !== contents.id) return;
+    send(contents, IPC_EMIT.chromeActionForwarded, action);
   }
 }
 

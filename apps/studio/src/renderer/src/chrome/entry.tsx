@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { ChromeSlotAction, ChromeSlotsPush, TabPreview, TabsState } from '@studio/events';
+import { WINDOW_BAR_HEIGHT, type ChromeSlotAction, type TabPreview, type TabsState } from '@studio/events';
+import { useShortcut } from '../shortcuts/index.js';
 import type { GitDropdownOption } from '@studio/git-ui';
 
 import '../styles.css';
@@ -13,7 +14,9 @@ import { RegionErrorBoundary } from '../RegionErrorBoundary.js';
 import { htmlLang } from '@studio/i18n';
 import { AstryxLanguage } from '../AstryxLanguage.js';
 import { TopBar } from './TopBar.js';
+import { TabRecovery } from './TabRecovery.js';
 import { sendsSlotAction } from './slots.js';
+import { activeTabId, updateChromeState, type ChromeState } from './state.js';
 import type { StudioTab } from './tabs/Tab.js';
 
 // Module scope: runs before the first render.
@@ -30,20 +33,29 @@ const EMPTY: TabsState = { tabs: [], canCreate: false, isHome: true };
 
 function Chrome(): React.JSX.Element {
   const [state, setState] = useState<TabsState>(EMPTY);
-  const [projection, setProjection] = useState<ChromeSlotsPush>({ tabId: '', slots: {} });
   // Starting blurred would flash the stand-in lights under the real ones.
   const [isWindowFocused, setIsWindowFocused] = useState(true);
   const [isChordHintHeld, setIsChordHintHeld] = useState(false);
+  useShortcut('ui.nav-back', () => window.studioChrome.navBack());
+  useShortcut('ui.nav-forward', () => window.studioChrome.navForward());
 
   useEffect(() => {
-    const offTabs = window.studioChrome.onTabsChanged(setState);
-    const offSlots = window.studioChrome.onSlots(setProjection);
+    let current: ChromeState = { phase: 'read', tabs: EMPTY };
+    const apply = (update: Parameters<typeof updateChromeState>[1]): void => {
+      const next = updateChromeState(current, update);
+      if (next === current) return;
+      current = next;
+      if (current.phase !== 'closed') setState(current.tabs);
+    };
+    const offTabs = window.studioChrome.onTabsChanged((tabs) => apply({ kind: 'tabs', tabs }));
+    const offSlots = window.studioChrome.onSlots((chrome) => apply({ kind: 'slots', chrome }));
     const offFocus = window.studioChrome.onWindowFocus((focus) => setIsWindowFocused(focus.isFocused));
     const offChord = window.studioChrome.onChordHint((hint) => setIsChordHintHeld(hint.isHeld));
     // Answered from a record main already holds, not a data read at mount (ONL-1948).
-    void window.studioChrome.tabsState().then(setState);
+    void window.studioChrome.tabsState().then((tabs) => apply({ kind: 'read', tabs }));
     void window.studioChrome.windowFocus().then((focus) => setIsWindowFocused(focus.isFocused));
     return () => {
+      apply({ kind: 'close' });
       offTabs();
       offSlots();
       offFocus();
@@ -51,8 +63,10 @@ function Chrome(): React.JSX.Element {
     };
   }, []);
 
-  const activeId = state.activeId ?? state.tabs[0]?.id ?? '';
-  const slots = projection.slots;
+  const activeId = activeTabId(state);
+  const recovery = state.tabs.find((tab) => tab.id === activeId)?.recovery;
+  const projection = state.chrome?.tabId === activeId ? state.chrome : undefined;
+  const slots = projection?.slots ?? {};
   // Keyed on the tab's purpose, not on whether its project exists: that withheld the chip for the whole worktree cut (ONL-2244).
   const tabs: StudioTab[] = state.tabs.filter((tab) => tab.purpose === 'project').map((tab) => ({
     id: tab.id,
@@ -63,12 +77,13 @@ function Chrome(): React.JSX.Element {
   }));
 
   const act = (action: ChromeSlotAction): void => {
-    if (sendsSlotAction(action, { activeId, projectedTabId: projection.tabId })) {
+    if (sendsSlotAction(action, { activeId, projectedTabId: projection?.tabId ?? '' })) {
       window.studioChrome.action(action);
     }
   };
 
   return (
+    <>
     <TopBar
       windowControls={window.studioChrome.windowControls}
       tabs={tabs}
@@ -89,6 +104,10 @@ function Chrome(): React.JSX.Element {
       onReloadTab={(id) => window.studioChrome.reloadTab(id)}
       onPreviewTab={previewTab}
       slots={slots}
+      canGoBack={state.canGoBack === true}
+      canGoForward={state.canGoForward === true}
+      onBack={() => window.studioChrome.navBack()}
+      onForward={() => window.studioChrome.navForward()}
       onFolder={() => act({ tabId: activeId, slot: 'folder' })}
       onToggleRail={(side) => act({ tabId: activeId, slot: 'rail', side })}
       onGitAction={() => act({ tabId: activeId, slot: 'git', kind: 'action' })}
@@ -96,6 +115,12 @@ function Chrome(): React.JSX.Element {
         act({ tabId: activeId, slot: 'git', kind: 'pick', option })
       }
     />
+    {recovery !== undefined && (
+      <div style={{ position: 'fixed', inset: `${String(WINDOW_BAR_HEIGHT)}px 0 0` }}>
+        <TabRecovery phase={recovery} onReload={() => window.studioChrome.reloadTab(activeId)} />
+      </div>
+    )}
+    </>
   );
 }
 

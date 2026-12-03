@@ -8,9 +8,18 @@ import type {
   ToolStatus,
 } from './events.js';
 import { isElementEvidence } from './elements.js';
-import { foldSessionState, resendOfLastPrompt } from './session-state.js';
+import { createSessionProjection, foldSessionState as replaySessionState, resendOfLastPrompt } from './session-state.js';
 import { retriesAsSetupAsk, SETUP_REPAIR_CONTEXT_OPENING } from './project-setup.js';
 import { rateLimitHit } from './events.js';
+
+function foldSessionState(events: readonly StudioEvent[]): SessionState {
+  const expected = replaySessionState(events);
+  const projection = createSessionProjection();
+  let incremental = projection.append([]);
+  for (const event of events) incremental = projection.append([event]);
+  expect(incremental).toEqual(expected);
+  return expected;
+}
 
 /** Distributive on purpose: a plain `Omit<StudioEvent, …>` collapses the union and lets a fixture omit `toolCallId`. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;

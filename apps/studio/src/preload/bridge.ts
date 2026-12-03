@@ -52,6 +52,16 @@ export function bridgeFor<V extends ViewRole>(view: V, ipc: BridgeTransport, gat
   for (const row of Object.values(emits)) {
     const method = methodOf(row);
     if (method === undefined) continue;
+    if (row.name === CHANNELS.emit.agentEvent.name) {
+      bridge[method] = (listener: (payload: unknown) => void): (() => void) => {
+        const offEvent = ipc.subscribe(row.name, listener);
+        const offBatch = ipc.subscribe(CHANNELS.emit.agentEvents.name, (events) => {
+          for (const event of events as unknown[]) listener(event);
+        });
+        return () => { offEvent(); offBatch(); };
+      };
+      continue;
+    }
     bridge[method] = row.payload.listener === 'bare'
       ? (listener: () => void): (() => void) => ipc.subscribe(row.name, () => listener())
       : (listener: (payload: unknown) => void): (() => void) => ipc.subscribe(row.name, listener);

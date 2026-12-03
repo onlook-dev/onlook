@@ -80,6 +80,7 @@ const SHIMMER_STYLE = `
   will-change: transform;
   pointer-events: none;
   animation: studio-shimmer-sweep var(--studio-shimmer-sweep, ${String(SWEEP_MS)}ms) linear infinite;
+  animation-play-state: var(--studio-animation-state, running);
   animation-delay: calc(var(--studio-shimmer-phase, 0) * ${String(STAGGER_DELAY_MS)}ms);
   filter: var(--studio-shimmer-glow, none);
 }
@@ -170,8 +171,11 @@ export function ShimmerText({
         }
       : {}),
   } as React.CSSProperties;
-  // `Text` sets line-height by class, so a caller's leading stops at the wrapper unless restated.
-  const leading = style?.lineHeight !== undefined ? { lineHeight: style.lineHeight } : {};
+  // `Text` sets line-height and font-size by class, so a caller's stop at the wrapper unless restated.
+  const leading = {
+    ...(style?.lineHeight !== undefined ? { lineHeight: style.lineHeight } : {}),
+    ...(style?.fontSize !== undefined ? { fontSize: style.fontSize } : {}),
+  };
 
   return (
     <>

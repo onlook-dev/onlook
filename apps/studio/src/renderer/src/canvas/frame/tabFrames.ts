@@ -14,16 +14,21 @@ export function beforeTabFramesDiscarded(capture: CapturePicture): () => void {
   return () => { beforeDiscard.delete(capture); };
 }
 
+/** One discard or wake: a staged picture is applied only while its own run is the one still going (ONL-2987). */
+type FramesRun = { phase: 'capturing' | 'applying' | 'settled' | 'cancelled'; controller: AbortController };
+
 export function installTabFrames(): void {
-  let latestRequest = 0;
-  let captureController: AbortController | undefined;
+  let latest: FramesRun | undefined;
   studio().onTabFrames(async ({ discarded, request }) => {
-    latestRequest = request;
-    captureController?.abort();
+    if (latest !== undefined && latest.phase !== 'settled') {
+      latest.phase = 'cancelled';
+      latest.controller.abort();
+    }
+    const run: FramesRun = { phase: discarded ? 'capturing' : 'applying', controller: new AbortController() };
+    latest = run;
     const pictures: (() => void)[] = [];
-    if (discarded) {
-      const controller = new AbortController();
-      captureController = controller;
+    const staged = async (): Promise<boolean> => {
+      const { controller } = run;
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([
         Promise.allSettled([...beforeDiscard].map(async capture => {
@@ -34,8 +39,10 @@ export function installTabFrames(): void {
       ]);
       clearTimeout(timer);
       controller.abort();
-      if (latestRequest !== request) return;
-    }
+      return run.phase !== 'cancelled';
+    };
+    if (run.phase === 'capturing' && !await staged()) return;
+    run.phase = 'applying';
     flushSync(() => {
       if (discarded) {
         for (const picture of pictures) picture();
@@ -50,13 +57,14 @@ export function installTabFrames(): void {
         });
         for (const node of Object.values(state.doc?.nodes ?? {})) {
           if (node.kind !== 'browser') continue;
-          state.patchFrame(node.id, { health: 'loading' });
+          state.noteFrameLoad(node.id, { kind: 'release' });
         }
         useTabFrames.setState((previous) => ({ discarded, epoch: previous.epoch + 1 }));
       } else {
         useTabFrames.setState((previous) => ({ discarded, epoch: previous.epoch + (previous.discarded ? 1 : 0) }));
       }
     });
+    run.phase = 'settled';
     studio().tabFramesApplied(request);
   });
 }

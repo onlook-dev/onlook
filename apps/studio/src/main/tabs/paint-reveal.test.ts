@@ -96,7 +96,7 @@ function selectablePendingTabs(count: number) {
     order: [projects.id, ...cold.map(next => next.tab.id)],
     warm: (tab: unknown) => tab, raiseChrome: mock(),
     followSettingsRequest: mock(), assign: mock(), expand: mock(), pushSlots, pushOnScreen: mock(),
-    slots: { forTab: () => ({ showFolder: true }) }, purposeOf: () => 'parked',
+    slots: { adopt: mock(), rekey: mock(), forTab: () => ({ showFolder: true }) }, purposeOf: () => 'parked',
     hasReachedProduct: () => true, cooling: { touch: mock() }, persistWindows: mock(),
   });
   pending.host.window.contentView.addChildView = mock();

@@ -58,6 +58,7 @@ import { installFrameHealthProofHook, removeFrameHealthProofHook } from './frame
 import { noteStartIntent } from './start-intent.js';
 import { noteServerStart, noteServerStop, serverWasStopped } from './user-stop.js';
 import { views, workspaceOf } from '../tabs/views.js';
+import { activeContents } from '../window/host.js';
 import {
   attributeCwd,
   identifyListener,
@@ -91,6 +92,7 @@ interface PortReading {
 }
 
 export interface StarterControl {
+  onExit?(listener: (cwd: string, port: number) => void): () => void;
   portFor(worktreePath: string): number | undefined;
   running(): readonly string[];
   stop(worktreePath: string): Promise<void>;
@@ -102,7 +104,8 @@ export interface StarterControl {
 export type AwaitRunningOutcome = 'running' | 'timed-out';
 
 export interface ServerHostDeps {
-  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'>;
+  selectedProject?: () => string | undefined;
+  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'> & Partial<Pick<ProjectSetupService, 'onExit' | 'watchesPort'>>;
   emit(worktreePath: string, state: ServerBookState): void;
   starter?: StarterControl;
   isBlankProject?: (worktreePath: string) => boolean;
@@ -125,6 +128,7 @@ export interface ServerHostDeps {
 }
 
 export interface ServerHost {
+  refreshVisibility(): void;
   openProject(worktreePath: string): Promise<void>;
   closeProject(onlyIf?: string): Promise<void>;
   deactivateProject(): Promise<void>;
@@ -176,6 +180,32 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   });
   const retainedStarters = new Set<string>();
   let activeWorktree: string | undefined;
+  const childExited = (cwd: string, port: number): void => {
+    for (const [worktree, seats] of workspaces) {
+      if (normalizePath(worktree) !== normalizePath(cwd)) continue;
+      for (const seat of seats.values()) if (seat.monitor.state?.port === port) seat.monitor.childExited();
+    }
+  };
+  const exitSubscription = deps.starter?.onExit?.(childExited);
+  const setupExitSubscription = deps.setup?.onExit?.(childExited);
+
+  function sameProject(left: string | undefined, right: string | undefined): boolean {
+    return left === right || (left !== undefined && right !== undefined && projectKey(left) === projectKey(right));
+  }
+
+  function registeredWorktree(worktree: string): string {
+    if (workspaces.has(worktree)) return worktree;
+    const key = projectKey(worktree);
+    for (const path of workspaces.keys()) if (projectKey(path) === key) return path;
+    return worktree;
+  }
+
+  const seatsFor = (worktree: string): SeatsByEntry | undefined => workspaces.get(registeredWorktree(worktree));
+
+  function activate(worktree: string | undefined): void {
+    activeWorktree = worktree === undefined ? undefined : registeredWorktree(worktree);
+    for (const [path, seats] of workspaces) for (const seat of seats.values()) seat.monitor.setVisible(sameProject(path, activeWorktree));
+  }
   const lanes = createKeyedQueue<string | undefined>();
 
   const pendings = new Map<string, ServerMachine>();
@@ -195,7 +225,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   const pendingIfAny = (worktreePath: string): ServerMachine | undefined =>
     pendings.get(normalizePath(worktreePath));
 
-  const chain = <T>(key: string | undefined, step: () => Promise<T>): Promise<T> => lanes.run(key, step);
+  const chain = <T>(key: string | undefined, step: () => Promise<T>): Promise<T> => lanes.run(key === undefined ? undefined : projectKey(key), step);
 
   function toWire(entry: ServerBookEntry, seats: SeatsByEntry | undefined): ServerEntryState {
     const state = seats?.get(entry.id)?.monitor.state;
@@ -218,7 +248,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   }
 
   function snapshotFor(worktreePath: string): ServerBookState {
-    const seats = workspaces.get(worktreePath);
+    const seats = seatsFor(worktreePath);
     return {
       entries: serverBookEntries(worktreePath).map((e) => toWire(e, seats)),
       pending: pendingIfAny(worktreePath)?.current().status === 'starting',
@@ -268,10 +298,11 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   function teardownRegisteredWorkspace(worktreePath: string): void {
     registrations.delete(projectKey(worktreePath));
     invalidatePortMeasurements(worktreePath);
-    const seats = workspaces.get(worktreePath);
+    const registered = registeredWorktree(worktreePath);
+    const seats = workspaces.get(registered);
     if (seats !== undefined) {
       teardownSlot(seats);
-      workspaces.delete(worktreePath);
+      workspaces.delete(registered);
     }
     broadcastOpenBooks();
   }
@@ -293,7 +324,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     }
     if (entry !== undefined) {
       // Seat first: a monitor on a removed entry re-emits a phantom on its next transition.
-      const seats = workspaces.get(worktreePath);
+      const seats = seatsFor(worktreePath);
       seats?.get(entry.id)?.monitor.stop(false);
       seats?.delete(entry.id);
       recordMeasurement(worktreePath, entry.id, starterPort, 'dead');
@@ -331,6 +362,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     let lastIdentity: ListenerIdentity | undefined;
     let currentMeasurement = () => false;
     const monitor = new ServerMonitor({
+      owned: () => (deps.starter?.onExit !== undefined && deps.starter.portFor(worktreePath) === watchedPort) ||
+        (watchedPort !== undefined && deps.setup?.watchesPort?.(worktreePath, watchedPort) === true),
       ...(deps.timing === undefined ? {} : { timing: deps.timing }),
       ...(deps.delay === undefined ? {} : { delay: deps.delay }),
       probe: (port) => {
@@ -390,6 +423,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       observers: new Set(),
     };
     seats.set(entry.id, seat);
+    monitor.setVisible(sameProject(worktreePath, activeWorktree));
     return seat;
   }
 
@@ -403,7 +437,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   ): Promise<void> {
     return chain(worktreePath, async () => {
       if (signal?.aborted) return;
-      const seatsAtStart = workspaces.get(worktreePath);
+      const seatsAtStart = seatsFor(worktreePath);
       const reported = port ?? DEFAULT_DEV_PORT;
       await retireStarterFor(worktreePath, reported);
       if (signal?.aborted) return;
@@ -423,7 +457,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
           await Promise.all(
             known.ports.map(async (claimed) => {
               const measurement = await measure(claimed.port, known.folder, worktreePath);
-              if (measurement.current() && !signal?.aborted && (seatsAtStart === undefined || workspaces.get(worktreePath) === seatsAtStart)) {
+              if (measurement.current() && !signal?.aborted && (seatsAtStart === undefined || seatsFor(worktreePath) === seatsAtStart)) {
                 recordMeasurement(worktreePath, known.id, claimed.port, measurement.measured, measurement.listener, {
                   ...measurement,
                   verified: seatsAtStart !== undefined && measurement.verified,
@@ -465,7 +499,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         entry = entryForFolder(worktreePath, folder) ?? known;
       }
 
-      if (signal?.aborted || seatsAtStart === undefined || workspaces.get(worktreePath) !== seatsAtStart) return;
+      if (signal?.aborted || seatsAtStart === undefined || seatsFor(worktreePath) !== seatsAtStart) return;
       if (preview !== undefined) setServerPreviewUrl(worktreePath, entry.id, reported, preview.url);
       seatFor(worktreePath, seatsAtStart, entry).watch(reported, workspaceTelemetry);
       pendingIfAny(worktreePath)?.reset(false);
@@ -491,16 +525,14 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   }
 
   return {
+    refreshVisibility: () => activate(deps.selectedProject?.()),
+
     openProject: (worktreePath) =>
       chain(worktreePath, async () => {
-        if (activeWorktree === worktreePath) {
-          broadcastFor(worktreePath);
-          return;
-        }
-        const existing = workspaces.get(worktreePath);
+        const existing = seatsFor(worktreePath);
         if (existing !== undefined) {
-          activeWorktree = worktreePath;
-          broadcastFor(worktreePath);
+          activate(deps.selectedProject === undefined ? worktreePath : deps.selectedProject());
+          broadcastFor(registeredWorktree(worktreePath));
           return;
         }
 
@@ -509,9 +541,9 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         registrations.set(projectKey(worktreePath), () => {
           teardownRegisteredWorkspace(worktreePath);
           pendings.delete(normalizePath(worktreePath));
-          if (activeWorktree === worktreePath) activeWorktree = undefined;
+          if (sameProject(activeWorktree, worktreePath)) activeWorktree = undefined;
         });
-        activeWorktree = worktreePath;
+        activate(deps.selectedProject === undefined ? worktreePath : deps.selectedProject());
         pendingIfAny(worktreePath)?.reset(false);
 
         await Promise.all(
@@ -520,7 +552,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
               let livePort: number | undefined;
               for (const claimed of entry.ports) {
                 const reading = await measure(claimed.port, entry.folder, worktreePath);
-                if (workspaces.get(worktreePath) !== seats) return;
+                if (seatsFor(worktreePath) !== seats) return;
                 recordMeasurement(
                   worktreePath,
                   entry.id,
@@ -542,7 +574,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
             }
           }),
         );
-        if (workspaces.get(worktreePath) !== seats) return;
+        if (seatsFor(worktreePath) !== seats) return;
         broadcastFor(worktreePath);
       }),
 
@@ -558,20 +590,21 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       }),
 
     closeProject(onlyIf) {
-      const target = activeWorktree;
+      const target = activeWorktree === undefined ? undefined : registeredWorktree(activeWorktree);
       if (target === undefined) {
         return chain(undefined, async () => undefined);
       }
-      if (onlyIf !== undefined && onlyIf !== target) return Promise.resolve();
+      if (onlyIf !== undefined && !sameProject(onlyIf, target)) return Promise.resolve();
       return chain(target, async () => {
-        if (activeWorktree !== target) return;
+        if (!sameProject(activeWorktree, target)) return;
+        if (deps.selectedProject !== undefined && !sameProject(deps.selectedProject(), target)) return;
         try {
           await deps.setup?.run(target, { action: 'stop' });
         } catch (error) {
           logger.error('setup stop rejected during project close', { error: String(error) });
         } finally {
           teardownRegisteredWorkspace(target);
-          if (activeWorktree === target) activeWorktree = undefined;
+          if (sameProject(activeWorktree, target)) activeWorktree = undefined;
           pendings.delete(normalizePath(target));
           broadcastClosed(target);
         }
@@ -579,10 +612,10 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     },
 
     deactivateProject() {
-      const target = activeWorktree;
+      const target = activeWorktree === undefined ? undefined : registeredWorktree(activeWorktree);
       return chain(target, async () => {
-        if (activeWorktree !== target) return;
-        activeWorktree = undefined;
+        if (!sameProject(activeWorktree, target)) return;
+        activate(deps.selectedProject?.());
         broadcastFor(target);
       });
     },
@@ -641,7 +674,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         noteStartIntent(worktree, folders);
         return;
       }
-      const pressedSeats = workspaces.get(worktree);
+      const pressedSeats = seatsFor(worktree);
       const entriesToStop = selectedEntries;
       for (const entry of entriesToStop) {
         if (entry.ownership === 'users-own' || entry.ownership === 'unknown' || entry.ownership === 'studio-started') continue;
@@ -685,7 +718,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     },
 
     awaitRunning(worktreePath, port, boundMs) {
-      const seats = workspaces.get(worktreePath);
+      const seats = seatsFor(worktreePath);
       const entry = serverBookEntries(worktreePath).find((candidate) =>
         candidate.ports.some((p) => p.port === port),
       );
@@ -754,6 +787,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         teardownSlot(seats);
       }
       workspaces.clear();
+      exitSubscription?.();
+      setupExitSubscription?.();
       registrations.clear();
       pendings.clear();
       starterSpawns.clear();
@@ -800,8 +835,14 @@ export function createServerIntentHandler(deps: {
 /** Registered before the agent host: a report seam captured as `undefined` drops the run's first report. */
 export function registerServerBook(options: { starter?: StarterControl } = {}): ServerHost {
   host = createServerHost({
+    selectedProject: () => {
+      const contents = activeContents();
+      return contents === undefined ? undefined : workspaceOf(contents.id);
+    },
     setup: {
       read: (cwd) => projectSetupService().read(cwd),
+      onExit: (listener) => projectSetupService().onExit(listener),
+      watchesPort: (cwd, port) => projectSetupService().watchesPort(cwd, port),
       run: (cwd, action) => projectSetupService().run(cwd, action),
       ownsPort: (cwd, port) => projectSetupService().ownsPort(cwd, port),
       serverIdsForPorts: (cwd, ports) => projectSetupService().serverIdsForPorts(cwd, ports),

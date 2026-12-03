@@ -1,9 +1,13 @@
 import { Button } from '@astryxdesign/core/Button';
+import { mergeRefs } from '@astryxdesign/core/utils';
+import { useCallback, useMemo, useRef } from 'react';
 import { useShortcut } from '../shortcuts/useShortcut.js';
 import { t } from '@studio/i18n';
 import { GlyphTips } from '../icons/glyphs.js';
 import { toggleTips, useTipsStore } from './store.js';
 import { LAYER } from '../overlay/layers.js';
+import { useAnimationVisibility } from '../perf/useAnimationVisibility.js';
+import { startTipsShimmer } from './shimmer.js';
 
 const SHIMMER_HREF = 'studio-tips-shimmer';
 // Two lights travel the pill's own border from opposite sides in one steady lap, with a bloom behind them, then rest; it repeats until Tips is first opened.
@@ -12,22 +16,11 @@ const SHIMMER_RULES = `
 .tips-pill-ring { padding: 1.5px; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor; mask-composite: exclude; }
 .tips-pill-bloom { z-index: ${LAYER.behind}; opacity: 0; box-shadow: 0 0 22px 3px rgba(255,255,255,.14), 0 0 6px rgba(255,255,255,.08);
-  animation: tips-bloom 9s ease-in-out 1.6s infinite; will-change: opacity; }
-@keyframes tips-bloom { 0%, 30%, 100% { opacity: 0; } 14% { opacity: 1; } }
-.tips-pill-light { position: absolute; top: 0; left: 0; border-radius: 50%; offset-path: padding-box; offset-rotate: 0deg;
-  offset-anchor: center; opacity: 0; animation: tips-lap 9s linear 1.6s infinite; will-change: transform, opacity; }
+  will-change: opacity; }
+.tips-pill-light { position: absolute; top: 0; left: 0; border-radius: 50%;
+  opacity: 0; will-change: transform, opacity; }
 .tips-pill-ring .tips-pill-light { width: 44px; height: 44px;
   background: radial-gradient(closest-side, rgba(255,255,255,.95), rgba(255,255,255,.35) 45%, transparent); }
-.tips-pill-light.is-counter { --tips-from: 50%; }
-@keyframes tips-lap {
-  0% { offset-distance: calc(var(--tips-from, 0%) + 0%); opacity: 0; }
-  4% { offset-distance: calc(var(--tips-from, 0%) + 13%); opacity: .55; }
-  8% { offset-distance: calc(var(--tips-from, 0%) + 28%); opacity: 1; }
-  20% { offset-distance: calc(var(--tips-from, 0%) + 72%); opacity: 1; }
-  24% { offset-distance: calc(var(--tips-from, 0%) + 87%); opacity: .55; }
-  28%, 100% { offset-distance: calc(var(--tips-from, 0%) + 100%); opacity: 0; }
-}
-@media (prefers-reduced-motion: reduce) { .tips-pill-light, .tips-pill-bloom { animation: none; } }
 `;
 
 /** Over the left panel, or beside the canvas help button when the panel is hidden; under the guide’s backdrop, so it never appears or vanishes as the guide toggles. With no inset it sits in flow, as in the Left Rail foot. */
@@ -45,6 +38,14 @@ export function TipsButton({
   ref?: React.Ref<HTMLSpanElement>;
 }): React.JSX.Element {
   const hasOpened = useTipsStore((s) => s.hasOpened);
+  const visibilityRef = useAnimationVisibility<HTMLSpanElement>();
+  const bloomRef = useRef<HTMLSpanElement | null>(null);
+  const animationRef = useCallback((ring: HTMLSpanElement | null) => {
+    const bloom = bloomRef.current;
+    if (ring === null || bloom === null) return;
+    return startTipsShimmer(ring, bloom);
+  }, []);
+  const ringRef = useMemo(() => mergeRefs(visibilityRef, animationRef), [visibilityRef, animationRef]);
   return (
     <span
       ref={ref}
@@ -77,10 +78,10 @@ export function TipsButton({
       {hasOpened ? null : (
         <>
           {/* Behind the pill: the bloom swells past its edge while the lights run. */}
-          <span className="tips-pill-bloom" aria-hidden="true" />
-          <span className="tips-pill-ring" aria-hidden="true">
+          <span ref={bloomRef} className="tips-pill-bloom" aria-hidden="true" />
+          <span ref={ringRef} className="tips-pill-ring" aria-hidden="true">
             <span className="tips-pill-light" />
-            <span className="tips-pill-light is-counter" />
+            <span className="tips-pill-light" />
           </span>
         </>
       )}

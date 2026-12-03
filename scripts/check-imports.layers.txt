@@ -129,9 +129,6 @@ apps/studio/src/renderer/src/panels/LeftPanelContent.tsx → apps/studio/src/ren
 apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/agent/store.ts
 apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/canvas/model.ts
 apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/canvas/store.ts
-apps/studio/src/renderer/src/project-setup/ProjectSetupSection.tsx → apps/studio/src/renderer/src/canvas/model.ts
-apps/studio/src/renderer/src/project-setup/ProjectSetupSection.tsx → apps/studio/src/renderer/src/canvas/store.ts
-apps/studio/src/renderer/src/project-setup/ProjectSetupSection.tsx → apps/studio/src/renderer/src/server/store.ts
 apps/studio/src/renderer/src/project-setup/runControl.ts → apps/studio/src/renderer/src/server/runFeedbackStore.ts
 apps/studio/src/renderer/src/project-setup/runControl.ts → apps/studio/src/renderer/src/server/store.ts
 apps/studio/src/renderer/src/project-setup/store.ts → apps/studio/src/renderer/src/server/runFeedbackStore.ts
@@ -170,7 +167,6 @@ apps/studio/src/renderer/src/sidebar/DesignsList.tsx → apps/studio/src/rendere
 apps/studio/src/renderer/src/sidebar/DesignsList.tsx → apps/studio/src/renderer/src/canvas/cornerPlacement.ts
 apps/studio/src/renderer/src/sidebar/DesignsList.tsx → apps/studio/src/renderer/src/canvas/elementPicking.ts
 apps/studio/src/renderer/src/sidebar/DesignsList.tsx → apps/studio/src/renderer/src/canvas/menu/CanvasNodeMenu.tsx
-apps/studio/src/renderer/src/sidebar/DesignsList.tsx → apps/studio/src/renderer/src/canvas/model.ts
 apps/studio/src/renderer/src/sidebar/DesignsList.tsx → apps/studio/src/renderer/src/canvas/store.ts
 apps/studio/src/renderer/src/sidebar/InspireTip.tsx → apps/studio/src/renderer/src/canvas/inspire/run.ts
 apps/studio/src/renderer/src/sidebar/InspireTip.tsx → apps/studio/src/renderer/src/canvas/telemetry.ts

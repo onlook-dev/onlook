@@ -551,6 +551,8 @@ const MISS_WORDS: Record<PictureMiss, string> = {
   'compositor-error': 'the frame could not be captured (compositor error)',
   'capture-error': 'the frame could not be captured',
   'internal-error': 'the frame could not be captured',
+  'fresh-cancelled': 'the frame or the canvas page changed during the capture',
+  'fresh-busy': 'other captures in this project were still running',
 };
 
 function targetOf(ask: PictureAsk): PictureTarget {

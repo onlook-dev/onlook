@@ -117,14 +117,22 @@
 .artifact-page-loading {
   position: absolute;
   inset: 0;
-  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.06) 50%, transparent 70%) 0 0 / 250% 100%;
+  overflow: hidden;
+}
+.artifact-page-loading::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 250%;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, 0.06) 50%, transparent 70%);
   animation: artifact-page-sheen 1.6s ease-in-out infinite;
+  animation-play-state: var(--studio-animation-state, running);
 }
 @keyframes artifact-page-sheen {
-  from { background-position: 100% 0; }
-  to { background-position: -150% 0; }
+  from { transform: translateX(-60%); }
+  to { transform: translateX(90%); }
 }
-@media (prefers-reduced-motion: reduce) { .artifact-page-loading { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .artifact-page-loading::after { animation: none; } }
 /* Centred in the list's column; static, since it remounts as the query changes (ONL-2593). */
 .artifact-search-empty {
   min-height: 100%;

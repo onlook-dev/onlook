@@ -393,6 +393,57 @@ describe('acquireCodex', () => {
     expect(await acquiring).toMatchObject({ outcome: 'failed', failure: 'metadata' });
   });
 
+  it('cancels metadata even when the fetch implementation ignores abort', async () => {
+    const controller = new AbortController();
+    const acquiring = acquireCodex({
+      cacheRoot: temp('codex-cancel'),
+      version: VERSION,
+      platformTag: TAG,
+      signal: controller.signal,
+      fetch: () => new Promise<Response>(() => undefined),
+    });
+    controller.abort(new Error('cancelled'));
+    expect(await acquiring).toMatchObject({ outcome: 'failed', failure: 'metadata' });
+  });
+
+  it('cancels mid-download without publishing a partial install', async () => {
+    const tarball = makeTarball();
+    const rig = serveRegistry({ tarball, stallAfter: 64 });
+    const cacheRoot = temp('codex-cancel');
+    const controller = new AbortController();
+    const result = await acquireCodex({
+      cacheRoot,
+      version: VERSION,
+      platformTag: TAG,
+      registryBase: rig.base,
+      signal: controller.signal,
+      onProgress: () => controller.abort(new Error('cancelled')),
+    });
+    expect(result).toMatchObject({ outcome: 'failed', failure: 'download' });
+    expect(readdirSync(cacheRoot)).toEqual([]);
+  });
+
+  it('settles cancellation when the response body ignores abort and never finishes cancelling', async () => {
+    const cacheRoot = temp('codex-cancel');
+    const controller = new AbortController();
+    let requests = 0;
+    const result = await acquireCodex({
+      cacheRoot,
+      version: VERSION,
+      platformTag: TAG,
+      signal: controller.signal,
+      fetch: async () => ++requests === 1
+        ? new Response(JSON.stringify({ dist: { tarball: 'https://registry.invalid/codex.tgz', integrity: 'sha512-fixture' } }))
+        : new Response(new ReadableStream<Uint8Array>({
+          start(stream) { stream.enqueue(new Uint8Array([1])); },
+          cancel() { return new Promise<void>(() => undefined); },
+        })),
+      onProgress: () => controller.abort(new Error('cancelled')),
+    });
+    expect(result).toMatchObject({ outcome: 'failed', failure: 'download' });
+    expect(readdirSync(cacheRoot)).toEqual([]);
+  });
+
   it('reports a cache root it cannot write to rather than rejecting', async () => {
     const tarball = makeTarball();
     const rig = serveRegistry({ tarball });

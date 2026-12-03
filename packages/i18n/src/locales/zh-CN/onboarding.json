@@ -156,6 +156,7 @@
   "onboarding.setup.codex.outOfDate.body": "它仍可运行，但 Onlook 需要更新的版本。下载的将是最新版本。",
   "onboarding.setup.codex.detail.unsupported": "没有适用于 {platform}/{arch} 的 ChatGPT 智能体。",
   "onboarding.setup.codex.detail.metadata": "无法读取 ChatGPT 智能体的版本元数据。",
+  "onboarding.setup.codex.detail.download": "无法下载 ChatGPT 智能体。请检查网络连接后重试。",
   "onboarding.setup.codex.detail.prepare": "无法准备 ChatGPT 智能体的下载文件夹。",
   "onboarding.setup.codex.detail.integrity": "ChatGPT 智能体下载未通过完整性检查。",
   "onboarding.setup.codex.detail.unusable": "下载的 ChatGPT 智能体无法被 Onlook 使用。",

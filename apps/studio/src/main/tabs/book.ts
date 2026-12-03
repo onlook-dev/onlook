@@ -1,10 +1,10 @@
 import type { WebContents } from 'electron';
 import type { TabStatus, WindowRecord } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { hasAccountRecord, hasOnlookSession } from '../cloud/access.js';
+import { hasAccountRecord } from '../cloud/access.js';
 import { hasUnsavedCode } from '../code/dirty.js';
 import { writeWindows } from '../location/state.js';
-import { readOnboardingState } from '../onboarding/state.js';
+import { hasReachedProduct as reachedProduct } from '../onboarding/reached.js';
 import { projectCreations } from '../workspace/create-project.js';
 import { knownProject } from '../workspace/store.js';
 import { createFromSource } from './create-from.js';
@@ -149,7 +149,7 @@ export class TabBook {
   }
 
   hasReachedProduct(): boolean {
-    return hasOnlookSession() && hasAccountRecord() && readOnboardingState().hasOnboarded;
+    return reachedProduct();
   }
 
   /** The account record ALONE: Reset Studio clears onboarding and nothing else, and widening that once cost users every project (ONL-2123). */
@@ -201,6 +201,13 @@ export class TabBook {
       if (tab.view?.webContents.id === viewId) return tab;
     }
     return undefined;
+  }
+
+  defersStartupCrash(viewId: number): boolean {
+    for (const tab of this.tabs.values()) {
+      if (tab.lifecycle?.defersStartupCrash(viewId)) return true;
+    }
+    return false;
   }
 
   contentsFor(id: string): WebContents | undefined {

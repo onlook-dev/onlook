@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { thumbnailTextAtlas, withThumbnailTextPage, type ThumbnailTextPlacement } from './text.js';
+import { thumbnailTextAtlas, type ThumbnailTextPlacement } from './text.js';
 
 const label = (id: string, text = 'Checkout\nSecond pass'): ThumbnailTextPlacement => ({
   id, kind: 'text', text, size: 'large', scale: 0.5, order: 0,
@@ -40,53 +40,4 @@ describe('project preview text', () => {
     expect(thumbnailTextAtlas([label('huge', 'a'.repeat(65_537))], 'font').slots.size).toBe(0);
   });
 
-  it.each(['success', 'failure', 'timeout'] as const)('destroys the transient page after %s', async (outcome) => {
-    let destroyed = 0;
-    let stillActive: (() => boolean) | undefined;
-    const rendered = withThumbnailTextPage(() => ({
-      destroy: () => { destroyed += 1; },
-      render: async (active) => {
-        stillActive = active;
-        if (outcome === 'failure') throw new Error('lost renderer');
-        if (outcome === 'timeout') return new Promise<string>(() => undefined);
-        return 'pixels';
-      },
-    }), 60);
-    if (outcome === 'success') expect(await rendered).toBe('pixels');
-    else await expect(rendered).rejects.toThrow();
-    expect(destroyed).toBe(1);
-    expect(stillActive?.()).toBe(false);
-  });
-
-  it('does not start capture when loading completes after timeout', async () => {
-    let loaded: (() => void) | undefined;
-    let captures = 0;
-    const loading = new Promise<void>((resolve) => { loaded = resolve; });
-    const rendered = withThumbnailTextPage(() => ({
-      destroy: () => undefined,
-      render: async (active) => {
-        await loading;
-        if (!active()) return;
-        captures += 1;
-      },
-    }), 60);
-    await expect(rendered).rejects.toThrow('timeout');
-    loaded?.();
-    await loading;
-    expect(captures).toBe(0);
-  });
-
-  it('counts page construction against its deadline and destroys without starting an expired render', async () => {
-    let rendered = false;
-    let destroyed = false;
-    await expect(withThumbnailTextPage(() => {
-      Bun.sleepSync(25);
-      return {
-        destroy: () => { destroyed = true; },
-        render: async () => { rendered = true; return 'pixels'; },
-      };
-    }, 60)).rejects.toThrow('timeout');
-    expect(rendered).toBe(false);
-    expect(destroyed).toBe(true);
-  });
 });

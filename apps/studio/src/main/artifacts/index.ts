@@ -43,7 +43,7 @@ import { createFrameAttachHandler } from '../canvas/frame-attach.js';
 import { createFrameReadyHandler } from '../canvas/frame-ready.js';
 import { framesSession } from '../frames/partition.js';
 import { ARTIFACT_PREVIEW_SIZE, withArtifactPageContents } from './preview.js';
-import { artifactRenderQueue } from './render-queue.js';
+import { offscreenRenderQueue } from './render-queue.js';
 import { IMAGE_EXPORT_FORMATS, imageCaptureFailure, imageExportName } from '../canvas/image-export.js';
 import { createImageTargetResolver } from '../canvas/image-target.js';
 
@@ -218,7 +218,7 @@ export function installArtifacts(): void {
       }
       if (!await current()) return { outcome: 'refused' as const, reason: t('artifact.export.changed') };
       const output = imageFormat
-        ? await artifactRenderQueue.run(wanted, () => withArtifactPageContents({ artifactId: request.artifactId, pagePath: opened.manifest.pages[0]!.path, updatedAt: opened.manifest.updatedAt }, contents => captureExportImage(contents, ARTIFACT_PREVIEW_SIZE.width, ARTIFACT_PREVIEW_SIZE.height, imageFormat), 15_000, imageFormat === 'png-2x' ? 2 : 1))
+        ? await offscreenRenderQueue.run(wanted, () => withArtifactPageContents({ artifactId: request.artifactId, pagePath: opened.manifest.pages[0]!.path, updatedAt: opened.manifest.updatedAt }, contents => captureExportImage(contents, ARTIFACT_PREVIEW_SIZE.width, ARTIFACT_PREVIEW_SIZE.height, imageFormat), 15_000, imageFormat === 'png-2x' ? 2 : 1))
         : format === 'pdf'
         ? Buffer.from(await joinArtifactPdf(opened.manifest, { current, print: (page) => printArtifactPage(opened.manifest, page, () => wanted() && previews.revision(request.artifactId) === revision) }))
         : exported.html;

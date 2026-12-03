@@ -1,4 +1,5 @@
 import { IPC_EMIT } from '@studio/events';
+import type { WebContents } from 'electron';
 import { captureThumbnailOnLeave } from '../canvas/index.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { projectCreations } from '../workspace/create-project.js';
@@ -25,6 +26,15 @@ export interface TabCloserPort {
   /** No Tab holds this worktree any more: what ran for it stops. */
   retire(worktree: string): void;
   tabsChanged(): void;
+  flushDraft?(contents: WebContents): Promise<void>;
+}
+
+interface CloseRequest {
+  id: number;
+  tab: Tab | undefined;
+  workspace: string | undefined;
+  phase: 'confirming' | 'flushing' | 'closed' | 'cancelled' | 'superseded';
+  promise: Promise<boolean>;
 }
 
 /** How a Tab leaves and comes back: the confirmation, the close itself, and the Tabs closed that can be reopened. */
@@ -34,6 +44,8 @@ export class TabCloser {
   private readonly presentation: TabPresentation;
   private readonly port: TabCloserPort;
   private readonly closed = new ClosedTabs();
+  private readonly closeRequests = new Map<string, CloseRequest>();
+  private nextCloseId = 0;
 
   constructor(book: TabBook, views: TabViewPool, presentation: TabPresentation, port: TabCloserPort) {
     this.book = book;
@@ -78,22 +90,48 @@ export class TabCloser {
    * An active session always confirms; the teardown stays synchronous, so nothing half-closes while the modal is up.
    * Resolves false only on `Wait`; a tab already gone is nothing to close, not a refusal (ONL-2315).
    */
-  async requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
+  requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
     const tab = this.book.tabById(id);
-    if (!tab) return true;
+    const current = this.closeRequests.get(id);
+    if (current !== undefined && current.tab === tab && current.workspace === tab?.workspacePath) return current.promise;
+    const request: CloseRequest = { id: ++this.nextCloseId, tab, workspace: tab?.workspacePath, phase: 'confirming', promise: Promise.resolve(true) };
+    this.closeRequests.set(id, request);
+    request.promise = this.finishClose(id, method, request).finally(() => {
+      if (this.closeRequests.get(id)?.id === request.id) this.closeRequests.delete(id);
+    });
+    return request.promise;
+  }
+
+  private async finishClose(id: string, method: TabCloseMethod, request: CloseRequest): Promise<boolean> {
+    const tab = this.book.tabById(id);
+    if (!tab) { request.phase = 'superseded'; return true; }
+    const workspace = tab.workspacePath;
+    const isCurrent = (): boolean => this.closeRequests.get(id)?.id === request.id && this.book.tabById(id) === tab && tab.workspacePath === workspace;
     const confirmation = this.book.decisionsFor(tab).close;
-    if (!confirmation.needsConfirm) {
-      this.close(id, method);
-      return true;
+    if (confirmation.needsConfirm) {
+      const chosen = await this.port.confirmClose(tabName(tab), confirmation.losses);
+      if (!isCurrent()) {
+        request.phase = 'superseded';
+        return true;
+      }
+      if (!chosen) {
+        request.phase = 'cancelled';
+        capture('tab_closed', tabClosed({ tab, openCount: this.book.recordCount, method, modalChoice: 'wait' }));
+        return false;
+      }
     }
-    const chosen = await this.port.confirmClose(tabName(tab), confirmation.losses);
-    if (!this.book.hasTab(id)) return true;
-    if (!chosen) {
-      // `Wait` cancels: the tab keeps its activity signal and its view, and only the refusal is recorded.
-      capture('tab_closed', tabClosed({ tab, openCount: this.book.recordCount, method, modalChoice: 'wait' }));
-      return false;
+    request.phase = 'flushing';
+    for (;;) {
+      const view = tab.view;
+      if (view !== undefined && workspace !== undefined) await this.port.flushDraft?.(view.webContents);
+      if (!isCurrent()) {
+        request.phase = 'superseded';
+        return true;
+      }
+      if (tab.view === view) break;
     }
-    this.close(id, method, 'close_anyway');
+    this.close(id, method, confirmation.needsConfirm ? 'close_anyway' : undefined);
+    request.phase = 'closed';
     return true;
   }
 
@@ -128,6 +166,16 @@ export class TabCloser {
       this.book.setWorkspace(tab, undefined);
       // The same retirement as a delete: this is the common close, one tab open (ONL-2209).
       if (decision.stopSession && decision.retire !== undefined) this.port.retire(decision.retire);
+      if (tab.lifecycle?.recovery !== undefined) {
+        const view = tab.view;
+        this.views.release(tab);
+        this.presentation.viewDiscarded(tab);
+        this.views.destroyView(view);
+        this.book.select(undefined);
+        this.port.activate(id, 'tab_closed');
+        this.book.persist();
+        return;
+      }
       this.port.tabsChanged();
       this.book.persist();
       send(tab.view.webContents, IPC_EMIT.chromeActionForwarded, { tabId: id, slot: 'folder', closing: true });

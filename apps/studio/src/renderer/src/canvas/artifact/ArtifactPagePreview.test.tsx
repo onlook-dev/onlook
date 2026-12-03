@@ -7,7 +7,8 @@ it('puts retry inside failed thumbnail previews and outside the inspection butto
   const artifact = { id: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Pricing', pagePath: 'pages/index.html', updatedAt: 'one', readOnly: false };
   const page = { path: artifact.pagePath, name: 'Home' };
   for (const outcome of ['missing', 'unavailable', 'reading', 'ready'] as const) {
-    const state: PreviewState = outcome === 'ready' ? { outcome, image: 'data:image/png;base64,AA==' } : { outcome };
+    const image = 'blob:artifact-page-preview';
+    const state: PreviewState = outcome === 'ready' ? { outcome, image } : { outcome };
     const peek = spyOn(artifactPreviewDemand, 'peek').mockReturnValue(state);
     try {
       const markup = renderToStaticMarkup(<ArtifactPagePreview artifact={artifact} page={page} onInspect={() => {}} />);
@@ -18,6 +19,8 @@ it('puts retry inside failed thumbnail previews and outside the inspection butto
       } else {
         expect(markup).not.toContain('Retry preview');
       }
+      if (outcome === 'ready') expect(markup).toContain(`src="${image}"`);
+      else expect(markup).not.toContain(image);
     } finally {
       peek.mockRestore();
     }

@@ -1633,7 +1633,7 @@ describe('the perf events', () => {
 
     send('chat_typing_measured', { ...typing, text: 'typed words' });
     send('slow_interaction', { ...slow, path: '/Users/someone/repo' });
-    send('canvas_pan_measured', { ...pan, url: 'http://localhost:3000/secret' });
+    send('canvas_pan_measured', { ...pan, gpu_active_vendor_id: 'untrusted', gpu_high_performance_requested: 'untrusted', url: 'http://localhost:3000/secret' });
     send('code_opened', { method: 'selection', target: 'element', confidence: 'likely', file_path: '/Users/someone/repo/Row.tsx' });
 
     const [typed] = captured('chat_typing_measured');
@@ -1641,11 +1641,18 @@ describe('the perf events', () => {
     const [panned] = captured('canvas_pan_measured');
     const [opened] = captured('code_opened');
     expect(typed?.properties['chat_panel_keystrokes']).toBe(2);
-    expect(slowed?.properties['top_script']).toBe('message');
+    expect(slowed?.properties).not.toHaveProperty('top_script');
+    expect(slowed?.properties).not.toHaveProperty('top_script_ms');
     expect(slowed?.properties['other_tab_agent_busy']).toBe(true);
     expect(typed?.properties['other_tab_busy_keystrokes']).toBe(2);
     expect(typed?.properties['other_tab_busy_over_100']).toBe(2);
     expect(panned?.properties['gestures']).toBe(3);
+    expect(panned?.properties['gpu_info_phase']).toBe('idle');
+    expect(panned?.properties['gpu_active_vendor_id']).toBeNull();
+    expect(panned?.properties['gpu_high_performance_requested']).toBe(false);
+    expect(panned?.properties['zoom_p95_interval_ms']).toBe(3);
+    expect(panned?.properties['p50_interval_ms']).toBe(3);
+    expect(panned?.properties['p99_interval_ms']).toBe(3);
     expect(opened?.properties).toMatchObject({ method: 'selection', target: 'element', confidence: 'likely' });
     expect(['text', 'path', 'url', 'file_path'].filter((key) => [typed, slowed, panned, opened].some((event) => key in event!.properties))).toEqual([]);
   });
@@ -1657,7 +1664,6 @@ describe('the perf events', () => {
     send('chat_typing_measured', { ...typing, chat_panel_max_ms: 1.5 });
     send('chat_typing_measured', { ...typing, chat_panel_keystrokes: 0 });
     send('slow_interaction', { ...slow, surface: 'terminal' });
-    send('slow_interaction', { ...slow, top_script: 'file:///Users/someone/app.js' });
     send('slow_interaction', { ...slow, agent_busy: 'yes' });
     send('slow_interaction', { ...slow, other_tab_agent_busy: 'yes' });
     send('slow_interaction', { ...slow, other_tab_agent_busy: undefined });

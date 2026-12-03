@@ -8,9 +8,12 @@ export interface GestureStart {
   framesVisible: number;
 }
 
-export function panKindOf(event: { type: string; ctrlKey?: boolean } | null | undefined): PanKind | undefined {
+export function panKindOf(event: { type: string; ctrlKey?: boolean } | null | undefined, zoomHeld = false): PanKind | undefined {
   if (event === null || event === undefined) return undefined;
-  if (event.type === 'wheel') return event.ctrlKey === true ? 'pinch' : 'wheel';
+  if (event.type === 'wheel') {
+    if (event.ctrlKey === true) return 'pinch';
+    return zoomHeld ? 'wheel-zoom' : 'wheel';
+  }
   return 'drag';
 }
 
@@ -23,10 +26,10 @@ interface PanContext {
 }
 
 export interface PanWindow {
-  begin(start: GestureStart, at: number): void;
-  move(at: number): void;
+  begin(start: GestureStart, at: number): PanOwner;
+  move(at: number): PanOwner | undefined;
   frame(at: number): void;
-  end(): void;
+  end(owner?: PanOwner): void;
   noteLongFrame(frame: LongFrame): void;
   isOpen(): boolean;
   fastestInterval(): number;
@@ -34,19 +37,22 @@ export interface PanWindow {
   summarize(context: PanContext): CanvasPanSummary;
 }
 
+export interface PanOwner { readonly id: number }
+
 interface Gesture extends GestureStart {
   start: number;
   end: number;
   frameTimes: number[];
 }
 
+type GesturePhase = { phase: 'idle' } | { phase: 'active'; owner: PanOwner; gesture: Gesture };
+
 /** A wheel gesture ends some time after its last move (React Flow waits for the wheel to go quiet); frames after the last move are not the pan's. */
 const TAIL_ALLOWANCE_MS = 20;
 
-function percentile(values: readonly number[], p: number): number {
-  if (values.length === 0) return 0;
-  const sorted = [...values].sort((a, b) => a - b);
-  return sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)] ?? 0;
+function percentile(sorted: readonly number[], rank: number): number {
+  if (sorted.length === 0) return 0;
+  return sorted[Math.min(sorted.length - 1, Math.ceil(rank * sorted.length) - 1)] ?? 0;
 }
 
 const MIN_INTERVALS_FOR_REFRESH = 10;
@@ -57,41 +63,56 @@ export function createPanWindow(): PanWindow {
   const gestures: Gesture[] = [];
   const intervals: number[] = [];
   const longFrames = new Set<LongFrame>();
-  let open: Gesture | undefined;
+  let state: GesturePhase = { phase: 'idle' };
+  const panIntervals: number[] = [];
+  const zoomIntervals: number[] = [];
+  let nextOwner = 0;
+  const close = (owner?: PanOwner): void => {
+    if (state.phase === 'idle' || (owner !== undefined && state.owner !== owner)) return;
+    const closing = state.gesture;
+    state = { phase: 'idle' };
+    if (closing.end <= closing.start) return;
+    closing.frameTimes = closing.frameTimes.filter((at) => at <= closing.end + TAIL_ALLOWANCE_MS);
+    for (let index = 1; index < closing.frameTimes.length; index += 1) {
+      const interval = closing.frameTimes[index]! - closing.frameTimes[index - 1]!;
+      intervals.push(interval);
+      (closing.kind === 'pinch' || closing.kind === 'wheel-zoom' ? zoomIntervals : panIntervals).push(interval);
+    }
+    gestures.push(closing);
+  };
 
   return {
     begin(start, at) {
-      if (open !== undefined) return;
-      open = { ...start, start: at, end: at, frameTimes: [] };
+      if (state.phase === 'active' && state.gesture.kind === start.kind) return state.owner;
+      close();
+      const owner = { id: ++nextOwner };
+      state = { phase: 'active', owner, gesture: { ...start, start: at, end: at, frameTimes: [] } };
+      return owner;
     },
     move(at) {
-      if (open !== undefined) open.end = at;
+      if (state.phase === 'idle') return undefined;
+      state.gesture.end = at;
+      return state.owner;
     },
     frame(at) {
-      open?.frameTimes.push(at);
+      if (state.phase === 'active') state.gesture.frameTimes.push(at);
     },
-    end() {
-      const closing = open;
-      open = undefined;
-      if (closing === undefined || closing.end <= closing.start) return;
-      closing.frameTimes = closing.frameTimes.filter((at) => at <= closing.end + TAIL_ALLOWANCE_MS);
-      for (let i = 1; i < closing.frameTimes.length; i += 1) {
-        intervals.push(closing.frameTimes[i]! - closing.frameTimes[i - 1]!);
-      }
-      gestures.push(closing);
-    },
+    end: close,
     noteLongFrame(frame) {
-      const spans = open === undefined ? gestures : [...gestures, { ...open, end: Infinity }];
+      const spans = state.phase === 'idle' ? gestures : [...gestures, { ...state.gesture, end: Infinity }];
       if (spans.some((gesture) => overlapping([frame], gesture.start, gesture.end).length > 0)) longFrames.add(frame);
     },
-    isOpen: () => open !== undefined,
+    isOpen: () => state.phase === 'active',
     fastestInterval: () =>
-      intervals.length >= MIN_INTERVALS_FOR_REFRESH ? percentile(intervals, 0.1) : Number.POSITIVE_INFINITY,
+      intervals.length >= MIN_INTERVALS_FOR_REFRESH ? percentile([...intervals].sort((left, right) => left - right), 0.1) : Number.POSITIVE_INFINITY,
     hasGestures: () => gestures.length > 0,
     summarize(context) {
+      const sortedIntervals = [...intervals].sort((left, right) => left - right);
+      const sortedPan = [...panIntervals].sort((left, right) => left - right);
+      const sortedZoom = [...zoomIntervals].sort((left, right) => left - right);
       const gestureMs = gestures.reduce((total, gesture) => total + (gesture.end - gesture.start), 0);
       const frames = gestures.reduce((total, gesture) => total + gesture.frameTimes.length, 0);
-      const own = intervals.length >= MIN_INTERVALS_FOR_REFRESH ? percentile(intervals, 0.1) : Number.POSITIVE_INFINITY;
+      const own = intervals.length >= MIN_INTERVALS_FOR_REFRESH ? percentile(sortedIntervals, 0.1) : Number.POSITIVE_INFINITY;
       const frameMs = Math.min(own, context.bestFrameMs, SLOWEST_FRAME_MS);
       const expected = gestureMs / frameMs;
       const loafs = totals([...longFrames]);
@@ -101,8 +122,9 @@ export function createPanWindow(): PanWindow {
       return {
         replay_recording: context.replayRecording,
         gestures: gestures.length,
-        wheel_gestures: count((gesture) => gesture.kind === 'wheel'),
+        wheel_gestures: count((gesture) => gesture.kind === 'wheel' || gesture.kind === 'wheel-zoom'),
         pinch_gestures: count((gesture) => gesture.kind === 'pinch'),
+        zoom_gestures: count((gesture) => gesture.kind === 'pinch' || gesture.kind === 'wheel-zoom'),
         drag_gestures: count((gesture) => gesture.kind === 'drag'),
         busy_gestures: count((gesture) => gesture.agentBusy),
         gesture_ms: Math.round(gestureMs),
@@ -114,7 +136,17 @@ export function createPanWindow(): PanWindow {
         from_33_to_50: within(33, 50),
         from_50_to_100: within(50, 100),
         gte_100: within(100, Infinity),
-        p95_interval_ms: Math.round(percentile(intervals, 0.95)),
+        p95_interval_ms: Math.round(percentile(sortedIntervals, 0.95)),
+        p50_interval_ms: Math.round(percentile(sortedIntervals, 0.5)),
+        p99_interval_ms: Math.round(percentile(sortedIntervals, 0.99)),
+        pan_intervals: panIntervals.length,
+        pan_p50_interval_ms: Math.round(percentile(sortedPan, 0.5)),
+        pan_p95_interval_ms: Math.round(percentile(sortedPan, 0.95)),
+        pan_p99_interval_ms: Math.round(percentile(sortedPan, 0.99)),
+        zoom_intervals: zoomIntervals.length,
+        zoom_p50_interval_ms: Math.round(percentile(sortedZoom, 0.5)),
+        zoom_p95_interval_ms: Math.round(percentile(sortedZoom, 0.95)),
+        zoom_p99_interval_ms: Math.round(percentile(sortedZoom, 0.99)),
         max_interval_ms: Math.round(Math.max(0, ...intervals)),
         loaf_count: loafs.count,
         loaf_blocking_ms: Math.round(loafs.blockingMs),

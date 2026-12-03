@@ -5,43 +5,68 @@ export interface TabIdleDeps {
   fallback(error: unknown): void;
 }
 
+type IdleOwner = { kind: 'sleep' | 'wake' };
+type IdlePhase = 'ready' | 'discarding' | 'discarded' | 'freezing' | 'frozen' | 'thawing' | 'remounting' | 'awake' | 'retired';
+
+const PHASE_AFTER = {
+  discardFrames: 'discarding',
+  framesDiscarded: 'discarded',
+  freeze: 'freezing',
+  frozen: 'frozen',
+  thaw: 'thawing',
+  active: 'discarded',
+  remountFrames: 'remounting',
+  framesRemounted: 'awake',
+  retire: 'retired',
+} as const;
+
 export function createTabIdle(deps: TabIdleDeps) {
-  let wantsSleep = true;
-  let discarded = false;
-  let frozen = false;
-  let retired = false;
+  const state: { owner: IdleOwner; phase: IdlePhase } = { owner: { kind: 'sleep' }, phase: 'ready' };
   let pending = Promise.resolve();
 
+  const transition = (event: keyof typeof PHASE_AFTER): void => {
+    state.phase = PHASE_AFTER[event];
+  };
+
+  const ownsSleep = (owner: IdleOwner): boolean =>
+    state.owner === owner && owner.kind === 'sleep' && state.phase !== 'retired' && deps.canSleep();
+
+  const thaw = async (): Promise<void> => {
+    transition('thaw');
+    await deps.lifecycle('active');
+    transition('active');
+  };
+
   const awake = async (): Promise<void> => {
-    if (retired) return;
-    if (frozen) {
-      await deps.lifecycle('active');
-      frozen = false;
-    }
-    if (discarded) {
+    if (state.phase === 'retired') return;
+    if (state.phase === 'frozen' || state.phase === 'thawing') await thaw();
+    if (state.phase === 'discarding' || state.phase === 'discarded' || state.phase === 'remounting') {
+      transition('remountFrames');
       await deps.frames(false);
-      discarded = false;
+      transition('framesRemounted');
     }
   };
 
   return {
     sleep(): Promise<void> {
+      const owner = state.owner;
       pending = pending.then(async () => {
-        if (!wantsSleep || !deps.canSleep()) return;
+        if (!ownsSleep(owner) || state.phase !== 'ready') return;
         try {
-          discarded = true;
+          transition('discardFrames');
           await deps.frames(true);
-          if (!wantsSleep || !deps.canSleep()) { await awake(); return; }
+          transition('framesDiscarded');
+          if (!ownsSleep(owner)) { await awake(); return; }
+          transition('freeze');
           await deps.lifecycle('frozen');
-          frozen = true;
-          if (!wantsSleep || !deps.canSleep()) await awake();
+          transition('frozen');
+          if (!ownsSleep(owner)) await awake();
         } catch (error) {
-          if (wantsSleep && deps.canSleep()) {
-            retired = true;
+          if (ownsSleep(owner)) {
+            transition('retire');
             deps.fallback(error);
           } else {
-            await deps.lifecycle('active');
-            frozen = false;
+            await thaw();
             await awake();
           }
         }
@@ -49,7 +74,7 @@ export function createTabIdle(deps: TabIdleDeps) {
       return pending;
     },
     wake(): Promise<void> {
-      wantsSleep = false;
+      state.owner = { kind: 'wake' };
       pending = pending.catch(() => undefined).then(awake);
       return pending;
     },

@@ -38,13 +38,14 @@ describe('the facts cache', () => {
     ]);
   });
 
-  it('keeps a navigation in flight and a failed load, and drops either when malformed (ONL-2960)', () => {
+  it('keeps a navigation in flight, a failed load and a crash, and drops any of them when malformed (ONL-2960, ONL-3412)', () => {
     const mirror = createFrameMirror();
-    push(mirror, { frames: [facts('a', { targetUrl: 'http://localhost:3001/', loadFailed: true })] });
-    expect(mirror.peek(DOC, 'a')).toMatchObject({ targetUrl: 'http://localhost:3001/', loadFailed: true });
-    push(mirror, { frames: [{ ...facts('a'), targetUrl: 7, loadFailed: 'yes' } as never] });
+    push(mirror, { frames: [facts('a', { targetUrl: 'http://localhost:3001/', loadFailed: true, crashed: true })] });
+    expect(mirror.peek(DOC, 'a')).toMatchObject({ targetUrl: 'http://localhost:3001/', loadFailed: true, crashed: true });
+    push(mirror, { frames: [{ ...facts('a'), targetUrl: 7, loadFailed: 'yes', crashed: 'yes' } as never] });
     expect(Object.keys(mirror.peek(DOC, 'a') ?? {})).not.toContain('targetUrl');
     expect(Object.keys(mirror.peek(DOC, 'a') ?? {})).not.toContain('loadFailed');
+    expect(Object.keys(mirror.peek(DOC, 'a') ?? {})).not.toContain('crashed');
   });
 
   it('omits an id it has never been pushed rather than inventing one', () => {

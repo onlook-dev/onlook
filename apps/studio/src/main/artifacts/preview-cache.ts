@@ -2,7 +2,7 @@ import { isArtifactId, type ArtifactPreviewRequest, type ArtifactPreviewResult }
 import type { ArtifactStore } from './adapter.js';
 import type { createPreviewDisk } from './preview-disk.js';
 
-export const ARTIFACT_PREVIEW_CONCURRENCY = 2;
+const ARTIFACT_PREVIEW_CONCURRENCY = 2;
 const CACHE_LIMIT = 96;
 const IMAGE_LIMIT = 4 * 1024 * 1024;
 const CACHE_BYTES = 32 * 1024 * 1024;

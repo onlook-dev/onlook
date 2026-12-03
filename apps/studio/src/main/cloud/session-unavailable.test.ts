@@ -27,7 +27,7 @@ mock.module('@onlook/cloud-provider', () => ({ identity, createOnlookClient: () 
 }) }));
 mock.module('../identity/ipc.js', () => ({
   clearAccountIdentity: () => { clears += 1; clearIdentity(); },
-  onIdentity: () => {}, completeBrowserSignIn: () => {},
+  onIdentity: () => {}, completeBrowserSignIn: () => {}, focusAfterSignIn: () => {},
 }));
 mock.module('../window/host.js', () => ({ everyRenderer: () => [] }));
 mock.module('../tabs/broadcast.js', () => ({ broadcastToRenderers: () => {} }));

@@ -13,6 +13,8 @@ import {
 import { messageOf } from '../errors/message.js';
 import { framesSession } from '../frames/partition.js';
 import { withFrameAwake } from '../frames/activity.js';
+import { everyWebContents } from '../frames/guests.js';
+import { rendererSharing } from '../frames/sharing.js';
 import { measureSpan } from '../perf/probe.js';
 import { transitionPageLifecycle } from './lifecycle.js';
 import {
@@ -191,16 +193,7 @@ async function withGuest<T>(
 }
 
 export async function setPageLifecycleState(contents: WebContents, state: 'frozen' | 'active'): Promise<void> {
-  await transitionPageLifecycle(contents, state, () => {
-    try {
-      const pid = contents.getOSProcessId();
-      return pid > 0 && webContents.getAllWebContents().every((other) => other === contents || other.isDestroyed() ||
-        other.mainFrame.framesInSubtree.every((frame) => frame.detached || frame.osProcessId !== pid));
-    } catch {
-      // A contents mid cross-process navigation throws on its disposed main frame, as in `frames/activity.ts`.
-      return false;
-    }
-  });
+  await transitionPageLifecycle(contents, state, rendererSharing(contents, everyWebContents, 'contents'));
 }
 
 export interface GuestCommandDeps {
