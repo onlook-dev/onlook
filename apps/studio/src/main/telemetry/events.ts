@@ -113,6 +113,40 @@ export type CpuFamily = 'apple-m1' | 'apple-m2' | 'apple-m3' | 'apple-m4' | 'app
 
 export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy';
 
+export type OutsideAgentClientKind = 'claude-code' | 'codex' | 'claude-desktop' | 'gemini' | 'other';
+
+export type OutsideAgentTool =
+  | 'get_onlook_guide'
+  | 'list_projects'
+  | 'open_project'
+  | 'list_tabs'
+  | 'close_tabs'
+  | 'set_frame_url'
+  | 'list_frames'
+  | 'list_pages'
+  | 'create_page'
+  | 'rename_page'
+  | 'reorder_page'
+  | 'delete_page'
+  | 'move_nodes_to_page'
+  | 'create_frame'
+  | 'create_section'
+  | 'move_frame'
+  | 'move_frames'
+  | 'duplicate_frames'
+  | 'rename_frame'
+  | 'reorder_frame'
+  | 'create_text'
+  | 'set_text'
+  | 'create_image'
+  | 'remove_frame'
+  | 'remove_frames'
+  | 'evaluate_in_frame'
+  | 'read_frame'
+  | 'capture_frame'
+  | 'undo_canvas'
+  | 'redo_canvas';
+
 export interface WorkspaceTelemetryProperties {
   project_id: string;
   workspace_instance_id: string;
@@ -1088,6 +1122,16 @@ export interface TelemetryEventMap {
   };
 
   process_gone: ProcessGone;
+
+  outside_agent_connected: {
+    client_kind: OutsideAgentClientKind;
+  };
+
+  outside_agent_tool_called: {
+    client_kind: OutsideAgentClientKind;
+    tool: OutsideAgentTool;
+    outcome: 'ok' | 'error';
+  };
 
   tab_closed: {
     method: 'close_button' | 'hotkey' | 'agent' | 'switch' | 'remove';

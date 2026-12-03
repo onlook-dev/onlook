@@ -1,3 +1,5 @@
+import type { OutsideAgentTool } from '../telemetry/events.js';
+
 export const OFFERED_CANVAS_TOOLS = [
   'set_frame_url',
   'list_frames',
@@ -24,9 +26,9 @@ export const OFFERED_CANVAS_TOOLS = [
   'capture_frame',
   'undo_canvas',
   'redo_canvas',
-] as const;
+] as const satisfies readonly OutsideAgentTool[];
 
-const ONLOOK_TOOLS = ['get_onlook_guide', 'list_projects', 'open_project', 'list_tabs', 'close_tabs'] as const;
+const ONLOOK_TOOLS = ['get_onlook_guide', 'list_projects', 'open_project', 'list_tabs', 'close_tabs'] as const satisfies readonly OutsideAgentTool[];
 
 export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number];
 
