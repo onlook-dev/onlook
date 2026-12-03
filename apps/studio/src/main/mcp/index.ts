@@ -7,7 +7,8 @@ import { flagOn } from '../flags/index.js';
 import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
-import { kindOf, kindOfSession, sessionIdFor, telemetryKind } from './clients.js';
+import { outsideAgentNameOf } from '@studio/events';
+import { agentNameOfSession, kindOf, kindOfSession, sessionIdFor, telemetryKind } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { publishStdioBridge } from './stdio.js';
@@ -26,10 +27,10 @@ export async function startOutsideAgentServer(): Promise<void> {
     build: (sessionId) => {
       const clientKind = kindOfSession(sessionId);
       const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
-      registerTools(server, clientKind, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome }) });
+      registerTools(server, clientKind, { called: (tool, outcome) => capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome }) }, agentNameOfSession(sessionId));
       return server;
     },
-    sessionIdFor: (client) => sessionIdFor(kindOf(client.name)),
+    sessionIdFor: (client) => sessionIdFor(kindOf(client.name), outsideAgentNameOf(client.name)),
     onConnect: (client) => {
       logger.info('mcp client connected', { client: client.name, version: client.version ?? 'none' });
       capture('outside_agent_connected', { client_kind: telemetryKind(kindOf(client.name)) });

@@ -116,6 +116,7 @@ import type {
   ReportSubmitRequest,
 } from './report.js';
 import type { RunIntent, ServerBookState } from './server.js';
+import type { AgentEmoteEvent, AgentEmoteShown } from './agent-emote.js';
 import type { ProjectSetupAskResult, ProjectSetupSnapshot } from './project-setup.js';
 import type { DevThrowRequest, RendererExceptionReport, RendererTelemetryEvent, ReplaySessionReport, TelemetryConfig } from './telemetry.js';
 import type { RendererLogLine } from './log.js';
@@ -365,6 +366,7 @@ export const CHANNELS = {
     canvasCurrentPage: { name: 'canvas:currentPage', from: TAB, scope: 'project', names: 'docId', request: one<CanvasCurrentPageSave>(), tab: 'canvasCurrentPage' },
     /** Read by the agent's tools alone; nothing durable derives from it (ONL-1995). */
     canvasFrames: { name: 'canvas:frames', from: TAB, scope: 'project', names: 'docId', request: one<FrameFactsPush>(), tab: 'canvasFrames' },
+    agentEmoteShown: { name: 'agent:emoteShown', from: TAB, scope: 'project', names: 'docId', request: one<AgentEmoteShown>(), tab: 'agentEmoteShown' },
     canvasCaptureViewed: { name: 'canvas:captureViewed', from: TAB, request: one<CaptureViewAnswer>(), tab: 'canvasCaptureViewed' },
     /** An empty draft forgets the project's entry; main debounces the write (ONL-2207). */
     draftSave: { name: 'drafts:save', from: TAB, scope: 'project', names: 'cwd', request: one<ComposerDraftSave>(), tab: 'draftSave' },
@@ -437,6 +439,7 @@ export const CHANNELS = {
     canvasUpdate: { name: 'canvas:update', payload: of<CanvasUpdate>(), tab: 'onCanvasUpdate' },
     canvasRejected: { name: 'canvas:rejected', payload: of<CanvasRejection>(), tab: 'onCanvasRejected' },
     canvasFrameQuotes: { name: 'canvas:frameQuotes', payload: of<CanvasFrameQuotes>(), tab: 'onCanvasFrameQuotes' },
+    agentEmote: { name: 'agent:emote', payload: of<AgentEmoteEvent>(), tab: 'onAgentEmote' },
     /** Main cannot tell text undo from canvas undo; the renderer branches on editable focus (ONL-2042). */
     editUndo: { name: 'edit:undo', payload: of<void>(), tab: 'onEditUndo' },
     editRedo: { name: 'edit:redo', payload: of<void>(), tab: 'onEditRedo' },

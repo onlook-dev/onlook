@@ -29,6 +29,7 @@ const DETAILS = `More on how Onlook works:
 - Onlook serves a Project it made blank with its own server, which needs the folder's server.mjs as Onlook wrote it; leave that file as it is. In such a Project with no Frame, open_project starts the server if it stopped and puts a Frame on the page.
 - list_project_files, read_project_file, write_project_file, edit_project_file and delete_project_file work in blank Projects Onlook still serves as a plain page, for when your own file tools can't reach the folder. They take names of ASCII letters, digits, - and _ (none starting with a dot or -, and no dot in a folder's name), and files of the types a static page is made of (${PAGE_FILE_TYPES.join(', ')}), never a tool's config, package.json or an agent's instruction file. delete_project_file deletes one such file; none of them renames or runs anything.
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
+- emote floats a short burst of emoji up the person's canvas, marked with your name: a reaction to your own work, now and then, the way someone reacts on a video call.
 - Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.
 - Project setup, Artifacts and renaming a Project are not offered to outside agents.`;
 

@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { MAX_PROJECT_TABS, workspaceDisplayName } from '@studio/events';
+import { AGENT_FEELINGS, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
 import { DETACHED_CANVAS_SINKS, noCanvas } from '../agent-host/canvas-tools.js';
 import { canvasHistorySinks } from '../agent-host/canvas-history-sinks.js';
 import { studioToolDefinitions, type StudioToolSinks } from '../agent-host/studio-tools.js';
@@ -43,6 +43,7 @@ import { importWorktreeAt } from '../workspace/import.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder } from '../workspace/store.js';
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
+import { playEmote } from './emote.js';
 import { prepareFolder } from './folder.js';
 import { hidePanelsIn, openProject } from './open-project.js';
 import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js';
@@ -571,8 +572,34 @@ function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks
   );
 }
 
-export function registerTools(server: McpServer, kind: ClientKind, hooks: ToolHooks): void {
+function registerEmoteTool(server: McpServer, from: OutsideAgentName, hooks: ToolHooks): void {
+  server.registerTool(
+    'emote',
+    {
+      description:
+        "React to your own work the way someone on a video call does: a burst of emoji floats up on the person's canvas and fades, marked with your name. " +
+        'It rises from the Frame you name, else from the bottom of the canvas. ' +
+        'love when something you made came out well, thinking while you weigh a choice, underwhelmed when a result came out flat and you are about to change it, applause when a step landed, celebrate when the whole thing is done. ' +
+        'Use it now and then, when you honestly feel it about what is on screen, not on every step. Onlook shows at most one every few seconds in a Project and never opens a tab for one.',
+      inputSchema: {
+        project: PROJECT_ARG,
+        feeling: z.enum(AGENT_FEELINGS).describe('How you feel about what is on screen.'),
+        frameId: z.string().min(1).optional().describe('The Frame the reaction is about, as list_frames gives it.'),
+      },
+      annotations: outsideAnnotations('emote', { title: 'React with emoji', readOnlyHint: true }),
+    },
+    counted('emote', hooks, async (args) => {
+      const asked = args['project'] as string;
+      const cwd = resolveProject(asked);
+      if (cwd === undefined) return text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true);
+      return text(await playEmote(cwd, { feeling: args['feeling'] as AgentFeeling, from, ...(typeof args['frameId'] === 'string' ? { frameId: args['frameId'] } : {}) }));
+    }) as never,
+  );
+}
+
+export function registerTools(server: McpServer, kind: ClientKind, hooks: ToolHooks, from: OutsideAgentName): void {
   registerOnlookTools(server, kind, hooks);
   registerFileTools(server, kind, hooks);
   registerCanvasTools(server, hooks);
+  registerEmoteTool(server, from, hooks);
 }

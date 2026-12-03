@@ -69,3 +69,5 @@ export * from './project-setup.js';
 export * from './setup-steps.js';
 export * from './import-setup-steps.js';
 export * from './onlook.js';
+export * from './agent-emote.js';
+export * from './outside-agent-names.js';

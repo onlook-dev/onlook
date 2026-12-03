@@ -134,6 +134,7 @@ export type OutsideAgentTool =
   | 'edit_project_file'
   | 'delete_project_file'
   | 'resize_frame'
+  | 'emote'
   | 'set_frame_url'
   | 'list_frames'
   | 'list_pages'

@@ -6,7 +6,7 @@ import { registerTools } from './tools.js';
 
 async function listed(): Promise<{ name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean } }[]> {
   const server = new McpServer({ name: 'onlook', version: '0' });
-  registerTools(server, 'claude-code', { called: () => undefined });
+  registerTools(server, 'claude-code', { called: () => undefined }, 'claude-code');
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: 'test', version: '0' });
