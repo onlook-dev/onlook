@@ -4,6 +4,7 @@ import { afterEach, expect, it, spyOn } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { createWorkActivity } from '../background-work/activity.js';
 import { StarterFailure } from './failure.js';
+import { isPortHeld } from './port.js';
 import { createStarterRunner, type StarterChildLike, type StarterRunnerDeps } from './runner.js';
 import { writeScaffold } from './scaffold.js';
 
@@ -98,5 +99,22 @@ it('negotiates the longer heartbeat expiry before the background gap and release
   } finally {
     runner.dispose();
     timer.mockRestore();
+  }
+});
+
+it('holds the port a starter runs on until it exits', async () => {
+  const root = makeStateRoot({ name: 'starter-held-port' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const child = deadChild(() => undefined);
+  const runner = createStarterRunner({ fork: () => child, env: async () => ({}), pickPort: async () => 4717 });
+  try {
+    const spawning = runner.spawn(root).catch(() => undefined);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    expect(isPortHeld(4717)).toBe(true);
+    child.emit('exit', 1);
+    await spawning;
+    expect(isPortHeld(4717)).toBe(false);
+  } finally {
+    runner.dispose();
   }
 });

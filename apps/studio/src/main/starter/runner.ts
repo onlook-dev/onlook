@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { StarterFailure } from './failure.js';
-import { pickStarterPort } from './port.js';
+import { holdPort, isPortFree, pickStarterPort, releasePorts } from './port.js';
 import { READY_LINE_PATTERN, STARTER_SERVER_FILE } from './scaffold.js';
 import { log } from '../log/index.js';
 import { terminateWindowsTree } from '../env/windows.js';
@@ -50,7 +50,7 @@ export const DEFAULT_STARTER_TIMING: StarterTiming = {
 export interface StarterRunnerDeps {
   fork: StarterFork;
   env: (cwd: string) => Promise<Record<string, string>>;
-  pickPort?: (preferred?: number) => Promise<number>;
+  pickPort?: (preferred?: number, holder?: object) => Promise<number>;
   /** The script the child runs, always with the worktree as its cwd; the worktree's own `server.mjs` unless given. */
   modulePath?: (worktree: string) => string;
   timing?: Partial<StarterTiming>;
@@ -87,7 +87,8 @@ function tail(text: string, lines = 5): string {
 export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   const activity = deps.activity ?? workActivity;
   const timing: StarterTiming = { ...DEFAULT_STARTER_TIMING, ...deps.timing };
-  const pickPort = deps.pickPort ?? ((preferred?: number) => pickStarterPort(preferred));
+  const pickPort = deps.pickPort ?? ((preferred?: number, holder: object = {}) =>
+    pickStarterPort(preferred, async (port) => await isPortFree(port) && holdPort(port, holder)));
   const log = deps.log ?? ((line: string) => logger.info(line));
   const modulePathFor = deps.modulePath ?? ((worktree: string) => join(worktree, STARTER_SERVER_FILE));
   const entries = new Map<string, Entry>();
@@ -127,19 +128,28 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
       if (running) return running.port;
       if (!existsSync(join(key, STARTER_SERVER_FILE))) throw new Error(`no ${STARTER_SERVER_FILE} in ${worktree}`);
 
-      const port = await pickPort(preferred);
+      const holder = {};
+      const port = await pickPort(preferred, holder);
+      holdPort(port, holder);
       const measure = (patch: Partial<PreviewDiagnostics>, reset = false): void => {
         try { deps.diagnostics?.(key, patch, reset); }
         catch { logger.warn('starter analytics callback failed'); }
       };
       measure({ project_source: 'template', expected_port: port, port_occupied: null }, true);
-      const env = { ...(await deps.env(key)), PORT: String(port), STARTER_PARENT_PID: String(process.pid) };
-      const spawnedAt = Date.now();
-      const child = deps.fork(modulePathFor(key), {
-        cwd: key,
-        env,
-        serviceName: `${STARTER_SERVICE_PREFIX}${basename(key)}`,
-      });
+      let spawnedAt = Date.now();
+      let child: StarterChildLike;
+      try {
+        const env = { ...(await deps.env(key)), PORT: String(port), STARTER_PARENT_PID: String(process.pid) };
+        spawnedAt = Date.now();
+        child = deps.fork(modulePathFor(key), {
+          cwd: key,
+          env,
+          serviceName: `${STARTER_SERVICE_PREFIX}${basename(key)}`,
+        });
+      } catch (error) {
+        releasePorts(holder);
+        throw error;
+      }
 
       let stderr = '';
       let stdout = '';
@@ -158,6 +168,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
             }
           }
           stopHeartbeat();
+          releasePorts(holder);
           if (entries.get(key)?.child === child) {
             entries.delete(key);
             for (const listener of exitListeners) {
@@ -212,6 +223,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
           readyPort = bound;
           measure({ actual_port: bound, reported_port: bound, process_exited: false, install_succeeded: true });
           entry.port = bound;
+          holdPort(bound, holder);
           log(`ready on ${String(bound)}`);
           resolveReady(bound);
         });
