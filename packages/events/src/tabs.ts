@@ -66,7 +66,8 @@ export interface ChromeSlotsPush {
 export type ChromeSlotAction =
   /** `closing` is main's last-tab close, an order rather than a press; the chrome never sets it (ONL-2265). */
   | { tabId: string; slot: 'folder'; closing?: true }
-  | { tabId: string; slot: 'rail'; side: 'left' | 'right' }
+  /** `hidden` is main's order to set the rail, not a press; the chrome never sets it (ONL-3492). */
+  | { tabId: string; slot: 'rail'; side: 'left' | 'right'; hidden?: boolean }
   | { tabId: string; slot: 'git'; kind: 'action' }
   | { tabId: string; slot: 'git'; kind: 'pick'; option: string };
 

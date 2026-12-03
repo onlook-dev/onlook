@@ -23,6 +23,7 @@ import { announceImportLanding, setNotificationHost } from '../notifications/ind
 import { setTelemetryRendererWorkspace } from '../telemetry/index.js';
 import { setTurnSeenLocator, type ProjectPresence } from '../telemetry/turn-seen.js';
 import { setViewSource } from '../window/host.js';
+import { RailOrders } from './rail-orders.js';
 import type { ProjectCreateRequest } from '../workspace/create-project.js';
 import { focusBackgroundTab } from './background-focus.js';
 import { setRendererSource } from './broadcast.js';
@@ -196,6 +197,7 @@ export class TabHost {
 
   handleSlots(sender: WebContents, push: ChromeSlotsPush): void {
     this.pieces.presentation.handleSlots(sender, push);
+    railOrders.heard(sender.id, push);
   }
 
   freezeTab(contentsId: number): Promise<TabFreeze> {
@@ -336,6 +338,14 @@ export class TabHost {
     return true;
   }
 
+  /** Main's order, not a press: it reaches the Project's tab whether or not it is in front, once that tab has landed the Project (ONL-3492). */
+  setRails(workspacePath: string, hidden: { left?: boolean; right?: boolean }, limitMs = 10_000): Promise<boolean> {
+    const tabId = this.tabForWorkspace(workspacePath);
+    const contents = tabId === undefined ? undefined : this.contentsFor(tabId);
+    if (tabId === undefined || contents === undefined) return Promise.resolve(false);
+    return railOrders.order(tabId, contents, hidden, { isSettled: this.pieces.presentation.settledSlotOwner(tabId) === contents.id, limitMs });
+  }
+
   handleAction(action: ChromeSlotAction): void {
     if (!this.pieces.book.hasReachedProduct()) return;
     if (action.slot === 'folder') {
@@ -351,6 +361,7 @@ export class TabHost {
   }
 }
 
+const railOrders = new RailOrders();
 let host: TabHost | undefined;
 
 export function createTabHost(): TabHost {

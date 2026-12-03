@@ -2,7 +2,7 @@ import '../testing/dom.js';
 import { afterEach, beforeEach, describe, expect, it, mock } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { GIT_PILL_SHIPPED_DEFAULTS, type ChromeSlotsPush } from '@studio/events';
+import { GIT_PILL_SHIPPED_DEFAULTS, type ChromeSlotAction, type ChromeSlotsPush } from '@studio/events';
 import { useAgentStore } from '../agent/store.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { useGitStatusStore } from '../git-status/store.js';
@@ -26,6 +26,7 @@ const ignore = (): void => {};
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 let pushes: ChromeSlotsPush[];
+let forward: (action: ChromeSlotAction) => void;
 
 beforeEach(() => {
   takeComplaints();
@@ -36,7 +37,10 @@ beforeEach(() => {
   useAgentStore.setState({ ...useAgentStore.getInitialState() });
   installBridge({
     chromeSlots: (push) => { pushes.push(push); },
-    onChromeAction: () => ignore,
+    onChromeAction: (listener) => {
+      forward = listener;
+      return ignore;
+    },
     onAgentSession: () => ignore,
     onAgentState: () => ignore,
     onAgentConnection: () => ignore,
@@ -96,5 +100,21 @@ describe('editor bar publication on a live screen', () => {
     expect(pushes.length).toBeGreaterThan(0);
     expect(pushes.every((push) => push.phase === 'thawing')).toBe(true);
     expect(pushes.at(-1)).toMatchObject({ phase: 'thawing', slots: { showFolder: false } });
+  });
+});
+
+describe("main's rail orders", () => {
+  it('leaves an already-hidden rail hidden, where a press would show it (ONL-3492)', async () => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    await act(async () => {
+      root = createRoot(container!);
+      root.render(<EditorBarSlot onExitToProjects={ignore} onConnectGithub={ignore} />);
+    });
+    await act(async () => {
+      forward({ tabId: 'editor-bar-tab', slot: 'rail', side: 'left', hidden: true });
+      forward({ tabId: 'editor-bar-tab', slot: 'rail', side: 'right', hidden: true });
+    });
+    expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: true });
   });
 });

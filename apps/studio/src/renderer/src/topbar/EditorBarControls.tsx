@@ -107,7 +107,8 @@ export function EditorBarSlot({
         return;
       }
       if (action.slot === 'rail') {
-        useCanvasStore.getState().toggleRail(action.side);
+        if (action.hidden === undefined) useCanvasStore.getState().toggleRail(action.side);
+        else useCanvasStore.getState().setRail(action.side, action.hidden);
         return;
       }
       if (worktreePath === undefined) return;

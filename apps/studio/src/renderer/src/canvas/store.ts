@@ -315,6 +315,8 @@ export interface CanvasState
   setLeftPanelView: (view: LeftPanelView) => void;
   /** Also ends a standing `chromeHidden`: from canvas-alone every rail toggle shows a rail. */
   toggleRail: (side: 'left' | 'right') => void;
+  /** Main's order rather than a press: it sets the rail in Design and in Preview alike, so leaving either mode keeps it as ordered (ONL-3492). */
+  setRail: (side: 'left' | 'right', hidden: boolean) => void;
   toggleChrome: () => void;
 
   /** Call before the editor surface commits: React Flow reads `defaultViewport` at init only. `pageId` is the page that camera belongs to (ONL-2488). */
@@ -604,6 +606,13 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
             chromeHidden: false,
           },
     );
+  },
+  setRail: (side, hidden) => {
+    set((state) => ({
+      hiddenRails: { ...state.hiddenRails, [side]: hidden },
+      previewRails: { ...state.previewRails, [side]: !hidden },
+      chromeHidden: hidden && state.chromeHidden,
+    }));
   },
   toggleChrome: () => {
     set((state) => {

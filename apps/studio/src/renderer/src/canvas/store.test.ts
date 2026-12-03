@@ -3703,6 +3703,30 @@ describe('hiddenRails (ONL-2236)', () => {
     expect(useCanvasStore.getState().hiddenRails).toEqual({ left: false, right: true });
   });
 
+  it('setting a rail flips it only when it is not already where it was asked to be (ONL-3492)', () => {
+    useCanvasStore.setState({ mode: 'design', hiddenRails: { left: false, right: true } });
+    useCanvasStore.getState().setRail('left', true);
+    useCanvasStore.getState().setRail('right', true);
+    expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: true });
+    useCanvasStore.getState().setRail('left', true);
+    expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: true });
+    useCanvasStore.getState().setRail('right', false);
+    expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: false });
+  });
+
+  it('setting a rail in Preview holds in Design too, so the order outlives the mode (ONL-3492)', () => {
+    useCanvasStore.setState({ mode: 'design', hiddenRails: { left: false, right: false } });
+    useCanvasStore.getState().setMode('interact');
+    useCanvasStore.getState().toggleRail('right');
+    useCanvasStore.getState().setRail('right', true);
+    useCanvasStore.getState().setRail('left', true);
+    const preview = useCanvasStore.getState();
+    expect([isRailHidden(preview, 'left'), isRailHidden(preview, 'right')]).toEqual([true, true]);
+    useCanvasStore.getState().setMode('design');
+    const design = useCanvasStore.getState();
+    expect([isRailHidden(design, 'left'), isRailHidden(design, 'right')]).toEqual([true, true]);
+  });
+
   it('hiding both rails by hand is a panel statement, never the chord', () => {
     useCanvasStore.getState().toggleRail('left');
     useCanvasStore.getState().toggleRail('right');
