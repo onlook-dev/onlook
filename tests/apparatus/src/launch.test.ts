@@ -198,6 +198,12 @@ describe('a launch', () => {
     expect(readdirSync(launch.processEnv['CODEX_HOME']!)).toEqual([]);
   });
 
+  it('points agent app setup at an empty home under the state root, never the runner’s apps', () => {
+    const { root, launch } = plan();
+    expect(launch.processEnv['STUDIO_AGENT_APPS_HOME']).toBe(join(root, 'state', 'agent-apps-home'));
+    expect(readdirSync(launch.processEnv['STUDIO_AGENT_APPS_HOME']!)).toEqual([]);
+  });
+
   it('opts a deliberate Codex drive into the machine’s Codex home: the runner’s named one, or ~/.codex when none is named', () => {
     expect(plan({ env: machineCodexHome() }).launch.processEnv['CODEX_HOME']).toBe('/runner/codex');
     delete process.env['CODEX_HOME'];

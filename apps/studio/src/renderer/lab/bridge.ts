@@ -1,4 +1,5 @@
 import {
+  AGENT_APP_IDS,
   APP_COMMAND_ORDER,
   CHANNELS,
   type BridgeOf,
@@ -250,6 +251,9 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   machineChooseFolder: async () => 'unavailable',
   machineInstallTools: async () => 'unsupported',
   machineOpenHelp: async () => false,
+  agentAppsList: async () => AGENT_APP_IDS.map((id) => ({ id, isInstalled: id !== 'antigravity', entry: 'none' as const, ...(id === 'antigravity' ? { blocker: 'not-installed' as const } : {}) })),
+  agentAppsConnect: async ({ id }) => ({ ok: true, row: { id, isInstalled: true, entry: 'current' } }),
+  agentAppsRemove: async (id) => ({ ok: true, row: { id, isInstalled: true, entry: 'none' } }),
   onboardingComplete: async () => {},
 
   updateStatus: async () => IDLE_UPDATE_STATE,
