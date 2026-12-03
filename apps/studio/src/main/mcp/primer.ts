@@ -19,10 +19,10 @@ const DETAILS = `More on how Onlook works:
 - Each open Project has a tab, at most ${String(MAX_PROJECT_TABS)} at once. A canvas tool opens its Project's tab when it isn't open, and says so in its reply. At the limit it refuses and lists the open tabs; close_tabs closes tabs, leaving the Project, its folder and its canvas as they were, and open_project opens one again.
 - close_tabs leaves a tab open when closing it would lose something the person can see, such as code they have not saved or a running Onlook Agent turn, and says which.
 - Onlook's own agent, the Onlook Agent, works in some of these Projects through Project Chat. Your calls and its calls land on the same canvas.
-- A canvas has pages. list_pages lists them; list_frames lists the objects on one page and says where each sits. Frames are placed in canvas coordinates: x grows right and y grows down.
+- A canvas has pages. list_pages lists them; list_frames lists the objects on every page, or on one page given its page_id, and says where each sits. Frames are placed in canvas coordinates: x grows right and y grows down.
 - create_image puts a picture on the canvas from a file inside the Project's folder.
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
-- Project setup, Artifacts, renaming a Project and opening a new Project tab are not offered to outside agents.`;
+- Project setup, Artifacts, renaming a Project and making a new Project are not offered to outside agents.`;
 
 export function guideText(): string {
   return `${PRIMER}\n\n${DETAILS}`;

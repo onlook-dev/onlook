@@ -941,7 +941,7 @@ Offer the user the changes you recommend for this page, as cards they can choose
 
 ## list_frames
 
-List every object on the Onlook canvas: its \`kind\` — "browser" for a frame, "text" for words written on the canvas, "image" for a picture beside them — with id, name, position and size, the canvas page it is on, and its stack rank within that canvas page (0 is the back-most object on it; higher paints on top). A frame also reports the address it is homed at, where it has actually navigated to, whether it loaded, its title, any console output since you last looked, and a \`pageError\` whenever it is showing something other than the site. A \`pageError\` carries the dev server's error screen — its message, and the file when the screen names one — or says the frame rendered nothing at all, or that it could not be read. It is read from the frame’s page itself each time this tool is called, not accumulated, so it disappears on its own once the frame renders again. A frame that loaded reports no \`pageError\` at all when the site is fine. A text object reports its words, a picture its description. Every canvas page is reported, including the ones the user is not looking at; pass page_id to narrow it to one. A canvas page holding nothing appears here not at all — list_pages is what reports the pages themselves. Call this before any other canvas tool, and again after changing the code — it is how you SEE what the user sees, rather than assuming an edit worked.
+List every object on the Onlook canvas: its \`kind\` — "browser" for a frame, "text" for words written on the canvas, "image" for a picture beside them, "artifact" for an Artifact, "section" for a named area that groups the objects inside it — with id, name, position and size, the canvas page it is on, and its stack rank within that canvas page (0 is the back-most object on it; higher paints on top). A frame also reports the address it is homed at, where it has actually navigated to, whether it loaded, its title, any console output since you last looked, and a \`pageError\` whenever it is showing something other than the site. A \`pageError\` carries the dev server's error screen — its message, and the file when the screen names one — or says the frame rendered nothing at all, or that it could not be read. It is read from the frame’s page itself each time this tool is called, not accumulated, so it disappears on its own once the frame renders again. A frame that loaded reports no \`pageError\` at all when the site is fine. A text object reports its words, a picture its description. Every canvas page is reported, including the ones the user is not looking at; pass page_id to narrow it to one. A canvas page holding nothing appears here not at all — list_pages is what reports the pages themselves. Call this before any other canvas tool, and again after changing the code — it is how you SEE what the user sees, rather than assuming an edit worked.
 
 {
   "type": "object",
@@ -1194,21 +1194,25 @@ Add a named section behind objects on the canvas. Enclose frames and artifacts t
       "description": "The section name, for example Venue tile explorations."
     },
     "x": {
-      "type": "number"
+      "type": "number",
+      "description": "Canvas x of the section’s left edge."
     },
     "y": {
-      "type": "number"
+      "type": "number",
+      "description": "Canvas y of its top edge."
     },
     "width": {
+      "description": "Width in canvas pixels. Defaults to 960.",
       "type": "number",
       "exclusiveMinimum": 0
     },
     "height": {
+      "description": "Height in canvas pixels. Defaults to 720.",
       "type": "number",
       "exclusiveMinimum": 0
     },
     "page_id": {
-      "description": "The page to put it on, exactly as list_pages reported its id. Omit it and the object lands on the page the user is currently looking at, or — with beside or copy_of — on the page that object lives on. An id naming no page, a divider, or a page other than the anchor’s is refused rather than placed somewhere else.",
+      "description": "The page to put it on, exactly as list_pages reported its id. Omit it and the object lands on the page the user is currently looking at. An id naming no page, or a divider, is refused rather than placed somewhere else.",
       "type": "string",
       "minLength": 1
     }
@@ -1459,7 +1463,7 @@ Write words directly on the Onlook canvas, so the user can read what a frame or 
       ]
     },
     "page_id": {
-      "description": "The page to put it on, exactly as list_pages reported its id. Omit it and the object lands on the page the user is currently looking at, or — with beside or copy_of — on the page that object lives on. An id naming no page, a divider, or a page other than the anchor’s is refused rather than placed somewhere else.",
+      "description": "The page to put it on, exactly as list_pages reported its id. Omit it and the object lands on the page the user is currently looking at, or — with beside — on the page that object lives on. An id naming no page, a divider, or a page other than the anchor’s is refused rather than placed somewhere else.",
       "type": "string",
       "minLength": 1
     }
@@ -1541,7 +1545,7 @@ Put a picture on the Onlook canvas from a file on this machine, so it sits besid
       ]
     },
     "page_id": {
-      "description": "The page to put it on, exactly as list_pages reported its id. Omit it and the object lands on the page the user is currently looking at, or — with beside or copy_of — on the page that object lives on. An id naming no page, a divider, or a page other than the anchor’s is refused rather than placed somewhere else.",
+      "description": "The page to put it on, exactly as list_pages reported its id. Omit it and the object lands on the page the user is currently looking at, or — with beside — on the page that object lives on. An id naming no page, a divider, or a page other than the anchor’s is refused rather than placed somewhere else.",
       "type": "string",
       "minLength": 1
     }

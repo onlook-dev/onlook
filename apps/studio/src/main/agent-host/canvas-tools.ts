@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { quoteBriefWords, quoteLiftWords } from '../../instructions/frame-quote.js';
 import { frameShownWords } from '../../instructions/frame-shown.js';
 import {
+  CANVAS_SECTION_DEFAULT_BOX,
   CANVAS_TEXT_SIZES,
   FRAME_QUOTE_MAX_LENGTH,
   MAX_CANVAS_OPS_PER_REQUEST,
@@ -257,15 +258,18 @@ const pageIdArg = z
   .min(1)
   .describe('The page id, exactly as list_pages reported it.');
 
-const landingPageArg = z
+const landingPageArg = (anchors?: 'beside' | 'beside or copy_of') => z
   .string()
   .min(1)
   .optional()
   .describe(
     'The page to put it on, exactly as list_pages reported its id. Omit it and the object lands ' +
-      'on the page the user is currently looking at, or — with beside or copy_of — on the page ' +
-      'that object lives on. An id naming no page, a divider, or a page other than the anchor’s ' +
-      'is refused rather than placed somewhere else.',
+      'on the page the user is currently looking at' +
+      (anchors === undefined
+        ? '. An id naming no page, or a divider, is refused rather than placed somewhere else.'
+        : `, or — with ${anchors} — on the page ` +
+          'that object lives on. An id naming no page, a divider, or a page other than the anchor’s ' +
+          'is refused rather than placed somewhere else.'),
   );
 
 const reportedGroup = (outcome: FramesOutcome, did: string): ReturnType<typeof text> =>
@@ -305,7 +309,8 @@ export function listFramesTool(onListFrames: CanvasToolSinks['onListFrames']): L
   return tool(
     LIST_FRAMES_TOOL_NAME,
     'List every object on the Onlook canvas: its `kind` — "browser" for a frame, "text" for ' +
-      'words written on the canvas, "image" for a picture beside them — with id, name, position ' +
+      'words written on the canvas, "image" for a picture beside them, "artifact" for an Artifact, ' +
+      '"section" for a named area that groups the objects inside it — with id, name, position ' +
       'and size, the canvas page it is on, and its stack rank within that canvas page (0 is the ' +
       'back-most object on it; higher paints on top). A frame also reports the address it is ' +
       'homed at, where it has actually navigated to, whether it loaded, its title, any console ' +
@@ -614,7 +619,7 @@ const createFrameSchema = {
   y: z.number().optional().describe('Canvas y. Only used when x is given too.'),
   beside: besideArg,
   side: sideArg,
-  page_id: landingPageArg,
+  page_id: landingPageArg('beside or copy_of'),
 };
 
 const quoteArg = (liftsAtTurnEnd: boolean) => z
@@ -632,11 +637,21 @@ const quoteArg = (liftsAtTurnEnd: boolean) => z
 
 const createSectionSchema = {
   name: z.string().min(1).describe('The section name, for example Venue tile explorations.'),
-  x: z.number().finite(),
-  y: z.number().finite(),
-  width: z.number().finite().positive().optional(),
-  height: z.number().finite().positive().optional(),
-  page_id: landingPageArg,
+  x: z.number().finite().describe('Canvas x of the section’s left edge.'),
+  y: z.number().finite().describe('Canvas y of its top edge.'),
+  width: z
+    .number()
+    .finite()
+    .positive()
+    .optional()
+    .describe(`Width in canvas pixels. Defaults to ${String(CANVAS_SECTION_DEFAULT_BOX.width)}.`),
+  height: z
+    .number()
+    .finite()
+    .positive()
+    .optional()
+    .describe(`Height in canvas pixels. Defaults to ${String(CANVAS_SECTION_DEFAULT_BOX.height)}.`),
+  page_id: landingPageArg(),
 };
 
 export function createSectionTool(onCreateFrame: CanvasToolSinks['onCreateFrame']): SdkMcpToolDefinition<typeof createSectionSchema> {
@@ -1002,7 +1017,7 @@ const createTextSchema = {
   y: z.number().optional().describe('Canvas y. Only used when x is given too.'),
   beside: besideArg,
   side: sideArg,
-  page_id: landingPageArg,
+  page_id: landingPageArg('beside'),
 };
 
 export type CreateTextTool = SdkMcpToolDefinition<typeof createTextSchema>;
@@ -1102,20 +1117,31 @@ const createImageSchema = {
   y: z.number().optional().describe('Canvas y. Only used when x is given too.'),
   beside: besideArg,
   side: sideArg,
-  page_id: landingPageArg,
+  page_id: landingPageArg('beside'),
 };
+
+const insideProjectPathArg = z
+  .string()
+  .min(1)
+  .describe(
+    'A path to an image file inside the Project’s folder — absolute, or relative to that folder. ' +
+      'PNG, JPEG, GIF or WebP. To use a picture from anywhere else, copy it into the folder first.',
+  );
 
 export type CreateImageTool = SdkMcpToolDefinition<typeof createImageSchema>;
 
-export function createImageTool(onCreateImage: CanvasToolSinks['onCreateImage']): CreateImageTool {
+export function createImageTool(onCreateImage: CanvasToolSinks['onCreateImage'], inProjectChat = true): CreateImageTool {
   return tool(
     CREATE_IMAGE_TOOL_NAME,
-    'Put a picture on the Onlook canvas from a file on this machine, so it sits beside the ' +
+    `Put a picture on the Onlook canvas from a file ${inProjectChat ? 'on this machine' : 'inside the Project’s folder'}, so it sits beside the ` +
       'frames as reference — a mockup, an exported design, a screenshot you were pointed at. ' +
       'Onlook copies the bytes into its own store; the file is left where it is and the user’s ' +
-      'code is untouched. Prefer beside to put it next to the frame it refers to. A file that ' +
-      'cannot be read, or that is not an image Onlook accepts, is refused and adds nothing.',
-    createImageSchema,
+      'code is untouched. Prefer beside to put it next to the frame it refers to. ' +
+      (inProjectChat
+        ? 'A file that cannot be read, or that is not an image Onlook accepts, is refused and adds nothing.'
+        : 'A file outside the Project, one that cannot be read, or one that is not an image Onlook ' +
+          'accepts is refused and adds nothing.'),
+    (inProjectChat ? createImageSchema : { ...createImageSchema, path: insideProjectPathArg }) as typeof createImageSchema,
     async (args) =>
       reported(
         await onCreateImage({

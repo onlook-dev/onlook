@@ -708,7 +708,7 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
     [REORDER_FRAME_TOOL_NAME]: reorderFrameTool(sinks.onReorderFrame) as never,
     [CREATE_TEXT_TOOL_NAME]: createTextTool(sinks.onCreateText) as never,
     [SET_TEXT_TOOL_NAME]: setTextTool(sinks.onSetText) as never,
-    [CREATE_IMAGE_TOOL_NAME]: createImageTool(sinks.onCreateImage) as never,
+    [CREATE_IMAGE_TOOL_NAME]: createImageTool(sinks.onCreateImage, inProjectChat) as never,
     [REMOVE_FRAME_TOOL_NAME]: removeFrameTool(sinks.onRemoveFrame) as never,
     [REMOVE_FRAMES_TOOL_NAME]: removeFramesTool(sinks.onRemoveFrames) as never,
     [EVALUATE_IN_FRAME_TOOL_NAME]: evaluateInFrameTool(sinks.onEvaluateInFrame, inProjectChat) as never,

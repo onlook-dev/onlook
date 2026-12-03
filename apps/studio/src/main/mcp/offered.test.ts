@@ -54,5 +54,22 @@ describe('what the outside tools say', () => {
         delete process.env['STUDIO_FLAGS'];
       }
     });
+
+    it(`describes every argument, and names only arguments the tool itself takes (${flags})`, () => {
+      process.env['STUDIO_FLAGS'] = flags;
+      try {
+        const tools = studioToolDefinitions(inertToolSinks(), false).filter((tool) => isOfferedTool(tool.name));
+        const argNames = new Set(tools.flatMap((tool) => Object.keys(tool.inputSchema as object)).filter((arg) => arg.includes('_')));
+        for (const tool of tools) {
+          const shape = tool.inputSchema as Record<string, { description?: string }>;
+          const words = [tool.description, ...Object.values(shape).map((field) => field.description ?? '')].join(' ');
+          const undescribed = Object.keys(shape).filter((arg) => !shape[arg]?.description);
+          const foreign = [...argNames].filter((arg) => !(arg in shape) && new RegExp(`\\b${arg}\\b`).test(words));
+          expect({ tool: tool.name, undescribed, foreign }).toEqual({ tool: tool.name, undescribed: [], foreign: [] });
+        }
+      } finally {
+        delete process.env['STUDIO_FLAGS'];
+      }
+    });
   }
 });
