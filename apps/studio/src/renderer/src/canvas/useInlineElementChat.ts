@@ -7,7 +7,7 @@ import { submitChatPrompt, type ChatSubmitResult } from '../chat/submitRegistry.
 import { t } from '@studio/i18n';
 import { isInteractiveTarget } from '../shortcuts/isInteractiveTarget.js';
 import { useLatestRef } from '../useLatestRef.js';
-import { telemetryProjectFields } from '../workspace/store.js';
+import { isInPlaceNow, telemetryProjectFields } from '../workspace/store.js';
 import { isPickerLive } from './frame/geometry.js';
 import { frameRecoveryUrl } from './model.js';
 import {
@@ -428,7 +428,7 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
           prev.elementSelections.map((selection) => selection.evidence.id),
           state.elementSelections.map((selection) => selection.evidence.id),
         );
-        if (anchorId === null) return;
+        if (anchorId === null || isInPlaceNow()) return;
         if (!opensInlineChat({ ...state, openAnchorId: state.inlineChat?.anchorId ?? null }, anchorId))
           return;
         const opened = inlineChatReducer(state.inlineChat, { type: 'opened', anchorId, entry: entryRef.current });
@@ -471,7 +471,7 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
         ...state,
         nodeKind: (id) => state.doc?.nodes[id]?.kind,
       });
-      if (opensNodeChatOnKey(key, target)) {
+      if (opensNodeChatOnKey(key, target) && !isInPlaceNow()) {
         event.preventDefault();
         const frame = state.overlay[target];
         const recoveryUrl = frame === undefined ? '' : frameRecoveryUrl(frame);

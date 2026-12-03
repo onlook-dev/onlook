@@ -20,6 +20,7 @@
   "canvas.run.preview.start": "Run your app",
   "canvas.run.preview.start.everywhere": "Run your app\nin every browser",
   "canvas.run.preview.stop": "Stop your app",
+  "canvas.run.preview.ownServer": "Your agent runs this app's server\nOnlook shows what it serves",
   "canvas.tool.text.sample": "Inspiration",
   "canvas.tool.image.sample": "Screenshot.png",
   "canvas.tool.text": "Text",

@@ -42,6 +42,8 @@ import { useTipsShortcut } from './tips/TipsButton.js';
 import { useTipMoments } from './tips/moment.js';
 import { useShortcut } from './shortcuts/index.js';
 import { LAYER } from './overlay/layers.js';
+import { useFlag } from './flags/store.js';
+import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
 
 const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
@@ -63,6 +65,8 @@ export function App({
   const mode = useCanvasStore((state) => state.mode);
   const isInteract = mode === 'interact';
   const isExportOpen = useExportPanel((state) => state.isOpen);
+  const inPlaceChat = useFlag('in-place-chat');
+  const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
 
   /* Two ids for one behaviour: the registry is keyed by binding, so its
      conflict guard sees each combo. */
@@ -253,7 +257,7 @@ export function App({
             <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
               {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
               <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                <ChatSurface />
+                {isChatOff ? null : <ChatSurface />}
               </div>
               <ExportPanel />
             </div>

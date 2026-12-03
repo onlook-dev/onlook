@@ -56,6 +56,10 @@ export interface CanvasToolbarProps {
   hasSectionTool?: boolean;
   /** Off while an import's setup runs: the Left Rail's foot says where it is (ONL-2961). */
   hasRunControl?: boolean;
+  /** Only the Onlook Agent fills an Artifact, so a Project shown in place has no Artifact tool (ONL-3462). */
+  hasArtifactTool?: boolean;
+  /** Why Start can do nothing, said in its preview: a Project shown in place runs its own server (ONL-3462). */
+  isOwnServer?: boolean;
 }
 
 /**
@@ -186,6 +190,8 @@ export function CanvasToolbar({
   hasFrames = true,
   hasSectionTool = false,
   hasRunControl = true,
+  hasArtifactTool = true,
+  isOwnServer = false,
 }: CanvasToolbarProps): React.JSX.Element {
   // Derived once so the variant, the glyph and the label cannot come apart.
   const isRunning = state === 'running';
@@ -221,7 +227,7 @@ export function CanvasToolbar({
       data-tool={tool}
     >
       <span aria-hidden="true" style={FROST} />
-      <ToolPreviewPopover state={preview.state} id={preview.popoverId} running={isEngaged} hasFrames={hasFrames} />
+      <ToolPreviewPopover state={preview.state} id={preview.popoverId} running={isEngaged} hasFrames={hasFrames} isOwnServer={isOwnServer && !isRunEnabled} />
       <ToggleButtonGroup
         label={t('canvas.tools.label')}
         type="single"
@@ -306,7 +312,7 @@ export function CanvasToolbar({
           </span>
           {/* Drawn to a size, so an armed mode like the Window tool rather than the image's
               click-to-place; left of Start, as the Designs section shows (ONL-2568). */}
-          <span data-preview="artifact" style={PREVIEW_SLOT}>
+          {hasArtifactTool && <span data-preview="artifact" style={PREVIEW_SLOT}>
             <ToggleButton
               value="artifact"
               label={t('canvas.tool.artifact')}
@@ -314,7 +320,7 @@ export function CanvasToolbar({
               icon={<GlyphArtifact size={GLYPH} color="inherit" />}
               style={{ height: CONTROL_HEIGHT }}
             />
-          </span>
+          </span>}
         </Collapse>
       </ToggleButtonGroup>
 
