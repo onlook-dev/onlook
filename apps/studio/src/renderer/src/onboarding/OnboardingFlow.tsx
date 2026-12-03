@@ -33,6 +33,11 @@ function reportPassed(screen: OnboardingScreen, choice?: OnboardingImportChoice)
   studio().telemetryEvent({ event: 'onboarding_screen_passed', properties: { screen, ...(choice === undefined ? {} : { choice }) } });
 }
 
+async function chooseWslFolder(openCodebase: (path: string, existing: boolean, wsl: boolean) => Promise<void>): Promise<void> {
+  const result = await studio().pickFolder({ title: t('project.dialog.title'), buttonLabel: t('project.dialog.confirm'), creationSource: 'folder', location: 'wsl' });
+  if (!result.canceled && result.folder?.runtime === 'wsl') await openCodebase(result.folder.path, false, true);
+}
+
 export interface OnboardingFlowProps {
   /** Optional, not defaulted: entered at the import step, a default records a choice nobody made. */
   onComplete: (plan: ReadyPlan, harness?: HarnessId) => void;
@@ -115,19 +120,16 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     [onComplete, onOpenExisting],
   );
 
-  const pickWsl = async (): Promise<void> => {
+  const pickWsl = (): void => {
     if (pickingWsl.current || !machineAllowsWsl(useMachineStore.getState()) || stepRef.current !== 'import' || isCompleted.current || useBlankCreateStore.getState().status.kind !== 'idle') return;
     pickingWsl.current = true;
     setIsPickingWsl(true);
-    try {
-      const result = await studio().pickFolder({ title: t('project.dialog.title'), buttonLabel: t('project.dialog.confirm'), creationSource: 'folder', location: 'wsl' });
-      if (!result.canceled && result.folder?.runtime === 'wsl') await openCodebase(result.folder.path, false, true);
-    } catch (error) {
-      ignoreRefusal('onboarding', 'choose WSL folder')(error);
-    } finally {
-      pickingWsl.current = false;
-      setIsPickingWsl(false);
-    }
+    void chooseWslFolder(openCodebase)
+      .catch(ignoreRefusal('onboarding', 'choose WSL folder'))
+      .finally(() => {
+        pickingWsl.current = false;
+        setIsPickingWsl(false);
+      });
   };
 
   const createBlank = (): void => {
@@ -170,7 +172,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     }}
       onCreateBlank={createBlank}
       isCreatingBlank={isCreatingBlank}
-      onPickWsl={() => { void pickWsl(); }}
+      onPickWsl={pickWsl}
       isPickingWsl={isPickingWsl}
       onBack={() => { setStep('agent'); }} />
   ) : step === 'agent' ? (

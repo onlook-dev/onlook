@@ -2,8 +2,9 @@ import '../testing/dom.js';
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { PickFolderResult } from '@studio/events';
 import { takeComplaints } from '../testing/dom.js';
-import { installBridge } from '../testing/bridge.js';
+import { deferred, installBridge } from '../testing/bridge.js';
 import { seedFlags } from '../flags/store.js';
 import { OnboardingFlow } from './OnboardingFlow.js';
 import { useMachineStore } from './machine-store.js';
@@ -119,6 +120,39 @@ test('Windows onboarding can select WSL when only host Git is missing, and shows
   expect(requests).toEqual([expect.objectContaining({ location: 'wsl', creationSource: 'folder' })]);
   expect(planned).toEqual([path]);
   expect(document.querySelector('[data-testid="workspace-refused"]')).not.toBeNull();
+});
+
+test('WSL picker prevents concurrent picks and clears its busy state after rejection and cancellation', async () => {
+  const first = deferred<PickFolderResult>();
+  const second = deferred<PickFolderResult>();
+  let picks = 0;
+  seedFlags({ 'machine-check': true });
+  installBridge({
+    telemetryEvent: () => {},
+    machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause: 'git_not_found' }], platform: 'windows', canChooseFolder: false, canChooseWslFolder: true }),
+    pickFolder: () => {
+      picks++;
+      return picks === 1 ? first.promise : second.promise;
+    },
+  });
+  const view = await renderFirstProject();
+  const wsl = view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-wsl"]');
+  const blank = view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-blank"]');
+  await act(async () => { wsl?.click(); wsl?.click(); });
+  expect(picks).toBe(1);
+  expect(wsl?.disabled).toBe(true);
+  expect(blank?.disabled).toBe(true);
+
+  await act(async () => { first.refuse(new Error('folder chooser unavailable')); });
+  expect(wsl?.disabled).toBe(false);
+  expect(blank?.disabled).toBe(false);
+
+  await act(async () => { wsl?.click(); });
+  expect(picks).toBe(2);
+  expect(wsl?.disabled).toBe(true);
+  await act(async () => { second.settle({ canceled: true }); });
+  expect(wsl?.disabled).toBe(false);
+  expect(blank?.disabled).toBe(false);
 });
 
 test('WSL onboarding does not bypass other machine failures or disabled WSL support', async () => {
