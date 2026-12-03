@@ -133,6 +133,21 @@ export interface NextTaskPictures {
   isSettled: (clip: string) => boolean;
 }
 
+function ComposerText({ value, synchronize, children }: { value: string; synchronize: (value: string) => void; children: (text: string) => ReactNode }): ReactNode {
+  useEffect(() => synchronize(value), [value, synchronize]);
+  return children(value);
+}
+
+function ComposerSlot({ value, render, synchronize, children }: {
+  value: string;
+  render: ChatPanelProps['composerValueSlot'];
+  synchronize: (value: string) => void;
+  children: (text: string) => ReactNode;
+}): ReactNode {
+  const show = (text: string): ReactNode => <ComposerText value={text} synchronize={synchronize}>{children}</ComposerText>;
+  return render ? render(show) : show(value);
+}
+
 export interface ChatPanelProps {
   state: SessionState;
   /** Additive beside the turn timer — absent when idle (ONL-2194). */
@@ -151,6 +166,7 @@ export interface ChatPanelProps {
   strings: ChatStrings;
   /** Controlled composer. The app owns the value; this renders it. */
   composerValue: string;
+  composerValueSlot?: (render: (value: string) => ReactNode) => ReactNode;
   onComposerChange: (value: string) => void;
   onComposerKeyDown?: (event: KeyboardEvent) => boolean;
   /** Without `onAction` the action sends; with one it stays pressable while the composer is disabled. */
@@ -482,6 +498,7 @@ export function ChatPanel({
   connectionRemedyBusy,
   strings,
   composerValue,
+  composerValueSlot,
   onComposerChange,
   onComposerKeyDown,
   composerNotice,
@@ -585,14 +602,14 @@ export function ChatPanel({
   }, [recallHandleRef, finishRecall]);
   const payloadVersion = useRef(composerEditVersion);
   const wasRestoring = useRef(isComposerRestoring);
-  useEffect(() => {
+  const synchronizeRecall = useCallback((text: string): void => {
     if (walk.current && !isComposerRestoring && !wasRestoring.current &&
-      (composerEditVersion !== payloadVersion.current || composerValue !== walk.current.entries[walk.current.index]?.text)) {
+      (composerEditVersion !== payloadVersion.current || text !== walk.current.entries[walk.current.index]?.text)) {
       finishRecall('edit');
     }
     payloadVersion.current = composerEditVersion;
     wasRestoring.current = isComposerRestoring;
-  }, [composerValue, composerEditVersion, isComposerRestoring, finishRecall]);
+  }, [composerEditVersion, isComposerRestoring, finishRecall]);
   const isConnected = connectionRemedyBusy === undefined && isComposerConnected(connection.status);
   const verdict = connectionVerdict(connection);
   const [dismissedVerdict, setDismissedVerdict] = useState<string | undefined>(undefined);
@@ -613,8 +630,6 @@ export function ChatPanel({
   const isResting = isEmpty || (welcomeSlot !== undefined && isChatUntouched(state));
   // Astryx 0.1.9's context predicate is text-only; this widened one makes an
   // attached payload a first-class send without forking the library.
-  const isResume = state.interrupted === true && !state.isStreaming && !hasComposerPayload && composerValue.trim() === '' && onResume !== undefined;
-  const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || canSubmitComposer(isConnected, composerValue, hasComposerPayload));
   /* `paused` and `baseAt` do not move with the clock, so the row's own tick stays the only timer. */
   const turn = turnElapsed(state, Date.now());
   const isQuestionOpen = state.awaitingApproval.some((call) => asksQuestion(call.permission?.questions));
@@ -949,6 +964,10 @@ export function ChatPanel({
           <div style={{ padding: 'var(--spacing-3)', paddingBlockEnd: 0 }} data-testid="chat-sign-in-slot" data-placement={signInPlacement}>{signInSlot}</div>
         ) : null}
         <div data-testid="chat-composer-box" style={{ position: 'relative' }}>
+        <ComposerSlot render={composerValueSlot} value={composerValue} synchronize={synchronizeRecall}>{(composerValue) => {
+          const isResume = state.interrupted === true && !state.isStreaming && !hasComposerPayload && composerValue.trim() === '' && onResume !== undefined;
+          const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || canSubmitComposer(isConnected, composerValue, hasComposerPayload));
+          return (
         <ChatComposer
           {...(composerRootRef ? { ref: composerRootRef } : {})}
           value={composerValue}
@@ -1131,6 +1150,8 @@ export function ChatPanel({
           // empty slot suppresses Astryx's default without duplicating it.
           sendButton={<></>}
         />
+          );
+        }}</ComposerSlot>
         {standingNotice === undefined || signInNotice ? null : (
           <ComposerNotice
             testId="chat-error-notice"

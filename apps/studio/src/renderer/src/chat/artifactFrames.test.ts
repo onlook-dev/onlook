@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
-import type { ArtifactNode, BrowserNode, TextNode } from '@studio/events';
+import type { ArtifactNode, BrowserNode, CanvasDoc, TextNode } from '@studio/events';
 import { defaultTextBox } from '@studio/events';
 import { artifactTag } from '../nodeLabel.js';
 import type { StringKey, StringParams } from '@studio/i18n';
-import { artifactFrameNames } from './artifactFrames.js';
+import { artifactFrameNames, createChatCanvasSelector } from './artifactFrames.js';
 
 /** The catalog's own value is not the subject here; a chip's label is, so a key names itself and keeps its params. */
 const translate = (key: StringKey, params?: StringParams): string =>
@@ -61,6 +61,23 @@ function artifact(
 }
 
 describe('which transcript chips wear the artifact treatment', () => {
+  it('caches canvas labels on store writes and keeps irrelevant document edits out of chat', () => {
+    let traversals = 0;
+    const nodes = new Proxy({ first: frame('first', 'page', 'http://localhost:3000') }, {
+      ownKeys: (target) => { traversals += 1; return Reflect.ownKeys(target); },
+    });
+    const doc: CanvasDoc = { schemaVersion: 1, docId: 'canvas', revision: 0, pages: {}, nodes };
+    const select = createChatCanvasSelector(translate, new Map());
+    const state = { doc, selectedNodeIds: [] as string[] };
+    const initial = select(state);
+    expect(traversals).toBe(1);
+    expect(select({ ...state })).toBe(initial);
+    expect(traversals).toBe(1);
+    expect(select({ ...state, doc: { ...doc, revision: 1 } })).toBe(initial);
+    expect(traversals).toBe(2);
+    expect(select({ ...state, doc: { ...doc, nodes: { ...nodes, sketch: artifact('sketch', 'page') } } })).not.toBe(initial);
+  });
+
   it('names an artifact on a page the canvas is not showing', () => {
     const nodes = [frame('here', 'pg_a', 'http://localhost:3000/'), artifact('there', 'pg_b')];
 

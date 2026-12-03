@@ -58,10 +58,12 @@ mock.module('../canvas/artifact/ArtifactChipPreview.js', () => ({
 }));
 
 let panel: chatUi.ChatPanelProps | undefined;
+let panelRenders = 0;
 const RealChatPanel = chatUi.ChatPanel;
 mock.module('@studio/chat-ui', () => ({
   ...chatUi,
   ChatPanel: (props: chatUi.ChatPanelProps) => {
+    panelRenders += 1;
     panel = props;
     return <RealChatPanel {...props} />;
   },
@@ -70,6 +72,7 @@ mock.module('@studio/chat-ui', () => ({
 const listen = () => () => {};
 const pending = () => new Promise<never>(() => {});
 installBridge({
+  onDraftFlushRequested: listen,
   onAgentWorkingFrames: listen,
   draftState: pending,
   onChatFocus: listen,
@@ -107,6 +110,7 @@ async function mountSwitchDraft() {
     return ref ? { bytes: new Uint8Array([1, 2, 3, 4, 5]), mediaType: ref.mediaType } : null;
   });
   installBridge({
+    onDraftFlushRequested: listen,
     onAgentWorkingFrames: listen, onChatFocus: listen,
     draftState: async ({ cwd }) => cwd === '/project' ? draft : { text: 'Other project draft', images: [] },
     draftSave: () => {}, attachmentBytes,
@@ -526,6 +530,7 @@ describe('ChatRegion', () => {
       return { accepted: true };
     };
     installBridge({
+      onDraftFlushRequested: listen,
       onAgentWorkingFrames: listen,
       draftState: pending,
       onChatFocus: listen,
@@ -551,7 +556,7 @@ describe('ChatRegion', () => {
       container.remove();
       session.connection = { status: 'ok' };
       useAgentSetupStore.setState(previousSetup);
-      installBridge({ onAgentWorkingFrames: listen, draftState: pending, onChatFocus: listen });
+      installBridge({ onDraftFlushRequested: listen, onAgentWorkingFrames: listen, draftState: pending, onChatFocus: listen });
       previewRenders = 0;
     }
   });
@@ -565,6 +570,7 @@ describe('ChatRegion', () => {
     session.connection = { status: 'unauthenticated', harness: 'codex' };
     useAgentSetupStore.setState({ codex: { status: 'idle' }, codexSignInAttempted: false });
     installBridge({
+      onDraftFlushRequested: listen,
       onAgentWorkingFrames: listen,
       draftState: pending,
       onChatFocus: listen,
@@ -590,7 +596,7 @@ describe('ChatRegion', () => {
       session.connection = { status: 'ok' };
       useWorkspaceStore.setState({ session: { kind: 'none' } });
       useAgentSetupStore.setState(previousSetup);
-      installBridge({ onAgentWorkingFrames: listen, draftState: pending, onChatFocus: listen });
+      installBridge({ onDraftFlushRequested: listen, onAgentWorkingFrames: listen, draftState: pending, onChatFocus: listen });
       previewRenders = 0;
     }
   });
@@ -607,7 +613,11 @@ describe('ChatRegion', () => {
 
     previewRenders = 0;
     await act(async () => { panel?.onComposerChange('a'); });
+    panelRenders = 0;
     await act(async () => { panel?.onComposerChange('ab'); });
+    await act(async () => { panel?.onComposerChange('abc'); });
+    expect(panelRenders).toBe(0);
+    expect(container.querySelector('[data-testid="chat-composer"] [role="textbox"]')?.textContent).toBe('abc');
     expect(previewRenders).toBe(0);
     await act(async () => { root.unmount(); });
   });
