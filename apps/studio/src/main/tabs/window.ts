@@ -40,6 +40,7 @@ export interface TabWindowEvents {
   /** The rectangle every Tab view fills was worked out again. */
   laidOut(body: Electron.Rectangle): void;
   closed(): void;
+  flushDrafts(): Promise<void>;
 }
 
 /** The window and its band: built, sized and remembered here, and the place every Tab view is attached to. */
@@ -53,6 +54,7 @@ export class TabWindow {
   private bodyBounds: Electron.Rectangle = { x: 0, y: WINDOW_BAR_HEIGHT, width: 0, height: 0 };
   private captionFill: string | undefined;
   private isQuitting = false;
+  private closePhase: 'open' | 'flushing' | 'approved' = 'open';
 
   constructor(events: TabWindowEvents) {
     this.events = events;
@@ -110,9 +112,15 @@ export class TabWindow {
     this.window.on('maximize', () => this.remember());
     this.window.on('unmaximize', () => this.remember());
     this.window.on('close', (event) => {
-      if (!isMac() || this.isQuitting) return;
+      if (this.isQuitting || this.closePhase === 'approved') return;
       event.preventDefault();
-      this.window.hide();
+      if (isMac()) { this.window.hide(); return; }
+      if (this.closePhase === 'flushing') return;
+      this.closePhase = 'flushing';
+      void this.events.flushDrafts().finally(() => {
+        this.closePhase = 'approved';
+        if (!this.window.isDestroyed()) this.window.close();
+      });
     });
     this.window.once('closed', () => this.events.closed());
     // No view exists yet, so there is nobody to tell.
