@@ -153,4 +153,36 @@ describe('the agent cursor on the canvas', () => {
     expect(camera().zoom).toBe(1);
     expect(onScreen(camera(), FRAME.outer)).toBe(true);
   });
+
+  test('after the view changes page, the cursor comes in from the edge instead of travelling from the old page', () => {
+    const { engine, run, tipAt } = rig({ following: true });
+    engine.apply(at(1));
+    run(2_000);
+    engine.enterFresh();
+    engine.apply(at(2));
+    run(16);
+    const first = tipAt()!;
+    expect(first.x <= 20 || first.x >= 1180 || first.y <= 20 || first.y >= 780).toBe(true);
+  });
+
+  test('a person zoomed far in still sees each object the agent moves to, and the view never zooms in further', () => {
+    for (const zoom of [2, 3, 4]) {
+      const { engine, run, camera } = rig({ following: true, camera: { x: -150 * zoom, y: -150 * zoom, zoom } });
+      engine.apply(at(1));
+      run(3_000);
+      engine.apply(at(2, false, 'far'));
+      run(4_000);
+      expect(camera().zoom).toBeLessThanOrEqual(zoom);
+      expect(onScreen(camera(), FAR.outer)).toBe(true);
+    }
+  });
+
+  test('pressing Follow while zoomed far in eases out until the object shows', () => {
+    const { engine, run, camera } = rig({ following: true, camera: { x: -1_000, y: -1_000, zoom: 4 } });
+    engine.apply(at(1));
+    run(3_000);
+    engine.refollow();
+    run(3_000);
+    expect(onScreen(camera(), FRAME.outer)).toBe(true);
+  });
 });

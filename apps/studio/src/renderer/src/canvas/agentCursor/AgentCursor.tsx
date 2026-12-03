@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react';
 import { useReactFlow, useStore as useFlowStore, ViewportPortal } from '@xyflow/react';
+import type { OutsideAgentPresence } from '@studio/events';
 import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
 import { prefersReducedMotion } from '../../reducedMotion.js';
 import { panelCoverNow } from '../panelCover.js';
 import { useCanvasStore } from '../store.js';
 import { createCursorEngine, type CursorEngine } from './engine.js';
-import { boxesOn, currentPageOf, targetOn, visibleView } from './geometry.js';
+import { boxesOn, currentPageOf, followPageOf, targetOn, visibleView } from './geometry.js';
 import { createAgentLine, type AgentLine } from './line.js';
 import { noteCursorGone, noteCursorLanded, receivePresence, resetAgentCursor, useAgentCursorStore } from './store.js';
 import { readView } from './viewReading.js';
@@ -84,9 +85,27 @@ export function AgentCursor(): React.JSX.Element | null {
       setCamera: (camera) => void setViewport(camera, { duration: 0 }),
     });
     engine = made;
-    made.apply(useAgentCursorStore.getState().presence);
+    let pageTurn = 0;
+    const applyPresence = (presence: OutsideAgentPresence | null, following: boolean): void => {
+      const { doc, currentPageId, setCurrentPage } = useCanvasStore.getState();
+      const page = followPageOf(doc, doc === null ? undefined : currentPageOf(doc, currentPageId), presence, following);
+      if (page === null) {
+        made.apply(presence);
+        return;
+      }
+      made.enterFresh();
+      setCurrentPage(page, 'follow');
+      pageTurn += 1;
+      const turn = pageTurn;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (turn === pageTurn) made.apply(useAgentCursorStore.getState().presence);
+        }),
+      );
+    };
+    applyPresence(useAgentCursorStore.getState().presence, useAgentCursorStore.getState().following);
     const off = useAgentCursorStore.subscribe((state, before) => {
-      if (state.presence !== before.presence) made.apply(state.presence);
+      if (state.presence !== before.presence) applyPresence(state.presence, state.following);
       if (state.following && !before.following) made.refollow();
     });
     const offView = studio().onOutsideAgentView((request) => {

@@ -51,6 +51,8 @@ export interface CursorEngine {
   apply: (presence: OutsideAgentPresence | null) => void;
   /** The person pressed Follow: bring the cursor back into their view. */
   refollow: () => void;
+  /** The view moved to another page: the next move enters from the view's edge instead of crossing pages. */
+  enterFresh: () => void;
   /** The arrow's tip in pane px, or null while no cursor shows. */
   tip: () => Point | null;
   isMoving: () => boolean;
@@ -247,6 +249,17 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       carry = null;
       flight = { from: camera, to: goal, startedAt: deps.now(), ms: deps.reduced() ? 0 : travelMs(camera, goal) };
       wake();
+    },
+    enterFresh() {
+      pos = null;
+      last = null;
+      path = [];
+      carry = null;
+      flight = null;
+      leaving = false;
+      move = null;
+      fade = { from: 0, to: 0, startedAt: 0, ms: 0 };
+      paint(deps.now());
     },
     tip: () => (pos === null || leaving ? null : toScreen(deps.camera(), pos)),
     isMoving: () => busy(deps.now()),

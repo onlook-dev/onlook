@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { TabActivation } from './activation.js';
 import { TabBook } from './book.js';
+import { observePersonLeavingTab } from './signals.js';
 import type { TabPresence } from './presence.js';
 import type { TabPresentation } from './presentation.js';
 import type { Owned, Tab } from './tab.js';
@@ -160,4 +161,19 @@ describe('a press on a sleeping Tab', () => {
     expect(book.selectedId).toBe('a');
     expect(busy.idle).toBeDefined();
   });
+
+  it("says when the person leaves a Project's Tab themselves, never when an agent brings another forward", () => {
+    const { book, activation, enter, view } = rig();
+    const left: string[] = [];
+    observePersonLeavingTab((path) => left.push(path));
+    enter({ id: 'a', workspacePath: '/p/a', isWorking: false, view: view(2) });
+    enter({ id: 'b', workspacePath: '/p/b', isWorking: false, view: view(3) });
+    book.select('a');
+    activation.activate('b', 'agent');
+    activation.activate('a', 'click');
+    activation.activate('b', 'hotkey_cycle');
+    observePersonLeavingTab(undefined);
+    expect(left).toEqual(['/p/b', '/p/a']);
+  });
 });
+

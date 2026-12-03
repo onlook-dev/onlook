@@ -457,8 +457,8 @@ export type CanvasPageMethod = (typeof RENDERER_PAGE_METHODS)[number] | 'agent';
 export const RENDERER_PAGE_CREATE_METHODS = ['plus'] as const;
 export type CanvasPageCreateMethod = (typeof RENDERER_PAGE_CREATE_METHODS)[number] | 'agent';
 
-/** `created` is the page the plus just made; `vacated` is the switch a delete or a divider rename forces, where no gesture named a destination. */
-export const CANVAS_PAGE_SWITCH_METHODS = ['click', 'keyboard', 'link', 'created', 'vacated', 'history'] as const;
+/** `created` is the page the plus just made; `vacated` is the switch a delete or a divider rename forces, where no gesture named a destination; `follow` takes a following person to the page an outside agent's cursor moved to. */
+export const CANVAS_PAGE_SWITCH_METHODS = ['click', 'keyboard', 'link', 'created', 'vacated', 'history', 'follow'] as const;
 export type CanvasPageSwitchMethod = (typeof CANVAS_PAGE_SWITCH_METHODS)[number];
 
 export const RENDERER_PAGE_MOVE_METHODS = ['menu'] as const;

@@ -24,7 +24,7 @@ export interface OutsideAgentPresenceEvent {
   following: boolean;
 }
 
-export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape';
+export type OutsideAgentFollowEnd = 'pan' | 'zoom' | 'click' | 'escape' | 'tab';
 
 export type OutsideAgentFollowChange = { following: true } | { following: false; why: OutsideAgentFollowEnd };
 

@@ -5,7 +5,9 @@ import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { on } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
+import { canonicalPath } from '../lib/canonical-path.js';
 import { tabHost } from '../tabs/host.js';
+import { observePersonLeavingTab } from '../tabs/signals.js';
 import { views } from '../tabs/views.js';
 import { createActivity } from './activity.js';
 import { text, type ToolResult } from './blank-projects.js';
@@ -52,8 +54,20 @@ function setFollowing(following: boolean, reason: string): void {
   cursors.resend();
 }
 
+let revealTab: ((cwd: string) => void) | undefined;
+
+/** A following person goes where the agent works: its Project's Tab comes to the front inside Onlook. */
+function followInto(cwd: string): void {
+  if (isFollowing && tabPlaceOf(cwd) === 'behind') revealTab?.(cwd);
+}
+
 /** `reveal` brings a Project's tab to the front inside Onlook, never the window. */
 export function hearFollowChanges(reveal: (cwd: string) => void): void {
+  revealTab = reveal;
+  observePersonLeavingTab((left) => {
+    const key = canonicalPath(left);
+    if (cursors.paths().some((cwd) => canonicalPath(cwd) === key)) setFollowing(false, 'tab');
+  });
   on(IPC_SEND.outsideAgentFollow, (_event, change: OutsideAgentFollowChange | undefined) => {
     if (change === undefined) return;
     setFollowing(change.following, change.following ? 'pill' : change.why);
@@ -77,8 +91,12 @@ export function objectNamedIn(args: Record<string, unknown>): string | undefined
 }
 
 export function touchObject(cwd: string, agent: OutsideAgentName | null, nodeId: string | undefined): void {
-  if (nodeId === undefined) cursors.noteCall(cwd);
-  else cursors.update(cwd, agent, { nodeId });
+  if (nodeId === undefined) {
+    cursors.noteCall(cwd);
+    return;
+  }
+  followInto(cwd);
+  cursors.update(cwd, agent, { nodeId });
 }
 
 async function objectName(cwd: string, nodeId: string): Promise<string | undefined> {
@@ -193,6 +211,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       const selector = args['selector'] as string | undefined;
       const element = selector === undefined ? undefined : elementFound(await access.evaluate(cwd, nodeId, elementProbeScript(selector)));
       if (element !== undefined && !element.found) return text(`${element.why} Onlook did not move your cursor.`, true);
+      followInto(cwd);
       const presence = cursors.update(cwd, agent, {
         nodeId,
         ...(selector === undefined ? {} : { selector }),
@@ -241,6 +260,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       const nodeId = args['frame_id'] as string;
       const name = await objectName(cwd, nodeId);
       if (name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
+      followInto(cwd);
       cursors.update(cwd, agent, { nodeId, fit: true });
       return text(await whatThePersonSees(cwd, nodeId, name));
     }) as never,

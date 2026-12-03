@@ -28,6 +28,8 @@ export interface Presences {
   hasCursor: (cwd: string) => boolean;
   /** Sends every live cursor again, as it stands. */
   resend: () => void;
+  /** The Projects a cursor is on now. */
+  paths: () => string[];
 }
 
 function lineOf(say: string | null): string | null {
@@ -111,6 +113,7 @@ export function createPresences(emit: (cwd: string, presence: OutsideAgentPresen
     leave,
     presenceOf: (cwd) => seats.get(cwd)?.presence,
     hasCursor: (cwd) => (seats.get(cwd)?.presence.target ?? null) !== null,
+    paths: () => [...seats.keys()],
     resend() {
       for (const [cwd, seat] of seats) emit(cwd, seat.presence);
     },
