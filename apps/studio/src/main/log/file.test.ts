@@ -17,6 +17,33 @@ afterAll(() => {
 });
 
 describe('createLogFile', () => {
+  it('coalesces a same-turn logging burst and reuses the open stream for later writes', async () => {
+    const file = createLogFile(dir());
+    const originalWrite = WriteStream.prototype.write;
+    const streams = new Set<WriteStream>();
+    const chunks: string[] = [];
+    const writeSpy = spyOn(WriteStream.prototype, 'write').mockImplementation(function (this: WriteStream, ...args: unknown[]): boolean {
+      streams.add(this);
+      chunks.push(String(args[0]));
+      return Reflect.apply(originalWrite, this, args);
+    });
+    const lines = Array.from({ length: 200 }, (_, index) => `line ${index}\n`);
+    try {
+      for (const line of lines) file.append(line);
+      expect(chunks).toEqual([]);
+      await file.flush();
+      expect(chunks).toEqual([lines.join('')]);
+      file.append('later\n');
+      await file.flush();
+      expect(chunks).toEqual([lines.join(''), 'later\n']);
+      expect(streams.size).toBe(1);
+      expect(readFileSync(file.path, 'utf8')).toBe(`${lines.join('')}later\n`);
+    } finally {
+      writeSpy.mockRestore();
+      await file.close();
+    }
+  });
+
   it('rotates past the cap, keeps the history bound, and the current file starts fresh', async () => {
     const d = dir();
     const file = createLogFile(d, { maxBytes: 100, history: 2 });
