@@ -11,6 +11,7 @@ export * from './home.js';
 export * from './claude-shim/index.js';
 export * from './launch.js';
 export * from './listeners.js';
+export * from './mcp.js';
 export * from './page-instrumentation.js';
 export * from './pointer.js';
 export * from './quick-start.js';
