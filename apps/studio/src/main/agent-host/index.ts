@@ -1170,6 +1170,10 @@ export class AgentHost {
     };
   }
 
+  prepareSession(cwd: string): void {
+    this.idleProcesses.prepare(projectKey(cwd));
+  }
+
   async command(command: ClientCommand, cwd: string | undefined): Promise<AgentCommandAcceptance> {
     if (cwd !== undefined && command.type !== 'session.stop' && command.type !== 'session.start') await this.idleProcesses.resume(projectKey(cwd));
     const session = cwd === undefined ? undefined : this.sessions.get(cwd);

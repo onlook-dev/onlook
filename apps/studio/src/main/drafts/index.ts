@@ -1,4 +1,5 @@
 import { webContents, type WebContents } from 'electron';
+import { isDeepStrictEqual } from 'node:util';
 import { handle, on } from '../ipc/bridge.js';
 import { IPC_EMIT, IPC_INVOKE, IPC_SEND, type ComposerDraft, type IpcPayload } from '@studio/events';
 import { log } from '../log/index.js';
@@ -35,10 +36,14 @@ export async function flushComposerDrafts(contents?: WebContents): Promise<void>
     })));
 }
 
-export function registerDraftsHandlers(): void {
+export function registerDraftsHandlers(onCompose?: (cwd: string) => void): void {
   handle(IPC_INVOKE.draftState, (_project, req): ComposerDraft => readComposerDraft(req.cwd), () => ({ text: '', images: [] }));
   on(IPC_SEND.draftSave, (_project, save) => {
+    const previous = onCompose === undefined ? undefined : readComposerDraft(save.cwd);
     writeComposerDraft(save.cwd, save.draft);
+    if (previous === undefined) return;
+    const current = readComposerDraft(save.cwd);
+    if ((current.text !== '' || current.images.length > 0 || (current.skills?.length ?? 0) > 0 || (current.artifacts?.length ?? 0) > 0) && !isDeepStrictEqual(previous, current)) onCompose?.(save.cwd);
   });
   on(IPC_SEND.draftFlushed, (_project, payload, event) => {
     flushes.acknowledge(event.sender.id, payload?.requestId);

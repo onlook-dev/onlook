@@ -79,6 +79,12 @@ export class IdleProcesses<Process extends IdleProcess> {
     return done;
   }
 
+  prepare(key: string): void {
+    const owner = this.entries.get(key);
+    if (owner?.state.phase !== 'stopped' && owner?.state.phase !== 'stopping') return;
+    void this.resume(key).catch(this.report);
+  }
+
   forget(key: string): void {
     const owner = this.entries.get(key);
     this.entries.delete(key);

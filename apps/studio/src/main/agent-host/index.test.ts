@@ -24,7 +24,9 @@ import {
   makeStateRoot,
   makeWorkspaceRoot,
   restoreWorkspaceRoot,
+  until,
 } from '@studio/fixtures';
+import { readComposerDraft, resetComposerDraftsCache, writeComposerDraft } from '../drafts/state.js';
 import { resetOnboardingCache } from '../onboarding/state.js';
 import { resetSettingsCache, setSettingsHarness } from '../settings/state.js';
 import { setRendererSource } from '../tabs/broadcast.js';
@@ -686,6 +688,49 @@ describe('AgentHost with two live sessions (ONL-2243)', () => {
 });
 
 describe('idle backends retain their conversation', () => {
+  test('preparing a saved session retains its history and unsent draft without sending a prompt', async () => {
+    const [cwd] = registerWorkspaces('idle-prepare', ['project']) as [string];
+    await resetComposerDraftsCache();
+    setProjectHarness(cwd, 'codex');
+    const first = fakeSession(cwd, 'appserver');
+    const history = [row('message.user', cwd, 1, 'saved-user')];
+    for (const event of history) first.push(event);
+    first.session.eventsSince = () => [...first.session.events];
+    const draft = { text: 'An unsent design change', images: [{ id: 'draft-image', mediaType: 'image/png' as const }] };
+    writeComposerDraft(cwd, draft);
+    rememberAppServerThread(cwd, 'saved-prepared-session');
+    writeTranscript(cwd, 'appserver', history);
+    const map = new SessionMap();
+    map.set(first.session);
+    const replacements: ReturnType<typeof fakeSession>[] = [];
+    const host = new AgentHost(false, map, () => {
+      expect(storedAppServerThread(cwd)).toBe('saved-prepared-session');
+      expect(readTranscript(cwd, 'appserver')).toEqual(history);
+      const replacement = fakeSession(cwd, 'appserver');
+      replacements.push(replacement);
+      return replacement.session;
+    }, undefined, undefined, 5);
+    try {
+      await until(async () => first.closed(), Boolean, { what: 'the idle backend to close', limitMs: 2_000, everyMs: 1 });
+      expect(host.snapshot({}, cwd)).toMatchObject({ sessionId: first.session.id, hasUserMessage: true, events: history });
+      expect(host.prepareSession(cwd)).toBeUndefined();
+      host.prepareSession(cwd);
+      await until(async () => replacements[0]?.opened() ?? false, Boolean, { what: 'the prepared backend to open', limitMs: 2_000, everyMs: 1 });
+      expect(replacements).toHaveLength(1);
+      expect(first.prompts).toEqual([]);
+      expect(replacements[0]!.prompts).toEqual([]);
+      expect(storedAppServerThread(cwd)).toBe('saved-prepared-session');
+      expect(readTranscript(cwd, 'appserver')).toEqual(history);
+      expect(readArchivedChats(cwd, 'appserver')).toEqual([]);
+      expect(readComposerDraft(cwd)).toEqual(draft);
+      expect(await host.command({ type: 'prompt', text: draft.text }, cwd)).toEqual({ accepted: true });
+      expect(replacements).toHaveLength(1);
+      expect(replacements[0]!.opens()).toBe(1);
+      expect(replacements[0]!.prompts).toEqual([draft.text]);
+      expect(first.prompts).toEqual([]);
+    } finally { await host.dispose(); await resetComposerDraftsCache(); }
+  });
+
   test('a prompt during idle close preserves snapshots and resumes the saved session exactly once', async () => {
     const [cwd] = registerWorkspaces('idle-resume', ['project']) as [string];
     let finish!: () => void;

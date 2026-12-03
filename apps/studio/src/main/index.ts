@@ -442,7 +442,6 @@ void app.whenReady().then(() => {
   registerPanelsHandlers();
   registerSidebarLayoutHandlers();
   registerCodeHandlers();
-  registerDraftsHandlers();
   stampTipsBaseline(projectCount);
   registerSettingsHandlers();
   registerReportHandlers();
@@ -499,6 +498,7 @@ void app.whenReady().then(() => {
   });
   app.on('did-resign-active', () => gitStatusCadence()?.blurred());
   const agentHost = registerAgentHost({ isDev: is.dev, onClaudeUnauthenticated: recheckClaudeAfterUnauthenticated });
+  registerDraftsHandlers((cwd) => agentHost.prepareSession(cwd));
   // The launch's own checks, and nothing agent-related before the person is signed in with an agent chosen (ONL-3438).
   launchAgentChecks = agentLaunchChecks({
     probe: () => agentHost.probe(),

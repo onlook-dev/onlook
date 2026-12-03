@@ -1,4 +1,4 @@
-import '../testing/dom.js';
+import { stubImageDecoder } from '../testing/dom.js';
 import { afterEach, describe, expect, it, mock } from 'bun:test';
 import { act, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -246,6 +246,45 @@ describe('ChatRegion: send', () => {
 });
 
 describe('ChatRegion: draft restore', () => {
+  it('keeps typed text and an image chip when a replacement session is announced for the same Project', async () => {
+    const restoreDecoder = stubImageDecoder();
+    const image = { id: 'composing-image', mediaType: 'image/png', name: 'layout.png', width: 8, height: 6 } satisfies ChatFileRef;
+    const imageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const send = mock<AgentSessionHandle['send']>(accepted);
+    const prefix = 'Make the header';
+    const suffix = ' warmer';
+    try {
+      const chat = await mount({ session: { send }, bridge: {
+        registerAttachment: async () => ({ ok: true, ref: image }),
+        attachmentBytes: async () => ({ bytes: imageBytes, mediaType: 'image/png' }),
+      } });
+      await chat.type(prefix);
+      await act(async () => panel?.onComposerFiles?.([new File([imageBytes], image.name, { type: image.mediaType })]));
+      expect(panel?.composerAttachments).toEqual([image]);
+      expect(chat.container.querySelectorAll('[data-testid="chat-attachment-chip"]')).toHaveLength(1);
+      expect(chat.container.querySelector('[data-testid="chat-attachment-chip"]')?.textContent).toContain(image.name);
+
+      await chat.set({ sessionCwd: '/project', announcedSessionId: 'chat-replacement', state: { ...emptyState, sessionId: 'chat-replacement' } });
+      expect(panel?.composerValue).toBe(prefix);
+      expect(chat.container.querySelector('[data-testid="chat-composer"] [role="textbox"]')?.textContent).toBe(prefix);
+      expect(panel?.composerAttachments).toEqual([image]);
+      expect(chat.container.querySelectorAll('[data-testid="chat-attachment-chip"]')).toHaveLength(1);
+      expect(chat.container.querySelector('[data-testid="chat-attachment-chip"]')?.textContent).toContain(image.name);
+      expect(send).not.toHaveBeenCalled();
+
+      await chat.type(prefix + suffix);
+      expect(chat.container.querySelector('[data-testid="chat-composer"] [role="textbox"]')?.textContent).toBe(prefix + suffix);
+      expect(panel?.composerAttachments).toEqual([image]);
+      expect(send).not.toHaveBeenCalled();
+      const submit = chat.container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]');
+      expect(submit?.disabled).toBe(false);
+      await act(async () => submit?.click());
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0]?.[0]).toBe(prefix + suffix);
+      expect(send.mock.calls[0]?.[1]).toEqual([image]);
+    } finally { restoreDecoder(); }
+  });
+
   it('saves typed text with all stored refs before acknowledging close while attachment reads are held', async () => {
     const first = deferred<Awaited<ReturnType<typeof bytes>> | null>();
     const second = deferred<Awaited<ReturnType<typeof bytes>> | null>();
