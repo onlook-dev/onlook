@@ -85,8 +85,7 @@ export function cameraFollowingCover(camera: Camera, moved: number): Camera {
 export function useCameraFollowsLeftPanel(): void {
   const { getViewport, setViewport } = useReactFlow();
   const view = useCanvasStore((state) => state.leftPanelView);
-  const panels = usePanelsStore();
-  const cover = leftOverlayWidth(view, panels);
+  const cover = usePanelsStore((state) => leftOverlayWidth(view, state));
   const drawn = useRef(cover);
 
   useEffect(() => {
