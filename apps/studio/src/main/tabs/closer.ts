@@ -29,6 +29,8 @@ export interface TabCloserPort {
   flushDraft?(contents: WebContents): Promise<void>;
 }
 
+export type QuietClose = { closed: true } | { closed: false; losses: CloseLoss[]; underway?: 'asking-person' | 'saving-drafts' };
+
 interface CloseRequest {
   id: number;
   tab: Tab | undefined;
@@ -133,6 +135,18 @@ export class TabCloser {
     this.close(id, method, confirmation.needsConfirm ? 'close_anyway' : undefined);
     request.phase = 'closed';
     return true;
+  }
+
+  async closeQuietly(id: string, method: TabCloseMethod): Promise<QuietClose> {
+    const tab = this.book.tabById(id);
+    if (!tab) return { closed: true };
+    const current = this.closeRequests.get(id);
+    if (current !== undefined) return { closed: false, losses: [], underway: current.phase === 'confirming' ? 'asking-person' : 'saving-drafts' };
+    const { needsConfirm, losses } = this.book.decisionsFor(tab).close;
+    if (needsConfirm) return { closed: false, losses };
+    await this.requestClose(id, method);
+    const left = this.book.tabById(id);
+    return left === undefined ? { closed: true } : { closed: false, losses: this.book.decisionsFor(left).close.losses };
   }
 
   /** Every tab on the path, not the first: a second tab on one worktree is representable, and its session would outlive a delete (ONL-2315). */

@@ -47,6 +47,47 @@ function rig(options: { confirm?: boolean; confirmClose?: TabCloserPort['confirm
 }
 
 describe('closing a Tab', () => {
+  it('a quiet close never asks: a Tab that would lose a turn stays open and names it, a quiet one closes', async () => {
+    const { book, closer, log, enter, show } = rig();
+    enter('home', 1);
+    book.setWorking(enter('a', 2, '/p/a'), true);
+    enter('b', 3, '/p/b');
+    book.select('home');
+    show('home');
+    expect(await closer.closeQuietly('a', 'agent')).toEqual({ closed: false, losses: ['turn'] });
+    expect(await closer.closeQuietly('b', 'agent')).toEqual({ closed: true });
+    expect(book.tabIds).toEqual(['home', 'a']);
+    expect(log.some((line) => line.startsWith('confirm:'))).toBe(false);
+  });
+
+  it('a quiet close leaves a Tab the person is already being asked about to their answer, and does not wait for it', async () => {
+    let answer: (close: boolean) => void = () => undefined;
+    const { book, closer, enter, show } = rig({ confirmClose: () => new Promise((resolve) => { answer = resolve; }) });
+    enter('home', 1);
+    book.setWorking(enter('a', 2, '/p/a'), true);
+    book.select('home');
+    show('home');
+    const asking = closer.requestClose('a', 'close_button');
+    expect(await closer.closeQuietly('a', 'agent')).toEqual({ closed: false, losses: [], underway: 'asking-person' });
+    answer(false);
+    expect(await asking).toBe(false);
+    expect(book.tabIds).toEqual(['home', 'a']);
+  });
+
+  it('a quiet close of a Tab already closing while its drafts save says so, and does not wait for it', async () => {
+    let saved: () => void = () => undefined;
+    const { book, closer, enter, show } = rig({ flushDraft: () => new Promise((resolve) => { saved = resolve; }) });
+    enter('home', 1);
+    enter('a', 2, '/p/a');
+    book.select('home');
+    show('home');
+    const closing = closer.requestClose('a', 'close_button');
+    expect(await closer.closeQuietly('a', 'agent')).toEqual({ closed: false, losses: [], underway: 'saving-drafts' });
+    saved();
+    expect(await closing).toBe(true);
+    expect(book.tabIds).toEqual(['home']);
+  });
+
   it('closing the last failed project cancels its retry and opens Projects with a new renderer', () => {
     const { book, closer, enter, log } = rig();
     const tab = enter('a', 7, '/p/a');
