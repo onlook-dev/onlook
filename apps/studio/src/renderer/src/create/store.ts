@@ -24,12 +24,21 @@ export const useBlankCreateStore = create<BlankCreateStore>()((set) => ({
 
 export type BlankLanding = (workspace: WorkspaceCreated) => void;
 
-let inFlight: { entryPoint: BlankEntryPoint; land: BlankLanding; openInNewTab: boolean } | null = null;
+interface BlankCreateAttempt {
+  id: number;
+  entryPoint: BlankEntryPoint;
+  land: BlankLanding;
+}
 
-export function startBlankCreate(entryPoint: BlankEntryPoint, land: BlankLanding, openInNewTab = false): void {
+let nextAttemptId = 0;
+let inFlight: BlankCreateAttempt | null = null;
+
+export function startBlankCreate(entryPoint: BlankEntryPoint, land: BlankLanding): void {
   const store = useBlankCreateStore.getState();
   if (store.status.kind === 'creating' || store.status.kind === 'canceling') return;
-  inFlight = { entryPoint, land, openInNewTab };
+  const attempt: BlankCreateAttempt = { id: ++nextAttemptId, entryPoint, land };
+  inFlight = attempt;
+  const openInNewTab = entryPoint === 'projects';
   const { set } = store;
   set({ kind: 'creating', stage: 'setting-up' });
 
@@ -37,20 +46,23 @@ export function startBlankCreate(entryPoint: BlankEntryPoint, land: BlankLanding
   const unsubscribe = studio().onBlankCreateStage((stage) => {
     const current = useBlankCreateStore.getState().status;
     // A stage arriving after the cancel went out must not un-cancel the modal.
-    if (current.kind !== 'creating') return;
+    if (inFlight?.id !== attempt.id || current.kind !== 'creating') return;
     set({ kind: 'creating', stage });
   });
 
   void studio()
     .workspaceCreateBlank({ entryPoint, ...(openInNewTab ? { openInNewTab: true } : {}) })
     .then((result) => {
+      if (inFlight?.id !== attempt.id) return;
       if (result.ok) {
+        inFlight = null;
         set({ kind: 'idle' });
         if (!openInNewTab) land(result.workspace);
         return;
       }
       // The invoke resolving is the teardown confirmation: main resolves `canceled` only after its rollback, and emits no terminal stage.
       if (result.canceled) {
+        inFlight = null;
         set({ kind: 'idle' });
         return;
       }
@@ -63,6 +75,7 @@ export function startBlankCreate(entryPoint: BlankEntryPoint, land: BlankLanding
       });
     })
     .catch((error: unknown) => {
+      if (inFlight?.id !== attempt.id) return;
       const current = useBlankCreateStore.getState().status;
       const stage = current.kind === 'idle' ? 'setting-up' : current.stage;
       set({
@@ -86,11 +99,12 @@ export function retryBlankCreate(): void {
   const store = useBlankCreateStore.getState();
   if (store.status.kind !== 'failed' || store.status.cause === 'git_not_found' || inFlight === null) return;
   store.set({ kind: 'idle' });
-  startBlankCreate(inFlight.entryPoint, inFlight.land, inFlight.openInNewTab);
+  startBlankCreate(inFlight.entryPoint, inFlight.land);
 }
 
 export function dismissBlankCreate(): void {
   const store = useBlankCreateStore.getState();
   if (store.status.kind !== 'failed') return;
+  inFlight = null;
   store.set({ kind: 'idle' });
 }

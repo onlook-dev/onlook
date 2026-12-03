@@ -111,7 +111,7 @@ export function Root(): React.JSX.Element {
   useEffect(() => {
     const take = (): void => {
       void studio().takeDraftRequest().then((isRequested) => {
-        if (isRequested) startBlankCreate('projects', landBlank, true);
+        if (isRequested) startBlankCreate('projects', landBlank);
       }, ignoreRefusal('projects', 'draft request'));
     };
     const unsubscribe = studio().onDraftRequested(take);

@@ -3,6 +3,7 @@ import type { WebContentsView } from 'electron';
 import { IPC_EMIT, MAX_PROJECT_TABS } from '@studio/events';
 import { TabBook } from './book.js';
 import { ProjectOpens, type ProjectOpensPort } from './project-opens.js';
+import { planRestore } from './restore.js';
 import type { Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
 
@@ -148,6 +149,29 @@ describe('a Tab naming its Project', () => {
 });
 
 describe('the Project limit', () => {
+  it('reopens a just-closed Project after restoring an oversized session, while New Draft shares the same capacity', () => {
+    const { book, opens, enter } = rig();
+    enter('home', 1);
+    const saved = Array.from({ length: 15 }, (_, index) => ({
+      workspacePath: `/p/${String(index)}`, repoIdentity: `project-${String(index)}`,
+    }));
+    const restored = planRestore({ tabs: saved, active: { kind: 'tab', workspacePath: '/p/14' } }, {
+      exists: () => true, isOpen: () => false, openProjectCount: 0,
+    });
+    for (const [index, project] of restored.tabs.entries()) enter(`p${String(index)}`, index + 10, project.workspacePath);
+    expect(book.projectTabCount()).toBe(MAX_PROJECT_TABS);
+    expect(opens.beginDraftCreation()).toBe(false);
+    const closedId = book.tabForWorkspace('/p/14')!;
+    book.remove(closedId);
+    book.unlist(closedId);
+    expect(opens.reserveProjectOpen(1, '/p/14')).toBe(true);
+    expect(opens.beginDraftCreation()).toBe(false);
+    opens.noteWorkspace(1, '/p/14');
+    expect(book.projectTabCount()).toBe(MAX_PROJECT_TABS);
+    expect(opens.reservedOpenCount).toBe(0);
+    expect(saved).toHaveLength(15);
+  });
+
   it('counts Project Tabs, the draft being created and the opens reserved ahead of their landing', () => {
     const { opens, enter } = rig();
     enter('home', 1);
