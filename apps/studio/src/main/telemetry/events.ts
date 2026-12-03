@@ -43,6 +43,7 @@ import type {
   FoundUsOption,
   OnboardingImportChoice,
   OnboardingScreen,
+  OutsideAgentClientKind,
   RendererTelemetryEventMap,
   RendererTelemetryEventName,
 } from '@studio/events';
@@ -118,7 +119,7 @@ export type FrameNotDrawing = 'none' | 'minimized' | 'background-tab' | 'off-scr
 
 export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
-export type OutsideAgentClientKind = 'claude-code' | 'codex' | 'claude-desktop' | 'gemini' | 'other';
+export type { OutsideAgentClientKind } from '@studio/events';
 
 export type OutsideAgentTool =
   | 'get_onlook_guide'
@@ -1293,6 +1294,8 @@ export interface TelemetryEventMap {
   discover_cta_shown: Record<string, never>;
 
   discover_cta_resolved: Forwarded<'discover_cta_resolved'>;
+
+  outside_agent_setup_step: Forwarded<'outside_agent_setup_step'>;
 
   publish_triggered: {
     project_id: string;
