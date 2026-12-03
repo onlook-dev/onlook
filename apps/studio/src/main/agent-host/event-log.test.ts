@@ -8,6 +8,193 @@ const CWD = '/tmp/studio-workspace';
 
 afterEach(() => jest.useRealTimers());
 
+it('publishes every streamed chunk at once and releases completed deltas', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'stream', cwd: CWD, emit: (event) => emitted.push(event) });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  for (let index = 0; index < 1_000; index += 1) log.push({ type: 'text.delta', blockId: 'b1', delta: 'word ' });
+  expect(emitted.filter((event) => event.type === 'text.delta')).toHaveLength(1_000);
+  log.push({ type: 'text.end', blockId: 'b1', text: 'word '.repeat(1_000) });
+  expect(log.events.filter((event) => event.type === 'text.delta')).toHaveLength(0);
+  expect(log.events.map((event) => event.type)).toEqual(['text.start', 'text.end']);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('holds no streamed chunk behind a timer, first or subsequent', () => {
+  jest.useFakeTimers();
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'visible', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  let text = '';
+  for (let index = 0; index < 200; index += 1) {
+    const published = emitted.length;
+    const delta = `chunk${String(index)} `;
+    log.push({ type: 'text.delta', blockId: 'b1', delta });
+    text += delta;
+    // Visible the moment it arrives: no timer has run, and the chunk is already the published text.
+    expect(emitted.slice(published)).toMatchObject([{ type: 'text.delta', delta }]);
+    expect(foldSessionState(emitted).items).toMatchObject([{ kind: 'assistant-text', text }]);
+  }
+  log.push({ type: 'session.error', message: 'stopped' });
+  const published = emitted.length;
+  jest.advanceTimersByTime(10_000);
+  expect(emitted).toHaveLength(published);
+  expect(emitted.map(event => event.type).slice(-2)).toEqual(['text.delta', 'session.error']);
+  expect(emitted.map(event => event.seq)).toEqual(Array.from({ length: published }, (_, index) => index + 1));
+});
+
+it('publishes an interleaved thinking and text stream in arrival order', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'interleaved', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'thinking.start', blockId: 'b1' });
+  log.push({ type: 'text.start', blockId: 'b2' });
+  for (let index = 0; index < 50; index += 1) {
+    log.push({ type: 'thinking.delta', blockId: 'b1', delta: 'why ' });
+    log.push({ type: 'text.delta', blockId: 'b2', delta: 'what ' });
+  }
+  expect(emitted.filter(event => event.type === 'thinking.delta' || event.type === 'text.delta')).toHaveLength(100);
+  log.push({ type: 'thinking.end', blockId: 'b1', text: '' });
+  log.push({ type: 'text.end', blockId: 'b2', text: '' });
+  expect(log.events.map(event => event.type)).toEqual(['thinking.start', 'text.start', 'thinking.end', 'text.end']);
+  expect(log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'why '.repeat(50) });
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('keeps a reply whose block never opened', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'unopened', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'text.delta', blockId: 'b1', delta: 'Done: I renamed the header.' });
+  log.push({ type: 'text.end', blockId: 'b1', text: '' });
+  expect(log.events.map(event => event.type)).toEqual(['text.start', 'text.end']);
+  expect(foldSessionState(log.events).items).toMatchObject([{ kind: 'assistant-text', text: 'Done: I renamed the header.' }]);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('folds a long block that outlives its neighbours without rereading the session', () => {
+  const log = new EventLog({ sessionId: 'overlap', cwd: CWD, emit: () => {} });
+  log.push({ type: 'thinking.start', blockId: 'long' });
+  for (let index = 0; index < 20; index += 1) log.push({ type: 'thinking.delta', blockId: 'long', delta: 'why ' });
+  for (let neighbour = 0; neighbour < 20; neighbour += 1) {
+    const blockId = `short${String(neighbour)}`;
+    log.push({ type: 'text.start', blockId });
+    for (let index = 0; index < 20; index += 1) log.push({ type: 'text.delta', blockId, delta: 'what ' });
+    log.push({ type: 'text.end', blockId, text: '' });
+  }
+  const blocks = Reflect.get(log, 'streamedBlocks') as Map<string, { firstDelta: number }>;
+  expect(blocks.get('long')?.firstDelta).toBe(1);
+  expect(log.events.filter(event => event.type === 'thinking.delta')).toHaveLength(20);
+  log.push({ type: 'thinking.end', blockId: 'long', text: '' });
+  expect(log.events.filter(event => event.type === 'thinking.delta' || event.type === 'text.delta')).toHaveLength(0);
+  expect(log.events.find(event => event.type === 'thinking.end')).toMatchObject({ text: 'why '.repeat(20) });
+  expect(log.events.filter(event => event.type === 'text.end').map(event => event.text)).toEqual(Array.from({ length: 20 }, () => 'what '.repeat(20)));
+});
+
+it('settles a restored block the app stopped mid-reply', () => {
+  const base = { sessionId: 'stopped', cwd: CWD, ts: 1 };
+  const saved = [
+    { type: 'text.start', blockId: 'b1' },
+    { type: 'text.end', blockId: 'b1', text: 'Half a thought', untilTurnEnd: true },
+  ].map((event, index) => ({ ...base, ...event, seq: index + 1, eventId: `e${String(index + 1)}` }) as StudioEvent);
+  const log = new EventLog({ sessionId: 'restored', cwd: CWD, emit: () => {} });
+  log.restore(saved);
+  expect(foldSessionState(log.events).items).toMatchObject([{ kind: 'assistant-text', text: 'Half a thought', isStreaming: false }]);
+});
+
+it('restores a long streamed session with identical transcript content and no completed deltas', () => {
+  const events: StudioEvent[] = [];
+  const base = { sessionId: 'old', cwd: CWD, ts: 1 };
+  for (let index = 0; index < 100; index += 1) {
+    const blockId = `b${index}`;
+    const push = (event: object) => events.push({ ...base, ...event, seq: events.length + 1, eventId: `e${events.length + 1}` } as StudioEvent);
+    push({ type: 'text.start', blockId });
+    for (let chunk = 0; chunk < 100; chunk += 1) push({ type: 'text.delta', blockId, delta: 'word ' });
+    push({ type: 'text.end', blockId, text: '' });
+  }
+  const log = new EventLog({ sessionId: 'restored', cwd: CWD, emit: () => {} });
+  log.restore(events);
+  expect(log.events).toHaveLength(200);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(events).items);
+});
+
+it('releases terminal tool inputs even when the provider announces late', () => {
+  const log = new EventLog({ sessionId: 'tools', cwd: CWD, emit: () => {} });
+  log.beginTurn();
+  log.ensureToolStart('write', 'Write', { file_path: '/tmp/example.txt', content: 'body'.repeat(10_000) }, 'in_progress', { source: 'assistant' });
+  log.endTool('write', 'completed');
+  expect(JSON.stringify(log.events)).not.toContain('bodybody');
+  expect(log.events.find(event => event.type === 'tool.start')).toMatchObject({ input: { file_path: '/tmp/example.txt' } });
+  expect(log.events.find(event => event.type === 'tool.end')).toMatchObject({ additions: 1 });
+  const calls = Reflect.get(log, 'toolCalls') as Map<string, { phase: string; input?: unknown }>;
+  expect(calls.get('write')?.phase).toBe('ended');
+  expect(calls.get('write')?.input).toBeUndefined();
+  log.ensureToolStart('write', 'Write', { content: 'late body' }, 'in_progress', { source: 'assistant' });
+  expect(calls.get('write')?.input).toBeUndefined();
+  expect(JSON.stringify(log.events)).not.toContain('late body');
+  log.beginTurn();
+  expect(calls.size).toBe(0);
+  log.ensureToolStart('write', 'Write', { content: 'late body' }, 'in_progress', { source: 'assistant' });
+  expect(calls.size).toBe(0);
+});
+
+it.each([
+  ['Write', 'content', { file_path: 'file.txt', content: 'discarded file body' }],
+  ['Edit', 'replacement', { file_path: 'file.txt', old_string: 'discarded file body', new_string: 'replacement file body' }],
+  ['MultiEdit', 'batch', { file_path: 'file.txt', edits: [{ old_string: 'discarded file body', new_string: 'replacement file body' }] }],
+  ['fileChange', 'update', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'update' }, diff: '@@ -1 +1 @@\n-discarded file body\n+replacement file body' }] }],
+  ['fileChange', 'add', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'add' }, diff: '@@ -0,0 +1 @@\n+discarded file body' }] }],
+  ['fileChange', 'delete', { changes: [{ path: `${CWD}/file.txt`, kind: { type: 'delete' }, diff: '@@ -1 +0,0 @@\n-discarded file body' }] }],
+] as const)('does not publish or restore file bodies from %s inputs: %s', (name, _variant, input) => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'file-input', cwd: CWD, presentation: APPSERVER_PRESENTATION, emit: event => emitted.push(event) });
+  const originalInput = JSON.stringify(input);
+  log.ensureToolStart('file', name, input, 'in_progress', { source: 'assistant' });
+  log.push({ type: 'tool.update', toolCallId: 'file', input });
+  log.endTool('file', 'completed');
+  expect(JSON.stringify(emitted)).not.toContain('file body');
+  expect(JSON.stringify(input)).toBe(originalInput);
+  const start = emitted.find(event => event.type === 'tool.start');
+  expect(start?.type === 'tool.start' ? start.fileChanges : []).toHaveLength(1);
+  const legacy = emitted.map(event => event.type === 'tool.start' || event.type === 'tool.update' ? { ...event, input } : event);
+  const restored = new EventLog({ sessionId: 'restored-file', cwd: CWD, emit: () => {} });
+  restored.restore(legacy);
+  expect(JSON.stringify(input)).toBe(originalInput);
+  expect(JSON.stringify(restored.events)).not.toContain('file body');
+  expect(foldSessionState(restored.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('keeps approval arguments and completed activity inputs for non-file tools', () => {
+  const log = new EventLog({ sessionId: 'other-input', cwd: CWD, emit: () => {} });
+  const input = { arguments: { content: 'approval detail' }, content: 'activity detail' };
+  log.ensureToolStart('other', 'mcp__example__action', input, 'pending', { source: 'permission' });
+  log.endTool('other', 'completed');
+  expect(log.events.find(event => event.type === 'tool.start')).toMatchObject({ input });
+});
+
+it('owns a tool ending through synchronous reentry and releases its input', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'ending', cwd: CWD, emit: event => {
+    emitted.push(event);
+    if (event.type === 'tool.end') log.endTool(event.toolCallId, 'failed');
+  } });
+  log.ensureToolStart('call', 'Write', { content: 'body' }, 'in_progress', { source: 'assistant' });
+  log.endTool('call', 'completed');
+  expect(emitted.filter(event => event.type === 'tool.end')).toHaveLength(1);
+  const calls = Reflect.get(log, 'toolCalls') as Map<string, { phase: string; input?: unknown }>;
+  expect(calls.get('call')).toMatchObject({ phase: 'ended' });
+  expect(calls.get('call')?.input).toBeUndefined();
+});
+
+it('settles empty and interrupted blocks before ending a turn', () => {
+  const emitted: StudioEvent[] = [];
+  const log = new EventLog({ sessionId: 'cancel', cwd: CWD, emit: event => emitted.push(event) });
+  log.push({ type: 'text.start', blockId: 'b1' });
+  log.push({ type: 'thinking.start', blockId: 'b2' });
+  log.push({ type: 'thinking.delta', blockId: 'b2', delta: 'partial' });
+  log.push({ type: 'turn.ended', turnId: 't1' });
+  expect(log.events.map(event => event.type)).toEqual(['text.start', 'thinking.start', 'text.end', 'thinking.end', 'turn.ended']);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
 it.each([false, true])('connector row targets include the server only with connectors=%s', (enabled) => {
   for (const presentation of [undefined, APPSERVER_PRESENTATION]) {
     const log = new EventLog({ sessionId: 's1', cwd: CWD, emit: () => {}, presentation, connectorToolNames: () => enabled });
@@ -282,7 +469,7 @@ describe('announce-once', () => {
     }
 
     expect(starts[0]?.input).toEqual({ file_path: path });
-    expect(updates[0]?.input).toEqual({ file_path: path, old_string: 'a', new_string: 'b\nc' });
+    expect(updates[0]?.input).toEqual({ file_path: path });
     expect(updates[0]?.title).toBe('Edit');
     expect(updates[0]?.target).toBe('src/app.ts');
 
@@ -766,7 +953,7 @@ describe('replay', () => {
   it('returns exactly the suffix after sinceSeq, and agrees with what was emitted', () => {
     const { log, emitted } = makeLog();
     for (let n = 1; n <= 5; n += 1) {
-      log.push({ type: 'text.delta', blockId: 'b1', delta: `${n}` });
+      log.push({ type: 'message.user', turnId: 't1', text: `${n}` });
     }
 
     expect(log.lastSeq).toBe(5);
@@ -858,4 +1045,89 @@ describe('the wait a turn spends holding a question (ONL-2295)', () => {
 
     expect(log.turnWaitedMs).toBe(0);
   });
+});
+
+it('keeps a tool-call update that arrives while the call is ending', () => {
+  const emitted: StudioEvent[] = [];
+  let announceWhileEnding = false;
+  const log: EventLog = new EventLog({
+    sessionId: 'ending', cwd: CWD, emit: event => emitted.push(event),
+    onToolFailed: () => {
+      // Called from inside the terminal row's own write, which is the only moment the call is ending.
+      if (announceWhileEnding) log.ensureToolStart('call', 'Bash', { command: 'npm run build --verbose' }, 'in_progress', { source: 'assistant' });
+      return undefined;
+    },
+  });
+  log.beginTurn();
+  log.ensureToolStart('call', 'Bash', { command: 'npm run build' }, 'in_progress', { source: 'assistant' });
+  announceWhileEnding = true;
+  log.endTool('call', 'failed', { errorMessage: 'exit 1' });
+  const updates = log.events.filter(event => event.type === 'tool.update');
+  expect(updates).toHaveLength(1);
+  expect(JSON.stringify(updates[0])).toContain('--verbose');
+  // It refreshes the row and nothing else: no second lifecycle status, no second terminal row.
+  expect(updates[0]).not.toHaveProperty('status');
+  expect(log.events.filter(event => event.type === 'tool.start')).toHaveLength(1);
+  expect(log.events.filter(event => event.type === 'tool.end')).toHaveLength(1);
+  expect(log.openToolCalls()).toEqual([]);
+  const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+  expect(calls).toMatchObject([{ toolCallId: 'call', status: 'failed' }]);
+  expect(foldSessionState(log.events).items).toEqual(foldSessionState(emitted).items);
+});
+
+it('answers a late tool-call update the same way before and after a turn starts', () => {
+  const rowsAfterEnd = (startNextTurn: boolean): StudioEvent[] => {
+    const log = new EventLog({ sessionId: 'late', cwd: CWD, emit: () => {} });
+    log.beginTurn();
+    log.ensureToolStart('call', 'Write', { file_path: '/tmp/example.txt', content: 'first body' }, 'in_progress', { source: 'assistant' });
+    log.endTool('call', 'completed');
+    const settled = log.events.length;
+    if (startNextTurn) log.beginTurn();
+    expect(log.hasEnded('call')).toBe(true);
+    log.ensureToolStart('call', 'Write', { file_path: '/tmp/example.txt', content: 'late body' }, 'in_progress', { source: 'assistant' });
+    // The file body never survives the announce, whichever side of the turn it lands on.
+    expect(JSON.stringify(log.events)).not.toContain('late body');
+    const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+    expect(calls).toMatchObject([{ toolCallId: 'call', status: 'completed' }]);
+    return log.events.slice(settled).map(row => ({ ...row, ts: 0, seq: 0, eventId: 'e' } as StudioEvent));
+  };
+  expect(rowsAfterEnd(false).map(row => row.type)).toEqual(['tool.update']);
+  expect(rowsAfterEnd(true)).toEqual(rowsAfterEnd(false));
+});
+
+it('answers a replayed tool call the restore canceled with what became of it', () => {
+  const log = new EventLog({ sessionId: 'resumed', cwd: CWD, emit: () => {} });
+  log.restore([
+    { type: 'message.user', turnId: 't1', text: 'Read the card.', sessionId: 'old', seq: 1, eventId: 'e1', ts: 1 },
+    { type: 'tool.start', toolCallId: 'call', name: 'Write', kind: 'write', status: 'in_progress', title: 'Write', input: { file_path: '/tmp/card.tsx' }, source: 'assistant', sessionId: 'old', seq: 2, eventId: 'e2', ts: 2 },
+  ] as StudioEvent[]);
+  // Nothing ended that call, so the restore assumes a cancellation rather than reporting one.
+  expect(log.events.at(-1)).toMatchObject({ type: 'tool.end', status: 'canceled' });
+  expect(log.hasEnded('call')).toBe(false);
+  const settled = log.events.length;
+  // The resumed session replays the same call: it keeps its one row, and its real outcome lands on it.
+  expect(log.ensureToolStart('call', 'Write', { file_path: '/tmp/card.tsx', content: 'a file body' }, 'in_progress', { source: 'assistant' })).toBe(false);
+  // The call is still known by name, so the announce drops the body it carries.
+  expect(JSON.stringify(log.events)).not.toContain('a file body');
+  log.endTool('call', 'completed');
+  expect(log.events.slice(settled).map(row => row.type)).toEqual(['tool.update', 'tool.end']);
+  expect(log.events.filter(row => row.type === 'tool.start')).toHaveLength(1);
+  expect(log.hasEnded('call')).toBe(true);
+  const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+  expect(calls).toMatchObject([{ toolCallId: 'call', status: 'completed', name: 'Write' }]);
+});
+
+it('does not restart a tool call the restored chat already finished', () => {
+  const log = new EventLog({ sessionId: 'resumed', cwd: CWD, emit: () => {} });
+  log.restore([
+    { type: 'tool.start', toolCallId: 'call', name: 'Write', kind: 'write', status: 'in_progress', title: 'Write', input: { file_path: '/tmp/card.tsx' }, source: 'assistant', sessionId: 'old', seq: 1, eventId: 'e1', ts: 1 },
+    { type: 'tool.end', toolCallId: 'call', status: 'completed', sessionId: 'old', seq: 2, eventId: 'e2', ts: 2 },
+  ] as StudioEvent[]);
+  const settled = log.events.length;
+  expect(log.hasEnded('call')).toBe(true);
+  expect(log.ensureToolStart('call', 'Write', { file_path: '/tmp/card.tsx', content: 'a file body' }, 'in_progress', { source: 'assistant' })).toBe(false);
+  expect(log.events.slice(settled).map(row => row.type)).toEqual(['tool.update']);
+  expect(JSON.stringify(log.events)).not.toContain('a file body');
+  const calls = foldSessionState(log.events).items.flatMap(item => item.kind === 'tools' ? item.calls : []);
+  expect(calls).toMatchObject([{ toolCallId: 'call', status: 'completed' }]);
 });

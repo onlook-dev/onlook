@@ -18,10 +18,12 @@ import { ownerOf } from '../window/host.js';
 import { FRAMES_PARTITION, framesSession, installFrameSessionPolicies } from './partition.js';
 import { activityFor, checkFrameProcessSharing } from './activity.js';
 import { calmOutsidePages } from './motion.js';
+import { sharingSurveys } from './sharing.js';
 import { checkPageProcessSharing } from '../canvas/lifecycle.js';
 import { createArtifactSnapshotter } from '../artifacts/canvas-snapshot.js';
 import { frameBindings } from './bindings.js';
 import { installFrameRequestGuard } from './requests.js';
+import { frameCaptureAllows } from './capture.js';
 import { log } from '../log/index.js';
 import { createFramePicture, forgetFramePicture, rememberFramePicture } from './picture.js';
 import { beginCreation, creationStarted } from '../github-import/telemetry.js';
@@ -212,8 +214,10 @@ export function watchArtifactGuest(
 
 /** Paused frame guests and paused tab shells both stall whoever joins their renderer (ONL-2894). */
 function checkProcessSharing(): void {
-  checkFrameProcessSharing();
-  checkPageProcessSharing();
+  // Both sweeps judge against the same pages, so they share one reading of them (ONL-3455).
+  const surveyOf = sharingSurveys();
+  checkFrameProcessSharing(surveyOf);
+  checkPageProcessSharing(surveyOf);
 }
 
 export function installFramePolicies(): void {
@@ -227,7 +231,7 @@ export function installFramePolicies(): void {
     });
   };
   installFrameSessionPolicies(framesSession());
-  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url));
+  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url) || frameCaptureAllows(guest, url));
   electron.app.on('web-contents-created', (_event, contents) => {
     contents.on('frame-created', checkProcessSharing);
     contents.on('did-frame-navigate', checkProcessSharing);

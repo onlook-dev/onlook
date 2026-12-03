@@ -53,9 +53,10 @@ const RING_RADIUS = 6.5;
 const RING_STROKE = 2.5;
 const CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-function Ring({ percent }: { percent: number }): React.JSX.Element {
+function Ring({ percent, isLit = false }: { percent: number; isLit?: boolean }): React.JSX.Element {
   const filled = (Math.min(100, Math.max(0, percent)) / 100) * CIRCUMFERENCE;
-  const ink = ARC_INK[usageSeverity(percent)];
+  const severity = usageSeverity(percent);
+  const ink = isLit && severity === 'calm' ? 'var(--color-text-primary)' : ARC_INK[severity];
   return (
     <svg
       width={RING_SIZE}
@@ -69,7 +70,7 @@ function Ring({ percent }: { percent: number }): React.JSX.Element {
         cy={RING_SIZE / 2}
         r={RING_RADIUS}
         fill="none"
-        stroke="var(--color-border)"
+        stroke={isLit ? 'color-mix(in srgb, var(--color-text-primary) 28%, transparent)' : 'var(--color-border)'}
         strokeWidth={RING_STROKE}
       />
       <circle
@@ -130,15 +131,17 @@ export function UsageTooltipBody({
 function LimitRow({ limit }: { limit: UsageLimit }): React.JSX.Element {
   return (
     <VStack gap={1} style={{ width: '100%' }}>
-      <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
-        <Text type="body" style={{ flex: 1, minWidth: 0 }}>
-          {limit.label}
-        </Text>
-        <Text type="supporting" color="secondary">
-          {limit.percentLabel}
-        </Text>
-      </HStack>
-      {limit.resetLabel === '' ? null : <Text type="supporting" color="secondary">{limit.resetLabel}</Text>}
+      <VStack gap={0} style={{ width: '100%' }}>
+        <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
+          <Text type="body" style={{ flex: 1, minWidth: 0 }}>
+            {limit.label}
+          </Text>
+          <Text type="supporting" color="secondary">
+            {limit.percentLabel}
+          </Text>
+        </HStack>
+        {limit.resetLabel === '' ? null : <Text type="supporting" color="secondary">{limit.resetLabel}</Text>}
+      </VStack>
       {limit.percent === undefined ? null : <ProgressBar value={limit.percent} label={limit.label} isLabelHidden />}
     </VStack>
   );
@@ -162,7 +165,7 @@ export function UsageMeter({
       gap={2}
       style={{ width: 216, padding: 'var(--spacing-1-5) var(--spacing-2)' }}
     >
-      <VStack gap={1}>
+      <VStack gap={0}>
         <Text type="supporting" color="secondary">
           {contextTitle}
         </Text>
@@ -171,15 +174,17 @@ export function UsageMeter({
       {limits.length === 0 ? null : (
         <>
           <Divider />
-          <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
-            <Text type="supporting" color="secondary" style={{ flex: 1, minWidth: 0 }}>
-              {limitsTitle}
-            </Text>
-          </HStack>
-          <VStack gap={2} style={{ width: '100%' }}>
-            {limits.map((limit) => (
-              <LimitRow key={limit.id} limit={limit} />
-            ))}
+          <VStack gap={0} style={{ width: '100%' }}>
+            <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
+              <Text type="supporting" color="secondary" style={{ flex: 1, minWidth: 0 }}>
+                {limitsTitle}
+              </Text>
+            </HStack>
+            <VStack gap={2} style={{ width: '100%' }}>
+              {limits.map((limit) => (
+                <LimitRow key={limit.id} limit={limit} />
+              ))}
+            </VStack>
           </VStack>
         </>
       )}
@@ -189,7 +194,7 @@ export function UsageMeter({
   const trigger = (
     <IconButton
       label={label}
-      icon={<Ring percent={percent} />}
+      icon={<Ring percent={percent} isLit={isOpen} />}
       variant="ghost"
       size="sm"
       data-testid="chat-usage-meter"

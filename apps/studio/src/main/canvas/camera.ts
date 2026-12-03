@@ -119,7 +119,8 @@ export function forgetCanvasCamera(docId: CanvasDocId): void {
   });
 }
 
-export function resetCanvasCameraCache(): void {
-  domain.reset();
+export function resetCanvasCameraCache(): Promise<void> {
+  const flushed = domain.reset();
   removedDocuments.clear();
+  return flushed;
 }

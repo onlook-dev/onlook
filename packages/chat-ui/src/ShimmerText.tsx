@@ -170,8 +170,11 @@ export function ShimmerText({
         }
       : {}),
   } as React.CSSProperties;
-  // `Text` sets line-height by class, so a caller's leading stops at the wrapper unless restated.
-  const leading = style?.lineHeight !== undefined ? { lineHeight: style.lineHeight } : {};
+  // `Text` sets line-height and font-size by class, so a caller's stop at the wrapper unless restated.
+  const leading = {
+    ...(style?.lineHeight !== undefined ? { lineHeight: style.lineHeight } : {}),
+    ...(style?.fontSize !== undefined ? { fontSize: style.fontSize } : {}),
+  };
 
   return (
     <>

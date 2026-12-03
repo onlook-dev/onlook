@@ -23,6 +23,7 @@ import {
   opensNodeChatOnKey,
   ownsInlineRecord,
   shownRecord,
+  paneClickClearsPicks,
 } from './useInlineElementChat.js';
 
 const OPEN: InlineChatRecord = {
@@ -538,5 +539,24 @@ describe('Enter on a lone Frame or Artifact', () => {
   it('sends the node as the subject, and an element chat its elements’ frames', () => {
     expect(inlineSubmitFrameIds(NODE_OPEN, ['x'])).toEqual(['f']);
     expect(inlineSubmitFrameIds(OPEN, ['x', 'y'])).toEqual(['x', 'y']);
+  });
+});
+
+describe('a click on the canvas pane', () => {
+  const pick = { evidence: { id: 'e1' }, frameNodeId: 'f1' } as never;
+  const bubble = { anchor: 'element', anchorId: 'e1' } as never;
+
+  it('lets go of the picks on a plain click, with the bubble open or already closed by a visit to chat', () => {
+    expect(paneClickClearsPicks({ inlineChat: bubble, elementSelections: [pick] }, false)).toBe(true);
+    expect(paneClickClearsPicks({ inlineChat: null, elementSelections: [pick] }, false)).toBe(true);
+  });
+
+  it('keeps them on a Shift-click, since Shift gathers picks', () => {
+    expect(paneClickClearsPicks({ inlineChat: null, elementSelections: [pick] }, true)).toBe(false);
+    expect(paneClickClearsPicks({ inlineChat: bubble, elementSelections: [pick] }, true)).toBe(false);
+  });
+
+  it('does nothing with nothing picked', () => {
+    expect(paneClickClearsPicks({ inlineChat: null, elementSelections: [] }, false)).toBe(false);
   });
 });

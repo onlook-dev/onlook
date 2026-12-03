@@ -118,7 +118,7 @@ function SectionStill({ id, snapshot, ask, readFailed }: (typeof STATES)[number]
   }, [id]);
   return <div ref={root}><Page>
     <ProjectSetupBody snapshot={snapshot} {...(ask === undefined ? {} : { ask })}
-      {...(readFailed === undefined ? {} : { readFailed })} onRun={noop} onAsk={noop} />
+      {...(readFailed === undefined ? {} : { readFailed })} onAsk={noop} />
   </Page></div>;
 }
 

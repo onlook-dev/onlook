@@ -1,0 +1,2 @@
+/** A capture taken before this settles can miss text or pictures: fonts, every image, then two frames. */
+export const PAGE_SETTLED_SCRIPT = 'Promise.all([document.fonts.ready, ...Array.from(document.images, image => image.complete ? Promise.resolve() : new Promise(resolve => { image.addEventListener("load", resolve, { once: true }); image.addEventListener("error", resolve, { once: true }); }))]).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))';

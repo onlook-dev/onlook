@@ -132,6 +132,8 @@
      */
     --studio-git-pill-height: 26px;
     --studio-git-card-label-size: 11px;
+    --studio-git-preview-label-size: 10px;
+    --studio-git-preview-pill-height: 18px;
     --studio-git-divider-gap: 10px;
     --studio-git-skeleton-width: 56px;
     --studio-git-error-hue: #ff8ba7;
@@ -750,13 +752,19 @@
     border-radius: var(--radius-element);
   }
 
+  /* A row that picks something, not one that opens a submenu. */
+  .composer-menu-item:not([aria-haspopup], [aria-disabled='true'], [data-disabled='true']) {
+    cursor: pointer;
+  }
+
   .composer-menu-item:hover,
   .composer-menu-item:focus-visible,
-  .composer-menu-item[data-selected='true'] {
+  .composer-menu-item[data-selected='true'],
+  [data-submenu-open='true'] .composer-menu-item {
     --color-text-primary: var(--color-on-dark);
     --menu-detail-color: var(--color-on-dark);
     color: var(--color-on-dark);
-    background-color: var(--color-overlay-hover);
+    background-color: var(--color-overlay-pressed);
   }
 
   /* Tool-call groups carry their own `margin-block-start` from the library,
@@ -1459,7 +1467,7 @@
 .chat-scroll-button {
   display: flex;
   justify-content: center;
-  padding-block-end: var(--spacing-3);
+  padding-block-end: var(--spacing-1);
 }
 .chat-scroll-button[data-expanded='true'] > div {
   max-width: 200px;

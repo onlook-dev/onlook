@@ -111,7 +111,7 @@ export type DeadEndErrorClass = ActivationErrorClass;
 
 export type CpuFamily = 'apple-m1' | 'apple-m2' | 'apple-m3' | 'apple-m4' | 'apple-other' | 'intel' | 'other';
 
-export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error';
+export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy';
 
 export interface WorkspaceTelemetryProperties {
   project_id: string;
@@ -300,6 +300,11 @@ export interface TelemetryEventMap {
     boot_outcome?: 'reported' | 'timeout' | 'renderer-gone';
     // Its own property, not folded into `startup_ms`, which measures from process start (ONL-2950).
     flag_wait_ms?: number;
+  };
+  app_boot_completed: {
+    boot_outcome: 'reported' | 'timeout' | 'renderer-gone';
+    window_shown_ms: number;
+    ui_ready_ms: number;
   };
 
   app_closed: {

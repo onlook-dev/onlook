@@ -844,6 +844,63 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     jest.advanceTimersByTime(ms);
   };
 
+  test('a live row pushed with a long restore lands behind every send the restore makes', async () => {
+    const [cwd] = registerWorkspaces('restore-batch', ['project']) as [string];
+    let restoring = false;
+    let backend: ReturnType<typeof fakeSession> | undefined;
+    const sent: Array<{ channel: string; payload: unknown }> = [];
+    const host = new AgentHost(false, new SessionMap(), (path, _harness, _tools, emit) => {
+      backend = fakeSession(path, 'claude', { emit });
+      Object.defineProperty(backend.session, 'isRestoringTranscript', { get: () => restoring });
+      return backend.session;
+    });
+    views.register(9_601, cwd, { send: (channel, payload) => sent.push({ channel, payload }) });
+    try {
+      await host.command({ type: 'session.start', cwd }, cwd);
+      if (backend === undefined) throw new Error('session did not start');
+      sent.length = 0;
+      restoring = true;
+      for (let seq = 1; seq <= 10_000; seq += 1) backend.push(row('message.user', cwd, seq));
+      restoring = false;
+      backend.push(row('message.user', cwd, 10_001));
+      await drain();
+      const events = sent.filter(message => message.channel === 'agent:events' || message.channel === 'agent:event');
+      // A session pushes its first live row in the task that restored the chat, so that row travels in the
+      // restore's own sends: ahead of them it would show above the conversation it continues (ONL-3441).
+      expect([...new Set(events.map(message => message.channel))]).toEqual(['agent:events']);
+      const sends = events.map(message => message.payload as StudioEvent[]);
+      expect(sends.length).toBeGreaterThan(1);
+      expect(Math.max(...sends.map(batch => batch.length))).toBeLessThanOrEqual(1_000);
+      expect(sends.flat().map(event => event.seq)).toEqual(Array.from({ length: 10_001 }, (_, index) => index + 1));
+    } finally { views.unregister(9_601); await host.dispose(); }
+  });
+
+  test('a long restore crosses IPC in ordered sends, none of them the whole chat', async () => {
+    const [cwd] = registerWorkspaces('restore-sends', ['project']) as [string];
+    let restoring = false;
+    let backend: ReturnType<typeof fakeSession> | undefined;
+    const sent: Array<{ channel: string; payload: unknown }> = [];
+    const host = new AgentHost(false, new SessionMap(), (path, _harness, _tools, emit) => {
+      backend = fakeSession(path, 'claude', { emit });
+      Object.defineProperty(backend.session, 'isRestoringTranscript', { get: () => restoring });
+      return backend.session;
+    });
+    views.register(9_602, cwd, { send: (channel, payload) => sent.push({ channel, payload }) });
+    try {
+      await host.command({ type: 'session.start', cwd }, cwd);
+      if (backend === undefined) throw new Error('session did not start');
+      sent.length = 0;
+      restoring = true;
+      for (let seq = 1; seq <= 10_000; seq += 1) backend.push(row('message.user', cwd, seq));
+      restoring = false;
+      await drain();
+      const sends = sent.filter(message => message.channel === 'agent:events').map(message => message.payload as StudioEvent[]);
+      expect(sends.length).toBeGreaterThan(1);
+      expect(Math.max(...sends.map(batch => batch.length))).toBeLessThanOrEqual(1_000);
+      expect(sends.flat().map(event => event.seq)).toEqual(Array.from({ length: 10_000 }, (_, index) => index + 1));
+    } finally { views.unregister(9_602); await host.dispose(); }
+  });
+
   test('quit with three sessions whose close never returns: every closing row persists, and quit costs one limit', async () => {
     const cwds = registerWorkspaces('quit-three', ['a', 'b', 'c']);
     const map = new SessionMap();
@@ -1288,6 +1345,79 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
   });
 
   const connection = (host: AgentHost) => host.snapshot({}, undefined).connection;
+
+  test('a first-run connection read does not start Claude before a choice', async () => {
+    process.env['STUDIO_FIRST_RUN'] = '1';
+    const host = new AgentHost(false);
+    expect((await host.probe()).status).toBe('unknown');
+    await host.dispose();
+  });
+
+  test("a restored Project's own read does not start Claude before the launch reaches the product", async () => {
+    process.env['STUDIO_FIRST_RUN'] = '1';
+    process.env['STUDIO_HARNESS'] = 'claude';
+    // No pinned verdict: the injected connection check is then the only thing that can answer.
+    delete process.env['STUDIO_AGENT_PROBE'];
+    let probes = 0;
+    const host = new AgentHost(false, new SessionMap(), undefined, undefined, async () => {
+      probes += 1;
+      return { status: 'ok' };
+    });
+    const project = mkdtempSync(join(tmpdir(), 'studio-restored-project-'));
+    workspaceDirs.push(project);
+
+    expect((await host.probe({}, project)).status).toBe('unknown');
+    expect((await host.probe({ fresh: true }, project)).status).toBe('unknown');
+
+    expect(probes).toBe(0);
+    await host.dispose();
+  });
+
+  test('quit cancels the owned probe and ignores its late result', async () => {
+    process.env['STUDIO_HARNESS'] = 'claude';
+    const pending = Promise.withResolvers<AgentConnection>();
+    let signal: AbortSignal | undefined;
+    const host = new AgentHost(false, new SessionMap(), undefined, undefined, (ownedSignal) => {
+      signal = ownedSignal;
+      return pending.promise;
+    });
+    const probing = host.probe({ fresh: true });
+    await Promise.resolve();
+    expect(signal?.aborted).toBe(false);
+    await host.dispose();
+    expect(signal?.aborted).toBe(true);
+    pending.resolve({ status: 'ok' });
+    await probing;
+    expect(connection(host).status).toBe('unknown');
+    expect((await host.probe({ fresh: true })).status).toBe('unknown');
+    await host.noteHarnessDefaultChanged();
+    expect((await host.probe({ fresh: true })).status).toBe('unknown');
+  });
+
+  test('a superseded probe cannot publish or clear its replacement', async () => {
+    process.env['STUDIO_HARNESS'] = 'claude';
+    const first = Promise.withResolvers<AgentConnection>();
+    const second = Promise.withResolvers<AgentConnection>();
+    const signals: AbortSignal[] = [];
+    const host = new AgentHost(false, new SessionMap(), undefined, undefined, (signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? first.promise : second.promise;
+    });
+    const stale = host.probe({ fresh: true });
+    await Promise.resolve();
+    const replacement = host.noteHarnessDefaultChanged();
+    await Promise.resolve();
+    expect(signals[0]?.aborted).toBe(true);
+    first.resolve({ status: 'error' });
+    await stale;
+    expect(connection(host).status).toBe('unknown');
+    const joined = host.probe();
+    expect(signals).toHaveLength(2);
+    second.resolve({ status: 'ok' });
+    await Promise.all([replacement, joined]);
+    expect(connection(host).status).toBe('ok');
+    await host.dispose();
+  });
 
   async function probed(probe: AgentConnectionStatus, map = new SessionMap()): Promise<AgentHost> {
     process.env['STUDIO_AGENT_PROBE'] = probe;

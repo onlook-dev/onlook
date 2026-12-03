@@ -99,7 +99,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
   toolRows: {
     failedSuffix: ' — failed',
     canceledSuffix: ' — stopped',
-    commandCount: '{count} commands',
+    commandCount: '{count} commands', stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed',
     commandsVerb: { running: 'Running {target}', done: 'Ran {target}' },
     overflow: '+{count} more',
     lineCount: '{count} lines',

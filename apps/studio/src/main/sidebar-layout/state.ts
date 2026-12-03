@@ -59,7 +59,8 @@ export function forgetSidebarLayout(worktreePath: string): void {
   });
 }
 
-export function resetSidebarLayoutCache(): void {
-  domain.reset();
+export function resetSidebarLayoutCache(): Promise<void> {
+  const flushed = domain.reset();
   removedProjects.clear();
+  return flushed;
 }

@@ -26,6 +26,7 @@ import {
   type PageRowFacts,
 } from './pageRow.js';
 import { RenameField } from './RenameField.jsx';
+import { usePendingNames } from '../RenameField.js';
 import {
   DESIGN_LEADING_12,
   HAIRLINE,
@@ -118,6 +119,7 @@ export function PageRow({
           label={t('sidebar.pages.renameLabel')}
           name={facts.name}
           testId="sidebar-page-rename"
+          emptyName="cancels"
           onCommit={onCommitRename}
           onCancel={onCancelRename}
         />
@@ -186,6 +188,9 @@ export function PagesList(): React.JSX.Element | null {
     reorderPage(id, order);
   });
 
+  const savedNames = useMemo(() => Object.fromEntries(rows.map((row) => [row.id, row.name])), [rows]);
+  const [heldName, holdName] = usePendingNames(savedNames);
+
   // `block: 'nearest'` keeps an already-visible row still (ONL-2488).
   useEffect(() => {
     if (currentPageId === null) return;
@@ -207,6 +212,7 @@ export function PagesList(): React.JSX.Element | null {
     // Before the op, while the page is still one `setCurrentPage` accepts: the leave restores the destination's camera (ONL-2488).
     const next = currentAfterRename(doc, pageId, name, currentPageId);
     if (next !== null) setCurrentPage(next, 'vacated');
+    holdName(pageId, name);
     renamePage(pageId, name);
   };
 
@@ -344,7 +350,7 @@ export function PagesList(): React.JSX.Element | null {
                 }}
               >
                 <PageRow
-                  facts={facts}
+                  facts={heldName(facts.id) === undefined ? facts : { ...facts, name: heldName(facts.id)! }}
                   phase={index}
                   isRenaming={renamingPageId === facts.id}
                   onSelect={() => {

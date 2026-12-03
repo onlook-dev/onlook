@@ -178,6 +178,8 @@ export class AppServerSession implements AgentBackend {
   >();
   private readonly dismissing = new Set<string>();
   private readonly runTool?: (tool: string, args: unknown) => Promise<DynamicToolResult>;
+  /** The signal a running tool holds; a Stop aborts it and arms a fresh one for whatever comes next (ONL-3400). */
+  private toolCancels = new AbortController();
   private readonly toolTitles: Record<string, string>;
   private transport?: SessionTransport;
   private skills: AgentSkill[] = [];
@@ -237,7 +239,7 @@ export class AppServerSession implements AgentBackend {
     this.opts = options;
     this.cwd = options.cwd;
     this.model = options.model;
-    this.runTool = options.tools ? appServerToolRunner(options.tools) : undefined;
+    this.runTool = options.tools ? appServerToolRunner(options.tools, () => this.toolCancels.signal) : undefined;
     this.toolTitles = options.tools ? appServerToolTitles(options.tools) : {};
     this.log = new EventLog({
       sessionId: this.id,
@@ -264,10 +266,11 @@ export class AppServerSession implements AgentBackend {
   }
 
   get events(): readonly StudioEvent[] {
-    return this.log.since();
+    return this.log.events;
   }
 
   get isRestoringTranscript(): boolean { return this.log.isRestoringTranscript; }
+  get storedRows(): number { return this.log.storedRows; }
   get isStreaming(): boolean {
     return this.streaming;
   }
@@ -305,6 +308,9 @@ export class AppServerSession implements AgentBackend {
   }
 
   open(): void {
+    // Above the refusal below, so a missing install and a broken one show the same screen (ONL-2925).
+    // First of all, so the saved rows are the session's leading rows and the next save appends (ONL-3441).
+    this.restoreTranscript();
     this.log.push({
       type: 'session.started',
       cwd: this.cwd,
@@ -314,9 +320,6 @@ export class AppServerSession implements AgentBackend {
     });
     // The renderer refuses to send until a connection is reported.
     this.opts.onConnection({ status: 'ok', harness: 'codex' });
-
-    // Above the refusal below, so a missing install and a broken one show the same screen (ONL-2925).
-    this.restoreTranscript();
     this.log.push({ type: 'session.settings', connectors: null });
     if (this.opts.setupProblem !== undefined) {
       if (this.restored === undefined && this.opts.workspace) this.welcome(this.opts.workspace);
@@ -345,14 +348,6 @@ export class AppServerSession implements AgentBackend {
     if (thread === undefined) return;
     this.restored = thread;
     this.log.restore(rows);
-    // Re-announced: the restored stream carries its own stale `session.started`.
-    this.log.push({
-      type: 'session.started',
-      cwd: this.cwd,
-      model: this.opts.model,
-      harnessId: 'codex',
-      permissionMode: APPSERVER_SANDBOX,
-    });
   }
 
   async unsubscribeThread(timeoutMs = 10_000): Promise<unknown> {
@@ -590,6 +585,7 @@ export class AppServerSession implements AgentBackend {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.cancelRunningTools();
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
     this.settleParked();
@@ -616,14 +612,25 @@ export class AppServerSession implements AgentBackend {
     }).catch(() => {});
   }
 
+  private cancelRunningTools(): void {
+    const running = this.toolCancels;
+    this.toolCancels = new AbortController();
+    running.abort();
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.cancelRunningTools();
+    // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
+    this.toolCancels.abort();
     this.connectors?.close();
     this.connectorSignIn?.close();
     this.steersInFlight.clear();
     this.wakeAddressable();
     const wasStreaming = this.streaming;
+    // Nothing else ends a block on this path, and an interrupted turn leaves one open (ONL-3441).
+    this.log.settleStreamedBlocks();
     this.settleParked();
     settleUndelivered(this.log, this.undelivered, 'discarded');
     // The turn this close killed, before the teardown await, on the same grounds the
@@ -1120,7 +1127,8 @@ export class AppServerSession implements AgentBackend {
       const message = this.promptedBeforeThread ? t('chat.codex.cannotContinueAfterPrompt') : t('chat.codex.cannotContinue');
       if (marked !== true) this.log.push({ type: 'session.boundary', message, threadId: lost });
     } else if (!resumed) {
-      clearTranscript(this.cwd, 'appserver');
+      clearTranscript(this.cwd, 'appserver', this.log.events);
+      this.log.forgetStoredRows();
       // GC, not a workspace delete: the Claude drawer may still reference these images (ONL-2124).
       scheduleGc();
       if (this.opts.workspace) this.welcome(this.opts.workspace);

@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron';
-import { watchRendererSharing } from '../frames/sharing.js';
+import { sharingSurveys, watchRendererSharing, type RendererSharing, type SharingSurvey, type SurveySource } from '../frames/sharing.js';
 
 interface Attachment {
   owned: boolean;
@@ -13,7 +13,7 @@ interface Attachment {
 interface Suspension {
   contents: WebContents;
   attachment: Attachment;
-  isolated: () => boolean;
+  sharing: RendererSharing;
   thaw: () => Promise<void>;
 }
 
@@ -26,19 +26,27 @@ function forget(attachment: Attachment): void {
 }
 
 /** A renderer this cannot judge is one it must not leave paused. */
-function stillAlone(entry: Suspension): boolean {
+function stillAlone(entry: Suspension, survey?: SharingSurvey): boolean {
   if (entry.contents.isDestroyed()) return false;
   try {
-    return entry.isolated();
+    return entry.sharing.isolated(survey);
   } catch {
     return false;
   }
 }
 
 /** A shell frozen while alone in its renderer can be joined later, and a paused process stalls whatever joins it (ONL-2894). */
-export function checkPageProcessSharing(): void {
+export function checkPageProcessSharing(surveyOf: SurveySource = sharingSurveys()): void {
   for (const entry of [...suspensions]) {
-    if (entry.attachment.holders > 0 || stillAlone(entry)) continue;
+    let keep: boolean;
+    try {
+      keep = entry.attachment.holders > 0 || stillAlone(entry, surveyOf(entry.sharing.guests));
+    } catch {
+      // This sweep runs in a frame listener and in a transition's own `finally`, so one shell nobody can judge
+      // must cost neither the shells after it nor its caller's outcome; unjudged means thaw (ONL-3455).
+      keep = false;
+    }
+    if (keep) continue;
     suspensions.delete(entry);
     void entry.thaw().catch(() => {});
   }
@@ -55,7 +63,7 @@ async function bounded<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', isolated: () => boolean): Promise<void> {
+export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', sharing: RendererSharing): Promise<void> {
   const protocol = contents.debugger;
   let retained = pausedPages.get(contents);
   while (retained?.thawing !== undefined) {
@@ -89,7 +97,9 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
     attachment.owned = false;
   };
   const thaw = (): Promise<void> => {
-    attachment.thawing ??= (async (): Promise<void> => {
+    const running = attachment.thawing;
+    if (running !== undefined) return running;
+    const work = (async (): Promise<void> => {
       try {
         if (!owns()) return;
         await send('Page.setWebLifecycleState', { state: 'active' }).catch(() => {});
@@ -99,7 +109,12 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
         release();
       }
     })().catch(() => {});
-    return attachment.thawing;
+    // Cleared on settle, so the wait below never observes a thaw that already finished (ONL-3455).
+    const settled: Promise<void> = work.finally(() => {
+      if (attachment.thawing === settled) attachment.thawing = undefined;
+    });
+    attachment.thawing = settled;
+    return settled;
   };
   // Nothing above may yield after the read that found no thaw, or a sweep thaws under this call (ONL-2894).
   attachment.holders += 1;
@@ -113,12 +128,12 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       release();
       return;
     }
-    if (!isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     if (retained) return;
     await send('Page.setWebLifecycleState', { state });
     await send('Debugger.enable');
     await send('Animation.setPlaybackRate', { playbackRate: 0 });
-    if (!isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     let confirm: () => void = () => {};
     let reject: (error: Error) => void = () => {};
     const paused = new Promise<void>((resolve, fail) => { confirm = resolve; reject = fail; });
@@ -137,13 +152,13 @@ export async function transitionPageLifecycle(contents: WebContents, state: 'fro
       protocol.removeListener('message', message);
       protocol.removeListener('detach', detached);
     }
-    if (!owns() || !isolated()) throw new Error('Tab renderer is shared or unavailable');
+    if (!owns() || !sharing.isolated()) throw new Error('Tab renderer is shared or unavailable');
     pausedPages.set(contents, attachment);
-    const suspension = { contents, attachment, isolated, thaw };
+    const suspension = { contents, attachment, sharing, thaw };
     suspensions.add(suspension);
-    attachment.stopWatching = watchRendererSharing(() => {
-      if (attachment.holders === 0 && !stillAlone(suspension)) void thaw();
-    });
+    attachment.stopWatching = watchRendererSharing((survey) => {
+      if (attachment.holders === 0 && !stillAlone(suspension, survey)) void thaw();
+    }, sharing.guests);
   } catch (error) {
     await thaw();
     throw error;

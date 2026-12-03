@@ -14,7 +14,7 @@ import type { CanvasFlowNode } from '../canvas/model.js';
 import { useCanvasStore } from '../canvas/store.js';
 import { telemetryProjectFields } from '../workspace/store.js';
 import { t } from '@studio/i18n';
-import { designRowFacts, designRowGlyph, type DesignRowFacts } from './designRow.js';
+import { designRowEmptyName, designRowFacts, designRowGlyph, type DesignRowFacts } from './designRow.js';
 import { designTreeRows, isReorderableRow } from './designTree.js';
 import { canvasNodeLabeller } from '../nodeLabel.js';
 import { useArtifactListing } from '../canvas/artifact/listing.js';
@@ -90,6 +90,9 @@ const ROW_WORKING_PULSE = `
 }
 `;
 
+/** How far the glyph pulls in toward the caret, out of the gap the row would otherwise leave. */
+const CARET_TUCK = 4;
+
 /** The caret beside a Section row, not inside it: a row is a `<button>`, which may not hold another one. */
 function RowCaret({ id, isOpen, depth, isSelected }: {
   id: string;
@@ -100,6 +103,7 @@ function RowCaret({ id, isOpen, depth, isSelected }: {
 }): React.JSX.Element {
   const toggleSectionClosed = useCanvasStore((state) => state.toggleSectionClosed);
   const hoverNode = useCanvasStore((state) => state.hoverNode);
+  const isHighlighted = useCanvasStore((state) => state.hoveredNodeId === id);
   return (
     <button
       type="button"
@@ -125,7 +129,7 @@ function RowCaret({ id, isOpen, depth, isSelected }: {
         appearance: 'none', border: 0, background: 'transparent', padding: 0, margin: 0,
         width: ROW_CARET_BOX, height: ROW_CARET_BOX,
         display: 'grid', placeItems: 'center', cursor: 'pointer',
-        color: isSelected ? SELECTED_INK : 'var(--color-text-secondary)',
+        color: isSelected ? SELECTED_INK : isHighlighted ? 'var(--color-text-primary)' : 'var(--color-text-secondary)',
       }}
     >
       <Icon
@@ -260,7 +264,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
       } as React.CSSProperties}
     >
       {/* The caret's box, held open whether or not this row has one, so every glyph in the list sits on one line; a list with no caret in it reserves nothing (ONL-2661). */}
-      {reservesCaret && <span aria-hidden style={{ width: ROW_CARET_BOX, flexShrink: 0 }} />}
+      {reservesCaret && <span aria-hidden style={{ width: ROW_CARET_BOX - CARET_TUCK, flexShrink: 0 }} />}
       <Icon
         icon={designRowGlyph(facts)}
         color="inherit"
@@ -274,6 +278,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
           label={t('sidebar.frame.renameLabel')}
           name={facts.kind === 'artifact' ? label : facts.name}
           testId="sidebar-frame-rename"
+          emptyName={designRowEmptyName(facts)}
           onCommit={(name) => {
             // An artifact's row renames the artifact, the one name it shows (ONL-2593).
             if (facts.kind === 'artifact') {

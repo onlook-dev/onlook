@@ -382,8 +382,10 @@ export function createSessionProjection(): SessionProjection {
         const idx = textIndex.get(e.blockId);
         const it = idx == null ? undefined : items[idx];
         if (idx != null && it && (it.kind === 'assistant-text' || it.kind === 'assistant-thinking')) {
-          replaceItem(idx, { ...it, text: e.text || it.text, isStreaming: false });
-          streamingIndices.delete(idx);
+          const isStreaming = e.type === 'text.end' && e.untilTurnEnd === true;
+          replaceItem(idx, { ...it, text: e.text || it.text, isStreaming });
+          if (isStreaming) streamingIndices.add(idx);
+          else streamingIndices.delete(idx);
         }
         break;
       }

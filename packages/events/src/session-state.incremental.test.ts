@@ -28,6 +28,26 @@ it('incremental projection matches a full replay through a long recorded session
   }
 });
 
+it('keeps a completed text block streaming until its turn ends without mutating snapshots', () => {
+  const projection = createSessionProjection();
+  const base = { sessionId: 'session', ts: 1000 };
+  const events: StudioEvent[] = [
+    { ...base, seq: 1, eventId: 'turn-start', type: 'turn.started', turnId: 'turn' },
+    { ...base, seq: 2, eventId: 'text-start', type: 'text.start', blockId: 'reply' },
+    { ...base, seq: 3, eventId: 'text-end', type: 'text.end', blockId: 'reply', text: 'A completed reply', untilTurnEnd: true },
+    { ...base, seq: 4, eventId: 'turn-end', type: 'turn.ended', turnId: 'turn', stopReason: 'end_turn' },
+  ];
+  projection.append(events.slice(0, 2));
+  const pending = projection.append(events.slice(2, 3));
+  expect(pending).toEqual(foldSessionState(events.slice(0, 3)));
+  expect(pending.items[0]).toMatchObject({ kind: 'assistant-text', text: 'A completed reply', isStreaming: true });
+  const finished = projection.append(events.slice(3));
+  expect(finished).toEqual(foldSessionState(events));
+  expect(finished.items[0]).toMatchObject({ kind: 'assistant-text', text: 'A completed reply', isStreaming: false });
+  expect(pending.items[0]).toMatchObject({ isStreaming: true });
+  expect(finished.items[0]).not.toBe(pending.items[0]);
+});
+
 it('publishes immutable snapshots and preserves finished row identities without reading their contents', () => {
   const events = recording();
   const projection = createSessionProjection();

@@ -17,16 +17,15 @@ import {
   type RegisterAttachmentResult,
   type FileRef,
   TEXT_ATTACHMENT_MAX_BYTES,
-  nextTaskPicturesIn,
-  SUGGEST_NEXT_TASKS_TOOL,
-  SUGGEST_NEXT_TASKS_TOOL_NAME,
 } from '@studio/events';
 import { WORKSPACE_HASH_LEN, workspaceHash, workspaceHashes } from '../lib/canonical-path.js';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { stateRoot } from '../state/root.js';
 import { canWriteStateFile } from '../state/file.js';
-import { readAllTranscripts, transcriptRootsComplete } from '../agent-host/transcript.js';
+import { transcriptImageRoots, transcriptRootsComplete } from '../agent-host/transcript.js';
 import { harnessFor } from '../agent-host/harness.js';
+import { imageIdsInEvents } from './event-roots.js';
+export { imageIdsInEvents } from './event-roots.js';
 
 export { IMAGE_MAX_BYTES as MAX_BYTES };
 
@@ -138,24 +137,6 @@ export function setCanvasRootsProvider(provider: (() => CanvasRoots) | undefined
   canvasRootsProvider = provider;
 }
 
-export function imageIdsInEvents(events: readonly StudioEvent[]): Set<string> {
-  const ids = new Set<string>();
-  const offers = new Set<string>();
-  for (const event of events) {
-    if (event.type === 'message.user') {
-      for (const ref of event.attachments ?? []) if ('id' in ref) ids.add(ref.id);
-    } else if (event.type === 'tool.start') {
-      if (event.name === SUGGEST_NEXT_TASKS_TOOL || event.name === SUGGEST_NEXT_TASKS_TOOL_NAME) offers.add(event.toolCallId);
-    } else if (event.type === 'tool.end') {
-      for (const ref of event.images ?? []) ids.add(ref.id);
-      if (offers.has(event.toolCallId)) {
-        for (const picture of nextTaskPicturesIn(event.result) ?? []) if (picture !== undefined && 'clip' in picture) ids.add(picture.clip);
-      }
-    }
-  }
-  return ids;
-}
-
 // Agent captures pass hold: false — their tool.end root lands before any sweep, and a hold would pin them until session stop.
 export function registerImage(cwd: string, bytes: Uint8Array, opts: { hold?: boolean; allowSvg: true }): RegisterCanvasImageResult;
 export function registerImage(cwd: string, bytes: Uint8Array, opts?: { hold?: boolean }): RegisterImageResult;
@@ -234,9 +215,7 @@ export function gcSweep(): void {
   }
 
   const roots = new Set<string>(pending.keys());
-  for (const events of Object.values(readAllTranscripts())) {
-    for (const id of imageIdsInEvents(events)) roots.add(id);
-  }
+  for (const id of transcriptImageRoots()) roots.add(id);
   if (liveRootsProvider) {
     for (const id of imageIdsInEvents(liveRootsProvider())) roots.add(id);
   }

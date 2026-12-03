@@ -330,6 +330,7 @@ export const CHANNELS = {
   send: {
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
+    uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
     /** A revealed tab has drawn a fresh frame, so the one it replaced can go (ONL-2744). */
     tabPresented: { name: 'tab:presented', from: TAB, request: none, tab: 'tabPresented' },
     tabFramesApplied: { name: 'tab:framesApplied', from: TAB, request: one<number>(), tab: 'tabFramesApplied' },
@@ -371,6 +372,10 @@ export const CHANNELS = {
     tabsNew: { name: 'tabs:new', from: ANY, request: none, chrome: 'newTab' },
     tabsReopen: { name: 'tabs:reopen', from: ANY, request: none, chrome: 'reopenTab' },
     tabsNewDraft: { name: 'tabs:newDraft', from: ANY, request: none, chrome: 'newDraft' },
+    navBack: { name: 'nav:back', from: ANY, request: none, tab: 'navBack', chrome: 'navBack' },
+    navForward: { name: 'nav:forward', from: ANY, request: none, tab: 'navForward', chrome: 'navForward' },
+    navPageVisited: { name: 'nav:pageVisited', from: TAB, request: fields<{ pageId: string }>()('pageId'), tab: 'navPageVisited' },
+    navPagesGone: { name: 'nav:pagesGone', from: TAB, request: fields<{ pageIds: string[] }>()('pageIds'), tab: 'navPagesGone' },
     tabsRename: { name: 'tabs:rename', from: ANY, request: fields<{ tabId: string; name: string }>()('tabId', 'name'), chrome: 'renameTab' },
     /** `toIndex` counts project tabs only; main maps it onto its own order (ONL-2364). */
     tabsReorder: { name: 'tabs:reorder', from: ANY, request: fields<{ tabId: string; toIndex: number }>()('tabId', 'toIndex'), chrome: 'reorderTab' },
@@ -390,6 +395,7 @@ export const CHANNELS = {
     onlookState: { name: 'onlook:state', payload: of<OnlookState>(), tab: 'onOnlookState' },
     artifactChanged: { name: 'artifact:changed', payload: of<{ artifactId: ArtifactId }>(), tab: 'onArtifactChanged' },
     agentEvent: { name: 'agent:event', payload: of<StudioEvent>(), tab: 'onAgentEvent' },
+    agentEvents: { name: 'agent:events', payload: of<StudioEvent[]>() },
     /** Host-owned; deriving it from events flickers around an interrupt. */
     agentState: { name: 'agent:state', payload: of<AgentStateEvent>(), tab: 'onAgentState' },
     agentWorkingFrames: { name: 'agent:workingFrames', payload: of<AgentWorkingFramesEvent>(), tab: 'onAgentWorkingFrames' },
@@ -436,6 +442,7 @@ export const CHANNELS = {
     tabsDraftRequested: { name: 'tabs:draftRequested', payload: of<void>(), tab: 'onDraftRequested' },
     chromeSlotsChanged: { name: 'chrome:slotsChanged', payload: of<ChromeSlotsPush>(), chrome: 'onSlots' },
     chromeActionForwarded: { name: 'chrome:actionForwarded', payload: of<ChromeSlotAction>(), tab: 'onChromeAction' },
+    navGoToPage: { name: 'nav:goToPage', payload: of<{ pageId: string }>(), tab: 'onNavGoToPage' },
     chromeWindowFocus: { name: 'chrome:windowFocus', payload: of<{ isFocused: boolean }>(), chrome: 'onWindowFocus' },
     /** Read by main off the input stream: the chrome view never has the keyboard (ONL-2364). */
     chromeChordHint: { name: 'chrome:chordHint', payload: of<{ isHeld: boolean }>(), chrome: 'onChordHint' },

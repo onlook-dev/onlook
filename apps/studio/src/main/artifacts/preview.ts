@@ -6,6 +6,7 @@ import { artifactStore } from './instance.js';
 import type { ArtifactStore } from './adapter.js';
 import { artifactRenderQueue } from './render-queue.js';
 import { ImageCaptureError } from '../canvas/image-export.js';
+import { PAGE_SETTLED_SCRIPT } from '../canvas/page-settled.js';
 
 export const ARTIFACT_PREVIEW_SIZE = { width: 1000, height: 625 };
 
@@ -55,13 +56,7 @@ export async function withArtifactPageContents<Result>(request: ArtifactPreviewR
     return await withArtifactRenderDeadline(
       (async () => {
         await contents.loadURL(url);
-        await contents.executeJavaScript(`Promise.all([
-          document.fonts.ready,
-          ...Array.from(document.images, image => image.complete ? Promise.resolve() : new Promise(resolve => {
-            image.addEventListener('load', resolve, { once: true });
-            image.addEventListener('error', resolve, { once: true });
-          }))
-        ]).then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`);
+        await contents.executeJavaScript(PAGE_SETTLED_SCRIPT);
         const result = await render(contents);
         if (contents.getURL() !== url) throw new Error('preview navigation changed');
         return result;
