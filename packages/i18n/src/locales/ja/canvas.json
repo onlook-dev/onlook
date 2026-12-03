@@ -119,5 +119,6 @@
   "canvas.node.menu.moveToPage": "ページへ移動",
   "canvas.node.menu.delete": "削除",
   "canvas.reload.one": "フレームを再読み込みしました",
-  "canvas.reload.many": "{count} 個のフレームを再読み込みしました"
+  "canvas.reload.many": "{count} 個のフレームを再読み込みしました",
+  "canvas.agentEmote.yourAgent": "あなたのエージェント"
 }

@@ -119,5 +119,6 @@
   "canvas.node.menu.moveToPage": "Move to page",
   "canvas.node.menu.delete": "Delete",
   "canvas.reload.one": "Frame reloaded",
-  "canvas.reload.many": "{count} Frames reloaded"
+  "canvas.reload.many": "{count} Frames reloaded",
+  "canvas.agentEmote.yourAgent": "Your agent"
 }

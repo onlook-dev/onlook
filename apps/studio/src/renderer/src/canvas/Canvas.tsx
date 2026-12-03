@@ -52,6 +52,7 @@ import { canvasCentre } from './failureCentre.js';
 import { useEmptyCanvasState } from './useEmptyCanvasState.js';
 import { PlaygroundGlyph } from '../icons/glyphs.js';
 import { OffscreenSelectionMarks } from './OffscreenSelectionMarks.jsx';
+import { AgentEmotes } from './emote/AgentEmotes.jsx';
 import { RecenterButton } from './RecenterButton.jsx';
 import { FrameNode } from './frame/FrameNode.jsx';
 import { frameRingScale } from './frame/geometry.js';
@@ -870,6 +871,7 @@ export function Canvas({
         <TextDraftNode />
         <TextSizeBar />
         <SelectionDimensionBadge />
+        <AgentEmotes />
       </Flow>
       </FrameRunIntentContext>
 

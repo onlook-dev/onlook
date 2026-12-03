@@ -119,5 +119,6 @@
   "canvas.node.menu.moveToPage": "移到页面",
   "canvas.node.menu.delete": "删除",
   "canvas.reload.one": "已重新加载框架",
-  "canvas.reload.many": "已重新加载 {count} 个框架"
+  "canvas.reload.many": "已重新加载 {count} 个框架",
+  "canvas.agentEmote.yourAgent": "你的智能体"
 }
