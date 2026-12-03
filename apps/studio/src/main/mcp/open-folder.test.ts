@@ -28,6 +28,10 @@ function ports(overrides: Partial<OpenFolderPorts> = {}): { ports: OpenFolderPor
       ensureOpen: () => Promise.resolve({ ok: true }),
       project: () => ({ placement: 'in-place' }),
       reveal: () => {},
+      hidePanels: (cwd) => {
+        note(`hide ${cwd}`);
+        return Promise.resolve(true);
+      },
       servePlainFolder: () => {
         note('serve');
         return Promise.resolve(undefined);
@@ -68,5 +72,23 @@ describe('open_folder (ONL-3462)', () => {
     expect(reply.isError).toBe(false);
     expect(reply.text).toContain('runs its server');
     expect(reply.text).not.toContain('no Start for the person to press');
+  });
+
+  test('closes the side panels before Onlook serves the folder when asked, and says so (ONL-3492)', async () => {
+    const rig = ports({ resolveProject: () => FOLDER });
+
+    const reply = await openFolder(FOLDER, rig.ports, { hidePanels: true });
+
+    expect(rig.asked).toEqual([`hide ${FOLDER}`, 'serve']);
+    expect(reply.text).toContain('side panels');
+  });
+
+  test('leaves the side panels as they are when not asked (ONL-3492)', async () => {
+    const rig = ports({ resolveProject: () => FOLDER });
+
+    const reply = await openFolder(FOLDER, rig.ports);
+
+    expect(rig.asked).toEqual(['serve']);
+    expect(reply.text).not.toContain('side panels');
   });
 });

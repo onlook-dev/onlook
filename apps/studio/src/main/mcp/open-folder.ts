@@ -1,7 +1,7 @@
 import { isInPlaceWorkspace, type ProjectImportRefusalReason, type WorkspaceCreated } from '@studio/events';
 import { flagOn } from '../flags/index.js';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { refusalWords, servingWords, type FolderPrepared, type Served } from './folder.js';
+import { PANELS_HIDDEN, refusalWords, servingWords, type FolderPrepared, type Served } from './folder.js';
 
 export interface OpenFolderPorts {
   resolveProject(asked: string): string | undefined;
@@ -15,6 +15,7 @@ export interface OpenFolderPorts {
   ensureOpen(cwd: string): Promise<{ ok: true } | { ok: false; reason: string }>;
   project(cwd: string): Pick<WorkspaceCreated, 'placement'> | undefined;
   reveal(cwd: string): void;
+  hidePanels(cwd: string): Promise<boolean>;
   servePlainFolder(cwd: string): Promise<Served | undefined>;
   servesPlainFolder(cwd: string): boolean;
   isStarterServed(cwd: string): boolean;
@@ -30,7 +31,7 @@ const LIST_REFUSALS = {
   newer: "Onlook changed nothing: its list of folders shown in place was saved by a newer version of Onlook, which this one can't add to. Tell the person to update Onlook.",
 } as const;
 
-export async function openFolder(asked: string, ports: OpenFolderPorts): Promise<OpenFolderReply> {
+export async function openFolder(asked: string, ports: OpenFolderPorts, options: { hidePanels?: boolean } = {}): Promise<OpenFolderReply> {
   const refuse = (text: string): OpenFolderReply => ({ text, isError: true });
   let cwd = ports.resolveProject(asked);
   if (!ports.hasWindow()) return refuse('Onlook has no window.');
@@ -58,6 +59,7 @@ export async function openFolder(asked: string, ports: OpenFolderPorts): Promise
   const record = ports.project(cwd);
   if (record === undefined) return refuse([...lines, 'Onlook has no Project at that path.'].join('\n'));
   ports.reveal(cwd);
+  if (options.hidePanels === true && (await ports.hidePanels(cwd))) lines.push(PANELS_HIDDEN);
   if (isInPlaceWorkspace(record)) {
     const served = await ports.servePlainFolder(cwd);
     lines.push(...servingWords({ kind: 'in-place', isPlain: ports.servesPlainFolder(cwd), chat: flagOn('in-place-chat'), ...(served === undefined ? {} : { served }) }));

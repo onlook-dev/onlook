@@ -44,6 +44,7 @@ import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder }
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
 import { prepareFolder } from './folder.js';
+import { hidePanelsIn, openProject } from './open-project.js';
 import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
@@ -283,6 +284,7 @@ const blank = blankProjects({
   create: (request, files) => createBlankInNewTab({ entryPoint: 'outside-agent', ...request }, withPageFiles(STATIC_ADAPTER, files)),
   reachFor,
   servesPlainFolder,
+  hidePanels,
 });
 
 function projectList(): unknown {
@@ -302,7 +304,20 @@ function projectList(): unknown {
   }));
 }
 
-async function openFolderTool(asked: string): Promise<ToolResult> {
+function hidePanels(cwd: string): Promise<boolean> {
+  return hidePanelsIn(tabHost(), cwd);
+}
+
+const HIDE_PANELS = z
+  .boolean()
+  .optional()
+  .describe(
+    "true closes Onlook's side panels, the Sidebar of pages and the chat panel, so the person sees the canvas alone. " +
+      'The person is talking with you in your own app, so the canvas alone is usually the better view. ' +
+      "They can open either panel again from Onlook's top bar. Leave it out to keep the panels as they are.",
+  );
+
+async function openFolderTool(asked: string, hide: boolean): Promise<ToolResult> {
   const reply = await openFolder(asked, {
     resolveProject,
     hasWindow: () => tabHost() !== undefined,
@@ -321,10 +336,11 @@ async function openFolderTool(asked: string): Promise<ToolResult> {
       const record = knownProject(cwd);
       if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
     },
+    hidePanels,
     servePlainFolder: (cwd) => blank.servePlainFolder(cwd),
     servesPlainFolder,
     isStarterServed: isStarterServedProject,
-  });
+  }, { hidePanels: hide });
   return text(reply.text, reply.isError);
 }
 
@@ -349,10 +365,11 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
             `Your first page: a path relative to the folder, mapped to its text, such as {"index.html": "<!doctype html>…", "style.css": "…"}. ` +
               `${FIRST_PAGE_ENTRY} at the top is required: it is the page the Frame opens. Up to ${String(FIRST_PAGE_FILE_LIMIT)} files and ${String(FILE_LIMIT_BYTES / 1_000_000)} MB in all.`,
           ),
+        hide_panels: HIDE_PANELS,
       },
       annotations: outsideAnnotations('create_project', { title: 'Make a new Project' }),
     },
-    counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind)) as never,
+    counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind, { hidePanels: args['hide_panels'] === true })) as never,
   );
 
   server.registerTool(
@@ -373,10 +390,10 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
         'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ' +
         'A folder with neither package.json nor server.mjs is served by Onlook, so its index.html shows in a Frame at once. ' +
         'A folder already shown just opens.',
-      inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.') },
+      inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
     },
-    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string)) as never,
+    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true)) as never,
   );
 
   server.registerTool(
@@ -393,19 +410,21 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
     {
       description:
         "Open an Onlook Project in a tab, or bring its tab to the front if it is already open. It changes none of the Project's files. In a blank Project Onlook still serves as a plain page, or a folder shown in place with neither package.json nor server.mjs, it also starts Onlook's server for the folder if it stopped, and puts a Frame on the page if none shows it.",
-      inputSchema: { project: PROJECT_ARG },
+      inputSchema: { project: PROJECT_ARG, hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_project', { title: 'Open a Project' }),
     },
     counted('open_project', hooks, async (args) => {
-      const project = args['project'] as string;
-      const cwd = resolveProject(project);
-      if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
-      const open = await ensureOpen(cwd);
-      if (!open.ok) return text(open.reason, true);
-      const record = knownProject(cwd)!;
-      tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
-      const page = await blank.onOpen(cwd);
-      return text(`Project ${cwd} is open in the front tab.${page === '' ? '' : ` ${page}`}`);
+      const reply = await openProject(args['project'] as string, {
+        resolveProject,
+        ensureOpen,
+        reveal: (cwd) => {
+          const record = knownProject(cwd)!;
+          tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+        },
+        hidePanels,
+        onOpen: (cwd) => blank.onOpen(cwd),
+      }, { hidePanels: args['hide_panels'] === true });
+      return text(reply.text, reply.isError);
     }) as never,
   );
 

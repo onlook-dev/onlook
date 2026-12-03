@@ -218,3 +218,5 @@ export function servingWords(facts: ServingFacts): string[] {
   const start = 'There is no Start for the person to press: do what the work needs yourself.';
   return [serving, facts.chat === true ? `${start} The person may also ask Onlook's own agent to work here, in Project Chat.` : start];
 }
+
+export const PANELS_HIDDEN = "Onlook closed its side panels, so the person sees the canvas alone; they can open either one again from Onlook's top bar.";
