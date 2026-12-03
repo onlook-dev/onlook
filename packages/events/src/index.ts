@@ -38,6 +38,8 @@ export * from './models.js';
 export * from './machine.js';
 export * from './notification-sounds.js';
 export * from './onboarding.js';
+export * from './outside-agent.js';
+export * from './outside-agent-names.js';
 export * from './panels.js';
 export * from './pen.js';
 export * from './perf.js';

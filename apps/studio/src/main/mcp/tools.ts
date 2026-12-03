@@ -50,6 +50,7 @@ import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js'
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind } from './clients.js';
+import { objectNamedIn, registerCursorTools, touchObject } from './cursor-tools.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
 const logger = log('mcp');
@@ -140,7 +141,7 @@ function forOutsideAgent<T extends FrameReading>(frames: T[]): T[] {
 
 const refused = (what: string) => () => Promise.resolve({ ok: false as const, reason: `${what} is not offered to outside agents.` });
 
-function sinksFor(cwd: string): StudioToolSinks {
+function sinksFor(cwd: string, made: (nodeId: string) => void): StudioToolSinks {
   const repoIdentity = knownProject(cwd)?.repoIdentity ?? '';
   const framesNow = async (): Promise<FrameReading[]> => forOutsideAgent(await listAgentFrames(cwd, repoIdentity));
   return {
@@ -161,14 +162,18 @@ function sinksFor(cwd: string): StudioToolSinks {
     onReorderPage: (request) => applyAgentReorderPage(cwd, request),
     onDeletePage: (request) => applyAgentDeletePage(cwd, request),
     onMoveNodesToPage: (request) => applyAgentMoveNodesToPage(cwd, request, repoIdentity),
-    onCreateFrame: ({ words: _words, quote: _quote, ...request }) => applyAgentCreateFrame(cwd, request),
+    onCreateFrame: ({ words: _words, quote: _quote, ...request }) => applyAgentCreateFrame(cwd, request).then(madeOne(made)),
     onClearFrameQuote: noCanvas,
     onMoveFrame: ({ quote: _quote, ...request }) => applyAgentMoveFrame(cwd, request),
     onMoveFrames: (request) => applyAgentMoveFrames(cwd, request),
-    onDuplicateFrames: ({ words: _words, ...request }) => applyAgentDuplicateFrames(cwd, request),
+    onDuplicateFrames: ({ words: _words, ...request }) =>
+      applyAgentDuplicateFrames(cwd, request).then((outcome) => {
+        if (outcome.ok && outcome.nodes[0] !== undefined) made(outcome.nodes[0].id);
+        return outcome;
+      }),
     onRenameFrame: (request) => applyAgentRenameFrame(cwd, request),
     onReorderFrame: (request) => applyAgentReorderFrame(cwd, request),
-    onCreateText: (request) => applyAgentCreateText(cwd, request),
+    onCreateText: (request) => applyAgentCreateText(cwd, request).then(madeOne(made)),
     onSetText: (request) => applyAgentSetText(cwd, request),
     onCreateImage: (request) => {
       const inside = imageInsideProject(cwd, request.path);
@@ -178,7 +183,7 @@ function sinksFor(cwd: string): StudioToolSinks {
           reason: `Onlook puts a picture on the canvas only from a file inside this Project (${cwd}). Copy the image into the Project's folder first, then pass that path.`,
         });
       }
-      return applyAgentCreateImage(cwd, { ...request, path: inside });
+      return applyAgentCreateImage(cwd, { ...request, path: inside }).then(madeOne(made));
     },
     onRemoveFrame: async (request) => {
       const outcome = await applyAgentRemoveFrame(cwd, request);
@@ -195,9 +200,16 @@ function sinksFor(cwd: string): StudioToolSinks {
   };
 }
 
-function canvasToolsFor(cwd: string): Definition[] {
+function madeOne<T extends { ok: true; node: { id: string } } | { ok: false }>(made: (nodeId: string) => void): (outcome: T) => T {
+  return (outcome) => {
+    if (outcome.ok) made(outcome.node.id);
+    return outcome;
+  };
+}
+
+function canvasToolsFor(cwd: string, made: (nodeId: string) => void = () => undefined): Definition[] {
   const offered = new Set<string>(OFFERED_CANVAS_TOOLS);
-  return (studioToolDefinitions(sinksFor(cwd), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
+  return (studioToolDefinitions(sinksFor(cwd, made), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
 }
 
 const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_projects gives it (a path inside it also works).");
@@ -216,19 +228,20 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
   };
 }
 
-async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown): Promise<AnyResult> {
+async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
   if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
   const open = await ensureOpen(cwd);
   if (!open.ok) return text(open.reason, true);
-  const tool = canvasToolsFor(cwd).find((candidate) => candidate.name === name);
+  touchObject(cwd, agent, objectNamedIn(rest));
+  const tool = canvasToolsFor(cwd, (nodeId) => touchObject(cwd, agent, nodeId)).find((candidate) => candidate.name === name);
   if (tool === undefined) return text(`${name} is not available in this Project.`, true);
   const result = await tool.handler(rest, extra);
   return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
 }
 
-function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
+function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: OutsideAgentName | null): void {
   for (const shape of canvasToolsFor('/')) {
     if (!isOfferedTool(shape.name)) continue;
     const name = shape.name;
@@ -239,7 +252,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
         inputSchema: { project: PROJECT_ARG, ...shape.inputSchema },
         annotations: outsideAnnotations(name, shape.annotations),
       },
-      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra)) as never,
+      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra, agent)) as never,
     );
   }
 
@@ -258,7 +271,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
     counted('resize_frame', hooks, (args, extra) => {
       const { project, frame_id, width, height } = args as { project: string; frame_id: string; width?: number; height?: number };
       if (width === undefined && height === undefined) return Promise.resolve(text('Give a width, a height or both.', true));
-      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra);
+      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent);
     }) as never,
   );
 }
@@ -597,9 +610,21 @@ function registerEmoteTool(server: McpServer, from: OutsideAgentName, hooks: Too
   );
 }
 
-export function registerTools(server: McpServer, kind: ClientKind, hooks: ToolHooks, from: OutsideAgentName): void {
+async function openForCursor(project: string): Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }> {
+  const cwd = resolveProject(project);
+  if (cwd === undefined) return { ok: false, result: text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true) };
+  const open = await ensureOpen(cwd);
+  return open.ok ? { ok: true, cwd } : { ok: false, result: text(open.reason, true) };
+}
+
+export function registerTools(server: McpServer, kind: ClientKind, hooks: ToolHooks, agent: OutsideAgentName): void {
   registerOnlookTools(server, kind, hooks);
   registerFileTools(server, kind, hooks);
-  registerCanvasTools(server, hooks);
-  registerEmoteTool(server, from, hooks);
+  registerCanvasTools(server, hooks, agent);
+  registerEmoteTool(server, agent, hooks);
+  registerCursorTools(server, agent, {
+    projectArg: PROJECT_ARG,
+    open: openForCursor,
+    counted: (name, handler) => counted(name, hooks, handler),
+  });
 }

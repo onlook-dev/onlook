@@ -99,6 +99,7 @@ import { useScrollKeyHold } from './frame/scrollKey.js';
 import { useZoomModifier } from './useZoomModifier.js';
 import { useNodeNudge } from './useNodeNudge.js';
 import { NodeMeasure } from './NodeMeasure.jsx';
+import { AgentCursor, useAgentCursorPresence } from './agentCursor/AgentCursor.jsx';
 import {
   useCanvasDocumentConnection,
   useServerStateConnection,
@@ -501,6 +502,7 @@ export function Canvas({
     camera,
   };
   useCaptureReveal({ getViewport, setViewport });
+  useAgentCursorPresence();
   useCanvasServerBook(followServerPort);
   const { openImagePicker, ingestImages } = useCanvasFileDrop(screenToFlowPosition);
   const pasteFromMenu = useCanvasClipboard({ screenToFlowPosition, ingestImages });
@@ -872,6 +874,7 @@ export function Canvas({
         <TextSizeBar />
         <SelectionDimensionBadge />
         <AgentEmotes />
+        <AgentCursor />
       </Flow>
       </FrameRunIntentContext>
 

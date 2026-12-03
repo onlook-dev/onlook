@@ -162,7 +162,9 @@ export type OutsideAgentTool =
   | 'read_frame'
   | 'capture_frame'
   | 'undo_canvas'
-  | 'redo_canvas';
+  | 'redo_canvas'
+  | 'point_at'
+  | 'park_cursor';
 
 export interface WorkspaceTelemetryProperties {
   project_id: string;

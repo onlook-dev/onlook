@@ -1,0 +1,33 @@
+import { canvasPages, nodesOnPage, type CanvasDoc, type CanvasNode, type CanvasPageId } from '@studio/events';
+import { FRAME_CHROME_ABOVE } from '../frame/geometry.js';
+import type { PanelCover } from '../panelCover.js';
+import type { Box, View } from './motion.js';
+import type { Target } from './engine.js';
+
+export function currentPageOf(doc: CanvasDoc, currentPageId: CanvasPageId | null): CanvasPageId | undefined {
+  if (currentPageId !== null && doc.pages[currentPageId] !== undefined) return currentPageId;
+  return canvasPages(doc)[0]?.id;
+}
+
+const isPage = (node: CanvasNode): boolean => node.kind === 'browser' || node.kind === 'artifact';
+
+function outerBox(node: CanvasNode): Box {
+  const above = node.kind === 'browser' ? FRAME_CHROME_ABOVE : 0;
+  return { x: node.x, y: node.y - above, width: node.width, height: node.height + above };
+}
+
+export function targetOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined, nodeId: string): Target | null {
+  const node = doc?.nodes[nodeId];
+  if (doc === null || node === undefined || pageId === undefined || nodesOnPage(doc, pageId).every((onPage) => onPage.id !== nodeId)) return null;
+  return { box: { x: node.x, y: node.y, width: node.width, height: node.height }, outer: outerBox(node), isPage: isPage(node) };
+}
+
+export function boxesOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined): Box[] {
+  if (doc === null || pageId === undefined) return [];
+  return nodesOnPage(doc, pageId).flatMap((node) => (node.kind === 'section' ? [] : [outerBox(node)]));
+}
+
+export function visibleView(cover: PanelCover, pane: { width: number; height: number }): View {
+  const left = Math.min(cover.start, pane.width);
+  return { left, width: Math.max(1, pane.width - left - cover.end), height: Math.max(1, pane.height) };
+}

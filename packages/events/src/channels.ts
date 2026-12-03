@@ -123,6 +123,7 @@ import type { RendererLogLine } from './log.js';
 import type { TaskManagerAction, TaskManagerSnapshot } from './task-manager.js';
 import type { DebugAgentFrames, DebugAgentFramesRequest, DebugCaptureFrame, DebugCaptureFrameRequest, DebugState } from './debug.js';
 import type { CaptureViewAnswer, CaptureViewRequest } from './capture-view.js';
+import type { OutsideAgentPresenceEvent } from './outside-agent.js';
 import type { CodexSetupState } from './codex.js';
 import type { ClaudeSetupState, ClaudeStatusRequest, SetupEntryPoint } from './claude-setup.js';
 import type { UpdateState } from './update.js';
@@ -420,6 +421,7 @@ export const CHANNELS = {
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },
     /** Main moves the camera for a capture and puts it back; the renderer answers each step on `canvas:captureViewed` (ONL-3031). */
     canvasCaptureView: { name: 'canvas:captureView', payload: of<CaptureViewRequest>(), tab: 'onCanvasCaptureView' },
+    outsideAgentPresence: { name: 'outsideAgent:presence', payload: of<OutsideAgentPresenceEvent>(), tab: 'onOutsideAgentPresence' },
     /** ⌘S, from the same seat and for the same reason. Carries nothing: the panel knows which tab is active (ONL-2563). */
     codeSave: { name: 'code:save', payload: of<void>(), tab: 'onCodeSave' },
     chatFocus: { name: 'chat:focus', payload: of<void>(), tab: 'onChatFocus' },
