@@ -82,6 +82,10 @@ export const FLAGS = {
     removeWhen: 'The machine check before the first project has held up with users (ONL-3111)',
     renderer: true,
   },
+  'local-mcp-server': {
+    default: true,
+    removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',
+  },
   'wsl-projects': {
     default: false,
     removeWhen: 'Projects in WSL open, start and pick up edits reliably on Windows (ONL-3395)',
