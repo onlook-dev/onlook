@@ -4,11 +4,13 @@ import { log } from '../log/index.js';
 import { capture } from '../telemetry/index.js';
 import type { FrameCaptureFailure, TelemetryEventMap } from '../telemetry/events.js';
 import type { RevealFacts } from './capture-view.js';
-import { NOT_DRAWING_PREFIX } from './not-drawing.js';
+import { freshFailureIn, NOT_DRAWING_PREFIX } from './not-drawing.js';
 
 type FailureReason = FrameCaptureFailure;
 
 export function frameCaptureFailureReason(reason: string): FailureReason {
+  const fresh = freshFailureIn(reason);
+  if (fresh !== undefined) return frameCaptureFailureReason(fresh);
   if (reason === "this session's project is no longer open") return 'project-closed';
   if (reason.includes('which the canvas is not showing')) return 'off-page';
   if (reason.includes('has no live page') || reason.includes('page went away before the command ran')) return 'missing-page';

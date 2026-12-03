@@ -4,6 +4,7 @@ import { makeStateRoot } from '@studio/fixtures';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
 import { frameCaptureFailureReason, measureFrameCapture } from './capture-metrics.js';
+import { freshAlsoFailedReason, notDrawingReason } from './not-drawing.js';
 
 describe('Frame capture attempt metrics', () => {
   beforeEach(() => recordLinesForTesting());
@@ -94,6 +95,8 @@ describe('Frame capture attempt metrics', () => {
       ['FRAME_VIEWPORT_CHANGED: resize', 'viewport-changed'],
       ['FRAME_VIEW_LATE: the tab did not answer the move', 'view-late'],
       ['FRAME_NOT_DRAWING: Onlook\'s window is minimized', 'not-drawing'],
+      [freshAlsoFailedReason(notDrawingReason('minimized'), 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading'), 'timeout'],
+      [freshAlsoFailedReason(notDrawingReason('off-screen'), 'FRAME_CAPTURE_BUSY: other fresh screenshots were running'), 'fresh-busy'],
       ['FRAME_NOT_VISIBLE: captured 0x0', 'incomplete-image'],
       ['FRAME_NOT_VISIBLE: could not capture (UnknownVizError)', 'compositor-error'],
       ['unexpected message with a private URL', 'capture-error'],
