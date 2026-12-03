@@ -55,11 +55,89 @@ afterAll(() => {
 });
 
 describe('the composer\'s attachments, mounted (ONL-2509)', () => {
+  it('retains every restored ref for persistence while previews are still reading', async () => {
+    const reads = heldReads();
+    const hook = await mount();
+    await hook.settle(() => hook.current.restore([ref('a'), ref('b')]));
+    expect(hook.current.refs()).toEqual([]);
+    expect(hook.current.draftRefs()).toEqual([ref('a'), ref('b')]);
+    await hook.settle(() => reads.pending.get('a')?.settle(bytes()));
+    expect(hook.current.refs().map((image) => image.id)).toEqual(['a']);
+    expect(hook.current.draftRefs().map((image) => image.id)).toEqual(['a', 'b']);
+    await hook.settle(() => reads.pending.get('b')?.settle(bytes()));
+    expect(hook.current.draftRefs()).toEqual(hook.current.refs());
+    await hook.unmount();
+  });
+
+  it('cancels a pending restored ref without letting its answer replace a new admission', async () => {
+    const reads = heldReads();
+    const hook = await mount();
+    await hook.settle(() => hook.current.restore([ref('a')]));
+    const outgoing = reads.pending.get('a')!;
+    await hook.settle(() => hook.current.remove('a'));
+    expect(hook.current.draftRefs()).toEqual([]);
+    await hook.settle(() => hook.current.restore([ref('a')]));
+    const incoming = reads.pending.get('a')!;
+    await hook.settle(() => outgoing.settle(bytes()));
+    expect(hook.current.refs()).toEqual([]);
+    expect(hook.current.draftRefs()).toEqual([ref('a')]);
+    await hook.settle(() => incoming.settle(bytes()));
+    expect(hook.current.refs().map((image) => image.id)).toEqual(['a']);
+    expect(hook.current.draftRefs()).toEqual(hook.current.refs());
+    await hook.unmount();
+  });
+
+  it('retires pending restored refs across leaving and reopening the same Project', async () => {
+    const reads = heldReads();
+    const hook = await mount();
+    await hook.settle(() => hook.current.restore([ref('a')]));
+    const outgoing = reads.pending.get('a')!;
+    await hook.rerender({ cwd: OTHER, project: OTHER });
+    expect(hook.current.draftRefs()).toEqual([]);
+    await hook.rerender({ cwd: PROJECT, project: PROJECT });
+    await hook.settle(() => hook.current.restore([ref('a')]));
+    const incoming = reads.pending.get('a')!;
+    await hook.settle(() => outgoing.refuse(new Error('retired read')));
+    expect(hook.current.state.failure).toBeUndefined();
+    expect(hook.current.draftRefs()).toEqual([ref('a')]);
+    await hook.settle(() => incoming.settle(bytes()));
+    expect(hook.current.refs().map((image) => image.id)).toEqual(['a']);
+    await hook.unmount();
+  });
+
+  it.each(['missing', 'rejected'] as const)('drops a %s restored ref and reports it as unreadable', async (failure) => {
+    const reads = heldReads();
+    const hook = await mount();
+    await hook.settle(() => hook.current.restore([ref('a')]));
+    await hook.settle(() => {
+      const reading = reads.pending.get('a')!;
+      if (failure === 'missing') reading.settle(null);
+      else reading.refuse(new Error('unreadable'));
+    });
+    expect(hook.current.draftRefs()).toEqual([]);
+    expect(hook.current.state.failure).toMatchObject({ reason: 'unreadable', name: 'a.png' });
+    await hook.unmount();
+  });
+
+  it('supersedes pending restored refs when a replacement settles', async () => {
+    const reads = heldReads();
+    const hook = await mount();
+    await hook.settle(() => hook.current.restore([ref('old')]));
+    const outgoing = reads.pending.get('old')!;
+    await hook.settle(() => { void hook.current.replace([]); });
+    expect(hook.current.draftRefs()).toEqual([]);
+    await hook.settle(() => outgoing.settle(bytes()));
+    expect(hook.current.refs()).toEqual([]);
+    expect(hook.current.draftRefs()).toEqual([]);
+    expect(hook.current.state.failure).toBeUndefined();
+    await hook.unmount();
+  });
+
   it('chips an image the read answers for this project', async () => {
     const reads = heldReads();
     const hook = await mount();
 
-    await hook.settle(() => hook.current.restore([ref('a')]));
+    await hook.settle(() => { void hook.current.restore([ref('a')]); });
     await hook.settle(() => reads.pending.get('a')?.settle(bytes()));
 
     expect(hook.current.state.drafts.map((draft) => draft.ref.id)).toEqual(['a']);
@@ -70,7 +148,7 @@ describe('the composer\'s attachments, mounted (ONL-2509)', () => {
   it('drops an answer that lands after the project changed, and keeps its url out of the next composer', async () => {
     const reads = heldReads();
     const hook = await mount();
-    await hook.settle(() => hook.current.restore([ref('a')]));
+    await hook.settle(() => { void hook.current.restore([ref('a')]); });
 
     await hook.rerender({ cwd: OTHER, project: OTHER });
     await hook.settle(() => reads.pending.get('a')?.settle(bytes()));
@@ -83,7 +161,7 @@ describe('the composer\'s attachments, mounted (ONL-2509)', () => {
   it('never re-chips an image the user removed while its read was in the air', async () => {
     const reads = heldReads();
     const hook = await mount();
-    await hook.settle(() => hook.current.restore([ref('a'), ref('b')]));
+    await hook.settle(() => { void hook.current.restore([ref('a'), ref('b')]); });
     await hook.settle(() => reads.pending.get('a')?.settle(bytes()));
     expect(hook.current.state.drafts).toHaveLength(1);
 
@@ -97,11 +175,11 @@ describe('the composer\'s attachments, mounted (ONL-2509)', () => {
   it('re-reads an image the user removed and attached again', async () => {
     const reads = heldReads();
     const hook = await mount();
-    await hook.settle(() => hook.current.restore([ref('a')]));
+    await hook.settle(() => { void hook.current.restore([ref('a')]); });
     await hook.settle(() => reads.pending.get('a')?.settle(bytes()));
     await hook.settle(() => hook.current.remove('a'));
 
-    await hook.settle(() => hook.current.restore([ref('a')]));
+    await hook.settle(() => { void hook.current.restore([ref('a')]); });
     await hook.settle(() => reads.pending.get('a')?.settle(bytes()));
 
     expect(hook.current.state.drafts.map((draft) => draft.ref.id)).toEqual(['a']);
@@ -112,7 +190,7 @@ describe('the composer\'s attachments, mounted (ONL-2509)', () => {
   it('throws away a read that lands after the panel is gone, rather than leaking its url', async () => {
     const reads = heldReads();
     const hook = await mount();
-    await hook.settle(() => hook.current.restore([ref('a')]));
+    await hook.settle(() => { void hook.current.restore([ref('a')]); });
 
     await hook.unmount();
     revoked.length = 0;
@@ -126,7 +204,7 @@ describe('the composer\'s attachments, mounted (ONL-2509)', () => {
     it('swaps every image at once and names the ones it could not read', async () => {
       const reads = heldReads();
       const hook = await mount();
-      await hook.settle(() => hook.current.restore([ref('old')]));
+      await hook.settle(() => { void hook.current.restore([ref('old')]); });
       await hook.settle(() => reads.pending.get('old')?.settle(bytes()));
 
       let unreadable: string[] | undefined;
@@ -149,7 +227,7 @@ describe('the composer\'s attachments, mounted (ONL-2509)', () => {
     it('leaves the composer alone when the walk ended mid-read, and revokes what it had read', async () => {
       const reads = heldReads();
       const hook = await mount();
-      await hook.settle(() => hook.current.restore([ref('old')]));
+      await hook.settle(() => { void hook.current.restore([ref('old')]); });
       await hook.settle(() => reads.pending.get('old')?.settle(bytes()));
       const held = hook.current.state.drafts[0]!.previewUrl;
 

@@ -1,5 +1,6 @@
 import { isBrowserNode, matchServerPort, normalizeDevUrl, type CanvasDoc, type CanvasNodeId, type ServerEntryState } from '@studio/events';
 import type { StateCreator } from 'zustand';
+import { shallow } from 'zustand/shallow';
 import { composable, recomposed } from '../compose.js';
 import { afterSelections } from '../elementPicking.js';
 import {
@@ -283,11 +284,17 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
           if (selection.frameNodeId === id) delete elementMappings[selection.evidence.id];
         }
       }
+      const sameLoad = next.load.phase === facts.load.phase && next.load.navigation === facts.load.navigation &&
+        shallow(next.load.phase === 'failed' ? next.load.failure : undefined, facts.load.phase === 'failed' ? facts.load.failure : undefined);
+      const sameOverlay = sameLoad && shallow(next.target, facts.target) &&
+        shallow({ ...next, load: facts.load, target: facts.target }, { ...facts, target: facts.target });
+      if (sameOverlay && elementSelections === state.elementSelections &&
+        elementMappings === state.elementMappings && portFollowRefresh === state.portFollowRefresh) return state;
       return {
-        ...recomposed(
+        ...(sameOverlay ? {} : recomposed(
           composable(state, { overlay: { ...state.overlay, [id]: next } }),
           state.nodes,
-        ),
+        )),
         elementSelections,
         // Whatever the page does, the bubble and its draft stay; only the anchor's selection going with it closes one (ONL-2518).
         ...afterSelections({ ...state, elementMappings }, elementSelections),

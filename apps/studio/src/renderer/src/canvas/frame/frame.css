@@ -77,17 +77,24 @@
   .frame-failure-action button {
     max-width: 100%;
     corner-shape: superellipse(1.5);
+  }
+
+  .frame-failure-recovery .frame-failure-action button {
     opacity: 0.6;
   }
 
-  .frame-failure-action-selected button,
-  .frame-failure-action button:hover,
-  .frame-failure-action button:focus-visible {
+  .frame-failure-recovery .frame-failure-action-selected button,
+  .frame-failure-recovery .frame-failure-action button:hover,
+  .frame-failure-recovery .frame-failure-action button:focus-visible {
     opacity: 1;
   }
 
   .frame-failure-action-idle {
     opacity: 0;
+  }
+
+  .frame-failure-action-idle:focus-within {
+    opacity: 1;
   }
 
   .frame-failure-recovery .frame-failure-glyph {

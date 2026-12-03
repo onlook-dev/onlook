@@ -8,7 +8,6 @@ const STUCK_GAP = 8;
 
 /** A `top` offset, never padding: padding changes the row's height IN FLOW, and the resulting stick/reflow/un-stick fight is the reported jitter. */
 const PIN_TOP = 8;
-const PIN_TOP_PX = `${PIN_TOP}px`;
 
 const SCRIM_RAMP = 40;
 
@@ -65,15 +64,38 @@ function isCleared(row: HTMLElement): boolean {
   return row.style.position === '' && !row.hasAttribute('data-stuck');
 }
 
-/** Layout position inside the scroller. A transform never moves it; an ENGAGED `position: sticky` does, which is why the caller drops the pinned row's sticky first (ONL-2553). */
-function flowTop(row: HTMLElement, scroller: HTMLElement): number {
+function unshiftedTop(row: HTMLElement, scroller: HTMLElement): number {
   let top = 0;
   let node: HTMLElement | null = row;
   while (node !== null && node !== scroller) {
     top += node.offsetTop;
     node = node.offsetParent as HTMLElement | null;
   }
-  return top;
+  return top - (row.style.position === 'relative' ? Number.parseFloat(row.style.top) || 0 : 0);
+}
+
+function flowTop(row: HTMLElement, scroller: HTMLElement): number {
+  if (row.style.position !== 'sticky') return unshiftedTop(row, scroller);
+  const parent = row.parentElement;
+  if (!parent) return unshiftedTop(row, scroller);
+  const rowStyle = getComputedStyle(row);
+  const parentStyle = getComputedStyle(parent);
+  const gap = Number.parseFloat(parentStyle.rowGap) || 0;
+  const previous = row.previousElementSibling;
+  if (previous instanceof HTMLElement) {
+    return unshiftedTop(previous, scroller) + previous.offsetHeight + gap
+      + (Number.parseFloat(getComputedStyle(previous).marginBlockEnd) || 0)
+      + (Number.parseFloat(rowStyle.marginBlockStart) || 0);
+  }
+  const next = row.nextElementSibling;
+  if (next instanceof HTMLElement) {
+    return unshiftedTop(next, scroller) - row.offsetHeight - gap
+      - (Number.parseFloat(getComputedStyle(next).marginBlockStart) || 0)
+      - (Number.parseFloat(rowStyle.marginBlockEnd) || 0);
+  }
+  return unshiftedTop(parent, scroller) + parent.clientTop
+    + (Number.parseFloat(parentStyle.paddingBlockStart) || 0)
+    + (Number.parseFloat(rowStyle.marginBlockStart) || 0);
 }
 
 /** A tapped task takes no height in flow and shows only while pinned (ONL-2899). */
@@ -112,14 +134,6 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
       const rows = Array.from(scroller.querySelectorAll<HTMLElement>(PIN_ROWS));
       if (rows.length === 0) return;
 
-      // An engaged sticky makes `offsetTop` report the pin line, so this is the one write before the reads (ONL-2553).
-      for (const row of layoutChanged ? rows : []) {
-        if (!row.hasAttribute('data-stuck')) continue;
-        row.style.position = 'relative';
-        // `top` goes with it, or `offsetTop` counts the 8px offset instead and the row measures low.
-        row.style.top = '';
-      }
-
       const scrollTop = scroller.scrollTop;
       const tops = rows.map((row) => (row === pinnedRow && !layoutChanged ? pinnedTop : flowTop(row, scroller)) - scrollTop);
       const plan = planStickyPass(tops, (index) => pinnedHeight(rows[index] as HTMLElement));
@@ -140,10 +154,8 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
           if (row.style.zIndex !== OTHER_ROW) row.style.zIndex = OTHER_ROW;
           continue;
         }
-        // Only the scrim and the lift move between frames; rewriting the rest would be the churn this pass exists to avoid.
-        // Pushed, the row sits at a content offset scrolling never changes, so threaded scroll carries it with the next prompt (ONL-2744).
         const position = plan.lift === null ? 'sticky' : 'relative';
-        const top = plan.lift === null ? PIN_TOP_PX : `${String(plan.lift + PIN_TOP - (tops[i] as number))}px`;
+        const top = plan.lift === null ? `${String(PIN_TOP)}px` : `${String(plan.lift + PIN_TOP - (tops[i] as number))}px`;
         if (row.style.position !== position) row.style.position = position;
         if (row.style.top !== top) row.style.top = top;
         if (row.style.zIndex !== PINNED_ROW) row.style.zIndex = PINNED_ROW;
@@ -205,7 +217,7 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
       layoutChanged = true;
       schedule();
     });
-    mutations.observe(scroller, { childList: true, subtree: true, attributes: true });
+    mutations.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'data-state', 'data-chat-pin', 'data-role'] });
     scroller.addEventListener('scroll', schedule, { passive: true });
 
     return () => {

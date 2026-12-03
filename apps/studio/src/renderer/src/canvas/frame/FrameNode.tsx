@@ -230,6 +230,7 @@ export function FrameNode({
   const canMountGuest = serverCover === undefined && !discarded && !isArriving;
   const hasGuest = canMountGuest && !suspended;
   const attachUrl = useFrameAttachUrl(id, mountUrl, attempt, hasGuest, onAttachRefused);
+  const toolbarData = useMemo(() => hasGuest && attachUrl !== undefined ? data : { ...data, canGoBack: false, canGoForward: false }, [data, hasGuest, attachUrl]);
 
   const currentUrl = data.currentUrl;
   const retargetFrame = useCanvasStore((state) => state.retargetFrame);
@@ -451,7 +452,7 @@ export function FrameNode({
         >
           <FrameToolbar
             frameId={id}
-            data={hasGuest && attachUrl !== undefined ? data : { ...data, canGoBack: false, canGoForward: false }}
+            data={toolbarData}
             webviewRef={webviewRef}
             isAddressOccluded={isAddressOccluded}
             compact={isChromeCompactNow}
@@ -490,6 +491,7 @@ export function FrameNode({
               id={`frame-page-${id}`}
               ref={webviewRef}
               src={attachUrl}
+              tabIndex={isOnScreen ? undefined : -1}
               // Shared: a login in one frame holds in every frame of the same app.
               partition="persist:studio-frames"
               className="nodrag nopan nowheel"

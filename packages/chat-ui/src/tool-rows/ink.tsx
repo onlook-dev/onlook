@@ -74,6 +74,11 @@ const ROW_RULES = `
    here — a hovered tool row must not borrow it. */
 .${ROW_CLASS}[data-expandable='true'] { cursor: pointer; }
 .${ROW_CLASS}[data-expandable='true']:hover { color: ${INK_VERB}; }
+.${ROW_CLASS}[data-expandable='true']:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+  border-radius: var(--radius-element);
+}
 
 .${ROW_CLASS}[data-status='error'],
 .${ROW_CLASS}[data-status='error'] .${VERB_CLASS} { color: ${INK_FAILED}; }

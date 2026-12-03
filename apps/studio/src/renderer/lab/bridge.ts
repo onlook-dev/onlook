@@ -242,7 +242,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
 
   notificationAction: async () => ({}),
 
-  tabOnScreen: async () => ({ isOnScreen: true }),
+  tabOnScreen: async () => ({ isOnScreen: true, isShown: true }),
 
   onboardingState: async () => ({ hasOnboarded: true }),
   onboardingProgress: async () => {},

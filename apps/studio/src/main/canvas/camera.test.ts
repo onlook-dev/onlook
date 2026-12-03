@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { CanvasDoc, CanvasPage } from '@studio/events';
@@ -47,6 +47,37 @@ afterAll(async () => {
 });
 
 describe('canvas camera persistence', () => {
+  it('does not reset persistence work for an unchanged camera', () => {
+    const timer = spyOn(globalThis, 'setTimeout');
+    try {
+      writeCanvasCamera('doc', 'page', { x: 3, y: 7, zoom: 0.6 });
+      const calls = timer.mock.calls.length;
+      expect(calls).toBeGreaterThan(0);
+      writeCanvasCamera('doc', 'page', { x: 3, y: 7, zoom: 0.6 });
+      expect(timer.mock.calls.length).toBe(calls);
+      writeCanvasCamera('doc', 'page', { x: 4, y: 7, zoom: 0.6 });
+      expect(timer.mock.calls.length).toBe(calls + 1);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+  it('does not schedule another save for an unchanged camera after reloading persisted state', async () => {
+    const camera = { x: 3, y: 7, zoom: 0.6 };
+    writeCanvasCamera('doc', 'page', camera);
+    await relaunch();
+    expect(readCanvasCamera('doc', 'page')).toEqual(camera);
+    const timer = spyOn(globalThis, 'setTimeout');
+    try {
+      writeCanvasCamera('doc', 'page', camera);
+      expect(timer).not.toHaveBeenCalled();
+      writeCanvasCamera('doc', 'page', { ...camera, zoom: 0.8 });
+      expect(timer).toHaveBeenCalledTimes(1);
+    } finally {
+      timer.mockRestore();
+    }
+    await relaunch();
+    expect(readCanvasCamera('doc', 'page')).toEqual({ ...camera, zoom: 0.8 });
+  });
   it('brings back each page of each document independently, and no camera for a page never left', async () => {
     writeCanvasCamera('doc_a', 'page_1', { x: -120, y: 48, zoom: 0.5 });
     writeCanvasCamera('doc_a', 'page_2', { x: 300, y: -20, zoom: 1.25 });

@@ -17,6 +17,20 @@ const rows: readonly (InvokeRow | SendRow | EmitRow)[] = [...Object.values(CHANN
 const named = (view: ViewRole, gated: boolean): string[] =>
   rows.flatMap((row) => (row.gate !== undefined && !gated ? [] : row[view] ?? [])).sort();
 
+test('long restored batches reach existing event subscribers in order and unsubscribe together', () => {
+  const { ipc, listeners } = recorder();
+  const bridge = bridgeFor('tab', ipc, { diagnostics: false });
+  const received: unknown[] = [];
+  const off = bridge.onAgentEvent(event => received.push(event));
+  const events = Array.from({ length: 10_000 }, (_, index) => ({ seq: index + 1 }));
+  listeners.get(IPC_EMIT.agentEvents)!(events);
+  listeners.get(IPC_EMIT.agentEvent)!({ seq: 10_001 });
+  expect(received).toEqual([...events, { seq: 10_001 }]);
+  off();
+  expect(listeners.has(IPC_EMIT.agentEvents)).toBe(false);
+  expect(listeners.has(IPC_EMIT.agentEvent)).toBe(false);
+});
+
 test('a view gets exactly the methods the table names for it', () => {
   const { ipc } = recorder();
   expect(Object.keys(bridgeFor('tab', ipc, { diagnostics: false })).sort()).toEqual(named('tab', false));

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type 
 import type { ArtifactAttachment, AttachmentSource, ChatFileRef, ComposerDraft, RetryPrompt } from '@studio/events';
 import type { RecallHandle } from '@studio/chat-ui';
 import { artifactChipId, isArtifactChipId, restoreArtifactReferences } from './draftRestore.js';
-import { createEndRecall, createRecallRestore, endingRecall, settleRecallRestore, type RecallEnd } from './recallRestore.js';
+import { createEndRecall, createRecallRestore, endingRecall, settleRecallRestore, transitionRecall, type RecallEnd, type RecallPhase } from './recallRestore.js';
 import type { AttachmentsHandle } from './useAttachments.js';
 import { t } from '@studio/i18n';
 import { studio } from '../bridge.js';
+import { createDraftSave, sameDraft } from './draftSave.js';
+import { useLatestRef } from '../useLatestRef.js';
 
 export interface RecalledPayload {
   /** The artifact chips the read has to confirm before any of them is shown. */
@@ -33,6 +35,7 @@ export interface PromptRecallOptions {
   take: (prompt: RetryPrompt, isDraft: boolean) => RecalledPayload;
   /** The composer's durable content this render, or `undefined` until this project's own draft has been read. */
   draft: () => ComposerDraft | undefined;
+  subscribeDraft?: (listener: () => void) => () => void;
 }
 
 /** The controls that hand the composer back to the user; each ends the walk first. */
@@ -61,21 +64,30 @@ export interface PromptRecallHandle {
   markSaved: (cwd: string, draft: ComposerDraft) => void;
 }
 
-function savedKey(cwd: string, draft: ComposerDraft): string {
-  return JSON.stringify([cwd, draft]);
-}
-
-export function usePromptRecall({ chat, attachments, canvas, take, draft }: PromptRecallOptions): PromptRecallHandle {
+export function usePromptRecall({ chat, attachments, canvas, take, draft, subscribeDraft }: PromptRecallOptions): PromptRecallHandle {
   const { workspacePath, sessionId } = chat;
-  const [isRecalling, setRecalling] = useState(false);
-  const [isRestoring, setRestoring] = useState(false);
+  const [phase, setPhase] = useState<RecallPhase>('editing');
+  const isRecalling = phase === 'recall-ready' || phase === 'recall-reading';
+  const isRestoring = phase === 'recall-reading' || phase === 'draft-reading';
+  const writer = useRef<ReturnType<typeof createDraftSave> | undefined>(undefined);
+  const pauseSaving = useCallback(() => {
+    writer.current?.dispose();
+    writer.current = undefined;
+  }, []);
+  const setRecalling = useCallback((active: boolean) => {
+    if (active) pauseSaving();
+    setPhase((current) => transitionRecall(current, active ? 'recall-start' : 'recall-end'));
+  }, [pauseSaving]);
+  const setRestoring = useCallback((active: boolean) => {
+    setPhase((current) => transitionRecall(current, active ? 'read-start' : 'read-end'));
+  }, []);
   const [missing, setMissing] = useState<string[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactAttachment[]>([]);
   const owner = useMemo(createRecallRestore, []);
   const walk = useRef<RecallHandle | null>(null);
   const end = useMemo(
     () => createEndRecall(owner, walk, { setRestoring, setRecalling }),
-    [owner],
+    [owner, setRestoring, setRecalling],
   );
 
   // The walk ends with the surface it belongs to, and reports why before the panel's handle goes.
@@ -104,22 +116,34 @@ export function usePromptRecall({ chat, attachments, canvas, take, draft }: Prom
     [end, deselectFrame, removeElement, remove, acceptFiles, pick],
   );
 
-  const saved = useRef<string | undefined>(undefined);
+  const saved = useRef<{ cwd: string; draft: ComposerDraft } | undefined>(undefined);
+  useEffect(() => studio().onDraftFlushRequested(({ requestId }) => {
+    studio().draftFlushed({ requestId });
+  }), []);
   const markSaved = useCallback((cwd: string, written: ComposerDraft) => {
-    saved.current = savedKey(cwd, written);
+    saved.current = { cwd, draft: written };
   }, []);
-  // Every render: what the composer holds is this render's own value, not a dependency of one.
+  const readDraft = useLatestRef(draft);
   useEffect(() => {
-    const held = draft();
-    if (workspacePath === undefined || held === undefined) return;
-    // The walk holds the composer until it ends: a save now would persist a recalled prompt over the user's own draft (ONL-2509).
-    if (isRecalling || isRestoring) return;
-    const written = savedKey(workspacePath, held);
-    // An unchanged draft never re-arms main's debounce.
-    if (saved.current === written) return;
-    saved.current = written;
-    studio().draftSave({ cwd: workspacePath, draft: held });
-  });
+    if (workspacePath === undefined || isRecalling || isRestoring) return;
+    const owned = createDraftSave((held) => {
+      if (saved.current?.cwd === workspacePath && sameDraft(saved.current.draft, held)) return;
+      studio().draftSave({ cwd: workspacePath, draft: held });
+      saved.current = { cwd: workspacePath, draft: held };
+    });
+    writer.current = owned;
+    const update = (): void => owned.update(readDraft.current());
+    const unsubscribe = subscribeDraft?.(update);
+    update();
+    return () => {
+      unsubscribe?.();
+      owned.dispose();
+      if (writer.current === owned) writer.current = undefined;
+    };
+  }, [workspacePath, isRecalling, isRestoring, subscribeDraft, readDraft]);
+  useEffect(() => {
+    writer.current?.update(draft());
+  }, [draft]);
 
   return {
     walk,
@@ -140,6 +164,7 @@ export function usePromptRecall({ chat, attachments, canvas, take, draft }: Prom
       setMissing(taken.missing);
     },
     restore: (prompt: RetryPrompt, isDraft: boolean): void => {
+      pauseSaving();
       const pass = owner.begin();
       setRestoring(true);
       setMissing([]);

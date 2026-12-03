@@ -55,6 +55,7 @@ export type ToolRowNode =
       verb: ToolVerbId;
       fileNames: string[];
       overflow: number;
+      failedCount?: number;
       status: ToolRowStatus;
     }
   | {
@@ -62,6 +63,7 @@ export type ToolRowNode =
       key: string;
       verb: ToolVerbId;
       items: Array<{ description?: string; command: string }>;
+      failedCount?: number;
       status: ToolRowStatus;
     }
   | { kind: 'answered'; key: string; questions: Question[]; answers: QuestionAnswers }
@@ -313,6 +315,7 @@ export function classifyToolCalls(calls: ToolCallView[], lines: ToolLineContext)
           };
         }),
         status: groupStatus(members),
+        failedCount: members.filter((call) => rowStatus(call) === 'error').length,
       });
       return;
     }
@@ -326,6 +329,7 @@ export function classifyToolCalls(calls: ToolCallView[], lines: ToolLineContext)
       fileNames: names.slice(0, GROUP_FILE_CAP),
       overflow: Math.max(0, names.length - GROUP_FILE_CAP),
       status: groupStatus(members),
+      failedCount: members.filter((call) => rowStatus(call) === 'error').length,
     });
   };
 
@@ -372,6 +376,7 @@ function coalesceReadIntoEdit(nodes: ToolRowNode[]): ToolRowNode[] {
     if (
       node.kind === 'row' &&
       node.verb === 'read' &&
+      node.status === 'completed' &&
       next?.kind === 'file' &&
       next.fileName === node.target
     ) {

@@ -87,5 +87,12 @@ export interface TabPreview {
   git?: { row: GitSnapshotRow; defaults: GitPillDefaults };
 }
 
+export interface TabPresenceFacts {
+  /** In front of the person: the active Tab of a focused window. */
+  isOnScreen: boolean;
+  /** Drawn by the window, focused or not. Work whose result the person can see keys off this one (ONL-3440). */
+  isShown: boolean;
+}
+
 /** Which end of the band the operating system draws its window buttons over; `none` leaves them in a native title bar above it. */
 export type WindowControlsEdge = 'leading' | 'trailing' | 'none';
