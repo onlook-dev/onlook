@@ -3,7 +3,8 @@ import { MAX_PROJECT_TABS } from '@studio/events';
 export const PRIMER = `Onlook is a desktop app on this Mac. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
 
 How it works:
-- Onlook already holds Projects; list_projects lists them. A Project is a folder shown on its own canvas, and its path is the \`project\` argument every canvas tool takes. These tools reach only Projects Onlook already has.
+- A Project is a folder shown on its own canvas, and its path is the \`project\` argument every canvas tool takes. list_projects lists the ones Onlook holds. To work on the folder you are in, call open_folder with its absolute path: Onlook shows it in place, and its reply names anything it changed. In a new, empty folder, call it before writing any file: Onlook starts a git repository only in an empty folder.
+- In a folder you opened, the person has no Start to press: do what the work needs yourself, such as running the dev server.
 - A Frame shows a url, usually a dev server on localhost: the person's real running app. A save shows in a Frame only if that server reloads the page itself.
 - Onlook does not start or track a dev server for you. Run the Project's server yourself and show it with create_frame by its url, such as http://localhost:3000.
 - read_frame reads a Frame's page and capture_frame returns a screenshot of it. Look before you say an edit worked.
@@ -22,6 +23,7 @@ const DETAILS = `More on how Onlook works:
 - A canvas has pages. list_pages lists them; list_frames lists the objects on every page, or on one page given its page_id, and says where each sits. Frames are placed in canvas coordinates: x grows right and y grows down.
 - create_image puts a picture on the canvas from a file inside the Project's folder.
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
+- Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.
 - Project setup, Artifacts, renaming a Project and making a new Project are not offered to outside agents.`;
 
 export function guideText(): string {

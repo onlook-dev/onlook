@@ -118,6 +118,7 @@ export type OutsideAgentClientKind = 'claude-code' | 'codex' | 'claude-desktop' 
 
 export type OutsideAgentTool =
   | 'get_onlook_guide'
+  | 'open_folder'
   | 'list_projects'
   | 'open_project'
   | 'list_tabs'
