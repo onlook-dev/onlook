@@ -174,6 +174,7 @@ const bridge: StudioChromeBridge = {
   appCommands: async () => APP_COMMAND_ORDER,
   runAppCommand: () => undefined,
   runHelpAction: () => undefined,
+  showOutsideAgent: () => undefined,
 
   uiReady: () => undefined,
   log: () => undefined,

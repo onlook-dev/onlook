@@ -130,6 +130,30 @@ describe('telling the renderers', () => {
     expect(sent).toHaveLength(2);
   });
 
+  it("an outside agent's work spins its Project's Tab, and neither agent finishing stills the other's", () => {
+    const { strip, enter } = rig();
+    enter({ id: 'a', workspacePath: '/p/a', isWorking: false });
+    const working = () => strip.state().tabs[0]?.isWorking === true;
+    strip.noteOutsideWorking('/p/a', true);
+    expect(working()).toBe(true);
+    strip.noteWorking('/p/a', true);
+    strip.noteWorking('/p/a', false);
+    expect(working()).toBe(true);
+    strip.noteWorking('/p/a', true);
+    strip.noteOutsideWorking('/p/a', false);
+    expect(working()).toBe(true);
+    strip.noteWorking('/p/a', false);
+    expect(working()).toBe(false);
+  });
+
+  it('the band carries the outside agent until it leaves', () => {
+    const { strip, sent } = rig();
+    strip.noteOutsideAgent({ agent: 'codex', isWorking: true });
+    expect(sent.at(-1)?.[2].outsideAgent).toEqual({ agent: 'codex', isWorking: true });
+    strip.noteOutsideAgent(undefined);
+    expect(sent.at(-1)?.[2]).not.toHaveProperty('outsideAgent');
+  });
+
   it('a `done` on the selected Tab is already seen, so it never lands in the record (ONL-2364)', () => {
     const { book, strip, enter } = rig();
     const selected = enter({ id: 'a', workspacePath: '/p/a', isWorking: false });

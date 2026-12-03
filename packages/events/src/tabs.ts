@@ -1,4 +1,5 @@
 import type { GitPillDefaults, GitPrFailure, GitSnapshotRow } from './git-status.js';
+import type { OutsideAgentName } from './outside-agent-names.js';
 
 /** 36, not the design's 38; matches `chrome/tabs/geometry.ts`. */
 export const WINDOW_BAR_HEIGHT = 36;
@@ -30,6 +31,13 @@ export interface TabsState {
   isCreatingDraft?: boolean;
   canGoBack?: true;
   canGoForward?: true;
+  /** An agent from outside Onlook that called a tool lately: the band names it, with a dot that pulses while it works. */
+  outsideAgent?: OutsideAgentBand;
+}
+
+export interface OutsideAgentBand {
+  agent: OutsideAgentName | null;
+  isWorking: boolean;
 }
 
 export type TabAssignment =

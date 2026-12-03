@@ -5,7 +5,9 @@ import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { on } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
+import { tabHost } from '../tabs/host.js';
 import { views } from '../tabs/views.js';
+import { createActivity } from './activity.js';
 import { text, type ToolResult } from './blank-projects.js';
 import { createPresences, IDLE_PARK_MS, LEAVE_MS, LINE_MS } from './presence.js';
 import { elementFound, elementProbeScript, SELECTOR_LIMIT } from './element-point.js';
@@ -32,12 +34,34 @@ const cursors = createPresences((cwd, presence) => {
   if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, { docId, presence, following: isFollowing });
 });
 
-export function hearFollowChanges(): void {
+const activity = createActivity({
+  band: (state) => tabHost()?.noteOutsideAgent(state),
+  tab: (cwd, isWorking) => tabHost()?.noteOutsideWorking(cwd, isWorking),
+});
+
+/** Every outside tool call, from its start to its answer; `cwd` when it names a Project. */
+export function noteAgentCall(agent: OutsideAgentName | null, cwd: string | undefined): () => void {
+  if (cwd !== undefined) cursors.noteCall(cwd);
+  return activity.began(agent, cwd);
+}
+
+function setFollowing(following: boolean, reason: string): void {
+  if (following === isFollowing) return;
+  isFollowing = following;
+  logger.info(following ? 'follow started' : 'follow stopped', { reason });
+  cursors.resend();
+}
+
+/** `reveal` brings a Project's tab to the front inside Onlook, never the window. */
+export function hearFollowChanges(reveal: (cwd: string) => void): void {
   on(IPC_SEND.outsideAgentFollow, (_event, change: OutsideAgentFollowChange | undefined) => {
-    if (change === undefined || change.following === isFollowing) return;
-    isFollowing = change.following;
-    logger.info(change.following ? 'follow started' : 'follow stopped', { reason: change.following ? 'pill' : change.why });
-    cursors.resend();
+    if (change === undefined) return;
+    setFollowing(change.following, change.following ? 'pill' : change.why);
+  });
+  on(IPC_SEND.outsideAgentShow, () => {
+    const cwd = activity.lastProject();
+    if (cwd !== undefined) reveal(cwd);
+    setFollowing(true, 'band');
   });
 }
 

@@ -50,7 +50,7 @@ import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js'
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind } from './clients.js';
-import { objectNamedIn, registerCursorTools, touchObject } from './cursor-tools.js';
+import { noteAgentCall, objectNamedIn, registerCursorTools, touchObject } from './cursor-tools.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
 const logger = log('mcp');
@@ -70,6 +70,8 @@ type ToolOutcome = 'ok' | 'error';
 
 export interface ToolHooks {
   called: (tool: OfferedToolName, outcome: ToolOutcome) => void;
+  /** Who is calling, for the band; set by registerTools. */
+  agent?: OutsideAgentName | null;
 }
 
 function resolveProject(path: string): string | undefined {
@@ -217,11 +219,14 @@ const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_proj
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Handler {
   return async (args, extra) => {
     let outcome: ToolOutcome = 'error';
+    const asked = args['project'];
+    const ended = noteAgentCall(hooks.agent ?? null, typeof asked === 'string' ? resolveProject(asked) : undefined);
     try {
       const result = await handler(args, extra);
       outcome = result.isError === true ? 'error' : 'ok';
       return result;
     } finally {
+      ended();
       logger.info('mcp tool called', { tool: name, outcome });
       hooks.called(name, outcome);
     }
@@ -617,7 +622,14 @@ async function openForCursor(project: string): Promise<{ ok: true; cwd: string }
   return open.ok ? { ok: true, cwd } : { ok: false, result: text(open.reason, true) };
 }
 
-export function registerTools(server: McpServer, kind: ClientKind, hooks: ToolHooks, agent: OutsideAgentName): void {
+/** Brings a Project's tab to the front inside Onlook; the window stays where it is. */
+export function revealProject(cwd: string): void {
+  const record = knownProject(cwd);
+  if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+}
+
+export function registerTools(server: McpServer, kind: ClientKind, given: ToolHooks, agent: OutsideAgentName): void {
+  const hooks: ToolHooks = { ...given, agent };
   registerOnlookTools(server, kind, hooks);
   registerFileTools(server, kind, hooks);
   registerCanvasTools(server, hooks, agent);

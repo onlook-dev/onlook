@@ -14,7 +14,7 @@ import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
 import { publishStdioBridge } from './stdio.js';
 import { hearFollowChanges } from './cursor-tools.js';
-import { registerTools } from './tools.js';
+import { registerTools, revealProject } from './tools.js';
 
 const logger = log('mcp');
 const bridgeSources = import.meta.glob<string>('./bridge.mjs', { query: '?raw', import: 'default', eager: true });
@@ -52,7 +52,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     },
   });
   if (running === undefined) return;
-  hearFollowChanges();
+  hearFollowChanges(revealProject);
   const bridgeSource = bridgeSources['./bridge.mjs'];
   if (bridgeSource === undefined) {
     logger.warn('mcp bridge missing from the build');
