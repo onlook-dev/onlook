@@ -283,12 +283,20 @@ describe('Antigravity', () => {
 });
 
 describe('rows', () => {
-  test('an app that is not on this Mac is refused before any file is read or written', async () => {
+  test('a CLI app that is not installed is refused before any file is written', async () => {
     const app = fake();
     app.installed.clear();
-    expect(agentAppRow(app.host, 'antigravity')).toMatchObject({ isInstalled: false, blocker: 'not-installed' });
-    expect(await connectAgentApp(app.host, { id: 'antigravity' })).toMatchObject({ ok: false, failure: 'not-installed' });
-    expect(existsSync(app.paths.antigravityServers)).toBe(false);
+    expect(agentAppRow(app.host, 'claude-code')).toMatchObject({ isInstalled: false, blocker: 'not-installed' });
+    expect(await connectAgentApp(app.host, { id: 'claude-code' })).toMatchObject({ ok: false, failure: 'not-installed' });
+    expect(app.calls).toEqual([]);
+    expect(existsSync(app.paths.claudeSettings)).toBe(false);
+  });
+
+  test('an app set up through its JSON gets its entry before it is installed', async () => {
+    const app = fake();
+    app.installed.clear();
+    expect((await connectAgentApp(app.host, { id: 'antigravity' })).ok).toBe(true);
+    expect(json(app.paths.antigravityServers)['mcpServers']['onlook']).toEqual({ serverUrl: CONNECTION.tokenUrl });
   });
 
   test('with no server running, connect refuses and an existing Onlook entry reads stale', async () => {

@@ -110,11 +110,11 @@ function appForClient(kind: ClientKind): AgentAppId | undefined {
   }
 }
 
-const called = new Set<AgentAppId>();
+const called = new Set<AgentAppId | null>();
 
 export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'called'): void {
-  const id = appForClient(kind);
-  if (id === undefined || !flagOn('outside-agent-setup')) return;
+  if (!flagOn('outside-agent-setup')) return;
+  const id = appForClient(kind) ?? null;
   if (what === 'called') {
     if (called.has(id)) return;
     called.add(id);
@@ -126,7 +126,7 @@ export function registerAgentAppHandlers(): void {
   if (!flagOn('outside-agent-setup')) return;
   handle(IPC_INVOKE.agentAppsList, async () => {
     const host = await agentAppHost();
-    return AGENT_APP_IDS.map((id) => agentAppRow(host, id));
+    return { rows: AGENT_APP_IDS.map((id) => agentAppRow(host, id)), connectionFile: join(stateRoot(), 'mcp.json') };
   });
   handle(IPC_INVOKE.agentAppsConnect, async (_event, request) => {
     if (!isAgentAppId(request.id)) throw new Error('unknown agent app');

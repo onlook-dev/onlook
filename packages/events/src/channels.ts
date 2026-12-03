@@ -87,7 +87,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
-import type { AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppResult, AgentAppRow } from './agent-apps.js';
+import type { AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppResult, AgentAppsSnapshot } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -221,7 +221,7 @@ export const CHANNELS = {
     /** Settles when the install is done or has stopped, not when it is requested. */
     machineInstallTools: { name: 'machine:installTools', from: TAB, request: none, response: of<MachineInstallResult>(), tab: 'machineInstallTools' },
     machineOpenHelp: { name: 'machine:openHelp', from: TAB, request: one<MachineHelpId>(), response: of<boolean>(), tab: 'machineOpenHelp' },
-    agentAppsList: { name: 'agentApps:list', from: TAB, request: none, response: of<AgentAppRow[]>(), tab: 'agentAppsList' },
+    agentAppsList: { name: 'agentApps:list', from: TAB, request: none, response: of<AgentAppsSnapshot>(), tab: 'agentAppsList' },
     agentAppsConnect: { name: 'agentApps:connect', from: TAB, request: one<AgentAppConnectRequest>(), response: of<AgentAppResult>(), tab: 'agentAppsConnect' },
     agentAppsRemove: { name: 'agentApps:remove', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsRemove' },
     /** Await it: a failed write otherwise reappears as the flow at next launch. */

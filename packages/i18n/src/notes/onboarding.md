@@ -7,3 +7,8 @@
 - From `onboarding.setup.codex.wontStart.title`: No period: a title, not a sentence.
 - From `onboarding.found.group.people`: Group headings over where the person heard about Onlook. `people` holds word-of-mouth sources: a friend or colleague, a GitHub repository, an article. Name it as hearing from someone, not as "persons".
 - From `onboarding.setup.codex.notSetUp.body`: Onlook installs a ChatGPT agent used only by Onlook; nothing else on the computer is affected.
+- From `onboarding.agentApps.title`: The name of Onlook's MCP server as people add it to their agent apps; keep it in Latin script.
+- From `onboarding.agentApps.status.working`: The agent in that app has started using Onlook; not "busy".
+- From `onboarding.agentApps.other.prompt`: Pasted into any coding agent. `{path}` is a file path; keep `onlook`, `tokenUrl` and `stdio` unchanged.
+- From `onboarding.tryIt.example`: What a person types to their own agent, casual and short.
+- From `onboarding.tryIt.done`: `{app}` is an agent app's name, such as Claude Code.

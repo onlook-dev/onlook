@@ -423,9 +423,10 @@ function connectAntigravity(host: AgentAppHost, connection: McpConnectionFile, r
   return done(host, 'antigravity');
 }
 
+/** Claude Code and Codex are changed through their CLIs, so they need one; the JSON apps get their entry before they are installed, ready for when they are. */
 export async function connectAgentApp(host: AgentAppHost, request: AgentAppConnectRequest): Promise<AgentAppResult> {
   const { id } = request;
-  if (!isInstalled(host, id)) return failed(host, id, 'not-installed');
+  if (!isInstalled(host, id) && (id === 'claude-code' || id === 'codex')) return failed(host, id, 'not-installed');
   const connection = host.connection();
   if (connection === undefined) return failed(host, id, 'no-server');
   const replace = request.replace === true;

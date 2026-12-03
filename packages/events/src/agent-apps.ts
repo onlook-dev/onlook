@@ -18,6 +18,12 @@ export interface AgentAppRow {
   blocker?: AgentAppBlocker;
 }
 
+/** `connectionFile` is where Onlook writes its server's address, which an agent Onlook cannot set up reads for itself. */
+export interface AgentAppsSnapshot {
+  rows: AgentAppRow[];
+  connectionFile: string;
+}
+
 /** `permission` is a settings file Onlook may not write. */
 export type AgentAppFailure = AgentAppBlocker | 'unreadable' | 'foreign' | 'cli-failed' | 'not-kept' | 'permission';
 
@@ -31,6 +37,7 @@ export interface AgentAppConnectRequest {
 
 /** An outside agent reached Onlook's server: `connected` on its handshake, `called` on its first tool call. */
 export interface AgentAppActivity {
-  id: AgentAppId;
+  /** Null for a client Onlook has no app for. */
+  id: AgentAppId | null;
   what: 'connected' | 'called';
 }
