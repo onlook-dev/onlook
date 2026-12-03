@@ -13,6 +13,74 @@ let container: HTMLElement | undefined;
 const originalBridge = window.studio;
 const restorers: (() => void)[] = [];
 
+for (const cancellation of ['motion', 'guest'] as const) {
+  it(`does not acknowledge an idle reply superseded by ${cancellation}`, async () => {
+    const requests: FrameIdleRequest[] = [];
+    let finish: (result: FrameIdleResult) => void = () => {};
+    const first = new Promise<FrameIdleResult>(resolve => { finish = resolve; });
+    window.studio = { frameIdle: async (request: FrameIdleRequest) => {
+      requests.push(request);
+      return requests.length === 1 ? first : { paused: true, pictureRevision: 2, thumbnail: 'current picture' };
+    } } as unknown as StudioBridge;
+    const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 17 });
+    const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+    function Surface({ instance = 0 }: { instance?: number }) {
+      const { picture } = useFrameIdle(ref, { idle: false, instance, hasGuest: true });
+      return <span>{picture ?? 'live'}</span>;
+    }
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => { root!.render(<Surface />); });
+    if (cancellation === 'guest') {
+      await act(async () => { root!.render(<Surface instance={1} />); });
+    } else {
+      await act(async () => { useCameraMotion.setState({ moving: true }); });
+      await act(async () => { useCameraMotion.setState({ moving: false }); });
+    }
+    expect(container.textContent).toBe('current picture');
+    await act(async () => { finish({ paused: true, pictureRevision: 1, thumbnail: 'stale picture' }); });
+    expect(container.textContent).toBe('current picture');
+    await act(async () => { useCameraMotion.setState({ moving: true }); });
+    expect(requests.at(-1)?.pictureRevision).toBe(2);
+  });
+}
+
+it('acknowledges only the picture still held by this guest and ignores unchanged motion', async () => {
+  const requests: FrameIdleRequest[] = [];
+  window.studio = { frameIdle: async (request: FrameIdleRequest) => {
+    requests.push(request);
+    return { paused: true, pictureRevision: 1, ...(request.pictureRevision === 1 ? {} : { thumbnail: 'snapshot' }) };
+  } } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 17 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  let failed: (() => void) | undefined;
+  function Surface({ instance = 0 }: { instance?: number }) {
+    const { picture, pictureFailed } = useFrameIdle(ref, { idle: false, instance, hasGuest: true });
+    failed = pictureFailed;
+    return <span>{picture ?? 'live'}</span>;
+  }
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface />); });
+  expect(requests.at(-1)?.pictureRevision).toBe(0);
+  expect(container.textContent).toBe('snapshot');
+  const count = requests.length;
+  await act(async () => { useCameraMotion.setState({ moving: false }); });
+  expect(requests).toHaveLength(count);
+  await act(async () => { useCameraMotion.setState({ moving: true }); });
+  await act(async () => { useCameraMotion.setState({ moving: false }); });
+  expect(requests.slice(count).map(request => request.pictureRevision)).toEqual([1, 1]);
+  expect(container.textContent).toBe('snapshot');
+  await act(async () => { root!.render(<Surface instance={1} />); });
+  expect(requests.at(-1)?.pictureRevision).toBe(0);
+  expect(container.textContent).toBe('snapshot');
+  await act(async () => { failed?.(); });
+  await act(async () => { useCameraMotion.setState({ moving: true }); });
+  expect(requests.at(-1)?.pictureRevision).toBe(0);
+});
+
 it('keeps the last still until the replacement load is ready and painted', async () => {
   let paused = true;
   let paintReads = 0;
@@ -257,7 +325,7 @@ it('holds the thumbnail through pan and zoom, cancels pending pause and wakes on
   expect(requests).toEqual([]);
   await act(async () => { useCameraMotion.setState({ moving: true }); });
   expect(timers.size).toBe(0);
-  expect(requests.at(-1)).toEqual({ webContentsId: 17, idle: true, moving: true, seen: true });
+  expect(requests.at(-1)).toEqual({ webContentsId: 17, idle: true, moving: true, seen: true, pictureRevision: 0 });
   expect(container.textContent).toBe('live');
   await act(async () => { useCameraMotion.setState({ moving: false }); });
   await act(async () => { for (const callback of timers.values()) callback(); timers.clear(); });
@@ -270,7 +338,7 @@ it('holds the thumbnail through pan and zoom, cancels pending pause and wakes on
   expect(container.textContent).toBe('snapshot');
   await act(async () => { useCameraMotion.setState({ moving: false }); });
   expect(container.textContent).toBe('live');
-  expect(requests.at(-1)).toEqual({ webContentsId: 17, idle: false, moving: false, seen: true });
+  expect(requests.at(-1)).toEqual({ webContentsId: 17, idle: false, moving: false, seen: true, pictureRevision: 0 });
 });
 
 it('retries a picture waiting on paint at its own pace, not the idle delay', async () => {

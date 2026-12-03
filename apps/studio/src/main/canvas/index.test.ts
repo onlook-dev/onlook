@@ -23,6 +23,9 @@ import {
 import type { WebContents } from 'electron';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 import { registerView, unregisterView } from '../tabs/views.js';
+import { setRendererSource } from '../tabs/broadcast.js';
+import { everyRenderer } from '../window/host.js';
+import { host as canvasHost } from './host.js';
 import {
   initTelemetry,
   peekQueueForTesting,
@@ -456,6 +459,37 @@ describe('canvas:snapshot binds to the ASKING view (ONL-2270)', () => {
 });
 
 describe('the emits carry the document id', () => {
+  it('routes canvas updates and rejections only to views of their worktree', async () => {
+    const root = useOwnWorkspaceRoot('canvas-routing');
+    const worktree = join(root, 'repo', 'first');
+    const other = join(root, 'repo', 'second');
+    const received = Array.from({ length: 4 }, () => [] as string[]);
+    const contents = received.map((channels, index) => ({
+      id: 9500 + index,
+      isDestroyed: () => false,
+      send: (channel: string) => { channels.push(channel); },
+      once: () => {},
+    }) as unknown as WebContents);
+    registerView(contents[0]!, worktree);
+    registerView(contents[1]!, worktree);
+    registerView(contents[2]!, other);
+    setRendererSource(() => contents);
+    try {
+      await openCanvasForProject(worktree);
+      for (const channels of received) channels.length = 0;
+      const docId = canvasDocIdFor(worktree);
+      await canvasHost.handleOpRequest({ docId, op: { type: 'create', node: browserNode('frame', docId) } });
+      await canvasHost.handleOpRequest({ docId, op: { type: 'remove-page', pageId: firstCanvasPageId(docId) } });
+      expect(received[0]).toEqual(['canvas:update', 'canvas:rejected']);
+      expect(received[1]).toEqual(received[0]);
+      expect(received[2]).toEqual([]);
+      expect(received[3]).toEqual([]);
+    } finally {
+      for (const view of contents) unregisterView(view);
+      setRendererSource(everyRenderer);
+      await flushCanvas();
+    }
+  });
   it('an accepted user op broadcasts canvas:update with the docId, stamped author user', async () => {
     const root = useOwnWorkspaceRoot('update-docid');
     const worktree = join(root, 'repo', 'w');
