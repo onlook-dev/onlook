@@ -32,12 +32,20 @@ import {
 import { basename } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
+import { hasReachedProduct } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
+import { withPageFiles } from '../starter/adapter.js';
+import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { starterHost } from '../starter/index.js';
+import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import { tabHost } from '../tabs/host.js';
+import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importWorktreeAt } from '../workspace/import.js';
+import { slugify } from '../workspace/naming.js';
+import { normalizeProjectName } from '../workspace/rename.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder } from '../workspace/store.js';
+import { checkFirstPage, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT } from './files.js';
 import { prepareFolder } from './folder.js';
 import { openFolder } from './open-folder.js';
 import { imageInsideProject } from './inside.js';
@@ -239,6 +247,43 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
   }
 }
 
+const MADE_NOTHING = 'Onlook made nothing.';
+
+async function createProject(name: string, files: Record<string, string>): Promise<ToolResult> {
+  const page = checkFirstPage(files);
+  if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
+  const displayName = normalizeProjectName(name);
+  const workspaceName = slugify(displayName);
+  if (workspaceName === '') return text(`${MADE_NOTHING} Give the Project a name with letters or digits in it.`, true);
+  const host = tabHost();
+  if (host === undefined) return text(`${MADE_NOTHING} Onlook has no window.`, true);
+  if (!hasReachedProduct()) {
+    return text(`${MADE_NOTHING} Onlook is not set up yet: the person finishes setting it up in its window, which includes choosing where new Projects go. After that, create_project works.`, true);
+  }
+  if (host.isAtProjectLimit()) return text(`${MADE_NOTHING} A new Project opens in a tab of its own. ${tabCapText()}`, true);
+  const created = await createBlankInNewTab(
+    { entryPoint: 'outside-agent', workspaceName, displayName },
+    withPageFiles(STATIC_ADAPTER, files),
+  );
+  if ('busy' in created) return text(`${MADE_NOTHING} Onlook is already making a Project; call create_project again once it is done.`, true);
+  if (!created.ok) {
+    const why = created.cause === 'git_not_found' ? 'Onlook needs git on this Mac to make a Project.' : (created.explanation ?? created.detail ?? 'It did not start.');
+    return text(`Onlook could not make the Project, and nothing of it is left. ${why}`, true);
+  }
+  const cwd = created.workspace.workspacePath;
+  const port = starterHost()?.portFor(cwd);
+  const url = port === undefined ? undefined : `http://localhost:${String(port)}`;
+  const frames = await listAgentFrames(cwd, created.workspace.repoIdentity).catch(() => []);
+  const frame = (frames as { id: string; homeUrl?: string }[]).find((candidate) => url !== undefined && candidate.homeUrl?.startsWith(url));
+  const others = page.paths.filter((path) => path !== FIRST_PAGE_ENTRY);
+  return text(
+    `Project: ${cwd}\n` +
+      `Onlook made this folder in its projects folder with your ${[FIRST_PAGE_ENTRY, ...others].join(', ')}, ` +
+      `serves it${url === undefined ? '' : ` at ${url}`} and shows it ${frame === undefined ? 'on its canvas' : `in Frame ${frame.id}`}, which opens ${FIRST_PAGE_ENTRY}. ` +
+      `The Frame reloads on every save in the folder. ${STARTER_SERVER_FILE} beside your files is Onlook's server for it; leave it as it is.`,
+  );
+}
+
 function projectList(): unknown {
   const tabs = tabHost()?.state();
   const activePath = tabs?.tabs.find((tab) => tab.id === tabs.activeId)?.workspacePath;
@@ -304,6 +349,25 @@ const LOSS_WORDS = {
 } as const;
 
 function registerOnlookTools(server: McpServer, hooks: ToolHooks): void {
+  server.registerTool(
+    'create_project',
+    {
+      description:
+        "Make a new Project from a first page you write. Onlook makes a folder in its projects folder with your files, serves it, and opens it in a tab of its own with a Frame on your index.html. The reply gives the folder, the page's url and the Frame. Plain HTML, CSS and JS need no build step.",
+      inputSchema: {
+        name: z.string().min(1).max(60).describe("The Project's name, shown on its tab."),
+        files: z
+          .record(z.string(), z.string())
+          .describe(
+            `Your first page: a path relative to the folder, mapped to its text, such as {"index.html": "<!doctype html>…", "style.css": "…"}. ` +
+              `${FIRST_PAGE_ENTRY} at the top is required: it is the page the Frame opens. Up to ${String(FIRST_PAGE_FILE_LIMIT)} files and ${String(FILE_LIMIT_BYTES / 1_000_000)} MB in all.`,
+          ),
+      },
+      annotations: outsideAnnotations('create_project', { title: 'Make a new Project' }),
+    },
+    counted('create_project', hooks, (args) => createProject(args['name'] as string, args['files'] as Record<string, string>)) as never,
+  );
+
   server.registerTool(
     'get_onlook_guide',
     {

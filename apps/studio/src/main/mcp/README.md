@@ -1,6 +1,6 @@
 # Connecting an agent to Onlook
 
-While Onlook is open, it runs an MCP server that a coding agent on the same Mac can use to work on Onlook's canvas: list Onlook's Projects, open one or the folder the agent works in, and add, move, read and capture its Frames. It reaches Projects Onlook already has and folders the agent opens itself, runs no command the agent names, and reads no files outside a Project.
+While Onlook is open, it runs an MCP server that a coding agent on the same Mac can use to work on Onlook's canvas: list Onlook's Projects, open one or the folder the agent works in, make a new one from a first page, and add, move, read and capture its Frames. It runs no command the agent names, and reads no files outside a Project.
 
 ## Connect
 
@@ -43,5 +43,6 @@ On a Mac other people log in to, anyone who can read a client's config can use t
 - `open_folder` shows a folder in place, recorded with `placement: 'in-place'`. It refuses the disk, the home folder and above, anything holding or inside Onlook's data, a folder with files that is not a repository, a checkout whose git folder lives elsewhere, a bare repository, a repository git won't open for its owner, and a repository with no commits that has a remote or other refs or is not on a branch. An empty folder gets `git init` and one empty commit by Onlook, a repository with no commits gets that commit, built from the empty tree so nothing staged goes in, and the reply names both. Project Chat works there too, Remove leaves the folder, and closing its tab stops only Onlook's own server and agent session for it, never a process the Onlook Agent started there. Onlook changes nothing else in the folder on its own; a Duplicate or New Project the person asks for makes a branch and a linked worktree in its repository, fetched like any import's.
 - A folder shown in place with neither `package.json` nor `server.mjs` is served by Onlook's static server from its data folder, with a waiting page until `index.html` exists; any other folder runs its own dev server.
 - `open_folder` shows any git repository or empty folder a client with the token names, outside the refusals above, and while Onlook serves a folder, any program on this Mac can read its files through that port on `127.0.0.1`.
+- `create_project` makes a blank Project the way the Projects screen does, in a tab of its own, with the agent's files in place of the starter page. It refuses before anything touches the disk when Onlook is not set up yet (the projects folder can still change then) or every Project tab is in use.
 - Logs and telemetry carry the tool's name and outcome and the kind of client, never a path or an argument.
 - The guidance an outside agent gets (`primer.ts`) describes only the tools this server offers. It is separate from the Onlook Agent's instructions.

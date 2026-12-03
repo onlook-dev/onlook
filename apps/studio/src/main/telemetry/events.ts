@@ -114,6 +114,8 @@ export type CpuFamily = 'apple-m1' | 'apple-m2' | 'apple-m3' | 'apple-m4' | 'app
 
 export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy';
 
+export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
+
 export type OutsideAgentClientKind = 'claude-code' | 'codex' | 'claude-desktop' | 'gemini' | 'other';
 
 export type OutsideAgentTool =
@@ -121,6 +123,7 @@ export type OutsideAgentTool =
   | 'open_folder'
   | 'list_projects'
   | 'open_project'
+  | 'create_project'
   | 'list_tabs'
   | 'close_tabs'
   | 'set_frame_url'
@@ -385,14 +388,14 @@ export interface TelemetryEventMap {
   project_creation_started: {
     creation_id: string;
     source: 'blank';
-    entry_point: BlankEntryPoint;
+    entry_point: BlankCreationEntryPoint;
   };
 
   /** Creation completed, not universal server readiness: blanks have measured running, imports have copied and registered. `project_id` hashes the minted identity; paths and names do not ship. Blank attempts carry `creation_id` and `duration_ms` (ONL-2861). */
   project_created: {
     project_id: string;
     source: WorkspaceOrigin;
-    entry_point: 'onboarding' | 'projects' | 'switcher' | 'band' | 'setup-failure';
+    entry_point: 'onboarding' | 'projects' | 'switcher' | 'band' | 'setup-failure' | 'outside-agent';
     creation_id?: string;
     duration_ms?: number;
   };
@@ -419,7 +422,7 @@ export interface TelemetryEventMap {
     duration_ms: number;
     stage: 'setting-up' | 'installing' | 'starting';
     reason: 'canceled' | 'failed';
-    entry_point: 'onboarding' | 'projects';
+    entry_point: BlankCreationEntryPoint;
     failure_step?: BlankCreationStep;
     failure_cause?: BlankCreationCause;
     exit_code?: number;

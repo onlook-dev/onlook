@@ -14,7 +14,7 @@ import { writeScaffold } from '../starter/scaffold.js';
 import { type BlankCreationFailure, gitFailure, systemErrorCode } from './creation-failure.js';
 import { deleteBranch, git, gitFailureDetail, initializeRepository, removeWorktree } from './git.js';
 import type { ReadyWorkspacePlan } from './index.js';
-import { generateWorkspaceName, mintBlankIdentity, SWEPT_DIR_PREFIXES, titleCaseWorkspaceName } from './naming.js';
+import { generateWorkspaceName, isWindowsDeviceName, mintBlankIdentity, slugify, SWEPT_DIR_PREFIXES, titleCaseWorkspaceName } from './naming.js';
 import { workspacePathFor, workspaceRoot } from './store.js';
 import { canForgetProjectState, forgetProjectState } from './project-state.js';
 import { gitAvailable } from '../env/git-available.js';
@@ -63,9 +63,12 @@ export type BlankClaimResult =
   | { ok: true; claim: BlankClaim }
   | { ok: false; reason: 'bucket-exists' };
 
-export function claimBlankBucket(options: { repoIdentity?: string } = {}): BlankClaimResult {
+export function claimBlankBucket(options: { repoIdentity?: string; workspaceName?: string } = {}): BlankClaimResult {
   const repoIdentity = options.repoIdentity ?? mintBlankIdentity();
-  const workspaceName = generateWorkspaceName();
+  const asked = options.workspaceName;
+  const workspaceName = asked !== undefined && asked !== BLANK_SOURCE_DIR && asked === slugify(asked) && asked !== '' && !isWindowsDeviceName(asked)
+    ? asked
+    : generateWorkspaceName();
   const branchName = `${BLANK_HANDLE}/${workspaceName}`;
   const claimed = claimBucket({ repoIdentity, workspaceName, branchName });
   if (!claimed.ok) return claimed;

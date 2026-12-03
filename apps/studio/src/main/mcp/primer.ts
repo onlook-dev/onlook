@@ -6,7 +6,8 @@ How it works:
 - A Project is a folder shown on its own canvas, and its path is the \`project\` argument every canvas tool takes. list_projects lists the ones Onlook holds. To work on the folder you are in, call open_folder with its absolute path: Onlook shows it in place, and its reply names anything it changed. In a new, empty folder, call it before writing any file: Onlook starts a git repository only in an empty folder.
 - In a folder you opened, the person has no Start to press: do what the work needs yourself, such as running the dev server.
 - A Frame shows a url, usually a dev server on localhost: the person's real running app. A save shows in a Frame only if that server reloads the page itself.
-- Onlook does not start or track a dev server for you. Run the Project's server yourself and show it with create_frame by its url, such as http://localhost:3000.
+- With no folder of your own to work in, create_project makes a new Project in Onlook's projects folder from a first page you write: Onlook serves it and shows it in a Frame at once, and reloads the Frame on every save in its folder.
+- Onlook serves only the Projects it made blank, such as create_project's, and a folder you opened that has no package.json. For any other Project it does not start or track a dev server for you: run the Project's server yourself and show it with create_frame by its url, such as http://localhost:3000.
 - read_frame reads a Frame's page and capture_frame returns a screenshot of it. Look before you say an edit worked.
 
 How to work, because the person is watching:
@@ -24,7 +25,7 @@ const DETAILS = `More on how Onlook works:
 - create_image puts a picture on the canvas from a file inside the Project's folder.
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
 - Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.
-- Project setup, Artifacts, renaming a Project and making a new Project are not offered to outside agents.`;
+- Project setup, Artifacts and renaming a Project are not offered to outside agents.`;
 
 export function guideText(): string {
   return `${PRIMER}\n\n${DETAILS}`;

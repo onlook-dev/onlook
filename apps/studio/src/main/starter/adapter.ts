@@ -25,6 +25,13 @@ export interface StarterAdapter {
   briefing(port: number): string;
 }
 
+export function withPageFiles(adapter: StarterAdapter, files: Readonly<Record<string, string>>): StarterAdapter {
+  return {
+    ...adapter,
+    files: (manager) => ({ ...files, [STARTER_SERVER_FILE]: adapter.files(manager)[STARTER_SERVER_FILE]! }),
+  };
+}
+
 export interface AdapterChoice {
   adapter: StarterAdapter;
   manager?: ManagerChoice;
