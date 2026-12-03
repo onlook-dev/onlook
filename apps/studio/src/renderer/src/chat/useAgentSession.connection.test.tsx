@@ -2,7 +2,7 @@ import '../testing/dom.js';
 import { describe, expect, it } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { AgentConnection, AgentSnapshot, AgentSnapshotRequest, StudioBridge, StudioEvent } from '@studio/events';
+import type { AgentConnection, AgentSnapshot, AgentSnapshotRequest, StudioBridge, StudioEvent, TabPresenceFacts } from '@studio/events';
 import { deferred, installBridge } from '../testing/bridge.js';
 import { useAgentSession, type AgentSessionHandle } from './useAgentSession.js';
 
@@ -10,7 +10,9 @@ function snapshot(sessionId: string, harness: 'claude' | 'codex'): AgentSnapshot
   return { sessionId, cwd: '/project', events: [], isStreaming: false, midTurn: 'steer', lastSeq: 0, connection: { status: 'ok', harness } };
 }
 
-async function mountSession(presenceRead: Promise<{ isOnScreen: boolean }> = Promise.resolve({ isOnScreen: true })) {
+const presenceFacts = (isShown: boolean, isOnScreen = isShown): TabPresenceFacts => ({ isOnScreen, isShown });
+
+async function mountSession(presenceRead: Promise<TabPresenceFacts> = Promise.resolve(presenceFacts(true))) {
   const initial = deferred<AgentSnapshot>();
   const probe = deferred<AgentConnection>();
   const reads: ReturnType<typeof deferred<AgentSnapshot>>[] = [];
@@ -134,7 +136,7 @@ it.each(['document', 'host'] as const)('defers a %s-hidden transcript and catche
   Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden });
   globalThis.requestAnimationFrame = callback => { frames.set(++nextFrame, callback); return nextFrame; };
   globalThis.cancelAnimationFrame = id => { frames.delete(id); };
-  const session = await mountSession(Promise.resolve({ isOnScreen: signal !== 'host' }));
+  const session = await mountSession(Promise.resolve(presenceFacts(signal !== 'host')));
   try {
     const first = { type: 'text.start' as const, blockId: 'reply', sessionId: 'session', seq: 1, eventId: 'start', ts: 1000 };
     await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [first], lastSeq: 1 }));
@@ -149,7 +151,7 @@ it.each(['document', 'host'] as const)('defers a %s-hidden transcript and catche
     hidden = false;
     await act(async () => {
       document.dispatchEvent(new Event('visibilitychange'));
-      session.show({ isOnScreen: true });
+      session.show(presenceFacts(true));
       for (const callback of [...frames.values()]) callback(0);
     });
     expect(reads).toBe(1200);
@@ -165,34 +167,45 @@ it.each(['document', 'host'] as const)('defers a %s-hidden transcript and catche
 });
 
 it('keeps a host-hidden tab paused when an older shown read answers, then ignores a late event after cleanup', async () => {
-  const presence = deferred<{ isOnScreen: boolean }>();
+  const presence = deferred<TabPresenceFacts>();
   const session = await mountSession(presence.promise);
   let reads = 0;
   const event = { ...streamEvent(2), get delta() { reads += 1; return 'Held'; } };
   try {
+    await act(async () => session.show(presenceFacts(false)));
     await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
     await act(async () => session.emit(event));
     expect(reads).toBe(0);
-    await act(async () => session.show({ isOnScreen: false }));
-    await act(async () => presence.settle({ isOnScreen: true }));
+    await act(async () => presence.settle(presenceFacts(true)));
     expect(reads).toBe(0);
     expect(session.current().state.items).toEqual([]);
-    await act(async () => session.show({ isOnScreen: true }));
+    await act(async () => session.show(presenceFacts(true)));
     expect(session.current().state.items[0]).toMatchObject({ text: 'Held' });
   } finally { await session.close(); }
   const before = reads;
-  await act(async () => session.show({ isOnScreen: true }));
+  await act(async () => session.show(presenceFacts(true)));
   expect(reads).toBe(before);
 });
 
 it('ignores a shown presence answer after cleanup', async () => {
-  const presence = deferred<{ isOnScreen: boolean }>();
+  const presence = deferred<TabPresenceFacts>();
   const session = await mountSession(presence.promise);
   let reads = 0;
+  await act(async () => session.show(presenceFacts(false)));
   await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1), { ...streamEvent(2), get delta() { reads += 1; return 'Late'; } }], lastSeq: 2 }));
   await session.close();
-  await act(async () => presence.settle({ isOnScreen: true }));
+  await act(async () => presence.settle(presenceFacts(true)));
   expect(reads).toBe(0);
+});
+
+it('keeps streaming into a Tab its window still draws while another app holds focus (ONL-3440)', async () => {
+  const session = await mountSession(Promise.resolve(presenceFacts(true)));
+  try {
+    await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1)], lastSeq: 1 }));
+    await act(async () => session.show({ isOnScreen: false, isShown: true }));
+    await act(async () => session.emit(streamEvent(2, 'Watched')));
+    expect(session.current().state.items[0]).toMatchObject({ text: 'Watched' });
+  } finally { await session.close(); }
 });
 
 it('cancels a pending visible flush on a host tab switch and ignores its stale callbacks', async () => {
@@ -226,15 +239,15 @@ it('cancels a pending visible flush on a host tab switch and ignores its stale c
     const stale = [...frames.values()];
     const staleTimers = [...timers.values()];
     const scheduled = { frames: [...frames.keys()], timers: [...timers.keys()] };
-    await act(async () => session.show({ isOnScreen: true }));
+    await act(async () => session.show(presenceFacts(true)));
     expect({ frames: [...frames.keys()], timers: [...timers.keys()] }).toEqual(scheduled);
-    await act(async () => session.show({ isOnScreen: false }));
+    await act(async () => session.show(presenceFacts(false)));
     await act(async () => { stale.forEach(callback => callback(0)); staleTimers.forEach(callback => callback()); });
     expect(reads).toBe(0);
     expect(frames.size).toBe(0);
     expect(timers.size).toBe(0);
     await act(async () => {
-      session.show({ isOnScreen: true });
+      session.show(presenceFacts(true));
       stale.forEach(callback => callback(0));
       staleTimers.forEach(callback => callback());
     });
@@ -255,15 +268,20 @@ it('cancels a pending visible flush on a host tab switch and ignores its stale c
   }
 });
 
-it('stays paused after a refused presence read until the host shows the tab', async () => {
-  const presence = deferred<{ isOnScreen: boolean }>();
+/** A refusal must leave the transcript flushing: a held one would freeze Project Chat on a signal nobody can see (ONL-3440). */
+it('keeps the transcript live when the presence read is refused, and still pauses on a later hidden push', async () => {
+  const presence = deferred<TabPresenceFacts>();
   const session = await mountSession(presence.promise);
+  let reads = 0;
   try {
-    await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1), streamEvent(2, 'Ready')], lastSeq: 2 }));
     await act(async () => presence.refuse(new Error('Presence unavailable')));
-    expect(session.current().state.items).toEqual([]);
-    await act(async () => session.show({ isOnScreen: true }));
+    await act(async () => session.initial.settle({ ...snapshot('session', 'codex'), events: [streamEvent(1), streamEvent(2, 'Ready')], lastSeq: 2 }));
     expect(session.current().state.items[0]).toMatchObject({ text: 'Ready' });
+    await act(async () => session.show(presenceFacts(false)));
+    await act(async () => session.emit({ ...streamEvent(3), get delta() { reads += 1; return 'Held'; } }));
+    expect(reads).toBe(0);
+    await act(async () => session.show(presenceFacts(true)));
+    expect(session.current().state.items[0]).toMatchObject({ text: 'ReadyHeld' });
   } finally { await session.close(); }
 });
 

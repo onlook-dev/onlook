@@ -127,7 +127,8 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
   const [sessionCwd, setSessionCwd] = useState<string | undefined>(undefined);
 
   useEffect(() => {
-    let presence: 'shown' | 'hidden' | 'disposed' = 'hidden';
+    // Shown until main says otherwise: a refused or slow presence read must leave the transcript flushing, never frozen.
+    let presence: 'shown' | 'hidden' | 'disposed' = 'shown';
     const model = new SessionViewModel();
     const pending: StudioEvent[] = [];
     const answers: (() => void)[] = [];
@@ -160,9 +161,10 @@ export function useAgentSession(expectedCwd?: string): AgentSessionHandle {
       name: ['chat', 'tab presence read'],
       read: async () => await studio().tabOnScreen(),
       subscribe: (listener) => studio().onTabOnScreen(listener),
-      apply: ({ isOnScreen }) => {
+      // `isShown`, not `isOnScreen`: an unfocused window still draws its Tab, and a transcript that stopped there would freeze in view (ONL-3440).
+      apply: ({ isShown }) => {
         if (presence === 'disposed') return;
-        const next = isOnScreen ? 'shown' : 'hidden';
+        const next = isShown ? 'shown' : 'hidden';
         if (presence === next) return;
         presence = next;
         scheduler.visibilityChanged();

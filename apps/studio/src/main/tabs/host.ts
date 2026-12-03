@@ -10,6 +10,7 @@ import {
   type TabAssignment,
   type TabCommand,
   type TabLinkTarget,
+  type TabPresenceFacts,
   type TabPreview,
   type TabStatus,
   type TabsState,
@@ -200,7 +201,7 @@ export class TabHost {
     return this.pieces.presentation.freezeTab(contentsId);
   }
 
-  onScreenFrom(sender: WebContents): { isOnScreen: boolean } {
+  onScreenFrom(sender: WebContents): TabPresenceFacts {
     return this.pieces.presence.onScreenFrom(sender);
   }
 
