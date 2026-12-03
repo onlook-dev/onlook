@@ -56,6 +56,7 @@ import { primeGithub, watchGithub } from './github-import/store.js';
 import { chooseHelp } from './rail/helpMenuRows.js';
 import { studio } from './bridge.js';
 import { AgentAppsDialogHost } from './agent/AgentAppsDialogHost.js';
+import { openAgentSetup } from './agent/agentApps.js';
 import { useShortcut } from './shortcuts/index.js';
 
 /* Module scope: the session is the tab's, not a component's, and every screen below opens projects through it. */
@@ -352,6 +353,9 @@ export function Root(): React.JSX.Element {
             setScreen({ kind: 'editor', restored: workspace });
           }}
           onCreateBlank={createBlankFromProjects}
+          onOpenAgentSetup={() => {
+            openAgentSetup({ entryPoint: 'projects' });
+          }}
         />
       );
     }

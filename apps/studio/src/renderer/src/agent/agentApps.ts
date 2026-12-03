@@ -10,6 +10,8 @@ import type {
   OutsideAgentSetupStep,
 } from '@studio/events';
 import { studio } from '../bridge.js';
+import { ignoreRefusal } from '../refusal.js';
+import { useSettingsStore } from '../settings/store.js';
 
 export type AgentAppStatus = 'installed' | 'connected' | 'working' | 'restart' | 'stale' | 'not-installed' | 'needs-node' | 'failed' | 'taken';
 export type AgentAppAction = 'connect' | 'remove' | 'reconnect' | 'retry' | 'replace';
@@ -140,6 +142,13 @@ function settle(id: AgentAppId, row: AgentAppRow, failure: AgentAppFailure | und
   });
 }
 
+/** Someone who connected an app, in onboarding or anywhere else, has no use for the Projects screen's card offering it. */
+function resolveProjectsCard(): void {
+  const settings = useSettingsStore.getState();
+  if (settings.agentSetupCardResolved || settings.isAgentSetupResolvedInSession) return;
+  void settings.resolveAgentSetupCard().catch(ignoreRefusal('agent', 'agent setup card resolve'));
+}
+
 export async function connectAgentApp(id: AgentAppId, options: { replace?: boolean } = {}): Promise<void> {
   if (useAgentAppsStore.getState().busy !== null) return;
   useAgentAppsStore.setState({ busy: id });
@@ -150,6 +159,7 @@ export async function connectAgentApp(id: AgentAppId, options: { replace?: boole
     if (result.ok) {
       useAgentAppsStore.setState((state) => ({ connectedHere: withLast(state.connectedHere, id) }));
       reportSetupStep('config_written', { id });
+      resolveProjectsCard();
     } else {
       reportSetupStep('config_failed', { id, failure: result.failure });
     }

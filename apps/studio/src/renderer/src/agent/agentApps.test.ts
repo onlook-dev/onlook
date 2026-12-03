@@ -1,8 +1,9 @@
 import '../testing/dom.js';
 import { afterEach, describe, expect, test } from 'bun:test';
-import type { AgentAppResult, AgentAppRow, AgentAppsSnapshot } from '@studio/events';
+import type { AgentAppResult, AgentAppRow, AgentAppsSnapshot, RendererTelemetryEvent, SettingsState } from '@studio/events';
 import { installBridge } from '../testing/bridge.js';
-import { agentAppView, connectAgentApp, connectedAgentApps, refreshAgentApps, showsAskYourAgent, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
+import { resetSettingsPrimeForTests, useSettingsStore } from '../settings/store.js';
+import { agentAppView, connectAgentApp, connectedAgentApps, openAgentSetup, refreshAgentApps, showsAskYourAgent, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
 
 const QUIET: Pick<AgentAppsState, 'busy' | 'failures' | 'reached' | 'arrived' | 'connectedHere'> = { busy: null, failures: {}, reached: [], arrived: [], connectedHere: [] };
 const row = (over: Partial<AgentAppRow> = {}): AgentAppRow => ({ id: 'claude-code', isInstalled: true, entry: 'none', ...over });
@@ -101,5 +102,36 @@ describe('the rows the dialog shows', () => {
     answers[0]!({ rows: [row()], connectionFile: 'mcp.json' });
     await first;
     expect(useAgentAppsStore.getState().rows).toEqual([row({ entry: 'current' })]);
+  });
+});
+
+describe('the Projects screen card', () => {
+  afterEach(() => {
+    useAgentAppsStore.setState({ rows: [], busy: null, failures: {}, connectedHere: [], openFrom: null });
+    resetSettingsPrimeForTests();
+  });
+
+  test('opening setup from the card reports it opened from the Projects screen', () => {
+    const sent: RendererTelemetryEvent[] = [];
+    installBridge({ telemetryEvent: (event) => { sent.push(event); }, agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }) });
+    openAgentSetup({ entryPoint: 'projects' });
+    expect(sent).toEqual([{ event: 'outside_agent_setup_step', properties: { step: 'opened', entry_point: 'projects' } }]);
+  });
+
+  test('connecting an app, from onboarding or anywhere, resolves the card; a refused connect leaves it', async () => {
+    let resolves = 0;
+    let answer: AgentAppResult = { ok: false, failure: 'unreadable', row: row({ id: 'antigravity', entry: 'unreadable' }) };
+    installBridge({
+      telemetryEvent: () => {},
+      agentAppsConnect: async () => answer,
+      settingsResolveAgentSetupCard: async (): Promise<SettingsState> => { resolves += 1; return { agentSetupCardResolved: true }; },
+    });
+    useAgentAppsStore.setState({ openFrom: 'onboarding' });
+    await connectAgentApp('antigravity');
+    expect(resolves).toBe(0);
+    answer = { ok: true, row: row({ id: 'antigravity', entry: 'current' }) };
+    await connectAgentApp('antigravity');
+    expect(resolves).toBe(1);
+    expect(useSettingsStore.getState().agentSetupCardResolved).toBe(true);
   });
 });
