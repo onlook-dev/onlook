@@ -1,15 +1,15 @@
 import type { WebContents } from 'electron';
-import { IPC_EMIT } from '@studio/events';
+import { IPC_EMIT, type TabPresenceFacts } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { tabsOnScreenPinned } from '../diagnostics/gate.js';
 import type { TurnSeenShownBy } from '../telemetry/events.js';
 import { noteProjectShown, type ProjectPresence } from '../telemetry/turn-seen.js';
 import type { TabBook } from './book.js';
-import { tabOnScreen } from './on-screen.js';
+import { tabOnScreen, tabShown } from './on-screen.js';
 import { send } from './send.js';
 import type { TabWindow } from './window.js';
 
-/** Whether a person is looking at a Tab: the selected one, in a focused window. */
+/** What each Tab's renderer is told about being seen: in front of the person, and drawn at all. */
 export class TabPresence {
   private readonly book: TabBook;
   private readonly window: TabWindow;
@@ -19,8 +19,9 @@ export class TabPresence {
     this.window = window;
   }
 
-  onScreenFrom(sender: WebContents): { isOnScreen: boolean } {
-    return { isOnScreen: tabOnScreen({ isActive: sender.id === this.book.activeContents()?.id, isWindowFocused: this.window.window.isFocused(), isPinned: tabsOnScreenPinned() }) };
+  onScreenFrom(sender: WebContents): TabPresenceFacts {
+    const facts = { isActive: sender.id === this.book.activeContents()?.id, isWindowFocused: this.window.window.isFocused(), isPinned: tabsOnScreenPinned() };
+    return { isOnScreen: tabOnScreen(facts), isShown: tabShown(facts) };
   }
 
   pushOnScreen(): void {

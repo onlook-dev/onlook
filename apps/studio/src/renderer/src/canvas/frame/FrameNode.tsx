@@ -491,6 +491,7 @@ export function FrameNode({
               id={`frame-page-${id}`}
               ref={webviewRef}
               src={attachUrl}
+              tabIndex={isOnScreen ? undefined : -1}
               // Shared: a login in one frame holds in every frame of the same app.
               partition="persist:studio-frames"
               className="nodrag nopan nowheel"

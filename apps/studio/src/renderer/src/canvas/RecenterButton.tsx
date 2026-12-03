@@ -1,5 +1,4 @@
-import { useEffect, useState } from 'react';
-import { useStoreApi } from '@xyflow/react';
+import { useStore } from '@xyflow/react';
 import { Button } from '@astryxdesign/core/Button';
 import { Center } from '@astryxdesign/core/Center';
 
@@ -20,40 +19,9 @@ function shouldShow(state: {
 }
 
 export function RecenterButton(): React.JSX.Element | null {
-  const storeApi = useStoreApi();
+  const showButton = useStore(shouldShow);
   const { fitAll } = useCameraControls();
   const cover = usePanelCover();
-
-  // A lazy initialiser: starting at `false` and correcting in an effect flashes the pill on every canvas that opens panned away.
-  const [showButton, setShowButton] = useState(() => shouldShow(storeApi.getState()));
-
-  // A store subscription coalesced per frame, not `useNodes()` + `useViewport()`: those re-render at frame rate through every pan and zoom.
-  useEffect(() => {
-    let rafId: number | null = null;
-    let cancelled = false;
-
-    const evaluate = (): void => {
-      rafId = null;
-      if (cancelled) return;
-      const next = shouldShow(storeApi.getState());
-      setShowButton((previous) => (previous === next ? previous : next));
-    };
-
-    const schedule = (): void => {
-      if (rafId !== null) return;
-      rafId = requestAnimationFrame(evaluate);
-    };
-
-    evaluate();
-
-    const unsubscribe = storeApi.subscribe(schedule);
-
-    return () => {
-      cancelled = true;
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      unsubscribe();
-    };
-  }, [storeApi]);
 
   if (!showButton) return null;
 

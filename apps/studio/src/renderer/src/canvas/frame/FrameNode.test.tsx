@@ -334,6 +334,18 @@ async function resizeTo(width: number, height: number) {
   await act(async () => { root!.render(<ReactFlowProvider><Surface width={width} height={height} /></ReactFlowProvider>); });
 }
 
+it('removes offscreen guests from keyboard traversal and restores their original tab behavior on return', async () => {
+  await loaded(await mount());
+  await act(async () => { flowStore.setState({ width: 1280, height: 720, transform: [0, 0, 1] }); });
+  const guest = container.querySelector('[data-testid="frame-webview"]')!;
+  expect(guest.getAttribute('tabindex')).toBeNull();
+  await act(async () => { flowStore.setState({ transform: [2000, 0, 1] }); });
+  expect(guest.getAttribute('tabindex')).toBe('-1');
+  await act(async () => { flowStore.setState({ transform: [0, 0, 1] }); });
+  expect(guest.getAttribute('tabindex')).toBeNull();
+  expect(container.querySelector('[data-testid="frame-webview"]')).toBe(guest);
+});
+
 it('wakes a small phone Frame in Preview and pauses it again in Design', async () => {
   const requests: { idle: boolean; seen: boolean }[] = [];
   window.studio = {

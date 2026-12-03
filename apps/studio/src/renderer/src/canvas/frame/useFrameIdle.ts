@@ -23,9 +23,11 @@ export interface FrameIdleFacts {
 export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance, hasGuest, pictureKey = instance, seen = true, loadPhase = 'ready' }: FrameIdleFacts): { picture: string | null; pictureFailed: () => void } {
   const [shown, render] = useState<IdlePicture>(NO_IDLE_PICTURE);
   const picture = useRef<IdlePicture>(NO_IDLE_PICTURE);
+  const acknowledged = useRef<{ guest: WebviewTag; webContentsId: number; key: number | string; picture: IdlePicture; revision: number } | undefined>(undefined);
   const transition = useCallback((event: IdlePictureEvent): IdlePicture => {
     const next = idlePictureAfter(picture.current, event);
     if (next !== picture.current) {
+      acknowledged.current = undefined;
       picture.current = next;
       render(next);
     }
@@ -43,6 +45,7 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
     guest.addEventListener('did-navigate', moved);
     guest.addEventListener('did-navigate-in-page', moved);
     return () => {
+      if (acknowledged.current?.guest === guest) acknowledged.current = undefined;
       guest.removeEventListener('did-start-loading', moved);
       guest.removeEventListener('did-navigate', moved);
       guest.removeEventListener('did-navigate-in-page', moved);
@@ -75,12 +78,18 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
       const revision = ++run.revision;
       const staged = picture.current;
       try {
-        const result = await studio().frameIdle({ webContentsId: guest.getWebContentsId(), idle, moving: useCameraMotion.getState().moving, seen });
+        const held = acknowledged.current;
+        const webContentsId = guest.getWebContentsId();
+        const pictureRevision = held?.guest === guest && held.webContentsId === webContentsId && held.key === pictureKey && held.picture === staged ? held.revision : 0;
+        const result = await studio().frameIdle({ webContentsId, idle, moving: useCameraMotion.getState().moving, seen, pictureRevision });
         if (!owns(revision) || picture.current !== staged || useCameraMotion.getState().moving) return;
         let soonest = result.paused !== idle ? (idle ? 5000 : 1000) : undefined;
         // A pause with no picture of its own keeps the one it has: dropping a cover is the wake's job, after paint.
         if (result.paused) {
-          if (result.thumbnail !== undefined) transition(result.thumbnail === null ? { kind: 'dropped' } : { kind: 'captured', key: pictureKey, value: result.thumbnail });
+          if (result.thumbnail !== undefined) {
+            const applied = transition({ kind: 'captured', key: pictureKey, value: result.thumbnail });
+            if (result.pictureRevision !== undefined) acknowledged.current = { guest, webContentsId, key: pictureKey, picture: applied, revision: result.pictureRevision };
+          }
         } else {
           const woken = transition({ kind: 'load', phase: loadPhase, now: Date.now() });
           // A load on its way answers for itself, so the only look this phase schedules is the one its wait ends on.
@@ -111,7 +120,9 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
       else void request();
     };
     const unbind = bindGuestReady(guest, ready);
-    const unsubscribe = useCameraMotion.subscribe(ready);
+    const unsubscribe = useCameraMotion.subscribe((state, previous) => {
+      if (state.moving !== previous.moving) ready();
+    });
     return () => {
       run.phase = 'cancelled';
       unbind();
