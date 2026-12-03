@@ -52,6 +52,7 @@ const OVERRIDES: Partial<Record<OfferedToolName, ToolAnnotations>> = {
   evaluate_in_frame: { openWorldHint: true, destructiveHint: true },
   undo_canvas: { destructiveHint: true },
   redo_canvas: { destructiveHint: true },
+  capture_frame: { readOnlyHint: true },
 };
 
 export function outsideAnnotations(name: OfferedToolName, own: ToolAnnotations | undefined): ToolAnnotations {

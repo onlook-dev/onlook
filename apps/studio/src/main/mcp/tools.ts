@@ -188,7 +188,7 @@ function sinksFor(cwd: string): StudioToolSinks {
 
 function canvasToolsFor(cwd: string): Definition[] {
   const offered = new Set<string>(OFFERED_CANVAS_TOOLS);
-  return (studioToolDefinitions(sinksFor(cwd)) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
+  return (studioToolDefinitions(sinksFor(cwd), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
 }
 
 const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_projects gives it (a path inside it also works).");

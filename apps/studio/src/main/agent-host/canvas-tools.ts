@@ -667,22 +667,22 @@ const CREATE_FRAME_DESCRIPTION =
   'ones already there. Give a url, or copy_of to duplicate an existing frame. Prefer ' +
   'beside to place it next to a specific frame; give x/y only when the arrangement ' +
   'itself is the point. The result reports whether the new frame overlaps another on the ' +
-  'same page and, ' +
-  'when Onlook can tell, whether it is currently visible — refer to it by its link ' +
-  'afterwards so the user can jump to it either way.';
+  'same page and, when Onlook can tell, whether it is currently visible';
+
+const FRAME_LINK_WORDS = ' — refer to it by its link afterwards so the user can jump to it either way.';
 
 /** Without `covers`, the agent is offered neither a quote nor a pending frame, as on main (ONL-2960). */
-export function createFrameTool(onCreateFrame: CanvasToolSinks['onCreateFrame'], covers = true): CreateFrameTool {
+export function createFrameTool(onCreateFrame: CanvasToolSinks['onCreateFrame'], covers = true, inProjectChat = true): CreateFrameTool {
   const schema = {
-    ...createFrameStatusSchema,
+    ...(inProjectChat ? createFrameStatusSchema : { ...createFrameSchema, name: shortFrameNameArg }),
     ...(covers ? { quote: quoteArg(true), pending: pendingArg } : {}),
   } as typeof fullCreateFrameSchema;
   return tool(
     CREATE_FRAME_TOOL_NAME,
-    CREATE_FRAME_DESCRIPTION + ADDED_FRAME_STATUS,
+    inProjectChat ? CREATE_FRAME_DESCRIPTION + FRAME_LINK_WORDS + ADDED_FRAME_STATUS : `${CREATE_FRAME_DESCRIPTION}.`,
     schema,
     async (args) => {
-      const words: AddingWords = { done: args.done };
+      const words: AddingWords | undefined = inProjectChat ? { done: args.done } : undefined;
       const outcome = await onCreateFrame({
         url: args.url,
         name: args.name,
@@ -692,7 +692,7 @@ export function createFrameTool(onCreateFrame: CanvasToolSinks['onCreateFrame'],
         beside: args.beside,
         side: args.side,
         pageId: args.page_id,
-        words,
+        ...(words === undefined ? {} : { words }),
         ...(args.quote === undefined ? {} : { quote: args.quote }),
         ...(args.pending === true ? { pending: true } : {}),
       });
@@ -903,12 +903,15 @@ const duplicateFrames = async (
 
 export function duplicateFramesTool(
   onDuplicateFrames: CanvasToolSinks['onDuplicateFrames'],
+  inProjectChat = true,
 ): DuplicateFramesTool {
   return tool(
     DUPLICATE_FRAMES_TOOL_NAME,
-    DUPLICATE_FRAMES_DESCRIPTION + ADDED_FRAME_STATUS + ' Rename a copy once you know what it will show; its line reads the name.',
-    duplicateFramesStatusSchema,
-    (args) => duplicateFrames(onDuplicateFrames, args, { done: args.done }),
+    inProjectChat
+      ? DUPLICATE_FRAMES_DESCRIPTION + ADDED_FRAME_STATUS + ' Rename a copy once you know what it will show; its line reads the name.'
+      : DUPLICATE_FRAMES_DESCRIPTION,
+    (inProjectChat ? duplicateFramesStatusSchema : duplicateFramesSchema) as typeof duplicateFramesStatusSchema,
+    (args) => duplicateFrames(onDuplicateFrames, args, inProjectChat ? { done: args.done } : undefined),
     DUPLICATE_FRAMES_ANNOTATIONS,
   );
 }
@@ -1278,6 +1281,7 @@ function navigatedWords(url: string): string {
 /** The description names where scripts run: a refusal the model did not see coming reads as a broken tool (ONL-2000). */
 export function evaluateInFrameTool(
   onEvaluateInFrame: CanvasToolSinks['onEvaluateInFrame'],
+  inProjectChat = true,
 ): EvaluateInFrameTool {
   return tool(
     EVALUATE_IN_FRAME_TOOL_NAME,
@@ -1286,8 +1290,11 @@ export function evaluateInFrameTool(
       'how many rows a list has. Runs in any web page a frame shows, your dev server or another ' +
       'site, and in Artifacts on the Canvas. list_frames shows you where each frame ' +
       'currently is. To put the page in a state and then see it — a moment mid-animation, an ' +
-      'open menu, a scrolled position — use capture_frame with setup_script instead, so it is ' +
-      'one call. A reload goes in its own call, returning straight away — ' +
+      'open menu, a scrolled position — ' +
+      (inProjectChat
+        ? 'use capture_frame with setup_script instead, so it is one call. '
+        : 'put it there with this tool, then call capture_frame. ') +
+      'A reload goes in its own call, returning straight away — ' +
       "(() => { location.reload(); return 'reloading'; })() — with the read in the next call.",
     evaluateInFrameSchema,
     async (args) => {
@@ -1317,14 +1324,17 @@ const readFrameSchema = {
 
 export type ReadFrameTool = SdkMcpToolDefinition<typeof readFrameSchema>;
 
-export function readFrameTool(onReadFrame: CanvasToolSinks['onReadFrame']): ReadFrameTool {
+export function readFrameTool(onReadFrame: CanvasToolSinks['onReadFrame'], inProjectChat = true): ReadFrameTool {
   return tool(
     READ_FRAME_TOOL_NAME,
     'List what a frame’s page shows as one line per element: its role, its name, and a ref such as ' +
       '[ref=e12]. Lists links, buttons, form fields, headings, named images, cards and the landmarks ' +
-      'that hold them, on any page a frame shows. A ref names that element for as long as the page ' +
-      'stays loaded, so pass it to suggest_next_tasks to picture the element on a card. An element ' +
-      'marked [below], [above], [offscreen] or [partly] is not in view, and a card cannot picture it.',
+      'that hold them, on any page a frame shows. ' +
+      (inProjectChat
+        ? 'A ref names that element for as long as the page stays loaded, so pass it to suggest_next_tasks to ' +
+          'picture the element on a card. An element marked [below], [above], [offscreen] or [partly] is not ' +
+          'in view, and a card cannot picture it.'
+        : 'An element marked [below], [above], [offscreen] or [partly] is not in view.'),
     readFrameSchema,
     async (args) => {
       const outcome = await onReadFrame({ frameId: args.frame_id, scope: args.scope ?? 'view' });
@@ -1358,6 +1368,7 @@ export function captureFrameTool(
   onCaptureFrame: CanvasToolSinks['onCaptureFrame'],
   onEvaluateInFrame: CanvasToolSinks['onEvaluateInFrame'],
   covers = true,
+  inProjectChat = true,
 ): CaptureFrameTool {
   return tool(
     CAPTURE_FRAME_TOOL_NAME,
@@ -1367,14 +1378,17 @@ export function captureFrameTool(
       'A frame on any other Page is not loaded, so Onlook instead loads that frame’s saved ' +
       'URL again, out of sight, at the frame’s saved size and screenshots that: a fresh page, not ' +
       'the state the frame was left in, with the user’s Page and canvas untouched, and ' +
-      'setup_script, read_frame and evaluate_in_frame unavailable there. Use it for ' +
+      `${inProjectChat ? 'setup_script, ' : ''}read_frame and evaluate_in_frame unavailable there. Use it for ` +
       'layout, spacing, overflow and visual regressions — things the DOM will not tell you. ' +
       'Captures whatever page the ' +
-      'frame shows: your dev server, a LAN or tailnet address, or an external site. When the ' +
-      'page needs to be in a state first, pass setup_script rather than calling ' +
-      'evaluate_in_frame before this, which works only on the Page the user is looking at: the ' +
-      'user sees one step instead of two.',
-    captureFrameSchema,
+      'frame shows: your dev server, a LAN or tailnet address, or an external site. ' +
+      (inProjectChat
+        ? 'When the page needs to be in a state first, pass setup_script rather than calling ' +
+          'evaluate_in_frame before this, which works only on the Page the user is looking at: the ' +
+          'user sees one step instead of two.'
+        : 'When the page needs to be in a state first, put it there with evaluate_in_frame, which ' +
+          'works only on the Page the user is looking at.'),
+    (inProjectChat ? captureFrameSchema : { frame_id: frameIdArg }) as typeof captureFrameSchema,
     async (args, extra) => {
       const setup =
         args.setup_script === undefined
@@ -1389,7 +1403,7 @@ export function captureFrameTool(
         ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const }),
         ...(signal === undefined ? {} : { signal }),
       });
-      const shown = frameShownWords(outcome.shown, CLEAR_FRAME_QUOTE_TOOL_NAME, covers);
+      const shown = frameShownWords(outcome.shown, inProjectChat ? CLEAR_FRAME_QUOTE_TOOL_NAME : undefined, covers);
       const withShown = (text: string): string => (shown === undefined ? text : `${text} ${shown}`);
       const setupWords = setup === undefined
         ? ''
