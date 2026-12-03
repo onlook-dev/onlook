@@ -10,7 +10,7 @@ import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import { REACT_ADAPTER } from '../starter/adapters/react.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
-import { fileToolsReach, imageInsideProject, madeBlank } from './inside.js';
+import { fileToolsReach, imageInsideProject, madeBlank, whyNoFileTools } from './inside.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -64,6 +64,7 @@ describe("which Projects Onlook's file tools reach", () => {
     expect(madeBlank(blank.workspacePath)).toBe(true);
     expect(madeBlank(imported)).toBe(false);
     expect(madeBlank(join(root, 'nowhere'))).toBe(false);
+    expect([whyNoFileTools(imported), whyNoFileTools(join(root, 'nowhere'))]).toEqual(['copy', 'unknown']);
   });
 
   const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];

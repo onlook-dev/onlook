@@ -29,7 +29,6 @@ import {
   listAgentPages,
   readAgentFrame,
 } from '../canvas/index.js';
-import { basename } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
 import { hasReachedProduct } from '../onboarding/reached.js';
@@ -45,7 +44,7 @@ import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder }
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
 import { editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
 import { prepareFolder } from './folder.js';
-import { fileToolsReach, imageInsideProject } from './inside.js';
+import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { OutsideAgentClientKind } from '../telemetry/events.js';
@@ -247,7 +246,9 @@ const blank = blankProjects({
     return record === undefined ? undefined : { repoIdentity: record.repoIdentity, name: workspaceDisplayName(record) };
   },
   starter: starterHost,
-  startServer: (cwd) => serverHost()?.startStarter(cwd, studioStarterEntry(cwd)?.ports.at(-1)?.port) ?? Promise.resolve(),
+  startServer: (cwd, port) => serverHost()?.startStarter(cwd, port) ?? Promise.resolve(),
+  previousPort: (cwd) => studioStarterEntry(cwd)?.ports.at(-1)?.port,
+  whyNoFileTools,
   frames: (cwd, repoIdentity) => listAgentFrames(cwd, repoIdentity, { drainConsole: false }),
   addFrame: async (cwd, frame) => {
     const made = await applyAgentCreateFrame(cwd, frame);
@@ -260,6 +261,7 @@ const blank = blankProjects({
   tabCapText,
   create: (request, files) => createBlankInNewTab({ entryPoint: 'outside-agent', ...request }, withPageFiles(STATIC_ADAPTER, files)),
   reachFor,
+  servesPlainFolder,
 });
 
 function projectList(): unknown {
@@ -277,21 +279,6 @@ function projectList(): unknown {
       activeTab: activePath !== undefined && canonicalPath(activePath) === canonicalPath(project.workspacePath),
     })),
   }));
-}
-
-/** Onlook's own static server for a plain folder, started if it is not running, and a Frame on it unless one shows it already. */
-async function servePlainFolder(cwd: string): Promise<{ url: string; frameId: string; made: boolean } | undefined> {
-  if (!servesPlainFolder(cwd)) return undefined;
-  if (starterHost()?.portFor(cwd) === undefined) await serverHost()?.startStarter(cwd);
-  const port = starterHost()?.portFor(cwd);
-  if (port === undefined) return undefined;
-  const url = `http://localhost:${String(port)}/`;
-  const frames = await listAgentFrames(cwd, knownProject(cwd)?.repoIdentity ?? '');
-  const origin = new URL(url).origin;
-  const shown = frames.find((frame) => URL.parse((frame as { homeUrl?: string }).homeUrl ?? '')?.origin === origin);
-  if (shown !== undefined) return { url, frameId: shown.id, made: false };
-  const frame = await applyAgentCreateFrame(cwd, { url, name: basename(cwd) });
-  return frame.ok ? { url, frameId: frame.node.id, made: true } : undefined;
 }
 
 async function openFolderTool(asked: string): Promise<ToolResult> {
@@ -313,7 +300,7 @@ async function openFolderTool(asked: string): Promise<ToolResult> {
       const record = knownProject(cwd);
       if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
     },
-    servePlainFolder,
+    servePlainFolder: (cwd) => blank.servePlainFolder(cwd),
     servesPlainFolder,
     isStarterServed: isStarterServedProject,
   });
@@ -384,7 +371,7 @@ function registerOnlookTools(server: McpServer, kind: OutsideAgentClientKind, ho
     'open_project',
     {
       description:
-        "Open an Onlook Project in a tab, or bring its tab to the front if it is already open. It changes none of the Project's files. In a blank Project Onlook still serves as a plain page, it also starts Onlook's server for the folder if it stopped, and puts a Frame on the page if none shows it.",
+        "Open an Onlook Project in a tab, or bring its tab to the front if it is already open. It changes none of the Project's files. In a blank Project Onlook still serves as a plain page, or a folder shown in place with neither package.json nor server.mjs, it also starts Onlook's server for the folder if it stopped, and puts a Frame on the page if none shows it.",
       inputSchema: { project: PROJECT_ARG },
       annotations: outsideAnnotations('open_project', { title: 'Open a Project' }),
     },
