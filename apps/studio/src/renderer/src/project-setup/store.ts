@@ -36,6 +36,10 @@ export function selectProjectSetupSnapshot(state: ProjectSetupStore): ProjectSet
   return state.read.kind === 'ready' ? state.read.snapshot : null;
 }
 
+export function useProjectSetupServerLive(): boolean {
+  return useServerStore((state) => hasLiveEntry(state.entries));
+}
+
 export function selectProjectSetupReadFailed(state: ProjectSetupStore): boolean {
   return state.read.kind === 'failed';
 }
