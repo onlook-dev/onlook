@@ -44,6 +44,7 @@ export function StatusDot({
   phase = 0,
   gap = STATUS_DOT_GAP,
   label,
+  isLive = false,
   testId,
 }: {
   status?: TabStatus;
@@ -53,6 +54,8 @@ export function StatusDot({
   gap?: number;
   /** What this dot means on a surface the tab vocabulary does not name (ONL-2499). */
   label?: string;
+  /** Live presence: working draws in the teal that marks someone live, not the achromatic tab ink. */
+  isLive?: boolean;
   testId: string;
 }): React.JSX.Element {
   const isShown = status !== undefined;
@@ -81,7 +84,7 @@ export function StatusDot({
           width: STATUS_DOT_SIZE,
           height: STATUS_DOT_SIZE,
           borderRadius: '50%',
-          background: isShown ? STATUS_INK[status] : 'transparent',
+          background: isShown ? (isLive && status === 'working' ? STATUS_INK.done : STATUS_INK[status]) : 'transparent',
           transform: isShown ? 'scale(1)' : 'scale(0)',
           transition: `transform ${STATUS_DOT_MOTION}, background-color ${STATUS_DOT_MOTION}`,
           animation: status === 'working' ? `${STATUS_DOT_PULSE} ${SHIMMER_SWEEP_MS}ms linear infinite` : undefined,

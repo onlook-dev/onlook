@@ -37,7 +37,7 @@ function AgentPillView({ band, onShow }: { band: OutsideAgentBand; onShow: () =>
         cursor: 'pointer',
       }}
     >
-      <StatusDot status={band.isWorking ? 'working' : 'done'} gap={0} label="" testId="topbar-agent-dot" />
+      <StatusDot status={band.isWorking ? 'working' : 'done'} isLive gap={0} label="" testId="topbar-agent-dot" />
       <EasedWidth>
         <Text type="body" style={{ color: 'var(--studio-update-ink)' }}>
           {name}
