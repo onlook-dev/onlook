@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type Dispatch, type KeyboardEvent, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { t } from '@studio/i18n';
 import { usePopover } from '@astryxdesign/core/Popover';
 import { layerAnimations } from '@astryxdesign/core/Layer';
@@ -11,11 +11,13 @@ import { SkillToken } from '@studio/chat-ui';
 import { announceComposerEdit, composerEditable, findSkillToken, removeSkillToken, selectSerialized, skillTokenValue } from './skillTokenDom.js';
 import { SkillSuggestions, type SkillCatalog } from './SkillSuggestions.js';
 import { studio } from '../bridge.js';
+import type { ComposerSource } from './ComposerValue.js';
 
 type SkillStanding = 'unheard' | 'present' | 'gone';
 
 export interface SkillComposerOptions {
   text: string;
+  source?: ComposerSource;
   /** The editable the token is placed into; it serializes back to `/name` where the token sits. */
   input: RefObject<ChatComposerInputHandle | null>;
   agent: HarnessId;
@@ -52,7 +54,13 @@ const LAYER = {
 } as React.CSSProperties;
 
 export function useSkillComposer(options: SkillComposerOptions): SkillComposerHandle {
-  const { text, input, agent, skills, heard, unavailable, disabled, initialSkill, onActed } = options;
+  const { input, agent, skills, heard, unavailable, disabled, initialSkill, onActed } = options;
+  const readText = (): string => options.source?.getSnapshot() ?? options.text;
+  useSyncExternalStore(options.source?.subscribe ?? subscribeToNothing, () => {
+    const value = readText();
+    return `${skillMenuQuery(value) ?? ''}:${String(unknownSkillCommand(value, agent, skills, heard))}`;
+  });
+  const text = readText();
   const [selected, setSelected] = useState<SkillAttachment | undefined>(initialSkill);
   const [isMenuOpen, setMenuOpen] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -217,7 +225,8 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
       }
       case 'choose': {
         const match = matches[highlighted];
-        if (match !== undefined) take(match.skill, skillQueryStart(text) ?? text.length, text.length);
+        const current = readText();
+        if (match !== undefined) take(match.skill, skillQueryStart(current) ?? current.length, current.length);
         break;
       }
       case 'ignore':
@@ -233,7 +242,7 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
       catalog={catalog}
       hasSkills={skills.some((skill) => skill.agent === agent)}
       listId={listId}
-      onChoose={(skill) => { take(skill, skillQueryStart(text) ?? text.length, text.length); }}
+      onChoose={(skill) => { const current = readText(); take(skill, skillQueryStart(current) ?? current.length, current.length); }}
       onHover={setCursor}
       {...(unknown ? { notice: t('chat.skills.unknown') } : {})}
     />,
@@ -262,4 +271,8 @@ export function useSkillComposer(options: SkillComposerOptions): SkillComposerHa
       popover.triggerRef(element);
     },
   };
+}
+
+function subscribeToNothing(): () => void {
+  return () => undefined;
 }

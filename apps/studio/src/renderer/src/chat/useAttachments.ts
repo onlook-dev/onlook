@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { IMAGE_MAX_BYTES, TEXT_ATTACHMENT_MAX_BYTES, type ChatFileRef, type HarnessId, type AttachmentSource } from '@studio/events';
 import {
   addDraft,
@@ -28,29 +28,42 @@ export interface AttachmentsHandle {
   dismissFailure: () => void;
   dismissFailureOnKeystroke: () => void;
   refs: () => ChatFileRef[];
+  draftRefs: () => ChatFileRef[];
   restore: (refs: readonly ChatFileRef[]) => void;
   /** Resolves the names it could not read back; it swaps nothing once `isCurrent` turns false. */
   replace: (refs: readonly ChatFileRef[], isCurrent?: () => boolean) => Promise<string[]>;
 }
 
+interface AttachmentAdmission {
+  phase: 'reading' | 'admitted';
+  restoredRef?: ChatFileRef;
+}
+
 /** `project` guards the reads, not `cwd`: the session's cwd arrives a turn later than the Project (ONL-2509). */
 export function useAttachments(cwd: string | undefined, project: string | undefined, agent: HarnessId = 'claude'): AttachmentsHandle {
   const [state, setState] = useState<AttachmentsState>(EMPTY_ATTACHMENTS);
-  const startedProject = useLatestRef(project);
+  const owner = useMemo(() => ({ project, restored: new Set<string>(), admissions: new Map<string, AttachmentAdmission>() }), [project]);
+  const currentOwner = useLatestRef(owner);
   const urls = useRef<Set<string>>(new Set());
-  /** So a re-render never re-admits a restored id (ONL-2207). */
-  const restored = useRef<Set<string>>(new Set());
   const textSizes = useRef(new Map<string, number>());
   const generation = useRef(0);
-  const admissions = useRef(new Map<string, symbol>());
   useEffect(
     () => () => {
       generation.current += 1;
-      admissions.current.clear();
       for (const url of urls.current) URL.revokeObjectURL(url);
     },
     [],
   );
+  useEffect(() => () => {
+    owner.admissions.clear();
+    owner.restored.clear();
+  }, [owner]);
+  useEffect(() => {
+    const visible = new Set(state.drafts.map((draft) => draft.ref.id));
+    for (const [id, admission] of owner.admissions) {
+      if (admission.phase === 'admitted' && visible.has(id)) owner.admissions.delete(id);
+    }
+  }, [owner, state.drafts]);
 
   const release = useCallback((url: string | undefined) => {
     if (!url) return;
@@ -69,7 +82,7 @@ export function useAttachments(cwd: string | undefined, project: string | undefi
     }
     if (stored.mediaType === 'text/plain' || stored.mediaType === 'application/pdf') return null;
     const url = imageBytesToObjectUrl({ bytes: stored.bytes, mediaType: stored.mediaType });
-    const dimensions = await decodeImageSize(url);
+    const dimensions = await decodeImageSize(url).catch(() => null);
     if (!dimensions) {
       URL.revokeObjectURL(url);
       return null;
@@ -77,50 +90,52 @@ export function useAttachments(cwd: string | undefined, project: string | undefi
     return { draft: { ref: { ...ref, ...dimensions }, name, previewUrl: url }, textBytes: 0 };
   }, []);
 
-  const admit = useCallback(async (ref: ChatFileRef, name: string, revision: number): Promise<void> => {
-    if (revision !== generation.current) return;
+  const admit = useCallback(async (ref: ChatFileRef, name: string, revision: number, restoring = false): Promise<void> => {
+    if (revision !== generation.current || owner !== currentOwner.current) return;
     if ('kind' in ref && ref.mediaType === 'application/pdf' && agent !== 'claude') {
       setState((s) => noteFailure(s, { reason: 'pdf-unsupported', name }));
       return;
     }
-    const startedIn = startedProject.current;
-    const token = Symbol();
-    admissions.current.set(ref.id, token);
+    const admission: AttachmentAdmission = { phase: 'reading', ...(restoring ? { restoredRef: ref } : {}) };
+    owner.admissions.set(ref.id, admission);
     // The project too: a read that started in the one the user left must not chip the next one's composer (ONL-2509).
     const isCurrent = (): boolean => revision === generation.current
-      && admissions.current.get(ref.id) === token
-      && startedIn === startedProject.current;
-    const result = await read(ref, name);
+      && owner.admissions.get(ref.id) === admission
+      && owner === currentOwner.current;
+    const result = await read(ref, name).catch(() => null);
     if (!isCurrent()) {
       if (result) release(result.draft.previewUrl);
       return;
     }
     if (!result) {
-      setState((s) => noteFailure(s, { reason: 'unreadable', name }));
+      owner.admissions.delete(ref.id);
+      setState((s) => ({ ...noteFailure(s, { reason: 'unreadable', name }) }));
       return;
     }
     if (result.textBytes > 0) {
       const total = [...textSizes.current.values()].reduce((sum, size) => sum + size, 0);
       if (total + result.textBytes > TEXT_ATTACHMENT_MAX_BYTES) {
-        setState((s) => noteFailure(s, { reason: 'text-too-large', name }));
+        owner.admissions.delete(ref.id);
+        setState((s) => ({ ...noteFailure(s, { reason: 'text-too-large', name }) }));
         return;
       }
       textSizes.current.set(ref.id, result.textBytes);
     }
     if (result.draft.previewUrl) urls.current.add(result.draft.previewUrl);
+    admission.phase = 'admitted';
     setState((s) => addDraft(s, result.draft));
-  }, [agent, startedProject, read, release]);
+  }, [agent, owner, currentOwner, read, release]);
 
   const restore = useCallback(
     (refs: readonly ChatFileRef[]) => {
       // Outside a state updater: StrictMode runs one twice, and the second pass admits a duplicate chip.
       for (const ref of refs) {
-        if (restored.current.has(ref.id)) continue;
-        restored.current.add(ref.id);
-        void admit(ref, ref.name ?? t('chat.attach.restoredName'), generation.current);
+        if (owner.restored.has(ref.id)) continue;
+        owner.restored.add(ref.id);
+        void admit(ref, ref.name ?? t('chat.attach.restoredName'), generation.current, true);
       }
     },
-    [admit],
+    [admit, owner],
   );
 
   const pick = useCallback(() => {
@@ -195,22 +210,22 @@ export function useAttachments(cwd: string | undefined, project: string | undefi
 
   const remove = useCallback(
     (id: string) => {
-      admissions.current.delete(id);
+      const admission = owner.admissions.get(id);
+      owner.admissions.delete(id);
       // Or re-attaching the same image after removing it silently does nothing.
-      restored.current.delete(id);
+      owner.restored.delete(id);
       textSizes.current.delete(id);
       setState((s) => {
         const { state: next, revokedUrl } = removeDraft(dismissFailure(s), id);
         release(revokedUrl);
-        return next;
+        return next === s && admission?.restoredRef !== undefined ? { ...next } : next;
       });
     },
-    [release],
+    [owner, release],
   );
 
   const replace = useCallback(async (refs: readonly ChatFileRef[], isCurrent: () => boolean = () => true): Promise<string[]> => {
     const revision = generation.current;
-    const startedIn = startedProject.current;
     const sizes = new Map<string, number>();
     const swap = await planDraftSwap(
       refs.map((ref) => ({ ref, name: ref.name ?? t('chat.attach.restoredName') })),
@@ -221,16 +236,16 @@ export function useAttachments(cwd: string | undefined, project: string | undefi
         if (result && result.textBytes > 0) sizes.set(ref.id, result.textBytes);
         return result?.draft ?? null;
       },
-      () => revision === generation.current && startedIn === startedProject.current && isCurrent(),
+      () => revision === generation.current && owner === currentOwner.current && isCurrent(),
     );
     if (!swap.isCurrent) {
       for (const draft of swap.drafts) release(draft.previewUrl);
       return [];
     }
     generation.current += 1;
-    admissions.current.clear();
+    owner.admissions.clear();
     // Every ref it tried, not only the ones it read: an id that failed once is not re-read by a later restore.
-    restored.current = new Set(refs.map((ref) => ref.id));
+    owner.restored = new Set(refs.map((ref) => ref.id));
     // The cap counts what the composer now holds, so a recalled prompt's text does not read as free room (ONL-2409).
     textSizes.current = sizes;
     for (const draft of swap.drafts) {
@@ -242,7 +257,7 @@ export function useAttachments(cwd: string | undefined, project: string | undefi
       return next;
     });
     return swap.unreadable;
-  }, [agent, startedProject, read, release]);
+  }, [agent, owner, currentOwner, read, release]);
 
   return {
     state,
@@ -252,6 +267,16 @@ export function useAttachments(cwd: string | undefined, project: string | undefi
     dismissFailure: useCallback(() => setState(dismissFailure), []),
     dismissFailureOnKeystroke: useCallback(() => setState(dismissFailureOnKeystroke), []),
     refs: useCallback(() => attachmentRefs(state), [state]),
+    draftRefs: useCallback(() => {
+      const refs = attachmentRefs(state);
+      const visible = new Set(refs.map((ref) => ref.id));
+      if (owner === currentOwner.current) {
+        for (const [id, admission] of owner.admissions) {
+          if (admission.restoredRef !== undefined && !visible.has(id)) refs.push(admission.restoredRef);
+        }
+      }
+      return refs;
+    }, [state, owner, currentOwner]),
     restore,
     replace,
   };

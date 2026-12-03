@@ -6,6 +6,7 @@ import { mountHook, type MountedHook } from '../testing/mountHook.js';
 import { artifactChipId } from './draftRestore.js';
 import { useAttachments } from './useAttachments.js';
 import { usePromptRecall, type RecalledPayload } from './usePromptRecall.js';
+import type { ComposerSource } from './ComposerValue.js';
 
 const restoreDecoder = stubImageDecoder();
 const revoked: string[] = [];
@@ -45,6 +46,8 @@ interface Chat {
 }
 
 interface Wiring {
+  flush: (requestId: number) => void;
+  flushed: number[];
   /** The `attachmentBytes` answers still in the air, by attachment id. */
   images: Map<string, Deferred<AttachmentBytes | null>>;
   /** The `artifactRead` answers still in the air, by artifact id. */
@@ -54,8 +57,13 @@ interface Wiring {
 }
 
 function wire(): Wiring {
-  const wiring: Wiring = { images: new Map(), sketches: new Map(), saves: [], removed: { frames: [], elements: [] } };
+  const wiring: Wiring = { flush: () => {}, flushed: [], images: new Map(), sketches: new Map(), saves: [], removed: { frames: [], elements: [] } };
   installBridge({
+    onDraftFlushRequested: (listener) => {
+      wiring.flush = (requestId) => listener({ requestId });
+      return () => { wiring.flush = () => {}; };
+    },
+    draftFlushed: ({ requestId }) => { wiring.flushed.push(requestId); },
     attachmentBytes: ({ id }) => {
       const held = deferred<AttachmentBytes | null>();
       wiring.images.set(id, held);
@@ -74,7 +82,7 @@ function wire(): Wiring {
   return wiring;
 }
 
-type ChatProps = Chat & { wiring: Wiring };
+type ChatProps = Chat & { wiring: Wiring; source?: ComposerSource; takeText?: (text: string) => void };
 type ChatSurface = ReturnType<typeof useChat>;
 
 function useChat(given: ChatProps) {
@@ -87,12 +95,16 @@ function useChat(given: ChatProps) {
       removeElement: (id) => given.wiring.removed.elements.push(id),
     },
     // The canvas half, which no read can undo: every element and frame this prompt names is already placed.
-    take: (prompt: RetryPrompt): RecalledPayload => ({
+    take: (prompt: RetryPrompt): RecalledPayload => {
+      given.takeText?.(prompt.text);
+      return {
       artifacts: (prompt.attachments ?? []).filter((ref): ref is ArtifactAttachment => 'kind' in ref && ref.kind === 'artifact'),
       missing: [],
-    }),
+      };
+    },
+    subscribeDraft: given.source?.subscribe,
     draft: () => given.hasDraft
-      ? { text: given.text, images: attachments.refs(), ...(recall.artifacts.length === 0 ? {} : { artifacts: recall.artifacts }) }
+      ? { text: given.source?.getSnapshot() ?? given.text, images: attachments.refs(), ...(recall.artifacts.length === 0 ? {} : { artifacts: recall.artifacts }) }
       : undefined,
   });
   return { attachments, recall };
@@ -115,9 +127,56 @@ async function walkBack(hook: MountedHook<ChatProps, ChatSurface>, prompt: Retry
 const RECALLED: RetryPrompt = { text: 'make the header taller', attachments: [image('shot'), SKETCH] };
 
 describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
+  it('sends the live draft before acknowledging a view close request', async () => {
+    const { hook, wiring, props } = await mount({ hasDraft: true, text: 'last keystroke' });
+    try {
+      expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'last keystroke', images: [] } }]);
+      wiring.flush(1);
+      expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'last keystroke', images: [] } }]);
+      expect(wiring.flushed).toEqual([1]);
+      await hook.rerender({ ...props, hasDraft: true, text: 'kept typing' });
+      wiring.flush(2);
+      expect(wiring.saves.at(-1)?.draft.text).toBe('kept typing');
+      expect(wiring.flushed).toEqual([1, 2]);
+    } finally {
+      await hook.unmount();
+    }
+  });
+  it('suspends saving before synchronous recall changes reach text subscribers', async () => {
+    const wiring = wire();
+    let text = 'own draft';
+    const listeners = new Set<() => void>();
+    const source: ComposerSource = {
+      getSnapshot: () => text,
+      subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+    const hook = await mountHook<ChatProps, ChatSurface>(useChat, {
+      project: PROJECT, sessionId: SESSION, text, hasDraft: true, wiring, source,
+      takeText: (value: string) => { text = value; for (const listener of listeners) listener(); },
+    });
+    try {
+      await walkBack(hook, { text: 'earlier prompt' });
+      await hook.settle(() => Promise.resolve());
+      expect(text).toBe('earlier prompt');
+      expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'own draft', images: [] } }]);
+    } finally {
+      await hook.unmount();
+    }
+  });
+
+  it('sends the outgoing draft before switching Projects mid-type', async () => {
+    const { hook, wiring, props } = await mount({ hasDraft: true, text: 'mid-type' });
+    await hook.rerender({ ...props, project: OTHER, hasDraft: false, text: '' });
+    expect(wiring.saves).toEqual([{ cwd: PROJECT, draft: { text: 'mid-type', images: [] } }]);
+    await hook.rerender({ ...props, project: OTHER, hasDraft: true, text: 'second draft' });
+    await hook.settle(() => Promise.resolve());
+    expect(wiring.saves.at(-1)).toEqual({ cwd: OTHER, draft: { text: 'second draft', images: [] } });
+    await hook.unmount();
+  });
+
   it('carries an admitted manual draft across a session without rereading or replacing its attachments', async () => {
     const { hook, wiring, props } = await mount();
-    await hook.settle(() => hook.current.attachments.restore([image('shot')]));
+    await hook.settle(() => { void hook.current.attachments.restore([image('shot')]); });
     await hook.settle(() => wiring.images.get('shot')?.settle(bytes()));
     const admitted = hook.current.attachments.state.drafts[0];
     await hook.rerender({ ...props, sessionId: 'other-agent' });
@@ -196,7 +255,7 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
     it('never re-chips an image the user removed while the step was still reading', async () => {
       const { hook, wiring } = await mount();
       // The composer's own image, before any walk.
-      await hook.settle(() => hook.current.attachments.restore([image('own')]));
+      await hook.settle(() => { void hook.current.attachments.restore([image('own')]); });
       await hook.settle(() => wiring.images.get('own')?.settle(bytes()));
 
       await walkBack(hook, RECALLED);
@@ -317,8 +376,9 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
   describe('the draft the walk started from', () => {
     it('is not written again while the user browses, and is still there at the end', async () => {
       const { hook, wiring, props } = await mount({ hasDraft: true, text: 'half a thought' });
-      await hook.settle(() => hook.current.attachments.restore([image('own')]));
+      await hook.settle(() => { void hook.current.attachments.restore([image('own')]); });
       await hook.settle(() => wiring.images.get('own')?.settle(bytes()));
+      await hook.settle(() => Promise.resolve());
       const saved = wiring.saves.at(-1);
       expect(saved?.draft.text).toBe('half a thought');
       expect(saved?.draft.images.map((ref) => ref.id)).toEqual(['own']);
@@ -340,8 +400,9 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
     it('is held while ArrowDown reads it back, before any walk flag has turned', async () => {
       const own = image('own');
       const { hook, wiring, props } = await mount({ hasDraft: true, text: 'half a thought' });
-      await hook.settle(() => hook.current.attachments.restore([own]));
+      await hook.settle(() => { void hook.current.attachments.restore([own]); });
       await hook.settle(() => wiring.images.get('own')?.settle(bytes()));
+      await hook.settle(() => Promise.resolve());
       const writes = wiring.saves.length;
 
       // One step back, settled: the composer now holds the recalled prompt's text and its image.
@@ -386,6 +447,7 @@ describe('a prompt recall holding the composer, mounted (ONL-2509)', () => {
 
       await hook.settle(() => hook.current.recall.end('edit'));
       await hook.rerender({ ...props, hasDraft: true, text: 'half a thought, edited' });
+      await hook.settle(() => Promise.resolve());
 
       expect(wiring.saves.length).toBeGreaterThan(writes);
       expect(wiring.saves.at(-1)?.draft.text).toBe('half a thought, edited');
