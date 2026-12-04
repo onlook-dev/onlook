@@ -233,14 +233,37 @@ describe('the trace a read plays (ONL-3478)', () => {
     }
   });
 
-  test('a new move during a trace takes the cursor there instead', () => {
+  test('a move the agent makes straight after a read waits for the lap, then takes the cursor there', () => {
     const { engine, run, tipAt } = rig();
     engine.apply(at(1));
+    run(2_000);
     engine.trace('f1', 1);
-    run(1_200);
+    run(48);
     engine.apply(at(2, false, 'far'));
-    run(4_000);
+    let laps = 0;
+    for (let ms = 0; ms < 1_000; ms += 16) {
+      run(16);
+      const tip = tipAt();
+      if (tip !== null && outsideBy(tip, FRAME.outer) > 0.5 && outsideBy(tip, FRAME.outer) < 14) laps += 1;
+    }
+    expect(laps * 16).toBeGreaterThan(500);
+    run(6_000);
     expect(inside(tipAt()!, FAR.box)).toBe(true);
+  });
+
+  test("a change's gesture straight after a read starts where the lap ends, once it ends", () => {
+    const { engine, run, tipAt } = rig();
+    engine.apply(at(1));
+    run(2_000);
+    engine.trace('f1', 1);
+    run(48);
+    const hand = engine.hand(1)!;
+    expect(hand.now).toBe(engine.freeAt());
+    engine.play([line(hand.from, { x: 4_100, y: 2_050 }, hand.now, 600)], 'far');
+    run(500);
+    expect(outsideBy(tipAt()!, FRAME.outer)).toBeLessThan(14);
+    run(4_000);
+    expect(tipAt()).toEqual({ x: 4_100, y: 2_050 });
   });
 });
 

@@ -88,6 +88,9 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
   let flight: Flight | null = null;
   let carryGoal: Camera | null = null;
   let retarget: string | null = null;
+  /** A read's lap plays to its end: a move that arrives during it waits here. */
+  let lapEnd = 0;
+  let waiting: OutsideAgentPresence | null = null;
   let handle = 0;
 
   const paint = (now: number): void => {
@@ -147,6 +150,11 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
         velocity = { x: 0, y: 0 };
         if (retarget !== null) restOn(retarget, now);
       }
+    }
+    if (waiting !== null && now >= lapEnd) {
+      const next = waiting;
+      waiting = null;
+      engine.apply(next);
     }
     moveCamera(now);
     if (path.length === 0 && move !== null && !leaving && landedMove !== move) {
@@ -219,12 +227,18 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
     }
   };
 
-  return {
+  const engine: CursorEngine = {
     attach(next) {
       element = next;
       paint(deps.now());
     },
     apply(presence) {
+      if (presence !== null && presence.target !== null && deps.now() < lapEnd) {
+        waiting = presence;
+        wake();
+        return;
+      }
+      waiting = null;
       if (presence === null || presence.target === null) {
         if (!leaving) leave();
         wake();
@@ -285,6 +299,8 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       wake();
     },
     enterFresh() {
+      lapEnd = 0;
+      waiting = null;
       pos = null;
       last = null;
       path = [];
@@ -300,16 +316,28 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       const from = path.at(-1)?.to ?? pos;
       const still = path.length === 0 ? velocity : { x: 0, y: 0 };
       path = [...path, ...tracePath(lastTarget.outer, from, still, { zoom: deps.camera().zoom, now: Math.max(deps.now(), pathEnd(path)), seed })];
+      lapEnd = pathEnd(path);
       wake();
     },
-    hand: (seed) => (pos === null || leaving || deps.reduced() ? null : { from: pos, velocity, zoom: deps.camera().zoom, now: deps.now(), seed }),
+    hand(seed) {
+      if (pos === null || leaving || deps.reduced()) return null;
+      const now = deps.now();
+      if (now >= lapEnd) return { from: pos, velocity, zoom: deps.camera().zoom, now, seed };
+      return { from: path.at(-1)?.to ?? pos, velocity: { x: 0, y: 0 }, zoom: deps.camera().zoom, now: lapEnd, seed };
+    },
     freeAt: () => Math.max(deps.now(), pathEnd(path)),
     play(segments, after) {
       if (pos === null || leaving || segments.length === 0) return;
       const now = deps.now();
       if (carry !== null && carryGoal !== null && deps.following() && deps.cameraFree()) flight = { from: deps.camera(), to: carryGoal, startedAt: now, ms: travelMs(deps.camera(), carryGoal) };
       carry = null;
-      path = segments;
+      if (waiting !== null) {
+        move = waiting.move;
+        parked = waiting.parked;
+        fitSeen = waiting.fit;
+        waiting = null;
+      }
+      path = now < lapEnd ? [...path, ...segments] : segments;
       moveEnd = now;
       retarget = after;
       wake();
@@ -322,4 +350,5 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       element = null;
     },
   };
+  return engine;
 }
