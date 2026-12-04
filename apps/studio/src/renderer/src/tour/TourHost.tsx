@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useSettingsStore } from '../settings/store.js';
-import { telemetryProjectFields } from '../workspace/store.js';
+import { telemetryProjectFields, useIsInPlace } from '../workspace/store.js';
 import { TourDialog } from './TourDialog.js';
 import { useTourStore } from './store.js';
 import { studio } from '../bridge.js';
@@ -11,7 +11,8 @@ import { studio } from '../bridge.js';
  * must build and paint at its real size.
  */
 export function TourHost(): React.JSX.Element | null {
-  const isFirstRun = useSettingsStore((state) => state.isPrimed && !state.tourSeen);
+  const isInPlace = useIsInPlace();
+  const isFirstRun = useSettingsStore((state) => state.isPrimed && !state.tourSeen) && !isInPlace;
   const reopenedFrom = useTourStore((state) => state.reopenedFrom);
   const source = reopenedFrom ?? (isFirstRun ? 'first_run' : null);
 

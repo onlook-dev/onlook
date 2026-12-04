@@ -341,10 +341,13 @@ const renameProjectSchema = {
 
 export type RenameProjectTool = SdkMcpToolDefinition<typeof renameProjectSchema>;
 
-export function renameProjectTool(onRenameProject: RenameProjectReport): RenameProjectTool {
+export function renameProjectTool(onRenameProject: RenameProjectReport, inPlace = false): RenameProjectTool {
   return tool(
     RENAME_PROJECT_TOOL_NAME,
-    "Name this project in Onlook's project list and tab, and move its git branch to match. " +
+    (inPlace
+      ? "Name this project in Onlook's project list and tab. It changes only the name Onlook shows: " +
+        "the folder and its git branch are the person's own and stay as they are. "
+      : "Name this project in Onlook's project list and tab, and move its git branch to match. ") +
       'Call it once, when a project has no name yet and you are told to name it; a project the ' +
       'user has named, or that was named already, keeps its name and the call is skipped. ' +
       'The name is at most three words.',
@@ -653,11 +656,12 @@ export function suggestNextTasksWithSketchesTool(onSuggestNextTasks: NextTasksRe
 }
 
 export interface StudioToolSinks extends CanvasToolSinks {
+  placement?: 'in-place';
   onDeleteProjectFile?: DeleteProjectFileReport;
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: (id: string, path: string) => { ok: boolean; path?: string; reason?: string };
   onArtifact: ArtifactToolReport;
-  onServerRunning: ServerRunningReport;
+  onServerRunning?: ServerRunningReport;
   onFrameUrl: FrameUrlReport;
   onFrameWorking: FrameWorkingReport;
   onWaitingOn: WaitingOnReport;
@@ -678,17 +682,18 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
   const quotes = covers && inProjectChat;
   const setup = sinks.projectSetup ? projectSetupTools(sinks.projectSetup) : [];
   const artifacts = artifactTools(sinks.onArtifact, covers, true);
+  const inPlace = sinks.placement === 'in-place';
   return {
     [DELETE_PROJECT_FILE_TOOL_NAME]: sinks.onDeleteProjectFile ? (deleteProjectFileTool(sinks.onDeleteProjectFile) as never) : undefined,
     [PROJECT_SETUP_TOOL_NAMES.read]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.read),
     [PROJECT_SETUP_TOOL_NAMES.save]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.save),
     [PROJECT_SETUP_TOOL_NAMES.run]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.run),
-    [SERVER_RUNNING_TOOL_NAME]: serverRunningTool(sinks.onServerRunning) as never,
+    [SERVER_RUNNING_TOOL_NAME]: sinks.onServerRunning ? (serverRunningTool(sinks.onServerRunning) as never) : undefined,
     [FRAME_WORKING_TOOL_NAME]: frameStatusTool(sinks.onFrameWorking) as never,
     [WAITING_ON_TOOL_NAME]: waitingOnTool(sinks.onWaitingOn) as never,
     [SET_FRAME_URL_TOOL_NAME]: setFrameUrlTool(sinks.onFrameUrl) as never,
-    [RENAME_PROJECT_TOOL_NAME]: renameProjectTool(sinks.onRenameProject) as never,
-    [CREATE_PROJECT_TAB_TOOL_NAME]: createProjectTabTool(sinks.onCreateProjectTab) as never,
+    [RENAME_PROJECT_TOOL_NAME]: renameProjectTool(sinks.onRenameProject, inPlace) as never,
+    [CREATE_PROJECT_TAB_TOOL_NAME]: inPlace ? undefined : (createProjectTabTool(sinks.onCreateProjectTab) as never),
     [SUGGEST_NEXT_TASKS_TOOL_NAME]: suggestNextTasksWithSketchesTool(sinks.onSuggestNextTasks, sinks.onClipNextTaskPictures) as never,
     [LIST_FRAMES_TOOL_NAME]: listFramesTool(sinks.onListFrames) as never,
     [LIST_PAGES_TOOL_NAME]: listPagesTool(sinks.onListPages) as never,

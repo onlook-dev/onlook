@@ -1,4 +1,4 @@
-import type { HarnessId } from '@studio/events';
+import { isInPlaceWorkspace, type HarnessId } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { pinnedHarness } from '../onboarding/state.js';
 import { knownProject, setProjectHarness } from '../workspace/store.js';
@@ -46,7 +46,14 @@ export function forgetProjectHarness(cwd: string): void {
 
 /** A Project that never got an answer follows the Settings default (ONL-2914). */
 export function projectHarness(cwd: string): HarnessId {
+  if (onlyClaudeRuns(cwd)) return 'claude';
   return pinnedHarness() ?? boundHarness(cwd) ?? selectedHarness();
+}
+
+/** Codex runs every command unasked, so in the person's own folder only Claude, whose destructive commands Onlook stops, runs (ONL-3462). */
+export function onlyClaudeRuns(cwd: string): boolean {
+  const record = knownProject(cwd);
+  return record !== undefined && isInPlaceWorkspace(record);
 }
 
 export function bindProjectHarness(cwd: string, harness: SessionHarness): void {

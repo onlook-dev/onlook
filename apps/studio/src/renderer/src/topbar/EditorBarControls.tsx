@@ -16,7 +16,7 @@ import {
 import { noteBrowserOpen, noteNoActionPress, queuedActionFor, takeBackFor, useGitStatusStore } from '../git-status/store.js';
 import { t } from '@studio/i18n';
 import { abandonProject } from '../workspace/session.js';
-import { sessionCovered, useWorkspaceStore } from '../workspace/store.js';
+import { sessionCovered, useIsInPlace, useWorkspaceStore } from '../workspace/store.js';
 import { folderDecision } from './folderAction.js';
 import { useFillWindowBar } from './slots.js';
 import { studio } from '../bridge.js';
@@ -47,6 +47,7 @@ export function EditorBarSlot({
 
   const worktreePath = useCanvasStore((state) => state.project?.path);
   const isSwitching = useWorkspaceStore(sessionCovered);
+  const isInPlace = useIsInPlace();
   const canSubmit = useAgentStore(pillCanSubmit);
   const isTurnRunning = useAgentStore((state) => state.isStreaming);
   const needsAttention = useAgentStore((state) => state.needsAttention);
@@ -82,7 +83,7 @@ export function EditorBarSlot({
       right: rightHidden,
       ...(rightStatus === undefined ? {} : { rightStatus }),
     };
-    next.git = {
+    if (!isInPlace) next.git = {
       ...(settled && row !== undefined ? { row } : {}),
       defaults,
       isWorking: settled && working !== undefined,
@@ -92,7 +93,7 @@ export function EditorBarSlot({
       ...(settled && queuedAction !== undefined ? { queuedAction } : {}),
     };
     return next;
-  }, [isSwitching, worktreePath, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden]);
+  }, [isSwitching, worktreePath, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace]);
 
   useFillWindowBar(slots, worktreePath !== undefined && !isSwitching ? 'live' : 'thawing');
 

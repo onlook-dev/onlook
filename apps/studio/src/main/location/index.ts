@@ -5,7 +5,7 @@ import {
   deactivateServerBook,
   openServerBookForProject,
   serverHost,
-  isRegisteredBlankProject,
+  isStarterServedProject,
   studioStarterEntry,
   stopStarterExcept,
 } from '../server/index.js';
@@ -13,9 +13,9 @@ import { starterHost } from '../starter/index.js';
 import { registerView, unregisterView, openWorkspaces, hasOpenProjectView } from '../tabs/views.js';
 import { noteTabWorkspace } from '../tabs/signals.js';
 import { noteProjectOpen } from '../workspace/setup-signals.js';
-import { knownProject, registeredProject } from '../workspace/store.js';
+import { knownProject, projectShownInPlace, registeredProject } from '../workspace/store.js';
 import { restartStarterOnOpen } from './starter-restart.js';
-import { restartProjectOnOpen } from './setup-reopen.js';
+import { restartProjectOnOpen, type SetupReopenDeps } from './setup-reopen.js';
 import { projectSetupService } from '../project-setup/service.js';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
 import { applyLocationTransition, projectPath } from './transition.js';
@@ -31,21 +31,24 @@ function reverifyServerBookQuietly(workspacePath: string): void {
   });
 }
 
+export const setupReopenDeps: SetupReopenDeps = {
+  registered: (cwd) => registeredProject(cwd) !== undefined,
+  stillOpen: hasOpenProjectView,
+  isInPlace: projectShownInPlace,
+  isStarterProject: (cwd) => isStarterServedProject(cwd) && studioStarterEntry(cwd) !== undefined,
+  setup: projectSetupService,
+  restartStarter: async (cwd) => {
+    await restartStarterOnOpen(cwd, {
+      starter: starterHost(),
+      start: async (worktree, port) => {
+        await serverHost()?.startStarter(worktree, port);
+      },
+    });
+  },
+};
+
 function restartProjectQuietly(workspacePath: string): void {
-  restartProjectOnOpen(workspacePath, {
-    registered: (cwd) => registeredProject(cwd) !== undefined,
-    stillOpen: hasOpenProjectView,
-    isStarterProject: (cwd) => isRegisteredBlankProject(cwd) && studioStarterEntry(cwd) !== undefined,
-    setup: projectSetupService,
-    restartStarter: async (cwd) => {
-      await restartStarterOnOpen(cwd, {
-        starter: starterHost(),
-        start: async (worktree, port) => {
-          await serverHost()?.startStarter(worktree, port);
-        },
-      });
-    },
-  }).catch((err: unknown) => {
+  restartProjectOnOpen(workspacePath, setupReopenDeps).catch((err: unknown) => {
     logger.error('project reopen start failed', { error: err });
   });
 }

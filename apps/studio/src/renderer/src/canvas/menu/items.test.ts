@@ -321,3 +321,14 @@ describe('what each element verb opens (ONL-2563)', () => {
     expect(verbs).toContain('open-component');
   });
 });
+
+describe('a Project shown in place (ONL-3462)', () => {
+  it('offers no Artifact verb that goes through Project Chat, and keeps the rest', () => {
+    const doc = docOf([sketch('n')]);
+    const verbs = canvasMenuItems(menuSelectionFor({ doc, selectedNodeIds: ['n'] }, 'n'), null, false).map((item) => item.verb);
+
+    expect(verbs).not.toContain('attach-artifact');
+    expect(verbs).not.toContain('handoff-artifact');
+    expect(verbs).toContain('delete-artifact');
+  });
+});

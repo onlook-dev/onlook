@@ -570,7 +570,7 @@ function Art({ kind, entrance, leaving }: { kind: Kind; entrance: Entrance; leav
   );
 }
 
-function caption(state: Illustrated, long: boolean): { title: string; body: string } {
+function caption(state: Illustrated, long: boolean, hasChat: boolean): { title: string; body: string } {
   switch (state.kind) {
     case 'copying':
       return long
@@ -590,7 +590,7 @@ function caption(state: Illustrated, long: boolean): { title: string; body: stri
         body: t('canvas.empty.failed.body'),
       };
     case 'ready':
-      return { title: t('canvas.empty.title'), body: t('canvas.empty.body') };
+      return { title: t('canvas.empty.title'), body: hasChat ? t('canvas.empty.body') : '' };
   }
 }
 
@@ -651,16 +651,18 @@ function EmptyCanvasIllustration({
   copyingSince,
   leaving,
   isCaptionHidden,
+  hasChat,
 }: {
   state: Illustrated;
   copyingSince: number | undefined;
   leaving: boolean;
   isCaptionHidden: boolean;
+  hasChat: boolean;
 }) {
   const long = useLongCopy(copyingSince);
   const fade: CSSProperties = { width: '100%', opacity: leaving || isCaptionHidden ? 0 : 1, transition: morph(['opacity']) };
   const entrance = useEntrance();
-  const { title, body } = caption(state, long);
+  const { title, body } = caption(state, long, hasChat);
   return (
     <Stack
       align="center"
@@ -689,9 +691,11 @@ function EmptyCanvasIllustration({
         <Text type="body" weight="medium" color="secondary" display="block" style={fade}>
           <CaptionLine text={title} />
         </Text>
-        <Text type="body" weight="normal" display="block" style={{ ...fade, color: 'var(--color-text-disabled)' }}>
-          <CaptionLine text={body} />
-        </Text>
+        {body === '' ? null : (
+          <Text type="body" weight="normal" display="block" style={{ ...fade, color: 'var(--color-text-disabled)' }}>
+            <CaptionLine text={body} />
+          </Text>
+        )}
       </Stack>
     </Stack>
   );
@@ -708,6 +712,7 @@ export const EmptyCanvasSlot = memo(function EmptyCanvasSlot({
   copyStartedAt,
   shown,
   isCaptionHidden = false,
+  hasChat = true,
   onPick,
 }: {
   state: EmptyCanvasState;
@@ -715,6 +720,7 @@ export const EmptyCanvasSlot = memo(function EmptyCanvasSlot({
   shown: boolean;
   /** The art stays and the caption's space is held, so nothing moves when it fades back (ONL-2960). */
   isCaptionHidden?: boolean;
+  hasChat?: boolean;
   onPick?: (kind: IdeaKind) => Promise<boolean>;
 }) {
   const [held, setHeld] = useState({ state, since: copyStartedAt });
@@ -733,5 +739,5 @@ export const EmptyCanvasSlot = memo(function EmptyCanvasSlot({
       </div>
     );
   }
-  return <EmptyCanvasIllustration state={held.state} copyingSince={held.since} leaving={!presence.visible} isCaptionHidden={isCaptionHidden} />;
+  return <EmptyCanvasIllustration state={held.state} copyingSince={held.since} leaving={!presence.visible} isCaptionHidden={isCaptionHidden} hasChat={hasChat} />;
 });

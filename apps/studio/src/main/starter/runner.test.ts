@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, spyOn } from 'bun:test';
@@ -117,4 +118,29 @@ it('holds the port a starter runs on until it exits', async () => {
   } finally {
     runner.dispose();
   }
+});
+
+it("serves a folder shown in place from Studio's own server file, refusing one with neither (ONL-3462)", async () => {
+  const root = makeStateRoot({ name: 'starter-plain-folder' });
+  const forked: { modulePath: string; cwd: string }[] = [];
+  const child = deadChild(() => undefined);
+  const runner = (servedFromOutside: boolean) => createStarterRunner({
+    fork: (modulePath, options) => { forked.push({ modulePath, cwd: options.cwd }); return child; },
+    env: async () => ({}),
+    pickPort: async () => 4000,
+    modulePath: () => '/studio/starter/server.mjs',
+    servedFromOutside: () => servedFromOutside,
+  });
+
+  const refusing = runner(false);
+  expect(String(await refusing.spawn(root).catch((error: unknown) => error))).toContain('no server.mjs');
+  refusing.dispose();
+
+  const serving = runner(true);
+  const spawning = serving.spawn(root).catch(() => undefined);
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  child.emit('exit', 1);
+  await spawning;
+  serving.dispose();
+  expect(forked).toEqual([{ modulePath: '/studio/starter/server.mjs', cwd: realpathSync(root) }]);
 });

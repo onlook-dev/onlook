@@ -21,7 +21,7 @@ import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHei
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
 import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
-import { askedSetupFailure, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
+import { askedSetupFailure, isInPlaceWorkspace, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
 import { useLatestRef } from '../useLatestRef.js';
 import { failedSetupLineKey, narrationFor, usePaintedCreateState } from '../create/projectCreate.js';
 import { hasLiveEntry, useServerStore } from '../server/store.js';
@@ -500,6 +500,7 @@ export function ChatRegion(): React.JSX.Element {
   const isAgentSwitching = switchPhase !== 'idle';
   const { switchAgent: commandSwitch } = session;
   const announcedSessionId = session.announcedSessionId;
+  const isInPlace = useWorkspaceStore((state) => state.workspace !== null && isInPlaceWorkspace(state.workspace));
   const onSwitchAgent = useCallback((harness: HarnessId, ready: boolean, failed?: RetryPrompt, manual = false): void => {
     model.switchTo(harness, ready, failed, manual, {
       facts: switchFacts,
@@ -509,8 +510,10 @@ export function ChatRegion(): React.JSX.Element {
       workspacePath,
       openSetup: setSetupOpen,
       refused: () => showToast({ body: t('chat.agentSwitch.refused'), type: 'info' }),
+      onlyClaudeHere: isInPlace,
+      refusedHere: () => showToast({ body: t('chat.agentSwitch.inPlace'), type: 'info' }),
     });
-  }, [model, commandSwitch, announcedSessionId, workspacePath, manualDraft, switchFacts, showToast]);
+  }, [model, commandSwitch, announcedSessionId, workspacePath, manualDraft, switchFacts, showToast, isInPlace]);
   useEffect(() => {
     if (switchPhase !== 'request') return;
     const update = (): void => model.followDraft(switchPhase, manualDraft.current);

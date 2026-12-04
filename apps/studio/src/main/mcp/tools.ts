@@ -29,11 +29,17 @@ import {
   listAgentPages,
   readAgentFrame,
 } from '../canvas/index.js';
+import { basename } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
+import { isStarterServedProject, serverHost } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
+import { starterHost } from '../starter/index.js';
 import { tabHost } from '../tabs/host.js';
-import { knownProject, listWorkspaces } from '../workspace/store.js';
+import { importWorktreeAt } from '../workspace/import.js';
+import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder } from '../workspace/store.js';
+import { prepareFolder } from './folder.js';
+import { openFolder } from './open-folder.js';
 import { imageInsideProject } from './inside.js';
 import { guideText } from './primer.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
@@ -249,6 +255,47 @@ function projectList(): unknown {
   }));
 }
 
+/** Onlook's own static server for a plain folder, started if it is not running, and a Frame on it unless one shows it already. */
+async function servePlainFolder(cwd: string): Promise<{ url: string; frameId: string; made: boolean } | undefined> {
+  if (!servesPlainFolder(cwd)) return undefined;
+  if (starterHost()?.portFor(cwd) === undefined) await serverHost()?.startStarter(cwd);
+  const port = starterHost()?.portFor(cwd);
+  if (port === undefined) return undefined;
+  const url = `http://localhost:${String(port)}/`;
+  const frames = await listAgentFrames(cwd, knownProject(cwd)?.repoIdentity ?? '');
+  const origin = new URL(url).origin;
+  const shown = frames.find((frame) => URL.parse((frame as { homeUrl?: string }).homeUrl ?? '')?.origin === origin);
+  if (shown !== undefined) return { url, frameId: shown.id, made: false };
+  const frame = await applyAgentCreateFrame(cwd, { url, name: basename(cwd) });
+  return frame.ok ? { url, frameId: frame.node.id, made: true } : undefined;
+}
+
+async function openFolderTool(asked: string): Promise<ToolResult> {
+  const reply = await openFolder(asked, {
+    resolveProject,
+    hasWindow: () => tabHost() !== undefined,
+    hasTab: (cwd) => openTabFor(cwd) !== undefined,
+    isAtProjectLimit: () => tabHost()?.isAtProjectLimit() ?? false,
+    tabCapText,
+    inPlaceList: inPlaceProjectsState,
+    prepareFolder: (folder) => prepareFolder(folder),
+    register: async (folder) => {
+      const imported = await importWorktreeAt(folder, 'outside-agent', undefined, { placement: 'in-place' });
+      return imported.ok ? { ok: true, workspacePath: imported.workspace.workspacePath } : imported;
+    },
+    ensureOpen,
+    project: knownProject,
+    reveal: (cwd) => {
+      const record = knownProject(cwd);
+      if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+    },
+    servePlainFolder,
+    servesPlainFolder,
+    isStarterServed: isStarterServedProject,
+  });
+  return text(reply.text, reply.isError);
+}
+
 const LOSS_WORDS = {
   'unsaved-code': 'code the person has not saved',
   turn: "the Onlook Agent's running turn",
@@ -264,6 +311,21 @@ function registerOnlookTools(server: McpServer, hooks: ToolHooks): void {
       annotations: outsideAnnotations('get_onlook_guide', { title: 'Read the Onlook guide', readOnlyHint: true }),
     },
     counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText()))) as never,
+  );
+
+  server.registerTool(
+    'open_folder',
+    {
+      description:
+        'Show a folder on this Mac in Onlook, usually the folder you are working in, and open it in a tab. It returns the Project path the canvas tools take. ' +
+        'Onlook shows the folder itself: no copy and no new branch. It needs a git repository with a commit, so a repository with no commit gets one empty commit, ' +
+        'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ' +
+        'A folder with neither package.json nor server.mjs is served by Onlook, so its index.html shows in a Frame at once. ' +
+        'A folder already shown just opens.',
+      inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.') },
+      annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
+    },
+    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string)) as never,
   );
 
   server.registerTool(

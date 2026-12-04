@@ -77,6 +77,7 @@ describe('actual Tab close during a pending location reopen', () => {
           reopened = restartProjectOnOpen(project, {
             registered: (target) => target === cwd,
             stillOpen: hasOpenProjectView,
+            isInPlace: () => false,
             isStarterProject: () => true,
             setup: () => ({ read: () => snapshot, run: async () => { calls.push('saved-start'); return { ok: true, snapshot }; } }),
             restartStarter: async () => { calls.push('starter-spawn'); },
@@ -140,6 +141,7 @@ describe('actual Tab close during a pending location reopen', () => {
         reopened = restartProjectOnOpen(project, {
           registered: (target) => target === cwd,
           stillOpen: hasOpenProjectView,
+          isInPlace: () => false,
           isStarterProject: () => false,
           setup: () => ({ read: () => snapshot, run: async () => { calls.push('saved-start'); return { ok: true, snapshot }; } }),
           restartStarter: async () => { calls.push('starter-spawn'); },

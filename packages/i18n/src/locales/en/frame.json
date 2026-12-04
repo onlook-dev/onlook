@@ -59,5 +59,6 @@
   "frame.covers.ask": "Ask the agent",
   "frame.covers.askPrompt.notStarted": "My app hasn’t started. Can you help, or explain what to do?",
   "frame.covers.askPrompt.stopped": "My app stopped. Can you help, or explain what to do?",
-  "frame.covers.askPrompt.nothing": "My page didn’t load. Can you help, or explain what to do?"
+  "frame.covers.askPrompt.nothing": "My page didn’t load. Can you help, or explain what to do?",
+  "frame.waitingForIndex": "Waiting for index.html"
 }
