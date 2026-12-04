@@ -1,4 +1,5 @@
 import type { OutsideAgentPresence } from '@studio/events';
+import type { Hand } from './drag.js';
 import { carryCamera, fillCamera, flightCamera, followCamera, startCarry, travelMs, type Carry, type Flight } from './camera.js';
 import { tracePath } from './trace.js';
 import { arrivalSpot, parkSpot, pathAt, pathEnd, planPath, restingPoint, toCanvas, toScreen, type Box, type Camera, type Point, type Segment, type View } from './motion.js';
@@ -56,6 +57,12 @@ export interface CursorEngine {
   enterFresh: () => void;
   /** Runs the cursor once round the edge of the object it is on, after any move still under way. */
   trace: (nodeId: string, seed: number) => void;
+  /** The cursor as a hand that can carry something, or null while none shows or Reduce motion is on. */
+  hand: (seed: number) => Hand | null;
+  /** When the cursor's current travel ends. */
+  freeAt: () => number;
+  /** Plays a gesture's path; once done the cursor rests on `after`, and a following view keeps it in sight as any move does. The gesture itself starts no camera move. */
+  play: (segments: Segment[], after: string | null) => void;
   /** The arrow's tip in pane px, or null while no cursor shows. */
   tip: () => Point | null;
   isMoving: () => boolean;
@@ -79,6 +86,8 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
   let fitSeen = 0;
   let carry: Carry | null = null;
   let flight: Flight | null = null;
+  let carryGoal: Camera | null = null;
+  let retarget: string | null = null;
   let handle = 0;
 
   const paint = (now: number): void => {
@@ -113,6 +122,18 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
     }
   };
 
+  const restOn = (nodeId: string, now: number): void => {
+    retarget = null;
+    const target = deps.target(nodeId);
+    if (target === null || pos === null) return;
+    lastTarget = target;
+    targetId = nodeId;
+    if (parked || flight !== null || !deps.following() || !deps.cameraFree()) return;
+    const camera = deps.camera();
+    const goal = followCamera(deps.view(), camera, target.outer, pos);
+    if (goal !== null) flight = { from: camera, to: goal, startedAt: now, ms: deps.reduced() ? 0 : travelMs(camera, goal) };
+  };
+
   const step = (): void => {
     handle = 0;
     const now = deps.now();
@@ -124,6 +145,7 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       if (at.done) {
         path = [];
         velocity = { x: 0, y: 0 };
+        if (retarget !== null) restOn(retarget, now);
       }
     }
     moveCamera(now);
@@ -208,6 +230,7 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
         wake();
         return;
       }
+      retarget = null;
       const target = deps.target(presence.target.nodeId);
       if (target === null) {
         if (pos !== null && !leaving) leave();
@@ -242,7 +265,10 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
         const from = pos;
         travel(goal, target, presence.move);
         if (goalCamera !== null) {
-          if (path.length > 0 && from !== null) carry = startCarry(camera, goalCamera, from, goal);
+          if (path.length > 0 && from !== null) {
+            carry = startCarry(camera, goalCamera, from, goal);
+            carryGoal = goalCamera;
+          }
           else flight = { from: camera, to: goalCamera, startedAt: now, ms: deps.reduced() ? 0 : travelMs(camera, goalCamera) };
         }
       }
@@ -274,6 +300,18 @@ export function createCursorEngine(deps: CursorDeps): CursorEngine {
       const from = path.at(-1)?.to ?? pos;
       const still = path.length === 0 ? velocity : { x: 0, y: 0 };
       path = [...path, ...tracePath(lastTarget.outer, from, still, { zoom: deps.camera().zoom, now: Math.max(deps.now(), pathEnd(path)), seed })];
+      wake();
+    },
+    hand: (seed) => (pos === null || leaving || deps.reduced() ? null : { from: pos, velocity, zoom: deps.camera().zoom, now: deps.now(), seed }),
+    freeAt: () => Math.max(deps.now(), pathEnd(path)),
+    play(segments, after) {
+      if (pos === null || leaving || segments.length === 0) return;
+      const now = deps.now();
+      if (carry !== null && carryGoal !== null && deps.following() && deps.cameraFree()) flight = { from: deps.camera(), to: carryGoal, startedAt: now, ms: travelMs(deps.camera(), carryGoal) };
+      carry = null;
+      path = segments;
+      moveEnd = now;
+      retarget = after;
       wake();
     },
     tip: () => (pos === null || leaving ? null : toScreen(deps.camera(), pos)),

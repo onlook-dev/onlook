@@ -5,7 +5,11 @@ import { LAYER } from '../../overlay/layers.js';
 import { prefersReducedMotion } from '../../reducedMotion.js';
 import { panelCoverNow } from '../panelCover.js';
 import { useCanvasStore } from '../store.js';
+import { FRAME_CHROME_ABOVE } from '../frame/geometry.js';
+import { shownOn } from './changes.js';
 import { createCursorEngine, type CursorEngine } from './engine.js';
+import { canvasMark } from './marks.js';
+import { createGestureStage } from './stage.js';
 import { boxesOn, currentPageOf, targetOn, visibleView } from './geometry.js';
 import { createPresenceDriver } from './presenceDriver.js';
 import { createAgentLine, type AgentLine } from './line.js';
@@ -114,16 +118,43 @@ export function AgentCursor(): React.JSX.Element | null {
         );
       });
     });
+    const sheet = document.createElement('style');
+    document.head.append(sheet);
+    const stage = createGestureStage({
+      shown: () => shownOn(useCanvasStore.getState().doc, pageNow()),
+      writeHolds: (css) => {
+        if (sheet.textContent !== css) sheet.textContent = css;
+      },
+      ghost: (box) => canvasMark(box, getViewport().zoom),
+      marquee: (box) => canvasMark(box, getViewport().zoom),
+      hand: made.hand,
+      handFreeAt: made.freeAt,
+      play: made.play,
+      chromeAbove: (id) => (useCanvasStore.getState().doc?.nodes[id]?.kind === 'browser' ? FRAME_CHROME_ABOVE : 0),
+      reduced: prefersReducedMotion,
+      now: () => performance.now(),
+      frame: (step) => requestAnimationFrame(step),
+      cancel: (handle) => cancelAnimationFrame(handle),
+      timer: (run, ms) => setTimeout(run, ms),
+      clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    });
+    const offDoc = useCanvasStore.subscribe((state, before) => {
+      if (state.doc !== before.doc) stage.docChanged();
+    });
     const offGesture = studio().onOutsideAgentGesture(({ docId, gesture }) => {
       if (docId !== useCanvasStore.getState().doc?.docId) return;
       if (gesture.kind === 'trace') made.trace(gesture.nodeId, gesture.seq);
-      else flashShutter(gesture.nodeId, gesture.seq);
+      else if (gesture.kind === 'shutter') flashShutter(gesture.nodeId, gesture.seq);
+      else stage.gesture(gesture);
     });
     return () => {
       off();
       offPage();
       offView();
       offGesture();
+      offDoc();
+      stage.dispose();
+      sheet.remove();
       made.dispose();
       if (engine === made) engine = null;
     };

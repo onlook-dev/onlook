@@ -50,7 +50,7 @@ import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js'
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind } from './clients.js';
-import { agentMayFront, NOT_OPEN, noteAgentCall, objectNamedIn, playGesture, registerCursorTools, touchObject } from './cursor-tools.js';
+import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
@@ -250,7 +250,7 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
   touchObject(seat, cwd, agent, named);
   const tool = canvasToolsFor(cwd, (nodeId) => touchObject(seat, cwd, agent, nodeId)).find((candidate) => candidate.name === name);
   if (tool === undefined) return text(`${name} is not available in this Project.`, true);
-  const result = await withGesture(name, named, (kind, nodeId) => playGesture(cwd, kind, nodeId), () => tool.handler(rest, extra));
+  const result = await withGesture(name, named, gesturesFor(cwd), () => tool.handler(rest, extra));
   return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
 }
 

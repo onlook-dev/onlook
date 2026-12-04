@@ -80,10 +80,15 @@ export function noteAgentCall(agent: OutsideAgentName | null, cwd: string | unde
 
 let gestures = 0;
 
-export function playGesture(cwd: string, kind: OutsideAgentGesture['kind'], nodeId: string): void {
-  const docId = knownCanvasDocId(cwd);
-  gestures += 1;
-  if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentGesture, { docId, gesture: { seq: gestures, kind, nodeId } });
+/** Where a Project's canvas gestures go; one count for every Project, so a newer gesture always has the larger seq. */
+export function gesturesFor(cwd: string): { next: () => number; send: (gesture: OutsideAgentGesture) => void } {
+  return {
+    next: () => (gestures += 1),
+    send: (gesture) => {
+      const docId = knownCanvasDocId(cwd);
+      if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentGesture, { docId, gesture });
+    },
+  };
 }
 
 /** Puts this session's cursor on a Project. A cursor that appears in the tab in front starts following; the followed one carries the person to its Project, from the followed tab only. */

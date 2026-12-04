@@ -27,7 +27,15 @@ export interface OutsideAgentPresenceEvent {
 }
 
 /** Something the agent did to an object, played once; a newer `seq` replaces one still playing. */
-export type OutsideAgentGesture = { seq: number; kind: 'trace' | 'shutter'; nodeId: CanvasNodeId };
+export type OutsideAgentGesture =
+  | { seq: number; kind: 'trace' | 'shutter'; nodeId: CanvasNodeId }
+  /** Sent before a change lands, so the canvas keeps showing what was there until the change's gesture plays. */
+  | { seq: number; kind: 'brace'; change: OutsideAgentChange }
+  /** The braced change answered; `ok` false drops the brace with nothing played. */
+  | { seq: number; kind: 'land'; change: OutsideAgentChange; ok: boolean; nodeId: CanvasNodeId | null };
+
+/** `draw` drags the new object out like a marquee; `appear` fades it in. */
+export type OutsideAgentChange = 'move' | 'remove' | 'draw' | 'appear';
 
 export interface OutsideAgentGestureEvent {
   docId: CanvasDocId;

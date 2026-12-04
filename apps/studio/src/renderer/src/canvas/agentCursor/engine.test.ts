@@ -243,3 +243,65 @@ describe('the trace a read plays (ONL-3478)', () => {
     expect(inside(tipAt()!, FAR.box)).toBe(true);
   });
 });
+
+const line = (from: { x: number; y: number }, to: { x: number; y: number }, startedAt: number, ms: number) => ({ from, c1: from, c2: to, to, startedAt, ms });
+
+describe("a change's gesture played by the cursor (ONL-3478)", () => {
+  test('the cursor plays the path, then rests on the object it carried', () => {
+    const { engine, run, tipAt } = rig();
+    engine.apply(at(1));
+    run(2_000);
+    const hand = engine.hand(1)!;
+    engine.play([line(hand.from, { x: 4_100, y: 2_050 }, hand.now, 600)], 'far');
+    run(1_000);
+    expect(tipAt()).toEqual({ x: 4_100, y: 2_050 });
+  });
+
+  test('never moves the view of a person who is not following', () => {
+    const { engine, run, cameras } = rig({ following: false });
+    engine.apply(at(1));
+    run(2_000);
+    const hand = engine.hand(1)!;
+    engine.play([line(hand.from, { x: 4_100, y: 2_050 }, hand.now, 600)], 'far');
+    run(4_000);
+    expect(cameras).toEqual([]);
+  });
+
+  test('a carried object still in view moves nothing; one carried out of view is followed as any move is', () => {
+    const near = rig({ following: true });
+    near.engine.apply(at(1));
+    near.run(2_000);
+    const before = near.cameras.length;
+    const nearHand = near.engine.hand(1)!;
+    near.engine.play([line(nearHand.from, { x: 300, y: 200 }, nearHand.now, 400)], 'f1');
+    near.run(3_000);
+    expect(near.cameras.length).toBe(before);
+
+    const far = rig({ following: true });
+    far.engine.apply(at(1));
+    far.run(2_000);
+    const farHand = far.engine.hand(1)!;
+    far.engine.play([line(farHand.from, { x: 4_100, y: 2_050 }, farHand.now, 400)], 'far');
+    far.run(4_000);
+    expect(onScreen(far.camera(), FAR.outer)).toBe(true);
+  });
+
+  test('a follow already easing the view finishes there instead of stopping halfway', () => {
+    const { engine, run, camera } = rig({ following: true });
+    engine.apply(at(1));
+    run(2_000);
+    engine.apply(at(2, false, 'far'));
+    run(64);
+    const hand = engine.hand(2)!;
+    engine.play([line(hand.from, hand.from, hand.now, 300)], null);
+    run(4_000);
+    expect(onScreen(camera(), FAR.outer)).toBe(true);
+  });
+
+  test('offers no hand with Reduce motion or with no cursor on the canvas', () => {
+    expect(rig().engine.hand(1)).toBeNull();
+    const reduced = rig({ reduced: true });
+    reduced.engine.apply(at(1));
+    expect(reduced.engine.hand(1)).toBeNull();
+  });
+});
