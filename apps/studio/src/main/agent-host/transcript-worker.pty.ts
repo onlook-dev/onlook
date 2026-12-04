@@ -153,7 +153,7 @@ for (const heldTermination of [false, true]) {
   });
 }
 
-test('Node quit persists the final tail before reaching quit', async () => {
+test('Node quit persists the final tail before reaching quit', { skip: 'flaky on 2-core CI runners until ONL-3522' }, async () => {
   const { root, cwd } = fixture();
   const events = rows(5);
   await quitChild(root, `

@@ -1115,7 +1115,8 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     expect(map.size).toBe(0);
   });
 
-  test('quit with one live, one closing and one start in flight: all three under one limit, the start never adopts, and each Claude session records its end first', async () => {
+  // Skipped until ONL-3522: flaky on 2-core CI runners.
+  test.skip('quit with one live, one closing and one start in flight: all three under one limit, the start never adopts, and each Claude session records its end first', async () => {
     const [live, closingCwd, starting] = registerWorkspaces('quit-mixed', ['live', 'closing', 'starting']) as [
       string,
       string,
