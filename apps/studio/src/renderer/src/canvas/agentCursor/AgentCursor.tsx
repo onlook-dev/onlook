@@ -130,6 +130,7 @@ export function AgentCursor(): React.JSX.Element | null {
       marquee: (box) => canvasMark(box, getViewport().zoom),
       hand: made.hand,
       handFreeAt: made.freeAt,
+      shutter: flashShutter,
       play: made.play,
       chromeAbove: (id) => (useCanvasStore.getState().doc?.nodes[id]?.kind === 'browser' ? FRAME_CHROME_ABOVE : 0),
       reduced: prefersReducedMotion,
@@ -145,7 +146,6 @@ export function AgentCursor(): React.JSX.Element | null {
     const offGesture = studio().onOutsideAgentGesture(({ docId, gesture }) => {
       if (docId !== useCanvasStore.getState().doc?.docId) return;
       if (gesture.kind === 'trace') made.trace(gesture.nodeId, gesture.seq);
-      else if (gesture.kind === 'shutter') flashShutter(gesture.nodeId, gesture.seq);
       else stage.gesture(gesture);
     });
     return () => {

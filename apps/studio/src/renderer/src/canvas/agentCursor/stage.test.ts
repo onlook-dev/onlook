@@ -3,7 +3,7 @@ import type { OutsideAgentChange, OutsideAgentGesture } from '@studio/events';
 import type { Shown } from './changes.js';
 import type { Hand } from './drag.js';
 import type { Box, Segment } from './motion.js';
-import { BRACE_LIMIT_MS, createGestureStage, type Mark } from './stage.js';
+import { BRACE_LIMIT_MS, createGestureStage, SHUTTER_WAIT_MAX_MS, type Mark } from './stage.js';
 
 const shown = (x: number, y: number): Shown => ({ at: { x, y }, outer: { x, y: y - 30, width: 400, height: 330 } });
 
@@ -15,7 +15,7 @@ interface MarkLog {
   removed: boolean;
 }
 
-function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
+function rig(options: { reduced?: boolean; hand?: boolean; freeAt?: number } = {}) {
   let now = 0;
   let page = 'p1';
   const pages = new Map<string, Map<string, Shown>>([
@@ -28,6 +28,7 @@ function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
   const played: { path: Segment[]; after: string | null }[] = [];
   let queued: (() => void) | null = null;
   const timers: { at: number; run: () => void; live: boolean }[] = [];
+  const shutters: { nodeId: string; seq: number; at: number }[] = [];
   const mark = (kind: MarkLog['kind'], box: Box): Mark => {
     const log: MarkLog = { kind, box, opacity: 1, scale: 1, removed: false };
     marks.push(log);
@@ -56,7 +57,8 @@ function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
     ghost: (box) => mark('ghost', box),
     marquee: (box) => mark('marquee', box),
     hand: (seed): Hand | null => (options.hand === false ? null : { from: { x: 300, y: 250 }, velocity: { x: 0, y: 0 }, zoom: 1, now, seed }),
-    handFreeAt: () => now,
+    handFreeAt: () => Math.max(now, options.freeAt ?? 0),
+    shutter: (nodeId, seq) => shutters.push({ nodeId, seq, at: now }),
     play: (path, after) => played.push({ path, after }),
     chromeAbove: () => 30,
     reduced: () => options.reduced === true,
@@ -102,7 +104,7 @@ function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
   const send = (gesture: OutsideAgentGesture): void => stage.gesture(gesture);
   const brace = (seq: number, kind: OutsideAgentChange, cursor?: false): void => send({ seq, kind: 'brace', change: kind, ...(cursor === undefined ? {} : { cursor }) });
   const land = (seq: number, kind: OutsideAgentChange, ok = true, nodeId: string | null = 'f1'): void => send({ seq, kind: 'land', change: kind, ok, nodeId });
-  return { stage, run, change, turn, brace, land, css: () => css, marks, played, canvas };
+  return { stage, run, change, turn, brace, land, send, shutters, css: () => css, marks, played, canvas };
 }
 
 const translateOf = (css: string, id: string): { x: number; y: number } | null => {
@@ -421,4 +423,28 @@ test("another session's change plays without the cursor: the Frame slides and th
     r.run(1_000);
     expect(r.css()).toBe('');
   }
+});
+
+describe("a capture's shutter", () => {
+  test('flashes once the cursor has finished the lap it queued, not before', () => {
+    const { run, send, shutters } = rig({ freeAt: 1_600 });
+    send({ seq: 4, kind: 'shutter', nodeId: 'f1' });
+    run(1_500);
+    expect(shutters).toEqual([]);
+    run(200);
+    expect(shutters).toHaveLength(1);
+    expect(shutters[0]).toMatchObject({ nodeId: 'f1', seq: 4 });
+    expect(shutters[0]!.at).toBeGreaterThanOrEqual(1_600);
+  });
+
+  test('flashes at once when the cursor is still, and within the bound when its path runs long', () => {
+    const still = rig();
+    still.send({ seq: 1, kind: 'shutter', nodeId: 'f1' });
+    still.run(16);
+    expect(still.shutters).toHaveLength(1);
+    const long = rig({ freeAt: 60_000 });
+    long.send({ seq: 2, kind: 'shutter', nodeId: 'f1' });
+    long.run(SHUTTER_WAIT_MAX_MS + 16);
+    expect(long.shutters).toHaveLength(1);
+  });
 });

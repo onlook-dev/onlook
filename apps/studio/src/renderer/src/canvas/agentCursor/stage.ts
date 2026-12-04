@@ -4,6 +4,7 @@ import { carriedShare, dragPath, slideShare, type Drag, type Hand } from './drag
 import { pathAt, planPath, type Box, type Point, type Segment } from './motion.js';
 
 export const BRACE_LIMIT_MS = 3_000;
+export const SHUTTER_WAIT_MAX_MS = 2_500;
 const GHOST_MS = 220;
 const APPEAR_MS = 200;
 const SLIDE_MS = 450;
@@ -33,6 +34,8 @@ export interface StageDeps {
   hand: (seed: number) => Hand | null;
   /** When the cursor's current travel ends. */
   handFreeAt: () => number;
+  /** A capture's ring on a Frame. */
+  shutter: (nodeId: string, seq: number) => void;
   /** The cursor plays `path`; once done, it rests on `after`. */
   play: (path: Segment[], after: string | null) => void;
   chromeAbove: (id: string) => number;
@@ -93,6 +96,7 @@ export interface GestureStage {
 
 export function createGestureStage(deps: StageDeps): GestureStage {
   let brace: Brace | null = null;
+  let shutterWait: unknown = null;
   const holds = new Map<string, Hold>();
   const ghosts = new Map<string, Ghost>();
   let glide: Glide | null = null;
@@ -287,6 +291,15 @@ export function createGestureStage(deps: StageDeps): GestureStage {
 
   return {
     gesture(gesture) {
+      if (gesture.kind === 'shutter') {
+        if (shutterWait !== null) deps.clearTimer(shutterWait);
+        const { nodeId, seq } = gesture;
+        shutterWait = deps.timer(() => {
+          shutterWait = null;
+          deps.shutter(nodeId, seq);
+        }, Math.min(SHUTTER_WAIT_MAX_MS, Math.max(0, deps.handFreeAt() - deps.now())));
+        return;
+      }
       if (gesture.kind === 'brace') {
         finish();
         const b: Brace = { seq: gesture.seq, change: gesture.change, cursor: gesture.cursor !== false, before: deps.pages(), page: deps.page(), seen: { moved: [], gone: [], added: [] }, landed: null, settled: null, limit: null };
@@ -314,6 +327,9 @@ export function createGestureStage(deps: StageDeps): GestureStage {
       hold(brace);
       if (brace.landed !== null && !nothingSeen(brace.seen)) settle(brace);
     },
-    dispose: finish,
+    dispose() {
+      finish();
+      if (shutterWait !== null) deps.clearTimer(shutterWait);
+    },
   };
 }
