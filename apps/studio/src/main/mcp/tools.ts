@@ -230,12 +230,13 @@ const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_proj
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Handler {
   return async (args, extra) => {
     let outcome: ToolOutcome = 'error';
-    const asked = args['project'];
-    const ended = noteAgentCall(hooks.seat, hooks.agent, typeof asked === 'string' ? resolveProject(asked) : undefined);
-    const fronted = watchAgentFronting(hooks.seat, hooks.agent);
+    const asked = args['project'] ?? args['folder'];
+    const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
+    const ended = noteAgentCall(hooks.seat, hooks.agent, named);
+    const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
     try {
       const result = await handler(args, extra);
-      fronted();
+      await fronted();
       outcome = result.isError === true ? 'error' : 'ok';
       return result;
     } finally {

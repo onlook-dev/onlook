@@ -128,3 +128,75 @@ describe('a new session of the agent the person follows', () => {
     expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f1');
   });
 });
+
+describe("an agent's call that leaves a Project in front", () => {
+  const first = (nodeId: string | undefined) => () => Promise.resolve(nodeId);
+
+  test('that it made or opened has the person following it there, with its cursor on the first Frame, before any point_at', async () => {
+    const { seats, state, last } = desk('/p/a');
+    const create = seats.watchFronting('claude.A', 'claude', undefined);
+    state.front = '/p/new';
+    await seats.arrive('claude.A', create(), 'claude', first('f1'));
+    expect(seats.follow.isFollowing('claude.A', '/p/new')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/new')?.target?.nodeId).toBe('f1');
+    expect(last()).toMatchObject({ following: true, presence: { target: { nodeId: 'f1' } } });
+
+    const open = seats.watchFronting('claude.A', 'claude', '/p/b');
+    state.front = '/p/b';
+    await seats.arrive('claude.A', open(), 'claude', first('f2'));
+    expect(seats.follow.isFollowing('claude.A', '/p/b')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/b')?.target?.nodeId).toBe('f2');
+  });
+
+  test('that was already in front has the person following at its first call naming it', async () => {
+    const { seats } = desk('/p/a');
+    const call = seats.watchFronting('codex.A', 'codex', '/p/a');
+    await seats.arrive('codex.A', call(), 'codex', first('f1'));
+    expect(seats.follow.isFollowing('codex.A', '/p/a')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f1');
+  });
+
+  test('shows nothing in a Project the call neither named nor brought forward, or with Home or Settings in front', async () => {
+    const { seats, state } = desk('/p/a');
+    const behind = seats.watchFronting('codex.A', 'codex', '/p/b');
+    expect(behind()).toBeUndefined();
+    state.front = undefined;
+    const home = seats.watchFronting('codex.A', 'codex', '/p/a');
+    expect(home()).toBeUndefined();
+    await seats.arrive('codex.A', '/p/a', 'codex', first('f1'));
+    expect(seats.cursors.presenceOf('/p/a')).toBeUndefined();
+    expect(seats.follow.isFollowingIn('/p/a')).toBe(false);
+  });
+
+  test('where the person stopped following shows the cursor but starts no following until they press Follow', async () => {
+    const { seats } = desk('/p/a');
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    seats.follow.stop('pan');
+    jest.advanceTimersByTime(LEAVE_MS + 1);
+    const call = seats.watchFronting('codex.A', 'codex', '/p/a');
+    await seats.arrive('codex.A', call(), 'codex', first('f1'));
+    expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f1');
+    expect(seats.follow.isFollowingIn('/p/a')).toBe(false);
+  });
+
+  test("where the person follows another agent leaves that agent's cursor; a newer session of the followed agent takes over", async () => {
+    const { seats } = desk('/p/a');
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    await seats.arrive('claude.B', seats.watchFronting('claude.B', 'claude', '/p/a')(), 'claude', first('f2'));
+    expect(seats.follow.isFollowing('codex.A', '/p/a')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f1');
+    await seats.arrive('codex.C', seats.watchFronting('codex.C', 'codex', '/p/a')(), 'codex', first('f2'));
+    expect(seats.follow.isFollowing('codex.C', '/p/a')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f2');
+  });
+
+  test("that the followed session brought forward carries following with its cursor on a Frame there, not an empty one", async () => {
+    const { seats, state } = desk('/p/a');
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    const create = seats.watchFronting('codex.A', 'codex', undefined);
+    state.front = '/p/new';
+    await seats.arrive('codex.A', create(), 'codex', first('f9'));
+    expect(seats.follow.isFollowing('codex.A', '/p/new')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/new')?.target?.nodeId).toBe('f9');
+  });
+});

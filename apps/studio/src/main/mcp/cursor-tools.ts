@@ -83,9 +83,18 @@ export function agentMayFront(seat: string): boolean {
   return seats.follow.mayFront(seat);
 }
 
-/** Call the answer once the call has run: a tab the followed agent brought forward itself takes following with it. */
-export function watchAgentFronting(seat: string, agent: OutsideAgentName | null): () => void {
-  return seats.watchFronting(seat, agent);
+/** Call the answer once the call has run: a tab the followed agent brought forward itself takes following with it, and a Project in front that the call made, opened or named shows the agent's cursor. */
+export function watchAgentFronting(seat: string, agent: OutsideAgentName | null, named: string | undefined): () => Promise<void> {
+  const shown = seats.watchFronting(seat, agent, named);
+  return () => seats.arrive(seat, shown(), agent, () => firstObjectIn(shown()));
+}
+
+async function firstObjectIn(cwd: string | undefined): Promise<string | undefined> {
+  if (cwd === undefined) return undefined;
+  const { doc, currentPageId } = await canvasPagedSnapshotFor(cwd);
+  if (doc === null) return undefined;
+  const onPage = Object.values(doc.nodes).filter((node) => resolveNodePageId(doc, node) === currentPageId);
+  return (onPage.find((node) => node.kind === 'browser') ?? onPage.find((node) => node.kind !== 'section'))?.id;
 }
 
 /** An agent session closed. */
