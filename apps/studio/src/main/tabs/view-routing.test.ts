@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ViewRouting, type ViewSink } from './view-routing.js';
+import { setCanonicalPathMapper } from '../lib/canonical-path.js';
 
 function fakeSink(): { sink: ViewSink; received: Array<{ channel: string; payload: unknown }> } {
   const received: Array<{ channel: string; payload: unknown }> = [];
@@ -14,6 +15,26 @@ function fakeSink(): { sink: ViewSink; received: Array<{ channel: string; payloa
 }
 
 describe('routeTo', () => {
+  it('uses the shared project identity cache rather than retaining a second routing cache', () => {
+    const routing = new ViewRouting();
+    const view = fakeSink();
+    let resolutions = 0;
+    setCanonicalPathMapper(() => { resolutions += 1; return '/routing-fixture/first'; });
+    try {
+      routing.register(1, '/routing-fixture/alias', view.sink);
+      routing.routeTo('/routing-fixture/alias', 'agent:event', 'first');
+      expect(resolutions).toBe(1);
+      routing.unregister(1);
+      setCanonicalPathMapper(() => { resolutions += 1; return '/routing-fixture/second'; });
+      routing.register(2, '/routing-fixture/alias', view.sink);
+      expect<string | undefined>(routing.projectOf(2)).toBe('/routing-fixture/second');
+      routing.routeTo('/routing-fixture/alias', 'agent:event', 'second');
+      expect(resolutions).toBe(2);
+      expect(view.received).toHaveLength(2);
+      routing.unregister(2);
+      expect(routing.openWorkspaces().size).toBe(0);
+    } finally { setCanonicalPathMapper(() => undefined); }
+  });
   it('delivers to a view registered for the addressed project', () => {
     const routing = new ViewRouting();
     const a = fakeSink();

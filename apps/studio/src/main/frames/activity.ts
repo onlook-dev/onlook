@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { withDeadline } from '../../lib/with-deadline.js';
 import type { FrameIdleResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
 import { log } from '../log/index.js';
@@ -162,14 +163,7 @@ export function checkFrameProcessSharing(surveyOf: SurveySource = sharingSurveys
 }
 
 async function within<T>(work: Promise<T>, ms: number): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => { reject(new Error('Frame activity timed out')); }, ms);
-    })]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withDeadline(work, ms, () => { throw new Error('Frame activity timed out'); });
 }
 
 export function activityFor(guest: WebContents, allGuests: GuestList = everyWebContents): ReturnType<typeof createFrameActivity> {

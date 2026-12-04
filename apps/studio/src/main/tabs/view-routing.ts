@@ -14,18 +14,9 @@ interface ViewEntry {
 
 export class ViewRouting {
   private readonly views = new Map<number, ViewEntry>();
-  private readonly canonicalCache = new Map<string, ProjectKey>();
-
-  private canonicalize(cwd: string): ProjectKey {
-    const cached = this.canonicalCache.get(cwd);
-    if (cached !== undefined) return cached;
-    const resolved = projectKey(cwd);
-    this.canonicalCache.set(cwd, resolved);
-    return resolved;
-  }
 
   register(viewId: number, cwd: string, sink: ViewSink): void {
-    this.views.set(viewId, { cwd: this.canonicalize(cwd), sink });
+    this.views.set(viewId, { cwd: projectKey(cwd), sink });
   }
 
   unregister(viewId: number): void {
@@ -39,7 +30,7 @@ export class ViewRouting {
       for (const { sink } of this.views.values()) sink.send(channel, payload);
       return;
     }
-    const target = this.canonicalize(cwd);
+    const target = projectKey(cwd);
     for (const entry of this.views.values()) {
       if (entry.cwd === target) entry.sink.send(channel, payload);
     }

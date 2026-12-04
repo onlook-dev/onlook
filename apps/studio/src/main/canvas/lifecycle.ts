@@ -1,4 +1,5 @@
 import type { WebContents } from 'electron';
+import { withDeadline } from '../../lib/with-deadline.js';
 import { sharingSurveys, watchRendererSharing, type RendererSharing, type SharingSurvey, type SurveySource } from '../frames/sharing.js';
 
 interface Attachment {
@@ -52,14 +53,7 @@ export function checkPageProcessSharing(surveyOf: SurveySource = sharingSurveys(
 }
 
 async function bounded<T>(work: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => { reject(new Error('Tab lifecycle timed out')); }, 1500);
-    })]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withDeadline(work, 1500, () => { throw new Error('Tab lifecycle timed out'); });
 }
 
 export async function transitionPageLifecycle(contents: WebContents, state: 'frozen' | 'active', sharing: RendererSharing): Promise<void> {

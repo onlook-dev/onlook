@@ -214,6 +214,21 @@ describe('idle project shell (ONL-2894)', () => {
     expect(calls).toEqual(['discard', 'frozen', 'active', 'active', 'reload']);
   });
 
+  it('runs later sleeps after a thaw error instead of inheriting its rejection', async () => {
+    const { idle, state, calls } = rig();
+    await idle.sleep();
+    state.refusesThaw = true;
+    const waking = idle.wake();
+    const laterSleep = idle.sleep();
+    await expect(waking).rejects.toThrow('Thaw refused');
+    await laterSleep;
+    await idle.sleep();
+    expect(calls).toEqual(['discard', 'frozen', 'active']);
+    state.refusesThaw = false;
+    await idle.wake();
+    expect(calls).toEqual(['discard', 'frozen', 'active', 'active', 'reload']);
+  });
+
   it('retries a failed remount without repeating the completed thaw', async () => {
     const { idle, state, calls } = rig();
     await idle.sleep();

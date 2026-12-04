@@ -3,6 +3,7 @@ import { constants } from 'node:fs';
 import { mkdir, open, readdir, rename, unlink, lstat, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isArtifactId, type ArtifactPreviewRequest } from '@studio/events';
+import { createKeyedQueue } from '../lib/keyed-queue.js';
 
 const FILE_NAME = /^[a-f0-9-]{36}-[a-f0-9]{64}\.json$/;
 const PREFIX = 'data:image/png;base64,';
@@ -10,7 +11,7 @@ const IMAGE_BYTES = 4 * 1024 * 1024;
 
 export function createPreviewDisk(root: string, limits = { entries: 96, bytes: 32 * 1024 * 1024 }) {
   const directory = join(root, 'artifact-previews');
-  let pending = Promise.resolve();
+  const queue = createKeyedQueue<'disk'>();
   let touched = 0;
   let isSwept = false;
 
@@ -25,9 +26,7 @@ export function createPreviewDisk(root: string, limits = { entries: 96, bytes: 3
   }
 
   function serialized<Result>(operation: () => Promise<Result>): Promise<Result> {
-    const result = pending.then(operation);
-    pending = result.then(() => {}, () => {});
-    return result;
+    return queue.run('disk', operation);
   }
 
   function filename(request: ArtifactPreviewRequest): string {
