@@ -94,6 +94,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   const log = deps.log ?? ((line: string) => logger.info(line));
   const modulePathFor = deps.modulePath ?? ((worktree: string) => join(worktree, STARTER_SERVER_FILE));
   const entries = new Map<string, Entry>();
+  const starting = new Map<string, Promise<number>>();
   const exitListeners = new Set<(cwd: string, port: number) => void>();
   let disposed = false;
 
@@ -121,129 +122,140 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     void entry.exit.finally(() => clearTimeout(escalate));
   };
 
+  async function start(worktree: string, preferred: number | undefined): Promise<number> {
+    if (disposed) throw new Error('starter runner is disposed');
+    const key = keyFor(worktree);
+    const running = entries.get(key);
+    if (running) return running.port;
+    if (!existsSync(join(key, STARTER_SERVER_FILE)) && deps.servedFromOutside?.(key) !== true) throw new Error(`no ${STARTER_SERVER_FILE} in ${worktree}`);
+
+    const holder = {};
+    const port = await pickPort(preferred, holder);
+    holdPort(port, holder);
+    const measure = (patch: Partial<PreviewDiagnostics>, reset = false): void => {
+      try { deps.diagnostics?.(key, patch, reset); }
+      catch { logger.warn('starter analytics callback failed'); }
+    };
+    measure({ project_source: 'template', expected_port: port, port_occupied: null }, true);
+    let spawnedAt = Date.now();
+    let child: StarterChildLike;
+    try {
+      const env = { ...(await deps.env(key)), PORT: String(port), STARTER_PARENT_PID: String(process.pid) };
+      spawnedAt = Date.now();
+      child = deps.fork(modulePathFor(key), {
+        cwd: key,
+        env,
+        serviceName: `${STARTER_SERVICE_PREFIX}${basename(key)}`,
+      });
+    } catch (error) {
+      releasePorts(holder);
+      throw error;
+    }
+
+    let stderr = '';
+    let stdout = '';
+    let exited = false;
+    let exitCode: number | undefined;
+    let readyPort: number | undefined;
+    const exit = new Promise<void>((resolveExit) => {
+      child.on('exit', (code) => {
+        exited = true;
+        exitCode = code;
+        if (!entry.stopping) {
+          measure({ cause: 'process_exited', process_exited: true, exit_code: code, stderr_tail: previewStderrTail(stderr), spawn_to_failure_ms: Date.now() - spawnedAt, actual_port: readyPort ?? null });
+          if (readyPort !== undefined) {
+            try { deps.serverExited?.(key); }
+            catch { logger.warn('starter exit analytics callback failed'); }
+          }
+        }
+        stopHeartbeat();
+        releasePorts(holder);
+        if (entries.get(key)?.child === child) {
+          entries.delete(key);
+          for (const listener of exitListeners) {
+            try { listener(key, entry.port); } catch { logger.warn('starter exit listener failed'); }
+          }
+        }
+        log(`exited (code ${String(code)})`);
+        resolveExit();
+      });
+    });
+    const entry: Entry = { child, port, exit, stopping: false };
+    entries.set(key, entry);
+
+    const beat = (): void => {
+      try {
+        child.postMessage({ type: 'heartbeat', windowMs: Math.max(timing.heartbeatWindowMs, timing.heartbeatMs * 5) * activity.multiplier() });
+      } catch {
+        // The channel closes with the child; `exit` clears the interval.
+      }
+    };
+    const stopHeartbeat = repeatWork(() => { if (!exited) beat(); }, timing.heartbeatMs, activity);
+    child.on('spawn', beat);
+
+    // Drained for the life of the child: a full pipe blocks its next write.
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk: string) => {
+      stderr = tail(stderr + chunk, 20);
+    });
+
+    const ready = new Promise<number>((resolveReady, reject) => {
+      const timer = setTimeout(() => {
+        fail(new StarterFailure('starter_never_ready', `starter gave no ready line within ${timing.readyMs}ms`));
+      }, timing.readyMs);
+      let settled = false;
+      const fail = (error: Error): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        measure({ cause: 'readiness_timeout', process_exited: exited, exit_code: exitCode ?? null, stderr_tail: previewStderrTail(stderr), spawn_to_failure_ms: Date.now() - spawnedAt });
+        kill(entry);
+        void exit.then(() => reject(error));
+      };
+      child.stdout?.setEncoding('utf8');
+      child.stdout?.on('data', (chunk: string) => {
+        if (settled) return;
+        stdout += chunk;
+        const match = READY_LINE_PATTERN.exec(stdout);
+        if (!match) return;
+        settled = true;
+        clearTimeout(timer);
+        const bound = Number(match[1]);
+        readyPort = bound;
+        measure({ actual_port: bound, reported_port: bound, process_exited: false, install_succeeded: true });
+        entry.port = bound;
+        holdPort(bound, holder);
+        log(`ready on ${String(bound)}`);
+        resolveReady(bound);
+      });
+      void exit.then(() => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(
+          new StarterFailure(
+            'starter_exited',
+            `starter exited (code ${String(exitCode)}) before it was ready` +
+              (stderr ? `: ${stderr}` : ''),
+            exitCode,
+          ),
+        );
+      });
+    });
+    return ready;
+  }
+
   return {
     onExit(listener) { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
-    async spawn(worktree, preferred) {
-      if (disposed) throw new Error('starter runner is disposed');
+    spawn(worktree, preferred) {
       const key = keyFor(worktree);
-      const running = entries.get(key);
-      if (running) return running.port;
-      if (!existsSync(join(key, STARTER_SERVER_FILE)) && deps.servedFromOutside?.(key) !== true) throw new Error(`no ${STARTER_SERVER_FILE} in ${worktree}`);
-
-      const holder = {};
-      const port = await pickPort(preferred, holder);
-      holdPort(port, holder);
-      const measure = (patch: Partial<PreviewDiagnostics>, reset = false): void => {
-        try { deps.diagnostics?.(key, patch, reset); }
-        catch { logger.warn('starter analytics callback failed'); }
-      };
-      measure({ project_source: 'template', expected_port: port, port_occupied: null }, true);
-      let spawnedAt = Date.now();
-      let child: StarterChildLike;
-      try {
-        const env = { ...(await deps.env(key)), PORT: String(port), STARTER_PARENT_PID: String(process.pid) };
-        spawnedAt = Date.now();
-        child = deps.fork(modulePathFor(key), {
-          cwd: key,
-          env,
-          serviceName: `${STARTER_SERVICE_PREFIX}${basename(key)}`,
-        });
-      } catch (error) {
-        releasePorts(holder);
-        throw error;
-      }
-
-      let stderr = '';
-      let stdout = '';
-      let exited = false;
-      let exitCode: number | undefined;
-      let readyPort: number | undefined;
-      const exit = new Promise<void>((resolveExit) => {
-        child.on('exit', (code) => {
-          exited = true;
-          exitCode = code;
-          if (!entry.stopping) {
-            measure({ cause: 'process_exited', process_exited: true, exit_code: code, stderr_tail: previewStderrTail(stderr), spawn_to_failure_ms: Date.now() - spawnedAt, actual_port: readyPort ?? null });
-            if (readyPort !== undefined) {
-              try { deps.serverExited?.(key); }
-              catch { logger.warn('starter exit analytics callback failed'); }
-            }
-          }
-          stopHeartbeat();
-          releasePorts(holder);
-          if (entries.get(key)?.child === child) {
-            entries.delete(key);
-            for (const listener of exitListeners) {
-              try { listener(key, entry.port); } catch { logger.warn('starter exit listener failed'); }
-            }
-          }
-          log(`exited (code ${String(code)})`);
-          resolveExit();
-        });
+      const pending = starting.get(key);
+      if (pending !== undefined) return pending;
+      const started = start(worktree, preferred).finally(() => {
+        if (starting.get(key) === started) starting.delete(key);
       });
-      const entry: Entry = { child, port, exit, stopping: false };
-      entries.set(key, entry);
-
-      const beat = (): void => {
-        try {
-          child.postMessage({ type: 'heartbeat', windowMs: Math.max(timing.heartbeatWindowMs, timing.heartbeatMs * 5) * activity.multiplier() });
-        } catch {
-          // The channel closes with the child; `exit` clears the interval.
-        }
-      };
-      const stopHeartbeat = repeatWork(() => { if (!exited) beat(); }, timing.heartbeatMs, activity);
-      child.on('spawn', beat);
-
-      // Drained for the life of the child: a full pipe blocks its next write.
-      child.stderr?.setEncoding('utf8');
-      child.stderr?.on('data', (chunk: string) => {
-        stderr = tail(stderr + chunk, 20);
-      });
-
-      const ready = new Promise<number>((resolveReady, reject) => {
-        const timer = setTimeout(() => {
-          fail(new StarterFailure('starter_never_ready', `starter gave no ready line within ${timing.readyMs}ms`));
-        }, timing.readyMs);
-        let settled = false;
-        const fail = (error: Error): void => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          measure({ cause: 'readiness_timeout', process_exited: exited, exit_code: exitCode ?? null, stderr_tail: previewStderrTail(stderr), spawn_to_failure_ms: Date.now() - spawnedAt });
-          kill(entry);
-          void exit.then(() => reject(error));
-        };
-        child.stdout?.setEncoding('utf8');
-        child.stdout?.on('data', (chunk: string) => {
-          if (settled) return;
-          stdout += chunk;
-          const match = READY_LINE_PATTERN.exec(stdout);
-          if (!match) return;
-          settled = true;
-          clearTimeout(timer);
-          const bound = Number(match[1]);
-          readyPort = bound;
-          measure({ actual_port: bound, reported_port: bound, process_exited: false, install_succeeded: true });
-          entry.port = bound;
-          holdPort(bound, holder);
-          log(`ready on ${String(bound)}`);
-          resolveReady(bound);
-        });
-        void exit.then(() => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          reject(
-            new StarterFailure(
-              'starter_exited',
-              `starter exited (code ${String(exitCode)}) before it was ready` +
-                (stderr ? `: ${stderr}` : ''),
-              exitCode,
-            ),
-          );
-        });
-      });
-      return ready;
+      starting.set(key, started);
+      return started;
     },
 
     stop(worktree) {

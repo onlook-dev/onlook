@@ -60,6 +60,13 @@ export function mintBlankIdentity(): string {
   return `${BLANK_IDENTITY_TAG}/${randomUUID()}`;
 }
 
+const SHORT_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+export function mintShortBlankIdentity(): string {
+  const id = Array.from({ length: 6 }, () => SHORT_ID_ALPHABET[randomInt(SHORT_ID_ALPHABET.length)]).join('');
+  return `${BLANK_IDENTITY_TAG}/${id}`;
+}
+
 export const BLANK_DIR_PREFIX = `${BLANK_IDENTITY_TAG}-`;
 
 // Deterministic so a re-pick of the same folder finds its bucket; the caller canonicalises the path (ONL-2177).
@@ -72,6 +79,10 @@ export function copiedIdentityFor(canonicalSourcePath: string): string {
 export const COPIED_DIR_PREFIX = `${COPIED_IDENTITY_TAG}-`;
 
 export const SWEPT_DIR_PREFIXES = [BLANK_DIR_PREFIX, COPIED_DIR_PREFIX] as const;
+
+export function isWindowsDeviceName(name: string): boolean {
+  return /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\.|$)/i.test(name);
+}
 
 export function slugify(input: string, maxLength = 32): string {
   return input
