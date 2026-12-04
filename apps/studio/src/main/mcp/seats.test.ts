@@ -108,3 +108,23 @@ describe('a session that has ended', () => {
     expect(seats.follow.isFollowing('claude-code.B', '/p/a')).toBe(true);
   });
 });
+
+describe('a new session of the agent the person follows', () => {
+  test("takes the cursor and following at its first call in the Project, and the earlier session's calls then move no cursor", () => {
+    const { seats } = desk();
+    seats.place('claude-code.A', '/p/a', 'claude-code', { nodeId: 'f1' });
+    expect(seats.place('claude-code.B', '/p/a', 'claude-code', { nodeId: 'f2' })).not.toBeNull();
+    expect(seats.follow.isFollowing('claude-code.B', '/p/a')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f2');
+    expect(seats.place('claude-code.A', '/p/a', 'claude-code', { nodeId: 'f1' })).toBeNull();
+    expect(seats.follow.isFollowing('claude-code.B', '/p/a')).toBe(true);
+  });
+
+  test("of another agent takes nothing: its calls work without a cursor while the followed session's stays", () => {
+    const { seats } = desk();
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    expect(seats.place('claude-code.B', '/p/a', 'claude-code', { nodeId: 'f2' })).toBeNull();
+    expect(seats.follow.isFollowing('codex.A', '/p/a')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f1');
+  });
+});

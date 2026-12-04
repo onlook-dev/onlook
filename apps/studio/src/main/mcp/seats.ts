@@ -14,7 +14,7 @@ export interface SeatDeps {
 export interface Seats {
   follow: Follow;
   cursors: Presences;
-  /** Puts this session's cursor on a Project; null while the person follows another session there, or once this session has ended. */
+  /** Puts this session's cursor on a Project; null while the person follows another session there, unless that is an earlier session of the same agent, or once this session has ended. */
   place: (seat: string, cwd: string, agent: OutsideAgentName | null, change: Parameters<Presences['update']>[2]) => OutsideAgentPresence | null;
   /** A call from this session that names a Project: keeps its own cursor there, never another session's. */
   noteCall: (seat: string, cwd: string) => void;
@@ -34,6 +34,7 @@ export function createSeats(deps: SeatDeps): Seats {
   const seatOn = new Map<string, string>();
   const ended = new Set<string>();
   const intents = new Map<string, number>();
+  const sessions = new Map<string, { agent: OutsideAgentName | null; order: number }>();
   const follow = createFollow({
     frontPath: deps.frontPath,
     reveal: deps.reveal,
@@ -53,9 +54,24 @@ export function createSeats(deps: SeatDeps): Seats {
   });
   const heldByOther = (seat: string, cwd: string): boolean => follow.isFollowingIn(cwd) && !follow.isFollowing(seat, cwd);
   const pathOf = (docId: string): string | undefined => [...seatOn.keys()].find((cwd) => deps.docIdOf(cwd) === docId);
+  const sessionOf = (seat: string, agent: OutsideAgentName | null): { agent: OutsideAgentName | null; order: number } => {
+    const known = sessions.get(seat) ?? { agent, order: sessions.size };
+    sessions.set(seat, known);
+    return known;
+  };
+  const succeedsIn = (cwd: string, session: { agent: OutsideAgentName | null; order: number }, holder: string | undefined): boolean => {
+    if (holder === undefined || session.agent === null || !follow.isFollowing(holder, cwd)) return false;
+    const earlier = sessions.get(holder);
+    return earlier?.agent === session.agent && earlier.order < session.order;
+  };
   const place: Seats['place'] = (seat, cwd, agent, change) => {
-    if (ended.has(seat) || heldByOther(seat, cwd)) return null;
+    if (ended.has(seat)) return null;
+    const session = sessionOf(seat, agent);
     const holder = seatOn.get(cwd);
+    if (heldByOther(seat, cwd)) {
+      if (!succeedsIn(cwd, session, holder)) return null;
+      follow.start(seat, cwd, 'agent');
+    }
     const appears = cursors.presenceOf(cwd) === undefined || holder !== seat;
     seatOn.set(cwd, seat);
     follow.touched(seat, cwd);
