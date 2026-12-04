@@ -50,7 +50,7 @@ import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js'
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind } from './clients.js';
-import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject } from './cursor-tools.js';
+import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
@@ -73,6 +73,8 @@ export interface ToolHooks {
   called: (tool: OfferedToolName, outcome: ToolOutcome) => void;
   /** Who is calling, for the band; set by registerTools. */
   agent?: OutsideAgentName | null;
+  /** The calling session's cursor; set by registerTools. */
+  seat?: string;
 }
 
 function resolveProject(path: string): string | undefined {
@@ -227,8 +229,10 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
     let outcome: ToolOutcome = 'error';
     const asked = args['project'];
     const ended = noteAgentCall(hooks.agent ?? null, typeof asked === 'string' ? resolveProject(asked) : undefined);
+    const fronted = hooks.seat === undefined ? undefined : watchAgentFronting(hooks.seat);
     try {
       const result = await handler(args, extra);
+      fronted?.();
       outcome = result.isError === true ? 'error' : 'ok';
       return result;
     } finally {
@@ -642,7 +646,7 @@ export function revealProject(cwd: string): void {
 
 /** `seat` names this agent session's cursor; each session has its own. */
 export function registerTools(server: McpServer, kind: ClientKind, given: ToolHooks, agent: OutsideAgentName, seat = 'outside-agent'): void {
-  const hooks: ToolHooks = { ...given, agent };
+  const hooks: ToolHooks = { ...given, agent, seat };
   registerOnlookTools(server, kind, hooks);
   registerFileTools(server, kind, hooks);
   registerCanvasTools(server, hooks, agent, seat);

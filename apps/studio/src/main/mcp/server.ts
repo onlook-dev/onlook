@@ -44,6 +44,7 @@ export interface McpServerOptions {
   sessionIdFor?: (client: ClientInfo, request: { reinitializes: boolean }) => string | Promise<string>;
   /** False when what the session's client was shown has changed since: a 404 sends it back to initialize. */
   isCurrentSession?: (sessionId: string) => boolean | Promise<boolean>;
+  onSessionEnd?: (sessionId: string) => void;
 }
 
 export interface RunningMcpServer {
@@ -162,8 +163,18 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
     res.writeHead(refused.status).end();
     return;
   }
+  if (req.method === 'DELETE') {
+    const sessionId = req.headers['mcp-session-id'];
+    if (typeof sessionId !== 'string' || sessionId === '') {
+      res.writeHead(400).end();
+      return;
+    }
+    options.onSessionEnd?.(sessionId);
+    res.writeHead(200).end();
+    return;
+  }
   if (req.method !== 'POST') {
-    res.writeHead(405, { Allow: 'POST' }).end();
+    res.writeHead(405, { Allow: 'POST, DELETE' }).end();
     return;
   }
   const body = await readBody(req);

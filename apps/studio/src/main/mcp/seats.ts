@@ -1,0 +1,86 @@
+import type { OutsideAgentFollowChange, OutsideAgentName, OutsideAgentPresence, OutsideAgentPresenceEvent } from '@studio/events';
+import { createFollow, type Follow } from './follow.js';
+import { createPresences, type Presences } from './presence.js';
+
+export interface SeatDeps {
+  /** The Project path of the tab in front, or undefined for Home, Settings or a draft. */
+  frontPath: () => string | undefined;
+  reveal: (cwd: string) => void;
+  docIdOf: (cwd: string) => string | undefined;
+  emit: (cwd: string, event: OutsideAgentPresenceEvent) => void;
+  followChanged?: (why: string) => void;
+}
+
+export interface Seats {
+  follow: Follow;
+  cursors: Presences;
+  /** Puts this session's cursor on a Project; null while the person follows another session there, whose cursor the Project keeps. */
+  place: (seat: string, cwd: string, agent: OutsideAgentName | null, change: Parameters<Presences['update']>[2]) => OutsideAgentPresence | null;
+  /** The person follows another session in this Project, whose cursor it keeps. */
+  heldByOther: (seat: string, cwd: string) => boolean;
+  /** The person's Follow press or stop on a canvas. */
+  personFollow: (change: OutsideAgentFollowChange) => void;
+  /** The band's press: the agent's last Project, followed. */
+  personShow: (cwd: string) => void;
+  /** An agent session closed: its cursors and its following go with it. */
+  end: (seat: string) => void;
+}
+
+export function createSeats(deps: SeatDeps): Seats {
+  const seatOn = new Map<string, string>();
+  const intents = new Map<string, number>();
+  const follow = createFollow({
+    frontPath: deps.frontPath,
+    reveal: deps.reveal,
+    changed: (why) => {
+      deps.followChanged?.(why);
+      cursors.resend();
+    },
+  });
+  const cursors = createPresences((cwd, presence) => {
+    const holder = seatOn.get(cwd);
+    if (presence === null && holder !== undefined) {
+      seatOn.delete(cwd);
+      follow.left(holder, cwd);
+    }
+    const docId = deps.docIdOf(cwd);
+    if (docId !== undefined) deps.emit(cwd, { docId, presence, following: follow.isFollowingIn(cwd), intent: intents.get(docId) ?? 0 });
+  });
+  const heldByOther = (seat: string, cwd: string): boolean => follow.isFollowingIn(cwd) && !follow.isFollowing(seat, cwd);
+  const pathOf = (docId: string): string | undefined => [...seatOn.keys()].find((cwd) => deps.docIdOf(cwd) === docId);
+
+  return {
+    follow,
+    cursors,
+    heldByOther,
+    place(seat, cwd, agent, change) {
+      if (heldByOther(seat, cwd)) {
+        cursors.noteCall(cwd);
+        return null;
+      }
+      const appears = cursors.presenceOf(cwd) === undefined || seatOn.get(cwd) !== seat;
+      seatOn.set(cwd, seat);
+      follow.touched(seat, cwd);
+      if (appears) follow.appeared(seat, cwd);
+      return cursors.update(cwd, agent, change);
+    },
+    personFollow(change) {
+      intents.set(change.docId, Math.max(intents.get(change.docId) ?? 0, change.intent));
+      const cwd = pathOf(change.docId);
+      if (cwd !== undefined) {
+        const seat = seatOn.get(cwd);
+        if (change.following && seat !== undefined) follow.start(seat, cwd, 'pill');
+        else if (!change.following && follow.isFollowingIn(cwd)) follow.stop(change.why);
+      }
+      cursors.resend();
+    },
+    personShow(cwd) {
+      const seat = seatOn.get(cwd);
+      if (seat !== undefined) follow.start(seat, cwd, 'band');
+    },
+    end(seat) {
+      follow.ended(seat);
+      for (const [cwd, holder] of [...seatOn]) if (holder === seat) cursors.leave(cwd);
+    },
+  };
+}

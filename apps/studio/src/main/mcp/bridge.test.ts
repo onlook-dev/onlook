@@ -55,6 +55,10 @@ async function onlook(file: string, connected: string[] = [], sessions: Pick<Mcp
 async function stub(file: string, pid: number, answer: (req: IncomingMessage, res: ServerResponse) => void): Promise<{ requests: () => number }> {
   let count = 0;
   const server = createServer((req, res) => {
+    if (req.method === 'DELETE') {
+      res.writeHead(200).end();
+      return;
+    }
     count += 1;
     answer(req, res);
   });
@@ -263,6 +267,24 @@ describe('the stdio bridge', () => {
     expect(desktop.toolText(await desktop.call('tools/call', { name: 'ping', arguments: {} }))).toBe(TIMEOUT_LINE);
     const exited = await Promise.race([desktop.end().then(() => 'exited'), settle(1_000).then(() => 'still running')]);
     expect(exited).toBe('exited');
+  });
+
+  it("closes its session with Onlook when its client goes away, so the agent's cursor and following go too", async () => {
+    const file = connectionFile();
+    const ended: string[] = [];
+    const server = await startMcpServer({
+      port: 0,
+      connectionFile: file,
+      build: () => new McpServer({ name: 'onlook', version: '1' }),
+      sessionIdFor: () => 'claude-desktop.1',
+      onSessionEnd: (sessionId) => ended.push(sessionId),
+    });
+    if (server === undefined) throw new Error('the server did not listen');
+    running.push(server);
+    const desktop = client(file);
+    await desktop.initialize();
+    await desktop.end();
+    expect(ended).toEqual(['claude-desktop.1']);
   });
 
   it('stays connected only through an initialize that gave it a session, so Onlook keeps knowing the client', async () => {

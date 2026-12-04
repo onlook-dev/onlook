@@ -13,7 +13,7 @@ import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
 import { publishStdioBridge } from './stdio.js';
-import { hearFollowChanges } from './cursor-tools.js';
+import { endAgentSession, hearFollowChanges } from './cursor-tools.js';
 import { registerTools, revealProject } from './tools.js';
 
 const logger = log('mcp');
@@ -45,6 +45,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     connectionFile,
     build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), sessionId),
     ...sessionPolicy(shownTo),
+    onSessionEnd: endAgentSession,
     onConnect: (client) => {
       logger.info('mcp client connected', { client: client.name, version: client.version ?? 'none' });
       const clientApp = appOf(client.name);

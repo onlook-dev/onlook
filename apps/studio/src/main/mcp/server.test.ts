@@ -96,11 +96,24 @@ describe('who the server answers', () => {
     expect((await client.post({ headers: { origin: `http://127.0.0.1:${String(server.port)}` }, body: initialize })).status).toBe(403);
   });
 
-  it('only POST is served', async () => {
+  it('only POST is served, and DELETE, which closes a session', async () => {
     const { server } = await start();
     const reply = await mcpClient({ port: server.port, token: server.token }).post({ method: 'GET' });
     expect(reply.status).toBe(405);
-    expect(reply.headers['allow']).toBe('POST');
+    expect(reply.headers['allow']).toBe('POST, DELETE');
+  });
+
+  it('a client closing its session is heard once, by its session id; a DELETE naming no session closes nothing', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'mcp-server-')), 'mcp.json');
+    roots.push(join(file, '..'));
+    const ended: string[] = [];
+    const server = await startMcpServer({ port: 0, connectionFile: file, build, onSessionEnd: (sessionId) => ended.push(sessionId) });
+    if (server === undefined) throw new Error('the server did not listen');
+    running.push(server);
+    const client = mcpClient({ port: server.port, token: server.token });
+    expect((await client.post({ method: 'DELETE', headers: { 'mcp-session-id': 'codex.abc' } })).status).toBe(200);
+    expect((await client.post({ method: 'DELETE' })).status).toBe(400);
+    expect(ended).toEqual(['codex.abc']);
   });
 
   it('a body that declares more than the limit is refused before it is read', async () => {

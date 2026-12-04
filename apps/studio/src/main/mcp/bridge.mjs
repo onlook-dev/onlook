@@ -88,6 +88,20 @@ function post(url, message, sessionId, timeoutMs, active) {
   });
 }
 
+function endSession(url, sessionId, timeoutMs) {
+  return new Promise((resolve) => {
+    const req = request(url, { method: 'DELETE', headers: { 'mcp-session-id': sessionId } }, (res) => {
+      res.resume();
+      res.on('end', resolve);
+      res.on('error', resolve);
+    });
+    req.setTimeout(timeoutMs, () => req.destroy());
+    req.on('error', resolve);
+    req.on('close', resolve);
+    req.end();
+  });
+}
+
 function within(promise, ms) {
   let timer;
   const expiry = new Promise((resolve) => {
@@ -295,7 +309,9 @@ export function runBridge(options) {
       closed = true;
       if (poll !== undefined) clearTimeout(poll);
       for (const req of active) req.destroy();
-      void Promise.allSettled([...inFlight, ...(connecting === undefined ? [] : [connecting])]).then(() => resolve());
+      const url = readConnection(connectionFile)?.url;
+      const ending = sessionId === undefined || url === undefined ? [] : [endSession(url, sessionId, checkTimeoutMs)];
+      void Promise.allSettled([...inFlight, ...(connecting === undefined ? [] : [connecting]), ...ending]).then(() => resolve());
     });
   });
 

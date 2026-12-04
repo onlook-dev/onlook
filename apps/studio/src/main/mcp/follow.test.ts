@@ -91,13 +91,59 @@ describe('following an outside agent', () => {
     expect(back.follow.isFollowingIn('/p/a')).toBe(true);
   });
 
-  it('a stop is a stop: the same cursor does not start following again until it appears anew', () => {
+  it('after the person stops, nothing starts following in that tab again until they press Follow: not the same cursor, not a new agent', () => {
     const { follow } = rig('/p/a');
     follow.appeared('codex-1', '/p/a');
     follow.stop('pan');
     follow.touched('codex-1', '/p/a');
-    expect(follow.isFollowingIn('/p/a')).toBe(false);
     follow.appeared('codex-1', '/p/a');
-    expect(follow.isFollowingIn('/p/a')).toBe(true);
+    follow.appeared('claude-2', '/p/a');
+    expect(follow.isFollowingIn('/p/a')).toBe(false);
+    follow.start('claude-2', '/p/a', 'pill');
+    expect(follow.isFollowing('claude-2', '/p/a')).toBe(true);
+  });
+
+  it('leaving the followed tab counts as the person stopping there', () => {
+    const { follow, state, settle } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    state.front = '/p/b';
+    follow.personSwitched();
+    settle();
+    state.front = '/p/a';
+    follow.appeared('claude-2', '/p/a');
+    expect(follow.isFollowingIn('/p/a')).toBe(false);
+  });
+
+  it("a followed session that ends takes its following with it, and the next agent's cursor may start it again", () => {
+    const { follow, changes } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    follow.ended('claude-2');
+    expect(follow.isFollowing('codex-1', '/p/a')).toBe(true);
+    follow.ended('codex-1');
+    expect(follow.isFollowingIn('/p/a')).toBe(false);
+    follow.appeared('claude-2', '/p/a');
+    expect(follow.isFollowing('claude-2', '/p/a')).toBe(true);
+    expect(changes).toEqual(['agent', 'ended', 'agent']);
+  });
+
+  it("the followed agent bringing its own Project's tab forward carries following there; another agent's does not", () => {
+    const { follow, state } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    state.front = '/p/new';
+    follow.carry('claude-2', '/p/new');
+    expect(follow.isFollowingIn('/p/new')).toBe(false);
+    follow.carry('codex-1', '/p/new');
+    expect(follow.isFollowing('codex-1', '/p/new')).toBe(true);
+  });
+
+  it("a followed agent whose cursor left is no longer followed, and the next agent's cursor starts following", () => {
+    const { follow } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    follow.left('codex-1', '/p/b');
+    expect(follow.isFollowing('codex-1', '/p/a')).toBe(true);
+    follow.left('codex-1', '/p/a');
+    expect(follow.isFollowingIn('/p/a')).toBe(false);
+    follow.appeared('claude-2', '/p/a');
+    expect(follow.isFollowing('claude-2', '/p/a')).toBe(true);
   });
 });
