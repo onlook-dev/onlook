@@ -14,20 +14,25 @@ export interface SeatDeps {
 export interface Seats {
   follow: Follow;
   cursors: Presences;
-  /** Puts this session's cursor on a Project; null while the person follows another session there, whose cursor the Project keeps. */
+  /** Puts this session's cursor on a Project; null while the person follows another session there, or once this session has ended. */
   place: (seat: string, cwd: string, agent: OutsideAgentName | null, change: Parameters<Presences['update']>[2]) => OutsideAgentPresence | null;
+  /** A call from this session that names a Project: keeps its own cursor there, never another session's. */
+  noteCall: (seat: string, cwd: string) => void;
+  /** Call before a call runs and its answer once it has: a tab the followed session brought forward itself takes following, and that session's cursor, with it. */
+  watchFronting: (seat: string, agent: OutsideAgentName | null) => () => void;
   /** The person follows another session in this Project, whose cursor it keeps. */
   heldByOther: (seat: string, cwd: string) => boolean;
   /** The person's Follow press or stop on a canvas. */
   personFollow: (change: OutsideAgentFollowChange) => void;
   /** The band's press: the agent's last Project, followed. */
   personShow: (cwd: string) => void;
-  /** An agent session closed: its cursors and its following go with it. */
+  /** An agent session closed: its cursors and its following go with it, and no call of its own seats it again. */
   end: (seat: string) => void;
 }
 
 export function createSeats(deps: SeatDeps): Seats {
   const seatOn = new Map<string, string>();
+  const ended = new Set<string>();
   const intents = new Map<string, number>();
   const follow = createFollow({
     frontPath: deps.frontPath,
@@ -48,23 +53,31 @@ export function createSeats(deps: SeatDeps): Seats {
   });
   const heldByOther = (seat: string, cwd: string): boolean => follow.isFollowingIn(cwd) && !follow.isFollowing(seat, cwd);
   const pathOf = (docId: string): string | undefined => [...seatOn.keys()].find((cwd) => deps.docIdOf(cwd) === docId);
+  const place: Seats['place'] = (seat, cwd, agent, change) => {
+    if (ended.has(seat) || heldByOther(seat, cwd)) return null;
+    const holder = seatOn.get(cwd);
+    const appears = cursors.presenceOf(cwd) === undefined || holder !== seat;
+    seatOn.set(cwd, seat);
+    follow.touched(seat, cwd);
+    if (appears) follow.appeared(seat, cwd);
+    const takenOver = holder !== undefined && holder !== seat && change.say === undefined;
+    return cursors.update(cwd, agent, takenOver ? { ...change, say: null } : change);
+  };
 
   return {
     follow,
     cursors,
     heldByOther,
-    place(seat, cwd, agent, change) {
-      if (heldByOther(seat, cwd)) {
-        cursors.noteCall(cwd);
-        return null;
-      }
-      const holder = seatOn.get(cwd);
-      const appears = cursors.presenceOf(cwd) === undefined || holder !== seat;
-      seatOn.set(cwd, seat);
-      follow.touched(seat, cwd);
-      if (appears) follow.appeared(seat, cwd);
-      const takenOver = holder !== undefined && holder !== seat && change.say === undefined;
-      return cursors.update(cwd, agent, takenOver ? { ...change, say: null } : change);
+    place,
+    noteCall(seat, cwd) {
+      if (seatOn.get(cwd) === seat) cursors.noteCall(cwd);
+    },
+    watchFronting(seat, agent) {
+      const from = deps.frontPath();
+      return () => {
+        const to = deps.frontPath();
+        if (from !== undefined && to !== undefined && to !== from && follow.isFollowing(seat, from)) place(seat, to, agent, {});
+      };
     },
     personFollow(change) {
       intents.set(change.docId, Math.max(intents.get(change.docId) ?? 0, change.intent));
@@ -81,6 +94,7 @@ export function createSeats(deps: SeatDeps): Seats {
       if (seat !== undefined) follow.start(seat, cwd, 'band');
     },
     end(seat) {
+      ended.add(seat);
       follow.ended(seat);
       for (const [cwd, holder] of [...seatOn]) if (holder === seat) cursors.leave(cwd);
     },

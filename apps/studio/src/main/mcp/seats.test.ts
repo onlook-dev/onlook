@@ -1,0 +1,110 @@
+import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
+import type { OutsideAgentPresenceEvent } from '@studio/events';
+import { LEAVE_MS } from './presence.js';
+import { createSeats } from './seats.js';
+
+function desk(front = '/p/a') {
+  const state = { front: front as string | undefined };
+  const sent: OutsideAgentPresenceEvent[] = [];
+  const seats = createSeats({
+    frontPath: () => state.front,
+    reveal: (cwd) => {
+      state.front = cwd;
+    },
+    docIdOf: () => 'd',
+    emit: (_cwd, event) => sent.push(event),
+  });
+  return { seats, state, last: () => sent.at(-1) };
+}
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+describe('a followed session that goes quiet', () => {
+  test("is followed no more once it has been silent for LEAVE_MS, however often another session works in the same Project, and that session's cursor is then followed", () => {
+    const { seats } = desk();
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    expect(seats.follow.isFollowing('codex.A', '/p/a')).toBe(true);
+    for (let elapsed = 0; elapsed < LEAVE_MS + 30_000; elapsed += 30_000) {
+      jest.advanceTimersByTime(30_000);
+      seats.place('claude-code.B', '/p/a', 'claude-code', { nodeId: 'f2' });
+    }
+    expect(seats.follow.isFollowing('codex.A', '/p/a')).toBe(false);
+    expect(seats.follow.isFollowing('claude-code.B', '/p/a')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f2');
+  });
+
+  test("is kept by none of another session's calls that name the Project", () => {
+    const { seats } = desk();
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    for (let elapsed = 0; elapsed < LEAVE_MS + 30_000; elapsed += 30_000) {
+      jest.advanceTimersByTime(30_000);
+      seats.noteCall('claude-code.B', '/p/a');
+    }
+    expect(seats.follow.isFollowingIn('/p/a')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/a')).toBeUndefined();
+  });
+
+  test("stays while its own calls keep coming, even ones that move nothing", () => {
+    const { seats } = desk();
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    for (let elapsed = 0; elapsed < 3 * LEAVE_MS; elapsed += 30_000) {
+      jest.advanceTimersByTime(30_000);
+      seats.noteCall('codex.A', '/p/a');
+    }
+    expect(seats.follow.isFollowing('codex.A', '/p/a')).toBe(true);
+  });
+
+  test('that brought another Project forward and placed no cursor there is followed no more after LEAVE_MS, and the next session there is followed', () => {
+    const { seats, state } = desk();
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    const fronted = seats.watchFronting('codex.A', 'codex');
+    state.front = '/p/b';
+    fronted();
+    expect(seats.follow.isFollowing('codex.A', '/p/b')).toBe(true);
+    jest.advanceTimersByTime(LEAVE_MS + 1);
+    expect(seats.follow.isFollowingIn('/p/b')).toBe(false);
+    seats.place('claude-code.B', '/p/b', 'claude-code', { nodeId: 'f2' });
+    expect(seats.follow.isFollowing('claude-code.B', '/p/b')).toBe(true);
+  });
+});
+
+describe('a tab brought forward during a call', () => {
+  test("carries following and the followed session's cursor there; another session's, or one after the person stopped following, carries nothing", () => {
+    const { seats, state } = desk();
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    const other = seats.watchFronting('claude-code.B', 'claude-code');
+    state.front = '/p/b';
+    other();
+    expect(seats.follow.isFollowingIn('/p/b')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/b')).toBeUndefined();
+    state.front = '/p/a';
+    const own = seats.watchFronting('codex.A', 'codex');
+    state.front = '/p/b';
+    own();
+    expect(seats.follow.isFollowing('codex.A', '/p/b')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/b')?.agent).toBe('codex');
+    state.front = '/p/b';
+    const afterStop = seats.watchFronting('codex.A', 'codex');
+    seats.follow.stop('pan');
+    state.front = '/p/c';
+    afterStop();
+    expect(seats.follow.isFollowingIn('/p/c')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/c')).toBeUndefined();
+  });
+});
+
+describe('a session that has ended', () => {
+  test('is never seated again by a call that finishes after it ended, so the next session is followed and the band cannot follow it', () => {
+    const { seats, last } = desk();
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    seats.end('codex.A');
+    expect(seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' })).toBeNull();
+    expect(last()).toMatchObject({ presence: null, following: false });
+    seats.personShow('/p/a');
+    seats.personFollow({ docId: 'd', intent: 1, following: true });
+    expect(seats.follow.isFollowingIn('/p/a')).toBe(false);
+    seats.place('claude-code.B', '/p/a', 'claude-code', { nodeId: 'f2' });
+    expect(seats.follow.isFollowing('claude-code.B', '/p/a')).toBe(true);
+  });
+});

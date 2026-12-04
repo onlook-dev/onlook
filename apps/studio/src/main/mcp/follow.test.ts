@@ -142,16 +142,6 @@ describe('following an outside agent', () => {
     expect(changes).toEqual(['agent', 'ended', 'agent']);
   });
 
-  it("the followed agent bringing its own Project's tab forward carries following there; another agent's does not", () => {
-    const { follow, state } = rig('/p/a');
-    follow.appeared('codex-1', '/p/a');
-    state.front = '/p/new';
-    follow.carry('claude-2', '/p/new');
-    expect(follow.isFollowingIn('/p/new')).toBe(false);
-    follow.carry('codex-1', '/p/new');
-    expect(follow.isFollowing('codex-1', '/p/new')).toBe(true);
-  });
-
   it("a followed agent whose cursor left is no longer followed, and the next agent's cursor starts following", () => {
     const { follow } = rig('/p/a');
     follow.appeared('codex-1', '/p/a');

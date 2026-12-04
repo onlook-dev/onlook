@@ -59,8 +59,8 @@ const activity = createActivity({
 });
 
 /** Every outside tool call, from its start to its answer; `cwd` when it names a Project. */
-export function noteAgentCall(agent: OutsideAgentName | null, cwd: string | undefined): () => void {
-  if (cwd !== undefined) seats.cursors.noteCall(cwd);
+export function noteAgentCall(seat: string, agent: OutsideAgentName | null, cwd: string | undefined): () => void {
+  if (cwd !== undefined) seats.noteCall(seat, cwd);
   return activity.began(agent, cwd);
 }
 
@@ -84,13 +84,8 @@ export function agentMayFront(seat: string): boolean {
 }
 
 /** Call the answer once the call has run: a tab the followed agent brought forward itself takes following with it. */
-export function watchAgentFronting(seat: string): () => void {
-  const watched = seats.follow.mayFront(seat);
-  const before = frontPath();
-  return () => {
-    const after = frontPath();
-    if (watched && after !== undefined && after !== before) seats.follow.carry(seat, after);
-  };
+export function watchAgentFronting(seat: string, agent: OutsideAgentName | null): () => void {
+  return seats.watchFronting(seat, agent);
 }
 
 /** An agent session closed. */
@@ -126,7 +121,7 @@ export function objectNamedIn(args: Record<string, unknown>): string | undefined
 
 export function touchObject(seat: string, cwd: string, agent: OutsideAgentName | null, nodeId: string | undefined): void {
   if (nodeId === undefined) {
-    seats.cursors.noteCall(cwd);
+    seats.noteCall(seat, cwd);
     return;
   }
   seats.place(seat, cwd, agent, { nodeId });
@@ -369,7 +364,6 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       const cwd = access.resolve(project);
       if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
       if (!(await access.isWarm(cwd))) return text("This Project's tab is not open in Onlook, so the person sees none of its canvas. open_project opens the tab, which brings it to the front.");
-      desk.cursors.noteCall(cwd);
       return viewReport(desk, seat, cwd);
     }) as never,
   );

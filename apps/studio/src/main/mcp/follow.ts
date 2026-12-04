@@ -29,8 +29,6 @@ export interface Follow {
   ended: (seat: string) => void;
   /** This agent's cursor left a Project. */
   left: (seat: string, cwd: string) => void;
-  /** This agent brought a Project's tab to the front itself: the followed one takes following there. */
-  carry: (seat: string, cwd: string) => void;
   /** The person brought another tab to the front themselves; checked once the switch has settled. */
   personSwitched: () => void;
 }
@@ -81,9 +79,6 @@ export function createFollow(deps: FollowDeps, later: (run: () => void) => void 
     },
     left(seat, cwd) {
       if (followed?.seat === seat && same(cwd, followed.cwd)) set(null, 'left');
-    },
-    carry(seat, cwd) {
-      if (followed?.seat === seat) set({ seat, cwd }, 'agent');
     },
     personSwitched() {
       later(() => {
