@@ -174,10 +174,7 @@ function bashCommand(toolName: string, input: Record<string, unknown>): string |
   return typeof command === 'string' ? command : undefined;
 }
 
-/**
- * The git a bypassed Windows shell still asks about. `destructiveClassOf` reads Bash only, so without
- * this a PowerShell `git push --force` would run unasked once the blanket shell prompt is gone.
- */
+/** `destructiveClassOf` reads Bash only; without this a bypassed PowerShell `git push --force` runs unasked. */
 function bypassedShellAsk(toolName: string, input: Record<string, unknown>): string | undefined {
   const command = (input as { command?: unknown }).command;
   if (typeof command !== 'string') return undefined;
@@ -188,7 +185,6 @@ function bypassedShellAsk(toolName: string, input: Record<string, unknown>): str
       ? 'Publishing to the remote needs the user to approve it first.'
       : undefined;
   } catch {
-    // The same safe side as `destructiveClassOf`: a command the classifier cannot read asks.
     return `Onlook could not check this ${toolName} command, so it needs the user to approve it first.`;
   }
 }
@@ -241,20 +237,14 @@ export const CLAUDE_PERMISSION_MODES = [
   'plan',
 ] as const satisfies readonly PermissionMode[];
 
-/**
- * Offered beside the enforced modes but never the default. The SDK approves every call before
- * `canUseTool`, but its deny and ask rules still hold, and the hook keeps its own asks except the
- * blanket Windows shell prompt.
- */
 export const CLAUDE_BYPASS_PERMISSION_MODE = 'bypassPermissions' as const satisfies PermissionMode;
 
-/** What the composer offers: the enforced modes, then bypass. */
 export const CLAUDE_OFFERED_PERMISSION_MODES = [
   ...CLAUDE_PERMISSION_MODES,
   CLAUDE_BYPASS_PERMISSION_MODE,
 ] as const satisfies readonly PermissionMode[];
 
-/** Every mode Studio offers is a member of the SDK's own narrower union, so no cast reaches `query()` (ONL-2190). */
+/** All members of the SDK's own narrower union, so no cast reaches `query()` (ONL-2190). */
 type ClaudePermissionMode = (typeof CLAUDE_OFFERED_PERMISSION_MODES)[number];
 
 function isClaudePermissionMode(mode: PermissionMode): mode is ClaudePermissionMode {
@@ -796,7 +786,6 @@ export class AgentSession {
     const found = destructiveClassOf(toolName, toolInput);
     if (found !== undefined) return askBecause(destructiveReason(found));
     if (!requiresShellApproval(toolName)) return { continue: true };
-    // The opt-in drops only the blanket shell prompt; git that rewrites or publishes still asks, whichever shell runs it.
     if (this.permissionMode === CLAUDE_BYPASS_PERMISSION_MODE) {
       const reason = bypassedShellAsk(toolName, toolInput);
       return reason === undefined ? { continue: true } : askBecause(reason);
@@ -1050,7 +1039,7 @@ export class AgentSession {
         includePartialMessages: true,
         // A classifier, not a bypass: under `bypassPermissions` the SDK approves everything before `canUseTool` is reached, which is why the destructive gate rides the hook instead (ONL-2190).
         permissionMode: this.permissionMode,
-        // Required to start in bypass or to switch into it later from the composer; it changes nothing until bypass is chosen.
+        // Without it the SDK refuses a later switch into bypass.
         allowDangerouslySkipPermissions: true,
         canUseTool: this.canUseTool as never,
         hooks: {
