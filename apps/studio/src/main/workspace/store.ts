@@ -164,23 +164,35 @@ export const normalizePath = canonicalPath;
 // The timestamps are optional so a recovered record keeps its own dates without a second way into the registry (ONL-2522).
 export function rememberProject(
   workspace: WorkspaceCreated & Partial<Pick<ProjectRecord, 'createdAt' | 'lastOpenedAt'>>,
-): void {
+  mode: 'replace' | 'insert' = 'replace',
+): boolean {
   invalidateAvailability();
   for (const path of [workspace.workspacePath, workspace.sourcePath, workspace.sourceRepoRoot]) availability.delete(path);
-  const isNew = locate(domain.read().workspaces, workspace.workspacePath) === undefined;
+  let isNew = false;
+  const alreadyRegistered = Symbol('already-registered');
   const now = new Date().toISOString();
-  domain.update((state) => ({
-    ...state,
-    workspaces: {
-      ...state.workspaces,
-      [normalizePath(workspace.workspacePath)]: {
-        ...workspace,
-        createdAt: workspace.createdAt ?? now,
-        lastOpenedAt: workspace.lastOpenedAt ?? now,
-      },
-    },
-  }));
+  try {
+    domain.update((state) => {
+      isNew = locate(state.workspaces, workspace.workspacePath) === undefined;
+      if (mode === 'insert' && !isNew) throw alreadyRegistered;
+      return {
+        ...state,
+        workspaces: {
+          ...state.workspaces,
+          [normalizePath(workspace.workspacePath)]: {
+            ...workspace,
+            createdAt: workspace.createdAt ?? now,
+            lastOpenedAt: workspace.lastOpenedAt ?? now,
+          },
+        },
+      };
+    });
+  } catch (error) {
+    if (error === alreadyRegistered) return false;
+    throw error;
+  }
   if (isNew) reopenRemovedState(pathSpellings(workspace.workspacePath));
+  return true;
 }
 
 // Absent means imported; `origin` is optional so the file version did not move.
