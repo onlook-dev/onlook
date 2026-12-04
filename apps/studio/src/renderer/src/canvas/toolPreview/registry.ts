@@ -16,7 +16,6 @@ import {
 export interface PreviewContext {
   running: boolean;
   hasFrames: boolean;
-  isOwnServer?: boolean;
 }
 
 interface PreviewEntry {
@@ -44,10 +43,8 @@ export const PREVIEWS = [
   { id: 'image', lines: oneLine('canvas.tool.image.preview'), shortcut: 'canvas.place-image', Content: ImageToolPreview },
   {
     id: 'run',
-    lines: ({ running, hasFrames, isOwnServer = false }: PreviewContext): readonly [string, string?] =>
-      isOwnServer
-        ? twoLines('canvas.run.preview.ownServer')
-        : running
+    lines: ({ running, hasFrames }: PreviewContext): readonly [string, string?] =>
+      running
         ? [t('canvas.run.preview.stop')]
         : hasFrames
           ? twoLines('canvas.run.preview.start.everywhere')

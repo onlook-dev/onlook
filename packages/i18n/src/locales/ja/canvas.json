@@ -24,7 +24,6 @@
   "canvas.run.preview.start": "アプリを実行",
   "canvas.run.preview.start.everywhere": "すべてのフレームで\nアプリを起動",
   "canvas.run.preview.stop": "アプリを停止",
-  "canvas.run.preview.ownServer": "このアプリのサーバーはエージェントが起動します\nOnlook はその内容を表示します",
   "canvas.tool.text.sample": "ひらめき",
   "canvas.tool.image.sample": "Screenshot.png",
   "canvas.tool.text": "テキスト",

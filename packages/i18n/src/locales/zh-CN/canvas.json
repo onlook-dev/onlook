@@ -24,7 +24,6 @@
   "canvas.run.preview.start": "启动应用",
   "canvas.run.preview.start.everywhere": "在所有画框中\n启动应用",
   "canvas.run.preview.stop": "停止应用",
-  "canvas.run.preview.ownServer": "此应用的服务器由你的智能体运行\nOnlook 显示它提供的内容",
   "canvas.tool.text.sample": "灵感",
   "canvas.tool.image.sample": "截屏.png",
   "canvas.tool.text": "文本",

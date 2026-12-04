@@ -58,7 +58,7 @@ export interface CanvasToolbarProps {
   hasRunControl?: boolean;
   /** Only the Onlook Agent fills an Artifact, so a Project shown in place has no Artifact tool (ONL-3462). */
   hasArtifactTool?: boolean;
-  /** Why Start can do nothing, said in its preview: a Project shown in place runs its own server (ONL-3462). */
+  /** A Project shown in place runs its own server, so a Start that can do nothing there shows no preview (ONL-3462). */
   isOwnServer?: boolean;
 }
 
@@ -227,7 +227,7 @@ export function CanvasToolbar({
       data-tool={tool}
     >
       <span aria-hidden="true" style={FROST} />
-      <ToolPreviewPopover state={preview.state} id={preview.popoverId} running={isEngaged} hasFrames={hasFrames} isOwnServer={isOwnServer && !isRunEnabled} />
+      <ToolPreviewPopover state={preview.state} id={preview.popoverId} running={isEngaged} hasFrames={hasFrames} />
       <ToggleButtonGroup
         label={t('canvas.tools.label')}
         type="single"
@@ -383,7 +383,7 @@ export function CanvasToolbar({
           aria-busy={isPending || undefined}
           isDisabled={!isRunEnabled}
           data-testid="canvas-run"
-          data-preview="run"
+          data-preview={isOwnServer && !isRunEnabled ? undefined : 'run'}
           // The state as an ATTRIBUTE: every rendered string here is translatable,
           // so no label is a stable handle for an assertion.
           data-run-state={state}

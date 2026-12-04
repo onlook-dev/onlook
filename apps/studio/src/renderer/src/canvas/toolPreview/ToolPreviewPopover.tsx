@@ -41,14 +41,12 @@ export function ToolPreviewPopover({
   id,
   running = false,
   hasFrames = true,
-  isOwnServer = false,
 }: {
   state: ToolPreviewState | null;
   /** The id the hovered control's `aria-describedby` points at. */
   id: string;
   running?: boolean;
   hasFrames?: boolean;
-  isOwnServer?: boolean;
 }) {
   const [panes, setPanes] = useState<PreviewId[]>([]);
   const [seenId, setSeenId] = useState<PreviewId | null>(null);
@@ -151,7 +149,7 @@ export function ToolPreviewPopover({
   return (
     <div ref={shell} id={id} role="tooltip" data-tool-preview style={{ ...SHELL, left: x.current?.value ?? state.x }}>
       <HStack gap={4} vAlign="center">
-        <PreviewLabel id={state.id} context={{ running, hasFrames, isOwnServer }} />
+        <PreviewLabel id={state.id} context={{ running, hasFrames }} />
         <div style={{ display: 'grid' }} aria-hidden data-accent="canvas">
           {panes.map((paneId) => {
             const Content = entryOf(paneId).Content;
