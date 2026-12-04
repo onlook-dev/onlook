@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { OutsideAgentGesture } from '@studio/events';
-import { withGesture } from './gestures.js';
+import { withGesture, withoutCursor } from './gestures.js';
 
 type Result = { content: unknown[]; isError?: boolean };
 
@@ -105,5 +105,11 @@ describe("an outside agent's canvas calls play as gestures (ONL-3478)", () => {
     expect(await withGesture('read_frame', undefined, sink, () => Promise.resolve(result))).toBe(result);
     expect(await withGesture('rename_frame', 'f1', sink, () => Promise.resolve(result))).toBe(result);
     expect(sent).toEqual([]);
+  });
+
+  test("a session that does not hold the Project's cursor plays its changes without it, and traces nothing", () => {
+    expect(withoutCursor({ seq: 1, kind: 'trace', nodeId: 'f1' })).toBeNull();
+    expect(withoutCursor({ seq: 2, kind: 'brace', change: 'draw' })).toEqual({ seq: 2, kind: 'brace', change: 'draw', cursor: false });
+    expect(withoutCursor({ seq: 3, kind: 'shutter', nodeId: 'f1' })).toEqual({ seq: 3, kind: 'shutter', nodeId: 'f1' });
   });
 });

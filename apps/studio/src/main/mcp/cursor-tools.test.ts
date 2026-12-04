@@ -121,6 +121,16 @@ describe('two agent sessions in one Project', () => {
   });
 });
 
+describe('a cursor another session takes over', () => {
+  it("never carries the last session's line", async () => {
+    const { desk, first, second, last } = twoSessions();
+    await first.call('point_at', { project: '/p/a', frame_id: 'f1', say: 'Looking at the hero' });
+    desk.personFollow({ docId: 'd', intent: 1, following: false, why: 'pan' });
+    expect(await second.call('point_at', { project: '/p/a', frame_id: 'f2' })).not.toContain('Looking at the hero');
+    expect(last().presence?.say).toBeNull();
+  });
+});
+
 describe('a followed agent whose cursor has left', () => {
   it("is followed no more, so the next agent's cursor in the tab in front starts following", async () => {
     const { desk, second, last } = twoSessions();

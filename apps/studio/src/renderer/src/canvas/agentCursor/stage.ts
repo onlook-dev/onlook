@@ -68,6 +68,8 @@ interface Appear {
 interface Brace {
   seq: number;
   change: OutsideAgentChange;
+  /** The change plays with the cursor as its hand. */
+  cursor: boolean;
   before: ShownPages;
   /** The page `seen` was read on. */
   page: string | undefined;
@@ -252,7 +254,7 @@ export function createGestureStage(deps: StageDeps): GestureStage {
       const offset = grabOffset(leadMove.from, deps.chromeAbove(leadMove.id));
       const grab = { x: leadMove.from.x + offset.x, y: leadMove.from.y + offset.y };
       const drop = { x: leadMove.to.x + offset.x, y: leadMove.to.y + offset.y };
-      const hand = deps.hand(b.seq);
+      const hand = b.cursor ? deps.hand(b.seq) : null;
       const drag = hand === null ? null : dragPath(hand, grab, drop);
       if (drag !== null) deps.play(drag.path, leadMove.id);
       glide = { items: [leadMove, ...seen.moved.filter((m) => m !== leadMove)].map((m) => ({ id: m.id, back: m.back })), grab, drop, drag, startedAt: now };
@@ -268,7 +270,7 @@ export function createGestureStage(deps: StageDeps): GestureStage {
     const lead = nodeId === null ? seen.added[0] : seen.added.find((a) => a.id === nodeId);
     for (const added of seen.added) {
       let marquee: Appear['marquee'] = null;
-      const hand = b.change === 'draw' && added === lead && !reduced ? deps.hand(b.seq) : null;
+      const hand = b.change === 'draw' && b.cursor && added === lead && !reduced ? deps.hand(b.seq) : null;
       if (hand !== null) {
         const box = added.outer;
         const drag = dragPath(hand, { x: box.x, y: box.y }, { x: box.x + box.width, y: box.y + box.height }, MARQUEE_MS);
@@ -287,7 +289,7 @@ export function createGestureStage(deps: StageDeps): GestureStage {
     gesture(gesture) {
       if (gesture.kind === 'brace') {
         finish();
-        const b: Brace = { seq: gesture.seq, change: gesture.change, before: deps.pages(), page: deps.page(), seen: { moved: [], gone: [], added: [] }, landed: null, settled: null, limit: null };
+        const b: Brace = { seq: gesture.seq, change: gesture.change, cursor: gesture.cursor !== false, before: deps.pages(), page: deps.page(), seen: { moved: [], gone: [], added: [] }, landed: null, settled: null, limit: null };
         b.limit = deps.timer(() => {
           if (brace === b) finish();
         }, BRACE_LIMIT_MS);

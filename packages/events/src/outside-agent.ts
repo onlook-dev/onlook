@@ -30,7 +30,7 @@ export interface OutsideAgentPresenceEvent {
 export type OutsideAgentGesture =
   | { seq: number; kind: 'trace' | 'shutter'; nodeId: CanvasNodeId }
   /** Sent before a change lands, so the canvas keeps showing what was there until the change's gesture plays. */
-  | { seq: number; kind: 'brace'; change: OutsideAgentChange }
+  | { seq: number; kind: 'brace'; change: OutsideAgentChange; /** false: another session holds the Project's cursor, so the change plays without it. */ cursor?: false }
   /** The braced change answered; `ok` false drops the brace with nothing played. */
   | { seq: number; kind: 'land'; change: OutsideAgentChange; ok: boolean; nodeId: CanvasNodeId | null };
 

@@ -13,6 +13,7 @@ import { createActivity } from './activity.js';
 import { text, type ToolResult } from './blank-projects.js';
 import { IDLE_PARK_MS, LEAVE_MS, LINE_MS } from './presence.js';
 import { createSeats, type Seats } from './seats.js';
+import { withoutCursor } from './gestures.js';
 import { frontProjectPath } from './follow.js';
 import { elementFound, elementProbeScript, SELECTOR_LIMIT } from './element-point.js';
 import { outsideAnnotations, type OfferedToolName } from './offered.js';
@@ -66,12 +67,13 @@ export function noteAgentCall(agent: OutsideAgentName | null, cwd: string | unde
 let gestures = 0;
 
 /** Where a Project's canvas gestures go; one count for every Project, so a newer gesture always has the larger seq. */
-export function gesturesFor(cwd: string): { next: () => number; send: (gesture: OutsideAgentGesture) => void } {
+export function gesturesFor(cwd: string, seat: string): { next: () => number; send: (gesture: OutsideAgentGesture) => void } {
   return {
     next: () => (gestures += 1),
     send: (gesture) => {
       const docId = knownCanvasDocId(cwd);
-      if (docId !== undefined) views.routeTo(cwd, IPC_EMIT.outsideAgentGesture, { docId, gesture });
+      const sent = seats.heldByOther(seat, cwd) ? withoutCursor(gesture) : gesture;
+      if (docId !== undefined && sent !== null) views.routeTo(cwd, IPC_EMIT.outsideAgentGesture, { docId, gesture: sent });
     },
   };
 }

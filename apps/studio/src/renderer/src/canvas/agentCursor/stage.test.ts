@@ -100,7 +100,7 @@ function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
     stage.canvasChanged();
   };
   const send = (gesture: OutsideAgentGesture): void => stage.gesture(gesture);
-  const brace = (seq: number, kind: OutsideAgentChange): void => send({ seq, kind: 'brace', change: kind });
+  const brace = (seq: number, kind: OutsideAgentChange, cursor?: false): void => send({ seq, kind: 'brace', change: kind, ...(cursor === undefined ? {} : { cursor }) });
   const land = (seq: number, kind: OutsideAgentChange, ok = true, nodeId: string | null = 'f1'): void => send({ seq, kind: 'land', change: kind, ok, nodeId });
   return { stage, run, change, turn, brace, land, css: () => css, marks, played, canvas };
 }
@@ -404,4 +404,21 @@ describe('a page turn during a change is never read as objects added or removed 
     expect(r.marks.filter((m) => !m.removed)).toEqual([]);
     expect(r.css()).toBe('');
   });
+});
+
+test("another session's change plays without the cursor: the Frame slides and the new one fades in with no marquee", () => {
+  const moved = rig();
+  moved.brace(1, 'move', false);
+  moved.change(new Map([['f1', shown(1_100, 600)], ['f2', shown(800, 100)]]));
+  moved.land(1, 'move');
+  const drawn = rig();
+  drawn.brace(1, 'draw', false);
+  drawn.change(new Map([['f1', shown(100, 100)], ['f2', shown(800, 100)], ['f3', shown(1_500, 100)]]));
+  drawn.land(1, 'draw', true, 'f3');
+  expect([...moved.played, ...drawn.played]).toEqual([]);
+  expect(drawn.marks).toEqual([]);
+  for (const r of [moved, drawn]) {
+    r.run(1_000);
+    expect(r.css()).toBe('');
+  }
 });

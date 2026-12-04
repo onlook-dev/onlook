@@ -58,11 +58,13 @@ export function createSeats(deps: SeatDeps): Seats {
         cursors.noteCall(cwd);
         return null;
       }
-      const appears = cursors.presenceOf(cwd) === undefined || seatOn.get(cwd) !== seat;
+      const holder = seatOn.get(cwd);
+      const appears = cursors.presenceOf(cwd) === undefined || holder !== seat;
       seatOn.set(cwd, seat);
       follow.touched(seat, cwd);
       if (appears) follow.appeared(seat, cwd);
-      return cursors.update(cwd, agent, change);
+      const takenOver = holder !== undefined && holder !== seat && change.say === undefined;
+      return cursors.update(cwd, agent, takenOver ? { ...change, say: null } : change);
     },
     personFollow(change) {
       intents.set(change.docId, Math.max(intents.get(change.docId) ?? 0, change.intent));

@@ -24,6 +24,11 @@ const CHANGES: Partial<Record<string, OutsideAgentChange>> = {
   create_image: 'appear',
 };
 
+export function withoutCursor(gesture: OutsideAgentGesture): OutsideAgentGesture | null {
+  if (gesture.kind === 'trace') return null;
+  return gesture.kind === 'brace' ? { ...gesture, cursor: false } : gesture;
+}
+
 /** `made` names the object a creation made, once it has run. */
 export async function withGesture<R extends { content: unknown[]; isError?: boolean }>(tool: string, nodeId: string | undefined, sink: GestureSink, run: () => Promise<R>, made?: () => string | undefined): Promise<R> {
   const change = CHANGES[tool];
