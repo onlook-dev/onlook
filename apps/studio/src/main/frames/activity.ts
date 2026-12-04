@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron';
 import { withDeadline } from '../../lib/with-deadline.js';
-import type { FrameIdleResult } from '@studio/events';
+import { IPC_EMIT, type FrameIdleChanged, type FrameIdleResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
 import { log } from '../log/index.js';
 import { everyWebContents } from './guests.js';
@@ -19,7 +19,7 @@ export interface ActivityGuest {
   transition(paused: boolean): Promise<void>;
 }
 
-export function createFrameActivity(guest: ActivityGuest) {
+export function createFrameActivity(guest: ActivityGuest, changed: (state: FrameIdleResult, requestId: number) => void = () => {}) {
   let idle = false;
   let moving = false;
   let seen = true;
@@ -32,6 +32,8 @@ export function createFrameActivity(guest: ActivityGuest) {
   let pictureRevision = 0;
   let freezeRevision = 0;
   let pending = Promise.resolve();
+  let requestId = 0;
+  let published: FrameIdleResult = { paused: false };
 
   const isPaused = (): boolean => phase === 'paused' || phase === 'waking';
   const wantsPause = (): boolean => idle && holds === 0 && !guest.isLoading();
@@ -44,6 +46,12 @@ export function createFrameActivity(guest: ActivityGuest) {
     return thumbnail === undefined || knownPictureRevision === pictureRevision
       ? { paused: true, pictureRevision }
       : { paused: true, pictureRevision, thumbnail };
+  };
+  const publish = (): void => {
+    const state = snapshot(0);
+    if (state.paused === published.paused && state.pictureRevision === published.pictureRevision) return;
+    published = state;
+    changed(state, requestId);
   };
   const wake = async (): Promise<void> => {
     const revision = freezeRevision;
@@ -101,7 +109,13 @@ export function createFrameActivity(guest: ActivityGuest) {
     }
   };
   const schedule = (): Promise<void> => {
-    const next = pending.then(reconcile);
+    const next = pending.then(async () => {
+      try {
+        await reconcile();
+      } finally {
+        publish();
+      }
+    });
     pending = next.catch(() => {});
     return next;
   };
@@ -112,12 +126,14 @@ export function createFrameActivity(guest: ActivityGuest) {
       freezeRevision += 1;
       phase = guest.isDestroyed() ? 'disposed' : 'awake';
       thumbnail = undefined;
+      publish();
     },
     refresh: (): Promise<void> => {
       generation += 1;
       return schedule();
     },
-    async setIdle(value: boolean, cameraMoving = false, onScreen = true, knownPictureRevision?: number): Promise<FrameIdleResult> {
+    async setIdle(value: boolean, cameraMoving = false, onScreen = true, knownPictureRevision?: number, owner = 0): Promise<FrameIdleResult> {
+      requestId = owner;
       idle = value;
       seen = onScreen;
       if (cameraMoving && !moving) motionRevision += 1;
@@ -172,7 +188,6 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
   interface FreezeOwner {
     readonly id: number;
     phase: 'attaching' | 'suspended-isolated' | 'suspended-shared' | 'resumed' | 'gone' | 'released';
-    stopWatching: () => void;
   }
   let freeze: FreezeOwner | undefined;
   let freezes = 0;
@@ -190,6 +205,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     }
     return sharing.isolated(survey);
   };
+  let sharingPhase: 'unobserved' | 'isolated' | 'shared' | 'disposed' = 'unobserved';
   const release = (owner = freeze): boolean => {
     if (owner === undefined || freeze?.id !== owner.id) return true;
     let refused = false;
@@ -211,22 +227,27 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     }
     freeze = undefined;
     owner.phase = 'released';
-    owner.stopWatching();
     return true;
   };
   /** The one transition a sharing observation makes: an unchanged reading schedules nothing (ONL-3455). */
   const observeSharing = (survey: SharingSurvey): void => {
-    if (freeze === undefined || !suspended(freeze) || !activity.snapshot().paused) return;
-    const joined = !isolated(survey);
-    if (joined === (freeze.phase === 'suspended-shared')) return;
-    freeze.phase = joined ? 'suspended-shared' : 'suspended-isolated';
-    if (joined) void activity.refresh().catch(() => {});
+    if (sharingPhase === 'disposed') return;
+    const next = isolated(survey) ? 'isolated' : 'shared';
+    if (next === sharingPhase) return;
+    const previous = sharingPhase;
+    sharingPhase = next;
+    if (freeze !== undefined && suspended(freeze)) freeze.phase = next === 'shared' ? 'suspended-shared' : 'suspended-isolated';
+    if (previous !== 'unobserved' && (next === 'isolated' || activity.snapshot().paused)) void activity.refresh().catch(() => {});
   };
   const activity = createFrameActivity({
     isDestroyed: () => guest.isDestroyed(),
     isLoading: () => guest.isLoading(),
     // Both of `transition(true)`'s own conditions, so a pause that cannot succeed costs no capture.
-    isBusy: () => guest.debugger.isAttached() || !isolated(),
+    isBusy: () => {
+      const available = isolated();
+      sharingPhase = available ? 'isolated' : 'shared';
+      return guest.debugger.isAttached() || !available;
+    },
     isFrozen: () => suspended(freeze),
     thumbnail: async () => {
       if (guest.isDestroyed()) return undefined;
@@ -265,7 +286,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
       freezes += 1;
       const id = freezes;
       const owns = (): boolean => freeze?.id === id;
-      const owner: FreezeOwner = { id, stopWatching: () => {}, phase: 'attaching' };
+      const owner: FreezeOwner = { id, phase: 'attaching' };
       freeze = owner;
       try {
         await within(guest.debugger.sendCommand('Debugger.enable'), 1500);
@@ -293,9 +314,6 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
           guest.debugger.removeListener('detach', detached);
         }
         if (!owns() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
-        owner.stopWatching = watchRendererSharing(survey => {
-          if (owns()) observeSharing(survey);
-        }, allGuests);
       } catch (error) {
         if (!guest.isDestroyed() && owns() && guest.debugger.isAttached()) {
           const resumed = await within(guest.debugger.sendCommand('Debugger.disable'), 1500).then(() => true, () => false);
@@ -306,8 +324,13 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
         throw error;
       }
     },
+  }, (state, requestId) => {
+    const host = guest.hostWebContents;
+    if (guest.isDestroyed() || !host || host.isDestroyed()) return;
+    host.send(IPC_EMIT.frameIdleChanged, { ...state, webContentsId: guest.id, requestId } satisfies FrameIdleChanged);
   });
   activities.set(guest, activity);
+  const stopWatching = watchRendererSharing(observeSharing, allGuests);
   const monitored = { gone: () => guest.isDestroyed(), guests: allGuests, observeSharing };
   monitoredActivities.add(monitored);
   guest.debugger.on('detach', () => {
@@ -325,6 +348,8 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     activity.freezeLost();
   });
   guest.on('destroyed', () => {
+    sharingPhase = 'disposed';
+    stopWatching();
     release();
     monitoredActivities.delete(monitored);
     activity.freezeLost();

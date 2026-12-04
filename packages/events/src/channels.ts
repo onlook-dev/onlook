@@ -54,7 +54,7 @@ import type {
   TabPresenceFacts,
   TabsState,
 } from './tabs.js';
-import type { ArtifactSnapshot, ArtifactSnapshotRequest, FrameIdleRequest, FrameIdleResult, FramePictureRequest, FramePictureResult, PickFolderRequest, PickFolderResult } from './frames.js';
+import type { ArtifactSnapshot, ArtifactSnapshotRequest, FrameIdleChanged, FrameIdleRequest, FrameIdleResult, FramePictureRequest, FramePictureResult, PickFolderRequest, PickFolderResult } from './frames.js';
 
 import type { AuthState, StudioIdentity } from './identity.js';
 import type { ComposerDraft, ComposerDraftRequest, ComposerDraftSave } from './drafts.js';
@@ -394,6 +394,7 @@ export const CHANNELS = {
     chromeAction: { name: 'chrome:action', from: CHROME, request: one<ChromeSlotAction>(), chrome: 'action' },
   },
   emit: {
+    frameIdleChanged: { name: 'frame:idle-changed', payload: of<FrameIdleChanged>(), tab: 'onFrameIdleChanged' },
     draftFlushRequested: { name: 'drafts:flushRequested', payload: of<{ requestId: number }>(), tab: 'onDraftFlushRequested' },
     projectSetupChanged: { name: 'projectSetup:changed', payload: of<ProjectSetupSnapshot>(), tab: 'onProjectSetupChanged' },
     onlookState: { name: 'onlook:state', payload: of<OnlookState>(), tab: 'onOnlookState' },
