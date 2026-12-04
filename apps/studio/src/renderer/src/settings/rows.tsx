@@ -424,3 +424,33 @@ const READINESS_SEAT = {
   width: 'var(--studio-settings-readiness-width)',
   textAlign: 'right',
 } as const;
+
+interface AgentAppSettingsRow {
+  id: string;
+  name: string;
+  status: string;
+  action?: { label: string; onPress: () => void; isBusy: boolean };
+}
+
+export interface AgentAppsRowsProps {
+  rows: readonly AgentAppSettingsRow[];
+  connectLabel: string;
+  connectButton: string;
+  onConnect: () => void;
+}
+
+/** Agent apps Onlook is set up in, each with its one fix or Remove, then the way to connect another. */
+export function agentAppsRows({ rows, connectLabel, connectButton, onConnect }: AgentAppsRowsProps): ReactNode[] {
+  return [
+    ...rows.map((row) => (
+      <SettingsRow
+        key={row.id}
+        label={row.name}
+        description={row.status}
+        testId={`settings-agent-app-${row.id}`}
+        control={row.action === undefined ? null : <Button label={row.action.label} variant="secondary" size="sm" isLoading={row.action.isBusy} onClick={row.action.onPress} />}
+      />
+    )),
+    <SettingsRow key="connect" label={connectLabel} testId="settings-agent-app-connect" control={<Button label={connectButton} variant="secondary" size="sm" onClick={onConnect} />} />,
+  ];
+}

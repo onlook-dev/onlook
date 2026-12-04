@@ -38,5 +38,7 @@
   "settings.defaultModel.default": "デフォルト",
   "settings.defaultModel.empty": "このエージェントのモデルを表示するには、プロジェクトを開いてください。",
   "settings.defaultEffort.label": "思考の深さ",
-  "settings.defaultEffort.none": "このモデルでは利用できません。"
+  "settings.defaultEffort.none": "このモデルでは利用できません。",
+  "settings.agentApps.title": "エージェントアプリ",
+  "settings.agentApps.connect": "エージェントアプリを接続"
 }

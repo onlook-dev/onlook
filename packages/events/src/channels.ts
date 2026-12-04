@@ -87,6 +87,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
+import type { AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppResult, AgentAppsSnapshot } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -220,6 +221,9 @@ export const CHANNELS = {
     /** Settles when the install is done or has stopped, not when it is requested. */
     machineInstallTools: { name: 'machine:installTools', from: TAB, request: none, response: of<MachineInstallResult>(), tab: 'machineInstallTools' },
     machineOpenHelp: { name: 'machine:openHelp', from: TAB, request: one<MachineHelpId>(), response: of<boolean>(), tab: 'machineOpenHelp' },
+    agentAppsList: { name: 'agentApps:list', from: TAB, request: none, response: of<AgentAppsSnapshot>(), tab: 'agentAppsList' },
+    agentAppsConnect: { name: 'agentApps:connect', from: TAB, request: one<AgentAppConnectRequest>(), response: of<AgentAppResult>(), tab: 'agentAppsConnect' },
+    agentAppsRemove: { name: 'agentApps:remove', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsRemove' },
     /** Await it: a failed write otherwise reappears as the flow at next launch. */
     onboardingComplete: { name: 'onboarding:complete', from: TAB, request: optional<OnboardingCompletion>(), response: of<void>(), tab: 'onboardingComplete' },
     updateStatus: { name: 'update:status', from: ANY, request: none, response: of<UpdateState>(), tab: 'updateStatus', chrome: 'updateStatus' },
@@ -419,6 +423,7 @@ export const CHANNELS = {
     tabsCreateChanged: { name: 'tabs:createChanged', payload: of<ProjectCreateState | null>(), tab: 'onTabCreateState' },
     /** Measured by main: a renderer fetch to localhost is cross-origin from `file://` and reports "down" for an up server (ONL-1832). */
     serverState: { name: 'server:state', payload: of<ServerBookState>(), tab: 'onServerState' },
+    agentAppActivity: { name: 'agentApps:activity', payload: of<AgentAppActivity>(), tab: 'onAgentAppActivity' },
     canvasFrameBlocked: { name: 'canvas:frame-blocked', payload: of<{ nodeId: string; url: string }>(), tab: 'onCanvasFrameBlocked' },
     /** From main: a focused guest delivers no key events to the host document (ONL-1989). */
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },

@@ -92,6 +92,7 @@ import { registerTelemetryHandlers } from './telemetry/ipc.js';
 import { broadcastToRenderers } from './tabs/broadcast.js';
 import { createTabHost, tabHost, type TabHost } from './tabs/host.js';
 import { startOutsideAgentServer } from './mcp/index.js';
+import { registerAgentAppHandlers } from './mcp/agent-app-host.js';
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
 import { gpuSwitch } from './env/gpu.js';
@@ -433,6 +434,7 @@ void app.whenReady().then(() => {
   registerGithubImportHandlers();
   // The handlers the renderer asks at mount register before the window: a later registration races a fast load.
   registerOnboardingHandlers({ onCompleted: () => noteLaunchChecks() });
+  registerAgentAppHandlers();
   registerIdentityHandlers();
   registerOnlookHandlers();
   registerLocationHandlers();
