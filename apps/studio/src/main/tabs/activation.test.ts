@@ -127,6 +127,20 @@ describe('a press on a sleeping Tab', () => {
     expect(log.at(-1)).toBe('shown:hotkey_jump');
   });
 
+  it("the person's press still lands when an agent brings another Tab forward while it wakes", async () => {
+    const { book, activation, enter, view, resumed } = rig();
+    enter({ id: 'home', isWorking: false, view: view(1) });
+    enter({ id: 'a', workspacePath: '/p/a', isWorking: false, view: view(2), idle: idle() });
+    enter({ id: 'b', workspacePath: '/p/b', isWorking: false, view: view(3) });
+    book.select('home');
+    activation.activate('a', 'click');
+    activation.activate('b', 'agent');
+    expect(book.selectedId).toBe('home');
+    resumed().resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(book.selectedId).toBe('a');
+  });
+
   it('is dropped when another press came while it was waking', async () => {
     const { book, activation, log, enter, view, resumed } = rig();
     enter({ id: 'home', isWorking: false, view: view(1) });

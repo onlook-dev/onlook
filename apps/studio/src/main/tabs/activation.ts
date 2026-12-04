@@ -31,6 +31,7 @@ export class TabActivation {
   /** Counts presses, so a wake that finishes after a later press does not select its Tab. */
   private activation = 0;
   private wakingId: string | undefined;
+  private wakingForPerson = false;
 
   constructor(book: TabBook, window: TabWindow, views: TabViewPool, presentation: TabPresentation, presence: TabPresence, port: TabActivationPort) {
     this.book = book;
@@ -48,6 +49,7 @@ export class TabActivation {
 
   /** `setVisible`, never detach/attach: a view once `setVisible(false)` stays invisible through every later `addChildView`, with no error (ONL-2201). */
   activate(id: string, method: TabSelectMethod = 'click', tookSpare = false): void {
+    if (method === 'agent' && this.wakingId !== undefined && this.wakingForPerson) return;
     const activation = ++this.activation;
     this.wakingId = undefined;
     const incoming = this.book.tabById(id);
@@ -61,6 +63,7 @@ export class TabActivation {
     }
     if (incoming.idle !== undefined) {
       this.wakingId = id;
+      this.wakingForPerson = method !== 'agent';
       this.views.noteActivity(id);
       void this.views.resume(incoming).then(() => {
         if (activation !== this.activation || this.book.tabById(id) !== incoming) return;

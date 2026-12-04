@@ -35,6 +35,12 @@ export interface Follow {
   personSwitched: () => void;
 }
 
+/** The Project of the tab in front, unless Settings is open over it: a modal over the tab, which nothing should pull the person out of. */
+export function frontProjectPath(tabs: { tabs: readonly { id: string; workspacePath?: string }[]; activeId?: string } | undefined, activeContentsId: number | undefined, settingsOver: (contentsId: number) => boolean): string | undefined {
+  if (activeContentsId !== undefined && settingsOver(activeContentsId)) return undefined;
+  return tabs?.tabs.find((tab) => tab.id === tabs.activeId)?.workspacePath;
+}
+
 const same = (a: string | undefined, b: string): boolean => a !== undefined && canonicalPath(a) === canonicalPath(b);
 
 export function createFollow(deps: FollowDeps, later: (run: () => void) => void = queueMicrotask): Follow {

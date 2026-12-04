@@ -374,6 +374,7 @@ export const CHANNELS = {
     canvasCaptureViewed: { name: 'canvas:captureViewed', from: TAB, request: one<CaptureViewAnswer>(), tab: 'canvasCaptureViewed' },
     outsideAgentViewed: { name: 'outsideAgent:viewed', from: TAB, request: one<OutsideAgentViewAnswer>(), tab: 'outsideAgentViewed' },
     outsideAgentFollow: { name: 'outsideAgent:follow', from: TAB, request: one<OutsideAgentFollowChange>(), tab: 'outsideAgentFollow' },
+    settingsShown: { name: 'settings:shown', from: TAB, request: one<boolean>(), tab: 'settingsShown' },
     /** An empty draft forgets the project's entry; main debounces the write (ONL-2207). */
     draftSave: { name: 'drafts:save', from: TAB, scope: 'project', names: 'cwd', request: one<ComposerDraftSave>(), tab: 'draftSave' },
     draftFlushed: { name: 'drafts:flushed', from: TAB, scope: 'project', request: one<{ requestId: number }>(), tab: 'draftFlushed' },

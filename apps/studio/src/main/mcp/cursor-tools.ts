@@ -6,12 +6,14 @@ import { knownCanvasDocId } from '../canvas/registry.js';
 import { on } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
 import { tabHost } from '../tabs/host.js';
+import { settingsShownIn } from '../tabs/settings-shown.js';
 import { observePersonSwitchingTab } from '../tabs/signals.js';
 import { views } from '../tabs/views.js';
 import { createActivity } from './activity.js';
 import { text, type ToolResult } from './blank-projects.js';
 import { IDLE_PARK_MS, LEAVE_MS, LINE_MS } from './presence.js';
 import { createSeats, type Seats } from './seats.js';
+import { frontProjectPath } from './follow.js';
 import { elementFound, elementProbeScript, SELECTOR_LIMIT } from './element-point.js';
 import { outsideAnnotations, type OfferedToolName } from './offered.js';
 import { readPersonView, tabPlaceOf } from './view.js';
@@ -38,8 +40,8 @@ export interface ProjectAccess {
 let revealTab: ((cwd: string) => void) | undefined;
 
 function frontPath(): string | undefined {
-  const tabs = tabHost()?.state();
-  return tabs?.tabs.find((tab) => tab.id === tabs.activeId)?.workspacePath;
+  const host = tabHost();
+  return frontProjectPath(host?.state(), host?.activeContents()?.id, settingsShownIn);
 }
 
 const seats = createSeats({

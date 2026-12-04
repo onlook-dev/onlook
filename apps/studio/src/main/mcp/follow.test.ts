@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { createFollow } from './follow.js';
+import { createFollow, frontProjectPath } from './follow.js';
 
 const HOME = null;
 
@@ -72,6 +72,22 @@ describe('following an outside agent', () => {
     expect(follow.mayFront('codex-1')).toBe(false);
     state.front = '/p/other';
     expect(follow.mayFront('codex-1')).toBe(false);
+  });
+
+  it("the tab in front counts as a Project only while Settings is not open over it, Settings being a modal over the Project's tab", () => {
+    const tabs = { tabs: [{ id: 'home' }, { id: 'a', workspacePath: '/p/a' }], activeId: 'a' };
+    const settingsOver = new Set<number>();
+    const front = () => frontProjectPath(tabs, 7, (id) => settingsOver.has(id));
+    expect(front()).toBe('/p/a');
+    settingsOver.add(7);
+    expect(front()).toBeUndefined();
+    const { follow, state } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    state.front = front();
+    expect(follow.mayFront('codex-1')).toBe(false);
+    follow.touched('codex-1', '/p/b');
+    expect(follow.isFollowing('codex-1', '/p/b')).toBe(false);
+    expect(frontProjectPath({ tabs: tabs.tabs, activeId: 'home' }, 3, () => false)).toBeUndefined();
   });
 
   it('the person moving to another tab ends following; a switch an agent undoes before the turn ends does not', () => {
