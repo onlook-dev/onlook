@@ -21,7 +21,7 @@ function build(): McpServer {
   return server;
 }
 
-async function start(connectionFile?: string, sessions: Pick<McpServerOptions, 'sessionIdFor' | 'isCurrentSession'> = {}): Promise<{ server: RunningMcpServer; file: string }> {
+async function start(connectionFile?: string, sessions: Pick<McpServerOptions, 'sessionIdFor' | 'isCurrentSession' | 'onSessionEnd'> = {}): Promise<{ server: RunningMcpServer; file: string }> {
   const file = connectionFile ?? join(mkdtempSync(join(tmpdir(), 'mcp-server-')), 'mcp.json');
   if (connectionFile === undefined) roots.push(join(file, '..'));
   const server = await startMcpServer({ port: 0, connectionFile: file, build, ...sessions });
@@ -156,6 +156,17 @@ describe('who the server answers', () => {
       const reply = await mcpClient({ port: server.port, token: server.token }).post({ headers: { 'mcp-session-id': 'shown-before.1' }, body: listTools });
       expect(reply.status).toBe(404);
       expect(reply.body).toMatchObject({ jsonrpc: '2.0', id: null, error: { code: -32001 } });
+    });
+
+    it('ends the stale session it refuses, so following and its cursor do not stay with an id the client has dropped', async () => {
+      const ended: string[] = [];
+      const { server } = await start(undefined, { ...sessions, onSessionEnd: (id) => ended.push(id) });
+      const client = mcpClient({ port: server.port, token: server.token });
+      await client.post({ headers: { 'mcp-session-id': 'shown-now.1' }, body: listTools });
+      expect(ended).toEqual([]);
+      const reply = await client.post({ headers: { 'mcp-session-id': 'shown-before.1' }, body: listTools });
+      expect(reply.status).toBe(404);
+      expect(ended).toEqual(['shown-before.1']);
     });
 
     it('tells who issues the id whether the client said it initializes again on a 404, as the bridge does', async () => {

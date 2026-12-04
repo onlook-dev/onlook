@@ -22,6 +22,12 @@ const words = (sent: OutsideAgentGesture[]): string[] =>
   sent.map((g) => (g.kind === 'brace' ? `brace:${g.change}#${String(g.seq)}` : g.kind === 'land' ? `land:${g.change}:${g.ok ? 'ok' : 'refused'}:${String(g.nodeId)}#${String(g.seq)}` : `${g.kind}:${g.nodeId}`));
 
 describe("an outside agent's canvas calls play as gestures (ONL-3478)", () => {
+  test('a resize glides nothing: its Frame keeps its corner, so no hold or carry plays', async () => {
+    const { sent, sink } = recorder();
+    await withGesture('resize_frame', 'f1', sink, () => Promise.resolve({ content: [] }));
+    expect(sent).toEqual([]);
+  });
+
   test('a read traces the Frame while the read runs', async () => {
     const { sent, sink } = recorder();
     const call = deferred();

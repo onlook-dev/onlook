@@ -194,6 +194,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
     const presented = req.headers['mcp-session-id'];
     sessionId = typeof presented === 'string' ? presented : undefined;
     if (sessionId !== undefined && options.isCurrentSession !== undefined && !(await options.isCurrentSession(sessionId))) {
+      options.onSessionEnd?.(sessionId);
       noteRefused('stale-session', 404);
       res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify(SESSION_NOT_FOUND));
       return;

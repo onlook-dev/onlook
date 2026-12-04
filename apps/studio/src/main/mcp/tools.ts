@@ -247,7 +247,8 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
   };
 }
 
-async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null, seat: string): Promise<AnyResult> {
+/** `calledAs` is the tool the agent called, which picks the gesture; it differs from `name` when one outside tool runs another canvas tool. */
+async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null, seat: string, calledAs: string = name): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
   if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
@@ -262,7 +263,7 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
     touchObject(seat, cwd, agent, nodeId);
   }).find((candidate) => candidate.name === name);
   if (tool === undefined) return text(`${name} is not available in this Project.`, true);
-  const result = await withGesture(name, named, gesturesFor(cwd, seat), () => tool.handler(rest, extra), () => made);
+  const result = await withGesture(calledAs, named, gesturesFor(cwd, seat), () => tool.handler(rest, extra), () => made);
   return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
 }
 
@@ -296,7 +297,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: Outside
     counted('resize_frame', hooks, (args, extra) => {
       const { project, frame_id, width, height } = args as { project: string; frame_id: string; width?: number; height?: number };
       if (width === undefined && height === undefined) return Promise.resolve(text('Give a width, a height or both.', true));
-      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent, seat);
+      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent, seat, 'resize_frame');
     }) as never,
   );
 }
