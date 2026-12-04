@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import type { NativeImage, Session, WebContents } from 'electron';
 import { activityFor } from './activity.js';
 import { watchGuest } from './index.js';
-import { createFramePicture } from './picture.js';
+import { createFramePicture, rememberFramePicture } from './picture.js';
 
 function fixture() {
   let captures = 0;
@@ -27,7 +27,7 @@ function fixture() {
     toDataURL: () => { encodes += 1; return 'picture'; },
     crop: () => ({ resize: () => image }),
   } as unknown as NativeImage;
-  const owner = { isDestroyed: () => false } as WebContents;
+  const owner = { isDestroyed: () => false, send: () => {} } as unknown as WebContents;
   const session = {} as Session;
   const guest = Object.assign(new EventEmitter(), {
     id: 1, session, hostWebContents: owner,
@@ -78,6 +78,30 @@ it('one pause capture supplies both the idle picture and the retained wake pictu
     expect(test.captures()).toBe(1);
     expect(test.encodes()).toBe(1);
   } finally {
+    test.guest.emit('destroyed');
+  }
+});
+
+it('a pause joins an in-flight resize picture without another capture or encode', async () => {
+  const test = fixture();
+  let complete: () => void = () => {};
+  let started: () => void = () => {};
+  const captureStarted = new Promise<void>(resolve => { started = resolve; });
+  const waiting = new Promise<void>(resolve => { complete = resolve; });
+  const capture = test.guest.capturePage.bind(test.guest);
+  test.guest.capturePage = async (...args) => { started(); await waiting; return capture(...args); };
+  try {
+    const resize = rememberFramePicture(test.guest);
+    await captureStarted;
+    const pausing = test.activity.setIdle(true);
+    await Promise.resolve();
+    complete();
+    expect(await resize).toBe('picture');
+    expect(await pausing).toEqual({ paused: true, thumbnail: 'picture' });
+    expect(test.captures()).toBe(1);
+    expect(test.encodes()).toBe(1);
+  } finally {
+    complete();
     test.guest.emit('destroyed');
   }
 });

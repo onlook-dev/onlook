@@ -8,6 +8,7 @@ const kept = new WeakMap<WebContents, { url: string; picture: string; tile: Nati
 interface PictureRun {
   id: symbol;
   phase: 'waiting-for-paint' | 'capturing' | 'encoding' | 'completed' | 'cancelled';
+  result: Promise<string | undefined>;
 }
 const capturing = new WeakMap<WebContents, PictureRun>();
 
@@ -45,9 +46,14 @@ async function within<Value>(work: Promise<Value>, ms: number): Promise<Value | 
 
 export async function rememberFramePicture(guest: WebContents): Promise<string | undefined> {
   const url = capturableUrl(guest);
-  if (url === null || guest.isLoading() || capturing.has(guest) || guest.debugger.isAttached()) return;
-  const run: PictureRun = { id: Symbol(), phase: 'waiting-for-paint' };
+  if (url === null || guest.isLoading() || guest.debugger.isAttached()) return;
+  const existing = capturing.get(guest);
+  if (existing !== undefined) return existing.result;
+  let complete: (picture: string | undefined) => void = () => {};
+  const result = new Promise<string | undefined>(resolve => { complete = resolve; });
+  const run: PictureRun = { id: Symbol(), phase: 'waiting-for-paint', result };
   capturing.set(guest, run);
+  let picture: string | undefined;
   const cancel = (): void => { run.phase = 'cancelled'; };
   const invalidate = (details: { isMainFrame: boolean }): void => { if (details.isMainFrame) cancel(); };
   const current = (): boolean => capturing.get(guest)?.id === run.id && run.phase !== 'cancelled' && !guest.isDestroyed() && guest.getURL() === url;
@@ -59,7 +65,7 @@ export async function rememberFramePicture(guest: WebContents): Promise<string |
     const image = await within(guest.capturePage(undefined, { stayHidden: true, stayAwake: true }), 1500);
     if (image === null || image.isEmpty() || !current()) { cancel(); return; }
     run.phase = 'encoding';
-    const picture = canvasPicture(image).image;
+    picture = canvasPicture(image).image;
     if (hasInk(image)) kept.set(guest, { url, picture, tile: cardTile(image) });
     return picture;
   } catch {
@@ -70,6 +76,7 @@ export async function rememberFramePicture(guest: WebContents): Promise<string |
     if (capturing.get(guest)?.id === run.id) capturing.delete(guest);
     guest.removeListener('did-start-navigation', invalidate);
     guest.removeListener('destroyed', cancel);
+    complete(run.phase === 'completed' ? picture : undefined);
   }
 }
 

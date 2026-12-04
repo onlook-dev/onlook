@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import electron, { type WebContents } from 'electron';
-import { IPC_INVOKE, type FrameIdleRequest, type FrameIdleResult } from '@studio/events';
+import { IPC_EMIT, IPC_INVOKE, type FrameIdleChanged, type FrameIdleRequest, type FrameIdleResult } from '@studio/events';
 import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAwake } from './activity.js';
 import { checkRendererSharing, invalidateRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList } from './sharing.js';
 import { installFramePolicies, registerFrameHandlers } from './index.js';
@@ -29,6 +29,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   let captures = 0;
   let frameWalks = 0;
   const commands: string[] = [];
+  const pushes: { channel: string; state: FrameIdleChanged }[] = [];
   const debuggerPort = Object.assign(new EventEmitter(), {
     isAttached: () => attached && !lostDebugger,
     attach: () => { attached = true; lostDebugger = false; },
@@ -65,12 +66,13 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   const image = { isEmpty: () => false, getSize: () => size, toBitmap: () => bitmap, crop: () => ({ resize: () => 'tile' }), toDataURL: () => 'thumbnail', resize: (dimensions: { width: number; height: number }) => { resized = dimensions; return { toDataURL: () => 'thumbnail' }; } };
   const frames = [{ osProcessId: pid, detached: false, frameTreeNodeId: nextFrameId++ }];
   const guest = Object.assign(new EventEmitter(), {
+    id: frames[0]!.frameTreeNodeId,
     isDestroyed: () => destroyed,
     isLoading: () => false,
     isBeingCaptured: () => captured,
     getType: () => 'webview',
     getURL: () => 'http://localhost:3000/',
-    hostWebContents: { isDestroyed: () => false, isBeingCaptured: () => hostCaptured },
+    hostWebContents: { isDestroyed: () => false, isBeingCaptured: () => hostCaptured, send: (channel: string, state: FrameIdleChanged) => { pushes.push({ channel, state }); } },
     getOSProcessId: () => pid,
     executeJavaScriptInIsolatedWorld: async () => { trace.push('painted'); return true; },
     sendInputEvent: (event: { type: string }) => { trace.push(event.type); },
@@ -96,7 +98,7 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   const guestList: GuestList = guests ?? (() => { frameWalks += 1; return registry; });
   const activity = activityFor(guest, guestList);
   return {
-    guest, debuggerPort, commands, activity, registry, frames, trace,
+    guest, debuggerPort, commands, activity, registry, frames, trace, pushes,
     guests: guestList,
     attached: () => attached,
     captures: () => captures,
@@ -150,9 +152,73 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
 }
 
 describe('native Frame lifecycle', () => {
+  it('retries a pause refused by a stale survey after an unrelated topology event', async () => {
+    const test = nativeRig(1503);
+    const finish = test.hold('Debugger.enable');
+    try {
+      const pausing = test.activity.setIdle(true);
+      while (!test.commands.includes('Debugger.enable')) await Promise.resolve();
+      invalidateRendererSharing();
+      finish();
+      await expect(pausing).rejects.toThrow('Frame renderer is shared or capturing');
+      expect(test.frozen()).toBe(false);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(test.frozen()).toBe(true);
+      expect(test.pushes.at(-1)?.state.paused).toBe(true);
+    } finally {
+      test.destroy();
+    }
+  });
+
+  it('pushes a refused pause when sharing ends and removes all observations when its guest closes', async () => {
+    const test = nativeRig(1501);
+    const joiner = nativeRig(1501, undefined, test.registry);
+    try {
+      expect(await test.activity.setIdle(true, false, true, 0, 51)).toEqual({ paused: false });
+      expect(test.captures()).toBe(0);
+      expect(test.pushes).toEqual([]);
+      const pushed = new Promise<FrameIdleChanged>(resolve => {
+        const original = test.guest.hostWebContents!.send.bind(test.guest.hostWebContents);
+        spyOn(test.guest.hostWebContents!, 'send').mockImplementation((channel, state) => {
+          original(channel, state);
+          resolve(state as FrameIdleChanged);
+        });
+      });
+      joiner.destroy();
+      invalidateRendererSharing();
+      expect(await pushed).toEqual({ webContentsId: test.guest.id, requestId: 51, paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
+      expect(test.pushes).toHaveLength(1);
+      expect(test.pushes[0]!.channel).toBe(IPC_EMIT.frameIdleChanged);
+      expect(test.frozen()).toBe(true);
+      checkRendererSharing();
+      checkFrameProcessSharing();
+      expect(test.pushes).toHaveLength(1);
+    } finally {
+      test.destroy();
+    }
+    const walks = test.frameWalks();
+    checkRendererSharing();
+    checkFrameProcessSharing();
+    expect(test.frameWalks() - walks).toBe(0);
+  });
+
+  it('pushes an unexpected thaw once without retrying or retaining the old freeze', async () => {
+    const test = nativeRig(1502);
+    try {
+      await test.activity.setIdle(true, false, true, 0, 61);
+      test.loseDebugger();
+      test.debuggerPort.emit('detach');
+      expect(test.pushes.map(push => push.state.paused)).toEqual([true, false]);
+      expect(test.pushes.at(-1)!.state).toEqual({ webContentsId: test.guest.id, requestId: 61, paused: false });
+      expect(test.activity.snapshot()).toEqual({ paused: false });
+    } finally {
+      test.destroy();
+    }
+  });
+
   it.each([0, 1])('suppresses acknowledged pictures through the registered idle IPC handler after a failed revision %i wake', async knownRevision => {
     const test = nativeRig();
-    const owner = { id: 3446, mainFrame: {}, isDestroyed: () => false, isBeingCaptured: () => false } as unknown as WebContents;
+    const owner = { id: 3446, mainFrame: {}, isDestroyed: () => false, isBeingCaptured: () => false, send: () => {} } as unknown as WebContents;
     Object.assign(test.guest, { id: 3445, getType: () => 'webview', hostWebContents: owner });
     const handlers = new Map<string, Parameters<typeof electron.ipcMain.handle>[1]>();
     const snapshots = spyOn(test.activity, 'snapshot');
@@ -1247,6 +1313,7 @@ describe('Frame activity', () => {
     expect(activity.snapshot()).toEqual({ paused: true, thumbnail: 'thumbnail' });
     failResume = false;
     expect(await activity.setIdle(false)).toEqual({ paused: false });
+    expect(await activity.setIdle(true)).toEqual({ paused: true, thumbnail: 'thumbnail' });
   });
 
   it('does not read loading state if the guest is destroyed during a transition', async () => {
