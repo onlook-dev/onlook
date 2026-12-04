@@ -200,7 +200,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     sh(path, ['init', '--quiet', '-b', 'main']);
     writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
 
-    const prepared = await withEnv({ GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8' }, () => prepareFolder(path));
+    const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8' }, () => prepareFolder(path));
 
     expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${path}\``);
   });
@@ -210,7 +210,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     sh(path, ['init', '--quiet', '-b', 'main']);
     writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
 
-    const prepared = await withEnv({ GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(path));
+    const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(path));
 
     expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${path}\``);
   });
@@ -221,7 +221,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     mkdirSync(join(top, 'site'));
     writeFileSync(join(top, 'site', 'index.html'), '<h1>hi</h1>');
 
-    const prepared = await withEnv({ GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(join(top, 'site')));
+    const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(join(top, 'site')));
 
     expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${top}\``);
   });
