@@ -286,6 +286,60 @@ for (const [answer, framePicture] of [
   expect(container.textContent).toBe('live');
 });
 
+it('expires a held picture when waking is repeatedly refused, while retaining an idle picture', async () => {
+  const timers = new Map<number, () => void>();
+  const delays: number[] = [];
+  let sequence = 0;
+  let now = 5_000;
+  const set = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, ms?: number) => {
+    const handle = ++sequence;
+    timers.set(handle, callback);
+    delays.push(ms ?? 0);
+    return handle;
+  }) as unknown as typeof setTimeout);
+  const clear = spyOn(globalThis, 'clearTimeout').mockImplementation(((handle: number) => { timers.delete(handle); }) as typeof clearTimeout);
+  const clock = spyOn(Date, 'now').mockImplementation(() => now);
+  restorers.push(() => { set.mockRestore(); clear.mockRestore(); clock.mockRestore(); });
+  let refuses = false;
+  window.studio = {
+    frameIdle: async (): Promise<FrameIdleResult> => {
+      if (refuses) throw new Error('wake refused');
+      return { paused: true, thumbnail: 'snapshot' };
+    },
+  } as unknown as StudioBridge;
+  const guest = Object.assign(document.createElement('div'), { getWebContentsId: () => 21 });
+  const ref = { current: guest } as unknown as RefObject<Electron.WebviewTag | null>;
+  function Surface({ idle }: { idle: boolean }) {
+    const { picture } = useFrameIdle(ref, { idle, instance: 0, hasGuest: true });
+    return <span>{picture ?? 'live'}</span>;
+  }
+  const tick = async (): Promise<void> => {
+    const pending = [...timers.values()];
+    timers.clear();
+    await act(async () => { for (const callback of pending) callback(); });
+  };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => { root!.render(<Surface idle />); });
+  await tick();
+  expect(container.textContent).toBe('snapshot');
+  refuses = true;
+  now += PAINT_WAIT_MS * 2;
+  guest.dispatchEvent(new Event('dom-ready'));
+  await tick();
+  expect(container.textContent).toBe('snapshot');
+  await act(async () => { root!.render(<Surface idle={false} />); });
+  expect(container.textContent).toBe('snapshot');
+  now += PAINT_WAIT_MS - 1;
+  await tick();
+  expect(container.textContent).toBe('snapshot');
+  expect(delays.at(-1)).toBe(1);
+  now += 1;
+  await tick();
+  expect(container.textContent).toBe('live');
+});
+
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
   root = undefined;
