@@ -239,6 +239,11 @@ export class TabHost {
     return this.pieces.opener.revealWorkspace(target);
   }
 
+  /** The person's own press is still waking a Tab, so an agent's reveal would be dropped. */
+  holdsAgentReveals(): boolean {
+    return this.pieces.activation.holdsAgentReveals;
+  }
+
   restoreSaved(): void {
     this.pieces.opener.restoreSaved();
   }

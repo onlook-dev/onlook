@@ -47,9 +47,14 @@ export class TabActivation {
     return this.wakingId;
   }
 
+  /** The person's own press is still waking its Tab, so an agent's reveal would be dropped. */
+  get holdsAgentReveals(): boolean {
+    return this.wakingForPerson && this.wakingId !== undefined && this.book.hasTab(this.wakingId);
+  }
+
   /** `setVisible`, never detach/attach: a view once `setVisible(false)` stays invisible through every later `addChildView`, with no error (ONL-2201). */
   activate(id: string, method: TabSelectMethod = 'click', tookSpare = false): void {
-    if (method === 'agent' && this.wakingId !== undefined && this.wakingForPerson) return;
+    if (method === 'agent' && this.holdsAgentReveals) return;
     const activation = ++this.activation;
     this.wakingId = undefined;
     const incoming = this.book.tabById(id);
@@ -65,13 +70,16 @@ export class TabActivation {
       this.wakingId = id;
       this.wakingForPerson = method !== 'agent';
       this.views.noteActivity(id);
+      const woke = (): boolean => {
+        if (activation !== this.activation) return false;
+        this.wakingId = undefined;
+        return this.book.tabById(id) === incoming;
+      };
       void this.views.resume(incoming).then(() => {
-        if (activation !== this.activation || this.book.tabById(id) !== incoming) return;
-        this.activate(id, method, tookSpare);
+        if (woke()) this.activate(id, method, tookSpare);
       }).catch((error: unknown) => {
         logger.warn('resuming an idle tab failed', { tab_id: id, error });
-        if (activation !== this.activation || this.book.tabById(id) !== incoming) return;
-        if (this.book.decisionsFor(incoming).isBusy || hasUnsavedCode(incoming.view?.webContents.id)) return;
+        if (!woke() || this.book.decisionsFor(incoming).isBusy || hasUnsavedCode(incoming.view?.webContents.id)) return;
         this.views.teardown(id);
         this.activate(id, method, tookSpare);
       });

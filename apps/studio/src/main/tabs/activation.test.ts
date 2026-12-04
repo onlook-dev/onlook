@@ -176,6 +176,33 @@ describe('a press on a sleeping Tab', () => {
     expect(busy.idle).toBeDefined();
   });
 
+  it("holds an agent's reveal only while the person's wake is still under way: not once its Tab closed, nor after the wake failed", async () => {
+    const { book, activation, enter, view, resumed } = rig();
+    enter({ id: 'home', isWorking: false, view: view(1) });
+    enter({ id: 'a', workspacePath: '/p/a', isWorking: false, view: view(2), idle: idle() });
+    const busy = enter({ id: 'b', workspacePath: '/p/b', isWorking: true, view: view(3), idle: idle() });
+    enter({ id: 'c', workspacePath: '/p/c', isWorking: false, view: view(4) });
+    book.select('home');
+    activation.activate('a', 'click');
+    expect(activation.holdsAgentReveals).toBe(true);
+    activation.activate('c', 'agent');
+    expect(book.selectedId).toBe('home');
+    book.remove('a');
+    resumed().resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(activation.holdsAgentReveals).toBe(false);
+    activation.activate('c', 'agent');
+    expect(book.selectedId).toBe('c');
+    activation.activate('b', 'click');
+    resumed().reject(new Error('CDP refused'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(busy.idle).toBeDefined();
+    expect(activation.holdsAgentReveals).toBe(false);
+    activation.activate('home', 'click');
+    activation.activate('c', 'agent');
+    expect(book.selectedId).toBe('c');
+  });
+
   it('says when anything but an agent brings a Tab forward: a press, a chord, a new or a closed Tab', () => {
     const { book, activation, enter, view } = rig();
     let switched = 0;

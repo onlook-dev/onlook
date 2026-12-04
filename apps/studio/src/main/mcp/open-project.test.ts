@@ -3,7 +3,7 @@ import { hidePanelsIn, openProject, type OpenProjectPorts } from './open-project
 
 const PROJECT = '/srv/work/site';
 
-function ports(hidden: boolean): { ports: OpenProjectPorts; steps: string[] } {
+function ports(hidden: boolean, held: string | null = null): { ports: OpenProjectPorts; steps: string[] } {
   const steps: string[] = [];
   return {
     steps,
@@ -12,6 +12,7 @@ function ports(hidden: boolean): { ports: OpenProjectPorts; steps: string[] } {
       ensureOpen: () => Promise.resolve({ ok: true }),
       reveal: () => {
         steps.push('reveal');
+        return held;
       },
       hidePanels: (cwd) => {
         steps.push(`hide ${cwd}`);
@@ -42,6 +43,12 @@ describe('open_project with hide_panels (ONL-3492)', () => {
     const rig = ports(true);
     await openProject(PROJECT, rig.ports);
     expect(rig.steps).toEqual(['reveal', 'page']);
+  });
+
+  test('when the person is opening another tab, says the Project is open but not in front, and why', async () => {
+    const reply = await openProject(PROJECT, ports(false, 'The person is opening another tab.').ports);
+    expect(reply.text).toBe(`Project ${PROJECT} is open. The person is opening another tab.`);
+    expect((await openProject(PROJECT, ports(false).ports)).text).toBe(`Project ${PROJECT} is open in the front tab.`);
   });
 
   test('with no window, the order reports it reached nothing', async () => {

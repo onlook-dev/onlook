@@ -125,6 +125,8 @@ async function isWarm(cwd: string): Promise<boolean> {
   return openTabFor(cwd) !== undefined && (await canvasPagedSnapshotFor(cwd)).doc !== null;
 }
 
+const PERSON_OPENING = "The person is opening another tab in Onlook, so Onlook did not bring this Project's tab to the front. Try again once their tab has opened.";
+
 async function ensureOpen(cwd: string): Promise<{ ok: true; opened: boolean } | { ok: false; reason: string }> {
   if (await isWarm(cwd)) return { ok: true, opened: false };
   const record = knownProject(cwd);
@@ -132,6 +134,7 @@ async function ensureOpen(cwd: string): Promise<{ ok: true; opened: boolean } | 
   const host = tabHost();
   if (host === undefined) return { ok: false, reason: 'Onlook has no window.' };
   if (host.tabForWorkspace(cwd) === undefined && host.isAtProjectLimit()) return { ok: false, reason: tabCapText() };
+  if (host.holdsAgentReveals()) return { ok: false, reason: PERSON_OPENING };
   if (!host.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName })) {
     return { ok: false, reason: 'Onlook could not open a tab for that Project; it may be being removed.' };
   }
@@ -453,8 +456,10 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
         resolveProject,
         ensureOpen,
         reveal: (cwd) => {
+          if (tabHost()?.holdsAgentReveals() === true) return PERSON_OPENING;
           const record = knownProject(cwd)!;
           tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+          return null;
         },
         hidePanels,
         onOpen: (cwd) => blank.onOpen(cwd),
