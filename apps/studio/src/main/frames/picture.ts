@@ -1,4 +1,5 @@
 import type { NativeImage, Session, WebContents } from 'electron';
+import { withDeadline } from '../../lib/with-deadline.js';
 import type { FramePictureRequest, FramePictureResult } from '@studio/events';
 import { canvasPicture } from '../images/canvas-picture.js';
 import { CLIP_TILE, wholeFrameClip } from '../canvas/clip.js';
@@ -31,12 +32,7 @@ function capturableUrl(guest: WebContents, owner?: WebContents): string | null {
 }
 
 async function within<Value>(work: Promise<Value>, ms: number): Promise<Value | null> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([work, new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), ms); })]);
-  } finally {
-    clearTimeout(timer);
-  }
+  return withDeadline(work, ms, () => null);
 }
 
 /**

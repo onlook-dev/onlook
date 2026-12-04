@@ -1,3 +1,5 @@
+import { createKeyedQueue } from '../lib/keyed-queue.js';
+
 export interface TabIdleDeps {
   canSleep(): boolean;
   frames(discarded: boolean): Promise<void>;
@@ -22,7 +24,7 @@ const PHASE_AFTER = {
 
 export function createTabIdle(deps: TabIdleDeps) {
   const state: { owner: IdleOwner; phase: IdlePhase } = { owner: { kind: 'sleep' }, phase: 'ready' };
-  let pending = Promise.resolve();
+  const queue = createKeyedQueue<'idle'>();
 
   const transition = (event: keyof typeof PHASE_AFTER): void => {
     state.phase = PHASE_AFTER[event];
@@ -50,7 +52,7 @@ export function createTabIdle(deps: TabIdleDeps) {
   return {
     sleep(): Promise<void> {
       const owner = state.owner;
-      pending = pending.then(async () => {
+      return queue.run('idle', async () => {
         if (!ownsSleep(owner) || state.phase !== 'ready') return;
         try {
           transition('discardFrames');
@@ -71,12 +73,10 @@ export function createTabIdle(deps: TabIdleDeps) {
           }
         }
       });
-      return pending;
     },
     wake(): Promise<void> {
       state.owner = { kind: 'wake' };
-      pending = pending.catch(() => undefined).then(awake);
-      return pending;
+      return queue.run('idle', awake);
     },
   };
 }
