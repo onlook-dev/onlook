@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import type { ClientKind } from './clients.js';
 import { blankProjects, type BlankFrame, type BlankProjectDeps } from './blank-projects.js';
 import type { FileToolsRefusal } from './inside.js';
 
@@ -147,7 +148,7 @@ describe('opening a folder shown in place that Onlook serves', () => {
 describe("which Projects the file tools refuse", () => {
   it('run no file step in a Project the check refuses, and answer in words', async () => {
     let ran = 0;
-    const refused = await fakeApp({ fileToolsReach: () => false }).tools.withFiles(cwd, () => {
+    const refused = await fakeApp({ fileToolsReach: () => false }).tools.withFiles(cwd, 'claude-code', () => {
       ran += 1;
       return Promise.resolve({ content: [{ type: 'text' as const, text: 'Wrote index.html.' }] });
     });
@@ -157,7 +158,7 @@ describe("which Projects the file tools refuse", () => {
 
   it('name the one reason a write is refused, and send the agent to its own tools', async () => {
     const said = async (why: FileToolsRefusal): Promise<string> => {
-      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => why }).tools.withFiles(cwd, () => Promise.reject(new Error('ran')));
+      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => why }).tools.withFiles(cwd, 'claude-code', () => Promise.reject(new Error('ran')));
       return refused.content[0]?.text ?? '';
     };
     const inPlace = await said('in-place');
@@ -171,10 +172,21 @@ describe("which Projects the file tools refuse", () => {
     expect(await said('setup')).toContain('saved setup');
   });
 
+  it("send Claude Desktop in a chat to the person instead, since its own tools can't reach this Mac (ONL-3464)", async () => {
+    const said = async (kind: ClientKind): Promise<string> => {
+      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => 'in-place' }).tools.withFiles(cwd, kind, () => Promise.reject(new Error('ran')));
+      return refused.content[0]?.text ?? '';
+    };
+    const chat = await said('claude-desktop');
+    expect(chat).toContain('ask the person');
+    expect(chat).not.toContain('with your own tools');
+    expect(await said('claude-desktop-folder')).toContain('with your own tools');
+  });
+
   it('refuse a write once the Project stops being a plain page mid-session, and start nothing for it', async () => {
     let plain = true;
     const { tools, calls } = fakeApp({ fileToolsReach: () => plain });
-    const write = () => tools.withFiles(cwd, () => tools.afterSave(cwd, saved));
+    const write = () => tools.withFiles(cwd, 'claude-code', () => tools.afterSave(cwd, saved));
     expect(await write()).not.toMatchObject({ isError: true });
     plain = false;
     expect(await write()).toMatchObject({ isError: true });

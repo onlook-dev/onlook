@@ -141,6 +141,11 @@ describe('the connection file', () => {
     expect(JSON.parse(readFileSync(first.file, 'utf8'))).toMatchObject({ token: first.server.token, port: second.server.port });
   });
 
+  it('names the process serving it, so a bridge can tell Onlook is running before it sends the token', async () => {
+    const { file } = await start();
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toMatchObject({ pid: process.pid });
+  });
+
   it('a file whose token is not one Onlook made gets a new token', async () => {
     const root = mkdtempSync(join(tmpdir(), 'mcp-server-'));
     roots.push(root);
