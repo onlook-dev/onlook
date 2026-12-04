@@ -52,7 +52,7 @@ import {
   storedAppServerThread,
   storedClaudeSession,
 } from './sessions.js';
-import { resetProjectHarnessCache } from './project-harness.js';
+import { prefetchProjectHarness, resetProjectHarnessCache } from './project-harness.js';
 import { gcSweep, readImage, registerImage, resetImagesStore } from '../images/store.js';
 import { noteServerStart, noteServerStop } from '../server/user-stop.js';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
@@ -1140,6 +1140,7 @@ describe('a session writes its own tail, and every close has a limit (ONL-2254)'
     });
     await host.command({ type: 'session.start', cwd: live }, live);
     await host.command({ type: 'session.start', cwd: closingCwd }, closingCwd);
+    await prefetchProjectHarness(starting);
     const release = host.releaseWorkspace(closingCwd);
     const start = host.command({ type: 'session.start', cwd: starting }, starting);
 
