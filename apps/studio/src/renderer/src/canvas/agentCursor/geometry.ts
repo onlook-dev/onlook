@@ -22,6 +22,13 @@ export function targetOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined
   return { box: { x: node.x, y: node.y, width: node.width, height: node.height }, outer: outerBoxOf(node), isPage: isPage(node) };
 }
 
+/** Where a capture's flash shows: on the captured object, only while its page is the one shown. */
+export function shutterBoxOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined, nodeId: string): Box | null {
+  const node = doc?.nodes[nodeId];
+  if (doc === null || node === undefined || resolveNodePageId(doc, node) !== pageId) return null;
+  return outerBoxOf(node);
+}
+
 export function boxesOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined): Box[] {
   if (doc === null || pageId === undefined) return [];
   return nodesOnPage(doc, pageId).flatMap((node) => (node.kind === 'section' ? [] : [outerBoxOf(node)]));

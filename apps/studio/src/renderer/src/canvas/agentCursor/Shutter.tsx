@@ -1,8 +1,9 @@
 import { useCallback } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useStore as useFlowStore, ViewportPortal } from '@xyflow/react';
 import { LAYER } from '../../overlay/layers.js';
 import { useCanvasStore } from '../store.js';
-import { outerBoxOf } from './geometry.js';
+import { currentPageOf, shutterBoxOn } from './geometry.js';
 import { endShutter, useAgentCursorStore } from './store.js';
 
 const SHUTTER_MS = 400;
@@ -12,7 +13,9 @@ const RADIUS_PX = 6;
 /** A teal ring on the Frame a capture just answered for, fading out: the flash of a camera. Opacity only, so it stays under Reduce motion. */
 export function AgentShutter(): React.JSX.Element | null {
   const shutter = useAgentCursorStore((state) => state.shutter);
-  const node = useCanvasStore((state) => (shutter === null ? undefined : state.doc?.nodes[shutter.nodeId]));
+  const box = useCanvasStore(
+    useShallow((state) => (shutter === null || state.doc === null ? null : shutterBoxOn(state.doc, currentPageOf(state.doc, state.currentPageId), shutter.nodeId))),
+  );
   const zoom = useFlowStore((state) => state.transform[2]);
   const seq = shutter?.seq;
   const fade = useCallback(
@@ -29,8 +32,7 @@ export function AgentShutter(): React.JSX.Element | null {
     },
     [seq],
   );
-  if (shutter === null || node === undefined) return null;
-  const box = outerBoxOf(node);
+  if (shutter === null || box === null) return null;
   const scale = 1 / Math.max(zoom, 0.01);
   return (
     <ViewportPortal>
