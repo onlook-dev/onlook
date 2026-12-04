@@ -156,7 +156,7 @@ export function App({
             them for the project switcher, and unmounting with them takes Create
             PR off a screen where submitting lands in an unseen transcript
             (ONL-1935). */}
-        <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} />
+        <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} isExportOpen={isExportOpen} />
         <Dialog isOpen={githubOpen} onOpenChange={(open) => { if (!open) closeGithub(); }}
           purpose="form" width={SETTINGS_FLOW_WIDTH} maxHeight={SETTINGS_FLOW_HEIGHT} style={{ height: SETTINGS_FLOW_HEIGHT }} data-testid="github-status-dialog">
           {githubOpen && <GithubImportFlow entryPoint="topbar" onClose={closeGithub} onOpen={closeGithub} />}

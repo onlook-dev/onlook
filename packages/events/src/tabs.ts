@@ -41,8 +41,8 @@ export interface ChromeSlots {
   /** The band takes the screen's own ground and drops its divider, so onboarding reads as one surface (ONL-2625). */
   blendsIntoScreen?: true;
   tabsHidden?: true;
-  /** `rightStatus`, the dot on the chat-panel toggle, is absent while that panel is open (ONL-2455). */
-  rails?: { left: boolean; right: boolean; rightStatus?: TabStatus };
+  /** `rightStatus`, the dot on the chat-panel toggle, is absent while that panel is open (ONL-2455). `hasRight` is false where no chat runs, a Project shown in place with in-place-chat off, so the band draws no toggle for it (ONL-3462). */
+  rails?: { left: boolean; right: boolean; rightStatus?: TabStatus; hasRight?: false };
   /** Facts, not the derived pill state: `@studio/git-ui` depends on this package, so the chrome runs `pillStateOf` itself. */
   git?: {
     row?: GitSnapshotRow;

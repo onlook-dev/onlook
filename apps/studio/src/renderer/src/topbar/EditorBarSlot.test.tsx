@@ -9,6 +9,7 @@ import { useGitStatusStore } from '../git-status/store.js';
 import { installBridge } from '../testing/bridge.js';
 import { takeComplaints } from '../testing/dom.js';
 import { useWorkspaceStore } from '../workspace/store.js';
+import { seedFlags } from '../flags/store.js';
 
 const tabIdentity = { ...await import('../tabIdentity.js') };
 mock.module('../tabIdentity.js', () => ({ ...tabIdentity, TAB_ID: 'editor-bar-tab', isTabView: true }));
@@ -116,5 +117,53 @@ describe("main's rail orders", () => {
       forward({ tabId: 'editor-bar-tab', slot: 'rail', side: 'right', hidden: true });
     });
     expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: true });
+  });
+});
+
+describe('the chat panel in a Project shown in place (ONL-3462)', () => {
+  const IN_PLACE = {
+    workspacePath: PROJECT.path,
+    workspaceName: 'project',
+    branchName: 'main',
+    baseBranch: 'main',
+    sourceRepoName: 'project',
+    sourcePath: PROJECT.path,
+    sourceRepoRoot: PROJECT.path,
+    repoIdentity: 'id-project',
+    copiedEnvFiles: [],
+    placement: 'in-place' as const,
+  };
+
+  async function openInPlace(inPlaceChat: boolean, isExportOpen = false): Promise<void> {
+    seedFlags({ 'in-place-chat': inPlaceChat });
+    useCanvasStore.setState({ project: PROJECT });
+    useWorkspaceStore.setState({ workspace: IN_PLACE, session: { kind: 'open', workspacePath: PROJECT.path } });
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    await act(async () => {
+      root = createRoot(container!);
+      root.render(<EditorBarSlot onExitToProjects={ignore} onConnectGithub={ignore} isExportOpen={isExportOpen} />);
+    });
+  }
+
+  afterEach(async () => { await act(async () => { seedFlags(); }); });
+
+  it('offers no toggle and stays closed with in-place-chat off, since no chat runs there', async () => {
+    await openInPlace(false);
+    expect(useCanvasStore.getState().hiddenRails.right).toBe(true);
+    expect(pushes.at(-1)?.slots.rails).toMatchObject({ right: true, hasRight: false });
+    await act(async () => { useCanvasStore.getState().toggleChrome(); useCanvasStore.getState().toggleChrome(); });
+    expect(useCanvasStore.getState().hiddenRails.right).toBe(true);
+  });
+
+  it('stays open for the export panel it hosts, with in-place-chat off', async () => {
+    await openInPlace(false, true);
+    expect(useCanvasStore.getState().hiddenRails.right).toBe(false);
+  });
+
+  it('keeps the toggle and the open panel with in-place-chat on', async () => {
+    await openInPlace(true);
+    expect(useCanvasStore.getState().hiddenRails.right).toBe(false);
+    expect(pushes.at(-1)?.slots.rails).toStrictEqual({ left: true, right: false });
   });
 });
