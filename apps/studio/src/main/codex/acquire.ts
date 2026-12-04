@@ -8,6 +8,7 @@ import { CODEX_VERSION, codexInstallRoot, codexPlatformTag } from './paths.js';
 import { hostPlatform, isWindows, systemExecutable } from '../env/platform.js';
 import { APP_ENV, startChild } from '../env/child.js';
 import { messageOf } from '../errors/message.js';
+import { withDeadline } from '../../lib/with-deadline.js';
 
 /** Absolute: a `tar` shadowed on PATH would unpack the tree Studio then executes. */
 const TAR = isWindows()
@@ -273,16 +274,7 @@ async function download(
 
 /** Awaited, so the socket is gone before the staging tree is; a body that never finishes cancelling gives up its turn instead. */
 async function releaseBody(reader: { cancel: () => Promise<void> }): Promise<void> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const giveUp = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, BODY_RELEASE_MS);
-    timer.unref?.();
-  });
-  try {
-    await Promise.race([reader.cancel().catch(() => undefined), giveUp]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+  await withDeadline(reader.cancel().catch(() => undefined), BODY_RELEASE_MS, () => undefined, { unref: true });
 }
 
 async function untar(archive: string, into: string, timeoutMs = UNPACK_TIMEOUT_MS): Promise<void> {

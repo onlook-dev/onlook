@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { artifactPageUrl, type ArtifactNode, type ArtifactTextPrepareRequest, type ArtifactTextPrepareResult, type ArtifactTextSaveRequest, type ArtifactTextSaveResult, type ArtifactTextTarget } from '@studio/events';
+import { withDeadline } from '../../lib/with-deadline.js';
 import type { ArtifactFileBundle, ArtifactStore } from './adapter.js';
 import { validArtifactBundle } from './files.js';
 import { artifactPrivacyIssues } from './privacy.js';
@@ -26,10 +27,7 @@ interface Prepared {
 }
 
 async function bounded<Result>(operation: Promise<Result>): Promise<Result> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([operation, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('artifact text deadline')), 1000); })]);
-  } finally { clearTimeout(timer); }
+  return withDeadline(operation, 1000, () => { throw new Error('artifact text deadline'); });
 }
 
 function requestValid(request: ArtifactTextPrepareRequest): boolean {
