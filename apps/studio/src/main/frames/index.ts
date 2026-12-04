@@ -34,6 +34,7 @@ export function registerFrameHandlers(): void {
   handle(IPC_INVOKE.artifactSnapshot, (event, request) => snapshot(event.sender, request));
   handle(IPC_INVOKE.frameIdle, async (event, req: FrameIdleRequest): Promise<FrameIdleResult> => {
     if (!Number.isInteger(req?.webContentsId) || typeof req?.idle !== 'boolean' ||
+      (req.requestId !== undefined && (!Number.isSafeInteger(req.requestId) || req.requestId < 0)) ||
       (req.moving !== undefined && typeof req.moving !== 'boolean') ||
       (req.pictureRevision !== undefined && (!Number.isSafeInteger(req.pictureRevision) || req.pictureRevision < 0)) ||
       (req.seen !== undefined && typeof req.seen !== 'boolean')) return { paused: false };
@@ -41,7 +42,7 @@ export function registerFrameHandlers(): void {
     if (!guest || guest.isDestroyed() || guest.getType() !== 'webview' || guest.hostWebContents !== event.sender) return { paused: false };
     const activity = activityFor(guest);
     try {
-      return await activity.setIdle(req.idle, req.moving, req.seen, req.pictureRevision ?? 0);
+      return await activity.setIdle(req.idle, req.moving, req.seen, req.pictureRevision ?? 0, req.requestId);
     } catch {
       return activity.snapshot(req.pictureRevision ?? 0);
     }

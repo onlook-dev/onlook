@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { WebviewTag } from 'electron';
+import type { FrameIdleResult } from '@studio/events';
 import { bindGuestReady } from './guestReady.js';
 import { ignoreRefusal } from '../../refusal.js';
 import { useCameraMotion } from '../cameraMotion.js';
@@ -8,8 +9,14 @@ import { studio } from '../../bridge.js';
 import type { FrameLoadPhase } from './frameLoad.js';
 import { idlePictureAfter, idlePictureValue, idlePictureWaitLeft, NO_IDLE_PICTURE, type IdlePicture, type IdlePictureEvent } from './idlePicture.js';
 
-/** One poll of the Frame's activity: `revision` owns each answer, and a torn-down effect cancels the run (ONL-3414). */
-type ActivityRun = { phase: 'running' | 'cancelled'; revision: number; timer?: ReturnType<typeof setTimeout> };
+type ActivityRun = { phase: 'running' | 'cancelled'; revision: number; requestId: number; timer?: ReturnType<typeof setTimeout> };
+
+let activityRequests = 0;
+
+function nextActivityRequest(): number {
+  activityRequests += 1;
+  return activityRequests;
+}
 
 export interface FrameIdleFacts {
   readonly idle: boolean;
@@ -68,23 +75,19 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
   useEffect(() => {
     const guest = ref.current;
     if (!guest || !studio()?.frameIdle) return;
-    const run: ActivityRun = { phase: 'running', revision: 0 };
+    const run: ActivityRun = { phase: 'running', revision: 0, requestId: 0 };
     const owns = (revision: number): boolean => run.phase === 'running' && run.revision === revision;
-    const schedule = (delay: number): void => {
+    const schedule = (delay: number, next: () => Promise<void>): void => {
       clearTimeout(run.timer);
-      if (run.phase === 'running') run.timer = setTimeout(() => { void request(); }, delay);
+      if (run.phase === 'running') run.timer = setTimeout(() => { void next(); }, delay);
     };
-    const request = async (): Promise<void> => {
+    const apply = async (result: FrameIdleResult): Promise<void> => {
+      if (run.phase !== 'running') return;
       const revision = ++run.revision;
-      const staged = picture.current;
+      clearTimeout(run.timer);
+      if (useCameraMotion.getState().moving) return;
       try {
-        const held = acknowledged.current;
         const webContentsId = guest.getWebContentsId();
-        const pictureRevision = held?.guest === guest && held.webContentsId === webContentsId && held.key === pictureKey && held.picture === staged ? held.revision : 0;
-        const result = await studio().frameIdle({ webContentsId, idle, moving: useCameraMotion.getState().moving, seen, pictureRevision });
-        if (!owns(revision) || picture.current !== staged || useCameraMotion.getState().moving) return;
-        let soonest = result.paused !== idle ? (idle ? 5000 : 1000) : undefined;
-        // A pause with no picture of its own keeps the one it has: dropping a cover is the wake's job, after paint.
         if (result.paused) {
           if (result.thumbnail !== undefined) {
             const applied = transition({ kind: 'captured', key: pictureKey, value: result.thumbnail });
@@ -95,30 +98,53 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
           // A load on its way answers for itself, so the only look this phase schedules is the one its wait ends on.
           if (woken.phase === 'waking') {
             const left = idlePictureWaitLeft(woken, Date.now()) ?? 0;
-            soonest = Math.min(soonest ?? left, left);
+            schedule(left, () => apply(result));
           }
           if (woken.phase === 'waiting-paint') {
             const painted = studio().framePicture === undefined || await studio().framePicture({ webContentsId: guest.getWebContentsId(), afterPaint: true }) !== null;
             if (!owns(revision) || picture.current !== woken) return;
-            // The slower idle retry cannot take this one's place, or a picture waiting on paint stays up for its delay.
-            if (transition(painted ? { kind: 'painted' } : { kind: 'paint-missing', now: Date.now() }).phase === 'waiting-paint') soonest = Math.min(soonest ?? 250, 250);
+            if (transition(painted ? { kind: 'painted' } : { kind: 'paint-missing', now: Date.now() }).phase === 'waiting-paint') schedule(250, () => apply(result));
           }
         }
-        if (soonest !== undefined) schedule(soonest);
       } catch (error) {
         ignoreRefusal('canvas', 'frame activity')(error);
         if (!owns(revision)) return;
-        // A refusal is no answer either, so a picture already on the wake's clock runs its wait down (ONL-3414).
-        transition({ kind: 'paint-missing', now: Date.now() });
-        schedule(idle ? 5000 : 1000);
+        const next = transition({ kind: 'paint-missing', now: Date.now() });
+        if (idlePictureWaitLeft(next, Date.now()) !== undefined) schedule(250, () => apply(result));
+      }
+    };
+    const request = async (): Promise<void> => {
+      if (run.phase !== 'running') return;
+      const revision = ++run.revision;
+      const requestId = nextActivityRequest();
+      run.requestId = requestId;
+      const staged = picture.current;
+      try {
+        const held = acknowledged.current;
+        const webContentsId = guest.getWebContentsId();
+        const pictureRevision = held?.guest === guest && held.webContentsId === webContentsId && held.key === pictureKey && held.picture === staged ? held.revision : 0;
+        const result = await studio().frameIdle({ webContentsId, requestId, idle, moving: useCameraMotion.getState().moving, seen, pictureRevision });
+        if (owns(revision) && picture.current === staged) await apply(result);
+      } catch (error) {
+        ignoreRefusal('canvas', 'frame activity')(error);
+        if (!owns(revision)) return;
+        const next = transition({ kind: 'paint-missing', now: Date.now() });
+        const left = idlePictureWaitLeft(next, Date.now());
+        if (left !== undefined) schedule(left, () => apply({ paused: false }));
       }
     };
     const ready = (): void => {
+      if (run.phase !== 'running') return;
       run.revision += 1;
       clearTimeout(run.timer);
-      if (idle && !useCameraMotion.getState().moving) schedule(750);
+      run.requestId = 0;
+      if (idle && !useCameraMotion.getState().moving) schedule(750, request);
       else void request();
     };
+    const unlisten = studio().onFrameIdleChanged?.(state => {
+      if (run.phase !== 'running' || state.requestId !== run.requestId || state.webContentsId !== guest.getWebContentsId()) return;
+      void apply(state);
+    });
     const unbind = bindGuestReady(guest, ready);
     const unsubscribe = useCameraMotion.subscribe((state, previous) => {
       if (state.moving !== previous.moving) ready();
@@ -127,6 +153,7 @@ export function useFrameIdle(ref: RefObject<WebviewTag | null>, { idle, instance
       run.phase = 'cancelled';
       unbind();
       unsubscribe();
+      unlisten?.();
       clearTimeout(run.timer);
     };
   }, [ref, idle, seen, instance, hasGuest, pictureKey, loadPhase, transition]);
