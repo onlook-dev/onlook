@@ -85,3 +85,25 @@ export function resetTabSignals(): void {
   onBackgroundTab = undefined;
   onSettings = undefined;
 }
+
+let onPersonSwitched: (() => void) | undefined;
+
+/** The front tab changed by anything but an agent: a press, a chord, a new or closed tab. An agent's background open that gives the tab back within the same turn reads as no change to whoever checks after it. */
+export function observePersonSwitchingTab(observer: (() => void) | undefined): void {
+  onPersonSwitched = observer;
+}
+
+export function notePersonSwitchedTab(): void {
+  onPersonSwitched?.();
+}
+
+let onAgentBrought: (() => void) | undefined;
+
+/** An agent's reveal brought a tab to the front. */
+export function observeAgentBringingTab(observer: (() => void) | undefined): void {
+  onAgentBrought = observer;
+}
+
+export function noteAgentBroughtTab(): void {
+  onAgentBrought?.();
+}

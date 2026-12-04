@@ -1,4 +1,8 @@
 {
+  "canvas.follow.following": "Following {name}",
+  "canvas.follow.followingYourAgent": "Following your agent",
+  "canvas.follow.follow": "Follow {name}",
+  "canvas.follow.followYourAgent": "Follow your agent",
   "canvas.toolbar.label": "Canvas tools",
   "canvas.tools.label": "Canvas tool",
   "canvas.tool.select": "Select",
@@ -20,7 +24,6 @@
   "canvas.run.preview.start": "Run your app",
   "canvas.run.preview.start.everywhere": "Run your app\nin every browser",
   "canvas.run.preview.stop": "Stop your app",
-  "canvas.run.preview.ownServer": "Your agent runs this app's server\nOnlook shows what it serves",
   "canvas.tool.text.sample": "Inspiration",
   "canvas.tool.image.sample": "Screenshot.png",
   "canvas.tool.text": "Text",
@@ -119,5 +122,6 @@
   "canvas.node.menu.moveToPage": "Move to page",
   "canvas.node.menu.delete": "Delete",
   "canvas.reload.one": "Frame reloaded",
-  "canvas.reload.many": "{count} Frames reloaded"
+  "canvas.reload.many": "{count} Frames reloaded",
+  "canvas.agentEmote.yourAgent": "Your agent"
 }

@@ -8,7 +8,7 @@ const cwd = '/projects/blank/page';
 function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
   let port: number | undefined;
   const frames: BlankFrame[] = [];
-  const calls = { starts: 0, frames: 0, creates: [] as Record<string, string>[], asked: [] as (number | undefined)[] };
+  const calls = { starts: 0, frames: 0, creates: [] as Record<string, string>[], asked: [] as (number | undefined)[], order: [] as string[] };
   const deps: BlankProjectDeps = {
     project: () => ({ repoIdentity: 'onlook-blank/abc123', name: 'Page' }),
     starter: () => ({ portFor: () => port, isPresent: () => true }),
@@ -26,6 +26,7 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
     },
     addFrame: async (_cwd, frame) => {
       calls.frames += 1;
+      calls.order.push('frame');
       await Promise.resolve();
       const id = `frame-${String(calls.frames)}`;
       frames.push({ id, homeUrl: frame.url });
@@ -42,6 +43,10 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
     },
     reachFor: () => '',
     servesPlainFolder: () => false,
+    hidePanels: (path) => {
+      calls.order.push(`hide ${path}`);
+      return Promise.resolve(true);
+    },
     firstPaintLimitMs: 0,
     turnLimitMs: 20,
     ...overrides,
@@ -233,6 +238,20 @@ describe('create_project', () => {
       await tools.createProject(asked, page, 'claude-code');
     }
     expect(names).toEqual(['Daylight', 'Acme Store', 'Café', 'Re: Pricing', 'Q3: Launch Plan', 'Daylight - a', 'Mid-Century Modern', 'Hello —World']);
+  });
+
+  it('closes the side panels before the first Frame goes up when asked, and says so (ONL-3492)', async () => {
+    const { tools, calls } = fakeApp();
+    const reply = await tools.createProject('Page', page, 'claude-code', { hidePanels: true });
+    expect(calls.order).toEqual([`hide ${cwd}`, 'frame']);
+    expect(reply.content[0]!.text).toContain('side panels');
+  });
+
+  it('leaves the side panels as they are when not asked (ONL-3492)', async () => {
+    const { tools, calls } = fakeApp();
+    const reply = await tools.createProject('Page', page, 'claude-code');
+    expect(calls.order).toEqual(['frame']);
+    expect(reply.content[0]!.text).not.toContain('side panels');
   });
 
   it('writes the files under the names it checked, and shows the page', async () => {

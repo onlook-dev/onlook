@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, test } from 'bun:test';
 import type { WebContents } from 'electron';
 import { IPC_SEND, type CaptureGeometry, type CaptureViewAnswer, type CaptureViewRequest } from '@studio/events';
-import { captureViewPort, imageRepeatsRows, MOVED_SHOOT_LIMIT_MS, PAINT_RETRY_MS, undrawnRetryMs, withCaptureView, type CaptureViewDeps, type CaptureViewPort, type Judged, type RevealFacts, type TabFreeze } from './capture-view.js';
+import { captureViewPort, HIDDEN_SHOOT_LIMIT_MS, imageRepeatsRows, MOVED_SHOOT_LIMIT_MS, PAINT_RETRY_MS, undrawnRetryMs, withCaptureView, type CaptureViewDeps, type CaptureViewPort, type Judged, type RevealFacts, type TabFreeze } from './capture-view.js';
 import { fromSubframe } from '../tabs/test-support.js';
 
 const TAB = { width: 1200, height: 500 };
@@ -17,7 +17,7 @@ type Reply = (CaptureViewAnswer extends infer A ? A extends CaptureViewAnswer ? 
 
 let nextPortId = 0;
 
-function fakePort(replies: Partial<Record<Step, Reply>>, log: string[] = [], frozen: () => Promise<TabFreeze> = async () => ({ state: 'held', lift: () => log.push('unfreeze') })): CaptureViewPort & { log: string[]; ids: number[] } {
+function fakePort(replies: Partial<Record<Step, Reply>>, log: string[] = [], frozen: () => Promise<TabFreeze> = async () => ({ state: 'held', lift: () => log.push('unfreeze') }), drawsHidden = false): CaptureViewPort & { log: string[]; ids: number[] } {
   nextPortId += 1;
   const ids: number[] = [];
   return {
@@ -37,6 +37,7 @@ function fakePort(replies: Partial<Record<Step, Reply>>, log: string[] = [], fro
     warm: async () => {
       log.push('warm');
     },
+    drawsHidden: () => drawsHidden,
   };
 }
 
@@ -275,12 +276,56 @@ describe('withCaptureView', () => {
     expect(port.log).toContain('restore');
   });
 
-  test('a hidden tab is warmed before each capture, never frozen, and named when it stays short', async () => {
-    const port = fakePort({ check: { state: 'needs-move', geometry: geometry(0.9, true) }, move: { state: 'moved', geometry: geometry(0.6, true) } });
+  test('a hidden tab main keeps drawing is warmed before each capture, never frozen, and named when it stays short', async () => {
+    const port = fakePort({ check: { state: 'needs-move', geometry: geometry(0.9, true) }, move: { state: 'moved', geometry: geometry(0.6, true) } }, [], undefined, true);
     const shot = shots('short');
     expect(await withCaptureView(port, 'f', shot.attempt, shot.judge, clock())).toEqual({ value: 'short', refusal: { kind: 'not-whole', why: 'hidden-tab' } });
     expect(port.log).not.toContain('freeze');
     expect(port.log.filter((step) => step === 'warm').length).toBe(shot.count());
+  });
+
+  test('a view that is not drawing is never moved, and a frame it would have to move is refused as not drawing', async () => {
+    const port = fakePort({ check: { state: 'needs-move', geometry: geometry(0.9, true) }, move: { state: 'moved', geometry: geometry(0.6, true) } });
+    const shot = shots('whole');
+    expect(await withCaptureView(port, 'f', shot.attempt, shot.judge, clock())).toEqual({ refusal: { kind: 'not-drawing' } });
+    expect(port.log).toEqual(['check']);
+    expect(shot.count()).toBe(0);
+  });
+
+  test('a view that is not drawing still captures a frame already in place', async () => {
+    const port = fakePort({ check: { state: 'in-place', geometry: geometry(0.3, true) } });
+    const shot = shots('whole');
+    expect(await withCaptureView(port, 'f', shot.attempt, shot.judge, clock())).toEqual({ value: 'whole' });
+    expect(port.log).toEqual(['check']);
+  });
+
+  test('a frame in place in a view that is not drawing is refused as not drawing when its capture never answers', async () => {
+    const port = fakePort({ check: { state: 'in-place', geometry: geometry(0.3, true) } });
+    const deps = clock();
+    const facts: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null };
+    expect(await withCaptureView(port, 'f', () => new Promise<Judged>(() => undefined), (value) => value, deps, facts)).toEqual({ refusal: { kind: 'not-drawing' } });
+    expect(deps.bounds).toEqual([HIDDEN_SHOOT_LIMIT_MS]);
+    expect(facts.stalledStep).toBe('capture');
+  });
+
+  for (const outcome of ['undrawn', 'short'] as const) {
+    test(`a frame in place in a view that is not drawing is refused as not drawing, not retried, when its capture comes back ${outcome}`, async () => {
+      const port = fakePort({ check: { state: 'in-place', geometry: geometry(0.3, true) } });
+      let taken = 0;
+      const capture = async (): Promise<Judged> => {
+        taken += 1;
+        if (outcome === 'undrawn') throw new Error('Failed to capture page: UnknownVizError');
+        return 'short';
+      };
+      expect(await withCaptureView(port, 'f', capture, (value) => value, clock())).toEqual({ refusal: { kind: 'not-drawing' } });
+      expect(taken).toBe(1);
+    });
+  }
+
+  test('any other capture error in a view that is not drawing fails as it is', async () => {
+    const port = fakePort({ check: { state: 'in-place', geometry: geometry(0.3, true) } });
+    const failing = withCaptureView(port, 'f', () => Promise.reject(new Error('the page is gone')), () => 'final', clock());
+    expect(await failing.catch((error: unknown) => String(error))).toContain('the page is gone');
   });
 
   test('the person mid-gesture refuses the capture as busy without capturing', async () => {

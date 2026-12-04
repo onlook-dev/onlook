@@ -3,8 +3,11 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { seedFlags } from '../flags/store.js';
 import { useSettingsStore } from '../settings/store.js';
+import { receivePresence, resetAgentCursor, useAgentCursorStore } from './agentCursor/store.js';
 import type {
   InlineDismissMethod,
+  OutsideAgentFollowChange,
+  OutsideAgentPresence,
   ArtifactPreviewRequest,
   ArtifactPreviewResult,
   ArtifactSummary,
@@ -3703,6 +3706,30 @@ describe('hiddenRails (ONL-2236)', () => {
     expect(useCanvasStore.getState().hiddenRails).toEqual({ left: false, right: true });
   });
 
+  it('setting a rail flips it only when it is not already where it was asked to be (ONL-3492)', () => {
+    useCanvasStore.setState({ mode: 'design', hiddenRails: { left: false, right: true } });
+    useCanvasStore.getState().setRail('left', true);
+    useCanvasStore.getState().setRail('right', true);
+    expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: true });
+    useCanvasStore.getState().setRail('left', true);
+    expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: true });
+    useCanvasStore.getState().setRail('right', false);
+    expect(useCanvasStore.getState().hiddenRails).toEqual({ left: true, right: false });
+  });
+
+  it('setting a rail in Preview holds in Design too, so the order outlives the mode (ONL-3492)', () => {
+    useCanvasStore.setState({ mode: 'design', hiddenRails: { left: false, right: false } });
+    useCanvasStore.getState().setMode('interact');
+    useCanvasStore.getState().toggleRail('right');
+    useCanvasStore.getState().setRail('right', true);
+    useCanvasStore.getState().setRail('left', true);
+    const preview = useCanvasStore.getState();
+    expect([isRailHidden(preview, 'left'), isRailHidden(preview, 'right')]).toEqual([true, true]);
+    useCanvasStore.getState().setMode('design');
+    const design = useCanvasStore.getState();
+    expect([isRailHidden(design, 'left'), isRailHidden(design, 'right')]).toEqual([true, true]);
+  });
+
   it('hiding both rails by hand is a panel statement, never the chord', () => {
     useCanvasStore.getState().toggleRail('left');
     useCanvasStore.getState().toggleRail('right');
@@ -6603,6 +6630,36 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
       { docId: DOC_ID, pageId: 'pg_a' },
       { docId: DOC_ID, pageId: 'pg_b' },
     ]);
+  });
+
+  it("a page the person picks ends following an outside agent; a page following picks does not", async () => {
+    await connect(
+      pagedDoc([
+        textNode('a1', { pageId: 'pg_a', order: 0 }),
+        textNode('b1', { pageId: 'pg_b', order: 1 }),
+      ]),
+    );
+    const sent: OutsideAgentFollowChange[] = [];
+    Object.defineProperty(globalThis, 'window', {
+      value: { studio: { telemetryEvent: () => undefined, outsideAgentFollow: (change: OutsideAgentFollowChange) => sent.push(change) } },
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const followedOn: OutsideAgentPresence = { agent: 'codex', move: 1, target: { nodeId: 'b1' }, parked: false, say: null, working: false, fit: 0 };
+      receivePresence({ docId: DOC_ID, presence: followedOn, following: true, intent: useAgentCursorStore.getState().intent });
+      useCanvasStore.getState().setCurrentPage('pg_b', 'follow');
+      expect(useAgentCursorStore.getState().following).toBe(true);
+      for (const method of ['click', 'history'] as const) {
+        receivePresence({ docId: DOC_ID, presence: followedOn, following: true, intent: useAgentCursorStore.getState().intent });
+        useCanvasStore.getState().setCurrentPage(pageOf() === 'pg_a' ? 'pg_b' : 'pg_a', method);
+        expect(useAgentCursorStore.getState().following).toBe(false);
+      }
+      expect(sent).toEqual([{ docId: DOC_ID, intent: 1, following: false, why: 'page' }, { docId: DOC_ID, intent: 2, following: false, why: 'page' }]);
+    } finally {
+      resetAgentCursor();
+      Reflect.deleteProperty(globalThis, 'window');
+    }
   });
 
   it('drops the selection, which on return would be a surprise rather than a memory', async () => {

@@ -181,6 +181,8 @@ export type PickerToGuest =
   | { type: 'devThrow'; generation: number }
   | { type: 'clearSelections'; generation: number }
   | { type: 'removeSelection'; id: string; generation: number }
+  /** An outside agent's element, outlined apart from the person's selections; null takes it down. */
+  | { type: 'agentOutline'; outline: { selector: string; ink: string } | null; generation: number }
   | {
       type: 'seedSelections';
       selections: ElementSelectionSeed[];

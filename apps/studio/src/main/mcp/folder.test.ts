@@ -267,8 +267,14 @@ describe('servingWords (ONL-3462)', () => {
     expect(words).not.toContain("Onlook's own copy");
   });
 
-  test('a folder shown in place keeps its own lines', () => {
+  test('a folder shown in place that runs its own server says there is no Start for the person to press', () => {
     expect(servingWords({ kind: 'in-place', isPlain: false }).join(' ')).toContain('no Start for the person to press');
+  });
+
+  test('a plain folder Onlook serves itself says the person can stop and start that server', () => {
+    const words = servingWords({ kind: 'in-place', isPlain: true, served: { url: 'http://localhost:4100', frameId: 'f1', made: true } }).join(' ');
+    expect(words).toContain('Stop');
+    expect(words).not.toContain('no Start for the person to press');
   });
 
   test('a folder shown in place offers Project Chat only where the Onlook Agent runs there', () => {

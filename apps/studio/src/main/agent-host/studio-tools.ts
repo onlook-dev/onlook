@@ -556,6 +556,7 @@ const MISS_WORDS: Record<PictureMiss, string> = {
   'internal-error': 'the frame could not be captured',
   'fresh-cancelled': 'the frame or the canvas page changed during the capture',
   'fresh-busy': 'other captures in this project were still running',
+  'not-drawing': 'Onlook is not drawing the frame right now',
 };
 
 function targetOf(ask: PictureAsk): PictureTarget {

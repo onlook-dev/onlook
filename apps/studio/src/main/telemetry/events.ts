@@ -43,6 +43,7 @@ import type {
   FoundUsOption,
   OnboardingImportChoice,
   OnboardingScreen,
+  OutsideAgentClientKind,
   RendererTelemetryEventMap,
   RendererTelemetryEventName,
 } from '@studio/events';
@@ -112,11 +113,15 @@ export type DeadEndErrorClass = ActivationErrorClass;
 
 export type CpuFamily = 'apple-m1' | 'apple-m2' | 'apple-m3' | 'apple-m4' | 'apple-other' | 'intel' | 'other';
 
-export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy';
+export type FrameCaptureFailure = 'none' | 'project-closed' | 'off-page' | 'missing-page' | 'timeout' | 'page-changed' | 'viewport-changed' | 'incomplete-image' | 'view-busy' | 'view-late' | 'compositor-error' | 'capture-error' | 'internal-error' | 'fresh-cancelled' | 'fresh-busy' | 'not-drawing';
+
+export type FrameNotDrawing = 'none' | 'minimized' | 'background-tab' | 'off-screen';
 
 export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
-export type OutsideAgentClientKind = 'claude-code' | 'codex' | 'claude-desktop' | 'gemini' | 'other';
+export type { OutsideAgentClientKind } from '@studio/events';
+
+export type OutsideAgentClientApp = 'vscode' | 'zed';
 
 export type OutsideAgentTool =
   | 'get_onlook_guide'
@@ -132,6 +137,7 @@ export type OutsideAgentTool =
   | 'edit_project_file'
   | 'delete_project_file'
   | 'resize_frame'
+  | 'emote'
   | 'set_frame_url'
   | 'list_frames'
   | 'list_pages'
@@ -156,7 +162,11 @@ export type OutsideAgentTool =
   | 'read_frame'
   | 'capture_frame'
   | 'undo_canvas'
-  | 'redo_canvas';
+  | 'redo_canvas'
+  | 'point_at'
+  | 'park_cursor'
+  | 'show_frame'
+  | 'get_view';
 
 export interface WorkspaceTelemetryProperties {
   project_id: string;
@@ -406,7 +416,7 @@ export interface TelemetryEventMap {
     duration_ms?: number;
   };
 
-  /** A recovery, not an activation, so it stays out of `project_created`, which the activation funnel is built on. `project_id`, `origin` and `completed_by` are absent for a refusal that never resolved an identity (ONL-2522). */
+  /** A recovery, not an activation, so it stays out of `project_created`, which the activation funnel is built on; a folder an outside agent opens that Onlook held no record of sends both (ONL-3465). `project_id`, `origin` and `completed_by` are absent for a refusal that never resolved an identity (ONL-2522). */
   project_imported: {
     project_id?: string;
     origin?: WorkspaceOrigin;
@@ -1137,12 +1147,16 @@ export interface TelemetryEventMap {
     undrawn_attempts: number;
     /** From the first capture under the moved view to the last one's end, waits included. */
     paint_ms: number;
+    /** Why Chromium was not drawing the Frame's view, whether or not a fresh page then stood in (ONL-3479). */
+    not_drawing: FrameNotDrawing;
   };
 
   process_gone: ProcessGone;
 
   outside_agent_connected: {
     client_kind: OutsideAgentClientKind;
+    /** Only on `other`, for the editors `appOf` knows (ONL-3465). */
+    client_app?: OutsideAgentClientApp;
   };
 
   outside_agent_tool_called: {
@@ -1288,6 +1302,12 @@ export interface TelemetryEventMap {
   discover_cta_shown: Record<string, never>;
 
   discover_cta_resolved: Forwarded<'discover_cta_resolved'>;
+
+  outside_agent_setup_step: Forwarded<'outside_agent_setup_step'>;
+
+  agent_setup_card_shown: Record<string, never>;
+
+  agent_setup_card_resolved: Forwarded<'agent_setup_card_resolved'>;
 
   publish_triggered: {
     project_id: string;

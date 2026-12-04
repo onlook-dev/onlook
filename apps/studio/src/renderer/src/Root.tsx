@@ -27,7 +27,7 @@ import { primeProjects } from './projects/store.js';
 import { primeArtifactListing } from './canvas/artifact/listing.js';
 import { ReportDialog } from './report/ReportDialog.js';
 import { SettingsDialog } from './settings/SettingsDialog.js';
-import { openSettings } from './settings/settingsDialogStore.js';
+import { openSettings, useSettingsDialogStore } from './settings/settingsDialogStore.js';
 import { primeSettings, useSettingsStore } from './settings/store.js';
 import { ConsentGate } from './telemetry/Consent.js';
 import { noteGitStatusAssignment, primeGitStatus, watchOpenWorktree } from './git-status/store.js';
@@ -134,6 +134,13 @@ export function Root(): React.JSX.Element {
     };
     take();
     return studio().onSettingsOpen(take);
+  }, []);
+
+  useEffect(() => {
+    studio().settingsShown(useSettingsDialogStore.getState().isOpen);
+    return useSettingsDialogStore.subscribe((state, before) => {
+      if (state.isOpen !== before.isOpen) studio().settingsShown(state.isOpen);
+    });
   }, []);
 
   useEffect(() => studio().onHelpAction((action) => chooseHelp(action, 'menu')), []);

@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { MAX_PROJECT_TABS, workspaceDisplayName } from '@studio/events';
+import { AGENT_FEELINGS, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
 import { DETACHED_CANVAS_SINKS, noCanvas } from '../agent-host/canvas-tools.js';
 import { canvasHistorySinks } from '../agent-host/canvas-history-sinks.js';
 import { studioToolDefinitions, type StudioToolSinks } from '../agent-host/studio-tools.js';
@@ -43,11 +43,15 @@ import { importWorktreeAt } from '../workspace/import.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder } from '../workspace/store.js';
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
+import { playEmote } from './emote.js';
 import { prepareFolder } from './folder.js';
+import { hidePanelsIn, openProject } from './open-project.js';
 import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind } from './clients.js';
+import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
+import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
 
 const logger = log('mcp');
@@ -67,6 +71,10 @@ type ToolOutcome = 'ok' | 'error';
 
 export interface ToolHooks {
   called: (tool: OfferedToolName, outcome: ToolOutcome) => void;
+  /** Who is calling, for the band. */
+  agent: OutsideAgentName | null;
+  /** The calling session's cursor. */
+  seat: string;
 }
 
 function resolveProject(path: string): string | undefined {
@@ -112,13 +120,21 @@ function tabCapText(): string {
   );
 }
 
+/** Its tab is open with its canvas loaded: working there changes nothing on the person's screen. */
+async function isWarm(cwd: string): Promise<boolean> {
+  return openTabFor(cwd) !== undefined && (await canvasPagedSnapshotFor(cwd)).doc !== null;
+}
+
+const PERSON_OPENING = "The person is opening another tab in Onlook, so Onlook did not bring this Project's tab to the front. Try again once their tab has opened.";
+
 async function ensureOpen(cwd: string): Promise<{ ok: true; opened: boolean } | { ok: false; reason: string }> {
-  if (openTabFor(cwd) !== undefined && (await canvasPagedSnapshotFor(cwd)).doc !== null) return { ok: true, opened: false };
+  if (await isWarm(cwd)) return { ok: true, opened: false };
   const record = knownProject(cwd);
   if (record === undefined) return { ok: false, reason: 'Onlook has no Project at that path.' };
   const host = tabHost();
   if (host === undefined) return { ok: false, reason: 'Onlook has no window.' };
   if (host.tabForWorkspace(cwd) === undefined && host.isAtProjectLimit()) return { ok: false, reason: tabCapText() };
+  if (host.holdsAgentReveals()) return { ok: false, reason: PERSON_OPENING };
   if (!host.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName })) {
     return { ok: false, reason: 'Onlook could not open a tab for that Project; it may be being removed.' };
   }
@@ -138,7 +154,7 @@ function forOutsideAgent<T extends FrameReading>(frames: T[]): T[] {
 
 const refused = (what: string) => () => Promise.resolve({ ok: false as const, reason: `${what} is not offered to outside agents.` });
 
-function sinksFor(cwd: string): StudioToolSinks {
+function sinksFor(cwd: string, made: (nodeId: string) => void): StudioToolSinks {
   const repoIdentity = knownProject(cwd)?.repoIdentity ?? '';
   const framesNow = async (): Promise<FrameReading[]> => forOutsideAgent(await listAgentFrames(cwd, repoIdentity));
   return {
@@ -159,14 +175,18 @@ function sinksFor(cwd: string): StudioToolSinks {
     onReorderPage: (request) => applyAgentReorderPage(cwd, request),
     onDeletePage: (request) => applyAgentDeletePage(cwd, request),
     onMoveNodesToPage: (request) => applyAgentMoveNodesToPage(cwd, request, repoIdentity),
-    onCreateFrame: ({ words: _words, quote: _quote, ...request }) => applyAgentCreateFrame(cwd, request),
+    onCreateFrame: ({ words: _words, quote: _quote, ...request }) => applyAgentCreateFrame(cwd, request).then(madeOne(made)),
     onClearFrameQuote: noCanvas,
     onMoveFrame: ({ quote: _quote, ...request }) => applyAgentMoveFrame(cwd, request),
     onMoveFrames: (request) => applyAgentMoveFrames(cwd, request),
-    onDuplicateFrames: ({ words: _words, ...request }) => applyAgentDuplicateFrames(cwd, request),
+    onDuplicateFrames: ({ words: _words, ...request }) =>
+      applyAgentDuplicateFrames(cwd, request).then((outcome) => {
+        if (outcome.ok && outcome.nodes[0] !== undefined) made(outcome.nodes[0].id);
+        return outcome;
+      }),
     onRenameFrame: (request) => applyAgentRenameFrame(cwd, request),
     onReorderFrame: (request) => applyAgentReorderFrame(cwd, request),
-    onCreateText: (request) => applyAgentCreateText(cwd, request),
+    onCreateText: (request) => applyAgentCreateText(cwd, request).then(madeOne(made)),
     onSetText: (request) => applyAgentSetText(cwd, request),
     onCreateImage: (request) => {
       const inside = imageInsideProject(cwd, request.path);
@@ -176,7 +196,7 @@ function sinksFor(cwd: string): StudioToolSinks {
           reason: `Onlook puts a picture on the canvas only from a file inside this Project (${cwd}). Copy the image into the Project's folder first, then pass that path.`,
         });
       }
-      return applyAgentCreateImage(cwd, { ...request, path: inside });
+      return applyAgentCreateImage(cwd, { ...request, path: inside }).then(madeOne(made));
     },
     onRemoveFrame: async (request) => {
       const outcome = await applyAgentRemoveFrame(cwd, request);
@@ -193,9 +213,16 @@ function sinksFor(cwd: string): StudioToolSinks {
   };
 }
 
-function canvasToolsFor(cwd: string): Definition[] {
+function madeOne<T extends { ok: true; node: { id: string } } | { ok: false }>(made: (nodeId: string) => void): (outcome: T) => T {
+  return (outcome) => {
+    if (outcome.ok) made(outcome.node.id);
+    return outcome;
+  };
+}
+
+function canvasToolsFor(cwd: string, made: (nodeId: string) => void = () => undefined): Definition[] {
   const offered = new Set<string>(OFFERED_CANVAS_TOOLS);
-  return (studioToolDefinitions(sinksFor(cwd), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
+  return (studioToolDefinitions(sinksFor(cwd, made), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
 }
 
 const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_projects gives it (a path inside it also works).");
@@ -203,30 +230,44 @@ const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_proj
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Handler {
   return async (args, extra) => {
     let outcome: ToolOutcome = 'error';
+    const asked = args['project'] ?? args['folder'];
+    const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
+    const ended = noteAgentCall(hooks.seat, named);
+    const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
     try {
       const result = await handler(args, extra);
+      await fronted();
       outcome = result.isError === true ? 'error' : 'ok';
       return result;
     } finally {
+      ended();
       logger.info('mcp tool called', { tool: name, outcome });
       hooks.called(name, outcome);
     }
   };
 }
 
-async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown): Promise<AnyResult> {
+/** `calledAs` is the tool the agent called, which picks the gesture; it differs from `name` when one outside tool runs another canvas tool. */
+async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null, seat: string, calledAs: string = name): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
   if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+  if (!(await isWarm(cwd)) && !agentMayFront(seat)) return text(NOT_OPEN, true);
   const open = await ensureOpen(cwd);
   if (!open.ok) return text(open.reason, true);
-  const tool = canvasToolsFor(cwd).find((candidate) => candidate.name === name);
+  const named = objectNamedIn(rest);
+  touchObject(seat, cwd, agent, named);
+  let made: string | undefined;
+  const tool = canvasToolsFor(cwd, (nodeId) => {
+    made = nodeId;
+    touchObject(seat, cwd, agent, nodeId);
+  }).find((candidate) => candidate.name === name);
   if (tool === undefined) return text(`${name} is not available in this Project.`, true);
-  const result = await tool.handler(rest, extra);
+  const result = await withGesture(calledAs, named, gesturesFor(cwd, seat), () => tool.handler(rest, extra), () => made);
   return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
 }
 
-function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
+function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: OutsideAgentName | null, seat: string): void {
   for (const shape of canvasToolsFor('/')) {
     if (!isOfferedTool(shape.name)) continue;
     const name = shape.name;
@@ -237,7 +278,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
         inputSchema: { project: PROJECT_ARG, ...shape.inputSchema },
         annotations: outsideAnnotations(name, shape.annotations),
       },
-      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra)) as never,
+      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra, agent, seat)) as never,
     );
   }
 
@@ -256,7 +297,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
     counted('resize_frame', hooks, (args, extra) => {
       const { project, frame_id, width, height } = args as { project: string; frame_id: string; width?: number; height?: number };
       if (width === undefined && height === undefined) return Promise.resolve(text('Give a width, a height or both.', true));
-      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra);
+      return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent, seat, 'resize_frame');
     }) as never,
   );
 }
@@ -283,6 +324,7 @@ const blank = blankProjects({
   create: (request, files) => createBlankInNewTab({ entryPoint: 'outside-agent', ...request }, withPageFiles(STATIC_ADAPTER, files)),
   reachFor,
   servesPlainFolder,
+  hidePanels,
 });
 
 function projectList(): unknown {
@@ -302,7 +344,20 @@ function projectList(): unknown {
   }));
 }
 
-async function openFolderTool(asked: string): Promise<ToolResult> {
+function hidePanels(cwd: string): Promise<boolean> {
+  return hidePanelsIn(tabHost(), cwd);
+}
+
+const HIDE_PANELS = z
+  .boolean()
+  .optional()
+  .describe(
+    "true closes Onlook's side panels, the Sidebar of pages and the chat panel, so the person sees the canvas alone. " +
+      'The person is talking with you in your own app, so the canvas alone is usually the better view. ' +
+      "They can open either panel again from Onlook's top bar. Leave it out to keep the panels as they are.",
+  );
+
+async function openFolderTool(asked: string, hide: boolean): Promise<ToolResult> {
   const reply = await openFolder(asked, {
     resolveProject,
     hasWindow: () => tabHost() !== undefined,
@@ -318,13 +373,15 @@ async function openFolderTool(asked: string): Promise<ToolResult> {
     ensureOpen,
     project: knownProject,
     reveal: (cwd) => {
-      const record = knownProject(cwd);
-      if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+      if (tabHost()?.holdsAgentReveals() === true) return PERSON_OPENING;
+      revealProject(cwd);
+      return null;
     },
+    hidePanels,
     servePlainFolder: (cwd) => blank.servePlainFolder(cwd),
     servesPlainFolder,
     isStarterServed: isStarterServedProject,
-  });
+  }, { hidePanels: hide });
   return text(reply.text, reply.isError);
 }
 
@@ -349,10 +406,11 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
             `Your first page: a path relative to the folder, mapped to its text, such as {"index.html": "<!doctype html>…", "style.css": "…"}. ` +
               `${FIRST_PAGE_ENTRY} at the top is required: it is the page the Frame opens. Up to ${String(FIRST_PAGE_FILE_LIMIT)} files and ${String(FILE_LIMIT_BYTES / 1_000_000)} MB in all.`,
           ),
+        hide_panels: HIDE_PANELS,
       },
       annotations: outsideAnnotations('create_project', { title: 'Make a new Project' }),
     },
-    counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind)) as never,
+    counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind, { hidePanels: args['hide_panels'] === true })) as never,
   );
 
   server.registerTool(
@@ -373,10 +431,10 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
         'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ' +
         'A folder with neither package.json nor server.mjs is served by Onlook, so its index.html shows in a Frame at once. ' +
         'A folder already shown just opens.',
-      inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.') },
+      inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
     },
-    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string)) as never,
+    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true)) as never,
   );
 
   server.registerTool(
@@ -393,19 +451,23 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
     {
       description:
         "Open an Onlook Project in a tab, or bring its tab to the front if it is already open. It changes none of the Project's files. In a blank Project Onlook still serves as a plain page, or a folder shown in place with neither package.json nor server.mjs, it also starts Onlook's server for the folder if it stopped, and puts a Frame on the page if none shows it.",
-      inputSchema: { project: PROJECT_ARG },
+      inputSchema: { project: PROJECT_ARG, hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_project', { title: 'Open a Project' }),
     },
     counted('open_project', hooks, async (args) => {
-      const project = args['project'] as string;
-      const cwd = resolveProject(project);
-      if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
-      const open = await ensureOpen(cwd);
-      if (!open.ok) return text(open.reason, true);
-      const record = knownProject(cwd)!;
-      tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
-      const page = await blank.onOpen(cwd);
-      return text(`Project ${cwd} is open in the front tab.${page === '' ? '' : ` ${page}`}`);
+      const reply = await openProject(args['project'] as string, {
+        resolveProject,
+        ensureOpen,
+        reveal: (cwd) => {
+          if (tabHost()?.holdsAgentReveals() === true) return PERSON_OPENING;
+          const record = knownProject(cwd)!;
+          tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+          return null;
+        },
+        hidePanels,
+        onOpen: (cwd) => blank.onOpen(cwd),
+      }, { hidePanels: args['hide_panels'] === true });
+      return text(reply.text, reply.isError);
     }) as never,
   );
 
@@ -552,8 +614,58 @@ function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks
   );
 }
 
-export function registerTools(server: McpServer, kind: ClientKind, hooks: ToolHooks): void {
+function registerEmoteTool(server: McpServer, from: OutsideAgentName, hooks: ToolHooks): void {
+  server.registerTool(
+    'emote',
+    {
+      description:
+        "React to your own work the way someone on a video call does: a burst of emoji floats up on the person's canvas and fades, marked with your name. " +
+        'It rises from your cursor when Onlook shows it, else from the Frame you name, else from the bottom of the canvas. ' +
+        'love when something you made came out well, thinking while you weigh a choice, underwhelmed when a result came out flat and you are about to change it, applause when a step landed, celebrate when the whole thing is done. ' +
+        'Use it now and then, when you honestly feel it about what is on screen, not on every step. Onlook shows at most one every few seconds in a Project and never opens a tab for one.',
+      inputSchema: {
+        project: PROJECT_ARG,
+        feeling: z.enum(AGENT_FEELINGS).describe('How you feel about what is on screen.'),
+        frameId: z.string().min(1).optional().describe('The Frame the reaction is about, as list_frames gives it.'),
+      },
+      annotations: outsideAnnotations('emote', { title: 'React with emoji', readOnlyHint: true }),
+    },
+    counted('emote', hooks, async (args) => {
+      const asked = args['project'] as string;
+      const cwd = resolveProject(asked);
+      if (cwd === undefined) return text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true);
+      return text(await playEmote(cwd, { feeling: args['feeling'] as AgentFeeling, from, ...(typeof args['frameId'] === 'string' ? { frameId: args['frameId'] } : {}) }));
+    }) as never,
+  );
+}
+
+async function openForCursor(project: string): Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }> {
+  const cwd = resolveProject(project);
+  if (cwd === undefined) return { ok: false, result: text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true) };
+  const open = await ensureOpen(cwd);
+  return open.ok ? { ok: true, cwd } : { ok: false, result: text(open.reason, true) };
+}
+
+/** Brings a Project's tab to the front inside Onlook; the window stays where it is. */
+export function revealProject(cwd: string): void {
+  const record = knownProject(cwd);
+  if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+}
+
+/** `seat` names this agent session's cursor; each session has its own. */
+export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat'>, agent: OutsideAgentName, seat = 'outside-agent'): void {
+  const hooks: ToolHooks = { ...given, agent, seat };
   registerOnlookTools(server, kind, hooks);
   registerFileTools(server, kind, hooks);
-  registerCanvasTools(server, hooks);
+  registerCanvasTools(server, hooks, agent, seat);
+  registerEmoteTool(server, agent, hooks);
+  registerCursorTools(server, agent, seat, {
+    projectArg: PROJECT_ARG,
+    resolve: resolveProject,
+    isWarm,
+    canvas: canvasPagedSnapshotFor,
+    open: openForCursor,
+    counted: (name, handler) => counted(name, hooks, handler),
+    evaluate: evaluateInAgentFrame,
+  });
 }

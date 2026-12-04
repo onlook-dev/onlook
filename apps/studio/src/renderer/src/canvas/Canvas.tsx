@@ -52,6 +52,7 @@ import { canvasCentre } from './failureCentre.js';
 import { useEmptyCanvasState } from './useEmptyCanvasState.js';
 import { PlaygroundGlyph } from '../icons/glyphs.js';
 import { OffscreenSelectionMarks } from './OffscreenSelectionMarks.jsx';
+import { AgentEmotes } from './emote/AgentEmotes.jsx';
 import { RecenterButton } from './RecenterButton.jsx';
 import { FrameNode } from './frame/FrameNode.jsx';
 import { frameRingScale } from './frame/geometry.js';
@@ -98,6 +99,9 @@ import { useScrollKeyHold } from './frame/scrollKey.js';
 import { useZoomModifier } from './useZoomModifier.js';
 import { useNodeNudge } from './useNodeNudge.js';
 import { NodeMeasure } from './NodeMeasure.jsx';
+import { AgentCursor, useAgentCursorPresence } from './agentCursor/AgentCursor.jsx';
+import { AgentShutter } from './agentCursor/Shutter.jsx';
+import { stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/personCamera.js';
 import {
   useCanvasDocumentConnection,
   useServerStateConnection,
@@ -500,6 +504,7 @@ export function Canvas({
     camera,
   };
   useCaptureReveal({ getViewport, setViewport });
+  useAgentCursorPresence();
   useCanvasServerBook(followServerPort);
   const { openImagePicker, ingestImages } = useCanvasFileDrop(screenToFlowPosition);
   const pasteFromMenu = useCanvasClipboard({ screenToFlowPosition, ingestImages });
@@ -559,6 +564,7 @@ export function Canvas({
 
   const onMoveStart = useCallback((event: { type: string; ctrlKey?: boolean } | null): void => {
     beginCameraMotion(event);
+    stopFollowingOnCameraMove(event);
     const kind = panKindOf(event, isZoomHeld);
     if (kind === undefined || event === null) return;
     const frames = frameFlowNodes(useCanvasStore.getState().nodes);
@@ -809,7 +815,10 @@ export function Canvas({
     <Stack
       style={{ position: 'relative', height: '100%' }}
       data-tool={tool}
-      onPointerDownCapture={onTextPlacePointerDownCapture}
+      onPointerDownCapture={(event) => {
+        stopFollowingOnPress(event);
+        onTextPlacePointerDownCapture(event);
+      }}
       onPointerDown={onFramePointerDown}
     >
       <FrameRunIntentContext value={onFrameRunIntent}>
@@ -870,6 +879,9 @@ export function Canvas({
         <TextDraftNode />
         <TextSizeBar />
         <SelectionDimensionBadge />
+        <AgentEmotes />
+        <AgentShutter />
+        <AgentCursor />
       </Flow>
       </FrameRunIntentContext>
 

@@ -12,5 +12,5 @@
     "module": "ESNext",
     "moduleResolution": "bundler"
   },
-  "include": ["src/preload/guest.ts", "src/preload/guest.test.ts", "src/preload/guest-evidence.ts", "src/preload/guest-evidence.test.ts", "src/preload/guest-mutations.ts", "src/preload/guest-mutations.test.ts", "src/preload/guest-scroll.ts", "src/preload/guest-scroll.test.ts", "src/preload/spacing.ts", "src/preload/spacing.test.ts"]
+  "include": ["src/preload/guest.ts", "src/preload/guest.test.ts", "src/preload/guest-evidence.ts", "src/preload/guest-evidence.test.ts", "src/preload/guest-mutations.ts", "src/preload/guest-mutations.test.ts", "src/preload/guest-scroll.ts", "src/preload/guest-scroll.test.ts", "src/preload/guest-watch.ts", "src/preload/guest-watch.test.ts", "src/preload/spacing.ts", "src/preload/spacing.test.ts"]
 }

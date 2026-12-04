@@ -8,7 +8,7 @@ import type { AppLike } from '../telemetry/index.js';
 const { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } =
   await import('../telemetry/index.js');
 const { rememberProject, resetWorkspaceCache } = await import('./store.js');
-const { recordFolderRefused, recordProjectArchived, recordWorkspacesReordered } = await import('./telemetry.js');
+const { recordFolderRefused, recordProjectArchived, recordProjectImported, recordWorkspacesReordered } = await import('./telemetry.js');
 
 const ENV_KEYS = ['STUDIO_STATE_ROOT', 'STUDIO_WORKSPACE_ROOT', 'STUDIO_POSTHOG_KEY'] as const;
 const originalEnv = new Map<string, string | undefined>(
@@ -174,5 +174,35 @@ describe('a refused folder pick (ONL-2895)', () => {
   it('records nothing for a plan nobody picked, or one that was not refused', () => {
     expect(emitted({ kind: 'refused', reason: 'nothing-to-copy' }, undefined)).toStrictEqual([]);
     expect(emitted({ kind: 'ready' } as WorkspacePlan, 'projects')).toStrictEqual([]);
+  });
+});
+
+describe("an outside agent's open folder (ONL-3465)", () => {
+  const record: WorkspaceCreated = {
+    workspacePath: '/nowhere/site',
+    workspaceName: 'site',
+    branchName: 'main',
+    baseBranch: 'main',
+    sourceRepoName: 'site',
+    sourcePath: '/nowhere/site',
+    sourceRepoRoot: '/nowhere/site',
+    repoIdentity: 'local/site',
+    copiedEnvFiles: [],
+  };
+  function sent(completedBy: 'git' | 'record'): Array<{ event: string; properties: Record<string, unknown> }> {
+    const captured: Array<{ event: string; properties: Record<string, unknown> }> = [];
+    recordProjectImported('outside-agent', { ok: true, record, completedBy }, (event, properties) => captured.push({ event, properties: properties as Record<string, unknown> }));
+    return captured;
+  }
+
+  it('is counted as a new Project when Onlook did not know it, and stays visible as an import either way', () => {
+    expect(sent('git').map((event) => [event.event, event.properties['entry_point'], event.properties['completed_by']])).toEqual([
+      ['project_imported', 'outside-agent', 'git'],
+      ['project_created', 'outside-agent', undefined],
+    ]);
+  });
+
+  it('is not counted as a new Project when Onlook already held a record of it', () => {
+    expect(sent('record').map((event) => event.event)).toEqual(['project_imported']);
   });
 });

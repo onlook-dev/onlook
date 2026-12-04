@@ -1,4 +1,8 @@
 {
+  "canvas.follow.following": "{name} をフォロー中",
+  "canvas.follow.followingYourAgent": "エージェントをフォロー中",
+  "canvas.follow.follow": "{name} をフォロー",
+  "canvas.follow.followYourAgent": "エージェントをフォロー",
   "canvas.toolbar.label": "キャンバスツール群",
   "canvas.tools.label": "キャンバスツール",
   "canvas.tool.select": "選択",
@@ -20,7 +24,6 @@
   "canvas.run.preview.start": "アプリを実行",
   "canvas.run.preview.start.everywhere": "すべてのフレームで\nアプリを起動",
   "canvas.run.preview.stop": "アプリを停止",
-  "canvas.run.preview.ownServer": "このアプリのサーバーはエージェントが起動します\nOnlook はその内容を表示します",
   "canvas.tool.text.sample": "ひらめき",
   "canvas.tool.image.sample": "Screenshot.png",
   "canvas.tool.text": "テキスト",
@@ -119,5 +122,6 @@
   "canvas.node.menu.moveToPage": "ページへ移動",
   "canvas.node.menu.delete": "削除",
   "canvas.reload.one": "フレームを再読み込みしました",
-  "canvas.reload.many": "{count} 個のフレームを再読み込みしました"
+  "canvas.reload.many": "{count} 個のフレームを再読み込みしました",
+  "canvas.agentEmote.yourAgent": "あなたのエージェント"
 }

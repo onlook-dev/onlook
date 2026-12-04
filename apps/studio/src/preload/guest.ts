@@ -27,6 +27,7 @@ import { domPathOf, evidenceOf, mintPickId, relocate, type PickNode } from './gu
 import { spacingBands, type Band, type Sides } from './spacing.js';
 import { createOverlayRecovery, createPageObservation, isPickerNode, mutationTouchesPage, restorePickerOverlay } from './guest-mutations.js';
 import { createGuestScrollController } from './guest-scroll.js';
+import { createSizeWatch, type SizeWatch } from './guest-watch.js';
 
 // An SPA root is empty at `dom-ready`; a staleness verdict before this wait flashes every chip stale on reload.
 const SETTLE_MS = 400;
@@ -59,10 +60,17 @@ let anchorId: string | null = null;
 let settledAt = 0;
 const held = new Map<string, Held>();
 let settleTimer: ReturnType<typeof setTimeout> | undefined;
-let heldResizeObserver: ResizeObserver | null = null;
+let sizeWatch: SizeWatch<Element> = createSizeWatch<Element>(null);
 
 let overlay: HTMLElement | null = null;
 let hoverBox: HTMLElement | null = null;
+
+interface AgentOutline {
+  selector: string;
+  element: Element | null;
+  box: HTMLElement;
+}
+let agentOutline: AgentOutline | null = null;
 let measuring = false;
 let measureLayer: HTMLElement | null = null;
 
@@ -105,6 +113,7 @@ function rescaleBoxes(): void {
     entry.box.style.borderWidth = borderWidth('selected');
     paintSpacing(entry.spacing, entry.stale ? null : entry.element);
   }
+  placeAgentOutline();
   // The tags are counter-scaled at paint; a zoom without a repaint leaves them at the old zoom's size.
   paintMeasure();
 }
@@ -117,7 +126,46 @@ function showOutlines(visible: boolean): void {
     setOutlineVisibility(entry.box.style, visible);
     setOutlineVisibility(entry.spacing.style, visible);
   }
+  if (agentOutline) setOutlineVisibility(agentOutline.box.style, visible);
   paintMeasure();
+}
+
+function findAgentElement(selector: string): Element | null {
+  try {
+    const element = document.querySelector(selector);
+    return element === null || element.closest('[data-studio-picker]') ? null : element;
+  } catch {
+    return null;
+  }
+}
+
+function showAgentOutline(next: { selector: string; ink: string } | null): void {
+  if (agentOutline) {
+    sizeWatch.swap(agentOutline.element, null);
+    agentOutline.box.remove();
+    agentOutline = null;
+  }
+  if (next !== null) {
+    const box = makeBox('selected');
+    box.setAttribute('data-studio-picker', 'agent');
+    box.style.borderColor = next.ink;
+    agentOutline = { selector: next.selector, element: null, box };
+    placeAgentOutline();
+  }
+  syncMutationObservation();
+}
+
+function placeAgentOutline(): void {
+  if (!agentOutline) return;
+  if (!agentOutline.element?.isConnected) {
+    const element = findAgentElement(agentOutline.selector);
+    if (element !== agentOutline.element) {
+      sizeWatch.swap(agentOutline.element, element);
+      agentOutline.element = element;
+    }
+  }
+  agentOutline.box.style.borderWidth = borderWidth('selected');
+  place(agentOutline.box, agentOutline.element);
 }
 
 function makeBox(kind: 'hover' | 'selected' | 'component'): HTMLElement {
@@ -174,6 +222,7 @@ function reflow(): void {
   if (hoverBox) place(hoverBox, hovered);
   if (componentBox) paintComponent();
   for (const [id, entry] of held) placeHeld(id, entry, entry.stale ? null : entry.element);
+  placeAgentOutline();
   paintMeasure();
 }
 
@@ -416,7 +465,7 @@ function addHeld(evidence: ElementEvidence, element: Element): Held {
   };
   held.set(evidence.id, entry);
   syncMutationObservation();
-  heldResizeObserver?.observe(element);
+  sizeWatch.watch(element);
   place(entry.box, element);
   paintSpacing(entry.spacing, element);
   return entry;
@@ -425,7 +474,7 @@ function addHeld(evidence: ElementEvidence, element: Element): Held {
 function dropHeld(id: string): void {
   const entry = held.get(id);
   if (!entry) return;
-  if (entry.element) heldResizeObserver?.unobserve(entry.element);
+  if (entry.element) sizeWatch.unwatch(entry.element);
   entry.box.remove();
   entry.spacing.remove();
   held.delete(id);
@@ -585,8 +634,7 @@ function reresolve(): void {
     // Before the DOM settles a miss is "not rendered yet", not "gone".
     if (stale && !settled) continue;
     if (entry.element !== element) {
-      if (entry.element) heldResizeObserver?.unobserve(entry.element);
-      if (element) heldResizeObserver?.observe(element);
+      sizeWatch.swap(entry.element, element);
       entry.element = element;
     }
     placeHeld(id, entry, element);
@@ -737,6 +785,9 @@ ipcRenderer.on(GUEST_CHANNEL_TO_GUEST, guarded((_event: unknown, message: Picker
     case 'seedSelections':
       seed(message.selections, message.generation, message.anchorId);
       break;
+    case 'agentOutline':
+      showAgentOutline(message.outline);
+      break;
   }
 }));
 
@@ -786,16 +837,14 @@ addEventListener('pagehide', () => frameScroll.dispose());
 addEventListener('resize', debounce(guarded(reflow), REFLOW_DEBOUNCE_MS));
 
 const scheduleReresolve = debounce(guarded(reresolve), REFLOW_DEBOUNCE_MS);
+const scheduleAgentPlace = debounce(guarded(placeAgentOutline), REFLOW_DEBOUNCE_MS);
 const overlayRecovery = createOverlayRecovery(
   guarded(() => { restorePickerOverlay(overlay, document.documentElement); }),
   (callback) => setTimeout(callback, REFLOW_DEBOUNCE_MS),
   (timer) => clearTimeout(timer),
 );
 addEventListener('pagehide', () => overlayRecovery.cancel());
-heldResizeObserver =
-  typeof ResizeObserver === 'undefined'
-    ? null
-    : new ResizeObserver(debounce(guarded(reflow), REFLOW_DEBOUNCE_MS));
+sizeWatch = createSizeWatch<Element>(typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(debounce(guarded(reflow), REFLOW_DEBOUNCE_MS)));
 
 function touchesPage(mutation: MutationRecord): boolean {
   return mutationTouchesPage(mutation, isPickerNode);
@@ -817,13 +866,14 @@ const reportSettled = debounce(
 function processMutations(mutations: MutationRecord[]): void {
   if (armed && overlay !== null && !overlay.isConnected) overlayRecovery.request();
   if (held.size > 0 && mutations.some(touchesPage)) scheduleReresolve();
+  if (agentOutline !== null && mutations.some(touchesPage)) scheduleAgentPlace();
   if (mutations.some(changesPageStructure)) reportSettled();
 }
 
 const pageObserver = new MutationObserver(processMutations);
 const observePage = createPageObservation(pageObserver, document, processMutations);
 function syncMutationObservation(): void {
-  observePage(armed || held.size > 0);
+  observePage(armed || held.size > 0 || agentOutline !== null);
 }
 syncMutationObservation();
 

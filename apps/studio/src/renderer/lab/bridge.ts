@@ -360,6 +360,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   settingsSetAnalytics: async (analyticsEnabled) => ({ analyticsEnabled }),
   settingsSetNotificationSound: async (notificationSound) => ({ notificationSound }),
   settingsResolveDiscoverCta: async () => ({ discoverCtaResolved: true }),
+  settingsResolveAgentSetupCard: async () => ({ agentSetupCardResolved: true }),
   settingsDismissTipsPill: async () => ({ tipsPillDismissed: true }),
   settingsDismissConnectorsNotice: async () => ({ connectorsNoticeDismissed: true }),
   settingsMarkTourSeen: async () => ({ tourSeen: true }),

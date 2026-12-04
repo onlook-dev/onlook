@@ -28,6 +28,18 @@ export function panelCover(state: CoverState): PanelCover {
   };
 }
 
+export function panelCoverNow(): PanelCover {
+  const canvas = useCanvasStore.getState();
+  const panels = usePanelsStore.getState();
+  return panelCover({
+    view: canvas.leftPanelView,
+    sidebar: panels.sidebar,
+    code: panels.code,
+    chat: panels.end,
+    hidden: { left: isRailHidden(canvas, 'left'), right: isRailHidden(canvas, 'right') },
+  });
+}
+
 /** The same, live: it re-reads through a drag, because the panel store is written per pointermove. */
 export function usePanelCover(): PanelCover {
   const view = useCanvasStore((state) => state.leftPanelView);

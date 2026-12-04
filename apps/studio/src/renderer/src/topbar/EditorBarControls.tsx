@@ -16,7 +16,8 @@ import {
 import { noteBrowserOpen, noteNoActionPress, queuedActionFor, takeBackFor, useGitStatusStore } from '../git-status/store.js';
 import { t } from '@studio/i18n';
 import { abandonProject } from '../workspace/session.js';
-import { sessionCovered, useIsInPlace, useWorkspaceStore } from '../workspace/store.js';
+import { projectChatOff, sessionCovered, useIsInPlace, useWorkspaceStore } from '../workspace/store.js';
+import { useFlag } from '../flags/store.js';
 import { folderDecision } from './folderAction.js';
 import { useFillWindowBar } from './slots.js';
 import { studio } from '../bridge.js';
@@ -38,16 +39,20 @@ export function railStatusFor(state: {
 }
 
 export function EditorBarSlot({
-  onExitToProjects, onConnectGithub,
+  onExitToProjects, onConnectGithub, isExportOpen = false,
 }: {
   onExitToProjects: () => void;
   onConnectGithub: () => void;
+  /** The export panel shares the right rail, so it stays open for an export where no chat runs. */
+  isExportOpen?: boolean;
 }): React.JSX.Element | null {
   useEffect(() => subscribeToAgent(), []);
 
   const worktreePath = useCanvasStore((state) => state.project?.path);
   const isSwitching = useWorkspaceStore(sessionCovered);
   const isInPlace = useIsInPlace();
+  const inPlaceChat = useFlag('in-place-chat');
+  const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const canSubmit = useAgentStore(pillCanSubmit);
   const isTurnRunning = useAgentStore((state) => state.isStreaming);
   const needsAttention = useAgentStore((state) => state.needsAttention);
@@ -67,6 +72,10 @@ export function EditorBarSlot({
   const failure = useGitStatusStore((state) => worktreePath === undefined ? undefined : state.failures[worktreePath]);
   const queuedAction = queuedActionFor(held, pen);
 
+  useEffect(() => {
+    if (isChatOff && !rightHidden && !isExportOpen) useCanvasStore.getState().setRail('right', true);
+  }, [isChatOff, rightHidden, isExportOpen]);
+
   const slots = useMemo((): ChromeSlots => {
     const next: ChromeSlots = {};
     // The only way back to projects, so not gated on a worktree; inert mid-switch.
@@ -82,6 +91,7 @@ export function EditorBarSlot({
       left: leftHidden,
       right: rightHidden,
       ...(rightStatus === undefined ? {} : { rightStatus }),
+      ...(isChatOff ? { hasRight: false as const } : {}),
     };
     if (!isInPlace) next.git = {
       ...(settled && row !== undefined ? { row } : {}),
@@ -93,7 +103,7 @@ export function EditorBarSlot({
       ...(settled && queuedAction !== undefined ? { queuedAction } : {}),
     };
     return next;
-  }, [isSwitching, worktreePath, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace]);
+  }, [isSwitching, worktreePath, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace, isChatOff]);
 
   useFillWindowBar(slots, worktreePath !== undefined && !isSwitching ? 'live' : 'thawing');
 
@@ -107,7 +117,8 @@ export function EditorBarSlot({
         return;
       }
       if (action.slot === 'rail') {
-        useCanvasStore.getState().toggleRail(action.side);
+        if (action.hidden === undefined) useCanvasStore.getState().toggleRail(action.side);
+        else useCanvasStore.getState().setRail(action.side, action.hidden);
         return;
       }
       if (worktreePath === undefined) return;

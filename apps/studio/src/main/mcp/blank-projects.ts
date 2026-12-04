@@ -6,7 +6,7 @@ import type { BlankInNewTabResult } from '../workspace/create-blank.js';
 import { slugify } from '../workspace/naming.js';
 import { normalizeProjectName } from '../workspace/rename.js';
 import { checkFirstPage, FIRST_PAGE_ENTRY, type FileReply } from './files.js';
-import { servingWords, type Served } from './folder.js';
+import { PANELS_HIDDEN, servingWords, type Served } from './folder.js';
 import type { FileToolsRefusal } from './inside.js';
 
 export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: true };
@@ -32,6 +32,7 @@ export interface BlankProjectDeps {
   frames(cwd: string, repoIdentity: string): Promise<BlankFrame[]>;
   addFrame(cwd: string, frame: { url: string; name: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
   ensureOpen(cwd: string): Promise<Opened>;
+  hidePanels(cwd: string): Promise<boolean>;
   fileToolsReach(cwd: string): boolean;
   reachedProduct(): boolean;
   atProjectLimit(): boolean | undefined;
@@ -180,7 +181,7 @@ export function blankProjects(deps: BlankProjectDeps) {
       });
     },
 
-    async createProject(name: string, files: Record<string, string>, kind: ClientKind): Promise<ToolResult> {
+    async createProject(name: string, files: Record<string, string>, kind: ClientKind, options: { hidePanels?: boolean } = {}): Promise<ToolResult> {
       const page = checkFirstPage(files);
       if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
       const displayName = titleOf(name);
@@ -199,6 +200,7 @@ export function blankProjects(deps: BlankProjectDeps) {
         return text(`Onlook could not make the Project, and nothing of it is left. ${why}`, true);
       }
       const cwd = created.workspace.workspacePath;
+      const panels = options.hidePanels === true && (await deps.hidePanels(cwd)) ? ` ${PANELS_HIDDEN}` : '';
       const others = Object.keys(page.files).filter((path) => path !== FIRST_PAGE_ENTRY);
       const shown = await inTurn(cwd, () => show(cwd));
       const frame = shown.frameId === undefined
@@ -207,7 +209,7 @@ export function blankProjects(deps: BlankProjectDeps) {
       return text(
         `Project: ${cwd}\n` +
           `Onlook made this folder in its projects folder with your files (${[FIRST_PAGE_ENTRY, ...others].join(', ')}) and opened it in a tab of its own. ` +
-          `${frame} ${STARTER_SERVER_FILE} beside your files is Onlook's server for the folder; leave it as it is.\n` +
+          `${frame} ${STARTER_SERVER_FILE} beside your files is Onlook's server for the folder; leave it as it is.${panels}\n` +
           deps.reachFor(kind, cwd),
       );
     },

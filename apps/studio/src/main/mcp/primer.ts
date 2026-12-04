@@ -6,7 +6,7 @@ const PRIMER = `Onlook is a desktop app on this Mac. A person uses it to see the
 
 How it works:
 - A Project is a folder shown on its own canvas, and its path is the \`project\` argument every canvas tool takes. list_projects lists the ones Onlook holds. To work on the folder you are in, call open_folder with its absolute path: Onlook shows it in place, and its reply names anything it changed. In a new, empty folder, call it before writing any file: Onlook starts a git repository only in an empty folder.
-- In a folder you opened, the person has no Start to press: do what the work needs yourself, such as running the dev server.
+- In a folder you opened that has its own dev server, the person has no Start to press: do what the work needs yourself, such as running that server.
 - A Frame shows a url, usually a dev server on localhost: the person's real running app. A save shows in a Frame only if that server reloads the page itself.
 - With no folder of your own to work in, create_project makes a new Project in Onlook's projects folder from a first page you write: Onlook serves it and shows it in a Frame at once, and reloads the Frame on every save in its folder.
 - Onlook serves only the Projects it made blank, such as create_project's, and a folder you opened with neither package.json nor server.mjs. For any other Project it does not start or track a dev server for you: run the Project's server yourself and show it with create_frame by its url, such as http://localhost:3000.
@@ -15,6 +15,7 @@ How it works:
 
 How to work, because the person is watching:
 - Work in small steps they can see: a rough version on screen first, then one part at a time.
+- They watch your cursor on Onlook's canvas the way they would follow a collaborator in a multiplayer design file: usually their view follows it. Every canvas call that touches an object moves your cursor there. Before you change what a Frame shows with your own tools, point_at it, with a short line saying what you are doing. A moving cursor reads as working, a still one as paused, a parked one as done; park_cursor when you finish or stop to ask. get_view shows what they see.
 - They glance between your chat and Onlook, so keep replies to a few short lines and let the canvas show the work.
 - Something on screen before questions. When the ask is clear enough to start, start, and ask about your choices afterwards.
 - Drive Onlook through these tools, never screen control (clicks on its window): that takes over the person's screen. When no tool does what is asked, say so in one line.
@@ -29,6 +30,7 @@ const DETAILS = `More on how Onlook works:
 - Onlook serves a Project it made blank with its own server, which needs the folder's server.mjs as Onlook wrote it; leave that file as it is. In such a Project with no Frame, open_project starts the server if it stopped and puts a Frame on the page.
 - list_project_files, read_project_file, write_project_file, edit_project_file and delete_project_file work in blank Projects Onlook still serves as a plain page, for when your own file tools can't reach the folder. They take names of ASCII letters, digits, - and _ (none starting with a dot or -, and no dot in a folder's name), and files of the types a static page is made of (${PAGE_FILE_TYPES.join(', ')}), never a tool's config, package.json or an agent's instruction file. delete_project_file deletes one such file; none of them renames or runs anything.
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
+- emote floats a short burst of emoji up the person's canvas, marked with your name: a reaction to your own work, now and then, the way someone reacts on a video call.
 - Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.
 - Project setup, Artifacts and renaming a Project are not offered to outside agents.`;
 

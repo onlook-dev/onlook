@@ -116,12 +116,14 @@ import type {
   ReportSubmitRequest,
 } from './report.js';
 import type { RunIntent, ServerBookState } from './server.js';
+import type { AgentEmoteEvent, AgentEmoteShown } from './agent-emote.js';
 import type { ProjectSetupAskResult, ProjectSetupSnapshot } from './project-setup.js';
 import type { DevThrowRequest, RendererExceptionReport, RendererTelemetryEvent, ReplaySessionReport, TelemetryConfig } from './telemetry.js';
 import type { RendererLogLine } from './log.js';
 import type { TaskManagerAction, TaskManagerSnapshot } from './task-manager.js';
 import type { DebugAgentFrames, DebugAgentFramesRequest, DebugCaptureFrame, DebugCaptureFrameRequest, DebugState } from './debug.js';
 import type { CaptureViewAnswer, CaptureViewRequest } from './capture-view.js';
+import type { OutsideAgentFollowChange, OutsideAgentGestureEvent, OutsideAgentPresenceEvent, OutsideAgentViewAnswer, OutsideAgentViewRequest } from './outside-agent.js';
 import type { CodexSetupState } from './codex.js';
 import type { ClaudeSetupState, ClaudeStatusRequest, SetupEntryPoint } from './claude-setup.js';
 import type { UpdateState } from './update.js';
@@ -287,6 +289,7 @@ export const CHANNELS = {
     settingsSetAnalytics: { name: 'settings:setAnalytics', from: TAB, request: one<boolean>(), response: of<SettingsState>(), tab: 'settingsSetAnalytics' },
     /** One direction: a resolved card never comes back, so there is no request shape and no un-resolve (ONL-2443). */
     settingsResolveDiscoverCta: { name: 'settings:resolveDiscoverCta', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsResolveDiscoverCta' },
+    settingsResolveAgentSetupCard: { name: 'settings:resolveAgentSetupCard', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsResolveAgentSetupCard' },
     settingsDismissTipsPill: { name: 'settings:dismissTipsPill', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsDismissTipsPill' },
     settingsDismissConnectorsNotice: { name: 'settings:dismissConnectorsNotice', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsDismissConnectorsNotice' },
     settingsMarkTourSeen: { name: 'settings:markTourSeen', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsMarkTourSeen' },
@@ -365,7 +368,11 @@ export const CHANNELS = {
     canvasCurrentPage: { name: 'canvas:currentPage', from: TAB, scope: 'project', names: 'docId', request: one<CanvasCurrentPageSave>(), tab: 'canvasCurrentPage' },
     /** Read by the agent's tools alone; nothing durable derives from it (ONL-1995). */
     canvasFrames: { name: 'canvas:frames', from: TAB, scope: 'project', names: 'docId', request: one<FrameFactsPush>(), tab: 'canvasFrames' },
+    agentEmoteShown: { name: 'agent:emoteShown', from: TAB, scope: 'project', names: 'docId', request: one<AgentEmoteShown>(), tab: 'agentEmoteShown' },
     canvasCaptureViewed: { name: 'canvas:captureViewed', from: TAB, request: one<CaptureViewAnswer>(), tab: 'canvasCaptureViewed' },
+    outsideAgentViewed: { name: 'outsideAgent:viewed', from: TAB, request: one<OutsideAgentViewAnswer>(), tab: 'outsideAgentViewed' },
+    outsideAgentFollow: { name: 'outsideAgent:follow', from: TAB, request: one<OutsideAgentFollowChange>(), tab: 'outsideAgentFollow' },
+    settingsShown: { name: 'settings:shown', from: TAB, request: one<boolean>(), tab: 'settingsShown' },
     /** An empty draft forgets the project's entry; main debounces the write (ONL-2207). */
     draftSave: { name: 'drafts:save', from: TAB, scope: 'project', names: 'cwd', request: one<ComposerDraftSave>(), tab: 'draftSave' },
     draftFlushed: { name: 'drafts:flushed', from: TAB, scope: 'project', request: one<{ requestId: number }>(), tab: 'draftFlushed' },
@@ -417,6 +424,9 @@ export const CHANNELS = {
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },
     /** Main moves the camera for a capture and puts it back; the renderer answers each step on `canvas:captureViewed` (ONL-3031). */
     canvasCaptureView: { name: 'canvas:captureView', payload: of<CaptureViewRequest>(), tab: 'onCanvasCaptureView' },
+    outsideAgentPresence: { name: 'outsideAgent:presence', payload: of<OutsideAgentPresenceEvent>(), tab: 'onOutsideAgentPresence' },
+    outsideAgentGesture: { name: 'outsideAgent:gesture', payload: of<OutsideAgentGestureEvent>(), tab: 'onOutsideAgentGesture' },
+    outsideAgentView: { name: 'outsideAgent:view', payload: of<OutsideAgentViewRequest>(), tab: 'onOutsideAgentView' },
     /** ⌘S, from the same seat and for the same reason. Carries nothing: the panel knows which tab is active (ONL-2563). */
     codeSave: { name: 'code:save', payload: of<void>(), tab: 'onCodeSave' },
     chatFocus: { name: 'chat:focus', payload: of<void>(), tab: 'onChatFocus' },
@@ -437,6 +447,7 @@ export const CHANNELS = {
     canvasUpdate: { name: 'canvas:update', payload: of<CanvasUpdate>(), tab: 'onCanvasUpdate' },
     canvasRejected: { name: 'canvas:rejected', payload: of<CanvasRejection>(), tab: 'onCanvasRejected' },
     canvasFrameQuotes: { name: 'canvas:frameQuotes', payload: of<CanvasFrameQuotes>(), tab: 'onCanvasFrameQuotes' },
+    agentEmote: { name: 'agent:emote', payload: of<AgentEmoteEvent>(), tab: 'onAgentEmote' },
     /** Main cannot tell text undo from canvas undo; the renderer branches on editable focus (ONL-2042). */
     editUndo: { name: 'edit:undo', payload: of<void>(), tab: 'onEditUndo' },
     editRedo: { name: 'edit:redo', payload: of<void>(), tab: 'onEditRedo' },

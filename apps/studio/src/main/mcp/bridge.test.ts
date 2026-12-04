@@ -10,8 +10,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { DEFAULT_REQUEST_TIMEOUT_MSEC } from '@modelcontextprotocol/sdk/shared/protocol.js';
 import { SUPPORTED_PROTOCOL_VERSIONS } from '@modelcontextprotocol/sdk/types.js';
 import { CLOSED_INSTRUCTIONS, CLOSED_LINE, PROTOCOL_VERSIONS, TIMEOUT_LINE, TOOL_TIMEOUT_MS, runBridge } from './bridge.mjs';
+import { sessionPolicy } from './clients.js';
 import { isOfferedTool } from './offered.js';
-import { startMcpServer, type RunningMcpServer } from './server.js';
+import { startMcpServer, type McpServerOptions, type RunningMcpServer } from './server.js';
 
 const running: RunningMcpServer[] = [];
 const stubs: Server[] = [];
@@ -34,8 +35,9 @@ function connectionFile(): string {
   return join(root, 'mcp.json');
 }
 
-async function onlook(file: string, connected: string[] = []): Promise<RunningMcpServer> {
+async function onlook(file: string, connected: string[] = [], sessions: Pick<McpServerOptions, 'sessionIdFor' | 'isCurrentSession'> = {}): Promise<RunningMcpServer> {
   const server = await startMcpServer({
+    ...sessions,
     port: 0,
     connectionFile: file,
     build: () => {
@@ -53,6 +55,10 @@ async function onlook(file: string, connected: string[] = []): Promise<RunningMc
 async function stub(file: string, pid: number, answer: (req: IncomingMessage, res: ServerResponse) => void): Promise<{ requests: () => number }> {
   let count = 0;
   const server = createServer((req, res) => {
+    if (req.method === 'DELETE') {
+      res.writeHead(200).end();
+      return;
+    }
     count += 1;
     answer(req, res);
   });
@@ -219,6 +225,40 @@ describe('the stdio bridge', () => {
     expect(desktop.listChanged()).toBe(1);
   });
 
+  it('when Onlook no longer knows its session, as after an update changed the tools, initializes again, retries the call and says the tool list changed', async () => {
+    const file = connectionFile();
+    const connected: string[] = [];
+    let shown = 'before';
+    await onlook(file, connected, sessionPolicy(() => Promise.resolve(shown)));
+    const desktop = client(file, { pollMs: 60_000 });
+    await desktop.initialize();
+    expect(desktop.toolText(await desktop.call('tools/call', { name: 'ping', arguments: {} }))).toBe('pong');
+    shown = 'after';
+    expect(desktop.toolText(await desktop.call('tools/call', { name: 'ping', arguments: {} }))).toBe('pong');
+    expect(desktop.listChanged()).toBe(1);
+    expect(connected).toEqual(['claude-ai', 'claude-ai']);
+    expect(desktop.toolText(await desktop.call('tools/call', { name: 'ping', arguments: {} }))).toBe('pong');
+    expect(connected).toEqual(['claude-ai', 'claude-ai']);
+  });
+
+  it('when Onlook comes back no longer knowing its session, initializes again from its own check, before any call', async () => {
+    const file = connectionFile();
+    const connected: string[] = [];
+    let shown = 'before';
+    const first = await onlook(file, connected, sessionPolicy(() => Promise.resolve(shown)));
+    const desktop = client(file);
+    await desktop.initialize();
+    await first.close();
+    running.splice(running.indexOf(first), 1);
+    expect(desktop.toolText(await desktop.call('tools/call', { name: 'ping', arguments: {} }))).toBe(CLOSED_LINE);
+    shown = 'after';
+    rmSync(file);
+    await onlook(file, connected, sessionPolicy(() => Promise.resolve(shown)));
+    await Promise.race([desktop.next((message) => message.method === 'notifications/tools/list_changed'), settle(2_000)]);
+    expect(desktop.listChanged()).toBe(1);
+    expect(connected).toEqual(['claude-ai', 'claude-ai']);
+  });
+
   it('ends a call that a listener never answers, and exits when its input closes', async () => {
     const file = connectionFile();
     await stub(file, process.pid, () => undefined);
@@ -227,6 +267,24 @@ describe('the stdio bridge', () => {
     expect(desktop.toolText(await desktop.call('tools/call', { name: 'ping', arguments: {} }))).toBe(TIMEOUT_LINE);
     const exited = await Promise.race([desktop.end().then(() => 'exited'), settle(1_000).then(() => 'still running')]);
     expect(exited).toBe('exited');
+  });
+
+  it("closes its session with Onlook when its client goes away, so the agent's cursor and following go too", async () => {
+    const file = connectionFile();
+    const ended: string[] = [];
+    const server = await startMcpServer({
+      port: 0,
+      connectionFile: file,
+      build: () => new McpServer({ name: 'onlook', version: '1' }),
+      sessionIdFor: () => 'claude-desktop.1',
+      onSessionEnd: (sessionId) => ended.push(sessionId),
+    });
+    if (server === undefined) throw new Error('the server did not listen');
+    running.push(server);
+    const desktop = client(file);
+    await desktop.initialize();
+    await desktop.end();
+    expect(ended).toEqual(['claude-desktop.1']);
   });
 
   it('stays connected only through an initialize that gave it a session, so Onlook keeps knowing the client', async () => {

@@ -18,6 +18,7 @@ const DOWN = 'down';
 const TIMED_OUT = 'timed-out';
 const CONNECTED = 'connected';
 const NO_SESSION = 'no-session';
+const FORGOTTEN = 'forgotten';
 
 function readConnection(connectionFile) {
   try {
@@ -52,6 +53,7 @@ function post(url, message, sessionId, timeoutMs, active) {
         accept: 'application/json, text/event-stream',
         'content-length': Buffer.byteLength(body),
         ...(sessionId === undefined ? {} : { 'mcp-session-id': sessionId }),
+        'onlook-reinitializes': '1',
       },
     }, (res) => {
       const chunks = [];
@@ -60,7 +62,7 @@ function post(url, message, sessionId, timeoutMs, active) {
       res.on('end', () => {
         clearTimeout(timer);
         if (res.statusCode === 404) {
-          resolve(DOWN);
+          resolve(sessionId === undefined ? DOWN : FORGOTTEN);
           return;
         }
         const session = res.headers['mcp-session-id'];
@@ -83,6 +85,20 @@ function post(url, message, sessionId, timeoutMs, active) {
     });
     req.on('error', () => resolve(timedOut ? TIMED_OUT : DOWN));
     req.end(body);
+  });
+}
+
+function endSession(url, sessionId, timeoutMs) {
+  return new Promise((resolve) => {
+    const req = request(url, { method: 'DELETE', headers: { 'mcp-session-id': sessionId } }, (res) => {
+      res.resume();
+      res.on('end', resolve);
+      res.on('error', resolve);
+    });
+    req.setTimeout(timeoutMs, () => req.destroy());
+    req.on('error', resolve);
+    req.on('close', resolve);
+    req.end();
   });
 }
 
@@ -132,9 +148,11 @@ export function runBridge(options) {
     const connection = readConnection(connectionFile);
     if (connection?.url === undefined) return DOWN;
     if (sessionId !== undefined) {
-      const reply = await post(connection.url, { jsonrpc: '2.0', id: `onlook-bridge-${String(++bridgeIds)}`, method: 'ping' }, sessionId, timeoutMs, active);
-      if (typeof reply !== 'object') return reply;
-      return reply.status === 200 ? CONNECTED : DOWN;
+      const sent = sessionId;
+      const reply = await post(connection.url, { jsonrpc: '2.0', id: `onlook-bridge-${String(++bridgeIds)}`, method: 'ping' }, sent, timeoutMs, active);
+      if (reply === FORGOTTEN) forget(sent);
+      else if (typeof reply !== 'object') return reply;
+      else return reply.status === 200 ? CONNECTED : DOWN;
     }
     const reply = await post(connection.url, { ...initialize, id: `onlook-bridge-${String(++bridgeIds)}` }, undefined, timeoutMs, active);
     if (typeof reply !== 'object') return reply;
@@ -156,6 +174,12 @@ export function runBridge(options) {
       });
     }
     return connecting;
+  }
+
+  function forget(sent) {
+    if (sessionId !== sent) return;
+    sessionId = undefined;
+    live = false;
   }
 
   function onlookShowsRunning() {
@@ -232,8 +256,18 @@ export function runBridge(options) {
         return;
       } else if (outcome === NO_SESSION) wentDown(readConnection(connectionFile));
     }
-    const connection = readConnection(connectionFile);
-    const reply = connection?.url === undefined ? DOWN : await post(connection.url, message, isInitialize ? undefined : sessionId, left(), active);
+    let connection = readConnection(connectionFile);
+    const sent = isInitialize ? undefined : sessionId;
+    let reply = connection?.url === undefined ? DOWN : await post(connection.url, message, sent, left(), active);
+    if (reply === FORGOTTEN) {
+      forget(sent);
+      const outcome = await within(connect(left()), left());
+      if (outcome === CONNECTED) {
+        cameUp();
+        connection = readConnection(connectionFile);
+        reply = connection?.url === undefined ? DOWN : await post(connection.url, message, sessionId, left(), active);
+      } else reply = outcome === TIMED_OUT ? TIMED_OUT : DOWN;
+    }
     if (typeof reply !== 'object') {
       answerDown(message, reply === TIMED_OUT ? TIMEOUT_LINE : CLOSED_LINE);
       wentDown(connection);
@@ -275,7 +309,9 @@ export function runBridge(options) {
       closed = true;
       if (poll !== undefined) clearTimeout(poll);
       for (const req of active) req.destroy();
-      void Promise.allSettled([...inFlight, ...(connecting === undefined ? [] : [connecting])]).then(() => resolve());
+      const url = readConnection(connectionFile)?.url;
+      const ending = sessionId === undefined || url === undefined ? [] : [endSession(url, sessionId, checkTimeoutMs)];
+      void Promise.allSettled([...inFlight, ...(connecting === undefined ? [] : [connecting]), ...ending]).then(() => resolve());
     });
   });
 

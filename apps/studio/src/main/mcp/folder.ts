@@ -215,6 +215,11 @@ export function servingWords(facts: ServingFacts): string[] {
       : facts.isPlain
         ? 'Onlook could not start its server for this folder. Run one yourself and show it with create_frame.'
         : "Onlook does not run this folder's app. Start its dev server yourself, in this folder, then show it with create_frame by its url.";
-  const start = 'There is no Start for the person to press: do what the work needs yourself.';
+  const start =
+    facts.served !== undefined
+      ? "The person can stop Onlook's server for this folder with Stop on the canvas and start it again with Start."
+      : 'There is no Start for the person to press: do what the work needs yourself.';
   return [serving, facts.chat === true ? `${start} The person may also ask Onlook's own agent to work here, in Project Chat.` : start];
 }
+
+export const PANELS_HIDDEN = "Onlook closed its side panels, so the person sees the canvas alone; they can open either one again from Onlook's top bar.";

@@ -512,7 +512,39 @@ describe('importing a folder in place (ONL-3462)', () => {
 
     expect(imported).toMatchObject({ ok: true, workspace: { workspacePath: canonicalPath(checkout), sourceRepoRoot: canonicalPath(checkout), placement: 'in-place', branchName: 'main' } });
     expect(knownProject(checkout)?.placement).toBe('in-place');
-    expect(deps.captured).toContainEqual(expect.objectContaining({ event: 'project_imported', properties: expect.objectContaining({ entry_point: 'outside-agent' }) }));
+  });
+
+  it("counts a folder an outside agent opens as a new Project, as the folder picker's are, and a refused one as a refused import", async () => {
+    useOwnWorkspaceRoot('in-place-telemetry');
+    const checkout = seedLocalRepo(join(makeWorkspaceRoot({ name: 'import-in-place-telemetry-src' }), 'site'));
+    const opened = recorder();
+
+    expect((await importWorktreeAt(checkout, 'outside-agent', opened, { placement: 'in-place' })).ok).toBe(true);
+    expect(opened.captured).toEqual([
+      {
+        event: 'project_imported',
+        properties: {
+          project_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          workspace_instance_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          origin: 'imported',
+          entry_point: 'outside-agent',
+          completed_by: 'git',
+        },
+      },
+      {
+        event: 'project_created',
+        properties: {
+          project_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          workspace_instance_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          source: 'imported',
+          entry_point: 'outside-agent',
+        },
+      },
+    ]);
+
+    const again = recorder();
+    expect((await importWorktreeAt(checkout, 'outside-agent', again, { placement: 'in-place' })).ok).toBe(false);
+    expect(again.captured).toEqual([{ event: 'project_imported', properties: { entry_point: 'outside-agent', refusal: expect.any(String) } }]);
   });
 
   it('imports a checkout with no remote and no main in place, its own branch as the base', async () => {

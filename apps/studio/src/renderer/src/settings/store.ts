@@ -31,18 +31,21 @@ interface SettingsStore {
   /** False until a payload from main has landed, so a false `discoverCtaResolved` is not read as an answer (ONL-2443). */
   isPrimed: boolean;
   discoverCtaResolved: boolean;
+  agentSetupCardResolved: boolean;
   tipsPillDismissed: boolean;
   connectorsNoticeDismissed: boolean;
   /** Holds for the launch once seen, so a reset brings the tour back on the next launch rather than over the screen. */
   tourSeen: boolean;
   /** The click's own answer, outliving the screen that took it: a refused or declined write must not bring the card back on the next visit (ONL-2443). */
   isDiscoverResolvedInSession: boolean;
+  isAgentSetupResolvedInSession: boolean;
   apply: (state: SettingsState) => void;
   applyDefaults: (defaults: SettingsDefaults) => void;
   /** Holds main's answer, never the request: under a `STUDIO_HARNESS` pin the two differ. */
   setHarness: (harness: HarnessId) => Promise<void>;
   setDefault: (harness: HarnessId, patch: DefaultPatch) => Promise<void>;
   resolveDiscoverCta: () => Promise<void>;
+  resolveAgentSetupCard: () => Promise<void>;
   /** Once per install: unprimed or already dismissed, it writes and reports nothing. */
   dismissTipsPill: (source: TipsPillDismissSource) => Promise<void>;
   dismissConnectorsNotice: () => Promise<void>;
@@ -109,10 +112,12 @@ const useSettingsStore = create<SettingsStore>()((set) => ({
   defaults: NO_DEFAULTS,
   isPrimed: false,
   discoverCtaResolved: false,
+  agentSetupCardResolved: false,
   tipsPillDismissed: false,
   connectorsNoticeDismissed: false,
   tourSeen: false,
   isDiscoverResolvedInSession: false,
+  isAgentSetupResolvedInSession: false,
   apply: (state) => {
     settingsRevision += 1;
     applyTipsBaseline(state.tipsBaseline);
@@ -125,6 +130,7 @@ const useSettingsStore = create<SettingsStore>()((set) => ({
       isPrimed: true,
       harness: state.harness ?? DISPLAY_DEFAULT_HARNESS,
       discoverCtaResolved: state.discoverCtaResolved === true,
+      agentSetupCardResolved: state.agentSetupCardResolved === true,
       tipsPillDismissed: state.tipsPillDismissed === true,
       connectorsNoticeDismissed: state.connectorsNoticeDismissed === true || useSettingsStore.getState().connectorsNoticeDismissed,
       tourSeen: state.tourSeen === true || useSettingsStore.getState().tourSeen,
@@ -167,13 +173,17 @@ const useSettingsStore = create<SettingsStore>()((set) => ({
   resetTips: async () => {
     clearTipRecords();
     const answer = await studio().settingsResetTips();
-    set({ connectorsNoticeDismissed: false, isDiscoverResolvedInSession: false });
+    set({ connectorsNoticeDismissed: false, isDiscoverResolvedInSession: false, isAgentSetupResolvedInSession: false });
     useSettingsStore.getState().apply(answer);
   },
   /* Rejects rather than swallowing: the card's one call site logs the refusal through the shared helper, and a second swallow here would make that unreachable (ONL-2443). */
   resolveDiscoverCta: async () => {
     set({ isDiscoverResolvedInSession: true });
     useSettingsStore.getState().apply(await studio().settingsResolveDiscoverCta());
+  },
+  resolveAgentSetupCard: async () => {
+    set({ isAgentSetupResolvedInSession: true });
+    useSettingsStore.getState().apply(await studio().settingsResolveAgentSetupCard());
   },
 }));
 
@@ -215,5 +225,5 @@ export function resetSettingsPrimeForTests(): void {
   const { apply, applyDefaults } = useSettingsStore.getState();
   apply({});
   applyDefaults(NO_DEFAULTS);
-  useSettingsStore.setState({ isPrimed: false, isDiscoverResolvedInSession: false, isCodePanelSaving: false, codePanelSaveFailed: false, isAnalyticsSaving: false, analyticsSaveFailed: false });
+  useSettingsStore.setState({ isPrimed: false, isDiscoverResolvedInSession: false, isAgentSetupResolvedInSession: false, isCodePanelSaving: false, codePanelSaveFailed: false, isAnalyticsSaving: false, analyticsSaveFailed: false });
 }

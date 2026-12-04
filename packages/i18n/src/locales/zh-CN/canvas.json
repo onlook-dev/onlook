@@ -1,4 +1,8 @@
 {
+  "canvas.follow.following": "正在跟随 {name}",
+  "canvas.follow.followingYourAgent": "正在跟随你的智能体",
+  "canvas.follow.follow": "跟随 {name}",
+  "canvas.follow.followYourAgent": "跟随你的智能体",
   "canvas.toolbar.label": "画布工具",
   "canvas.tools.label": "画布工具",
   "canvas.tool.select": "选择",
@@ -20,7 +24,6 @@
   "canvas.run.preview.start": "启动应用",
   "canvas.run.preview.start.everywhere": "在所有画框中\n启动应用",
   "canvas.run.preview.stop": "停止应用",
-  "canvas.run.preview.ownServer": "此应用的服务器由你的智能体运行\nOnlook 显示它提供的内容",
   "canvas.tool.text.sample": "灵感",
   "canvas.tool.image.sample": "截屏.png",
   "canvas.tool.text": "文本",
@@ -119,5 +122,6 @@
   "canvas.node.menu.moveToPage": "移到页面",
   "canvas.node.menu.delete": "删除",
   "canvas.reload.one": "已重新加载框架",
-  "canvas.reload.many": "已重新加载 {count} 个框架"
+  "canvas.reload.many": "已重新加载 {count} 个框架",
+  "canvas.agentEmote.yourAgent": "你的智能体"
 }
