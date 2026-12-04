@@ -4,17 +4,20 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 interface Step {
+  id?: string;
   name?: string;
   uses?: string;
   if?: string;
   run?: string;
   env?: Record<string, string>;
   with?: Record<string, unknown>;
+  'continue-on-error'?: boolean;
 }
 interface Job {
   permissions?: Record<string, string>;
   if?: string;
-  needs?: string[];
+  needs?: string | string[];
+  outputs?: Record<string, string>;
   'runs-on'?: unknown;
   env?: Record<string, string>;
   steps?: Step[];
@@ -131,15 +134,36 @@ test('every Linux job that installs dependencies runs on the runner Verify pins'
   expect(ubuntu.filter(({ runner }) => runner !== pinned)).toEqual([]);
 });
 
-test('Windows runtime checks run on every PR and main push', () => {
+test('Windows runtime checks run on every PR outside the light lane and every main push', () => {
   const { parsed } = workflow('ci.yml');
   expect(Object.hasOwn(parsed.on, 'pull_request')).toBe(true);
   expect(parsed.on.push?.branches).toEqual(['main']);
   const windows = parsed.jobs['windows'];
-  expect(windows?.if).toBeUndefined();
+  expect(windows?.needs).toBe('lane');
+  expect(windows?.if).toBe("${{ !cancelled() && needs.lane.outputs.lane != 'light' }}");
   const runtime = windows?.steps?.find((step) => step.run === 'bun run test:windows');
   expect(runtime).toBeDefined();
   expect(runtime?.if).toBeUndefined();
+});
+
+test('the lane is chosen where it is used, and only a light answer skips a check', () => {
+  const { source, parsed } = workflow('ci.yml');
+  for (const job of ['lane', 'verify']) {
+    const choose = parsed.jobs[job]?.steps?.find((step) => step.id === 'lane');
+    expect(choose).toMatchObject({ run: 'bun scripts/ci-lane.ts', 'continue-on-error': true });
+    expect(choose?.if).toBeUndefined();
+  }
+  expect(parsed.jobs['lane']?.outputs).toEqual({ lane: '${{ steps.lane.outputs.lane }}' });
+  expect(source).not.toContain("'full'");
+  const lightOnly = (parsed.jobs['verify']?.steps ?? []).filter((step) => step.if?.includes("== 'light'"));
+  expect(lightOnly.map((step) => step.name)).toEqual(['Touched tests']);
+});
+
+test('the light lane runs touched PTY files the way test:pty runs the suite', () => {
+  const manifest = JSON.parse(readFileSync(join(import.meta.dirname, '../package.json'), 'utf8')) as { scripts: Record<string, string> };
+  const runner = manifest.scripts['test:pty']!.replace('node scripts/check-node.mjs && ', '').replace(" 'apps/studio/src/main/**/*.pty.ts'", '');
+  const touched = workflow('ci.yml').parsed.jobs['verify']?.steps?.find((step) => step.name === 'Touched tests');
+  expect(touched?.run).toContain(`${runner} "\${pty[@]}"`);
 });
 
 test('unsigned Windows packaging and upload run on every main push and opted-in dispatch', () => {
