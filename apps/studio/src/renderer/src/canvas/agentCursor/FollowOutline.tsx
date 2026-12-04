@@ -1,7 +1,8 @@
 import { useEffect } from 'react';
 import { Button } from '@astryxdesign/core/Button';
-import { outsideAgentDisplayName, type OutsideAgentName } from '@studio/events';
+import { outsideAgentDisplayName, type OutsideAgentName, type WindowControlsEdge } from '@studio/events';
 import { t } from '@studio/i18n';
+import { studio } from '../../bridge.js';
 import { LAYER } from '../../overlay/layers.js';
 import { usePanelCover } from '../panelCover.js';
 import { FOLLOW_CONTROL } from './personCamera.js';
@@ -9,6 +10,9 @@ import { startFollowing, stopFollowing, useAgentCursorStore } from './store.js';
 
 /** The theme paints a primary Button with these two; re-pointed here, the Following button wears the outline's teal with dark ink. */
 const FOLLOWING_FILL = { '--color-background-inverted': 'var(--color-accent)', '--color-on-light': 'var(--color-on-accent)' } as React.CSSProperties;
+
+/** The window's own corner, so the border's bottom corners sit inside it: macOS draws about 16 px on a squircle, Windows 11 8 px. */
+const WINDOW_CORNER: Record<WindowControlsEdge, number> = { leading: 16, trailing: 8, none: 0 };
 
 function pillLabel(agent: OutsideAgentName | null, isFollowing: boolean): string {
   const name = agent === null ? null : outsideAgentDisplayName(agent);
@@ -20,6 +24,7 @@ export function FollowOutline(): React.JSX.Element | null {
   const presence = useAgentCursorStore((state) => state.presence);
   const isFollowing = useAgentCursorStore((state) => state.following);
   const cover = usePanelCover();
+  const corner = WINDOW_CORNER[studio().windowControls ?? 'none'];
   useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') stopFollowing('escape');
@@ -40,8 +45,11 @@ export function FollowOutline(): React.JSX.Element | null {
         insetInlineEnd: cover.end,
         pointerEvents: 'none',
         zIndex: LAYER.top,
+        borderEndStartRadius: cover.start === 0 ? corner : 0,
+        borderEndEndRadius: cover.end === 0 ? corner : 0,
+        cornerShape: 'superellipse(1.5)',
         boxShadow: isFollowing ? 'inset 0 0 0 3px var(--color-accent)' : 'none',
-      }}
+      } as React.CSSProperties}
     >
       <div
         {...{ [FOLLOW_CONTROL]: '' }}
