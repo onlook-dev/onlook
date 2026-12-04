@@ -138,6 +138,20 @@ describe('following an outside agent', () => {
     expect(follow.isFollowing('claude-2', '/p/a')).toBe(true);
   });
 
+  it('with follow-across-tabs off, an agent followed in a tab behind does not hold off a new cursor in front, unless the person stopped following there', () => {
+    const { follow, state } = rig('/p/y');
+    follow.appeared('codex-1', '/p/y');
+    follow.stop('pan');
+    state.front = '/p/x';
+    follow.start('claude-2', '/p/x', 'pill');
+    state.front = '/p/y';
+    follow.appeared('codex-1', '/p/y');
+    expect(follow.isFollowing('claude-2', '/p/x')).toBe(true);
+    state.front = '/p/z';
+    follow.appeared('codex-3', '/p/z');
+    expect(follow.isFollowing('codex-3', '/p/z')).toBe(true);
+  });
+
   it('leaving the followed tab counts as the person stopping there', () => {
     const { follow, state, settle } = rig('/p/a');
     follow.appeared('codex-1', '/p/a');

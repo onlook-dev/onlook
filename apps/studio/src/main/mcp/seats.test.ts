@@ -56,6 +56,24 @@ describe('a followed session that goes quiet', () => {
     expect(seats.follow.isFollowing('codex.A', '/p/a')).toBe(true);
   });
 
+  test("blocks nothing once another agent's call brings its own Project forward: with follow-across-tabs off that agent is followed there at once", async () => {
+    const quietThenCreate = async (acrossTabs: boolean) => {
+      const { seats, state } = desk('/p/x', acrossTabs);
+      seats.place('claude-code.B', '/p/x', 'claude-code', { nodeId: 'f1' });
+      jest.advanceTimersByTime(30_000);
+      const create = seats.watchFronting('codex.C', 'codex', undefined);
+      state.front = '/p/y';
+      await seats.arrive('codex.C', create(), 'codex', () => Promise.resolve('f2'));
+      return seats;
+    };
+    const off = await quietThenCreate(false);
+    expect(off.follow.isFollowing('codex.C', '/p/y')).toBe(true);
+    expect(off.cursors.presenceOf('/p/y')?.target?.nodeId).toBe('f2');
+    const on = await quietThenCreate(true);
+    expect(on.follow.isFollowing('claude-code.B', '/p/x')).toBe(true);
+    expect(on.follow.isFollowingIn('/p/y')).toBe(false);
+  });
+
   test('that brought another Project forward and placed no cursor there is followed no more after LEAVE_MS, and the next session there is followed', () => {
     const { seats, state } = desk();
     seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });

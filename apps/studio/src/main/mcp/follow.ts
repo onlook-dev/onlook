@@ -20,7 +20,7 @@ export interface Follow {
   isFollowingIn: (cwd: string) => boolean;
   /** Whether this agent may bring a tab to the front: only the followed one, while the person watches its tab, and only with follow-across-tabs on. */
   mayFront: (seat: string) => boolean;
-  /** A cursor appeared; following starts if its tab is the one in front, nobody is followed, and the person has not stopped following there. */
+  /** A cursor appeared; following starts if its tab is the one in front, the person has not stopped following there, and nobody is followed, or, with follow-across-tabs off, the followed agent's tab is not in front. */
   appeared: (seat: string, cwd: string) => void;
   /** The agent touched something in a Project: following moves there when it is in front, and with follow-across-tabs on the followed agent carries the person there from its own tab. */
   touched: (seat: string, cwd: string) => void;
@@ -62,7 +62,8 @@ export function createFollow(deps: FollowDeps, later: (run: () => void) => void 
     isFollowingIn: (cwd) => followed !== null && same(cwd, followed.cwd),
     mayFront: (seat) => deps.acrossTabs() && followed?.seat === seat && watching(),
     appeared(seat, cwd) {
-      if (followed === null && same(deps.frontPath(), cwd) && !stoppedIn.has(canonicalPath(cwd))) set({ seat, cwd }, 'agent');
+      const free = followed === null || (!deps.acrossTabs() && !watching());
+      if (free && same(deps.frontPath(), cwd) && !stoppedIn.has(canonicalPath(cwd))) set({ seat, cwd }, 'agent');
     },
     touched(seat, cwd) {
       if (followed === null || followed.seat !== seat) return;
