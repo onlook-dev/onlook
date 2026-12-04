@@ -232,7 +232,7 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
     let outcome: ToolOutcome = 'error';
     const asked = args['project'] ?? args['folder'];
     const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
-    const ended = noteAgentCall(hooks.seat, hooks.agent, named);
+    const ended = noteAgentCall(hooks.seat, named);
     const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
     try {
       const result = await handler(args, extra);

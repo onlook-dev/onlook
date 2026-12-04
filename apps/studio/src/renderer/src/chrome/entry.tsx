@@ -108,7 +108,6 @@ function Chrome(): React.JSX.Element {
       canGoForward={state.canGoForward === true}
       onBack={() => window.studioChrome.navBack()}
       onForward={() => window.studioChrome.navForward()}
-      {...(state.outsideAgent === undefined ? {} : { outsideAgent: state.outsideAgent })}
       onFolder={() => act({ tabId: activeId, slot: 'folder' })}
       onToggleRail={(side) => act({ tabId: activeId, slot: 'rail', side })}
       onGitAction={() => act({ tabId: activeId, slot: 'git', kind: 'action' })}

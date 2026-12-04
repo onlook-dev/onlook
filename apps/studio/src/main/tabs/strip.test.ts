@@ -146,14 +146,6 @@ describe('telling the renderers', () => {
     expect(working()).toBe(false);
   });
 
-  it('the band carries the outside agent until it leaves', () => {
-    const { strip, sent } = rig();
-    strip.noteOutsideAgent({ agent: 'codex', isWorking: true });
-    expect(sent.at(-1)?.[2].outsideAgent).toEqual({ agent: 'codex', isWorking: true });
-    strip.noteOutsideAgent(undefined);
-    expect(sent.at(-1)?.[2]).not.toHaveProperty('outsideAgent');
-  });
-
   it('a `done` on the selected Tab is already seen, so it never lands in the record (ONL-2364)', () => {
     const { book, strip, enter } = rig();
     const selected = enter({ id: 'a', workspacePath: '/p/a', isWorking: false });

@@ -2,7 +2,7 @@ import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ChromeSlots, OutsideAgentBand, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
+import type { ChromeSlots, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
 import { GitStatusPill, type GitDropdownOption } from '@studio/git-ui';
 import { pillStateOf } from '@studio/git-ui/derive';
 
@@ -22,7 +22,6 @@ import { REGION } from '../layout.js';
 import { useChromeExpansion, useHoverExpansion } from './expansion.js';
 import { TabStrip } from './tabs/TabStrip.js';
 import type { StudioTab } from './tabs/Tab.js';
-import { AgentPill } from './AgentPill.js';
 import { UpdatePill } from './UpdatePill.js';
 import { AppMenu, APP_MENU_LOOK } from './AppMenu.js';
 import { StatusDot } from './StatusDot.js';
@@ -111,7 +110,6 @@ export interface TopBarProps {
   canGoForward?: boolean;
   onBack?: () => void;
   onForward?: () => void;
-  outsideAgent?: OutsideAgentBand;
 }
 
 export function BandIconButton({
@@ -276,7 +274,6 @@ export function TopBar(props: TopBarProps): React.JSX.Element {
     <TopBarView
       {...props}
       update={<UpdatePill gap={CLUSTER_GAP} />}
-      agent={<AgentPill band={props.outsideAgent} gap={BAND_GAP} />}
       appMenu={<AppMenu hasRails={props.slots.rails !== undefined} />}
     />
   );
@@ -313,8 +310,8 @@ function WindowEnd({ appMenu, hasRule }: { appMenu: ReactNode; hasRule: boolean 
 export function TopBarView({
   tabs, activeTabId, onSelectTab, onCloseTab, onNewTab, onNewDraft, canReopen = false, onReopenTab, onRenameTab, onReloadTab, onPreviewTab,
   onReorderTab, canCreate, isHome, isCreatingDraft = false, isWindowFocused = true, isChordHintHeld = false, canGoBack = false, canGoForward = false, onBack = () => {}, onForward = () => {}, windowControls = 'leading', slots, onFolder, onToggleRail, onGitAction, onGitPick, update,
-  agent = null, appMenu = null,
-}: TopBarProps & { update: ReactNode; agent?: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
+  appMenu = null,
+}: TopBarProps & { update: ReactNode; appMenu?: ReactNode }): React.JSX.Element {
   const [isTabDragging, setIsTabDragging] = useState(false);
   // A set, not a boolean: the layer library fires no hide on unmount, and a claim held for a closed tab leaves the grown view swallowing the app's clicks.
   const stripHover = useHoverExpansion();
@@ -393,7 +390,6 @@ export function TopBarView({
         <Stack aria-hidden="true" style={{ flex: '1 0 0', minWidth: 0, marginInline: -BAND_GAP }} />
 
       <HStack align="center" style={{ flex: '0 0 auto', gap: BAND_GAP, pointerEvents: isTabDragging ? 'none' : undefined }}>
-        {agent}
         {slots.showFolder === undefined ? null : <RailToggle
           side="right"
           isHidden={slots.rails?.right ?? false}

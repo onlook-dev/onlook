@@ -12,7 +12,6 @@ import {
   type TabLinkTarget,
   type TabPresenceFacts,
   type TabPreview,
-  type OutsideAgentBand,
   type TabStatus,
   type TabsState,
   type WorkspaceCreated,
@@ -115,10 +114,6 @@ export class TabHost {
 
   noteOutsideWorking(cwd: string, isWorking: boolean): void {
     this.pieces.strip.noteOutsideWorking(cwd, isWorking);
-  }
-
-  noteOutsideAgent(band: OutsideAgentBand | undefined): void {
-    this.pieces.strip.noteOutsideAgent(band);
   }
 
   noteLabelsChanged(): void {

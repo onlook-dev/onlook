@@ -27,8 +27,6 @@ export interface Seats {
   heldByOther: (seat: string, cwd: string) => boolean;
   /** The person's Follow press or stop on a canvas. */
   personFollow: (change: OutsideAgentFollowChange) => void;
-  /** The band's press: the agent's last Project, followed. */
-  personShow: (cwd: string) => void;
   /** An agent session closed: its cursors and its following go with it, and no call of its own seats it again. */
   end: (seat: string) => void;
 }
@@ -120,10 +118,6 @@ export function createSeats(deps: SeatDeps): Seats {
         else if (!change.following && follow.isFollowingIn(cwd)) follow.stop(change.why);
       }
       cursors.resend();
-    },
-    personShow(cwd) {
-      const seat = seatOn.get(cwd);
-      if (seat !== undefined) follow.start(seat, cwd, 'band');
     },
     end(seat) {
       ended.add(seat);

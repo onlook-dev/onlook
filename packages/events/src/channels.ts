@@ -347,8 +347,6 @@ export const CHANNELS = {
     runAppCommand: { name: 'appCommands:run', from: ANY, request: one<AppCommandRequest>(), tab: 'runAppCommand', chrome: 'runAppCommand' },
     /** The app menu's Help row, forwarded by main to the active tab. */
     runHelpAction: { name: 'help:run', from: CHROME, request: one<HelpAction>(), chrome: 'runHelpAction' },
-    /** The band's agent pill: show the Project the outside agent last worked in, and follow it. */
-    outsideAgentShow: { name: 'outsideAgent:show', from: CHROME, request: none, chrome: 'showOutsideAgent' },
     telemetryEvent: { name: 'telemetry:event', from: TAB, request: one<RendererTelemetryEvent>(), tab: 'telemetryEvent' },
     telemetrySession: { name: 'telemetry:session', from: TAB, request: one<ReplaySessionReport>(), tab: 'telemetrySession' },
     /** `renderer/src/log.ts` is the caller; it scrubs first. */

@@ -95,13 +95,12 @@ describe('a tab brought forward during a call', () => {
 });
 
 describe('a session that has ended', () => {
-  test('is never seated again by a call that finishes after it ended, so the next session is followed and the band cannot follow it', () => {
+  test('is never seated again by a call that finishes after it ended, so the next session is followed and Follow cannot follow it', () => {
     const { seats, last } = desk();
     seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
     seats.end('codex.A');
     expect(seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' })).toBeNull();
     expect(last()).toMatchObject({ presence: null, following: false });
-    seats.personShow('/p/a');
     seats.personFollow({ docId: 'd', intent: 1, following: true });
     expect(seats.follow.isFollowingIn('/p/a')).toBe(false);
     seats.place('claude-code.B', '/p/a', 'claude-code', { nodeId: 'f2' });

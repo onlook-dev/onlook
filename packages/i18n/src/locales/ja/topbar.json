@@ -13,8 +13,5 @@
   "topbar.update.authorizationDenied": "アップデートには管理者権限が必要です。クリックして再試行。",
   "topbar.update.diskFull": "ディスクの空き容量が不足しています。アップデートするには空き容量を確保してください。",
   "topbar.back": "戻る",
-  "topbar.forward": "進む",
-  "topbar.agent.yourAgent": "エージェント",
-  "topbar.agent.working": "{name} が作業中 · フォロー",
-  "topbar.agent.quiet": "{name} が接続中 · フォロー"
+  "topbar.forward": "進む"
 }

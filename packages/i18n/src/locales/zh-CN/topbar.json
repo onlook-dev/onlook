@@ -13,8 +13,5 @@
   "topbar.update.authorizationDenied": "更新需要管理员权限。点击重试。",
   "topbar.update.diskFull": "磁盘已满。释放空间后再更新。",
   "topbar.back": "后退",
-  "topbar.forward": "前进",
-  "topbar.agent.yourAgent": "你的智能体",
-  "topbar.agent.working": "{name} 正在工作 · 跟随",
-  "topbar.agent.quiet": "{name} 已连接 · 跟随"
+  "topbar.forward": "前进"
 }

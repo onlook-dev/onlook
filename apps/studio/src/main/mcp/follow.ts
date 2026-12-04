@@ -1,6 +1,6 @@
 import { canonicalPath } from '../lib/canonical-path.js';
 
-type FollowStart = 'agent' | 'pill' | 'band';
+type FollowStart = 'agent' | 'pill';
 
 export interface FollowDeps {
   /** The Project path of the tab in front, or undefined for Home, Settings or a draft. */

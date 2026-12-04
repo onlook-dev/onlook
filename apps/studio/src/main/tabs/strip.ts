@@ -4,7 +4,6 @@ import {
   MAX_PROJECT_TABS,
   selectedWorkspaceFor,
   type ChromeSlotsPush,
-  type OutsideAgentBand,
   type TabPreview,
   type TabStatus,
   type TabSummary,
@@ -44,7 +43,6 @@ export class TabStrip {
   private readonly facts: TabStripFacts;
   /** Kept apart from each Tab's own flag: either agent finishing must not still the other's spinner. */
   private readonly outsideWorking = new Set<string>();
-  private outsideAgent: OutsideAgentBand | undefined;
 
   constructor(book: TabBook, views: TabViewPool, facts: TabStripFacts) {
     this.book = book;
@@ -80,7 +78,6 @@ export class TabStrip {
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
       ...(this.facts.canGoBack() ? { canGoBack: true as const } : {}),
       ...(this.facts.canGoForward() ? { canGoForward: true as const } : {}),
-      ...(this.outsideAgent === undefined ? {} : { outsideAgent: this.outsideAgent }),
     };
     return selectedId === undefined ? base : { ...base, activeId: selectedId };
   }
@@ -138,11 +135,6 @@ export class TabStrip {
     if (this.outsideWorking.has(key) === isWorking) return;
     if (isWorking) this.outsideWorking.add(key);
     else this.outsideWorking.delete(key);
-    this.broadcast();
-  }
-
-  noteOutsideAgent(band: OutsideAgentBand | undefined): void {
-    this.outsideAgent = band;
     this.broadcast();
   }
 

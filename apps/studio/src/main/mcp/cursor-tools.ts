@@ -53,15 +53,13 @@ const seats = createSeats({
   followChanged: (why) => logger.info('follow changed', { why }),
 });
 
-const activity = createActivity({
-  band: (state) => tabHost()?.noteOutsideAgent(state),
-  tab: (cwd, isWorking) => tabHost()?.noteOutsideWorking(cwd, isWorking),
-});
+const activity = createActivity((cwd, isWorking) => tabHost()?.noteOutsideWorking(cwd, isWorking));
 
 /** Every outside tool call, from its start to its answer; `cwd` when it names a Project. */
-export function noteAgentCall(seat: string, agent: OutsideAgentName | null, cwd: string | undefined): () => void {
-  if (cwd !== undefined) seats.noteCall(seat, cwd);
-  return activity.began(agent, cwd);
+export function noteAgentCall(seat: string, cwd: string | undefined): () => void {
+  if (cwd === undefined) return () => undefined;
+  seats.noteCall(seat, cwd);
+  return activity.began(cwd);
 }
 
 let gestures = 0;
@@ -108,12 +106,6 @@ export function hearFollowChanges(reveal: (cwd: string) => void): void {
   observePersonSwitchingTab(() => seats.follow.personSwitched());
   on(IPC_SEND.outsideAgentFollow, (_event, change: OutsideAgentFollowChange | undefined) => {
     if (change !== undefined) seats.personFollow(change);
-  });
-  on(IPC_SEND.outsideAgentShow, () => {
-    const cwd = activity.lastProject();
-    if (cwd === undefined) return;
-    reveal(cwd);
-    seats.personShow(cwd);
   });
 }
 
