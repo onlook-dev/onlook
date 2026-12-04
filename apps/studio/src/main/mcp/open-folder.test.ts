@@ -27,7 +27,7 @@ function ports(overrides: Partial<OpenFolderPorts> = {}): { ports: OpenFolderPor
       },
       ensureOpen: () => Promise.resolve({ ok: true }),
       project: () => ({ placement: 'in-place' }),
-      reveal: () => {},
+      reveal: () => null,
       hidePanels: (cwd) => {
         note(`hide ${cwd}`);
         return Promise.resolve(true);
@@ -90,5 +90,13 @@ describe('open_folder (ONL-3462)', () => {
 
     expect(rig.asked).toEqual(['serve']);
     expect(reply.text).not.toContain('side panels');
+  });
+
+  test('an open Project is answered as not in front, and why, while the person is opening another tab', async () => {
+    const held = 'The person is opening another tab.';
+    const reply = await openFolder(FOLDER, ports({ resolveProject: () => FOLDER, hasTab: () => true, reveal: () => held }).ports);
+
+    expect(reply.isError).toBe(false);
+    expect(reply.text).toContain(held);
   });
 });

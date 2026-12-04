@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { TabActivation } from './activation.js';
 import { TabBook } from './book.js';
-import { observePersonSwitchingTab } from './signals.js';
+import { observeAgentBringingTab, observePersonSwitchingTab } from './signals.js';
 import type { TabPresence } from './presence.js';
 import type { TabPresentation } from './presentation.js';
 import type { Owned, Tab } from './tab.js';
@@ -219,5 +219,20 @@ describe('a press on a sleeping Tab', () => {
     activation.activate('a', 'tab_closed');
     observePersonSwitchingTab(undefined);
     expect(switched).toBe(3);
+  });
+
+  it("says when an agent's reveal brings a Tab forward, and not for a press", () => {
+    const { book, activation, enter, view } = rig();
+    let brought = 0;
+    observeAgentBringingTab(() => {
+      brought += 1;
+    });
+    enter({ id: 'a', workspacePath: '/p/a', isWorking: false, view: view(2) });
+    enter({ id: 'b', workspacePath: '/p/b', isWorking: false, view: view(3) });
+    book.select('a');
+    activation.activate('b', 'agent');
+    activation.activate('a', 'click');
+    observeAgentBringingTab(undefined);
+    expect(brought).toBe(1);
   });
 });

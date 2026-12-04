@@ -8,7 +8,7 @@ import { on } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
 import { tabHost } from '../tabs/host.js';
 import { settingsShownIn } from '../tabs/settings-shown.js';
-import { observePersonSwitchingTab } from '../tabs/signals.js';
+import { observeAgentBringingTab, observePersonSwitchingTab } from '../tabs/signals.js';
 import { views } from '../tabs/views.js';
 import { createActivity } from './activity.js';
 import { text, type ToolResult } from './blank-projects.js';
@@ -105,7 +105,8 @@ export function endAgentSession(seat: string): void {
 /** `reveal` brings a Project's tab to the front inside Onlook, never the window. */
 export function hearFollowChanges(reveal: (cwd: string) => void): void {
   revealTab = reveal;
-  observePersonSwitchingTab(() => seats.follow.personSwitched());
+  observePersonSwitchingTab(() => seats.personSwitched());
+  observeAgentBringingTab(() => seats.agentBroughtTab());
   on(IPC_SEND.outsideAgentFollow, (_event, change: OutsideAgentFollowChange | undefined) => {
     if (change !== undefined) seats.personFollow(change);
   });

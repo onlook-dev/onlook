@@ -373,8 +373,9 @@ async function openFolderTool(asked: string, hide: boolean): Promise<ToolResult>
     ensureOpen,
     project: knownProject,
     reveal: (cwd) => {
-      const record = knownProject(cwd);
-      if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+      if (tabHost()?.holdsAgentReveals() === true) return PERSON_OPENING;
+      revealProject(cwd);
+      return null;
     },
     hidePanels,
     servePlainFolder: (cwd) => blank.servePlainFolder(cwd),

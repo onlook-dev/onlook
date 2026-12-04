@@ -20,8 +20,12 @@ export interface Seats {
   place: (seat: string, cwd: string, agent: OutsideAgentName | null, change: Parameters<Presences['update']>[2]) => OutsideAgentPresence | null;
   /** A call from this session that names a Project: keeps its own cursor there, never another session's. */
   noteCall: (seat: string, cwd: string) => void;
-  /** Call before a call runs and its answer once it has: a tab the followed session brought forward itself takes following, and that session's cursor, with it. The answer names the Project in front when the call brought it forward or named it. */
+  /** Call before a call runs and its answer once it has: a tab an agent's reveal brought forward during the call, with no tab change of the person's after it, counts as brought; from the followed session's tab it takes following, and that session's cursor, with it. The answer names the Project in front when the call brought it forward or named it. */
   watchFronting: (seat: string, agent: OutsideAgentName | null, named?: string) => () => string | undefined;
+  /** The person brought another tab to the front themselves: no call running now brought what is in front. */
+  personSwitched: () => void;
+  /** An agent's reveal brought a tab to the front. */
+  agentBroughtTab: () => void;
   /** This session showed up in the Project in front: with no cursor there yet, its cursor appears on `firstObject`, and following starts as it would at a point_at. */
   arrive: (seat: string, cwd: string | undefined, agent: OutsideAgentName | null, firstObject: () => Promise<string | undefined>) => Promise<void>;
   /** The person follows another session in this Project, whose cursor it keeps. */
@@ -36,6 +40,9 @@ export function createSeats(deps: SeatDeps): Seats {
   const seatOn = new Map<string, string>();
   const ended = new Set<string>();
   const intents = new Map<string, number>();
+  let tabMoves = 0;
+  let lastPersonMove = 0;
+  let lastAgentMove = 0;
   const sessions = new Map<string, { agent: OutsideAgentName | null; order: number }>();
   const follow = createFollow({
     frontPath: deps.frontPath,
@@ -98,13 +105,22 @@ export function createSeats(deps: SeatDeps): Seats {
     },
     watchFronting(seat, agent, named) {
       const from = deps.frontPath();
+      const movesBefore = tabMoves;
       return () => {
         const to = deps.frontPath();
         if (to === undefined) return undefined;
-        const brought = from === undefined || canonicalPath(to) !== canonicalPath(from);
-        if (from !== undefined && brought && follow.isFollowing(seat, from)) place(seat, to, agent, {});
+        const agentMovedLast = lastAgentMove > movesBefore && lastAgentMove > lastPersonMove;
+        const brought = agentMovedLast && (from === undefined || canonicalPath(to) !== canonicalPath(from));
+        if (brought && from !== undefined && follow.isFollowing(seat, from)) place(seat, to, agent, {});
         return brought || inFront(named) ? to : undefined;
       };
+    },
+    personSwitched() {
+      lastPersonMove = ++tabMoves;
+      follow.personSwitched();
+    },
+    agentBroughtTab() {
+      lastAgentMove = ++tabMoves;
     },
     async arrive(seat, cwd, agent, firstObject) {
       if (!awaitsCursor(seat, cwd)) return;

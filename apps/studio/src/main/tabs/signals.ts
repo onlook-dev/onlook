@@ -96,3 +96,14 @@ export function observePersonSwitchingTab(observer: (() => void) | undefined): v
 export function notePersonSwitchedTab(): void {
   onPersonSwitched?.();
 }
+
+let onAgentBrought: (() => void) | undefined;
+
+/** An agent's reveal brought a tab to the front. */
+export function observeAgentBringingTab(observer: (() => void) | undefined): void {
+  onAgentBrought = observer;
+}
+
+export function noteAgentBroughtTab(): void {
+  onAgentBrought?.();
+}

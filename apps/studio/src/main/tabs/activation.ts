@@ -11,7 +11,7 @@ import type { TabPresentation } from './presentation.js';
 import { tabSelected, type TabSelectMethod } from './telemetry.js';
 import type { TabViewPool } from './view-pool.js';
 import type { TabWindow } from './window.js';
-import { notePersonSwitchedTab } from './signals.js';
+import { noteAgentBroughtTab, notePersonSwitchedTab } from './signals.js';
 
 export interface TabActivationPort {
   /** The selection left this Tab; a Settings request it had not taken goes with the person. */
@@ -87,7 +87,8 @@ export class TabActivation {
     }
     const outgoing = this.book.selectedId === undefined ? undefined : this.book.tabById(this.book.selectedId);
     capture('tab_selected', tabSelected({ from: outgoing, to: incoming, openCount: this.book.openTabCount, method }, resolveWorkspaceTelemetryId));
-    if (method !== 'agent') notePersonSwitchedTab();
+    if (method === 'agent') noteAgentBroughtTab();
+    else notePersonSwitchedTab();
     // While the leaving tab's guests are still live; the gate declines it if nothing changed (ONL-2471).
     captureThumbnailOnLeave(outgoing?.workspacePath);
 

@@ -15,7 +15,11 @@ function desk(front = '/p/a', acrossTabs = false) {
     emit: (_cwd, event) => sent.push(event),
     acrossTabs: () => acrossTabs,
   });
-  return { seats, state, last: () => sent.at(-1) };
+  const bring = (cwd: string): void => {
+    state.front = cwd;
+    seats.agentBroughtTab();
+  };
+  return { seats, state, bring, last: () => sent.at(-1) };
 }
 
 beforeEach(() => jest.useFakeTimers());
@@ -58,11 +62,11 @@ describe('a followed session that goes quiet', () => {
 
   test("blocks nothing once another agent's call brings its own Project forward: with follow-across-tabs off that agent is followed there at once", async () => {
     const quietThenCreate = async (acrossTabs: boolean) => {
-      const { seats, state } = desk('/p/x', acrossTabs);
+      const { seats, bring } = desk('/p/x', acrossTabs);
       seats.place('claude-code.B', '/p/x', 'claude-code', { nodeId: 'f1' });
       jest.advanceTimersByTime(30_000);
       const create = seats.watchFronting('codex.C', 'codex', undefined);
-      state.front = '/p/y';
+      bring('/p/y');
       await seats.arrive('codex.C', create(), 'codex', () => Promise.resolve('f2'));
       return seats;
     };
@@ -75,10 +79,10 @@ describe('a followed session that goes quiet', () => {
   });
 
   test('that brought another Project forward and placed no cursor there is followed no more after LEAVE_MS, and the next session there is followed', () => {
-    const { seats, state } = desk();
+    const { seats, bring } = desk();
     seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
     const fronted = seats.watchFronting('codex.A', 'codex');
-    state.front = '/p/b';
+    bring('/p/b');
     fronted();
     expect(seats.follow.isFollowing('codex.A', '/p/b')).toBe(true);
     jest.advanceTimersByTime(LEAVE_MS + 1);
@@ -90,26 +94,126 @@ describe('a followed session that goes quiet', () => {
 
 describe('a tab brought forward during a call', () => {
   test("carries following and the followed session's cursor there; another session's, or one after the person stopped following, carries nothing", () => {
-    const { seats, state } = desk();
+    const { seats, state, bring } = desk();
     seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
     const other = seats.watchFronting('claude-code.B', 'claude-code');
-    state.front = '/p/b';
+    bring('/p/b');
     other();
     expect(seats.follow.isFollowingIn('/p/b')).toBe(false);
     expect(seats.cursors.presenceOf('/p/b')).toBeUndefined();
     state.front = '/p/a';
     const own = seats.watchFronting('codex.A', 'codex');
-    state.front = '/p/b';
+    bring('/p/b');
     own();
     expect(seats.follow.isFollowing('codex.A', '/p/b')).toBe(true);
     expect(seats.cursors.presenceOf('/p/b')?.agent).toBe('codex');
     state.front = '/p/b';
     const afterStop = seats.watchFronting('codex.A', 'codex');
     seats.follow.stop('pan');
-    state.front = '/p/c';
+    bring('/p/c');
     afterStop();
     expect(seats.follow.isFollowingIn('/p/c')).toBe(false);
     expect(seats.cursors.presenceOf('/p/c')).toBeUndefined();
+  });
+});
+
+describe('a tab the person brings forward during a call', () => {
+  const first = (nodeId: string | undefined) => () => Promise.resolve(nodeId);
+  const settled = () => new Promise<void>((resolve) => queueMicrotask(resolve));
+
+  test('starts no following there and shows no cursor there', async () => {
+    const { seats, state } = desk('/p/a');
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    const call = seats.watchFronting('codex.A', 'codex', '/p/a');
+    state.front = '/p/b';
+    seats.personSwitched();
+    await settled();
+    await seats.arrive('codex.A', call(), 'codex', first('f2'));
+    expect(seats.follow.isFollowingIn('/p/b')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/b')).toBeUndefined();
+  });
+
+  test('from Home starts no following in the Project the person opened', async () => {
+    const { seats, state } = desk();
+    state.front = undefined;
+    const call = seats.watchFronting('codex.A', 'codex', undefined);
+    state.front = '/p/b';
+    seats.personSwitched();
+    await settled();
+    await seats.arrive('codex.A', call(), 'codex', first('f2'));
+    expect(seats.follow.isFollowingIn('/p/b')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/b')).toBeUndefined();
+  });
+
+  test('by closing Settings over it shows no cursor and starts no following', async () => {
+    const { seats, state } = desk();
+    state.front = undefined;
+    const call = seats.watchFronting('codex.A', 'codex', undefined);
+    state.front = '/p/a';
+    await seats.arrive('codex.A', call(), 'codex', first('f1'));
+    expect(seats.follow.isFollowingIn('/p/a')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/a')).toBeUndefined();
+  });
+
+  test('just as the call answers carries no following from the followed tab', async () => {
+    const { seats, state } = desk('/p/a');
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    const call = seats.watchFronting('codex.A', 'codex', undefined);
+    state.front = '/p/b';
+    seats.personSwitched();
+    await seats.arrive('codex.A', call(), 'codex', first('f2'));
+    expect(seats.follow.isFollowingIn('/p/b')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/b')).toBeUndefined();
+  });
+});
+
+describe("a tab the agent's own reveal brings forward during a call", () => {
+  const first = (nodeId: string | undefined) => () => Promise.resolve(nodeId);
+  const settled = () => new Promise<void>((resolve) => queueMicrotask(resolve));
+
+  test('from Home, as create_project does, has the person following it in the new Project, with its cursor on the first Frame', async () => {
+    const { seats, state, bring } = desk();
+    state.front = undefined;
+    const create = seats.watchFronting('claude.A', 'claude', undefined);
+    bring('/p/new');
+    await seats.arrive('claude.A', create(), 'claude', first('f1'));
+    expect(seats.follow.isFollowing('claude.A', '/p/new')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/new')?.target?.nodeId).toBe('f1');
+  });
+
+  test('from Home, as open_folder does for a folder Onlook did not know when the call began, has the person following it there', async () => {
+    const { seats, state, bring } = desk();
+    state.front = undefined;
+    const open = seats.watchFronting('codex.A', 'codex', undefined);
+    bring('/srv/site');
+    await seats.arrive('codex.A', open(), 'codex', first('f1'));
+    expect(seats.follow.isFollowing('codex.A', '/srv/site')).toBe(true);
+    expect(seats.cursors.presenceOf('/srv/site')?.target?.nodeId).toBe('f1');
+  });
+
+  test('after a tab change of the person\'s earlier in the same call still counts as the agent\'s', async () => {
+    const { seats, state, bring } = desk('/p/a');
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    const create = seats.watchFronting('codex.A', 'codex', undefined);
+    state.front = '/p/b';
+    seats.personSwitched();
+    await settled();
+    bring('/p/new');
+    await seats.arrive('codex.A', create(), 'codex', first('f9'));
+    expect(seats.follow.isFollowing('codex.A', '/p/new')).toBe(true);
+    expect(seats.cursors.presenceOf('/p/new')?.target?.nodeId).toBe('f9');
+  });
+
+  test('counts for nothing once the person brings another tab forward after it', async () => {
+    const { seats, state, bring } = desk('/p/a');
+    seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    const create = seats.watchFronting('codex.A', 'codex', undefined);
+    bring('/p/new');
+    state.front = '/p/b';
+    seats.personSwitched();
+    await seats.arrive('codex.A', create(), 'codex', first('f9'));
+    expect(seats.follow.isFollowingIn('/p/b')).toBe(false);
+    expect(seats.cursors.presenceOf('/p/b')).toBeUndefined();
   });
 });
 
@@ -151,16 +255,16 @@ describe("an agent's call that leaves a Project in front", () => {
   const first = (nodeId: string | undefined) => () => Promise.resolve(nodeId);
 
   test('that it made or opened has the person following it there, with its cursor on the first Frame, before any point_at', async () => {
-    const { seats, state, last } = desk('/p/a');
+    const { seats, bring, last } = desk('/p/a');
     const create = seats.watchFronting('claude.A', 'claude', undefined);
-    state.front = '/p/new';
+    bring('/p/new');
     await seats.arrive('claude.A', create(), 'claude', first('f1'));
     expect(seats.follow.isFollowing('claude.A', '/p/new')).toBe(true);
     expect(seats.cursors.presenceOf('/p/new')?.target?.nodeId).toBe('f1');
     expect(last()).toMatchObject({ following: true, presence: { target: { nodeId: 'f1' } } });
 
     const open = seats.watchFronting('claude.A', 'claude', '/p/b');
-    state.front = '/p/b';
+    bring('/p/b');
     await seats.arrive('claude.A', open(), 'claude', first('f2'));
     expect(seats.follow.isFollowing('claude.A', '/p/b')).toBe(true);
     expect(seats.cursors.presenceOf('/p/b')?.target?.nodeId).toBe('f2');
@@ -222,10 +326,10 @@ describe("an agent's call that leaves a Project in front", () => {
   });
 
   test("that the followed session brought forward carries following with its cursor on a Frame there, not an empty one", async () => {
-    const { seats, state } = desk('/p/a');
+    const { seats, bring } = desk('/p/a');
     seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
     const create = seats.watchFronting('codex.A', 'codex', undefined);
-    state.front = '/p/new';
+    bring('/p/new');
     await seats.arrive('codex.A', create(), 'codex', first('f9'));
     expect(seats.follow.isFollowing('codex.A', '/p/new')).toBe(true);
     expect(seats.cursors.presenceOf('/p/new')?.target?.nodeId).toBe('f9');
