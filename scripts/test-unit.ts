@@ -3,7 +3,7 @@ import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import manifest from '../package.json';
 
-const ROOTS = ['apps', 'packages', 'scripts', 'tests/apparatus', 'tests/e2e'];
+export const ROOTS = ['apps', 'packages', 'scripts', 'tests/apparatus', 'tests/e2e'];
 const TEST_FILE = new Bun.Glob('**/*{.test,_test,.spec,_spec}.{ts,tsx,js,jsx,mjs,cjs,mts,cts}');
 const VALUED_FLAGS = new Set(['-t', '--test-name-pattern', '--timeout', '--rerun-each', '--seed']);
 const SLOW_FILE_SECONDS = 1;
