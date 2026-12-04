@@ -31,7 +31,6 @@ import { RailFoot } from './rail/RailFoot.js';
 import { RegionErrorBoundary } from './RegionErrorBoundary.js';
 import { HAIRLINE, SURFACE } from './panels/rowGeometry.js';
 import { subscribeToPanelWidths, usePanelsStore } from './panels/store.js';
-import { useSwitchClearance } from './panels/useSwitchClearance.js';
 import { LeftPanelContent } from './panels/LeftPanelContent.js';
 import { Sidebar } from './sidebar/Sidebar.js';
 import { ArtifactSidebar } from './canvas/artifact/ArtifactSidebar.js';
@@ -93,19 +92,15 @@ export function App({
     ...(isPanelHidden(edge) ? { display: 'none' } : {}),
   });
 
-  const isApplyingBroadcast = useRef(false);
+  const resizePhase = useRef<'idle' | 'applying-broadcast'>('idle');
   const setWidth = usePanelsStore((state) => state.setWidth);
-  const { clearance, switchRef } = useSwitchClearance();
-  // The left panels sit beside the rail; the chat takes the window's right edge.
-  const clearanceFor = (panel: keyof PanelsState): number =>
-    clearance === null ? Infinity : panel === 'end' ? clearance.right : clearance.left - REGION.rail;
   const panelResizeConfig = (panel: keyof PanelsState) => ({
     defaultSize: usePanelsStore.getState()[panel],
     minSizePx: PANEL_LIMITS[panel].min,
-    maxSizePx: Math.max(PANEL_LIMITS[panel].min, Math.min(PANEL_LIMITS[panel].max, clearanceFor(panel))),
+    maxSizePx: PANEL_LIMITS[panel].max,
     collapsible: false,
     onSizeChange: (size: number) => {
-      if (isApplyingBroadcast.current) return;
+      if (resizePhase.current === 'applying-broadcast') return;
       setWidth(panel, size);
     },
   });
@@ -117,13 +112,17 @@ export function App({
   const { resize: resizeChat } = chat;
   useEffect(
     () =>
-      subscribeToPanelWidths((state) => {
-        // Another tab's width is applied, never saved again: a narrower cap here would rewrite everyone's (ONL-2744).
-        isApplyingBroadcast.current = true;
-        resizeDesigns(state.sidebar);
-        resizeCode(state.code);
-        resizeChat(state.end);
-        isApplyingBroadcast.current = false;
+      subscribeToPanelWidths(function applyBroadcast(state) {
+        resizePhase.current = 'applying-broadcast';
+        try {
+          resizeDesigns(state.sidebar);
+          resizeCode(state.code);
+          resizeChat(state.end);
+        } catch (error) {
+          resizePhase.current = 'idle';
+          throw error;
+        }
+        resizePhase.current = 'idle';
       }),
     [resizeDesigns, resizeCode, resizeChat],
   );
@@ -165,32 +164,48 @@ export function App({
           as="main"
           aria-label={t('canvas.region.label')}
           data-testid="canvas-region"
-          style={{ position: 'absolute', inset: 0 }}
+          style={{ position: 'absolute', inset: 0, zIndex: LAYER.base }}
         >
           <RegionErrorBoundary region="canvas">
             <ReactFlowProvider>
               <CanvasSurface />
             </ReactFlowProvider>
           </RegionErrorBoundary>
+          <Stack
+            aria-hidden
+            data-testid="mode-band-surface"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              height: REGION.modeBand,
+              zIndex: LAYER.raised,
+              pointerEvents: 'none',
+              backgroundColor: 'var(--studio-ground)',
+              ...(chromeHidden && !isInteract ? { display: 'none' } : {}),
+            }}
+          />
+
+          <Stack
+            align="center"
+            justify="center"
+            style={{
+              position: 'absolute',
+              top: 0,
+              insetInline: 0,
+              height: REGION.modeBand,
+              pointerEvents: 'none',
+              zIndex: LAYER.over,
+              ...(chromeHidden && !isInteract ? { display: 'none' } : {}),
+            }}
+            data-testid="mode-band"
+          >
+            <CanvasModeSwitch />
+          </Stack>
         </Stack>
 
         <TipsToast />
-
-        <Stack
-          aria-hidden
-          data-testid="mode-band-surface"
-          style={{
-            position: 'absolute',
-            top: 0,
-            left: 0,
-            right: 0,
-            height: REGION.modeBand,
-            zIndex: LAYER.raised,
-            pointerEvents: 'none',
-            backgroundColor: 'var(--studio-ground)',
-            ...(chromeHidden && !isInteract ? { display: 'none' } : {}),
-          }}
-        />
 
         <HStack
           as="aside"
@@ -249,28 +264,6 @@ export function App({
         <TipsDialog />
         <TourHost />
 
-        {/* `pointer-events: none` so the empty band never eats a canvas drag;
-            the switch opts back in on itself. Centred on the window, not the
-            uncovered canvas: the cover changes with the mode (ONL-2593). */}
-        <Stack
-          align="center"
-          justify="center"
-          style={{
-            position: 'absolute',
-            top: 0,
-            insetInline: 0,
-            height: REGION.modeBand,
-            pointerEvents: 'none',
-            zIndex: LAYER.over,
-            /* The switch stays visible IN INTERACT: a click into the guest
-               `<webview>` gives the host document no key events, so ⌘. never
-               arrives and hiding the switch too strands the user. */
-            ...(chromeHidden && !isInteract ? { display: 'none' } : {}),
-          }}
-          data-testid="mode-band"
-        >
-          <CanvasModeSwitch ref={switchRef} />
-        </Stack>
         <Stack
           align="center"
           style={{ position: 'absolute', top: REGION.modeBand, insetInline: 0, pointerEvents: 'none', zIndex: LAYER.over, ...(chromeHidden && !isInteract ? { display: 'none' } : {}) }}
