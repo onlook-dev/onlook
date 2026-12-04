@@ -1,7 +1,9 @@
-import { describe, expect, it } from 'bun:test';
-import { checkRendererSharing, rendererSharing, sharingSurveys, surveyRenderers, watchRendererSharing, type GuestList, type SharingSubject } from './sharing.js';
+import { beforeEach, describe, expect, it } from 'bun:test';
+import { checkRendererSharing, invalidateRendererSharing, rendererSharing, sharingSurveys, surveyRenderers, watchRendererSharing, type GuestList, type SharingSubject } from './sharing.js';
 
 let nextNodeId = 1;
+
+beforeEach(async () => { await new Promise<void>(resolve => setImmediate(resolve)); });
 
 interface TestFrame { osProcessId: number; detached: boolean; frameTreeNodeId: number }
 
@@ -54,6 +56,7 @@ it('walks each contents once per sweep even when a host includes its guests', ()
   expect(rendererSharing(guests[0]!, source).isolated()).toBe(true);
   const child = { osProcessId: 100, frameTreeNodeId: 99, detached: false };
   guests.push({ ...joined, mainFrame: { framesInSubtree: [child] } });
+  invalidateRendererSharing();
   expect(rendererSharing(guests[0]!, source).isolated()).toBe(false);
 });
 

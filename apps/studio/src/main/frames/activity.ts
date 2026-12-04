@@ -1,11 +1,10 @@
 import type { WebContents } from 'electron';
 import { withDeadline } from '../../lib/with-deadline.js';
 import { IPC_EMIT, type FrameIdleChanged, type FrameIdleResult } from '@studio/events';
-import { canvasPicture } from '../images/canvas-picture.js';
 import { log } from '../log/index.js';
 import { everyWebContents } from './guests.js';
-import { rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
-import { whenGuestPainted } from './picture.js';
+import { invalidateRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
+import { rememberFramePicture } from './picture.js';
 
 export interface ActivityGuest {
   isDestroyed(): boolean;
@@ -164,6 +163,7 @@ const monitoredActivities = new Set<{
 
 /** Nothing yields inside this sweep, so Frames drawn from one guest list share one reading of it (ONL-3455). */
 export function checkFrameProcessSharing(surveyOf: SurveySource = sharingSurveys()): void {
+  invalidateRendererSharing();
   for (const entry of [...monitoredActivities]) {
     if (entry.gone()) {
       monitoredActivities.delete(entry);
@@ -206,6 +206,11 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     return sharing.isolated(survey);
   };
   let sharingPhase: 'unobserved' | 'isolated' | 'shared' | 'disposed' = 'unobserved';
+  const available = (): boolean => {
+    const alone = isolated();
+    if (sharingPhase !== 'disposed') sharingPhase = alone ? 'isolated' : 'shared';
+    return alone;
+  };
   const release = (owner = freeze): boolean => {
     if (owner === undefined || freeze?.id !== owner.id) return true;
     let refused = false;
@@ -244,21 +249,14 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     isLoading: () => guest.isLoading(),
     // Both of `transition(true)`'s own conditions, so a pause that cannot succeed costs no capture.
     isBusy: () => {
-      const available = isolated();
-      sharingPhase = available ? 'isolated' : 'shared';
-      return guest.debugger.isAttached() || !available;
+      const alone = available();
+      return guest.debugger.isAttached() || !alone;
     },
     isFrozen: () => suspended(freeze),
     thumbnail: async () => {
       if (guest.isDestroyed()) return undefined;
-      // The pointer's hover state is in the picture, so without this a paused Frame shows a lit button
-      // under a pointer that has left it (ONL-3396).
       guest.sendInputEvent({ type: 'mouseLeave', x: 0, y: 0 });
-      if (!await whenGuestPainted(guest) || guest.isDestroyed()) return undefined;
-      // A guest off screen answers no capture, and a Frame nobody can see pauses without a picture (ONL-3396).
-      const image = await within(guest.capturePage(), 1500).catch(() => undefined);
-      if (!image || image.isEmpty()) return undefined;
-      return canvasPicture(image).image;
+      return rememberFramePicture(guest);
     },
     transition: async (frozen) => {
       if (!frozen) {
@@ -281,7 +279,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
         return;
       }
       if (freeze !== undefined || guest.debugger.isAttached()) throw new Error('Frame debugger is busy');
-      if (!isolated()) throw new Error('Frame renderer is shared or capturing');
+      if (!available()) throw new Error('Frame renderer is shared or capturing');
       guest.debugger.attach('1.3');
       freezes += 1;
       const id = freezes;
@@ -293,7 +291,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
         if (!owns() || guest.isDestroyed()) throw new Error('Frame debugger detached');
         await within(guest.debugger.sendCommand('Animation.setPlaybackRate', { playbackRate: 0 }), 1500);
         if (!owns() || guest.isDestroyed()) throw new Error('Frame debugger detached');
-        if (!isolated()) throw new Error('Frame renderer is shared or capturing');
+        if (!available()) throw new Error('Frame renderer is shared or capturing');
         let confirm: () => void = () => {};
         let reject: (error: Error) => void = () => {};
         const paused = new Promise<void>((resolve, fail) => { confirm = resolve; reject = fail; });
@@ -313,7 +311,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
           guest.debugger.removeListener('message', message);
           guest.debugger.removeListener('detach', detached);
         }
-        if (!owns() || guest.isDestroyed() || !isolated()) throw new Error('Frame renderer is shared or unavailable');
+        if (!owns() || guest.isDestroyed() || !available()) throw new Error('Frame renderer is shared or unavailable');
       } catch (error) {
         if (!guest.isDestroyed() && owns() && guest.debugger.isAttached()) {
           const resumed = await within(guest.debugger.sendCommand('Debugger.disable'), 1500).then(() => true, () => false);

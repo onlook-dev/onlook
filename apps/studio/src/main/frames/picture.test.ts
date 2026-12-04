@@ -28,8 +28,7 @@ function fixture() {
   };
   const picture = createFramePicture(() => guest as unknown as WebContents, () => undefined, () => frames);
   const remember = async (): Promise<void> => {
-    rememberFramePicture(guest as unknown as WebContents);
-    await settled();
+    await rememberFramePicture(guest as unknown as WebContents);
   };
   return { owner: owner as WebContents, guest, picture, frames, image, remember, navigate: (isMainFrame: boolean) => { navigated = { isMainFrame }; }, listeners };
 }
@@ -50,12 +49,53 @@ it('retains screenshot detail when a Frame releases its guest', async () => {
   expect(resized).toBe(false);
 });
 
-it('keeps a card tile of the last load for a next-task card, and only for that page', async () => {
+it('keeps a card tile of the last pause for a next-task card, and only for that page', async () => {
   const { guest, remember } = fixture();
   await remember();
   expect(rememberedFramePicture(guest as unknown as WebContents) as unknown).toBe('tile');
   guest.getURL = () => 'http://localhost:3000/elsewhere';
   expect(rememberedFramePicture(guest as unknown as WebContents)).toBeUndefined();
+});
+
+it('does not encode or retain a picture cancelled while capture is in flight', async () => {
+  const { guest, image, picture, owner, listeners } = fixture();
+  let complete: (value: ReturnType<typeof image>) => void = () => {};
+  let encodes = 0;
+  guest.capturePage = () => new Promise(resolve => { complete = resolve; });
+  const pending = rememberFramePicture(guest as unknown as WebContents);
+  await settled();
+  forgetFramePicture(guest as unknown as WebContents);
+  complete({ ...image(), toDataURL: () => { encodes += 1; return 'stale'; } });
+  expect(await pending).toBeUndefined();
+  expect(await picture(owner, { webContentsId: 1 })).toBeNull();
+  expect(encodes).toBe(0);
+  expect(listeners.size).toBe(0);
+});
+
+it('a failed capture releases its owner so the next pause can take a picture', async () => {
+  const { guest, image, picture, owner, listeners } = fixture();
+  guest.capturePage = async () => { throw new Error('capture failed'); };
+  expect(await rememberFramePicture(guest as unknown as WebContents)).toBeUndefined();
+  expect(listeners.size).toBe(0);
+  guest.capturePage = async () => image();
+  expect(await rememberFramePicture(guest as unknown as WebContents)).toBe('picture');
+  expect(await picture(owner, { webContentsId: 1 })).toBe('picture');
+  expect(listeners.size).toBe(0);
+});
+
+it('a superseded capture cannot replace a newer picture or cancel its owner', async () => {
+  const { guest, image, picture, owner, listeners } = fixture();
+  let finishOld: (value: ReturnType<typeof image>) => void = () => {};
+  guest.capturePage = () => new Promise(resolve => { finishOld = resolve; });
+  const old = rememberFramePicture(guest as unknown as WebContents);
+  await settled();
+  forgetFramePicture(guest as unknown as WebContents);
+  guest.capturePage = async () => ({ ...image(), toDataURL: () => 'new' });
+  expect(await rememberFramePicture(guest as unknown as WebContents)).toBe('new');
+  finishOld({ ...image(), toDataURL: () => 'old' });
+  expect(await old).toBeUndefined();
+  expect(await picture(owner, { webContentsId: 1 })).toBe('new');
+  expect(listeners.size).toBe(0);
 });
 
 it('never serves a remembered picture to another page', async () => {
