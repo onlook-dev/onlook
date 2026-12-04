@@ -19,9 +19,13 @@ export interface Mark {
   remove: () => void;
 }
 
+type ShownPages = ReadonlyMap<string, ReadonlyMap<string, Shown>>;
+
 export interface StageDeps {
-  /** The objects on the page the person sees, now. */
-  shown: () => Map<string, Shown>;
+  /** Every page's objects, now. */
+  pages: () => ShownPages;
+  /** The page the person sees. */
+  page: () => string | undefined;
   writeHolds: (css: string) => void;
   ghost: (box: Box) => Mark;
   marquee: (box: Box) => Mark;
@@ -64,16 +68,24 @@ interface Appear {
 interface Brace {
   seq: number;
   change: OutsideAgentChange;
-  before: Map<string, Shown>;
+  before: ShownPages;
+  /** The page `seen` was read on. */
+  page: string | undefined;
   seen: ShownChange;
   landed: { nodeId: string | null } | null;
+  /** Where things stood once the change was seen and played; nothing new is held after it. */
+  settled: { page: string | undefined; at: ReadonlyMap<string, Shown> } | null;
   limit: unknown;
 }
 
+const NONE: ReadonlyMap<string, Shown> = new Map();
+const nothingSeen = (seen: ShownChange): boolean => seen.moved.length + seen.gone.length + seen.added.length === 0;
+const samePlace = (a: Shown, b: Shown): boolean => a.at.x === b.at.x && a.at.y === b.at.y;
+
 export interface GestureStage {
   gesture: (gesture: OutsideAgentGesture) => void;
-  /** The canvas document changed. */
-  docChanged: () => void;
+  /** The canvas document, or the page the person sees, changed. */
+  canvasChanged: () => void;
   dispose: () => void;
 }
 
@@ -163,34 +175,66 @@ export function createGestureStage(deps: StageDeps): GestureStage {
     }
     write();
     if (busy) handle = deps.frame(step);
-    else if (brace !== null && brace.landed !== null) {
-      deps.clearTimer(brace.limit);
-      brace = null;
-    }
+    else if (brace?.settled != null) finish();
   };
 
   const wake = (): void => {
     if (handle === 0) handle = deps.frame(step);
   };
 
-  /** Holds what the person saw before the change, from the same frame the change arrives in. */
+  const onPage = (page: string | undefined, pages: ShownPages = deps.pages()): ReadonlyMap<string, Shown> => (page === undefined ? NONE : pages.get(page) ?? NONE);
+
+  const dropGhost = (id: string): void => {
+    ghosts.get(id)?.mark.remove();
+    ghosts.delete(id);
+  };
+
+  /** Until the change has played, the holds are exactly what the change did on the page the person sees, from the frame it arrives in. */
   const hold = (b: Brace): void => {
-    const seen = diffShown(b.before, deps.shown());
-    for (const moved of seen.moved) {
-      if (b.change === 'move' && !holds.has(moved.id) && !b.seen.moved.some((m) => m.id === moved.id)) holds.set(moved.id, { translate: moved.back });
+    const page = deps.page();
+    const seen = diffShown(onPage(page, b.before), onPage(page));
+    holds.clear();
+    if (b.change === 'move') for (const moved of seen.moved) holds.set(moved.id, { translate: moved.back });
+    if (b.change === 'draw' || b.change === 'appear') for (const added of seen.added) holds.set(added.id, { opacity: 0 });
+    const gone = new Set(b.change === 'remove' ? seen.gone.map((g) => g.id) : []);
+    for (const id of [...ghosts.keys()]) if (!gone.has(id)) dropGhost(id);
+    for (const g of seen.gone) {
+      if (!gone.has(g.id) || ghosts.has(g.id)) continue;
+      const mark = deps.ghost(g.outer);
+      mark.opacity(1);
+      ghosts.set(g.id, { mark, fadeAt: null });
     }
-    for (const gone of seen.gone) {
-      if (b.change === 'remove' && !ghosts.has(gone.id)) {
-        const mark = deps.ghost(gone.outer);
-        mark.opacity(1);
-        ghosts.set(gone.id, { mark, fadeAt: null });
-      }
-    }
-    for (const added of seen.added) {
-      if ((b.change === 'draw' || b.change === 'appear') && !holds.has(added.id)) holds.set(added.id, { opacity: 0 });
-    }
+    b.page = page;
     b.seen = seen;
     write();
+  };
+
+  /** After the change has played, the canvas is the person's again: whatever moves an object out of its settled place, or turns the page, lets go of it. */
+  const yieldTo = (settled: NonNullable<Brace['settled']>): void => {
+    if (deps.page() !== settled.page) {
+      finish();
+      return;
+    }
+    const now = onPage(settled.page);
+    const moved = (id: string): boolean => {
+      const was = settled.at.get(id);
+      const is = now.get(id);
+      return was === undefined || is === undefined || !samePlace(was, is);
+    };
+    for (const id of [...holds.keys()]) if (moved(id)) holds.delete(id);
+    if (glide !== null) glide.items = glide.items.filter((item) => !moved(item.id));
+    for (const [id, appear] of [...appears]) {
+      if (!moved(id)) continue;
+      appear.marquee?.mark.remove();
+      appears.delete(id);
+    }
+    for (const id of [...ghosts.keys()]) if (now.has(id)) dropGhost(id);
+    write();
+  };
+
+  const settle = (b: Brace): void => {
+    b.settled = { page: b.page, at: onPage(b.page) };
+    play(b, b.landed?.nodeId ?? null);
   };
 
   const play = (b: Brace, nodeId: string | null): void => {
@@ -221,7 +265,7 @@ export function createGestureStage(deps: StageDeps): GestureStage {
       wake();
       return;
     }
-    const lead = seen.added.find((a) => a.id === nodeId) ?? seen.added[0];
+    const lead = nodeId === null ? seen.added[0] : seen.added.find((a) => a.id === nodeId);
     for (const added of seen.added) {
       let marquee: Appear['marquee'] = null;
       const hand = b.change === 'draw' && added === lead && !reduced ? deps.hand(b.seq) : null;
@@ -243,7 +287,7 @@ export function createGestureStage(deps: StageDeps): GestureStage {
     gesture(gesture) {
       if (gesture.kind === 'brace') {
         finish();
-        const b: Brace = { seq: gesture.seq, change: gesture.change, before: deps.shown(), seen: { moved: [], gone: [], added: [] }, landed: null, limit: null };
+        const b: Brace = { seq: gesture.seq, change: gesture.change, before: deps.pages(), page: deps.page(), seen: { moved: [], gone: [], added: [] }, landed: null, settled: null, limit: null };
         b.limit = deps.timer(() => {
           if (brace === b) finish();
         }, BRACE_LIMIT_MS);
@@ -257,17 +301,16 @@ export function createGestureStage(deps: StageDeps): GestureStage {
       }
       brace.landed = { nodeId: gesture.nodeId };
       hold(brace);
-      play(brace, gesture.nodeId);
+      if (!nothingSeen(brace.seen)) settle(brace);
     },
-    docChanged() {
+    canvasChanged() {
       if (brace === null) return;
-      if (brace.landed === null) {
-        hold(brace);
+      if (brace.settled !== null) {
+        yieldTo(brace.settled);
         return;
       }
-      const before = brace.seen;
       hold(brace);
-      if (before.moved.length + before.gone.length + before.added.length === 0) play(brace, brace.landed.nodeId);
+      if (brace.landed !== null && !nothingSeen(brace.seen)) settle(brace);
     },
     dispose: finish,
   };

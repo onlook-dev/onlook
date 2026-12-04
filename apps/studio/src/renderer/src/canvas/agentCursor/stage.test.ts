@@ -17,7 +17,12 @@ interface MarkLog {
 
 function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
   let now = 0;
-  let canvas = new Map<string, Shown>([['f1', shown(100, 100)], ['f2', shown(800, 100)]]);
+  let page = 'p1';
+  const pages = new Map<string, Map<string, Shown>>([
+    ['p1', new Map([['f1', shown(100, 100)], ['f2', shown(800, 100)]])],
+    ['p2', new Map([['g1', shown(100, 100)], ['g2', shown(800, 100)]])],
+  ]);
+  const canvas = (): Map<string, Shown> => pages.get(page) ?? new Map();
   let css = '';
   const marks: MarkLog[] = [];
   const played: { path: Segment[]; after: string | null }[] = [];
@@ -42,7 +47,9 @@ function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
     };
   };
   const stage = createGestureStage({
-    shown: () => canvas,
+    pages: () => new Map([...pages].map(([id, nodes]) => [id, new Map(nodes)])),
+    page: () => page,
+
     writeHolds: (next) => {
       css = next;
     },
@@ -84,13 +91,18 @@ function rig(options: { reduced?: boolean; hand?: boolean } = {}) {
     }
   };
   const change = (next: Map<string, Shown>): void => {
-    canvas = next;
-    stage.docChanged();
+    pages.set(page, next);
+    stage.canvasChanged();
+  };
+  const turn = (to: string, next?: Map<string, Shown>): void => {
+    page = to;
+    if (next !== undefined) pages.set(to, next);
+    stage.canvasChanged();
   };
   const send = (gesture: OutsideAgentGesture): void => stage.gesture(gesture);
   const brace = (seq: number, kind: OutsideAgentChange): void => send({ seq, kind: 'brace', change: kind });
   const land = (seq: number, kind: OutsideAgentChange, ok = true, nodeId: string | null = 'f1'): void => send({ seq, kind: 'land', change: kind, ok, nodeId });
-  return { stage, run, change, brace, land, css: () => css, marks, played, canvas: () => canvas };
+  return { stage, run, change, turn, brace, land, css: () => css, marks, played, canvas };
 }
 
 const translateOf = (css: string, id: string): { x: number; y: number } | null => {
@@ -264,5 +276,132 @@ describe('the canvas holds what the person saw until the change plays (ONL-3478)
     removed.run(500);
     expect(removed.marks[0]!.scale).toBe(1);
     expect(removed.marks[0]!.removed).toBe(true);
+  });
+});
+
+describe('a gesture holds only what its own change did, whatever else happens on the canvas (ONL-3478)', () => {
+  const start = (): Map<string, Shown> => new Map([['f1', shown(100, 100)], ['f2', shown(800, 100)]]);
+  const watch = (r: ReturnType<typeof rig>, ms: number): { hidden: Set<string>; held: Set<string> } => {
+    const hidden = new Set<string>();
+    const held = new Set<string>();
+    for (let t = 0; t < ms; t += 16) {
+      r.run(16);
+      for (const id of ['f1', 'f2', 'f3', 'f4']) {
+        if (opacityOf(r.css(), id) === 0) hidden.add(id);
+        if (translateOf(r.css(), id) !== null) held.add(id);
+      }
+    }
+    return { hidden, held };
+  };
+
+  test('the person nudging another Frame during a glide is never held, and nothing is left out of place', () => {
+    const r = rig();
+    r.brace(1, 'move');
+    r.change(new Map([['f1', shown(1_100, 600)], ['f2', shown(800, 100)]]));
+    r.land(1, 'move');
+    r.run(48);
+    r.change(new Map([['f1', shown(1_100, 600)], ['f2', shown(850, 140)]]));
+    expect(translateOf(r.css(), 'f2')).toBeNull();
+    const seen = watch(r, BRACE_LIMIT_MS * 2);
+    expect(seen.held.has('f2')).toBe(false);
+    expect(r.css()).toBe('');
+  });
+
+  test('the person undoing a move mid-glide lets the Frame go at once, where it now is', () => {
+    const r = rig();
+    r.brace(1, 'move');
+    r.change(new Map([['f1', shown(1_100, 600)], ['f2', shown(800, 100)]]));
+    r.land(1, 'move');
+    r.run(48);
+    r.change(start());
+    expect(translateOf(r.css(), 'f1')).toBeNull();
+    watch(r, BRACE_LIMIT_MS * 2);
+    expect(r.css()).toBe('');
+  });
+
+  test('a repeated canvas update after one new object has faded in never hides it again', () => {
+    const r = rig();
+    r.brace(1, 'draw');
+    const next = new Map([...start(), ['f3', shown(1_500, 100)], ['f4', shown(2_000, 100)]]);
+    r.change(next);
+    r.land(1, 'draw', true, 'f3');
+    r.run(300);
+    expect(opacityOf(r.css(), 'f4')).toBeNull();
+    r.change(new Map(next));
+    expect(opacityOf(r.css(), 'f4')).toBeNull();
+    const seen = watch(r, BRACE_LIMIT_MS * 2);
+    expect(seen.hidden.has('f4')).toBe(false);
+    expect(r.css()).toBe('');
+  });
+
+  test('another source adding an object after the change landed is never hidden', () => {
+    const r = rig();
+    r.brace(1, 'draw');
+    r.change(new Map([...start(), ['f3', shown(1_500, 100)]]));
+    r.land(1, 'draw', true, 'f3');
+    r.run(100);
+    r.change(new Map([...start(), ['f3', shown(1_500, 100)], ['f4', shown(2_000, 100)]]));
+    const seen = watch(r, BRACE_LIMIT_MS * 2);
+    expect(seen.hidden.has('f4')).toBe(false);
+    expect(r.css()).toBe('');
+  });
+
+  test('a ghost that has faded never comes back on a later canvas update', () => {
+    const r = rig();
+    r.brace(1, 'remove');
+    r.change(new Map([['f2', shown(800, 100)]]));
+    r.land(1, 'remove');
+    r.run(600);
+    r.change(new Map([['f2', shown(800, 100)]]));
+    expect(r.marks.filter((m) => !m.removed)).toEqual([]);
+  });
+
+  test('a removal the person undoes takes its ghost away at once', () => {
+    const r = rig();
+    r.brace(1, 'remove');
+    r.change(new Map([['f2', shown(800, 100)]]));
+    r.land(1, 'remove');
+    r.change(start());
+    expect(r.marks.filter((m) => !m.removed)).toEqual([]);
+  });
+});
+
+describe('a page turn during a change is never read as objects added or removed (ONL-3478)', () => {
+  test('a page turn before the change lands holds nothing from either page', () => {
+    const r = rig();
+    r.brace(1, 'remove');
+    r.turn('p2');
+    expect(r.marks).toEqual([]);
+    expect(r.css()).toBe('');
+  });
+
+  test('a Frame created on the page the view turns to is the only one drawn out, and the marquee goes to it', () => {
+    const r = rig();
+    r.brace(1, 'draw');
+    r.turn('p2', new Map([['g1', shown(100, 100)], ['g2', shown(800, 100)], ['g3', shown(1_500, 100)]]));
+    expect(opacityOf(r.css(), 'g3')).toBe(0);
+    expect(opacityOf(r.css(), 'g1')).toBeNull();
+    r.land(1, 'draw', true, 'g3');
+    expect(r.played.map((p) => p.after)).toEqual(['g3']);
+    for (let t = 0; t < BRACE_LIMIT_MS; t += 16) r.run(16);
+    expect(r.css()).toBe('');
+  });
+
+  test('the marquee goes to the node the tool made, never to another new one', () => {
+    const r = rig();
+    r.brace(1, 'draw');
+    r.change(new Map([['f0', shown(-900, 100)], ['f1', shown(100, 100)], ['f2', shown(800, 100)], ['f3', shown(1_500, 100)]]));
+    r.land(1, 'draw', true, 'f3');
+    expect(r.played.map((p) => p.after)).toEqual(['f3']);
+  });
+
+  test('a page turn after the change landed ends the gesture with nothing held or ghosted', () => {
+    const r = rig();
+    r.brace(1, 'remove');
+    r.change(new Map([['f2', shown(800, 100)]]));
+    r.land(1, 'remove');
+    r.turn('p2');
+    expect(r.marks.filter((m) => !m.removed)).toEqual([]);
+    expect(r.css()).toBe('');
   });
 });

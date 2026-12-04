@@ -1,4 +1,4 @@
-import { nodesOnPage, type CanvasDoc, type CanvasPageId } from '@studio/events';
+import { resolveNodePageId, type CanvasDoc } from '@studio/events';
 import { outerBoxOf } from './geometry.js';
 import type { Box, Point } from './motion.js';
 
@@ -8,9 +8,17 @@ export interface Shown {
   outer: Box;
 }
 
-export function shownOn(doc: CanvasDoc | null, pageId: CanvasPageId | undefined): Map<string, Shown> {
-  if (doc === null || pageId === undefined) return new Map();
-  return new Map(nodesOnPage(doc, pageId).map((node) => [node.id, { at: { x: node.x, y: node.y }, outer: outerBoxOf(node) }]));
+/** Every page's objects as the person sees them, by page. */
+export function shownByPage(doc: CanvasDoc | null): Map<string, Map<string, Shown>> {
+  const pages = new Map<string, Map<string, Shown>>();
+  if (doc === null) return pages;
+  for (const node of Object.values(doc.nodes)) {
+    const pageId = resolveNodePageId(doc, node);
+    const page = pages.get(pageId) ?? new Map<string, Shown>();
+    pages.set(pageId, page);
+    page.set(node.id, { at: { x: node.x, y: node.y }, outer: outerBoxOf(node) });
+  }
+  return pages;
 }
 
 export interface ShownChange {

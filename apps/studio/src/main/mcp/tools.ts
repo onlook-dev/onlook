@@ -248,9 +248,13 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
   if (!open.ok) return text(open.reason, true);
   const named = objectNamedIn(rest);
   touchObject(seat, cwd, agent, named);
-  const tool = canvasToolsFor(cwd, (nodeId) => touchObject(seat, cwd, agent, nodeId)).find((candidate) => candidate.name === name);
+  let made: string | undefined;
+  const tool = canvasToolsFor(cwd, (nodeId) => {
+    made = nodeId;
+    touchObject(seat, cwd, agent, nodeId);
+  }).find((candidate) => candidate.name === name);
   if (tool === undefined) return text(`${name} is not available in this Project.`, true);
-  const result = await withGesture(name, named, gesturesFor(cwd), () => tool.handler(rest, extra));
+  const result = await withGesture(name, named, gesturesFor(cwd), () => tool.handler(rest, extra), () => made);
   return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
 }
 

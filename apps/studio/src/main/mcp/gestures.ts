@@ -24,7 +24,8 @@ const CHANGES: Partial<Record<string, OutsideAgentChange>> = {
   create_image: 'appear',
 };
 
-export async function withGesture<R extends { content: unknown[]; isError?: boolean }>(tool: string, nodeId: string | undefined, sink: GestureSink, run: () => Promise<R>): Promise<R> {
+/** `made` names the object a creation made, once it has run. */
+export async function withGesture<R extends { content: unknown[]; isError?: boolean }>(tool: string, nodeId: string | undefined, sink: GestureSink, run: () => Promise<R>, made?: () => string | undefined): Promise<R> {
   const change = CHANGES[tool];
   if (change !== undefined) {
     const seq = sink.next();
@@ -35,7 +36,7 @@ export async function withGesture<R extends { content: unknown[]; isError?: bool
       ok = result.isError !== true;
       return result;
     } finally {
-      sink.send({ seq, kind: 'land', change, ok, nodeId: nodeId ?? null });
+      sink.send({ seq, kind: 'land', change, ok, nodeId: made?.() ?? nodeId ?? null });
     }
   }
   const look = nodeId === undefined ? undefined : LOOKS[tool];

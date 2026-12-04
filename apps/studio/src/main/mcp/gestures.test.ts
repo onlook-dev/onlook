@@ -77,6 +77,16 @@ describe("an outside agent's canvas calls play as gestures (ONL-3478)", () => {
     }
   });
 
+  test('a creation lands naming the object the tool made, so its marquee goes to that one', async () => {
+    const { sent, sink } = recorder();
+    let made: string | undefined;
+    await withGesture('create_frame', undefined, sink, () => {
+      made = 'f9';
+      return Promise.resolve({ content: [] });
+    }, () => made);
+    expect(words(sent)).toEqual(['brace:draw#1', 'land:draw:ok:f9#1']);
+  });
+
   test('a refused change lands refused, so the canvas lets go at once', async () => {
     const { sent, sink } = recorder();
     await withGesture('remove_frame', 'f1', sink, () => Promise.resolve({ content: [], isError: true }));

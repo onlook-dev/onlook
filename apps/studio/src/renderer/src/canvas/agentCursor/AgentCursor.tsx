@@ -6,7 +6,7 @@ import { prefersReducedMotion } from '../../reducedMotion.js';
 import { panelCoverNow } from '../panelCover.js';
 import { useCanvasStore } from '../store.js';
 import { FRAME_CHROME_ABOVE } from '../frame/geometry.js';
-import { shownOn } from './changes.js';
+import { shownByPage } from './changes.js';
 import { createCursorEngine, type CursorEngine } from './engine.js';
 import { canvasMark } from './marks.js';
 import { createGestureStage } from './stage.js';
@@ -121,7 +121,8 @@ export function AgentCursor(): React.JSX.Element | null {
     const sheet = document.createElement('style');
     document.head.append(sheet);
     const stage = createGestureStage({
-      shown: () => shownOn(useCanvasStore.getState().doc, pageNow()),
+      pages: () => shownByPage(useCanvasStore.getState().doc),
+      page: pageNow,
       writeHolds: (css) => {
         if (sheet.textContent !== css) sheet.textContent = css;
       },
@@ -139,7 +140,7 @@ export function AgentCursor(): React.JSX.Element | null {
       clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
     });
     const offDoc = useCanvasStore.subscribe((state, before) => {
-      if (state.doc !== before.doc) stage.docChanged();
+      if (state.doc !== before.doc || state.currentPageId !== before.currentPageId) stage.canvasChanged();
     });
     const offGesture = studio().onOutsideAgentGesture(({ docId, gesture }) => {
       if (docId !== useCanvasStore.getState().doc?.docId) return;
