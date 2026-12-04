@@ -9,6 +9,8 @@ export interface FollowDeps {
   reveal: (cwd: string) => void;
   /** Following changed: every cursor is sent again with what it now means. */
   changed: (why: string) => void;
+  /** Whether the followed agent's work in another Project brings that tab forward (the follow-across-tabs flag). */
+  acrossTabs: () => boolean;
 }
 
 export interface Follow {
@@ -16,11 +18,11 @@ export interface Follow {
   isFollowing: (seat: string, cwd: string) => boolean;
   /** Whether this Project shows the followed agent's cursor with following on. */
   isFollowingIn: (cwd: string) => boolean;
-  /** Whether this agent may bring a tab to the front: only the followed one, while the person watches its tab. */
+  /** Whether this agent may bring a tab to the front: only the followed one, while the person watches its tab, and only with follow-across-tabs on. */
   mayFront: (seat: string) => boolean;
   /** A cursor appeared; following starts if its tab is the one in front, nobody is followed, and the person has not stopped following there. */
   appeared: (seat: string, cwd: string) => void;
-  /** The agent touched something in a Project: the followed one carries the person there, from its own tab only. */
+  /** The agent touched something in a Project: following moves there when it is in front, and with follow-across-tabs on the followed agent carries the person there from its own tab. */
   touched: (seat: string, cwd: string) => void;
   start: (seat: string, cwd: string, how: FollowStart) => void;
   /** The person stopped following. */
@@ -58,7 +60,7 @@ export function createFollow(deps: FollowDeps, later: (run: () => void) => void 
   return {
     isFollowing: (seat, cwd) => followed !== null && followed.seat === seat && same(cwd, followed.cwd),
     isFollowingIn: (cwd) => followed !== null && same(cwd, followed.cwd),
-    mayFront: (seat) => followed?.seat === seat && watching(),
+    mayFront: (seat) => deps.acrossTabs() && followed?.seat === seat && watching(),
     appeared(seat, cwd) {
       if (followed === null && same(deps.frontPath(), cwd) && !stoppedIn.has(canonicalPath(cwd))) set({ seat, cwd }, 'agent');
     },
@@ -66,7 +68,10 @@ export function createFollow(deps: FollowDeps, later: (run: () => void) => void 
       if (followed === null || followed.seat !== seat) return;
       const front = deps.frontPath();
       if (!same(front, followed.cwd) && !same(front, cwd)) return;
-      if (!same(front, cwd)) deps.reveal(cwd);
+      if (!same(front, cwd)) {
+        if (!deps.acrossTabs()) return;
+        deps.reveal(cwd);
+      }
       set({ seat, cwd }, 'agent');
     },
     start(seat, cwd, how) {

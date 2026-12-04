@@ -10,6 +10,7 @@ export interface SeatDeps {
   docIdOf: (cwd: string) => string | undefined;
   emit: (cwd: string, event: OutsideAgentPresenceEvent) => void;
   followChanged?: (why: string) => void;
+  acrossTabs: () => boolean;
 }
 
 export interface Seats {
@@ -39,6 +40,7 @@ export function createSeats(deps: SeatDeps): Seats {
   const follow = createFollow({
     frontPath: deps.frontPath,
     reveal: deps.reveal,
+    acrossTabs: deps.acrossTabs,
     changed: (why) => {
       deps.followChanged?.(why);
       cursors.resend();

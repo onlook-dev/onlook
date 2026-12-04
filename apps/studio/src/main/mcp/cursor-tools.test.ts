@@ -85,7 +85,7 @@ const onePage = {
 
 function twoSessions(evaluate: ProjectAccess['evaluate'] = () => Promise.resolve({ ok: true, value: JSON.stringify({ tag: 'button', text: 'Buy' }) })) {
   const sent: OutsideAgentPresenceEvent[] = [];
-  const desk = createSeats({ frontPath: () => '/p/a', reveal: () => undefined, docIdOf: () => 'd', emit: (_cwd, event) => sent.push(event) });
+  const desk = createSeats({ frontPath: () => '/p/a', reveal: () => undefined, docIdOf: () => 'd', emit: (_cwd, event) => sent.push(event), acrossTabs: () => false });
   const access: Partial<ProjectAccess> = { isWarm: () => Promise.resolve(true), canvas: () => Promise.resolve({ doc: onePage, currentPageId: 'home' }), evaluate };
   const first = rig(access, desk, 'codex.1');
   const second = rig(access, desk, 'claude-code.2');

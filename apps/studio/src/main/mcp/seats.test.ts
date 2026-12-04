@@ -3,7 +3,7 @@ import type { OutsideAgentPresenceEvent } from '@studio/events';
 import { LEAVE_MS } from './presence.js';
 import { createSeats } from './seats.js';
 
-function desk(front = '/p/a') {
+function desk(front = '/p/a', acrossTabs = false) {
   const state = { front: front as string | undefined };
   const sent: OutsideAgentPresenceEvent[] = [];
   const seats = createSeats({
@@ -13,6 +13,7 @@ function desk(front = '/p/a') {
     },
     docIdOf: () => 'd',
     emit: (_cwd, event) => sent.push(event),
+    acrossTabs: () => acrossTabs,
   });
   return { seats, state, last: () => sent.at(-1) };
 }
@@ -187,6 +188,19 @@ describe("an agent's call that leaves a Project in front", () => {
     await seats.arrive('codex.C', seats.watchFronting('codex.C', 'codex', '/p/a')(), 'codex', first('f2'));
     expect(seats.follow.isFollowing('codex.C', '/p/a')).toBe(true);
     expect(seats.cursors.presenceOf('/p/a')?.target?.nodeId).toBe('f2');
+  });
+
+  test('that only named another Project leaves the person in the followed tab with follow-across-tabs off, and carries them there with it on', () => {
+    const off = desk('/p/a');
+    off.seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    off.seats.place('codex.A', '/p/b', 'codex', { nodeId: 'f2' });
+    expect(off.state.front).toBe('/p/a');
+    expect(off.seats.follow.isFollowing('codex.A', '/p/a')).toBe(true);
+    const on = desk('/p/a', true);
+    on.seats.place('codex.A', '/p/a', 'codex', { nodeId: 'f1' });
+    on.seats.place('codex.A', '/p/b', 'codex', { nodeId: 'f2' });
+    expect(on.state.front).toBe('/p/b');
+    expect(on.seats.follow.isFollowing('codex.A', '/p/b')).toBe(true);
   });
 
   test("that the followed session brought forward carries following with its cursor on a Frame there, not an empty one", async () => {

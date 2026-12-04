@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, resolveNodePageId, type CanvasDoc, type CanvasPageId, type EvaluateResult, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
 import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
+import { flagOn } from '../flags/index.js';
 import { on } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
 import { tabHost } from '../tabs/host.js';
@@ -51,6 +52,7 @@ const seats = createSeats({
   docIdOf: knownCanvasDocId,
   emit: (cwd, event) => views.routeTo(cwd, IPC_EMIT.outsideAgentPresence, event),
   followChanged: (why) => logger.info('follow changed', { why }),
+  acrossTabs: () => flagOn('follow-across-tabs'),
 });
 
 const activity = createActivity((cwd, isWorking) => tabHost()?.noteOutsideWorking(cwd, isWorking));

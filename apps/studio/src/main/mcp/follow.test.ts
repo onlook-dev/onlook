@@ -3,7 +3,7 @@ import { createFollow, frontProjectPath } from './follow.js';
 
 const HOME = null;
 
-function rig(front: string | null) {
+function rig(front: string | null, acrossTabs = false) {
   const state: { front: string | undefined } = { front: front ?? undefined };
   const revealed: string[] = [];
   const changes: string[] = [];
@@ -16,6 +16,7 @@ function rig(front: string | null) {
         state.front = cwd;
       },
       changed: (why) => changes.push(why),
+      acrossTabs: () => acrossTabs,
     },
     (run) => queued.push(run),
   );
@@ -45,8 +46,26 @@ describe('following an outside agent', () => {
     expect(taken.follow.isFollowing('claude-2', '/p/a')).toBe(false);
   });
 
-  it('the followed agent carries the person to its next Project, from the followed tab only', () => {
+  it('with follow-across-tabs off, the followed agent working in another Project leaves the person in the followed tab, and may not open one', () => {
+    const { follow, revealed } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    expect(follow.mayFront('codex-1')).toBe(false);
+    follow.touched('codex-1', '/p/b');
+    expect(revealed).toEqual([]);
+    expect(follow.isFollowing('codex-1', '/p/a')).toBe(true);
+  });
+
+  it('with follow-across-tabs off, following still moves to a Project the agent itself brought to the front', () => {
     const { follow, state, revealed } = rig('/p/a');
+    follow.appeared('codex-1', '/p/a');
+    state.front = '/p/b';
+    follow.touched('codex-1', '/p/b');
+    expect(revealed).toEqual([]);
+    expect(follow.isFollowing('codex-1', '/p/b')).toBe(true);
+  });
+
+  it('with follow-across-tabs on, the followed agent carries the person to its next Project, from the followed tab only', () => {
+    const { follow, state, revealed } = rig('/p/a', true);
     follow.appeared('codex-1', '/p/a');
     follow.touched('codex-1', '/p/b');
     expect(revealed).toEqual(['/p/b']);
@@ -57,7 +76,7 @@ describe('following an outside agent', () => {
   });
 
   it("another agent's moves never switch the person's tab", () => {
-    const { follow, revealed } = rig('/p/a');
+    const { follow, revealed } = rig('/p/a', true);
     follow.appeared('codex-1', '/p/a');
     follow.touched('claude-2', '/p/b');
     expect(revealed).toEqual([]);
@@ -66,7 +85,7 @@ describe('following an outside agent', () => {
   });
 
   it('nobody may bring a tab forward while the person is on Home, Settings, a draft or a tab they chose', () => {
-    const { follow, state } = rig('/p/a');
+    const { follow, state } = rig('/p/a', true);
     follow.appeared('codex-1', '/p/a');
     state.front = undefined;
     expect(follow.mayFront('codex-1')).toBe(false);

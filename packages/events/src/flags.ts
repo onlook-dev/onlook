@@ -88,6 +88,11 @@ export const FLAGS = {
     removeWhen: 'Project Chat in a folder an outside agent opened has held up with the team (ONL-3462)',
     renderer: true,
   },
+  /** The followed outside agent's work in another Project brings that Project's tab forward; off, following stays in its tab, and only the agent's own open_project, open_folder or create_project fronts another (ONL-3429). */
+  'follow-across-tabs': {
+    default: false,
+    removeWhen: 'Following an outside agent across Project tabs has held up with the team (ONL-3429)',
+  },
   'local-mcp-server': {
     default: true,
     removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',
