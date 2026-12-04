@@ -5,7 +5,11 @@ import { CLIP_TILE, wholeFrameClip } from '../canvas/clip.js';
 
 const PAINTED = 'new Promise(resolve => { if (document.readyState === "loading") { resolve(false); return; } requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))); })';
 const kept = new WeakMap<WebContents, { url: string; picture: string; tile: NativeImage }>();
-const capturing = new WeakSet<WebContents>();
+interface PictureRun {
+  id: symbol;
+  phase: 'waiting-for-paint' | 'capturing' | 'encoding' | 'completed' | 'cancelled';
+}
+const capturing = new WeakMap<WebContents, PictureRun>();
 
 /** An off-screen capture answers one flat colour rather than failing, and a Frame covered by one is the bug (ONL-2987). */
 function hasInk(image: NativeImage): boolean {
@@ -20,7 +24,7 @@ function hasInk(image: NativeImage): boolean {
 }
 
 /** Two frames: what a page was just told to do reaches its surface only after it paints (ONL-2304). */
-export async function whenGuestPainted(guest: WebContents): Promise<boolean> {
+async function whenGuestPainted(guest: WebContents): Promise<boolean> {
   return await within(guest.executeJavaScriptInIsolatedWorld(999, [{ code: PAINTED }]), 1500).catch(() => null) === true;
 }
 
@@ -39,20 +43,34 @@ async function within<Value>(work: Promise<Value>, ms: number): Promise<Value | 
   }
 }
 
-/**
- * A released Frame's picture is taken here, when its page paints: a view only answers a capture while it
- * is composited, and the release comes long after its Tab left the screen (ONL-2987).
- */
-export function rememberFramePicture(guest: WebContents): void {
+export async function rememberFramePicture(guest: WebContents): Promise<string | undefined> {
   const url = capturableUrl(guest);
   if (url === null || guest.isLoading() || capturing.has(guest) || guest.debugger.isAttached()) return;
-  capturing.add(guest);
-  void (async () => {
-    if (!await whenGuestPainted(guest) || guest.isDestroyed() || guest.getURL() !== url) return;
+  const run: PictureRun = { id: Symbol(), phase: 'waiting-for-paint' };
+  capturing.set(guest, run);
+  const cancel = (): void => { run.phase = 'cancelled'; };
+  const invalidate = (details: { isMainFrame: boolean }): void => { if (details.isMainFrame) cancel(); };
+  const current = (): boolean => capturing.get(guest)?.id === run.id && run.phase !== 'cancelled' && !guest.isDestroyed() && guest.getURL() === url;
+  guest.on('did-start-navigation', invalidate);
+  guest.on('destroyed', cancel);
+  try {
+    if (!await whenGuestPainted(guest) || !current()) { cancel(); return; }
+    run.phase = 'capturing';
     const image = await within(guest.capturePage(undefined, { stayHidden: true, stayAwake: true }), 1500);
-    if (image === null || image.isEmpty() || guest.isDestroyed() || guest.getURL() !== url || !hasInk(image)) return;
-    kept.set(guest, { url, picture: canvasPicture(image).image, tile: cardTile(image) });
-  })().catch(() => undefined).finally(() => capturing.delete(guest));
+    if (image === null || image.isEmpty() || !current()) { cancel(); return; }
+    run.phase = 'encoding';
+    const picture = canvasPicture(image).image;
+    if (hasInk(image)) kept.set(guest, { url, picture, tile: cardTile(image) });
+    return picture;
+  } catch {
+    cancel();
+    return undefined;
+  } finally {
+    if (run.phase !== 'cancelled') run.phase = 'completed';
+    if (capturing.get(guest)?.id === run.id) capturing.delete(guest);
+    guest.removeListener('did-start-navigation', invalidate);
+    guest.removeListener('destroyed', cancel);
+  }
 }
 
 function cardTile(image: NativeImage): NativeImage {
@@ -68,6 +86,9 @@ export function rememberedFramePicture(guest: WebContents): NativeImage | undefi
 /** The page it was taken from is gone, so it can never be served again; held, it would sit in main until the guest dies (ONL-2987). */
 export function forgetFramePicture(guest: WebContents): void {
   kept.delete(guest);
+  const run = capturing.get(guest);
+  if (run !== undefined) run.phase = 'cancelled';
+  capturing.delete(guest);
 }
 
 export function createFramePicture(lookup: (id: number) => WebContents | undefined, pausedPicture: (guest: WebContents) => string | undefined, frames: () => Session) {
@@ -77,10 +98,8 @@ export function createFramePicture(lookup: (id: number) => WebContents | undefin
     if (!guest) return null;
     const url = capturableUrl(guest, sender);
     if (url === null || guest.session !== frames()) return null;
-    // A Frame resizes without reloading, and a picture of the old shape wakes letterboxed against the card
-    // it is there to hide (ONL-2987).
     if (request.retake) {
-      rememberFramePicture(guest);
+      void rememberFramePicture(guest);
       return null;
     }
     if (!request.afterPaint) {

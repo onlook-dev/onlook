@@ -1,10 +1,9 @@
 import type { WebContents } from 'electron';
 import type { FrameIdleResult } from '@studio/events';
-import { canvasPicture } from '../images/canvas-picture.js';
 import { log } from '../log/index.js';
 import { everyWebContents } from './guests.js';
-import { rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
-import { whenGuestPainted } from './picture.js';
+import { invalidateRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
+import { rememberFramePicture } from './picture.js';
 
 export interface ActivityGuest {
   isDestroyed(): boolean;
@@ -147,6 +146,7 @@ const monitoredActivities = new Set<{
 
 /** Nothing yields inside this sweep, so Frames drawn from one guest list share one reading of it (ONL-3455). */
 export function checkFrameProcessSharing(surveyOf: SurveySource = sharingSurveys()): void {
+  invalidateRendererSharing();
   for (const entry of [...monitoredActivities]) {
     if (entry.gone()) {
       monitoredActivities.delete(entry);
@@ -236,14 +236,8 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     isFrozen: () => suspended(freeze),
     thumbnail: async () => {
       if (guest.isDestroyed()) return undefined;
-      // The pointer's hover state is in the picture, so without this a paused Frame shows a lit button
-      // under a pointer that has left it (ONL-3396).
       guest.sendInputEvent({ type: 'mouseLeave', x: 0, y: 0 });
-      if (!await whenGuestPainted(guest) || guest.isDestroyed()) return undefined;
-      // A guest off screen answers no capture, and a Frame nobody can see pauses without a picture (ONL-3396).
-      const image = await within(guest.capturePage(), 1500).catch(() => undefined);
-      if (!image || image.isEmpty()) return undefined;
-      return canvasPicture(image).image;
+      return rememberFramePicture(guest);
     },
     transition: async (frozen) => {
       if (!frozen) {

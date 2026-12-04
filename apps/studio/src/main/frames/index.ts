@@ -23,9 +23,9 @@ import { frameBindings } from './bindings.js';
 import { installFrameRequestGuard } from './requests.js';
 import { frameCaptureAllows } from './capture.js';
 import { log } from '../log/index.js';
-import { createFramePicture, forgetFramePicture, rememberFramePicture } from './picture.js';
+import { createFramePicture, forgetFramePicture } from './picture.js';
 import { beginCreation, creationStarted } from '../github-import/telemetry.js';
-import { checkRendererSharing } from './sharing.js';
+import { invalidateRendererSharing } from './sharing.js';
 
 export function registerFrameHandlers(): void {
   const picture = createFramePicture(id => electron.webContents.fromId(id), guest => activityFor(guest).snapshot().thumbnail, framesSession);
@@ -146,8 +146,6 @@ export function watchGuest(contents: Electron.WebContents, deps: GuestWatchDeps)
     if (frame !== undefined) deps.loaded(frame.docId, frame.frameId);
   });
 
-  // Its picture for a later wake, taken while the Tab is still composited (ONL-2987).
-  contents.on('did-stop-loading', () => { rememberFramePicture(contents); });
   contents.on('did-start-navigation', details => { if (details.isMainFrame) forgetFramePicture(contents); });
 
   contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -212,11 +210,6 @@ export function watchArtifactGuest(
   });
 }
 
-/** Paused frame guests and paused tab shells both stall whoever joins their renderer (ONL-2894). */
-function checkProcessSharing(): void {
-  checkRendererSharing();
-}
-
 export function installFramePolicies(): void {
   const loadBoundFrame = (guest: Electron.WebContents, url: string | undefined): void => {
     if (url === undefined) return;
@@ -230,15 +223,16 @@ export function installFramePolicies(): void {
   installFrameSessionPolicies(framesSession());
   installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url) || frameCaptureAllows(guest, url));
   electron.app.on('web-contents-created', (_event, contents) => {
-    contents.on('frame-created', checkProcessSharing);
-    contents.on('did-frame-navigate', checkProcessSharing);
-    contents.on('did-attach-webview', checkProcessSharing);
-    contents.on('render-process-gone', checkProcessSharing);
+    invalidateRendererSharing();
+    contents.on('frame-created', invalidateRendererSharing);
+    contents.on('did-frame-navigate', invalidateRendererSharing);
+    contents.on('did-attach-webview', invalidateRendererSharing);
+    contents.on('render-process-gone', invalidateRendererSharing);
     contents.on('will-attach-webview', (event, webPreferences, params) => {
       if (!frameBindings.prepare(contents, webPreferences, params, applyGuestPolicies)) event.preventDefault();
     });
     contents.on('did-attach-webview', (_event, guest) => { loadBoundFrame(guest, frameBindings.attached(contents, guest)); });
-    contents.once('destroyed', () => { frameBindings.forget(contents); frameBindings.destroyed(contents); });
+    contents.once('destroyed', () => { frameBindings.forget(contents); frameBindings.destroyed(contents); invalidateRendererSharing(); });
 
     if (contents.getType() !== 'webview') return;
     frameBindings.created(contents);
