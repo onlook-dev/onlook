@@ -1,14 +1,16 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { EventEmitter } from 'node:events';
 import electron, { type WebContents } from 'electron';
 import { IPC_EMIT, IPC_INVOKE, type FrameIdleChanged, type FrameIdleRequest, type FrameIdleResult } from '@studio/events';
 import { activityFor, checkFrameProcessSharing, createFrameActivity, withFrameAwake } from './activity.js';
-import { checkRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList } from './sharing.js';
+import { checkRendererSharing, invalidateRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList } from './sharing.js';
 import { installFramePolicies, registerFrameHandlers } from './index.js';
 import { setViewSource } from '../window/host.js';
 import { transitionPageLifecycle } from '../canvas/lifecycle.js';
 
 let nextFrameId = 1;
+
+beforeEach(async () => { await new Promise<void>(resolve => setImmediate(resolve)); });
 
 function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebContents[], guests?: GuestList) {
   let attached = false;
@@ -59,13 +61,17 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
   let offscreen = false;
   const trace: string[] = [];
   let resized: { width: number; height: number } | undefined;
-  const image = { isEmpty: () => false, getSize: () => size, toDataURL: () => 'thumbnail', resize: (dimensions: { width: number; height: number }) => { resized = dimensions; return { toDataURL: () => 'thumbnail' }; } };
+  const bitmap = Buffer.alloc(4096);
+  bitmap.writeUInt32LE(0xff00ff00, 2048);
+  const image = { isEmpty: () => false, getSize: () => size, toBitmap: () => bitmap, crop: () => ({ resize: () => 'tile' }), toDataURL: () => 'thumbnail', resize: (dimensions: { width: number; height: number }) => { resized = dimensions; return { toDataURL: () => 'thumbnail' }; } };
   const frames = [{ osProcessId: pid, detached: false, frameTreeNodeId: nextFrameId++ }];
   const guest = Object.assign(new EventEmitter(), {
     id: frames[0]!.frameTreeNodeId,
     isDestroyed: () => destroyed,
     isLoading: () => false,
     isBeingCaptured: () => captured,
+    getType: () => 'webview',
+    getURL: () => 'http://localhost:3000/',
     hostWebContents: { isDestroyed: () => false, isBeingCaptured: () => hostCaptured, send: (channel: string, state: FrameIdleChanged) => { pushes.push({ channel, state }); } },
     getOSProcessId: () => pid,
     executeJavaScriptInIsolatedWorld: async () => { trace.push('painted'); return true; },
@@ -146,6 +152,24 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
 }
 
 describe('native Frame lifecycle', () => {
+  it('retries a pause refused by a stale survey after an unrelated topology event', async () => {
+    const test = nativeRig(1503);
+    const finish = test.hold('Debugger.enable');
+    try {
+      const pausing = test.activity.setIdle(true);
+      while (!test.commands.includes('Debugger.enable')) await Promise.resolve();
+      invalidateRendererSharing();
+      finish();
+      await expect(pausing).rejects.toThrow('Frame renderer is shared or capturing');
+      expect(test.frozen()).toBe(false);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(test.frozen()).toBe(true);
+      expect(test.pushes.at(-1)?.state.paused).toBe(true);
+    } finally {
+      test.destroy();
+    }
+  });
+
   it('pushes a refused pause when sharing ends and removes all observations when its guest closes', async () => {
     const test = nativeRig(1501);
     const joiner = nativeRig(1501, undefined, test.registry);
@@ -161,7 +185,7 @@ describe('native Frame lifecycle', () => {
         });
       });
       joiner.destroy();
-      checkRendererSharing();
+      invalidateRendererSharing();
       expect(await pushed).toEqual({ webContentsId: test.guest.id, requestId: 51, paused: true, pictureRevision: 1, thumbnail: 'thumbnail' });
       expect(test.pushes).toHaveLength(1);
       expect(test.pushes[0]!.channel).toBe(IPC_EMIT.frameIdleChanged);
@@ -263,6 +287,7 @@ describe('native Frame lifecycle', () => {
       installFramePolicies();
       events.emit('web-contents-created', {}, host);
       for (const event of ['frame-created', 'did-frame-navigate', 'did-attach-webview', 'render-process-gone']) expect(host.listenerCount(event)).toBeGreaterThan(0);
+      await new Promise<void>(resolve => setImmediate(resolve));
       await pictured.activity.setIdle(true);
       await offscreen.activity.setIdle(true, false, false);
       await transitionPageLifecycle(shell.guest, 'frozen', shellSharing);
@@ -270,15 +295,17 @@ describe('native Frame lifecycle', () => {
       expect(pictured.frozen()).toBe(true);
       newborn.frames[0]!.osProcessId = 3448;
       host.emit('did-attach-webview', {}, newborn.guest);
+      await new Promise<void>(resolve => setImmediate(resolve));
       await pictured.activity.setIdle(true);
       expect(pictured.frozen()).toBe(false);
       newborn.frames[0]!.osProcessId = 3449;
       host.emit('render-process-gone');
+      await new Promise<void>(resolve => setImmediate(resolve));
       await offscreen.activity.setIdle(true, false, false);
       expect(offscreen.frozen()).toBe(false);
       newborn.frames[0]!.osProcessId = 3450;
       host.emit('did-attach-webview', {}, newborn.guest);
-      await Bun.sleep(0);
+      await new Promise<void>(resolve => setImmediate(resolve));
       expect(shell.attached()).toBe(false);
     } finally {
       await pictured.activity.setIdle(false);
@@ -508,6 +535,7 @@ describe('native Frame lifecycle', () => {
     const refresh = spyOn(test.activity, 'refresh');
     const finish = test.hold('Debugger.disable');
     test.registry.push(nativeRig().guest);
+    invalidateRendererSharing();
     try {
       checkFrameProcessSharing();
       const deadline = Date.now() + 1500;
@@ -849,6 +877,7 @@ describe('a Frame leaving a canvas of paused Frames', () => {
       // The freeze keeps its owner and its watch, so a renderer another guest joins still reaches this Frame.
       const joiner = nativeRig(934);
       test.registry.push(joiner.guest);
+      invalidateRendererSharing();
       const refresh = spyOn(test.activity, 'refresh');
       try {
         checkFrameProcessSharing();
@@ -891,6 +920,7 @@ describe('a Frame leaving a canvas of paused Frames', () => {
       const pausing = test.activity.setIdle(true);
       await new Promise<void>((resolve) => { setImmediate(resolve); });
       test.registry.push(joiner.guest);
+      invalidateRendererSharing();
       test.debuggerPort.emit('message', {}, 'Debugger.paused', {});
       await expect(pausing).rejects.toThrow('Frame renderer is shared');
 
