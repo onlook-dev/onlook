@@ -1,5 +1,5 @@
 import type { StudioEvent } from '@studio/events';
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, writeSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { isWindows } from '../env/platform.js';
 import type { SessionHarness } from './backend.js';
@@ -44,7 +44,8 @@ export function readJournal(path: string, project: ProjectTranscripts): number {
 
 export function appendJournal(path: string, length: number, record: Omit<JournalTransaction, 'version'>): number {
   const bytes = Buffer.from(`${JSON.stringify({ version: 1, ...record })}\n`);
-  const descriptor = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_APPEND | constants.O_NOFOLLOW, 0o600);
+  // Not O_APPEND: Windows refuses to truncate an append-only handle (ONL-3519).
+  const descriptor = openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   try {
     let through = length;
     if (fstatSync(descriptor).size !== length) {
@@ -60,7 +61,11 @@ export function appendJournal(path: string, length: number, record: Omit<Journal
     }
     fchmodSync(descriptor, 0o600);
     ftruncateSync(descriptor, through);
-    if (through === length) writeFileSync(descriptor, bytes, { flag: 'a' });
+    if (through === length) {
+      for (let written = 0; written < bytes.length;) {
+        written += writeSync(descriptor, bytes, written, bytes.length - written, through + written);
+      }
+    }
     fsyncSync(descriptor);
   } finally { closeSync(descriptor); }
   if (length === 0 && !isWindows()) {
