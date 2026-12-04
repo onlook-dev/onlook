@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { mkdtemp, readdir, writeFile, symlink, stat, mkdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, writeFile, symlink, stat, mkdir, readFile, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ArtifactManifest, ArtifactPreviewRequest } from '@studio/events';
@@ -9,6 +9,23 @@ import { createArtifactPreviewService } from './preview-cache.js';
 const request: ArtifactPreviewRequest = { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', pagePath: 'pages/home.html', updatedAt: 'one' };
 const image = 'data:image/png;base64,cGFnZQ==';
 const manifest = { id: request.artifactId, updatedAt: request.updatedAt, pages: [{ path: request.pagePath, name: 'Home' }] } as ArtifactManifest;
+
+it('runs later preview disk operations after a failed cache write', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'artifact-preview-'));
+  const directory = join(root, 'artifact-previews');
+  await writeFile(directory, 'not a directory');
+  const disk = createPreviewDisk(root);
+  const failed = disk.write(request, image);
+  const missed = disk.read(request);
+  await failed;
+  expect(await missed).toBeUndefined();
+  await rename(directory, join(root, 'previous-blocker'));
+  const saved = disk.write(request, image);
+  const recovered = disk.read(request);
+  await saved;
+  expect(await recovered).toBe(image);
+  expect(await readdir(directory)).toHaveLength(1);
+});
 
 it('reuses disk images on a new service without capture and keeps revision and page identity', async () => {
   const root = await mkdtemp(join(tmpdir(), 'artifact-preview-'));

@@ -16,5 +16,5 @@
       "@renderer/*": ["./src/renderer/src/*"]
     }
   },
-  "include": ["src/renderer/**/*", "src/main/agent-host/tool-names.ts", "src/main/agent-host/turn-tool-kinds.ts", "src/instructions/recovery.ts", "src/preload/index.d.ts", "src/preload/chrome.d.ts", "src/preload/task-manager.d.ts"]
+  "include": ["src/renderer/**/*", "src/lib/**/*", "src/main/agent-host/tool-names.ts", "src/main/agent-host/turn-tool-kinds.ts", "src/instructions/recovery.ts", "src/preload/index.d.ts", "src/preload/chrome.d.ts", "src/preload/task-manager.d.ts"]
 }

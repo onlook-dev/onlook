@@ -1,6 +1,8 @@
-// CDP evaluation takes the frame's exclusive debugger attachment (ONL-2563).
-const lanes = new Map<number, Promise<unknown>>();
+import { createKeyedQueue } from '../../lib/keyed-queue.js';
+
+let lanes = createKeyedQueue<number>();
 const cache = new Map<string, unknown>();
+const owners = new Set<{ guestId: number; phase: 'current' | 'invalidated' }>();
 
 /** Per pick, so the same element answered twice does not attach twice. */
 const CACHE_LIMIT = 64;
@@ -25,30 +27,29 @@ export async function onFrameLane<T>(
   const held = remembers ? cache.get(cacheKey) : undefined;
   if (held !== undefined) return held as T;
 
-  const previous = lanes.get(guestId) ?? Promise.resolve();
-  // Settled, not resolved: one call's failure must not cancel the queue behind it.
-  const mine = previous.then(work, work);
-  lanes.set(
-    guestId,
-    mine.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  const answer = await mine;
-  if (remembers) remember(cacheKey, answer);
-  return answer;
+  const owner = { guestId, phase: 'current' as 'current' | 'invalidated' };
+  owners.add(owner);
+  try {
+    const answer = await lanes.run(guestId, work);
+    if (remembers && owner.phase === 'current') remember(cacheKey, answer);
+    return answer;
+  } finally {
+    owners.delete(owner);
+  }
 }
 
 /** A page that navigated has a new DOM, so every reading taken against the old one is wrong. */
 export function forgetFrameReadings(guestId: number): void {
-  lanes.delete(guestId);
+  for (const owner of owners) {
+    if (owner.guestId === guestId) owner.phase = 'invalidated';
+  }
   for (const key of [...cache.keys()]) {
     if (key.startsWith(`${String(guestId)}:`)) cache.delete(key);
   }
 }
 
 export function resetLanesForTests(): void {
-  lanes.clear();
+  for (const owner of owners) owner.phase = 'invalidated';
+  lanes = createKeyedQueue<number>();
   cache.clear();
 }

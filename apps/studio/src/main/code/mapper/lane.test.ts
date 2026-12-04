@@ -6,6 +6,27 @@ afterEach(resetLanesForTests);
 const settle = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
 describe('the Frame’s evaluation lane (ONL-2563)', () => {
+  it('keeps navigation serialized and never remembers a stale in-flight reading', async () => {
+    let finish!: (value: string) => void;
+    let started!: () => void;
+    const entered = new Promise<void>((resolve) => { started = resolve; });
+    const calls: string[] = [];
+    const first = onFrameLane(1, '1:pick', () => {
+      calls.push('old');
+      started();
+      return new Promise<string>((resolve) => { finish = resolve; });
+    });
+    await entered;
+    forgetFrameReadings(1);
+    const next = onFrameLane(1, '1:new', async () => { calls.push('new'); return 'new'; });
+    await Promise.resolve();
+    expect(calls).toEqual(['old']);
+    finish('old');
+    expect(await first).toBe('old');
+    expect(await next).toBe('new');
+    expect(await onFrameLane(1, '1:pick', async () => { calls.push('fresh'); return 'fresh'; })).toBe('fresh');
+    expect(calls).toEqual(['old', 'new', 'fresh']);
+  });
   /* The attached path takes an exclusive debugger, so two overlapping calls
      fail with "already attached" rather than queueing themselves. */
   it('runs one evaluation at a time for one Frame', async () => {

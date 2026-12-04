@@ -21,6 +21,7 @@
     "../../packages/events/src/flags.ts",
     "../../packages/events/src/identity.ts",
     "src/main/**/*",
+    "src/lib/**/*",
     "src/preload/**/*",
     "src/renderer/src/chat/blankWelcome.ts",
     "src/renderer/src/canvas/ideas/ideas.ts",
