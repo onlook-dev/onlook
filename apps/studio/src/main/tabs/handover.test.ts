@@ -458,6 +458,21 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     return seats;
   }
 
+  it('preserves the failure origin of a repeated presentation without postponing the screen deadline', async () => {
+    const { host, a } = await resizedWhileHidden();
+    host.activate(a.tab.id);
+    jest.advanceTimersByTime(1_000);
+    host.present();
+    jest.advanceTimersByTime(3_000);
+    expect(host.visibleId).toBe(a.tab.id);
+    jest.advanceTimersByTime(11_000);
+    expect(a.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(999);
+    expect(a.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(a.tab.health).toBe('failed');
+  });
+
   it('is sized to the window it comes back to, and waits for a frame at that size', async () => {
     const { host, home, a } = await resizedWhileHidden();
     expect(a.view.setBounds).toHaveBeenLastCalledWith(bodyOf(SHORT));

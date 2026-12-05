@@ -26,8 +26,8 @@ afterEach(() => jest.useRealTimers());
 
 describe('answers that arrive after their moment in the tab host', () => {
   it('a cancelled reveal keeps the previous Tab visible and retires its paint wait', () => {
-    const { host, incoming, outgoing } = switching();
-    host.reveal(incoming);
+    const { host, outgoing } = switching();
+    host.present();
     host.pieces.presentation.dropCover();
     expect(outgoing.view.setVisible).not.toHaveBeenCalled();
 

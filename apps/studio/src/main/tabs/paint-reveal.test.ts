@@ -82,12 +82,13 @@ it('makes a hidden replacement visible only after its first captured frame', asy
 function coveredReveal() {
   const pending = pendingReveal(false);
   delete pending.host.reveal;
+  pending.tab.firstPaint = undefined;
   const outgoing = pendingReveal(false);
   pending.host.visibleId = outgoing.tab.id = 'outgoing';
   pending.host.tabs.set(outgoing.tab.id, outgoing.tab);
   pending.host.window.contentView.addChildView = mock();
   pending.host.raiseChrome = mock();
-  pending.host.reveal(pending.tab);
+  pending.host.present();
   return { ...pending, outgoing };
 }
 
@@ -106,7 +107,7 @@ it('keeps a background replacement below the outgoing view until its capture suc
   incoming.host.tabs.set(outgoing.tab.id, outgoing.tab);
   incoming.host.raiseChrome = mock();
   delete incoming.host.reveal;
-  incoming.host.reveal(incoming.tab);
+  incoming.host.present();
   expect(children.at(-1)).toBe(outgoing.view);
   expect(outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
   await incoming.paint();

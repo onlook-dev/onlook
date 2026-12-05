@@ -12,11 +12,6 @@ export interface WarmPhase {
   readonly turn: 'held' | 'passed';
 }
 
-/** `covering`: the outgoing view is over the incoming Tab. `settling`: the incoming Tab is what the user sees, and its frame is still watched (ONL-3121, ONL-3528). */
-export type CoverPhase =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'covering' | 'settling'; readonly tabId: string; readonly run: number };
-
 /** One deadline at a time, for the Tab the user picked to reach the screen (ONL-3121). */
 export type DeadlinePhase =
   | { readonly kind: 'idle' }
@@ -27,11 +22,6 @@ export type FirstPaintEvent =
   | { type: 'watch-started' | 'ui-ready' | 'navigated' | 'overdue' | 'given-up' | 'first-painted' | 'view-gone'; tab: Tab; run: number };
 
 export type FrameEvent = { type: 'frame-drawn' | 'frame-resized'; tab: Tab };
-
-export type CoverEvent =
-  | { type: 'cover-raised' | 'cover-behind'; tabId: string; run: number }
-  | { type: 'cover-frame-due' | 'cover-painted'; run: number }
-  | { type: 'cover-handed-over' | 'cover-dropped' };
 
 export type DeadlineEvent =
   | { type: 'deadline-armed'; tabId: string; run: number }
@@ -46,7 +36,7 @@ export type WarmEvent =
 
 export type FailureEvent = { type: 'paint-failed' | 'paint-recovered'; tab: Tab };
 
-export type PresentationEvent = FirstPaintEvent | FrameEvent | CoverEvent | DeadlineEvent | ShownEvent | WarmEvent | FailureEvent;
+export type PresentationEvent = FirstPaintEvent | FrameEvent | DeadlineEvent | ShownEvent | WarmEvent | FailureEvent;
 
 /** `moved` and `stayed` were taken; `stale` answered for a run no longer in force and `refused` is not a step this phase can take, and both are dropped and reported. */
 export type Verdict = 'moved' | 'stayed' | 'stale' | 'refused';
@@ -61,7 +51,6 @@ const STALE = 'stale';
 const REFUSED = 'refused';
 type Dropped = typeof STALE | typeof REFUSED;
 
-const NO_COVER: CoverPhase = { kind: 'none' };
 const IDLE: DeadlinePhase = { kind: 'idle' };
 
 /** Held off screen until its first frame (ONL-2318). */
@@ -128,29 +117,6 @@ function watchedStep(phase: Watched, type: 'ui-ready' | 'navigated' | 'overdue' 
   }
 }
 
-export function coverStep(phase: CoverPhase, event: CoverEvent): CoverPhase | Dropped {
-  switch (event.type) {
-    case 'cover-raised':
-      return phase.kind === 'none' ? { kind: 'covering', tabId: event.tabId, run: event.run } : REFUSED;
-    // The Tab went on screen from the frame it already held, so the wait starts where a cover ends.
-    case 'cover-behind':
-      return phase.kind === 'none' ? { kind: 'settling', tabId: event.tabId, run: event.run } : REFUSED;
-    case 'cover-handed-over':
-      if (phase.kind === 'none') return REFUSED;
-      return phase.kind === 'covering' ? { kind: 'settling', tabId: phase.tabId, run: phase.run } : phase;
-    case 'cover-dropped':
-      return phase.kind === 'none' ? phase : NO_COVER;
-    case 'cover-frame-due':
-      return phase.kind === 'none' || phase.run !== event.run ? STALE : phase;
-    case 'cover-painted':
-      return phase.kind === 'none' || phase.run !== event.run ? STALE : NO_COVER;
-    default: {
-      const unreached: never = event;
-      throw new Error(`unhandled cover event ${(unreached as { type: string }).type}`);
-    }
-  }
-}
-
 export function deadlineStep(phase: DeadlinePhase, event: DeadlineEvent): DeadlinePhase | Dropped {
   switch (event.type) {
     case 'deadline-armed':
@@ -198,7 +164,6 @@ const phasesOf = (tab: Tab): Phases => tab as Phases;
 
 export class PresentationMachine {
   private shownId: string | undefined;
-  private coverPhase: CoverPhase = NO_COVER;
   private deadlinePhase: DeadlinePhase = IDLE;
   private runs = 0;
   private readonly refused: (refusal: PresentationRefusal) => void;
@@ -210,10 +175,6 @@ export class PresentationMachine {
   /** ⚠️ The Tab whose view is ON SCREEN, which is not the selected one while that is held back. */
   get shown(): string | undefined {
     return this.shownId;
-  }
-
-  get cover(): CoverPhase {
-    return this.coverPhase;
   }
 
   get deadline(): DeadlinePhase {
@@ -259,18 +220,6 @@ export class PresentationMachine {
         const previous = frame.picture.kind;
         frame.dispatch(event.type === 'frame-drawn' ? 'drawn' : 'resized');
         return previous === frame.picture.kind ? 'stayed' : 'moved';
-      }
-      case 'cover-raised':
-      case 'cover-behind':
-      case 'cover-handed-over':
-      case 'cover-frame-due':
-      case 'cover-painted':
-      case 'cover-dropped': {
-        const next = coverStep(this.coverPhase, event);
-        if (next === STALE || next === REFUSED) return this.dropped(next, event.type, this.coverPhase.kind);
-        if (next === this.coverPhase) return 'stayed';
-        this.coverPhase = next;
-        return 'moved';
       }
       case 'deadline-armed':
       case 'deadline-cleared':

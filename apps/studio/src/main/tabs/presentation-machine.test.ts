@@ -1,14 +1,16 @@
-import { describe, expect, it, spyOn } from 'bun:test';
+import { EventEmitter } from 'node:events';
+import { describe, expect, it, jest, mock, spyOn } from 'bun:test';
+import { IPC_SEND } from '@studio/events';
 import type { WebContentsView } from 'electron';
 import { TabBook } from './book.js';
 import { composeTabs } from './compose.js';
 import { logger } from './log.js';
 import {
   awaitsFirstPaint, hasFrameToShow, isWatched, PresentationMachine,
-  type CoverPhase, type DeadlinePhase, type FirstPaintPhase, type FrameEvent, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
+  type DeadlinePhase, type FirstPaintPhase, type FrameEvent, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
 } from './presentation-machine.js';
 import type { Tab } from './tab.js';
-import { seatedTabs } from './test-support.js';
+import { fromMainFrame, seatedTabs } from './test-support.js';
 import { TabWindow } from './window.js';
 import { frameFor } from './view-frame.js';
 
@@ -179,45 +181,49 @@ describe('the frame a Tab\'s view holds (ONL-3528)', () => {
   }
 });
 
-describe('the cover over a revealed Tab', () => {
-  const PHASES = {
-    none: { kind: 'none' },
-    covering: { kind: 'covering', tabId: 'a', run: RUN },
-    settling: { kind: 'settling', tabId: 'a', run: RUN },
-  } satisfies Record<string, CoverPhase>;
-  type Name = keyof typeof PHASES;
-  const COLUMNS = ['none', 'covering', 'settling'] as const satisfies readonly Name[];
-
-  /** How to bring a fresh machine to each phase, through its own door. */
-  const reach: Record<Name, PresentationEvent[]> = {
-    none: [],
-    covering: [{ type: 'cover-raised', tabId: 'a', run: RUN }],
-    settling: [{ type: 'cover-raised', tabId: 'a', run: RUN }, { type: 'cover-handed-over' }],
-  };
-
-  const TABLE: [string, PresentationEvent, readonly Outcome<Name>[]][] = [
-    ['cover-raised', { type: 'cover-raised', tabId: 'a', run: RUN }, ['covering', 'refused', 'refused']],
-    ['cover-behind', { type: 'cover-behind', tabId: 'a', run: RUN }, ['settling', 'refused', 'refused']],
-    // Past the present deadline the incoming Tab is on screen, and its frame is still watched.
-    ['cover-handed-over', { type: 'cover-handed-over' }, ['refused', 'settling', 'stayed']],
-    ['cover-frame-due', { type: 'cover-frame-due', run: RUN }, ['stale', 'stayed', 'stayed']],
-    ['cover-frame-due from another run', { type: 'cover-frame-due', run: LATE }, ['stale', 'stale', 'stale']],
-    ['cover-painted', { type: 'cover-painted', run: RUN }, ['stale', 'none', 'none']],
-    ['cover-painted from another run', { type: 'cover-painted', run: LATE }, ['stale', 'stale', 'stale']],
-    ['cover-dropped', { type: 'cover-dropped' }, ['stayed', 'none', 'none']],
-  ];
-
-  for (const [name, event, row] of TABLE) {
-    for (const [index, outcome] of row.entries()) {
-      const from = COLUMNS[index]!;
-      it(`${name}, ${from}: ${outcome}`, () => {
-        const { machine, refusals } = machineUnderTest();
-        for (const step of reach[from]) machine.dispatch(step);
-        expect(machine.cover).toEqual(PHASES[from]);
-        const verdict = machine.dispatch(event);
-        expectCell(verdict, refusals, outcome, event.type);
-        const moved = outcome !== 'stayed' && outcome !== 'stale' && outcome !== 'refused';
-        expect(machine.cover).toEqual(moved ? PHASES[outcome] : PHASES[from]);
+describe('presentation reconciles the selected view with the screen', () => {
+  for (const state of ['waiting', 'deadline-shown', 'drawn'] as const) {
+    for (const event of ['capture', 'presented', 'repeat', 'leave', 'late-answer'] as const) {
+      it(`${event} while ${state} keeps the screen and health consistent`, async () => {
+        jest.useFakeTimers();
+        let answer!: (image: { isEmpty(): boolean }) => void;
+        const contents = Object.assign(new EventEmitter(), {
+          id: 35361, ipc: new EventEmitter(), isDestroyed: () => false,
+          capturePage: mock(() => new Promise(resolve => { answer = resolve; })),
+        });
+        const view = { webContents: contents, setVisible: mock() };
+        const incoming = { id: 'incoming', isWorking: false, view, health: undefined };
+        const homeView = { webContents: Object.assign(new EventEmitter(), {
+          id: 35362, ipc: new EventEmitter(), isDestroyed: () => false, capturePage: mock(() => new Promise(() => {})),
+        }), setVisible: mock() };
+        const home = { id: 'home', isWorking: false, view: homeView };
+        frameFor(homeView as unknown as WebContentsView).dispatch('drawn');
+        if (state === 'drawn') frameFor(view as unknown as WebContentsView).dispatch('drawn');
+        const window = Object.assign(new EventEmitter(), { isDestroyed: () => false });
+        const host = seatedTabs({ window, attach: mock(), publishVisibleSlots: mock(), broadcastTabs: mock(),
+          tabs: new Map([[home.id, home], [incoming.id, incoming]]), activeId: incoming.id, visibleId: home.id });
+        try {
+          host.present();
+          if (state === 'deadline-shown') jest.advanceTimersByTime(4_000);
+          expect(host.visibleId).toBe(state === 'waiting' ? home.id : incoming.id);
+          if (event === 'leave' || event === 'late-answer') {
+            host.pieces.presentation.dropCover();
+            host.activeId = home.id;
+            host.present();
+          }
+          if (event === 'capture' || event === 'late-answer') {
+            answer({ isEmpty: () => false });
+            await Promise.resolve();
+          } else if (event === 'presented') contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+          else if (event === 'repeat') host.present();
+          expect(host.visibleId).toBe(event === 'leave' || event === 'late-answer' ? home.id
+            : event === 'repeat' && state === 'waiting' ? home.id : incoming.id);
+          expect(incoming.health).toBeUndefined();
+        } finally {
+          host.pieces.presentation.clearPresentDeadline();
+          window.emit('closed');
+          jest.useRealTimers();
+        }
       });
     }
   }
@@ -370,20 +376,6 @@ describe('runs and refusals', () => {
       expect(machine.dispatch({ type, tab, run: first })).toBe('stale');
     }
     expect(tab.firstPaint).toEqual({ kind: 'waiting', run: second });
-    expect(refusals).toEqual([]);
-  });
-
-  it('drops the answers of a cover that was replaced', () => {
-    const { machine, refusals } = machineUnderTest();
-    const first = machine.nextRun();
-    machine.dispatch({ type: 'cover-raised', tabId: 'a', run: first });
-    machine.dispatch({ type: 'cover-dropped' });
-    const second = machine.nextRun();
-    machine.dispatch({ type: 'cover-raised', tabId: 'b', run: second });
-    for (const type of ['cover-frame-due', 'cover-painted'] as const) {
-      expect(machine.dispatch({ type, run: first })).toBe('stale');
-    }
-    expect(machine.cover).toEqual({ kind: 'covering', tabId: 'b', run: second });
     expect(refusals).toEqual([]);
   });
 

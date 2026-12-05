@@ -18,6 +18,7 @@ export interface FrameObservation {
 
 export interface FrameLease extends TabPaintGate {
   giveUp(): void;
+  renew(): void;
 }
 
 interface Observation {
@@ -40,7 +41,7 @@ type WaitPhase = { kind: 'idle' | 'disposed' } | Waiting;
 const ignore = (): void => {};
 const disposedLease: FrameLease = {
   request: ignore, presented: ignore, restart: ignore, recapture: ignore,
-  cancel: ignore, giveUp: ignore, deadline: () => ignore,
+  cancel: ignore, giveUp: ignore, renew: ignore, deadline: () => ignore,
 };
 
 export class ViewFrameWait {
@@ -84,6 +85,7 @@ export class ViewFrameWait {
       deadline: (owner, timeoutMs, elapsed) => operation.gate.deadline(owner, timeoutMs, elapsed),
       cancel,
       giveUp: () => { if (current()) { effects.failed(); cancel(); } },
+      renew: () => { if (current()) resetDeadline(); },
     };
     const observation: Observation = { purpose, effects, lease, cancelDeadline: () => {}, cancelOverdue: () => {} };
     operation.observations.set(purpose, observation);
