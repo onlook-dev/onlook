@@ -3,23 +3,23 @@ import { presentationStep, revealsOnPaint } from './reveal.js';
 
 describe('a parked view waits for its own rails (ONL-2318)', () => {
   it('holds back a view built for this press', () => {
-    expect(revealsOnPaint({ isParked: true })).toBe(true);
+    expect(revealsOnPaint({ ready: false, isParked: true })).toBe(true);
   });
 
   it('reveals a spare that has already reported at once', () => {
-    expect(revealsOnPaint({ spare: { hasPainted: true }, isParked: true })).toBe(false);
+    expect(revealsOnPaint({ ready: true, isParked: true })).toBe(false);
   });
 
   it('reveals home at once: it has no rails to wait for', () => {
-    expect(revealsOnPaint({ isParked: false })).toBe(false);
-    expect(revealsOnPaint({ spare: {}, isParked: false })).toBe(false);
+    expect(revealsOnPaint({ ready: false, isParked: false })).toBe(false);
+    expect(revealsOnPaint({ ready: true, isParked: false })).toBe(false);
   });
 });
 
 describe('a spare promoted before its own paint', () => {
   it('is held back exactly like a view built at the press', () => {
-    expect(revealsOnPaint({ spare: {}, isParked: true })).toBe(true);
-    expect(revealsOnPaint({ spare: {}, isParked: true })).toBe(revealsOnPaint({ isParked: true }));
+    expect(revealsOnPaint({ ready: false, isParked: true })).toBe(true);
+    expect(revealsOnPaint({ ready: false, isParked: true })).toBe(revealsOnPaint({ ready: false, isParked: true }));
   });
 });
 

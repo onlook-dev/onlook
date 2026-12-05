@@ -1,14 +1,16 @@
 import { describe, expect, it, spyOn } from 'bun:test';
+import type { WebContentsView } from 'electron';
 import { TabBook } from './book.js';
 import { composeTabs } from './compose.js';
 import { logger } from './log.js';
 import {
   awaitsFirstPaint, hasFrameToShow, isWatched, PresentationMachine,
-  type CoverPhase, type DeadlinePhase, type FirstPaintPhase, type FrameEvent, type FramePhase, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
+  type CoverPhase, type DeadlinePhase, type FirstPaintPhase, type FrameEvent, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
 } from './presentation-machine.js';
 import type { Tab } from './tab.js';
 import { seatedTabs } from './test-support.js';
 import { TabWindow } from './window.js';
+import { frameFor } from './view-frame.js';
 
 /** The run in force in every seated phase, and one that is not. */
 const RUN = 7;
@@ -36,7 +38,9 @@ describe('the first-paint watch of a Tab', () => {
     'waiting, ready': { kind: 'waiting', run: RUN, ready: true },
     loading: { kind: 'loading', run: RUN, ready: false },
     'loading, ready': { kind: 'loading', run: RUN, ready: true },
-  } satisfies Record<string, FirstPaintPhase | undefined>;
+  } satisfies Record<string, (FirstPaintPhase & { ready?: boolean }) | undefined>;
+  const watchPhase = (phase: (FirstPaintPhase & { ready?: boolean }) | undefined): FirstPaintPhase | undefined =>
+    phase === undefined || phase.kind === 'held' ? phase : { kind: phase.kind, run: phase.run };
   type Name = keyof typeof PHASES;
   const COLUMNS = ['none', 'held', 'waiting', 'waiting, ready', 'loading', 'loading, ready'] as const satisfies readonly Name[];
 
@@ -71,26 +75,37 @@ describe('the first-paint watch of a Tab', () => {
       it(`${name}, ${from}: ${outcome}`, () => {
         const { machine, refusals } = machineUnderTest();
         const seated = PHASES[from];
-        const tab: Tab = { id: 'a', isWorking: false, ...(seated === undefined ? {} : { firstPaint: seated }) };
+        const view = {} as WebContentsView;
+        if (seated !== undefined && 'ready' in seated && seated.ready) frameFor(view).dispatch('ready');
+        const tab: Tab = { id: 'a', isWorking: false, view, ...(seated === undefined ? {} : { firstPaint: watchPhase(seated) }) };
         const made = make(tab);
         const verdict = machine.dispatch(made);
         expectCell(verdict, refusals, outcome, made.type);
         const moved = outcome !== 'stayed' && outcome !== 'stale' && outcome !== 'refused';
-        expect(tab.firstPaint).toEqual(moved ? PHASES[outcome] : seated);
+        const expected = moved ? PHASES[outcome] : seated;
+        expect(tab.firstPaint).toEqual(watchPhase(expected));
+        if (made.type === 'ui-ready' || made.type === 'navigated') {
+          expect(frameFor(view).ready).toBe(expected !== undefined && 'ready' in expected && expected.ready);
+        }
       });
     }
   }
 
   it('a navigation takes back a renderer\'s report, and only that', () => {
     const { machine } = machineUnderTest();
-    const tab: Tab = { id: 'a', isWorking: false, firstPaint: { kind: 'waiting', run: RUN, ready: true } };
+    const view = {} as WebContentsView;
+    frameFor(view).dispatch('ready');
+    const tab: Tab = { id: 'a', isWorking: false, view, firstPaint: { kind: 'waiting', run: RUN } };
     expect(machine.dispatch({ type: 'navigated', tab, run: RUN })).toBe('moved');
-    expect(tab.firstPaint).toEqual({ kind: 'waiting', run: RUN, ready: false });
+    expect(frameFor(view).ready).toBe(false);
+    expect(tab.firstPaint).toEqual({ kind: 'waiting', run: RUN });
   });
 
   it('a second report from the same renderer changes nothing', () => {
     const { machine } = machineUnderTest();
-    const tab: Tab = { id: 'a', isWorking: false, firstPaint: { kind: 'waiting', run: RUN, ready: true } };
+    const view = {} as WebContentsView;
+    frameFor(view).dispatch('ready');
+    const tab: Tab = { id: 'a', isWorking: false, view, firstPaint: { kind: 'waiting', run: RUN } };
     expect(machine.dispatch({ type: 'ui-ready', tab, run: RUN })).toBe('stayed');
   });
 
@@ -111,10 +126,10 @@ describe('the first-paint watch of a Tab', () => {
 
 describe('the frame a Tab\'s view holds (ONL-3528)', () => {
   const PHASES = {
-    none: undefined,
+    none: { kind: 'loading', ready: false },
     drawn: { kind: 'drawn' },
-    resized: { kind: 'resized' },
-  } satisfies Record<string, FramePhase | undefined>;
+    resized: { kind: 'stale' },
+  } as const;
   type Name = keyof typeof PHASES;
   const COLUMNS = ['none', 'drawn', 'resized'] as const satisfies readonly Name[];
 
@@ -122,7 +137,6 @@ describe('the frame a Tab\'s view holds (ONL-3528)', () => {
     ['frame-drawn', 'frame-drawn', ['drawn', 'stayed', 'drawn']],
     // A view that has never drawn has no frame to outdate.
     ['frame-resized', 'frame-resized', ['stayed', 'resized', 'stayed']],
-    ['frame-forgotten', 'frame-forgotten', ['stayed', 'none', 'none']],
   ];
 
   for (const [name, type, row] of TABLE) {
@@ -131,20 +145,38 @@ describe('the frame a Tab\'s view holds (ONL-3528)', () => {
       it(`${name}, ${from}: ${outcome}`, () => {
         const { machine, refusals } = machineUnderTest();
         const seated = PHASES[from];
-        const tab: Tab = { id: 'a', isWorking: false, ...(seated === undefined ? {} : { frame: seated }) };
+        const view = {} as WebContentsView;
+        const tab: Tab = { id: 'a', isWorking: false, view };
+        if (from !== 'none') frameFor(view).dispatch('drawn');
+        if (from === 'resized') frameFor(view).dispatch('resized');
         const verdict = machine.dispatch({ type, tab });
         expectCell(verdict, refusals, outcome, type);
         const moved = outcome !== 'stayed';
-        expect(tab.frame).toEqual(moved ? PHASES[outcome as Name] : seated);
+        expect(frameFor(view).state).toEqual(moved ? PHASES[outcome as Name] : seated);
       });
     }
   }
 
   it('answers whether the Tab has a frame to show', () => {
     expect(hasFrameToShow({})).toBe(false);
-    expect(hasFrameToShow({ frame: { kind: 'drawn' } })).toBe(true);
-    expect(hasFrameToShow({ frame: { kind: 'resized' } })).toBe(false);
+    const view = {} as WebContentsView;
+    expect(hasFrameToShow({ view })).toBe(false);
+    frameFor(view).dispatch('drawn');
+    expect(hasFrameToShow({ view })).toBe(true);
+    frameFor(view).dispatch('resized');
+    expect(hasFrameToShow({ view })).toBe(false);
   });
+
+  for (const from of COLUMNS) {
+    it(`a replacement forgets the ${from} frame without a reset event`, () => {
+      const view = {} as WebContentsView;
+      if (from !== 'none') frameFor(view).dispatch('drawn');
+      if (from === 'resized') frameFor(view).dispatch('resized');
+      const replacement = {} as WebContentsView;
+      expect(frameFor(replacement).state).toEqual(PHASES.none);
+      expect(frameFor(view).state).toEqual(PHASES[from]);
+    });
+  }
 });
 
 describe('the cover over a revealed Tab', () => {
@@ -230,7 +262,7 @@ describe('the background warm of a restored Tab', () => {
     ready: { phase: 'ready', run: RUN, turn: 'held' },
     'ready, turn passed': { phase: 'ready', run: RUN, turn: 'passed' },
     primed: { phase: 'primed', run: RUN, turn: 'passed' },
-  } satisfies Record<string, WarmPhase | undefined>;
+  } satisfies Record<string, (WarmPhase & { phase: string }) | undefined>;
   type Name = keyof typeof PHASES;
   const COLUMNS = ['none', 'loading', 'loading, turn passed', 'ready', 'ready, turn passed', 'primed'] as const satisfies readonly Name[];
 
@@ -255,12 +287,20 @@ describe('the background warm of a restored Tab', () => {
       it(`${name}, ${from}: ${outcome}`, () => {
         const { machine, refusals } = machineUnderTest();
         const seated = PHASES[from];
-        const tab: Tab = { id: 'a', isWorking: false, ...(seated === undefined ? {} : { warming: seated }) };
+        const view = {} as WebContentsView;
+        if (seated?.phase === 'ready') frameFor(view).dispatch('ready');
+        if (seated?.phase === 'primed') frameFor(view).dispatch('drawn');
+        const tab: Tab = { id: 'a', isWorking: false, view, ...(seated === undefined ? {} : { warming: { run: seated.run, turn: seated.turn } }) };
         const made = make(tab);
         const verdict = machine.dispatch(made);
         expectCell(verdict, refusals, outcome, made.type);
         const moved = outcome !== 'stayed' && outcome !== 'stale' && outcome !== 'refused';
-        expect(tab.warming).toEqual(moved ? PHASES[outcome] : seated);
+        const expected = moved ? PHASES[outcome] : seated;
+        expect(tab.warming).toEqual(expected === undefined ? undefined : { run: expected.run, turn: expected.turn });
+        if (expected !== undefined) {
+          expect(frameFor(view).drawable).toBe(expected.phase === 'primed');
+          expect(frameFor(view).ready).toBe(expected.phase !== 'loading');
+        }
       });
     }
   }
@@ -282,13 +322,14 @@ describe('which Tab is on screen, and the paint-failure mark', () => {
 
   it('marks a Tab whose paint never came and clears the mark, each once', () => {
     const { machine } = machineUnderTest();
-    const tab: Tab = { id: 'a', isWorking: false };
+    const view = {} as WebContentsView;
+    const tab: Tab = { id: 'a', isWorking: false, view };
     expect(machine.dispatch({ type: 'paint-recovered', tab })).toBe('stayed');
     expect(machine.dispatch({ type: 'paint-failed', tab })).toBe('moved');
-    expect(tab.paintFailed).toBe(true);
+    expect(frameFor(view).failed).toBe(true);
     expect(machine.dispatch({ type: 'paint-failed', tab })).toBe('stayed');
     expect(machine.dispatch({ type: 'paint-recovered', tab })).toBe('moved');
-    expect(tab.paintFailed).toBeUndefined();
+    expect(frameFor(view).failed).toBe(false);
   });
 });
 
@@ -328,7 +369,7 @@ describe('runs and refusals', () => {
     for (const type of ['ui-ready', 'navigated', 'overdue', 'given-up', 'first-painted', 'view-gone'] as const) {
       expect(machine.dispatch({ type, tab, run: first })).toBe('stale');
     }
-    expect(tab.firstPaint).toEqual({ kind: 'waiting', run: second, ready: false });
+    expect(tab.firstPaint).toEqual({ kind: 'waiting', run: second });
     expect(refusals).toEqual([]);
   });
 
@@ -365,10 +406,11 @@ describe('runs and refusals', () => {
     expect(tab.firstPaint).toEqual({ kind: 'held' });
   });
 
-  it('never mutates a phase: a re-keyed record carries it over, and an answer moves only the record it was given', () => {
+  it('a re-keyed record shares its view readiness without mutating its watch phase', () => {
     const { machine } = machineUnderTest();
     const book = new TabBook(undefined);
-    const tab: Tab = { id: 'a', isWorking: false };
+    const view = {} as WebContentsView;
+    const tab: Tab = { id: 'a', isWorking: false, view };
     book.enter(tab);
     machine.dispatch({ type: 'held-back', tab });
     const run = machine.nextRun();
@@ -376,8 +418,9 @@ describe('runs and refusals', () => {
     const moved = book.rekey(tab, 'b');
     expect(moved.firstPaint).toBe(tab.firstPaint);
     machine.dispatch({ type: 'ui-ready', tab, run });
-    expect(tab.firstPaint).toEqual({ kind: 'waiting', run, ready: true });
-    expect(moved.firstPaint).toEqual({ kind: 'waiting', run, ready: false });
+    expect(tab.firstPaint).toEqual({ kind: 'waiting', run });
+    expect(moved.firstPaint).toBe(tab.firstPaint);
+    expect(frameFor(moved.view!).ready).toBe(true);
   });
 });
 

@@ -13,6 +13,7 @@ import { broadcastAudience } from './broadcast.js';
 import { installCoolingProof } from './cooling-proof.js';
 import { COOL_SWEEP_MS, createCooling, type Cooling } from './cooling.js';
 import { setTabFramesDiscarded } from './frames.js';
+import { frameFor } from './view-frame.js';
 import type { TabHealth } from './health.js';
 import { createTabIdle } from './idle.js';
 import { birthFacts, loadTab } from './load.js';
@@ -29,7 +30,6 @@ import { TabViewLifecycle } from './view-lifecycle.js';
 export interface SpareView {
   id: string;
   view: WebContentsView;
-  hasPainted?: true;
 }
 
 type Held = Owned<'view' | 'idle' | 'health' | 'lifecycle'>;
@@ -126,6 +126,7 @@ export class TabViewPool {
     view.setBackgroundColor('#262626');
     // Sized before it loads whether or not it is attached, or it paints at 0×0 and reflows when it joins.
     view.setBounds(this.window.body);
+    frameFor(view);
     if (attach) this.window.attach(view, 0);
     return view;
   }
@@ -151,7 +152,7 @@ export class TabViewPool {
     view.setVisible(false);
     const spare: SpareView = { id, view };
     onceView(view.webContents, IPC_SEND.uiReady, () => {
-      spare.hasPainted = true;
+      frameFor(view).dispatch('ready');
     });
     loadTab(view.webContents, birthFacts(id, 'parked'));
     return spare;

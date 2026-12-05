@@ -23,6 +23,7 @@ import type { Owned, Tab } from './tab.js';
 import { unrefTimer } from './timers.js';
 import type { TabViewPool } from './view-pool.js';
 import type { TabWindow } from './window.js';
+import { frameFor } from './view-frame.js';
 
 type Pressed = Owned<'presentationStartedAt'>;
 
@@ -186,6 +187,7 @@ export class TabPresentation {
 
   private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut?: () => void): TabPaintWait {
     const failed = (): void => {
+      if (hasFrameToShow(tab)) return;
       if (tab.health === undefined) {
         this.dispatch({ type: 'paint-failed', tab });
         this.views.setHealth(tab, 'failed');
@@ -198,9 +200,9 @@ export class TabPresentation {
       contents,
       painted: () => {
         cancel();
+        const paintFailed = tab.view !== undefined && frameFor(tab.view).failed;
         this.dispatch({ type: 'frame-drawn', tab });
-        if (tab.paintFailed === true) {
-          this.dispatch({ type: 'paint-recovered', tab });
+        if (paintFailed) {
           if (tab.health === 'failed') {
             this.views.setHealth(tab, undefined);
             this.tabsChanged();
@@ -216,7 +218,7 @@ export class TabPresentation {
       if (isMainFrame) gate.restart();
     };
     const loaded = (): void => {
-      if (tab.paintFailed === true) failed();
+      if (tab.view !== undefined && frameFor(tab.view).failed) failed();
     };
     const cancel = (): void => {
       gate.cancel();
@@ -344,9 +346,10 @@ export class TabPresentation {
     const rig = this.watches.get(tab);
     const phase = tab.firstPaint;
     if (rig !== undefined) {
-      if (phase === undefined || phase.kind === 'held' || !phase.ready || phase.run !== rig.run) return;
+      if (phase === undefined || phase.kind === 'held' || !frameFor(rig.view).ready || phase.run !== rig.run) return;
       rig.paint.restart();
       rig.paint.request();
+      if (this.coverRig?.tab === tab) this.coverRig.paint.recapture();
       return;
     }
     const cover = this.coverRig;
@@ -389,7 +392,7 @@ export class TabPresentation {
     const phase = tab.firstPaint;
     if (rig === undefined || phase === undefined || phase.kind === 'held' || phase.run !== rig.run) return;
     this.tracePresentation(tab, 'first-paint-requested');
-    if (!phase.ready) {
+    if (!frameFor(rig.view).ready) {
       this.tracePresentation(tab, 'waiting-ui-ready');
       return;
     }
@@ -401,7 +404,7 @@ export class TabPresentation {
     const handedOver = rig.tab.firstPaint?.kind === 'loading';
     if (this.dispatch({ type: 'first-painted', tab: rig.tab, run: rig.run }) === 'stale') return;
     this.unwatch(rig);
-    if (!handedOver) this.place(rig);
+    if (!handedOver || this.book.selectedId === rig.tab.id) this.place(rig);
   }
 
   private firstPaintOverdue(rig: WatchRig): void {
@@ -465,7 +468,6 @@ export class TabPresentation {
       this.views.release(tab);
       this.endWatch(tab);
       this.forgetWarm(tab);
-      this.dispatch({ type: 'frame-forgotten', tab });
       this.dispatch({ type: 'paint-recovered', tab });
       this.tabsChanged();
     }
@@ -496,9 +498,9 @@ export class TabPresentation {
       return tab;
     }
     const rekeyed = this.rekey(tab, spare.id);
-    this.views.adopt(rekeyed, spare.view, spare.hasPainted === true);
+    this.views.adopt(rekeyed, spare.view, frameFor(spare.view).ready);
     // A spare the wake beat to its own paint is no warmer than a view built here.
-    if (spare.hasPainted === true) {
+    if (frameFor(spare.view).ready) {
       this.views.scheduleSpare();
       return rekeyed;
     }
@@ -688,7 +690,7 @@ export class TabPresentation {
     const generation = ++this.restoreGeneration;
     for (const id of ids) {
       const tab = this.book.tabById(id);
-      if (tab?.workspacePath === undefined || tab.warming?.phase !== 'primed' || this.book.selectedId === id || tab.view === undefined || tab.view.webContents.isDestroyed()) continue;
+      if (tab?.workspacePath === undefined || tab.warming === undefined || this.book.selectedId === id || tab.view === undefined || !frameFor(tab.view).drawable || tab.view.webContents.isDestroyed()) continue;
       const contents = tab.view.webContents;
       try {
         const docId = knownCanvasDocId(tab.workspacePath);
@@ -697,7 +699,7 @@ export class TabPresentation {
         continue;
       }
       if (generation !== this.restoreGeneration) return;
-      if (this.window.quitting || this.window.window.isDestroyed() || this.book.tabById(id) !== tab || this.book.selectedId === id || tab.view?.webContents !== contents || contents.isDestroyed() || tab.warming?.phase !== 'primed') continue;
+      if (this.window.quitting || this.window.window.isDestroyed() || this.book.tabById(id) !== tab || this.book.selectedId === id || tab.view?.webContents !== contents || contents.isDestroyed() || tab.warming === undefined || !frameFor(tab.view).drawable) continue;
       const baselineKb = this.memoryKb();
       if (!restoreWithinBudget(baselineKb, baselineKb)) return;
       this.restoring = { tab, contents, baselineKb };
@@ -787,7 +789,6 @@ export class TabPresentation {
     this.endWatch(tab);
     this.forgetWarm(tab);
     this.forgetShown(tab.id);
-    this.dispatch({ type: 'frame-forgotten', tab });
     this.dispatch({ type: 'paint-recovered', tab });
   }
 }

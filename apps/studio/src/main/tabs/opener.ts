@@ -15,6 +15,7 @@ import type { Tab } from './tab.js';
 import { tabCreated, type TabCreateMethod, type TabSelectMethod } from './telemetry.js';
 import type { TabViewPool } from './view-pool.js';
 import type { TabWindow } from './window.js';
+import { frameFor } from './view-frame.js';
 
 export interface TabOpenerPort {
   activate(id: string, method: TabSelectMethod, tookSpare?: boolean): void;
@@ -50,7 +51,7 @@ export class TabOpener {
     const purpose = createFrom === undefined ? 'projects' : 'parked';
     const holdsBack = purpose === 'projects'
       ? this.window.window.isVisible()
-      : revealsOnPaint({ ...(spare === undefined ? {} : { spare }), isParked: true });
+      : revealsOnPaint({ ready: spare !== undefined && frameFor(spare.view).ready, isParked: true });
     if (spare === undefined) {
       id = this.book.nextTabId();
       view = this.views.newView(!holdsBack);
@@ -62,7 +63,7 @@ export class TabOpener {
       view.setVisible(true);
     }
     const tab: Tab = { id, isWorking: false };
-    this.views.adopt(tab, view, spare?.hasPainted === true);
+    this.views.adopt(tab, view, spare !== undefined && frameFor(spare.view).ready);
     if (holdsBack) this.presentation.holdBack(tab);
     this.book.enter(tab);
     this.window.layout();

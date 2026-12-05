@@ -14,6 +14,7 @@ export interface TabPaintGate {
   request(): void;
   presented(): void;
   restart(): void;
+  recapture(): void;
   cancel(): void;
 }
 
@@ -45,7 +46,6 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
     generation += 1;
     pending = false;
     reported = undefined;
-    clearTimeout(timer);
     clearTimeout(retry);
   };
   const fail = (): void => {
@@ -57,6 +57,7 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
   const restart = (): void => {
     if (stopped) return;
     invalidate();
+    clearTimeout(timer);
     timedOut = false;
     timer = setTimeout(fail, timeoutMs);
     timer.unref?.();
@@ -64,6 +65,7 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
   const cancel = (): void => {
     stopped = true;
     invalidate();
+    clearTimeout(timer);
   };
   const presented = (): void => {
     if (stopped || contents.isDestroyed()) return;
@@ -92,6 +94,11 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
   const retryCapture = (): void => {
     if (!timedOut) retry = setTimeout(request, CAPTURE_RETRY_MS);
   };
+  const recapture = (): void => {
+    if (stopped) return;
+    invalidate();
+    request();
+  };
   restart();
-  return { request, presented, restart, cancel };
+  return { request, presented, restart, recapture, cancel };
 }

@@ -12,6 +12,7 @@ import type { Tab } from './tab.js';
 import { fromMainFrame, fromSubframe } from './test-support.js';
 import { TabViewPool, type ViewPoolPort } from './view-pool.js';
 import type { TabWindow } from './window.js';
+import { frameFor } from './view-frame.js';
 
 function fakeView(id: number, log: string[] = []) {
   let destroyed = false;
@@ -597,14 +598,18 @@ describe('the spare view', () => {
     made.contents.ipc.emit(IPC_SEND.uiReady, fromSubframe(made.contents));
     made.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(made.contents));
     const spare = pool.takeSpare();
-    expect(spare?.hasPainted).toBe(true);
+    expect(spare).toBeDefined();
+    expect(frameFor(spare!.view).ready).toBe(true);
+    expect(frameFor(spare!.view).drawable).toBe(false);
     expect(pool.takeSpare()).toBeUndefined();
   });
 
   it('is not painted on a subframe\'s report alone', () => {
     const { pool, made } = withSpare();
     made.contents.ipc.emit(IPC_SEND.uiReady, fromSubframe(made.contents));
-    expect(pool.takeSpare()?.hasPainted).toBeUndefined();
+    const spare = pool.takeSpare();
+    expect(spare).toBeDefined();
+    expect(frameFor(spare!.view).ready).toBe(false);
   });
 
   it('is destroyed, not kept, when the pool is disposed for quit (ONL-2254)', () => {

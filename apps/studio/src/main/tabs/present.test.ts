@@ -6,6 +6,8 @@ import { TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js'
 import { awaitsFirstPaint, isWatched, type FirstPaintPhase } from './presentation-machine.js';
 import { PREWARM_GAP_MS, PREWARM_READY_TIMEOUT_MS } from './prewarm.js';
 import { ClosedTabs } from './reopen.js';
+import { frameFor } from './view-frame.js';
+import type { WebContentsView } from 'electron';
 
 /** The delays the cover used to wait out. No product timer holds them any more (ONL-3528). */
 const FORMER_COVER_HOLD_MS = 50;
@@ -154,7 +156,7 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     jest.advanceTimersByTime(PREWARM_GAP_MS);
 
     expect(cold.view).toBe(view);
-    expect(cold.warming?.phase).toBe('loading');
+    expect(frameFor(view as unknown as WebContentsView).ready).toBe(false);
     expect(host.visibleId).toBe(home.id);
     expect(view.setVisible).toHaveBeenLastCalledWith(false);
     expect(host.spare.take).not.toHaveBeenCalled();
@@ -319,14 +321,14 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.order.push(cold.id);
     host.armSpare();
     jest.advanceTimersByTime(PREWARM_GAP_MS);
-    expect(cold.warming?.phase).toBe('loading');
+    expect(frameFor(pending.view as unknown as WebContentsView).ready).toBe(false);
 
     contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
-    expect(cold.warming?.phase).toBe('ready');
+    expect(frameFor(pending.view as unknown as WebContentsView).ready).toBe(true);
     expect(contents.capturePage).toHaveBeenCalled();
     await pending.paint();
 
-    expect(cold.warming?.phase).toBe('primed');
+    expect(frameFor(pending.view as unknown as WebContentsView).drawable).toBe(true);
     host.window.emit('closed');
   });
 
@@ -382,7 +384,8 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.activate('restored-a');
     jest.advanceTimersByTime(PREWARM_GAP_MS);
 
-    expect(restored['restored-b']?.warming?.phase).toBe('loading');
+    expect(restored['restored-b']?.view).toBeDefined();
+    expect(frameFor(restored['restored-b']!.view as WebContentsView).ready).toBe(false);
     host.window.emit('closed');
   });
 
@@ -528,7 +531,8 @@ describe('a Tab is rebuilt while its old view is still closing', () => {
     const { host, tab, view, home } = watchedOldView();
     host.teardown(tab.id);
     expect(tab.view).toBeUndefined();
-    host.spare.take.mockReturnValueOnce({ id: 'tab-9', view, hasPainted: true });
+    frameFor(view as unknown as WebContentsView).dispatch('ready');
+    host.spare.take.mockReturnValueOnce({ id: 'tab-9', view });
 
     host.activate(tab.id);
 
