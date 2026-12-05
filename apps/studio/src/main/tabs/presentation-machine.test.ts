@@ -165,6 +165,7 @@ describe('the cover over a revealed Tab', () => {
 
   const TABLE: [string, PresentationEvent, readonly Outcome<Name>[]][] = [
     ['cover-raised', { type: 'cover-raised', tabId: 'a', run: RUN }, ['covering', 'refused', 'refused']],
+    ['cover-behind', { type: 'cover-behind', tabId: 'a', run: RUN }, ['settling', 'refused', 'refused']],
     // Past the present deadline the incoming Tab is on screen, and its frame is still watched.
     ['cover-handed-over', { type: 'cover-handed-over' }, ['refused', 'settling', 'stayed']],
     ['cover-frame-due', { type: 'cover-frame-due', run: RUN }, ['stale', 'stayed', 'stayed']],

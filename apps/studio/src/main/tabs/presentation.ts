@@ -251,19 +251,35 @@ export class TabPresentation {
       showTelemetryRenderer(tab.view.webContents.id);
       return;
     }
-    // Its last frame is the one this view would show now, so there is nothing to wait for (ONL-3528).
+    // Its last frame is the one this view would show now, so the screen changes before the wait starts (ONL-3528).
     if (hasFrameToShow(tab)) {
       this.showPrepared(tab, outgoing, outgoingContents);
+      this.watchBehind(tab, outgoing, outgoingContents);
       return;
     }
     showTelemetryRenderer(outgoingContents.id);
-    const incoming = tab.view.webContents;
     const run = this.machine.nextRun();
+    this.dispatch({ type: 'cover-raised', tabId: tab.id, run });
+    this.watchFrame(tab, tab.view.webContents, outgoing, outgoingContents, run);
+  }
+
+  /** The Tab is already on screen, so nothing waits on this: it reports a renderer that stopped drawing at the Tab's own timeout, and a frame after that clears it (ONL-3528). */
+  private watchBehind(tab: Tab, outgoing: WebContentsView, outgoingContents: WebContents): void {
+    const incoming = tab.view?.webContents;
+    if (incoming === undefined || incoming.isDestroyed() || this.machine.shown !== tab.id) return;
+    // A press that landed while this one was going on screen owns the wait instead.
+    if (this.machine.cover.kind !== 'none') return;
+    const run = this.machine.nextRun();
+    this.dispatch({ type: 'cover-behind', tabId: tab.id, run });
+    this.watchFrame(tab, incoming, outgoing, outgoingContents, run);
+  }
+
+  /** The incoming Tab's frame wait, under the cover or behind the Tab itself; `coverPainted` ends both. */
+  private watchFrame(tab: Tab, incoming: WebContents, outgoing: WebContentsView, outgoingContents: WebContents, run: number): void {
     const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
     const requestPaint = (): void => {
       if (this.dispatch({ type: 'cover-frame-due', run }) !== 'stale') paint.request();
     };
-    this.dispatch({ type: 'cover-raised', tabId: tab.id, run });
     this.coverRig = {
       run, tab, outgoing, outgoingContents, incoming, paint,
       unhearPresented: onceView(incoming, IPC_SEND.tabPresented, paint.presented),

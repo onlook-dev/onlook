@@ -8,6 +8,9 @@ import { fromMainFrame, seatedTabs } from './test-support.js';
 /** Two points on a slow renderer's clock: one inside the present deadline, one past it. */
 const SLOW_MS = 2_000;
 const LATE_MS = 5_000;
+/** One point inside the paint timeout, one past it. */
+const NEARLY_OVERDUE_MS = TAB_PAINT_TIMEOUT_MS - 1_000;
+const AFTER_OVERDUE_MS = TAB_PAINT_TIMEOUT_MS + 5_000;
 
 const WIDTH = 1280;
 const TALL = 800;
@@ -92,36 +95,83 @@ function switching() {
 afterEach(() => jest.useRealTimers());
 
 describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
-  it('goes on screen on the press, asking the compositor for nothing', async () => {
-    const { host, home, a, visit } = switching();
-    await visit(a);
-    await visit(home);
-    const captures = a.captures();
+  /** The press that puts a drawn Tab on screen at once, with its frame asked for behind it. */
+  async function drawnTab() {
+    const seats = switching();
+    await seats.visit(seats.a);
+    await seats.visit(seats.home);
+    const captures = seats.a.captures();
+    const announced = seats.host.broadcastTabs.mock.calls.length;
 
-    host.activate(a.tab.id);
+    seats.host.activate(seats.a.tab.id);
 
-    expect(host.visibleId).toBe(a.tab.id);
+    expect(seats.host.visibleId).toBe(seats.a.tab.id);
+    expect(seats.a.captures()).toBe(captures + 1);
+    return { ...seats, announced };
+  }
+
+  it('goes on screen on the press, and is asked for one frame behind it', async () => {
+    const { host, home, a } = await drawnTab();
+
     expect(a.view.setVisible).toHaveBeenLastCalledWith(true);
     expect(home.view.setVisible).toHaveBeenLastCalledWith(false);
-    expect(a.captures()).toBe(captures);
+    expect(a.tab.health).toBeUndefined();
+
+    await a.draw();
+
+    expect(host.visibleId).toBe(a.tab.id);
     expect(a.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('stays on screen and healthy however long the renderer takes afterwards', async () => {
-    const { host, home, a, visit } = switching();
-    await visit(a);
-    await visit(home);
+  it('is healthy while its renderer takes nearly the whole paint timeout', async () => {
+    const { host, a } = await drawnTab();
 
-    host.activate(a.tab.id);
-    jest.advanceTimersByTime(SLOW_MS);
-    expect(host.visibleId).toBe(a.tab.id);
+    jest.advanceTimersByTime(NEARLY_OVERDUE_MS);
     expect(a.tab.health).toBeUndefined();
 
+    await a.draw();
+
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(a.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('is reported at the paint timeout when no frame answers, and offers the reload', async () => {
+    const { host, a, announced } = await drawnTab();
+
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS - 1);
+    expect(a.tab.health).toBeUndefined();
+
+    jest.advanceTimersByTime(1);
+
+    expect(a.tab.health).toBe('failed');
+    expect(host.broadcastTabs.mock.calls.length).toBeGreaterThan(announced);
+    expect(host.visibleId).toBe(a.tab.id);
+  });
+
+  it('is well again when the frame arrives past that timeout', async () => {
+    const { host, a } = await drawnTab();
+    jest.advanceTimersByTime(AFTER_OVERDUE_MS);
+    expect(a.tab.health).toBe('failed');
+
+    await a.draw();
+
+    expect(a.tab.health).toBeUndefined();
+    expect(host.visibleId).toBe(a.tab.id);
+  });
+
+  it('is never reported for a press another press took over from', async () => {
+    const { host, home, a } = await drawnTab();
+
+    host.activate(home.tab.id);
+    await home.draw();
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
 
-    expect(host.visibleId).toBe(a.tab.id);
+    expect(host.visibleId).toBe(home.tab.id);
     expect(a.tab.health).toBeUndefined();
+    expect(home.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
   });
 });
 
@@ -251,7 +301,7 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     expect(a.view.setBounds).toHaveBeenLastCalledWith(bodyOf(TALL));
   });
 
-  it('leaves the Tab that was on screen through the resize nothing to wait for', async () => {
+  it('holds no stale frame against the Tab that was on screen through the resize', async () => {
     const { host, home, a } = await resizedWhileHidden();
     host.activate(a.tab.id);
     await a.draw();
@@ -260,7 +310,10 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     host.activate(home.tab.id);
 
     expect(host.visibleId).toBe(home.tab.id);
-    expect(home.captures()).toBe(captures);
+    expect(home.captures()).toBe(captures + 1);
+
+    await home.draw();
+
     expect(jest.getTimerCount()).toBe(0);
   });
 });

@@ -34,7 +34,7 @@ export type FirstPaintEvent =
 export type FrameEvent = { type: 'frame-drawn' | 'frame-resized' | 'frame-forgotten'; tab: Tab };
 
 export type CoverEvent =
-  | { type: 'cover-raised'; tabId: string; run: number }
+  | { type: 'cover-raised' | 'cover-behind'; tabId: string; run: number }
   | { type: 'cover-frame-due' | 'cover-painted'; run: number }
   | { type: 'cover-handed-over' | 'cover-dropped' };
 
@@ -154,6 +154,9 @@ export function coverStep(phase: CoverPhase, event: CoverEvent): CoverPhase | Dr
   switch (event.type) {
     case 'cover-raised':
       return phase.kind === 'none' ? { kind: 'covering', tabId: event.tabId, run: event.run } : REFUSED;
+    // The Tab went on screen from the frame it already held, so the wait starts where a cover ends.
+    case 'cover-behind':
+      return phase.kind === 'none' ? { kind: 'settling', tabId: event.tabId, run: event.run } : REFUSED;
     case 'cover-handed-over':
       if (phase.kind === 'none') return REFUSED;
       return phase.kind === 'covering' ? { kind: 'settling', tabId: phase.tabId, run: phase.run } : phase;
@@ -271,6 +274,7 @@ export class PresentationMachine {
         return 'moved';
       }
       case 'cover-raised':
+      case 'cover-behind':
       case 'cover-handed-over':
       case 'cover-frame-due':
       case 'cover-painted':
