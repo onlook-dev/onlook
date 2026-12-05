@@ -44,6 +44,11 @@ export interface Domain<T> {
 
 type SaveSchedule = { phase: 'idle' } | { phase: 'scheduled'; timer: ReturnType<typeof setTimeout> } | { phase: 'sealed' };
 
+type CacheState<T> =
+  | { phase: 'unloaded' }
+  | { phase: 'ready' | 'quarantined'; path: string; value: T }
+  | { phase: 'unreadable'; path: string; value: T; error: unknown };
+
 const registry = new Set<Domain<unknown>>();
 
 export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
@@ -51,20 +56,20 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
   // Resolved per call: main's modules are imported before `app.whenReady()`, so a captured path is frozen.
   const filePath = (): string => join(resolveRoot(), `${spec.name}.json`);
 
-  let cache: T | undefined;
-  let cachePath: string | undefined;
-  let fellBack = false;
+  let cache: CacheState<T> = { phase: 'unloaded' };
   let schedule: SaveSchedule = { phase: 'idle' };
   const writers = new Map<string, ReturnType<typeof createLatestWriter<T>>>();
   const listeners = new Set<(value: T) => void>();
 
-  const quarantine = (path: string, why: string): void => {
+  const quarantine = (path: string, why: string): boolean => {
     const aside = `${path}.corrupt-${new Date().toISOString().replace(/[:.]/g, '-')}`;
     try {
       renameSync(path, aside);
       logger.error('state file set aside; starting fresh', { name: spec.name, why, aside });
+      return true;
     } catch (err) {
       logger.error('state file could not be set aside', { name: spec.name, why, error: err });
+      return false;
     }
   };
 
@@ -85,29 +90,30 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
   };
 
   const load = (): T => {
-    if (cache !== undefined) return cache;
-    const path = filePath();
-    cachePath = path;
+    if (cache.phase === 'ready' || cache.phase === 'quarantined') return cache.value;
+    const path = cache.phase === 'unreadable' ? cache.path : filePath();
 
     let saved: StateFileRead;
     try {
       saved = readStateFile(path, spec.version);
     } catch (err) {
-      if (err instanceof SyntaxError) quarantine(path, `could not be read (${String(err)})`);
-      fellBack = (err as NodeJS.ErrnoException).code !== 'ENOENT';
-      cache = spec.fallback();
-      return cache;
+      const value = spec.fallback();
+      if (err instanceof SyntaxError && quarantine(path, `could not be read (${String(err)})`)) {
+        cache = { phase: 'quarantined', path, value };
+      } else {
+        cache = { phase: 'unreadable', path, value, error: err };
+        logger.error('state file could not be read', { name: spec.name, code: (err as NodeJS.ErrnoException).code });
+      }
+      return value;
     }
     if (saved.kind === 'missing') {
-      fellBack = false;
-      cache = spec.fallback();
-      return cache;
+      cache = { phase: 'ready', path, value: spec.fallback() };
+      return cache.value;
     }
 
     try {
       const decoded = decode(saved);
-      fellBack = false;
-      cache = decoded.value;
+      cache = { phase: 'ready', path, value: decoded.value };
       // Written back, or a clock-stamping migration reruns every launch and re-stamps every project as just-opened (ONL-1913).
       if (decoded.migrated) {
         const written = persist();
@@ -116,11 +122,12 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
         }
       }
     } catch (err) {
-      quarantine(path, `could not be read (${String(err)})`);
-      fellBack = true;
-      cache = spec.fallback();
+      const value = spec.fallback();
+      cache = quarantine(path, `could not be read (${String(err)})`)
+        ? { phase: 'quarantined', path, value }
+        : { phase: 'unreadable', path, value, error: err };
     }
-    return cache;
+    return cache.value;
   };
 
   const persist = (): { ok: true } | { ok: false; err: unknown } => {
@@ -128,11 +135,11 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
       clearTimeout(schedule.timer);
       schedule = { phase: 'idle' };
     }
-    if (cache === undefined) return { ok: true };
+    if (cache.phase === 'unloaded' || cache.phase === 'unreadable') return { ok: true };
     // Sealed is not a failure: the write was never meant to land.
     if (schedule.phase === 'sealed') return { ok: true };
     try {
-      writeStateFile(cachePath ?? filePath(), spec.version, cache);
+      writeStateFile(cache.path, spec.version, cache.value);
       return { ok: true };
     } catch (err) {
       return { ok: false, err };
@@ -144,16 +151,25 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
       clearTimeout(schedule.timer);
       schedule = { phase: 'idle' };
     }
-    if (cache === undefined || schedule.phase === 'sealed') return Promise.resolve();
-    const path = cachePath ?? filePath();
+    if (cache.phase === 'unloaded' || cache.phase === 'unreadable' || schedule.phase === 'sealed') return Promise.resolve();
+    const path = cache.path;
     let writer = writers.get(path);
     if (writer === undefined) {
       writer = createLatestWriter<T>(async (value, signal) => { await writeStateFileAsync(path, spec.version, value, {}, signal); });
       writers.set(path, writer);
     }
-    return writer.enqueue(cache).catch((err: unknown) => {
+    return writer.enqueue(cache.value).catch((err: unknown) => {
       logger.error('write failed', { name: spec.name, error: err });
     });
+  };
+
+  const rejectUnreadable = (): boolean => {
+    if (cache.phase !== 'unreadable') return false;
+    if (spec.debounceMs !== undefined && spec.debounceMs > 0) {
+      logger.error('write blocked by unreadable state', { name: spec.name });
+      return true;
+    }
+    throw cache.error;
   };
 
   const domain: Domain<T> = {
@@ -161,13 +177,13 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
 
     degraded() {
       load();
-      return fellBack;
+      return cache.phase === 'unreadable' || cache.phase === 'quarantined';
     },
 
     write(next) {
-      fellBack = false;
-      cachePath = filePath();
-      cache = next;
+      if (cache.phase === 'unloaded') load();
+      if (rejectUnreadable()) return;
+      cache = { phase: 'ready', path: filePath(), value: next };
       for (const listener of listeners) listener(next);
 
       if (spec.debounceMs !== undefined && spec.debounceMs > 0) {
@@ -183,7 +199,9 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
     },
 
     update(fn) {
-      domain.write(fn(load()));
+      const current = load();
+      if (rejectUnreadable()) return;
+      domain.write(fn(current));
     },
 
     subscribe(listener) {
@@ -200,9 +218,7 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
       // The seal outlives the unlink: the quit flush and a still-live renderer would write the file back (ONL-1944).
       if (schedule.phase === 'scheduled') clearTimeout(schedule.timer);
       schedule = { phase: 'sealed' };
-      fellBack = false;
-      cachePath = filePath();
-      cache = spec.fallback();
+      cache = { phase: 'ready', path: filePath(), value: spec.fallback() };
       const path = filePath();
       if (writers.size === 0) {
         eraseStateFile(path, spec.version);
@@ -216,9 +232,7 @@ export function defineDomain<T>(spec: DomainSpec<T>): Domain<T> {
 
     reset() {
       const flushed = domain.flush();
-      fellBack = false;
-      cache = undefined;
-      cachePath = undefined;
+      cache = { phase: 'unloaded' };
       return flushed;
     },
   };

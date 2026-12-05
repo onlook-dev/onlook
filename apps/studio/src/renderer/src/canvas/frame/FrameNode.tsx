@@ -40,6 +40,7 @@ import { FrameCover } from './FrameCover.js';
 import { useHeldCover } from './useHeldCover.js';
 import { useFlag } from '../../flags/store.js';
 import { canSubmitPrompt, useAgentStore } from '../../agent/store.js';
+import { useIsInPlace } from '../../workspace/store.js';
 import {
   chromeScale,
   FRAME_CHROME_ABOVE,
@@ -212,7 +213,8 @@ export function FrameNode({
   const coversOn = useFlag('frame-covers');
   const older = olderCover({ serverCover, serverStarting: data.serverStarting === true, health: data.health, serverLive: data.serverLive === true, loadFailure: data.loadFailure });
   const isDead = coversOn ? under.kind === 'load-failed' || under.kind === 'unreachable' || under.kind === 'crashed' : older.isDead;
-  const canAsk = useAgentStore(canSubmitPrompt);
+  const isInPlace = useIsInPlace();
+  const canAsk = useAgentStore(canSubmitPrompt) && !isInPlace;
   const pageCrashed = under.kind === 'crashed';
   const recoveryTitle = t(pageCrashed ? 'frame.covers.pageCrashed.title' : serverCover === undefined ? 'frame.covers.nothing.title' : SERVER_COVER_TITLE[serverCover], { port: urlPort(recoveryUrl) });
   const recoveryDetail = t(pageCrashed ? 'frame.covers.pageCrashed.body' : serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
@@ -624,6 +626,7 @@ export function FrameNode({
               showsActions={selected || isHovered || isFocused}
               isSelected={selected}
               scale={scale}
+              hasAgent={!isInPlace}
               onRestart={recover}
             />
           )}

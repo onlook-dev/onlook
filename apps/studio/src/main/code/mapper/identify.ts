@@ -1,3 +1,4 @@
+import { webContents } from 'electron';
 import type {
   CodeComponentMapResult,
   CodeIdentifyDecline,
@@ -6,6 +7,7 @@ import type {
 } from '@studio/events';
 import { evaluateInGuest, type GuestSource } from '../../canvas/cdp.js';
 import { forgetFrameReadings, onFrameLane } from './lane.js';
+import { FrameLoads } from './loads.js';
 import { boundariesOf, componentMapSource } from './component-map.js';
 import { readerSource, readingOf } from './reader.js';
 
@@ -53,8 +55,7 @@ export async function identifyComponent(
   });
 }
 
-/** Which page load each Frame's readings were taken against, so a navigation can drop them. */
-const loadSeen = new Map<number, string>();
+const loadSeen = new FrameLoads(forgetFrameReadings);
 
 /** `3:7` is read 7 of load 3; the LOAD is what makes a reading from the old DOM wrong. */
 function loadOf(token: string): string {
@@ -67,11 +68,9 @@ export async function readComponentMap(
 ): Promise<CodeComponentMapResult> {
   if (deps.webContentsId === undefined) return { ok: false, decline: 'unaddressable' };
 
-  const load = loadOf(loadToken);
-  if (loadSeen.get(deps.webContentsId) !== load) {
-    forgetFrameReadings(deps.webContentsId);
-    loadSeen.set(deps.webContentsId, load);
-  }
+  const guest = (deps.guests ?? webContents.fromId)(deps.webContentsId);
+  if (!guest || guest.isDestroyed()) return { ok: false, decline: 'unaddressable' };
+  loadSeen.observe(guest, loadOf(loadToken));
 
   // Never remembered: the token is fresh per read, so a cached answer could never be asked for again.
   return onFrameLane(deps.webContentsId, `map:${String(deps.webContentsId)}:${loadToken}`, async () => {

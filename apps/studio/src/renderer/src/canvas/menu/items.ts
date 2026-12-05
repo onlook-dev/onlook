@@ -76,13 +76,15 @@ interface Entry {
   /** Dropped when the targets have nowhere to go. */
   needsMovePages?: true;
   opensGroup?: true;
+  /** Reaches the Onlook Agent through the composer, so a Project shown in place leaves it out (ONL-3462). */
+  needsChat?: true;
 }
 
 /** The order the canvas node and the Designs row both draw, so the two cannot drift (ONL-2486). */
 const ENTRIES: readonly Entry[] = [
   { verb: 'duplicate', labelKey: 'canvas.node.menu.duplicate' },
-  { verb: 'attach-artifact', labelKey: 'artifact.chat.attach', kinds: ['artifact'], needsOneNode: true },
-  { verb: 'handoff-artifact', labelKey: 'artifact.chat.handoff', kinds: ['artifact'], needsOneNode: true },
+  { verb: 'attach-artifact', labelKey: 'artifact.chat.attach', kinds: ['artifact'], needsOneNode: true, needsChat: true },
+  { verb: 'handoff-artifact', labelKey: 'artifact.chat.handoff', kinds: ['artifact'], needsOneNode: true, needsChat: true },
   { verb: 'export-artifact', labelKey: 'artifact.export.open', kinds: ['artifact', 'browser'] },
   {
     verb: 'restore-aspect-ratio',
@@ -154,11 +156,13 @@ function elementItems(element: CanvasMenuElement | null): CanvasMenuVerbItem[] {
 export function canvasMenuItems(
   selection: CanvasMenuSelection,
   element: CanvasMenuElement | null = null,
+  hasChat = true,
 ): CanvasMenuItem[] {
   const kinds = new Set(selection.targets.map((target) => target.kind));
   if (kinds.size === 0) return [];
   const shown = ENTRIES.filter(
     (entry) =>
+      (entry.needsChat !== true || hasChat) &&
       (entry.needsOneNode !== true || selection.targets.length === 1) &&
       (entry.needsMovePages !== true || selection.movePages.length > 0) &&
       (entry.kinds === undefined || [...kinds].every((kind) => entry.kinds?.includes(kind))),

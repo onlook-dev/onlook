@@ -1,3 +1,4 @@
+import { isInPlaceWorkspace } from '@studio/events';
 import { canvasCensus } from '../canvas/census.js';
 import { capture, workspaceTelemetryProperties } from '../telemetry/index.js';
 import { knownProject, workspaceOrigin } from '../workspace/store.js';
@@ -20,6 +21,7 @@ export function recordProjectOpened(workspacePath: string): void {
     // A blank project's URL is the starter's (ONL-2152); an imported one has none stored.
     dev_server_source: source === 'blank' ? 'remembered' : 'entered',
     source,
+    ...(isInPlaceWorkspace(workspace) ? { placement: 'in-place' as const } : {}),
     ...canvasCensus(workspacePath),
   });
 }

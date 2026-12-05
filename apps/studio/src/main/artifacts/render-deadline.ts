@@ -1,11 +1,6 @@
 import { ImageCaptureError } from '../canvas/image-export.js';
+import { withDeadline } from '../../lib/with-deadline.js';
 
 export async function withArtifactRenderDeadline<Result>(render: Promise<Result>, timeoutMs: number): Promise<Result> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      render,
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new ImageCaptureError('timeout')), Math.max(0, timeoutMs)); }),
-    ]);
-  } finally { clearTimeout(timer); }
+  return withDeadline(render, Math.max(0, timeoutMs), () => { throw new ImageCaptureError('timeout'); });
 }

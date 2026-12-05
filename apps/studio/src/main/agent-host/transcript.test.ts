@@ -3,7 +3,7 @@ import { foldSessionState, type StudioEvent } from '@studio/events';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { canonicalPath } from '../lib/canonical-path.js';
+import { canonicalPath, setCanonicalPathMapper } from '../lib/canonical-path.js';
 import { readWithoutJournal } from './checkpoint-reader.test-support.js';
 import { EventLog } from './event-log.js';
 import { TranscriptClient } from './transcript-client.js';
@@ -33,6 +33,20 @@ afterEach(() => resetTranscriptCache());
 function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: 'prompt' } as StudioEvent));
 }
+
+it('transcript lookups use the shared canonical cache and release its old identity on reset', () => {
+  let resolutions = 0;
+  const mapper = () => { resolutions += 1; return undefined; };
+  setCanonicalPathMapper(mapper);
+  try {
+    readTranscript(project, 'claude');
+    readTranscript(project, 'claude');
+    expect(resolutions).toBe(2);
+    setCanonicalPathMapper(mapper);
+    readTranscript(project, 'claude');
+    expect(resolutions).toBe(4);
+  } finally { setCanonicalPathMapper(() => undefined); }
+});
 
 it('appending a streamed chunk reads only the unwritten suffix of a long session', async () => {
   const events = rows(8_192);

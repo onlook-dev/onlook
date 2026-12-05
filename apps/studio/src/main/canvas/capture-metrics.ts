@@ -4,10 +4,13 @@ import { log } from '../log/index.js';
 import { capture } from '../telemetry/index.js';
 import type { FrameCaptureFailure, TelemetryEventMap } from '../telemetry/events.js';
 import type { RevealFacts } from './capture-view.js';
+import { freshFailureIn, NOT_DRAWING_PREFIX } from './not-drawing.js';
 
 type FailureReason = FrameCaptureFailure;
 
 export function frameCaptureFailureReason(reason: string): FailureReason {
+  const fresh = freshFailureIn(reason);
+  if (fresh !== undefined) return frameCaptureFailureReason(fresh);
   if (reason === "this session's project is no longer open") return 'project-closed';
   if (reason.includes('which the canvas is not showing')) return 'off-page';
   if (reason.includes('has no live page') || reason.includes('page went away before the command ran')) return 'missing-page';
@@ -15,6 +18,7 @@ export function frameCaptureFailureReason(reason: string): FailureReason {
   if (reason.startsWith('FRAME_CAPTURE_CANCELLED:')) return 'fresh-cancelled';
   if (reason.startsWith('FRAME_CAPTURE_BUSY:')) return 'fresh-busy';
   if (reason.startsWith('FRAME_VIEW_BUSY:')) return 'view-busy';
+  if (reason.startsWith(NOT_DRAWING_PREFIX)) return 'not-drawing';
   if (reason.startsWith('FRAME_VIEW_LATE:')) return 'view-late';
   if (reason.startsWith('FRAME_PAGE_CHANGED:')) return 'page-changed';
   if (reason.startsWith('FRAME_VIEWPORT_CHANGED:')) return 'viewport-changed';
@@ -46,6 +50,10 @@ export async function measureFrameCapture(
       stalled_step: revealed.stalledStep ?? 'none',
       freeze_ms: revealed.freezeMs ?? 0,
       move_answered_late: revealed.moveAnsweredLate ?? false,
+      paint_attempts: revealed.attempts ?? 0,
+      undrawn_attempts: revealed.undrawnAttempts ?? 0,
+      paint_ms: revealed.paintMs ?? 0,
+      not_drawing: revealed.notDrawing ?? 'none',
     };
     capture('frame_capture_completed', properties);
     log('canvas').info('capture_frame completed', properties);

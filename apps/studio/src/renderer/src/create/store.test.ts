@@ -103,7 +103,7 @@ it('requests a new tab without replacing the originating project and keeps that 
   const bridge = fakeBridge();
   bridge.install();
   const landed: WorkspaceCreated[] = [];
-  startBlankCreate('projects', (workspace) => landed.push(workspace), true);
+  startBlankCreate('projects', (workspace) => landed.push(workspace));
   expect(bridge.invokes()).toEqual([{ entryPoint: 'projects', openInNewTab: true }]);
   await bridge.resolve({ ok: false, stage: 'starting', canceled: false });
   expect(status().kind).toBe('failed');
@@ -118,6 +118,38 @@ it('requests a new tab without replacing the originating project and keeps that 
 });
 
 describe('startBlankCreate', () => {
+  it('ignores stages and results from a superseded attempt', async () => {
+    const previous = fakeBridge();
+    previous.install();
+    const landed: WorkspaceCreated[] = [];
+    startBlankCreate('onboarding', (workspace) => landed.push(workspace));
+    useBlankCreateStore.setState({ status: { kind: 'idle' } });
+    const current = fakeBridge();
+    current.install();
+    startBlankCreate('projects', () => {});
+    current.stage('starting');
+    previous.stage('setting-up');
+    await previous.resolve({ ok: true, workspace: WORKSPACE });
+    expect(status()).toEqual({ kind: 'creating', stage: 'starting' });
+    expect(landed).toEqual([]);
+    await current.resolve({ ok: true, workspace: WORKSPACE });
+    expect(status()).toEqual({ kind: 'idle' });
+  });
+
+  it('does not fail a new attempt when a superseded invoke rejects', async () => {
+    const previous = fakeBridge();
+    previous.install();
+    startBlankCreate('projects', () => {});
+    useBlankCreateStore.setState({ status: { kind: 'idle' } });
+    const current = fakeBridge();
+    current.install();
+    startBlankCreate('projects', () => {});
+    await previous.reject(new Error('old invoke closed'));
+    expect(status()).toEqual({ kind: 'creating', stage: 'setting-up' });
+    await current.resolve({ ok: false, canceled: true, stage: 'setting-up' });
+    expect(status()).toEqual({ kind: 'idle' });
+  });
+
   it('preserves the missing-Git cause and refuses retry until the failure is dismissed', async () => {
     const bridge = fakeBridge();
     bridge.install();
@@ -136,7 +168,7 @@ describe('startBlankCreate', () => {
     const bridge = fakeBridge();
     bridge.install();
     startBlankCreate('projects', () => {});
-    expect(bridge.invokes()).toEqual([{ entryPoint: 'projects' }]);
+    expect(bridge.invokes()).toEqual([{ entryPoint: 'projects', openInNewTab: true }]);
     expect(status()).toEqual({ kind: 'creating', stage: 'setting-up' });
   });
 
@@ -157,11 +189,12 @@ describe('startBlankCreate', () => {
     expect(status()).toEqual({ kind: 'creating', stage: 'starting' });
   });
 
-  it('lands the project and returns to idle on ok', async () => {
+  it('lands an onboarding project in its requesting tab and returns to idle on ok', async () => {
     const bridge = fakeBridge();
     bridge.install();
     const landed: WorkspaceCreated[] = [];
-    startBlankCreate('projects', (workspace) => landed.push(workspace));
+    startBlankCreate('onboarding', (workspace) => landed.push(workspace));
+    expect(bridge.invokes()).toEqual([{ entryPoint: 'onboarding' }]);
     await bridge.resolve({ ok: true, workspace: WORKSPACE });
     expect(landed).toEqual([WORKSPACE]);
     expect(status()).toEqual({ kind: 'idle' });

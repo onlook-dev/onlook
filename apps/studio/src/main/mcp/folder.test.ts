@@ -1,0 +1,299 @@
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { cleanupTempFixtures, gitOutput as sh, makeDirWithFiles } from '@studio/fixtures';
+import { resetUserEnvForTests } from '../env/shell-env.js';
+import { git } from '../workspace/git.js';
+import { forbiddenFolder, holdsNoFiles, prepareFolder, servingWords, START_COMMIT_MESSAGE } from './folder.js';
+
+afterAll(cleanupTempFixtures);
+
+function folder(name: string): string {
+  return realpathSync(makeDirWithFiles({ name }));
+}
+
+describe('prepareFolder (ONL-3462)', () => {
+  test('an empty folder becomes a repository with one empty commit and no files', async () => {
+    const path = folder('open-empty');
+    mkdirSync(join(path, 'work'));
+
+    const prepared = await prepareFolder(path);
+
+    expect(prepared.ok).toBe(true);
+    expect((await git(path, ['log', '--format=%s%x00%an'])).out).toBe(`${START_COMMIT_MESSAGE}\0Onlook`);
+    expect((await git(path, ['ls-files'])).out).toBe('');
+    expect((await git(path, ['symbolic-ref', '--short', 'HEAD'])).out).toBe('main');
+  });
+
+  test('a repository with no commit gets one empty commit, and its files stay untracked', async () => {
+    const path = folder('open-unborn');
+    sh(path, ['init', '--quiet', '-b', 'trunk']);
+    writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
+
+    const prepared = await prepareFolder(path);
+
+    expect(prepared.ok && prepared.changes.join(' ')).toContain('branch trunk');
+    expect((await git(path, ['ls-files'])).out).toBe('');
+    expect((await git(path, ['status', '--porcelain'])).out).toBe('?? index.html');
+  });
+
+  test('the first commit holds no file even when files are staged, and they stay staged', async () => {
+    const path = folder('open-staged');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(path, '.env'), 'SECRET=1\n');
+    sh(path, ['add', '.env']);
+
+    const prepared = await prepareFolder(path);
+
+    expect(prepared.ok).toBe(true);
+    expect((await git(path, ['ls-tree', '-r', '--name-only', 'HEAD'])).out).toBe('');
+    expect((await git(path, ['status', '--porcelain'])).out).toBe('A  .env');
+  });
+
+  test('a branch with no commit in a repository that has others is refused and left alone', async () => {
+    const path = folder('open-orphan');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(path, 'app.ts'), '// seed\n');
+    sh(path, ['add', '-A']);
+    sh(path, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '-m', 'init']);
+    sh(path, ['checkout', '--quiet', '--orphan', 'fresh']);
+    const refs = sh(path, ['for-each-ref']);
+
+    const prepared = await prepareFolder(path);
+
+    expect(!prepared.ok && prepared.refusal).toContain('fresh');
+    expect(sh(path, ['for-each-ref'])).toBe(refs);
+    expect((await git(path, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
+    expect((await git(path, ['status', '--porcelain'])).out).toBe('A  app.ts');
+  });
+
+  test('a repository with commits is left exactly as it was', async () => {
+    const path = folder('open-existing');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(path, 'app.ts'), '// seed\n');
+    sh(path, ['add', '-A']);
+    sh(path, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '-m', 'init']);
+    const before = sh(path, ['log', '--all', '--format=%H']);
+
+    expect(await prepareFolder(path)).toEqual({ ok: true, folder: path, changes: [] });
+    expect(sh(path, ['log', '--all', '--format=%H'])).toBe(before);
+  });
+
+  test('a folder with files and no repository is refused and left alone', async () => {
+    const path = folder('open-loose');
+    writeFileSync(join(path, 'notes.txt'), 'x');
+
+    const prepared = await prepareFolder(path);
+
+    expect(prepared.ok).toBe(false);
+    expect(holdsNoFiles(path)).toBe(false);
+    expect((await git(path, ['rev-parse', '--git-dir'])).ok).toBe(false);
+  });
+
+  test('a folder inside a repository names the repository top', async () => {
+    const top = folder('open-repo');
+    sh(top, ['init', '--quiet']);
+    mkdirSync(join(top, 'sub'));
+
+    const prepared = await prepareFolder(join(top, 'sub'));
+
+    expect(!prepared.ok && prepared.refusal).toContain(`at ${top}`);
+  });
+
+  test('a checkout whose git folder lives elsewhere is refused before any commit', async () => {
+    const base = folder('open-separate');
+    const checkout = join(base, 'checkout');
+    mkdirSync(checkout);
+    sh(base, ['init', '--quiet', '-b', 'main', `--separate-git-dir=${join(base, 'elsewhere.git')}`, checkout]);
+
+    const prepared = await prepareFolder(checkout);
+
+    expect(!prepared.ok && prepared.refusal).toContain('somewhere else');
+    expect((await git(checkout, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
+  });
+});
+
+async function withEnv<T>(env: Record<string, string>, run: () => Promise<T>): Promise<T> {
+  const before = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  resetUserEnvForTests();
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetUserEnvForTests();
+  }
+}
+
+describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-3462)', () => {
+  test('a repository with fetched history and no commit of its own is told to fetch and check out, and left alone', async () => {
+    const source = folder('open-remote-source');
+    sh(source, ['init', '--quiet', '-b', 'main']);
+    sh(source, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
+    const path = folder('open-remote');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    sh(path, ['remote', 'add', 'origin', source]);
+    sh(path, ['fetch', '--quiet', 'origin']);
+
+    const prepared = await prepareFolder(path);
+
+    expect(!prepared.ok && prepared.refusal).toContain('fetch');
+    expect((await git(path, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
+  });
+
+  test('a clone of an empty repository is refused, told to fetch if the remote has history and to make a first commit if not', async () => {
+    const source = folder('open-empty-source');
+    sh(source, ['init', '--quiet', '--bare']);
+    const parent = folder('open-empty-clone');
+    sh(parent, ['clone', '--quiet', source, 'site']);
+    const path = join(parent, 'site');
+
+    const prepared = await prepareFolder(path);
+
+    expect(!prepared.ok && prepared.refusal).toContain('fetch from');
+    expect(!prepared.ok && prepared.refusal).toContain('first commit');
+    expect((await git(path, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
+  });
+
+  test('a remote added but never fetched is refused with both ways on, since its history is unknown', async () => {
+    const source = folder('open-unfetched-source');
+    sh(source, ['init', '--quiet', '-b', 'main']);
+    sh(source, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
+    const path = folder('open-unfetched');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    sh(path, ['remote', 'add', 'origin', source]);
+
+    const prepared = await prepareFolder(path);
+
+    expect(!prepared.ok && prepared.refusal).toContain('fetch from');
+    expect(!prepared.ok && prepared.refusal).toContain('first commit');
+    expect((await git(path, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
+  });
+
+  test('a HEAD that points outside the branches is refused before any commit', async () => {
+    const path = folder('open-odd-head');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    sh(path, ['symbolic-ref', 'HEAD', 'refs/tags/start']);
+
+    const prepared = await prepareFolder(path);
+
+    expect(prepared.ok).toBe(false);
+    expect(sh(path, ['for-each-ref'])).toBe('');
+  });
+
+  test('a folder inside a repository that holds the home folder is told to start its own, not sent to the home folder', async () => {
+    const home = folder('open-home-repo');
+    sh(home, ['init', '--quiet', '-b', 'main']);
+    mkdirSync(join(home, 'site'));
+
+    const prepared = await prepareFolder(join(home, 'site'), { home, onlookData: [] });
+
+    expect(!prepared.ok && prepared.refusal).toContain('git init');
+    expect(!prepared.ok && prepared.refusal).not.toContain(`Call open_folder with ${home}`);
+  });
+
+  test('a repository git refuses for its owner says so, naming the folder to trust', async () => {
+    const path = folder('open-owner');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
+
+    const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1', LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8' }, () => prepareFolder(path));
+
+    expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${path}\``);
+  });
+
+  test('a repository git refuses for its owner is named whole when its path holds an apostrophe', async () => {
+    const path = folder("open-owner's");
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
+
+    const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(path));
+
+    expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${path}\``);
+  });
+
+  test('a folder inside a repository git refuses for its owner names the repository to trust', async () => {
+    const top = folder('open-owner-parent');
+    sh(top, ['init', '--quiet', '-b', 'main']);
+    mkdirSync(join(top, 'site'));
+    writeFileSync(join(top, 'site', 'index.html'), '<h1>hi</h1>');
+
+    const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(join(top, 'site')));
+
+    expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${top}\``);
+  });
+
+  test('a bare repository says it has no files to show', async () => {
+    const path = folder('open-bare');
+    sh(path, ['init', '--quiet', '--bare']);
+
+    const prepared = await prepareFolder(path);
+
+    expect(!prepared.ok && prepared.refusal).toContain('bare repository');
+  });
+});
+
+describe('the Start commit (ONL-3462)', () => {
+  test('is by Onlook, whatever author and committer the environment names', async () => {
+    const path = folder('open-author');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+
+    const prepared = await withEnv(
+      { GIT_AUTHOR_NAME: 'Someone', GIT_AUTHOR_EMAIL: 'someone@example.com', GIT_COMMITTER_NAME: '', GIT_COMMITTER_EMAIL: 'other@example.com' },
+      () => prepareFolder(path),
+    );
+
+    expect(prepared.ok).toBe(true);
+    expect((await git(path, ['log', '--format=%an %ae %cn %ce'])).out).toBe('Onlook studio@noreply.onlook.com Onlook studio@noreply.onlook.com');
+  });
+});
+
+describe('servingWords (ONL-3462)', () => {
+  test("a Project Onlook made says Onlook runs it and its agent may work there, never that the caller must", () => {
+    const words = servingWords({ kind: 'onlook', isStarter: true }).join(' ');
+
+    expect(words).toContain('runs its server');
+    expect(words).not.toContain('no Start for the person to press');
+    expect(words).not.toContain('Start its dev server yourself');
+  });
+
+  test("an imported Project says it is a worktree of the person's repository, not a copy of Onlook's own", () => {
+    const words = servingWords({ kind: 'onlook', isStarter: false }).join(' ');
+
+    expect(words).toContain("the person's repository");
+    expect(words).not.toContain("Onlook's own copy");
+  });
+
+  test('a folder shown in place that runs its own server says there is no Start for the person to press', () => {
+    expect(servingWords({ kind: 'in-place', isPlain: false }).join(' ')).toContain('no Start for the person to press');
+  });
+
+  test('a plain folder Onlook serves itself says the person can stop and start that server', () => {
+    const words = servingWords({ kind: 'in-place', isPlain: true, served: { url: 'http://localhost:4100', frameId: 'f1', made: true } }).join(' ');
+    expect(words).toContain('Stop');
+    expect(words).not.toContain('no Start for the person to press');
+  });
+
+  test('a folder shown in place offers Project Chat only where the Onlook Agent runs there', () => {
+    const chat = "ask Onlook's own agent to work here";
+    expect(servingWords({ kind: 'in-place', isPlain: false, chat: false }).join(' ')).not.toContain(chat);
+    expect(servingWords({ kind: 'in-place', isPlain: false, chat: true }).join(' ')).toContain(chat);
+  });
+});
+
+describe('forbiddenFolder (ONL-3462)', () => {
+  const roots = { home: '/srv/people/a', onlookData: ['/srv/people/a/Library/Onlook', '/srv/people/a/Onlook Projects'] };
+
+  test("refuses the disk, the home folder, anything above it, and anything holding or inside Onlook's own data", () => {
+    for (const path of ['/', '/srv/people', '/srv/people/a', '/srv/people/a/Library/Onlook/x', '/srv/people/a/Library', '/srv/people/a/Onlook Projects/agent/site']) {
+      expect(forbiddenFolder(path, roots)).toBeDefined();
+    }
+  });
+
+  test('allows a project folder under the home folder', () => {
+    expect(forbiddenFolder('/srv/people/a/Documents/Codex/chat', roots)).toBeUndefined();
+  });
+});

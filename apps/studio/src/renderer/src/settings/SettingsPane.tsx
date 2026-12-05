@@ -18,6 +18,8 @@ import {
   type DefaultModelRowProps,
   type AnalyticsRowProps,
   type ResetTipsRowProps,
+  agentAppsRows,
+  type AgentAppsRowsProps,
 } from './rows.js';
 
 /** The design's General page column; a number like `PROJECT_CARD_WIDTH`, since the grid it sits beside is sized the same way. */
@@ -38,6 +40,7 @@ export interface SettingsSectionsProps {
   /** The Thinking effort row, under Model. */
   effort?: DefaultEffortRowProps;
   tips?: ResetTipsRowProps;
+  agentApps?: AgentAppsRowsProps;
 }
 
 /** The sections alone, for a column whose header already carries the title (the projects view). */
@@ -52,6 +55,7 @@ export function SettingsSections({
   notifications,
   analytics,
   tips,
+  agentApps,
 }: SettingsSectionsProps): React.JSX.Element {
   return (
     <VStack className="settings-pane" gap={8} style={{ ...COLUMN, ...PANE_LEADING }} data-testid={SETTINGS_TESTIDS.pane}>
@@ -60,6 +64,7 @@ export function SettingsSections({
         {models !== undefined && <DefaultModelRow {...models} />}
         {effort !== undefined && <DefaultEffortRow {...effort} />}
       </SettingsSection>
+      {agentApps !== undefined && <SettingsSection label={t('settings.agentApps.title')} testId="settings-section-agent-apps">{agentAppsRows(agentApps)}</SettingsSection>}
       {notifications !== undefined && <SettingsSection label={t('notifications.title')} testId="settings-section-notifications"><NotificationSettingsRow {...notifications} /></SettingsSection>}
       {analytics !== undefined && <SettingsSection label={t(analytics.consent === undefined ? 'settings.analytics.title' : 'telemetry.settings.section')} testId="settings-section-analytics"><AnalyticsRow {...analytics} /></SettingsSection>}
       {tips !== undefined && <SettingsSection label={t('settings.tips.title')} testId="settings-section-tips"><ResetTipsRow {...tips} /></SettingsSection>}

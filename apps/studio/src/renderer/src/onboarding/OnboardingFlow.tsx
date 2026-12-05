@@ -20,6 +20,10 @@ import { studio } from '../bridge.js';
 import { capable } from '../capabilities.js';
 import { BlockedWindowBarContext } from '../topbar/slots.js';
 import { createOnboardingWalk } from './walk.js';
+import { TryItAside, TryItStep } from './TryItStep.js';
+import { refreshAgentApps, showsAskYourAgent, useAgentAppsStore } from '../agent/agentApps.js';
+import { isConnected } from '../agents/mapping.js';
+import { HARNESSES } from '@studio/onboarding-ui';
 
 // Commits nothing: project state committed mid-flow flips the window bar to connected under an onboarding screen.
 
@@ -40,9 +44,14 @@ export interface OnboardingFlowProps {
   startAt?: OnboardingStep;
   resumeHarness?: HarnessId;
   onOpenExisting?: (path: string) => void;
+  /** Onboarding with only an agent app connected ends on "Try it", which completes it on arrival so the agent can make a Project. */
+  onAgentAppReady?: () => void;
+  onSkipToProjects?: () => void;
+  /** The picture behind the agent app on "Try it". */
+  tryItScene?: React.ReactNode;
 }
 
-export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resumeHarness, onOpenExisting }: OnboardingFlowProps): React.JSX.Element {
+export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resumeHarness, onOpenExisting, onAgentAppReady, onSkipToProjects, tryItScene }: OnboardingFlowProps): React.JSX.Element {
   const asksSurvey = capable('survey');
   const first: Step = asksSurvey ? startAt ?? 'role' : startAt === undefined || startAt === 'role' || startAt === 'found' ? 'agent' : startAt;
   // The checks run from here, behind the agents screen, so a quiet machine is never waited on; off they do not run, and the refresh is what knows it (ONL-3111).
@@ -50,6 +59,12 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   useEffect(() => {
     void refreshMachineChecks();
   }, [isMachineCheckOn]);
+  const isAgentSetupOn = useFlag('outsideAgentSetup');
+  useEffect(() => {
+    if (isAgentSetupOn) void refreshAgentApps();
+  }, [isAgentSetupOn]);
+  const hasHarness = useAgentSetupStore((state) => HARNESSES.some((id) => isConnected(state, id)));
+  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: hasHarness, ...state }));
   const blocked = useMachineStore(machineBlocked);
   const isCreatingBlank = useBlankCreateStore((state) => state.status.kind === 'creating' || state.status.kind === 'canceling');
   const needsMachine = useMachineStore(machineNeedsAttention);
@@ -112,6 +127,14 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     [onComplete, onOpenExisting],
   );
 
+  const isTryItShown = step === 'import' && !showMachine && asksAgent;
+  const isAgentAppReady = useRef(false);
+  useEffect(() => {
+    if (!isTryItShown || isAgentAppReady.current) return;
+    isAgentAppReady.current = true;
+    onAgentAppReady?.();
+  }, [isTryItShown, onAgentAppReady]);
+
   const createBlank = (): void => {
     const status = useBlankCreateStore.getState().status.kind;
     if (isCompleted.current || status === 'creating' || status === 'canceling' || blankMachineBlocked(useMachineStore.getState())) return;
@@ -160,12 +183,14 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
       entryPoint="onboarding"
       onContinue={(preferred) => {
         // A starred default wins: completing onboarding writes this harness to Settings › Agent.
-        harness.current = preferred ?? harnessToRecord(useAgentSetupStore.getState());
+        harness.current = hasHarness ? preferred ?? harnessToRecord(useAgentSetupStore.getState()) : undefined;
         void studio().onboardingProgress({ resumeAt: 'import', ...(harness.current === undefined ? {} : { harness: harness.current }) }).catch(ignoreRefusal('onboarding', 'save-progress'));
         reportPassed('agent');
         setStep('import');
       }}
     />
+  ) : isTryItShown ? (
+    <TryItStep onBack={() => { setStep('agent'); }} onDone={() => onSkipToProjects?.()} />
   ) : (
     <>
       <ImportSourceChooser
@@ -189,5 +214,6 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
       />
     </>
   );
-  return aside === undefined ? body : <OnboardingSplit aside={aside}>{body}</OnboardingSplit>;
+  const shownAside = isTryItShown && aside !== undefined ? <TryItAside scene={tryItScene ?? aside} /> : aside;
+  return shownAside === undefined ? body : <OnboardingSplit aside={shownAside}>{body}</OnboardingSplit>;
 }

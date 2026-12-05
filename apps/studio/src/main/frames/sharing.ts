@@ -114,6 +114,72 @@ export function surveyRenderers(all: GuestList): SharingSurvey {
 
 export type SurveySource = (guests: GuestList) => SharingSurvey;
 
+interface SurveyTurn {
+  id: number;
+  phase: 'empty' | 'current' | 'stale' | 'released';
+  surveys: WeakMap<GuestList, SharingSurvey>;
+  cancel: () => void;
+}
+
+const unavailableSurvey: SharingSurvey = { isolated: () => false };
+
+export function createSharingSurveyCache({
+  schedule = (run: () => void) => { const task = setImmediate(run); return () => clearImmediate(task); },
+  changed = (_read: SurveySource) => {},
+}: {
+  schedule?: (run: () => void) => () => void;
+  changed?: (read: SurveySource) => void;
+} = {}) {
+  let lifecycle: 'active' | 'disposed' = 'active';
+  let sequence = 0;
+  let turn: SurveyTurn | undefined;
+  const release = (owner: SurveyTurn): void => {
+    if (turn?.id !== owner.id || owner.phase === 'released') return;
+    const stale = owner.phase === 'stale';
+    owner.phase = 'released';
+    turn = undefined;
+    if (stale) changed(read);
+  };
+  const current = (): SurveyTurn => {
+    if (turn !== undefined) return turn;
+    const owner: SurveyTurn = { id: ++sequence, phase: 'empty', surveys: new WeakMap(), cancel: () => {} };
+    turn = owner;
+    owner.cancel = schedule(() => release(owner));
+    return owner;
+  };
+  const read: SurveySource = guests => {
+    if (lifecycle === 'disposed') return unavailableSurvey;
+    const owner = current();
+    if (owner.phase === 'stale') return unavailableSurvey;
+    let survey = owner.surveys.get(guests);
+    if (survey === undefined) {
+      try { survey = surveyRenderers(guests); } catch { survey = unavailableSurvey; }
+      owner.surveys.set(guests, survey);
+      owner.phase = 'current';
+    }
+    return survey;
+  };
+  return {
+    read,
+    invalidate(): void {
+      if (lifecycle === 'active') current().phase = 'stale';
+    },
+    dispose(): void {
+      lifecycle = 'disposed';
+      if (turn === undefined) return;
+      turn.phase = 'released';
+      turn.cancel();
+      turn = undefined;
+    },
+  };
+}
+
+const currentSurveys = createSharingSurveyCache({ changed: checkRendererSharing });
+
+export function invalidateRendererSharing(): void {
+  currentSurveys.invalidate();
+}
+
 export function sharingSurveys(): SurveySource {
   const surveys = new Map<GuestList, SharingSurvey>();
   return guests => {
@@ -136,7 +202,7 @@ export function rendererSharing(subject: SharingSubject, guests: GuestList, owne
     guests,
     isolated(survey) {
       try {
-        return (survey ?? surveyRenderers(guests)).isolated(subject, ownership);
+        return (survey ?? currentSurveys.read(guests)).isolated(subject, ownership);
       } catch {
         return false;
       }

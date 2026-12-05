@@ -87,6 +87,7 @@ function isMachineClaudeStore(dir: string): boolean {
 export function prepareLaunch(options: LaunchPlanOptions): LaunchPlan {
   const claudeConfigDir = join(options.stateRoot, 'claude-config');
   const codexHome = join(options.stateRoot, 'codex-home');
+  const agentAppsHome = join(options.stateRoot, 'agent-apps-home');
   const namedStore = options.env?.['CLAUDE_CONFIG_DIR'];
   if (namedStore !== undefined && isMachineClaudeStore(namedStore)) {
     throw new Error(
@@ -94,7 +95,7 @@ export function prepareLaunch(options: LaunchPlanOptions): LaunchPlan {
         `Drop it and spread machineClaudeLogin() into env: the launch's store at ${claudeConfigDir} then signs in with the machine's keychain login.`,
     );
   }
-  const dirs = [options.stateRoot, options.userDataDir, claudeConfigDir, codexHome, ...(options.workspaceRoot ? [options.workspaceRoot] : [])];
+  const dirs = [options.stateRoot, options.userDataDir, claudeConfigDir, codexHome, agentAppsHome, ...(options.workspaceRoot ? [options.workspaceRoot] : [])];
   for (const dir of dirs) mkdirSync(dir, { recursive: true });
 
   if (options.tourSeen === true) {
@@ -144,6 +145,7 @@ export function prepareLaunch(options: LaunchPlanOptions): LaunchPlan {
     CLAUDE_CONFIG_DIR: claudeConfigDir,
     CLAUDE_SECURESTORAGE_CONFIG_DIR: join(options.stateRoot, 'claude-login'),
     CODEX_HOME: codexHome,
+    STUDIO_AGENT_APPS_HOME: agentAppsHome,
     ...shim?.env,
     // The connection check spawns the CLI, which a replayed stream otherwise never needs.
     ...(callerEnv['STUDIO_AGENT_REPLAY'] ? { STUDIO_AGENT_PROBE: 'ok' } : {}),

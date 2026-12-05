@@ -38,5 +38,7 @@
   "settings.defaultModel.default": "Default",
   "settings.defaultModel.empty": "To see this agent’s models, open a project.",
   "settings.defaultEffort.label": "Thinking effort",
-  "settings.defaultEffort.none": "Not available for this model."
+  "settings.defaultEffort.none": "Not available for this model.",
+  "settings.agentApps.title": "Agent apps",
+  "settings.agentApps.connect": "Connect an agent app"
 }

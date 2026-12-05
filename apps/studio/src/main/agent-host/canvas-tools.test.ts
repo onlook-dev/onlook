@@ -487,6 +487,13 @@ describe('a sink that said no is an error result (ONL-2304)', () => {
     expect(JSON.stringify(live.content)).not.toContain('Fresh load');
   });
 
+  it('says why a fresh load stood in for a Frame Onlook was not drawing (ONL-3479)', async () => {
+    const because = "Onlook's window is minimized, so Chromium is not drawing the Frame.";
+    const shot = await outcome(captureFrameTool(async () => ({ ok: true, pngBase64: 'QUJD', source: 'fresh-page', freshBecause: because }), noSetup), { frame_id: 'frame-1' });
+    expect(JSON.stringify(shot.content)).toContain(because);
+    expect(JSON.stringify(shot.content)).toContain('not its previous live state');
+  });
+
   it('hands the turn’s cancel signal to the capture (ONL-3400)', async () => {
     const turn = new AbortController();
     let seen: AbortSignal | undefined;
@@ -662,6 +669,13 @@ describe('the page verbs at the tool seam (ONL-2488)', () => {
       isError: answered.isError === true,
     };
   };
+
+  it('create_page is described as requiring an explicit request for a new canvas page', () => {
+    const definition = createPageTool(async () => minted);
+    expect(definition.description).toContain('only when the user explicitly asks for a new canvas page');
+    expect(definition.description).toContain('Keep new work on the current canvas page by default');
+    expect(definition.description).not.toContain('rather than crowding what is already on screen');
+  });
 
   it('create_page hands the name over and answers with the minted page, id and name', async () => {
     const asked: unknown[] = [];

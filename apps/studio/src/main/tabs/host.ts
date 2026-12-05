@@ -17,16 +17,20 @@ import {
   type WorkspaceCreated,
 } from '@studio/events';
 import { seatTabFreezer, type TabFreeze } from '../canvas/capture-view.js';
+import { seatTabDrawing } from '../canvas/not-drawing.js';
+import { hiddenViewsDraw } from '../env/headless.js';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { readWindows } from '../location/state.js';
 import { announceImportLanding, setNotificationHost } from '../notifications/index.js';
 import { setTelemetryRendererWorkspace } from '../telemetry/index.js';
 import { setTurnSeenLocator, type ProjectPresence } from '../telemetry/turn-seen.js';
 import { setViewSource } from '../window/host.js';
+import { RailOrders } from './rail-orders.js';
 import type { ProjectCreateRequest } from '../workspace/create-project.js';
 import { focusBackgroundTab } from './background-focus.js';
 import { setRendererSource } from './broadcast.js';
 import { installChordHint, type ChordHint } from './chord-hint.js';
+import type { QuietClose } from './closer.js';
 import { confirmClose } from './close-dialog.js';
 import { composeTabs, type TabPieces } from './compose.js';
 import { registerTabIpc } from './ipc.js';
@@ -106,6 +110,10 @@ export class TabHost {
 
   noteStatus(cwd: string, status: TabStatus | undefined): void {
     this.pieces.strip.noteStatus(cwd, status);
+  }
+
+  noteOutsideWorking(cwd: string, isWorking: boolean): void {
+    this.pieces.strip.noteOutsideWorking(cwd, isWorking);
   }
 
   noteLabelsChanged(): void {
@@ -195,6 +203,7 @@ export class TabHost {
 
   handleSlots(sender: WebContents, push: ChromeSlotsPush): void {
     this.pieces.presentation.handleSlots(sender, push);
+    railOrders.heard(sender.id, push);
   }
 
   freezeTab(contentsId: number): Promise<TabFreeze> {
@@ -225,6 +234,11 @@ export class TabHost {
     return this.pieces.opener.revealWorkspace(target);
   }
 
+  /** The person's own press is still waking a Tab, so an agent's reveal would be dropped. */
+  holdsAgentReveals(): boolean {
+    return this.pieces.activation.holdsAgentReveals;
+  }
+
   restoreSaved(): void {
     this.pieces.opener.restoreSaved();
   }
@@ -239,6 +253,14 @@ export class TabHost {
 
   requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
     return this.pieces.closer.requestClose(id, method);
+  }
+
+  closeQuietly(id: string, method: TabCloseMethod): Promise<QuietClose> {
+    return this.pieces.closer.closeQuietly(id, method);
+  }
+
+  isAtProjectLimit(): boolean {
+    return this.pieces.opens.isAtProjectLimit();
   }
 
   closeForWorkspace(workspacePath: string): Promise<boolean> {
@@ -327,6 +349,14 @@ export class TabHost {
     return true;
   }
 
+  /** Main's order, not a press: it reaches the Project's tab whether or not it is in front, once that tab has landed the Project (ONL-3492). */
+  setRails(workspacePath: string, hidden: { left?: boolean; right?: boolean }, limitMs = 10_000): Promise<boolean> {
+    const tabId = this.tabForWorkspace(workspacePath);
+    const contents = tabId === undefined ? undefined : this.contentsFor(tabId);
+    if (tabId === undefined || contents === undefined) return Promise.resolve(false);
+    return railOrders.order(tabId, contents, hidden, { isSettled: this.pieces.presentation.settledSlotOwner(tabId) === contents.id, limitMs });
+  }
+
   handleAction(action: ChromeSlotAction): void {
     if (!this.pieces.book.hasReachedProduct()) return;
     if (action.slot === 'folder') {
@@ -342,6 +372,7 @@ export class TabHost {
   }
 }
 
+const railOrders = new RailOrders();
 let host: TabHost | undefined;
 
 export function createTabHost(): TabHost {
@@ -369,6 +400,11 @@ export function createTabHost(): TabHost {
   // The window is a `BaseWindow` of views; fan-out or a lookup written against `BrowserWindow` reaches none of them (ONL-2206).
   setRendererSource(() => host?.everyRenderer() ?? []);
   seatTabFreezer((contentsId) => host?.freezeTab(contentsId) ?? Promise.resolve({ state: 'not-shown' }));
+  seatTabDrawing((contentsId) => host === undefined || host.window.isDestroyed() ? undefined : {
+    minimized: host.window.isMinimized(),
+    tabShown: host.activeContents()?.id === contentsId,
+    hiddenViewsDraw: hiddenViewsDraw(),
+  });
   setViewSource({
     active: () => host?.activeContents(),
     all: () => host?.everyRenderer() ?? [],

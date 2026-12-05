@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { WorkspaceCreated } from '@studio/events';
+import { isInPlaceWorkspace, type WorkspaceCreated } from '@studio/events';
 import { studio } from '../bridge.js';
 
 /** One value for where this tab's project is. `opening` covers the editor only when `covered`: a create narrates its setup in the chat, so it opens uncovered (ONL-2593). */
@@ -22,6 +22,19 @@ interface WorkspaceState {
 /** Started blank, or held as blank while a switch lands (ONL-2744). */
 export function isBlankWorkspace(workspace: WorkspaceCreated | null): boolean {
   return workspace !== null && (workspace.origin === 'blank' || workspace.heldOrigin === 'blank');
+}
+
+export function useIsInPlace(): boolean {
+  return useWorkspaceStore((state) => state.workspace !== null && isInPlaceWorkspace(state.workspace));
+}
+
+export function projectChatOff(workspace: WorkspaceCreated | null, inPlaceChat: boolean): boolean {
+  return workspace !== null && isInPlaceWorkspace(workspace) && !inPlaceChat;
+}
+
+export function isInPlaceNow(): boolean {
+  const workspace = useWorkspaceStore.getState().workspace;
+  return workspace !== null && isInPlaceWorkspace(workspace);
 }
 
 export const useWorkspaceStore = create<WorkspaceState>()((set) => ({

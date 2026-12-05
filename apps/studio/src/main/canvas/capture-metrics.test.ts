@@ -4,6 +4,7 @@ import { makeStateRoot } from '@studio/fixtures';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
 import { frameCaptureFailureReason, measureFrameCapture } from './capture-metrics.js';
+import { freshAlsoFailedReason, notDrawingReason } from './not-drawing.js';
 
 describe('Frame capture attempt metrics', () => {
   beforeEach(() => recordLinesForTesting());
@@ -33,6 +34,26 @@ describe('Frame capture attempt metrics', () => {
     const lines = peekLinesForTesting().filter((line) => line.msg === 'capture_frame completed');
     expect(lines.map((line) => [line['failure_reason'], line['freeze_ms'], line['move_answered_late']])).toEqual([
       ['view-late', 1_240, true], ['none', 0, false],
+    ]);
+  });
+
+  it('records how many captures under a moved view the compositor had not drawn, and the time they took (ONL-3431)', async () => {
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image' }), { viewMoved: true, revealMs: 0, geometry: null, attempts: 3, undrawnAttempts: 2, paintMs: 34 });
+    await measureFrameCapture(async () => ({ ok: false, reason: 'FRAME_NOT_VISIBLE: the frame could not be captured (UnknownVizError)' }), { viewMoved: true, revealMs: 0, geometry: null, attempts: 6, undrawnAttempts: 6, paintMs: 527 });
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image' }));
+    const lines = peekLinesForTesting().filter((line) => line.msg === 'capture_frame completed');
+    expect(lines.map((line) => [line['failure_reason'], line['paint_attempts'], line['undrawn_attempts'], line['paint_ms']])).toEqual([
+      ['none', 3, 2, 34], ['compositor-error', 6, 6, 527], ['none', 0, 0, 0],
+    ]);
+  });
+
+  it('records why the Frame was not drawn, whether the capture then failed or a fresh page stood in (ONL-3479)', async () => {
+    await measureFrameCapture(async () => ({ ok: false, reason: "FRAME_NOT_DRAWING: Onlook isn't on screen" }), { viewMoved: false, revealMs: 0, geometry: null, notDrawing: 'off-screen' });
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image', source: 'fresh-page' }), { viewMoved: false, revealMs: 0, geometry: null, notDrawing: 'minimized' });
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image' }));
+    const lines = peekLinesForTesting().filter((line) => line.msg === 'capture_frame completed');
+    expect(lines.map((line) => [line['failure_reason'], line['not_drawing']])).toEqual([
+      ['not-drawing', 'off-screen'], ['none', 'minimized'], ['none', 'none'],
     ]);
   });
 
@@ -73,6 +94,9 @@ describe('Frame capture attempt metrics', () => {
       ['FRAME_PAGE_CHANGED: navigation', 'page-changed'],
       ['FRAME_VIEWPORT_CHANGED: resize', 'viewport-changed'],
       ['FRAME_VIEW_LATE: the tab did not answer the move', 'view-late'],
+      ['FRAME_NOT_DRAWING: Onlook\'s window is minimized', 'not-drawing'],
+      [freshAlsoFailedReason(notDrawingReason('minimized'), 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading'), 'timeout'],
+      [freshAlsoFailedReason(notDrawingReason('off-screen'), 'FRAME_CAPTURE_BUSY: other fresh screenshots were running'), 'fresh-busy'],
       ['FRAME_NOT_VISIBLE: captured 0x0', 'incomplete-image'],
       ['FRAME_NOT_VISIBLE: could not capture (UnknownVizError)', 'compositor-error'],
       ['unexpected message with a private URL', 'capture-error'],

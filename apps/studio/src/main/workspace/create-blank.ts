@@ -15,14 +15,15 @@ import {
   type WorkspaceCreated,
 } from '@studio/events';
 import { planFor, runInstall, type InstallPlan, type RunResult } from '../install/index.js';
-import { chooseAdapter, type AdapterChoice } from '../starter/adapter.js';
+import { chooseAdapter, type AdapterChoice, type StarterAdapter } from '../starter/adapter.js';
 import { openCanvasForProject } from '../canvas/index.js';
 import { serverHost, type AwaitRunningOutcome, type StarterControl } from '../server/index.js';
 import { starterHost } from '../starter/index.js';
-import type { BlankCreationStep, TelemetryEventName, TelemetryProperties, WorkspaceTelemetryProperties } from '../telemetry/events.js';
+import type { BlankCreationEntryPoint, BlankCreationStep, TelemetryEventName, TelemetryProperties, WorkspaceTelemetryProperties } from '../telemetry/events.js';
 import { capture, workspaceTelemetryProperties } from '../telemetry/index.js';
 import { blankWithoutHistory, claimBlankBucket, clearBlankMarker, constructBlankPlan, initBlankSource, rollbackBlank } from './blank.js';
 import { createCancelToken, type CancelToken } from './cancel.js';
+import { mintShortBlankIdentity } from './naming.js';
 import { type BlankCreationFailure, gitFailure, systemErrorCode, thrownFailure } from './creation-failure.js';
 import { createWorkspaceFromPlan } from './index.js';
 import { broadcastWorkspacesChanged } from './workspaces-changed.js';
@@ -61,8 +62,24 @@ export interface BlankCreateDeps {
   now?: () => number;
 }
 
+export interface BlankProjectRequest extends Omit<CreateBlankRequest, 'entryPoint'> {
+  entryPoint: BlankCreationEntryPoint;
+  workspaceName?: string;
+  displayName?: string;
+}
+
+const NAMED_BUCKET_ATTEMPTS = 5;
+
+function claimNamedBucket(workspaceName: string): ReturnType<typeof claimBlankBucket> {
+  let claimed = claimBlankBucket({ repoIdentity: mintShortBlankIdentity(), workspaceName });
+  for (let attempt = 1; !claimed.ok && attempt < NAMED_BUCKET_ATTEMPTS; attempt += 1) {
+    claimed = claimBlankBucket({ repoIdentity: mintShortBlankIdentity(), workspaceName });
+  }
+  return claimed;
+}
+
 export async function createBlankProject(
-  request: CreateBlankRequest,
+  request: BlankProjectRequest,
   deps: BlankCreateDeps,
   token: CancelToken = createCancelToken(),
 ): Promise<BlankCreateResult> {
@@ -88,7 +105,7 @@ export async function createBlankProject(
 
   let claimed: ReturnType<typeof claimBlankBucket>;
   try {
-    claimed = claimBlankBucket();
+    claimed = request.workspaceName === undefined ? claimBlankBucket() : claimNamedBucket(request.workspaceName);
   } catch (err) {
     recordFailure('failed', thrownFailure(step, err));
     return { ok: false, stage, canceled: false, detail: String(err), ...(await diagnosed()) };
@@ -199,7 +216,11 @@ export async function createBlankProject(
       return await abort(undefined, { failure_step: step, failure_cause: 'never_running' });
     }
 
-    const workspace: WorkspaceCreated = { ...created.workspace, origin: 'blank' };
+    const workspace: WorkspaceCreated = {
+      ...created.workspace,
+      origin: 'blank',
+      ...(request.displayName === undefined ? {} : { displayName: request.displayName, displayNameSource: 'agent' as const }),
+    };
     // Registered before announced: the announcement points a session at this path, and agent-host reads the registry.
     rememberProject(workspace);
     creationRegistered(attempt.creation_id, workspace.repoIdentity, workspace.workspacePath);
@@ -224,6 +245,7 @@ function runInstallWith(plan: InstallPlan, cwd: string, signal: AbortSignal): Pr
 
 
 let inFlight: { sender: Sink; openInNewTab: boolean; token: CancelToken; done: Promise<BlankCreateResult> } | undefined;
+let draftTabs: BlankDraftTabs | undefined;
 
 interface BlankDraftTabs {
   begin(): boolean;
@@ -231,7 +253,7 @@ interface BlankDraftTabs {
   open(workspace: WorkspaceCreated): boolean;
 }
 
-function appDeps(sender: Sink, openInNewTab: boolean, tabs: BlankDraftTabs): BlankCreateDeps | undefined {
+function appDeps(sender: Sink | undefined, openInNewTab: boolean, tabs: BlankDraftTabs): BlankCreateDeps | undefined {
   const starter = starterHost();
   const server = serverHost();
   if (starter === undefined || server === undefined) return undefined;
@@ -241,14 +263,14 @@ function appDeps(sender: Sink, openInNewTab: boolean, tabs: BlankDraftTabs): Bla
     server,
     canvas: { open: openCanvasForProject },
     emitStage: (stage) => {
-      sendToRenderer(sender, IPC_EMIT.blankCreateStage, stage);
+      if (sender !== undefined) sendToRenderer(sender, IPC_EMIT.blankCreateStage, stage);
     },
     capture,
     announce: (workspace) => {
       if (openInNewTab) {
         tabs.finish();
         if (!tabs.open(workspace)) logger.error('ready blank draft could not open its tab');
-      } else {
+      } else if (sender !== undefined) {
         sendToRenderer(sender, IPC_EMIT.workspaceCreated, workspace);
       }
       // Global on purpose: every tab's projects list grows the card.
@@ -259,6 +281,7 @@ function appDeps(sender: Sink, openInNewTab: boolean, tabs: BlankDraftTabs): Bla
 
 // One creation at a time: a second invoke joins the in-flight one, since the modal's button can be pressed twice.
 export function registerBlankCreateHandlers(tabs: BlankDraftTabs): void {
+  draftTabs = tabs;
   handle(IPC_INVOKE.workspaceCreateBlank, (event, request: CreateBlankRequest) => {
     const openInNewTab = request.openInNewTab === true;
     if (inFlight !== undefined) {
@@ -275,7 +298,7 @@ export function registerBlankCreateHandlers(tabs: BlankDraftTabs): void {
       return Promise.resolve<BlankCreateResult>({ ok: false, stage: 'setting-up', canceled: false });
     }
     const token = createCancelToken();
-    const done = createBlankProject(request, deps, token).finally(() => {
+    const done = createBlankProject({ entryPoint: request.entryPoint, openInNewTab }, deps, token).finally(() => {
       inFlight = undefined;
       if (openInNewTab) tabs.finish();
     });
@@ -286,4 +309,20 @@ export function registerBlankCreateHandlers(tabs: BlankDraftTabs): void {
     inFlight?.token.cancel();
   });
 
+}
+
+export type BlankInNewTabResult = BlankCreateResult | { ok: false; busy: true };
+
+export async function createBlankInNewTab(
+  request: Omit<BlankProjectRequest, 'openInNewTab'>,
+  adapter: StarterAdapter,
+): Promise<BlankInNewTabResult> {
+  const tabs = draftTabs;
+  const deps = tabs === undefined ? undefined : appDeps(undefined, true, tabs);
+  if (tabs === undefined || deps === undefined || !tabs.begin()) return { ok: false, busy: true };
+  try {
+    return await createBlankProject({ ...request, openInNewTab: true }, { ...deps, adapter: () => Promise.resolve({ adapter }) });
+  } finally {
+    tabs.finish();
+  }
 }

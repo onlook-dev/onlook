@@ -59,5 +59,6 @@
   "frame.covers.ask": "エージェントに相談",
   "frame.covers.askPrompt.notStarted": "アプリが起動しません。対処してもらえますか？または、どうすればよいか教えてください。",
   "frame.covers.askPrompt.stopped": "アプリが停止しました。対処してもらえますか？または、どうすればよいか教えてください。",
-  "frame.covers.askPrompt.nothing": "ページが読み込まれませんでした。対処してもらえますか？または、どうすればよいか教えてください。"
+  "frame.covers.askPrompt.nothing": "ページが読み込まれませんでした。対処してもらえますか？または、どうすればよいか教えてください。",
+  "frame.waitingForIndex": "index.html を待っています"
 }

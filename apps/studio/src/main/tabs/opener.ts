@@ -148,6 +148,7 @@ export class TabOpener {
   /** Cold, never warm: a restored tab starts no backend until its first activation (ONL-2208). */
   restore(record: WindowRecord | undefined): void {
     const plan = planRestore(record, {
+      openProjectCount: this.book.projectTabCount(),
       exists: (workspacePath) => projectAt(workspacePath).ok,
       isOpen: (workspacePath) => this.book.tabForWorkspace(workspacePath) !== undefined,
     });

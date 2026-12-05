@@ -47,6 +47,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
       force_push: t('chat.permission.destructive.forcePush'),
       branch_delete: t('chat.permission.destructive.branchDelete'),
       hard_reset: t('chat.permission.destructive.hardReset'),
+      discard_or_switch: t('chat.permission.destructive.discardOrSwitch'),
     },
     imageAttachmentLabel: t('chat.image.label'),
     fileSizeLabel: (bytes) => t('chat.attach.size', { bytes }),

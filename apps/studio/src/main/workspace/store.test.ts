@@ -1,6 +1,6 @@
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it, setSystemTime } from 'bun:test';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import type { WorkspaceCreated } from '@studio/events';
@@ -30,7 +30,9 @@ const {
   workspaceHeldOrigin,
   workspacePathFor,
   heldWorkspaceAt,
+  inPlaceProjectsState,
   refreshWorkspaceAvailability,
+  servesPlainFolder,
 } = await import('./store.js');
 
 afterAll(() => {
@@ -1019,5 +1021,139 @@ describe('where the next project is cut from (ONL-2480)', () => {
 
     expect(workspace?.name).toBe('alpha');
     expect(workspace?.sourcePath).toBe(web);
+  });
+});
+
+describe('a Project shown in place (ONL-3462)', () => {
+  it('is named by its folder alone, since its repository and its folder are one', () => {
+    const { root } = useOwnWorkspaceRoot('projects-in-place');
+    const folder = join(root, 'site');
+    mkdirSync(folder, { recursive: true });
+    rememberProject({ ...record(folder), workspaceName: 'site', sourceRepoName: 'site', sourcePath: folder, sourceRepoRoot: folder, placement: 'in-place' });
+
+    expect(listWorkspaces()[0]?.projects[0]?.name).toBe('site');
+  });
+
+  function twoProjects(name: string): { root: string; own: string; made: string } {
+    const { root } = useOwnWorkspaceRoot(name);
+    const own = join(root, 'own');
+    const made = join(root, 'made');
+    for (const folder of [own, made]) mkdirSync(folder, { recursive: true });
+    rememberProject({ ...record(own), workspaceName: 'own', sourcePath: own, sourceRepoRoot: own, repoIdentity: 'own', placement: 'in-place' });
+    rememberProject({ ...record(made), workspaceName: 'made' });
+    return { root, own, made };
+  }
+
+  function savedPaths(root: string, file: string): string[] {
+    const saved = JSON.parse(readFileSync(join(root, file), 'utf8')) as { data: { workspaces: Record<string, WorkspaceCreated> } };
+    return Object.values(saved.data.workspaces).map((project) => project.workspacePath);
+  }
+
+  function listedPaths(): string[] {
+    return listWorkspaces().flatMap((workspace) => workspace.projects.map((project) => project.workspacePath)).sort();
+  }
+
+  it('is saved apart from workspaces.json, which builds before it read, and stays there through later changes', () => {
+    const { root, own, made } = twoProjects('in-place-file');
+    touchProject(own);
+    renameProject(own, 'Mine', 'user');
+
+    expect(savedPaths(root, 'workspaces.json')).toEqual([made]);
+    expect(savedPaths(root, 'in-place-projects.json')).toEqual([own]);
+    expect(knownProject(own)?.displayName).toBe('Mine');
+  });
+
+  function cannotRead(file: string): boolean {
+    try {
+      readFileSync(file);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  it('reads its file again before adding to it, after a read that failed and a change that did not touch it', () => {
+    const { root, own, made } = twoProjects('in-place-reread');
+    const file = join(root, 'in-place-projects.json');
+    const later = join(root, 'later');
+    mkdirSync(later);
+    chmodSync(file, 0o000);
+    if (!cannotRead(file)) {
+      chmodSync(file, 0o600);
+      return;
+    }
+    resetWorkspaceCache();
+    try {
+      expect(listedPaths()).not.toContain(own);
+      touchProject(made);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+
+    rememberProject({ ...record(later), workspaceName: 'later', repoIdentity: 'later', placement: 'in-place' });
+    expect(savedPaths(root, 'in-place-projects.json').sort()).toEqual([own, later].sort());
+  });
+
+  it('reports a list a newer build saved, which this build must not write to', () => {
+    const { root } = useOwnWorkspaceRoot('in-place-newer');
+    expect(inPlaceProjectsState()).toBe('ok');
+    writeFileSync(join(root, 'in-place-projects.json'), JSON.stringify({ version: 2, data: { workspaces: {} } }));
+    resetWorkspaceCache();
+
+    expect(inPlaceProjectsState()).toBe('newer');
+  });
+
+  it('is never written over when its file could not be read, and is kept once the file reads again', () => {
+    const { root, own } = twoProjects('in-place-unreadable');
+    const file = join(root, 'in-place-projects.json');
+    const later = join(root, 'later');
+    mkdirSync(later);
+    chmodSync(file, 0o000);
+    if (!cannotRead(file)) {
+      chmodSync(file, 0o600);
+      return;
+    }
+    resetWorkspaceCache();
+    try {
+      expect(listedPaths()).not.toContain(own);
+      expect(() => rememberProject({ ...record(later), workspaceName: 'later', repoIdentity: 'later', placement: 'in-place' })).toThrow();
+    } finally {
+      chmodSync(file, 0o600);
+    }
+    expect(savedPaths(root, 'in-place-projects.json')).toEqual([own]);
+
+    rememberProject({ ...record(later), workspaceName: 'later', repoIdentity: 'later', placement: 'in-place' });
+    expect(savedPaths(root, 'in-place-projects.json').sort()).toEqual([own, later].sort());
+  });
+
+  it('is kept, once, when an older build rewrites workspaces.json, even with the same folder imported there', () => {
+    const { root, own, made } = twoProjects('in-place-downgrade');
+    const older = JSON.parse(readFileSync(join(root, 'workspaces.json'), 'utf8')) as { data: { workspaces: Record<string, WorkspaceCreated> } };
+    const { placement: _dropped, ...imported } = knownProject(own)!;
+    older.data.workspaces[realpathSync(own)] = imported;
+    writeFileSync(join(root, 'workspaces.json'), JSON.stringify(older));
+    resetWorkspaceCache();
+
+    expect(listedPaths()).toEqual([made, own].sort());
+    expect(knownProject(own)?.placement).toBe('in-place');
+    touchProject(made);
+    expect(savedPaths(root, 'workspaces.json')).toEqual([made]);
+    expect(savedPaths(root, 'in-place-projects.json')).toEqual([own]);
+  });
+});
+
+describe('which folder shown in place Onlook serves (ONL-3462)', () => {
+  it('serves a folder with no app of its own, and leaves one with a package.json to its own server', () => {
+    const { root } = useOwnWorkspaceRoot('serves-plain');
+    const plain = join(root, 'plain');
+    const app = join(root, 'app');
+    const made = join(root, 'made');
+    for (const folder of [plain, app, made]) mkdirSync(folder, { recursive: true });
+    writeFileSync(join(app, 'package.json'), '{}');
+    for (const [folder, placement] of [[plain, 'in-place'], [app, 'in-place'], [made, undefined]] as const) {
+      rememberProject({ ...record(folder), workspaceName: basename(folder), ...(placement === undefined ? {} : { placement }) });
+    }
+
+    expect([plain, app, made].map(servesPlainFolder)).toEqual([true, false, false]);
   });
 });

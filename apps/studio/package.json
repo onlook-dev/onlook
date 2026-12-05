@@ -65,6 +65,7 @@
     "electron-builder": "26.15.3",
     "electron-vite": "^5.0.0",
     "happy-dom": "21.0.4",
+    "lottie-web": "5.12.2",
     "motion": "14.9.0",
     "posthog-js": "1.408.0",
     "pdf-lib": "1.17.1",

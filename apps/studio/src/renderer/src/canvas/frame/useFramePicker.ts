@@ -38,6 +38,9 @@ import { bindGuestReady } from './guestReady.js';
 import { scheduleSettledZoom } from './settledZoom.js';
 import { ZOOM_BOUNDS } from '../model.js';
 import { studio } from '../../bridge.js';
+import { agentInk, agentOutlineFor } from '../agentCursor/outline.js';
+import { stopFollowing, useAgentCursorStore } from '../agentCursor/store.js';
+import { personMovedCamera } from '../agentCursor/personCamera.js';
 
 interface GuestElement extends HTMLElement {
   send(channel: string, ...args: unknown[]): void;
@@ -102,6 +105,26 @@ export function useFramePicker(
   const cameraRef = useLatestRef(camera);
   // One cast for the whole hook: `WebviewTag.send` is typed `Promise<void>`, the guest's is `void`.
   const guestRef = ref as unknown as RefObject<GuestElement | null>;
+  const sentAgentOutline = useRef<string | null>(null);
+
+  const sendAgentOutline = useCallback(
+    (force: boolean): void => {
+      const { presence, landedMove } = useAgentCursorStore.getState();
+      const selector = agentOutlineFor(presence, landedMove, frameId);
+      if (!force && selector === sentAgentOutline.current) return;
+      try {
+        guestRef.current?.send(GUEST_CHANNEL_TO_GUEST, {
+          type: 'agentOutline',
+          outline: selector === null ? null : { selector, ink: agentInk() },
+          generation: activeGeneration.current,
+        } satisfies PickerToGuest);
+        sentAgentOutline.current = selector;
+      } catch {
+        // Not attached yet; the reseed on dom-ready sends it.
+      }
+    },
+    [guestRef, frameId],
+  );
 
   const readComponentMap = useCallback(
     (epoch: number): void => {
@@ -181,10 +204,11 @@ export function useFramePicker(
     } catch {
       // A guest that went away between the event and this call.
     }
+    sendAgentOutline(true);
 
     loadEpoch.current += 1;
     readComponentMap(loadEpoch.current);
-  }, [guestRef, frameId, readZoom, readComponentMap]);
+  }, [guestRef, frameId, readZoom, readComponentMap, sendAgentOutline]);
 
   useEffect(() => {
     const element = guestRef.current;
@@ -254,6 +278,7 @@ export function useFramePicker(
           });
           break;
         case 'wheel': {
+          personMovedCamera('zoom');
           // The guest reports in ITS client px; the frame's origin plus the
           // guest's page zoom places the anchor on the canvas (ONL-1989).
           const viewport = getViewport();
@@ -316,6 +341,7 @@ export function useFramePicker(
           // because focus sits host-side. The guest relays this from below its
           // `isTrusted` return (ONL-2455) — it destroys what the user
           // gathered, not a toggle.
+          stopFollowing('escape');
           escapeInlineChat();
           break;
       }
@@ -349,6 +375,14 @@ export function useFramePicker(
       // Not attached yet.
     }
   }, [ref, isLive, mountNonce]);
+
+  useEffect(() => {
+    const sync = (): void => sendAgentOutline(false);
+    sync();
+    return useAgentCursorStore.subscribe((state, before) => {
+      if (state.presence !== before.presence || state.landedMove !== before.landedMove) sync();
+    });
+  }, [sendAgentOutline, mountNonce]);
 
   // Sent at the CURRENT generation, like `zoom`: a fresh one would invalidate
   // the arm in force. Suppression, never `clearSelections` — the guest's `held`

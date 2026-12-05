@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { quoteBriefWords, quoteLiftWords } from '../../instructions/frame-quote.js';
 import { frameShownWords } from '../../instructions/frame-shown.js';
 import {
+  CANVAS_SECTION_DEFAULT_BOX,
   CANVAS_TEXT_SIZES,
   FRAME_QUOTE_MAX_LENGTH,
   MAX_CANVAS_OPS_PER_REQUEST,
@@ -257,15 +258,18 @@ const pageIdArg = z
   .min(1)
   .describe('The page id, exactly as list_pages reported it.');
 
-const landingPageArg = z
+const landingPageArg = (anchors?: 'beside' | 'beside or copy_of') => z
   .string()
   .min(1)
   .optional()
   .describe(
     'The page to put it on, exactly as list_pages reported its id. Omit it and the object lands ' +
-      'on the page the user is currently looking at, or — with beside or copy_of — on the page ' +
-      'that object lives on. An id naming no page, a divider, or a page other than the anchor’s ' +
-      'is refused rather than placed somewhere else.',
+      'on the page the user is currently looking at' +
+      (anchors === undefined
+        ? '. An id naming no page, or a divider, is refused rather than placed somewhere else.'
+        : `, or — with ${anchors} — on the page ` +
+          'that object lives on. An id naming no page, a divider, or a page other than the anchor’s ' +
+          'is refused rather than placed somewhere else.'),
   );
 
 const reportedGroup = (outcome: FramesOutcome, did: string): ReturnType<typeof text> =>
@@ -305,7 +309,8 @@ export function listFramesTool(onListFrames: CanvasToolSinks['onListFrames']): L
   return tool(
     LIST_FRAMES_TOOL_NAME,
     'List every object on the Onlook canvas: its `kind` — "browser" for a frame, "text" for ' +
-      'words written on the canvas, "image" for a picture beside them — with id, name, position ' +
+      'words written on the canvas, "image" for a picture beside them, "artifact" for an Artifact, ' +
+      '"section" for a named area that groups the objects inside it — with id, name, position ' +
       'and size, the canvas page it is on, and its stack rank within that canvas page (0 is the ' +
       'back-most object on it; higher paints on top). A frame also reports the address it is ' +
       'homed at, where it has actually navigated to, whether it loaded, its title, any console ' +
@@ -393,8 +398,8 @@ export type CreatePageTool = SdkMcpToolDefinition<typeof createPageSchema>;
 export function createPageTool(onCreatePage: CanvasToolSinks['onCreatePage']): CreatePageTool {
   return tool(
     CREATE_PAGE_TOOL_NAME,
-    'Add a page to this project’s canvas, so a separate piece of work gets its own named place ' +
-      'rather than crowding what is already on screen. The new page goes last and the user ' +
+    'Add a page to this project’s canvas only when the user explicitly asks for a new canvas page. ' +
+      'Keep new work on the current canvas page by default. The new page goes last and the user ' +
       'stays where they are — Onlook never moves their view for you, so name the page you used ' +
       'when you report back. The result carries its id; pass that id to the create verbs to put ' +
       'objects on it.',
@@ -614,7 +619,7 @@ const createFrameSchema = {
   y: z.number().optional().describe('Canvas y. Only used when x is given too.'),
   beside: besideArg,
   side: sideArg,
-  page_id: landingPageArg,
+  page_id: landingPageArg('beside or copy_of'),
 };
 
 const quoteArg = (liftsAtTurnEnd: boolean) => z
@@ -632,11 +637,21 @@ const quoteArg = (liftsAtTurnEnd: boolean) => z
 
 const createSectionSchema = {
   name: z.string().min(1).describe('The section name, for example Venue tile explorations.'),
-  x: z.number().finite(),
-  y: z.number().finite(),
-  width: z.number().finite().positive().optional(),
-  height: z.number().finite().positive().optional(),
-  page_id: landingPageArg,
+  x: z.number().finite().describe('Canvas x of the section’s left edge.'),
+  y: z.number().finite().describe('Canvas y of its top edge.'),
+  width: z
+    .number()
+    .finite()
+    .positive()
+    .optional()
+    .describe(`Width in canvas pixels. Defaults to ${String(CANVAS_SECTION_DEFAULT_BOX.width)}.`),
+  height: z
+    .number()
+    .finite()
+    .positive()
+    .optional()
+    .describe(`Height in canvas pixels. Defaults to ${String(CANVAS_SECTION_DEFAULT_BOX.height)}.`),
+  page_id: landingPageArg(),
 };
 
 export function createSectionTool(onCreateFrame: CanvasToolSinks['onCreateFrame']): SdkMcpToolDefinition<typeof createSectionSchema> {
@@ -667,22 +682,22 @@ const CREATE_FRAME_DESCRIPTION =
   'ones already there. Give a url, or copy_of to duplicate an existing frame. Prefer ' +
   'beside to place it next to a specific frame; give x/y only when the arrangement ' +
   'itself is the point. The result reports whether the new frame overlaps another on the ' +
-  'same page and, ' +
-  'when Onlook can tell, whether it is currently visible — refer to it by its link ' +
-  'afterwards so the user can jump to it either way.';
+  'same page and, when Onlook can tell, whether it is currently visible';
+
+const FRAME_LINK_WORDS = ' — refer to it by its link afterwards so the user can jump to it either way.';
 
 /** Without `covers`, the agent is offered neither a quote nor a pending frame, as on main (ONL-2960). */
-export function createFrameTool(onCreateFrame: CanvasToolSinks['onCreateFrame'], covers = true): CreateFrameTool {
+export function createFrameTool(onCreateFrame: CanvasToolSinks['onCreateFrame'], covers = true, inProjectChat = true): CreateFrameTool {
   const schema = {
-    ...createFrameStatusSchema,
+    ...(inProjectChat ? createFrameStatusSchema : { ...createFrameSchema, name: shortFrameNameArg }),
     ...(covers ? { quote: quoteArg(true), pending: pendingArg } : {}),
   } as typeof fullCreateFrameSchema;
   return tool(
     CREATE_FRAME_TOOL_NAME,
-    CREATE_FRAME_DESCRIPTION + ADDED_FRAME_STATUS,
+    inProjectChat ? CREATE_FRAME_DESCRIPTION + FRAME_LINK_WORDS + ADDED_FRAME_STATUS : `${CREATE_FRAME_DESCRIPTION}.`,
     schema,
     async (args) => {
-      const words: AddingWords = { done: args.done };
+      const words: AddingWords | undefined = inProjectChat ? { done: args.done } : undefined;
       const outcome = await onCreateFrame({
         url: args.url,
         name: args.name,
@@ -692,7 +707,7 @@ export function createFrameTool(onCreateFrame: CanvasToolSinks['onCreateFrame'],
         beside: args.beside,
         side: args.side,
         pageId: args.page_id,
-        words,
+        ...(words === undefined ? {} : { words }),
         ...(args.quote === undefined ? {} : { quote: args.quote }),
         ...(args.pending === true ? { pending: true } : {}),
       });
@@ -903,12 +918,15 @@ const duplicateFrames = async (
 
 export function duplicateFramesTool(
   onDuplicateFrames: CanvasToolSinks['onDuplicateFrames'],
+  inProjectChat = true,
 ): DuplicateFramesTool {
   return tool(
     DUPLICATE_FRAMES_TOOL_NAME,
-    DUPLICATE_FRAMES_DESCRIPTION + ADDED_FRAME_STATUS + ' Rename a copy once you know what it will show; its line reads the name.',
-    duplicateFramesStatusSchema,
-    (args) => duplicateFrames(onDuplicateFrames, args, { done: args.done }),
+    inProjectChat
+      ? DUPLICATE_FRAMES_DESCRIPTION + ADDED_FRAME_STATUS + ' Rename a copy once you know what it will show; its line reads the name.'
+      : DUPLICATE_FRAMES_DESCRIPTION,
+    (inProjectChat ? duplicateFramesStatusSchema : duplicateFramesSchema) as typeof duplicateFramesStatusSchema,
+    (args) => duplicateFrames(onDuplicateFrames, args, inProjectChat ? { done: args.done } : undefined),
     DUPLICATE_FRAMES_ANNOTATIONS,
   );
 }
@@ -999,7 +1017,7 @@ const createTextSchema = {
   y: z.number().optional().describe('Canvas y. Only used when x is given too.'),
   beside: besideArg,
   side: sideArg,
-  page_id: landingPageArg,
+  page_id: landingPageArg('beside'),
 };
 
 export type CreateTextTool = SdkMcpToolDefinition<typeof createTextSchema>;
@@ -1099,20 +1117,31 @@ const createImageSchema = {
   y: z.number().optional().describe('Canvas y. Only used when x is given too.'),
   beside: besideArg,
   side: sideArg,
-  page_id: landingPageArg,
+  page_id: landingPageArg('beside'),
 };
+
+const insideProjectPathArg = z
+  .string()
+  .min(1)
+  .describe(
+    'A path to an image file inside the Project’s folder — absolute, or relative to that folder. ' +
+      'PNG, JPEG, GIF or WebP. To use a picture from anywhere else, copy it into the folder first.',
+  );
 
 export type CreateImageTool = SdkMcpToolDefinition<typeof createImageSchema>;
 
-export function createImageTool(onCreateImage: CanvasToolSinks['onCreateImage']): CreateImageTool {
+export function createImageTool(onCreateImage: CanvasToolSinks['onCreateImage'], inProjectChat = true): CreateImageTool {
   return tool(
     CREATE_IMAGE_TOOL_NAME,
-    'Put a picture on the Onlook canvas from a file on this machine, so it sits beside the ' +
+    `Put a picture on the Onlook canvas from a file ${inProjectChat ? 'on this machine' : 'inside the Project’s folder'}, so it sits beside the ` +
       'frames as reference — a mockup, an exported design, a screenshot you were pointed at. ' +
       'Onlook copies the bytes into its own store; the file is left where it is and the user’s ' +
-      'code is untouched. Prefer beside to put it next to the frame it refers to. A file that ' +
-      'cannot be read, or that is not an image Onlook accepts, is refused and adds nothing.',
-    createImageSchema,
+      'code is untouched. Prefer beside to put it next to the frame it refers to. ' +
+      (inProjectChat
+        ? 'A file that cannot be read, or that is not an image Onlook accepts, is refused and adds nothing.'
+        : 'A file outside the Project, one that cannot be read, or one that is not an image Onlook ' +
+          'accepts is refused and adds nothing.'),
+    (inProjectChat ? createImageSchema : { ...createImageSchema, path: insideProjectPathArg }) as typeof createImageSchema,
     async (args) =>
       reported(
         await onCreateImage({
@@ -1278,6 +1307,7 @@ function navigatedWords(url: string): string {
 /** The description names where scripts run: a refusal the model did not see coming reads as a broken tool (ONL-2000). */
 export function evaluateInFrameTool(
   onEvaluateInFrame: CanvasToolSinks['onEvaluateInFrame'],
+  inProjectChat = true,
 ): EvaluateInFrameTool {
   return tool(
     EVALUATE_IN_FRAME_TOOL_NAME,
@@ -1286,8 +1316,11 @@ export function evaluateInFrameTool(
       'how many rows a list has. Runs in any web page a frame shows, your dev server or another ' +
       'site, and in Artifacts on the Canvas. list_frames shows you where each frame ' +
       'currently is. To put the page in a state and then see it — a moment mid-animation, an ' +
-      'open menu, a scrolled position — use capture_frame with setup_script instead, so it is ' +
-      'one call. A reload goes in its own call, returning straight away — ' +
+      'open menu, a scrolled position — ' +
+      (inProjectChat
+        ? 'use capture_frame with setup_script instead, so it is one call. '
+        : 'put it there with this tool, then call capture_frame. ') +
+      'A reload goes in its own call, returning straight away — ' +
       "(() => { location.reload(); return 'reloading'; })() — with the read in the next call.",
     evaluateInFrameSchema,
     async (args) => {
@@ -1317,14 +1350,17 @@ const readFrameSchema = {
 
 export type ReadFrameTool = SdkMcpToolDefinition<typeof readFrameSchema>;
 
-export function readFrameTool(onReadFrame: CanvasToolSinks['onReadFrame']): ReadFrameTool {
+export function readFrameTool(onReadFrame: CanvasToolSinks['onReadFrame'], inProjectChat = true): ReadFrameTool {
   return tool(
     READ_FRAME_TOOL_NAME,
     'List what a frame’s page shows as one line per element: its role, its name, and a ref such as ' +
       '[ref=e12]. Lists links, buttons, form fields, headings, named images, cards and the landmarks ' +
-      'that hold them, on any page a frame shows. A ref names that element for as long as the page ' +
-      'stays loaded, so pass it to suggest_next_tasks to picture the element on a card. An element ' +
-      'marked [below], [above], [offscreen] or [partly] is not in view, and a card cannot picture it.',
+      'that hold them, on any page a frame shows. ' +
+      (inProjectChat
+        ? 'A ref names that element for as long as the page stays loaded, so pass it to suggest_next_tasks to ' +
+          'picture the element on a card. An element marked [below], [above], [offscreen] or [partly] is not ' +
+          'in view, and a card cannot picture it.'
+        : 'An element marked [below], [above], [offscreen] or [partly] is not in view.'),
     readFrameSchema,
     async (args) => {
       const outcome = await onReadFrame({ frameId: args.frame_id, scope: args.scope ?? 'view' });
@@ -1354,10 +1390,17 @@ const captureFrameSchema = {
 
 export type CaptureFrameTool = SdkMcpToolDefinition<typeof captureFrameSchema>;
 
+function freshWords(outcome: Extract<FrameCaptureResult, { ok: true }>): string {
+  if (outcome.source !== 'fresh-page') return '';
+  const fresh = 'Fresh load of the saved URL at the Frame’s saved dimensions, not its previous live state. The user’s Page and canvas did not move.';
+  return outcome.freshBecause === undefined ? ` ${fresh}` : ` ${outcome.freshBecause} ${fresh}`;
+}
+
 export function captureFrameTool(
   onCaptureFrame: CanvasToolSinks['onCaptureFrame'],
   onEvaluateInFrame: CanvasToolSinks['onEvaluateInFrame'],
   covers = true,
+  inProjectChat = true,
 ): CaptureFrameTool {
   return tool(
     CAPTURE_FRAME_TOOL_NAME,
@@ -1367,14 +1410,19 @@ export function captureFrameTool(
       'A frame on any other Page is not loaded, so Onlook instead loads that frame’s saved ' +
       'URL again, out of sight, at the frame’s saved size and screenshots that: a fresh page, not ' +
       'the state the frame was left in, with the user’s Page and canvas untouched, and ' +
-      'setup_script, read_frame and evaluate_in_frame unavailable there. Use it for ' +
+      `${inProjectChat ? 'setup_script, ' : ''}read_frame and evaluate_in_frame unavailable there. When Onlook's window ` +
+      'is minimized, hidden or covered, or the frame’s Project tab is behind another tab, nothing there is drawn, so ' +
+      'Onlook takes the same fresh screenshot and says why. Use it for ' +
       'layout, spacing, overflow and visual regressions — things the DOM will not tell you. ' +
       'Captures whatever page the ' +
-      'frame shows: your dev server, a LAN or tailnet address, or an external site. When the ' +
-      'page needs to be in a state first, pass setup_script rather than calling ' +
-      'evaluate_in_frame before this, which works only on the Page the user is looking at: the ' +
-      'user sees one step instead of two.',
-    captureFrameSchema,
+      'frame shows: your dev server, a LAN or tailnet address, or an external site. ' +
+      (inProjectChat
+        ? 'When the page needs to be in a state first, pass setup_script rather than calling ' +
+          'evaluate_in_frame before this, which works only on the Page the user is looking at: the ' +
+          'user sees one step instead of two.'
+        : 'When the page needs to be in a state first, put it there with evaluate_in_frame, which ' +
+          'works only on the Page the user is looking at.'),
+    (inProjectChat ? captureFrameSchema : { frame_id: frameIdArg }) as typeof captureFrameSchema,
     async (args, extra) => {
       const setup =
         args.setup_script === undefined
@@ -1389,7 +1437,7 @@ export function captureFrameTool(
         ...(args.setup_script === undefined ? {} : { mode: 'live-only' as const }),
         ...(signal === undefined ? {} : { signal }),
       });
-      const shown = frameShownWords(outcome.shown, CLEAR_FRAME_QUOTE_TOOL_NAME, covers);
+      const shown = frameShownWords(outcome.shown, inProjectChat ? CLEAR_FRAME_QUOTE_TOOL_NAME : undefined, covers);
       const withShown = (text: string): string => (shown === undefined ? text : `${text} ${shown}`);
       const setupWords = setup === undefined
         ? ''
@@ -1402,7 +1450,7 @@ export function captureFrameTool(
           { type: 'image' as const, data: outcome.pngBase64, mimeType: 'image/png' },
           {
             type: 'text' as const,
-            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${outcome.source === 'fresh-page' ? ' Fresh load of the saved URL at the Frame’s saved dimensions, not its previous live state. The user’s Page and canvas did not move.' : ''}${setupWords}`),
+            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${freshWords(outcome)}${setupWords}`),
           },
         ],
       };

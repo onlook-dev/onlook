@@ -12,12 +12,14 @@ import {
   type NotWholeWhy,
 } from '@studio/events';
 import { onView } from '../ipc/bridge.js';
+import { tabDrawingFacts, type NotDrawingWhy } from './not-drawing.js';
 
 const CHECK_LIMIT_MS = 2_500;
 const STEP_LIMIT_MS = 1_000;
 const PAINT_LIMIT_MS = 400;
 export const PAINT_RETRY_MS = 17;
 export const MOVED_SHOOT_LIMIT_MS = 1_000;
+export const HIDDEN_SHOOT_LIMIT_MS = 1_000;
 
 export interface RevealFacts {
   viewMoved: boolean;
@@ -29,7 +31,10 @@ export interface RevealFacts {
   /** From the moved camera's answer to the last capture, and how many captures that took. */
   paintMs?: number;
   attempts?: number;
+  /** Captures under the moved view that threw because the compositor had not drawn it yet (ONL-3431). */
+  undrawnAttempts?: number;
   restore?: 'restored' | 'kept' | 'silent';
+  notDrawing?: NotDrawingWhy;
   /** How long the still picture covered the tab; 0 when none was held. */
   freezeMs?: number;
   moveAnsweredLate?: boolean;
@@ -39,7 +44,8 @@ export type RevealRefusal =
   | { kind: 'busy' }
   | { kind: 'late' }
   | { kind: 'stalled' }
-  | { kind: 'not-whole'; why: NotWholeWhy | 'hidden-tab' };
+  | { kind: 'not-whole'; why: NotWholeWhy | 'hidden-tab' }
+  | { kind: 'not-drawing' };
 
 /** `failed`: the tab is shown and Studio could not hold it still, so the view must not move. */
 export type TabFreeze = { state: 'held'; lift(): void } | { state: 'not-shown' } | { state: 'failed' };
@@ -52,6 +58,8 @@ export interface CaptureViewPort {
   freeze(): Promise<TabFreeze>;
   /** Runs a hidden tab's lifecycle once before a capture. */
   warm(): Promise<void>;
+  /** Main's answer, not the renderer's: whether a view the renderer reports hidden is still drawn (ONL-3479). */
+  drawsHidden(): boolean;
 }
 
 export interface CaptureViewDeps {
@@ -67,6 +75,16 @@ export interface CaptureViewOutcome<T> {
 }
 
 const STALLED = Symbol('stalled');
+
+/** The compositor has no frame yet for a view that just moved; a later frame usually has one (ONL-3431). */
+function isUndrawnSurface(error: unknown): boolean {
+  return error instanceof Error && error.message.includes('UnknownVizError');
+}
+
+/** Doubles from one frame, so a compositor that never draws costs a handful of captures, not one per frame (ONL-3431). */
+export function undrawnRetryMs(undrawnSoFar: number): number {
+  return PAINT_RETRY_MS * 2 ** Math.max(0, undrawnSoFar - 1);
+}
 
 const tails = new Map<number, Promise<void>>();
 let nextRequestId = 0;
@@ -111,6 +129,11 @@ export async function withCaptureView<T>(
   try {
     const checked = await port.ask({ requestId, frameId, step: 'check' }, CHECK_LIMIT_MS);
     if (checked?.state === 'busy') return { refusal: { kind: 'busy' } };
+    if ((checked?.state === 'in-place' || checked?.state === 'needs-move') && checked.geometry.hidden && !port.drawsHidden()) {
+      if (facts) facts.geometry = checked.geometry;
+      if (checked.state === 'needs-move') return { refusal: { kind: 'not-drawing' } };
+      return shootUndrawn(timed, judge, deps, facts);
+    }
     if (checked?.state !== 'needs-move') {
       if (facts && checked?.state === 'in-place') facts.geometry = checked.geometry;
       return { value: await timed() };
@@ -149,19 +172,46 @@ export async function withCaptureView<T>(
       shot.catch(() => undefined);
       return Promise.race([shot, deps.sleep(left).then((): typeof STALLED => STALLED)]);
     };
-    let value = await paint();
-    let attempts = 1;
-    let judged: Judged | typeof STALLED = value === STALLED ? STALLED : judge(value);
-    while (judged === 'short' && deps.now() - painting < PAINT_LIMIT_MS) {
-      await deps.sleep(PAINT_RETRY_MS);
-      value = await paint();
-      judged = value === STALLED ? STALLED : judge(value);
+    let undrawn = 0;
+    let attempts = 0;
+    let drawnAt: number | undefined;
+    const attempt = async (): Promise<{ shot: T | typeof STALLED } | { undrawn: unknown }> => {
       attempts += 1;
+      try {
+        const shot = await paint();
+        if (shot !== STALLED) drawnAt ??= deps.now();
+        return { shot };
+      } catch (error) {
+        if (!isUndrawnSurface(error)) throw error;
+        undrawn += 1;
+        return { undrawn: error };
+      }
+    };
+    const verdict = (tried: { shot: T | typeof STALLED } | { undrawn: unknown }): Judged | typeof STALLED | 'undrawn' =>
+      'undrawn' in tried ? 'undrawn' : tried.shot === STALLED ? STALLED : judge(tried.shot);
+    let tried: { shot: T | typeof STALLED } | { undrawn: unknown };
+    let judged: Judged | typeof STALLED | 'undrawn';
+    try {
+      tried = await attempt();
+      judged = verdict(tried);
+      const gap = (): number => (judged === 'undrawn' ? undrawnRetryMs(undrawn) : PAINT_RETRY_MS);
+      while (
+        (judged === 'short' && deps.now() - (drawnAt ?? painting) < PAINT_LIMIT_MS) ||
+        (judged === 'undrawn' && deps.now() - painting + gap() < MOVED_SHOOT_LIMIT_MS)
+      ) {
+        await deps.sleep(gap());
+        tried = await attempt();
+        judged = verdict(tried);
+      }
+    } finally {
+      if (facts) {
+        facts.paintMs = (facts.paintMs ?? 0) + Math.round(deps.now() - painting);
+        facts.attempts = (facts.attempts ?? 0) + attempts;
+        facts.undrawnAttempts = (facts.undrawnAttempts ?? 0) + undrawn;
+      }
     }
-    if (facts) {
-      facts.paintMs = (facts.paintMs ?? 0) + Math.round(deps.now() - painting);
-      facts.attempts = (facts.attempts ?? 0) + attempts;
-    }
+    if ('undrawn' in tried) throw tried.undrawn;
+    const value = tried.shot;
     if (value === STALLED) {
       if (facts) facts.stalledStep = 'capture';
       return { refusal: { kind: 'stalled' } };
@@ -178,6 +228,29 @@ export async function withCaptureView<T>(
     if (facts) facts.revealMs += Math.round(deps.now() - began - ((facts.captureMs ?? 0) - capturedBefore));
     release();
   }
+}
+
+/** A view Chromium is not drawing gets one bounded try: neither a later frame nor a retry will draw it (ONL-3479). */
+async function shootUndrawn<T>(
+  timed: () => Promise<T>,
+  judge: (value: T) => Judged,
+  deps: CaptureViewDeps,
+  facts: RevealFacts | undefined,
+): Promise<CaptureViewOutcome<T>> {
+  const shot = timed();
+  shot.catch(() => undefined);
+  let value: T | typeof STALLED;
+  try {
+    value = await Promise.race([shot, deps.sleep(HIDDEN_SHOOT_LIMIT_MS).then((): typeof STALLED => STALLED)]);
+  } catch (error) {
+    if (isUndrawnSurface(error)) return { refusal: { kind: 'not-drawing' } };
+    throw error;
+  }
+  if (value === STALLED) {
+    if (facts) facts.stalledStep = 'capture';
+    return { refusal: { kind: 'not-drawing' } };
+  }
+  return judge(value) === 'short' ? { refusal: { kind: 'not-drawing' } } : { value };
 }
 
 /** The rows of an image a capture painted past its surface repeat its top (ONL-3031). */
@@ -224,6 +297,10 @@ export function captureViewPort(host: WebContents): CaptureViewPort {
     freeze: () => tabFreezer?.(host.id) ?? Promise.resolve({ state: 'not-shown' }),
     warm: async () => {
       if (!host.isDestroyed()) await host.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true });
+    },
+    drawsHidden: () => {
+      const facts = tabDrawingFacts(host.id);
+      return facts?.hiddenViewsDraw === true && facts.tabShown;
     },
   };
 }

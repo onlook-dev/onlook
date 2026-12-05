@@ -1,4 +1,8 @@
 {
+  "canvas.follow.following": "正在跟随 {name}",
+  "canvas.follow.followingYourAgent": "正在跟随你的智能体",
+  "canvas.follow.follow": "跟随 {name}",
+  "canvas.follow.followYourAgent": "跟随你的智能体",
   "canvas.toolbar.label": "画布工具",
   "canvas.tools.label": "画布工具",
   "canvas.tool.select": "选择",
@@ -118,5 +122,6 @@
   "canvas.node.menu.moveToPage": "移到页面",
   "canvas.node.menu.delete": "删除",
   "canvas.reload.one": "已重新加载框架",
-  "canvas.reload.many": "已重新加载 {count} 个框架"
+  "canvas.reload.many": "已重新加载 {count} 个框架",
+  "canvas.agentEmote.yourAgent": "你的智能体"
 }

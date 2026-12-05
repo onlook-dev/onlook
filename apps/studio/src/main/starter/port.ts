@@ -1,4 +1,5 @@
 import { createServer } from 'node:net';
+import { probePort } from '../server/probe.js';
 import { StarterFailure } from './failure.js';
 
 // A range no framework defaults to, so the agent's own dev server never collides with the starter.
@@ -10,14 +11,42 @@ export function isFrameworkDefaultPort(port: number): boolean {
   return FRAMEWORK_DEFAULTS.has(port);
 }
 
-// The same address the starter binds; never throws.
-function isPortFree(port: number, host = '127.0.0.1'): Promise<boolean> {
+const heldPorts = new Map<number, object>();
+
+/** A port Onlook has handed to a server it is starting, until that server's owner releases it. */
+export function holdPort(port: number, owner: object): boolean {
+  const held = heldPorts.get(port);
+  if (held !== undefined && held !== owner) return false;
+  heldPorts.set(port, owner);
+  return true;
+}
+
+export function releasePort(port: number, owner: object): void {
+  if (heldPorts.get(port) === owner) heldPorts.delete(port);
+}
+
+export function releasePorts(owner: object): void {
+  for (const [port, held] of heldPorts) if (held === owner) heldPorts.delete(port);
+}
+
+export function isPortHeld(port: number): boolean {
+  return heldPorts.has(port);
+}
+
+function bindsOnLoopback(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer();
     server.unref();
     server.once('error', () => resolve(false));
-    server.listen(port, host, () => server.close(() => resolve(true)));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
   });
+}
+
+/** macOS lets 127.0.0.1 bind while another server listens on [::1], so a bind alone is not proof. */
+export async function isPortFree(port: number): Promise<boolean> {
+  if (isPortHeld(port)) return false;
+  if (await probePort(port, { timeoutMs: 300 })) return false;
+  return bindsOnLoopback(port);
 }
 
 export async function pickStarterPort(

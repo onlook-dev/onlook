@@ -91,11 +91,14 @@ import { appViewPreferences } from './window/preferences.js';
 import { registerTelemetryHandlers } from './telemetry/ipc.js';
 import { broadcastToRenderers } from './tabs/broadcast.js';
 import { createTabHost, tabHost, type TabHost } from './tabs/host.js';
+import { startOutsideAgentServer } from './mcp/index.js';
+import { registerAgentAppHandlers } from './mcp/agent-app-host.js';
 import { browserSessionPath } from './state/browser.js';
 import { isMac } from './env/platform.js';
 import { gpuSwitch } from './env/gpu.js';
 import { gpuTelemetry } from './telemetry/gpu.js';
 import { devSwitches, rendererDevServerUrl } from './env/dev-switches.js';
+import { headlessChromiumSwitches } from './env/headless.js';
 
 // Read before anything async, so `startup_ms` is what a user waits for.
 const processStartedAt = performance.timeOrigin;
@@ -124,10 +127,7 @@ const requestedGpuSwitch = gpuSwitch(process.platform, process.arch, app.running
 if (requestedGpuSwitch !== undefined) app.commandLine.appendSwitch(requestedGpuSwitch);
 
 // Chromium throttles a never-shown window's renderers until `executeJavaScript` stops answering and a frame capture never settles; Playwright's launcher passes these, a hand-run one does not (ONL-2374, ONL-2311).
-if (devSwitches.agentHeadless !== undefined) {
-  app.commandLine.appendSwitch('disable-renderer-backgrounding');
-  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
-}
+for (const name of headlessChromiumSwitches(devSwitches.agentHeadless, devSwitches.backgrounding)) app.commandLine.appendSwitch(name);
 
 // State stays under 'Onlook Studio' though the app presents as 'Onlook': the derived path is one v1 may own (ONL-2132). `scripts/reset-identity.ts` mirrors this pin.
 if (!app.commandLine.hasSwitch('user-data-dir')) {
@@ -434,6 +434,7 @@ void app.whenReady().then(() => {
   registerGithubImportHandlers();
   // The handlers the renderer asks at mount register before the window: a later registration races a fast load.
   registerOnboardingHandlers({ onCompleted: () => noteLaunchChecks() });
+  registerAgentAppHandlers();
   registerIdentityHandlers();
   registerOnlookHandlers();
   registerLocationHandlers();
@@ -512,6 +513,7 @@ void app.whenReady().then(() => {
   noteLaunchChecks();
   installFramePolicies();
   registerFrameHandlers();
+  void startOutsideAgentServer().catch((error: unknown) => bootLog.error('mcp server did not start', { error: error instanceof Error ? error.message : 'unknown' }));
   // Before the menu, which reads its state synchronously; the other order leaves Check for Updates enabled and doing nothing.
   initAutoUpdater();
   // Before the window: replacing Electron's stock menu is what restores ⌘C/⌘V (`menu/index.ts`).

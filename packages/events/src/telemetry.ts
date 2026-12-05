@@ -396,6 +396,21 @@ export interface RendererTelemetryEventMap {
   discover_cta_resolved: {
     outcome: DiscoverCtaOutcome;
   };
+
+  /** Once per card becoming visible; like the discover card's, it names no project (ONL-3480). */
+  agent_setup_card_shown: Record<string, never>;
+
+  agent_setup_card_resolved: {
+    outcome: AgentSetupCardOutcome;
+  };
+
+  /** The app is the one the person picked in Onlook, which can differ from the name it connects with; no config path or file text ships (ONL-3472). */
+  outside_agent_setup_step: {
+    step: OutsideAgentSetupStep;
+    entry_point: OutsideAgentSetupEntryPoint;
+    client_kind?: OutsideAgentClientKind;
+    error_class?: OutsideAgentSetupError;
+  };
 }
 
 export const PREVIEW_RECOVERY_ACTIONS = ['ask-agent', 'restart', 'start', 'try-again', 'back'] as const;
@@ -442,8 +457,8 @@ export type CanvasPageMethod = (typeof RENDERER_PAGE_METHODS)[number] | 'agent';
 export const RENDERER_PAGE_CREATE_METHODS = ['plus'] as const;
 export type CanvasPageCreateMethod = (typeof RENDERER_PAGE_CREATE_METHODS)[number] | 'agent';
 
-/** `created` is the page the plus just made; `vacated` is the switch a delete or a divider rename forces, where no gesture named a destination. */
-export const CANVAS_PAGE_SWITCH_METHODS = ['click', 'keyboard', 'link', 'created', 'vacated', 'history'] as const;
+/** `created` is the page the plus just made; `vacated` is the switch a delete or a divider rename forces, where no gesture named a destination; `follow` takes a following person to the page an outside agent's cursor moved to. */
+export const CANVAS_PAGE_SWITCH_METHODS = ['click', 'keyboard', 'link', 'created', 'vacated', 'history', 'follow'] as const;
 export type CanvasPageSwitchMethod = (typeof CANVAS_PAGE_SWITCH_METHODS)[number];
 
 export const RENDERER_PAGE_MOVE_METHODS = ['menu'] as const;
@@ -496,6 +511,23 @@ export type GitPillOutcome = (typeof GIT_PILL_OUTCOMES)[number];
 /** `starred` is the press that opened the repository, which reports no outcome of its own (ONL-2443). */
 export const DISCOVER_CTA_OUTCOMES = ['starred', 'dismissed'] as const;
 export type DiscoverCtaOutcome = (typeof DISCOVER_CTA_OUTCOMES)[number];
+
+export const AGENT_SETUP_CARD_OUTCOMES = ['opened', 'dismissed'] as const;
+export type AgentSetupCardOutcome = (typeof AGENT_SETUP_CARD_OUTCOMES)[number];
+
+/** The agent apps Onlook tells apart: Antigravity and Gemini CLI are both `gemini` (ONL-3465). */
+export const OUTSIDE_AGENT_CLIENT_KINDS = ['claude-code', 'codex', 'claude-desktop', 'gemini', 'other'] as const;
+export type OutsideAgentClientKind = (typeof OUTSIDE_AGENT_CLIENT_KINDS)[number];
+
+/** `connected` is Onlook seeing the chosen app connect while setup is open; `prompt_copied` hands setup to the person's own agent (ONL-3472). */
+export const OUTSIDE_AGENT_SETUP_STEPS = ['opened', 'client_chosen', 'config_written', 'config_failed', 'prompt_copied', 'connected', 'closed'] as const;
+export type OutsideAgentSetupStep = (typeof OUTSIDE_AGENT_SETUP_STEPS)[number];
+
+export const OUTSIDE_AGENT_SETUP_ENTRY_POINTS = ['onboarding', 'projects', 'settings'] as const;
+export type OutsideAgentSetupEntryPoint = (typeof OUTSIDE_AGENT_SETUP_ENTRY_POINTS)[number];
+
+export const OUTSIDE_AGENT_SETUP_ERRORS = ['permission', 'not_installed', 'unreadable_config', 'other'] as const;
+export type OutsideAgentSetupError = (typeof OUTSIDE_AGENT_SETUP_ERRORS)[number];
 
 export const ARTIFACT_EXPORT_BATCH_OUTCOMES = ['saved', 'cancelled', 'refused', 'closed', 'failed'] as const;
 export type ArtifactExportBatchOutcome = (typeof ARTIFACT_EXPORT_BATCH_OUTCOMES)[number];

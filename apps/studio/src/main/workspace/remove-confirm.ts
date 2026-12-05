@@ -1,12 +1,13 @@
 import type { WorkspaceOrigin } from '@studio/events';
 
-type RemoveConfirmVariant = 'imported' | 'held-last' | 'held-sibling';
+type RemoveConfirmVariant = 'imported' | 'held-last' | 'held-sibling' | 'in-place';
 
 export interface RemoveConfirmFacts {
   origin: WorkspaceOrigin;
   missing: boolean;
   /** The last project of its repo group, which is the only one allowed to take a held group's bucket. */
   lastInGroup: boolean;
+  inPlace?: boolean;
 }
 
 export interface RemoveConfirm {
@@ -19,15 +20,18 @@ type WorkspaceRemoveConfirmVariant = 'imported' | 'held';
 
 export interface WorkspaceRemoveConfirmFacts {
   origins: readonly WorkspaceOrigin[];
-  /** How many of the group's projects still have a folder on disk. */
+  /** How many of the group's projects still have a folder on disk that Remove deletes. */
   present: number;
   count: number;
+  /** How many are shown in place, whose folders Remove leaves. */
+  inPlace?: number;
 }
 
 export interface WorkspaceRemoveConfirm {
   variant: WorkspaceRemoveConfirmVariant;
   deletesFolder: boolean;
   warnsUncommitted: boolean;
+  keepsFolders: boolean;
   count: number;
 }
 
@@ -40,12 +44,14 @@ export function workspaceRemoveConfirmFor(
     variant: held ? 'held' : 'imported',
     deletesFolder: facts.present > 0,
     warnsUncommitted: facts.present > 0,
+    keepsFolders: (facts.inPlace ?? 0) > 0,
     count: facts.count,
   };
 }
 
 // `held-sibling` promises no surviving branch: a held branch lives in Studio's own repo and goes with the group's last project (ONL-2315).
 export function removeConfirmFor(facts: RemoveConfirmFacts): RemoveConfirm {
+  if (facts.inPlace === true) return { variant: 'in-place', deletesFolder: false, warnsUncommitted: false };
   const held = facts.origin === 'blank' || facts.origin === 'copied';
   const variant: RemoveConfirmVariant = !held
     ? 'imported'

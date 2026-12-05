@@ -97,6 +97,14 @@ describe('normalizeProjectName and renameTargetFor', () => {
     expect(normalizeProjectName('\n\t ')).toBe('');
   });
 
+  it('keeps a colon and a dash in a name the agent renames a Project to, cutting only at the fourth word', () => {
+    expect(normalizeProjectName('Re: Pricing')).toBe('Re: Pricing');
+    expect(normalizeProjectName('Q3: Launch Plan')).toBe('Q3: Launch Plan');
+    expect(normalizeProjectName('Part 2: Checkout')).toBe('Part 2: Checkout');
+    expect(normalizeProjectName('Daylight — a sunrise page')).toBe('Daylight — a');
+    expect(normalizeProjectName('Mid-Century Modern')).toBe('Mid-Century Modern');
+  });
+
   it('keeps the current handle — the ladder and the blank handle alike — and slugs the name', () => {
     expect(renameTargetFor('ldavinci/teal-skylark', 'Pricing Page')).toBe('ldavinci/pricing-page');
     expect(renameTargetFor('onlook/teal-skylark', 'Pricing Page')).toBe('onlook/pricing-page');
@@ -245,5 +253,23 @@ describe('renameProjectByUser', () => {
     expect(knownProject(worktree)?.displayName).toBe('Pricing Page');
     expect(knownProject(worktree)?.displayNameSource).toBe('user');
     expect(labelRefreshes).toBe(1);
+  });
+});
+
+describe('renaming a Project shown in place (ONL-3462)', () => {
+  it("changes only the name on screen, never the person's branch", async () => {
+    const { worktree } = await project('in-place-name', { placement: 'in-place', branchName: 'main' });
+    const branches: string[] = [];
+    const deps: RenameDeps = {
+      renameBranch: async (_path, target) => {
+        branches.push(target);
+        return { ok: true, branch: target, moved: true };
+      },
+      capture: () => undefined,
+    };
+    const outcome = await renameProjectByAgent(worktree, 'Landing page', deps);
+    expect(outcome).toMatchObject({ ok: true, name: 'Landing page', branchName: 'main' });
+    expect(branches).toEqual([]);
+    expect(knownProject(worktree)?.branchName).toBe('main');
   });
 });

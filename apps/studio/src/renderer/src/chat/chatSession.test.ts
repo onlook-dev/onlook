@@ -337,6 +337,16 @@ describe('agent switch', () => {
     expect(did).toEqual(['command codex menu', 'refused']);
   });
 
+  test("in the person's own folder a switch to Codex asks main nothing, opens no setup and says why, and Claude is still asked for (ONL-3462)", () => {
+    const { chat, now, did } = open();
+    const here = { onlyClaudeHere: true, refusedHere: () => { did.push('refusedHere'); } };
+    chat.switchTo('codex', true, undefined, true, asking(did, new Promise(() => {}), here));
+    chat.switchTo('codex', false, undefined, true, asking(did, new Promise(() => {}), here));
+    expect(now().switch).toBe('idle');
+    chat.switchTo('claude', true, undefined, true, asking(did, new Promise(() => {}), here));
+    expect(did).toEqual(['refusedHere', 'refusedHere', 'command claude menu']);
+  });
+
   test('a second ask, an ask while busy, and an agent that is not ready ask main nothing', () => {
     const { chat, now, did } = open();
     chat.switchTo('codex', true, undefined, true, asking(did, new Promise(() => {}), { facts: { current: { workspacePath: '/project', busy: true } } }));

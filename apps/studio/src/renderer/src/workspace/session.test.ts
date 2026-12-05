@@ -20,7 +20,7 @@ import {
   resetProjectSessionForTests,
   restoreOutgoing,
 } from './session.js';
-import { sessionCovered, useWorkspaceStore } from './store.js';
+import { isInPlaceNow, sessionCovered, useWorkspaceStore } from './store.js';
 
 const workspaceAt = (name: string): WorkspaceCreated => ({
   workspacePath: `/ws/${name}`,
@@ -329,6 +329,21 @@ describe('opening a project', () => {
     main.primes[0]!.settle();
     expect(await opened).toEqual({ kind: 'ready', workspace: A });
     expect(main.steps).toEqual(['clear frames', 'clear code', 'prime']);
+  });
+});
+
+describe('a Project shown in place (ONL-3462)', () => {
+  const own: WorkspaceCreated = { ...workspaceAt('own'), placement: 'in-place' };
+
+  it('reads as in place once main hands it over, opened or restored', async () => {
+    await settleOpen(own);
+    expect(isInPlaceNow()).toBe(true);
+    closeProject();
+    await settleOpen(A);
+    expect(isInPlaceNow()).toBe(false);
+    closeProject();
+    await settleOpen(own, true);
+    expect(isInPlaceNow()).toBe(true);
   });
 });
 

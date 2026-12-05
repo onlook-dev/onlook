@@ -6578,6 +6578,35 @@ THE SOFTWARE.
 
 
 ========================================================================
+lottie-web@5.12.2
+License: MIT
+Review: permissive
+Source: https://registry.npmjs.org/lottie-web/5.12.2
+
+--- LICENSE.md ---
+The MIT License (MIT)
+
+Copyright (c) 2015 Bodymovin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+========================================================================
 math-intrinsics@1.1.0
 License: MIT
 Review: permissive
@@ -6993,6 +7022,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS
 IN THE SOFTWARE.
+
+
+========================================================================
+noto-emoji-animation@sha256-2d5db4bc9e75b025
+License: CC-BY-4.0
+Review: custom-or-compound-review
+Source: https://googlefonts.github.io/noto-emoji-animation/
+
+--- CREDITS.txt ---
+Animated Noto Emoji by Google, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Unmodified Lottie files from https://googlefonts.github.io/noto-emoji-animation/
 
 
 ========================================================================

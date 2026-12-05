@@ -1,9 +1,11 @@
+import { realpathSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, spyOn } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { createWorkActivity } from '../background-work/activity.js';
 import { StarterFailure } from './failure.js';
+import { isPortHeld } from './port.js';
 import { createStarterRunner, type StarterChildLike, type StarterRunnerDeps } from './runner.js';
 import { writeScaffold } from './scaffold.js';
 
@@ -98,5 +100,76 @@ it('negotiates the longer heartbeat expiry before the background gap and release
   } finally {
     runner.dispose();
     timer.mockRestore();
+  }
+});
+
+it('holds the port a starter runs on until it exits', async () => {
+  const root = makeStateRoot({ name: 'starter-held-port' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const child = deadChild(() => undefined);
+  const runner = createStarterRunner({ fork: () => child, env: async () => ({}), pickPort: async () => 4717 });
+  try {
+    const spawning = runner.spawn(root).catch(() => undefined);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    expect(isPortHeld(4717)).toBe(true);
+    child.emit('exit', 1);
+    await spawning;
+    expect(isPortHeld(4717)).toBe(false);
+  } finally {
+    runner.dispose();
+  }
+});
+
+it("serves a folder shown in place from Studio's own server file, refusing one with neither (ONL-3462)", async () => {
+  const root = makeStateRoot({ name: 'starter-plain-folder' });
+  const forked: { modulePath: string; cwd: string }[] = [];
+  const child = deadChild(() => undefined);
+  const runner = (servedFromOutside: boolean) => createStarterRunner({
+    fork: (modulePath, options) => { forked.push({ modulePath, cwd: options.cwd }); return child; },
+    env: async () => ({}),
+    pickPort: async () => 4000,
+    modulePath: () => '/studio/starter/server.mjs',
+    servedFromOutside: () => servedFromOutside,
+  });
+
+  const refusing = runner(false);
+  expect(String(await refusing.spawn(root).catch((error: unknown) => error))).toContain('no server.mjs');
+  refusing.dispose();
+
+  const serving = runner(true);
+  const spawning = serving.spawn(root).catch(() => undefined);
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+  child.emit('exit', 1);
+  await spawning;
+  serving.dispose();
+  expect(forked).toEqual([{ modulePath: '/studio/starter/server.mjs', cwd: realpathSync(root) }]);
+});
+
+it('two starts for one folder at once run one server and answer with its port', async () => {
+  const root = makeStateRoot({ name: 'starter-concurrent' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const children: (EventEmitter & StarterChildLike & { stdout: PassThrough })[] = [];
+  const runner = createStarterRunner({
+    fork: () => {
+      const child = Object.assign(new EventEmitter(), {
+        pid: undefined, stdout: new PassThrough(), stderr: new PassThrough(),
+        postMessage() {},
+        kill() { queueMicrotask(() => child.emit('exit', 0)); return true; },
+      });
+      children.push(child);
+      return child;
+    },
+    env: async () => ({}),
+    pickPort: async () => 4000 + children.length,
+  });
+  try {
+    const first = runner.spawn(root);
+    const second = runner.spawn(root);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    for (const child of children) child.stdout.write('starter ready http://127.0.0.1:4000\n');
+    expect(await Promise.all([first, second])).toEqual([4000, 4000]);
+    expect(children).toHaveLength(1);
+  } finally {
+    runner.dispose();
   }
 });
