@@ -354,7 +354,7 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
     await visit(home);
     jest.advanceTimersByTime(1_000);
     host.activate(cold.tab.id);
-    expect(cold.captures()).toBe(firstCapture + 2);
+    expect(cold.captures()).toBe(firstCapture + 1);
     expect(host.visibleId).toBe(home.tab.id);
 
     jest.advanceTimersByTime(2_000);

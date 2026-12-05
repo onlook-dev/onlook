@@ -16,6 +16,7 @@ export interface TabPaintGate {
   restart(): void;
   recapture(): void;
   cancel(): void;
+  deadline(owner: object, timeoutMs: number, elapsed: () => void): () => void;
 }
 
 export type TabCaptureResult = 'empty' | 'painted' | 'rejected';
@@ -24,17 +25,18 @@ export interface TabPaintGateDeps {
   contents: TabPaintSource;
   painted: () => void;
   failed: () => void;
-  timeoutMs?: number;
+  timeoutMs?: number | null;
   captured?: (result: TabCaptureResult) => void;
 }
 
 export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_PAINT_TIMEOUT_MS, captured }: TabPaintGateDeps): TabPaintGate {
-  let stopped = false;
-  let pending = false;
+  let phase: 'idle' | 'pending' | 'overdue' | 'overdue-pending' | 'cancelled' = 'idle';
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
-  let timedOut = false;
+  const deadlines = new Map<object, { at: number; elapsed: () => void }>();
+  const defaultOwner = {};
+  const cancelled = (): boolean => phase === 'cancelled';
   // ⚠️ Transitions only: a gate that never paints retries every 150ms, and the trace behind this is a synchronous disk write (ONL-3153).
   let reported: TabCaptureResult | undefined;
   const report = (result: TabCaptureResult): void => {
@@ -44,61 +46,82 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
   };
   const invalidate = (): void => {
     generation += 1;
-    pending = false;
+    phase = phase === 'overdue' || phase === 'overdue-pending' ? 'overdue' : phase === 'cancelled' ? 'cancelled' : 'idle';
     reported = undefined;
     clearTimeout(retry);
   };
-  const fail = (): void => {
-    if (stopped || contents.isDestroyed()) return;
-    timedOut = true;
-    clearTimeout(retry);
-    failed();
-  };
-  const restart = (): void => {
-    if (stopped) return;
-    invalidate();
+  const armDeadline = (): void => {
     clearTimeout(timer);
-    timedOut = false;
-    timer = setTimeout(fail, timeoutMs);
+    if (phase === 'cancelled' || deadlines.size === 0) return;
+    const next = Math.min(...[...deadlines.values()].map(deadline => deadline.at));
+    timer = setTimeout(() => {
+      if (phase === 'cancelled' || contents.isDestroyed()) return;
+      const due = [...deadlines].filter(([, deadline]) => deadline.at <= Date.now());
+      for (const [owner, deadline] of due) {
+        if (cancelled()) break;
+        if (deadlines.get(owner) !== deadline) continue;
+        deadlines.delete(owner);
+        if (deadlines.size === 0) {
+          phase = phase === 'pending' ? 'overdue-pending' : 'overdue';
+          clearTimeout(retry);
+        }
+        deadline.elapsed();
+      }
+      armDeadline();
+    }, Math.max(0, next - Date.now()));
     timer.unref?.();
   };
-  const cancel = (): void => {
-    stopped = true;
+  const deadline = (owner: object, delayMs: number, elapsed: () => void): (() => void) => {
+    if (phase === 'cancelled') return () => {};
+    deadlines.set(owner, { at: Date.now() + delayMs, elapsed });
+    if (phase === 'overdue') phase = 'idle';
+    else if (phase === 'overdue-pending') phase = 'pending';
+    armDeadline();
+    return () => { deadlines.delete(owner); armDeadline(); };
+  };
+  const restart = (): void => {
+    if (phase === 'cancelled') return;
     invalidate();
+    if (timeoutMs !== null) deadline(defaultOwner, timeoutMs, failed);
+  };
+  const cancel = (): void => {
+    phase = 'cancelled';
+    invalidate();
+    deadlines.clear();
     clearTimeout(timer);
   };
   const presented = (): void => {
-    if (stopped || contents.isDestroyed()) return;
+    if (phase === 'cancelled' || contents.isDestroyed()) return;
     cancel();
     painted();
   };
   const request = (): void => {
-    if (stopped || pending || contents.isDestroyed()) return;
+    if (phase === 'cancelled' || phase === 'pending' || phase === 'overdue-pending' || contents.isDestroyed()) return;
     clearTimeout(retry);
-    pending = true;
+    phase = phase === 'overdue' ? 'overdue-pending' : 'pending';
     const requested = generation;
     void contents.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true, stayAwake: true }).then(image => {
-      if (stopped || requested !== generation || contents.isDestroyed()) return;
-      pending = false;
+      if (phase === 'cancelled' || requested !== generation || contents.isDestroyed()) return;
+      phase = phase === 'overdue-pending' ? 'overdue' : 'idle';
       const empty = image.isEmpty();
       report(empty ? 'empty' : 'painted');
       if (empty) retryCapture();
       else presented();
     }, () => {
-      if (stopped || requested !== generation || contents.isDestroyed()) return;
-      pending = false;
+      if (phase === 'cancelled' || requested !== generation || contents.isDestroyed()) return;
+      phase = phase === 'overdue-pending' ? 'overdue' : 'idle';
       report('rejected');
       retryCapture();
     });
   };
   const retryCapture = (): void => {
-    if (!timedOut) retry = setTimeout(request, CAPTURE_RETRY_MS);
+    if (phase !== 'overdue' && phase !== 'cancelled') retry = setTimeout(request, CAPTURE_RETRY_MS);
   };
   const recapture = (): void => {
-    if (stopped) return;
+    if (phase === 'cancelled') return;
     invalidate();
     request();
   };
   restart();
-  return { request, presented, restart, recapture, cancel };
+  return { request, presented, restart, recapture, cancel, deadline };
 }

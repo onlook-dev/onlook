@@ -66,7 +66,7 @@ function restorationHost({ productionMemory = false }: { productionMemory?: bool
   const windowDestroyed = mock(() => false);
   const host = seatedTabs({
     tabs: new Map(), order: [], activeId: 'home',
-    window: { isDestroyed: windowDestroyed },
+    window: Object.assign(new EventEmitter(), { isDestroyed: windowDestroyed }),
     newView, teardown, present: mock(), requestFirstPaint: mock(), expand: mock(),
     broadcastTabs: mock(), persistWindows: mock(), followSettingsRequest: mock(),
     pushOnScreen: mock(), noteActiveProjectShown: mock(),

@@ -1,10 +1,9 @@
 import { app, type WebContents, type WebContentsView } from 'electron';
-import { IPC_EMIT, IPC_SEND, type ChromeSlotsPush, type TabAssignment } from '@studio/events';
+import { IPC_EMIT, type ChromeSlotsPush, type TabAssignment } from '@studio/events';
 import type { TabFreeze } from '../canvas/capture-view.js';
 import { hasOnlookSession } from '../cloud/access.js';
 import { readSmallExistingCanvasDoc } from '../canvas/fs-backend.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
-import { onView, onceView } from '../ipc/bridge.js';
 import { showTelemetryRenderer } from '../telemetry/index.js';
 import { projectCreations } from '../workspace/create-project.js';
 import { knownProject } from '../workspace/store.js';
@@ -12,7 +11,8 @@ import { assignmentFor } from './assignment.js';
 import type { TabBook } from './book.js';
 import { birthFacts, loadTab } from './load.js';
 import { logger } from './log.js';
-import { createTabPaintGate, TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS, type TabCaptureResult, type TabPaintGate } from './paint.js';
+import { TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS, type TabCaptureResult } from './paint.js';
+import { ViewFrameWait, type FrameLease, type FrameObservation } from './frame-wait.js';
 import { awaitsFirstPaint, hasFrameToShow, isWatched, PresentationMachine, type PresentationEvent, type Verdict } from './presentation-machine.js';
 import { PREWARM_GAP_MS, PREWARM_READY_TIMEOUT_MS, prewarmQueue } from './prewarm.js';
 import { presentationStep } from './reveal.js';
@@ -28,9 +28,7 @@ import { frameFor } from './view-frame.js';
 type Pressed = Owned<'presentationStartedAt'>;
 
 /** `cancel` retires a paint wait silently; `giveUp` first reports the Tab that never painted (ONL-3121). */
-interface TabPaintWait extends TabPaintGate {
-  giveUp(): void;
-}
+type TabPaintWait = FrameLease;
 
 /** Every step a press takes to the screen, so a stall names itself in the log (ONL-3153). */
 type PresentationTransition =
@@ -44,9 +42,6 @@ interface WatchRig {
   readonly view: WebContentsView;
   readonly contents: WebContents;
   readonly paint: TabPaintWait;
-  readonly unhearReady: () => void;
-  readonly navigating: (event: unknown, url: string, isInPlace: boolean, isMainFrame: boolean) => void;
-  readonly gone: () => void;
 }
 
 /** What the cover in force holds: the two views, the incoming Tab's paint wait and its listeners. A watch behind a Tab already on screen has no outgoing view left to hold. */
@@ -57,8 +52,6 @@ interface CoverRig {
   readonly outgoingContents: WebContents | undefined;
   readonly incoming: WebContents;
   readonly paint: TabPaintWait;
-  readonly unhearPresented: () => void;
-  readonly unhearReady: () => void;
 }
 
 /** What a background warm holds: how to stop its frame wait, and how to hand the queue's turn on. */
@@ -88,6 +81,7 @@ export class TabPresentation {
   private deadlineTimer: ReturnType<typeof setTimeout> | undefined;
   private readonly watches = new WeakMap<Tab, WatchRig>();
   private readonly warms = new WeakMap<Tab, WarmRig>();
+  private readonly frameWaits = new WeakMap<WebContentsView, ViewFrameWait>();
   private restoring: { tab: Tab; contents: WebContents; baselineKb: number } | undefined;
   private restoreTimer: ReturnType<typeof setTimeout> | undefined;
   private restoreAttempted = false;
@@ -185,9 +179,20 @@ export class TabPresentation {
     if (watched) this.views.scheduleSpare();
   }
 
-  private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut?: () => void): TabPaintWait {
+  private frameWait(tab: Tab): ViewFrameWait {
+    const view = tab.view!;
+    let wait = this.frameWaits.get(view);
+    if (wait === undefined) {
+      wait = new ViewFrameWait(view, this.window.window, result => this.tracePresentation(tab, `capture-${result}`));
+      this.frameWaits.set(view, wait);
+    }
+    return wait;
+  }
+
+  private waitForTabPaint(tab: Tab, painted: () => void, first?: Pick<FrameObservation, 'ready' | 'navigated' | 'gone' | 'overdue'>): TabPaintWait {
+    const view = tab.view!;
     const failed = (): void => {
-      if (hasFrameToShow(tab)) return;
+      if (tab.view !== view || frameFor(view).drawable) return;
       if (tab.health === undefined) {
         this.dispatch({ type: 'paint-failed', tab });
         this.views.setHealth(tab, 'failed');
@@ -195,12 +200,10 @@ export class TabPresentation {
       }
     };
     const timeoutMs = awaitsFirstPaint(tab) ? TAB_FIRST_PAINT_TIMEOUT_MS : TAB_PAINT_TIMEOUT_MS;
-    const deadline = timedOut === undefined ? undefined : unrefTimer(timedOut, timeoutMs);
-    const gate = createTabPaintGate({
-      contents,
+    const lease = this.frameWait(tab).ensure(first === undefined ? 'presentation' : 'first', {
       painted: () => {
-        cancel();
-        const paintFailed = tab.view !== undefined && frameFor(tab.view).failed;
+        if (tab.view !== view) return;
+        const paintFailed = frameFor(view).failed;
         this.dispatch({ type: 'frame-drawn', tab });
         if (paintFailed) {
           if (tab.health === 'failed') {
@@ -212,27 +215,10 @@ export class TabPresentation {
       },
       failed,
       timeoutMs,
-      captured: (result) => this.tracePresentation(tab, `capture-${result}`),
+      loaded: () => { if (frameFor(view).failed) failed(); },
+      ...(first ?? { ready: () => lease.request() }),
     });
-    const navigating = (_event: unknown, _url: string, _isInPlace: boolean, isMainFrame: boolean): void => {
-      if (isMainFrame) gate.restart();
-    };
-    const loaded = (): void => {
-      if (tab.view !== undefined && frameFor(tab.view).failed) failed();
-    };
-    const cancel = (): void => {
-      gate.cancel();
-      clearTimeout(deadline);
-      contents.removeListener('did-start-navigation', navigating);
-      contents.removeListener('did-finish-load', loaded);
-      contents.removeListener('destroyed', cancel);
-      this.window.window.removeListener('closed', cancel);
-    };
-    contents.on('did-start-navigation', navigating);
-    contents.on('did-finish-load', loaded);
-    contents.once('destroyed', cancel);
-    this.window.window.once('closed', cancel);
-    return { ...gate, cancel, giveUp: () => { failed(); cancel(); } };
+    return lease;
   }
 
   private reveal(tab: Tab): void {
@@ -262,15 +248,13 @@ export class TabPresentation {
     showTelemetryRenderer(outgoingContents.id);
     const incoming = tab.view.webContents;
     const run = this.machine.nextRun();
-    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
+    const paint = this.waitForTabPaint(tab, () => this.coverPainted(run));
     const requestPaint = (): void => {
       if (this.dispatch({ type: 'cover-frame-due', run }) !== 'stale') paint.request();
     };
     this.dispatch({ type: 'cover-raised', tabId: tab.id, run });
     this.coverRig = {
       run, tab, outgoing, outgoingContents, incoming, paint,
-      unhearPresented: onceView(incoming, IPC_SEND.tabPresented, paint.presented),
-      unhearReady: onView(incoming, IPC_SEND.uiReady, requestPaint),
     };
     requestPaint();
   }
@@ -282,14 +266,12 @@ export class TabPresentation {
     const run = this.machine.nextRun();
     // A press that landed while this one went on screen owns the cover, and this watch is refused with it.
     if (this.dispatch({ type: 'cover-behind', tabId: tab.id, run }) !== 'moved') return;
-    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
+    const paint = this.waitForTabPaint(tab, () => this.coverPainted(run));
     const requestPaint = (): void => {
       if (this.dispatch({ type: 'cover-frame-due', run }) !== 'stale') paint.request();
     };
     this.coverRig = {
       run, tab, outgoing: undefined, outgoingContents: undefined, incoming, paint,
-      unhearPresented: onceView(incoming, IPC_SEND.tabPresented, paint.presented),
-      unhearReady: onView(incoming, IPC_SEND.uiReady, requestPaint),
     };
     requestPaint();
   }
@@ -317,8 +299,6 @@ export class TabPresentation {
 
   private retireCover(rig: CoverRig): void {
     rig.paint.cancel();
-    if (!rig.incoming.isDestroyed()) rig.unhearPresented();
-    if (!rig.incoming.isDestroyed()) rig.unhearReady();
     this.coverRig = undefined;
   }
 
@@ -349,7 +329,6 @@ export class TabPresentation {
       if (phase === undefined || phase.kind === 'held' || !frameFor(rig.view).ready || phase.run !== rig.run) return;
       rig.paint.restart();
       rig.paint.request();
-      if (this.coverRig?.tab === tab) this.coverRig.paint.recapture();
       return;
     }
     const cover = this.coverRig;
@@ -362,21 +341,17 @@ export class TabPresentation {
   revealWhenPainted(tab: Tab, view: WebContentsView): void {
     const contents = view.webContents;
     const run = this.machine.nextRun();
-    const paint = this.waitForTabPaint(tab, contents, () => this.firstPainted(rig), () => this.firstPaintOverdue(rig));
+    const paint = this.waitForTabPaint(tab, () => this.firstPainted(rig), {
+      ready: () => this.watchedViewReady(rig),
+      navigated: () => { this.dispatch({ type: 'navigated', tab, run }); },
+      gone: () => this.watchedViewGone(rig),
+      overdue: () => this.firstPaintOverdue(rig),
+    });
     this.dispatch({ type: 'watch-started', tab, run });
     const rig: WatchRig = {
       run, tab, view, contents, paint,
-      // This view's own channel, not the shared `ipcMain` one the show gate listens on; and `ui:ready`, not `did-finish-load`, which lands long after the parked surface commits (ONL-2244, ONL-2318).
-      unhearReady: onView(contents, IPC_SEND.uiReady, () => this.watchedViewReady(rig)),
-      navigating: (_event, _url, _isInPlace, isMainFrame) => {
-        if (isMainFrame) this.dispatch({ type: 'navigated', tab, run });
-      },
-      gone: () => this.watchedViewGone(rig),
     };
     this.watches.set(tab, rig);
-    contents.on('did-start-navigation', rig.navigating);
-    contents.once('destroyed', rig.gone);
-    this.window.window.once('closed', rig.gone);
   }
 
   private watchedViewReady(rig: WatchRig): void {
@@ -452,10 +427,6 @@ export class TabPresentation {
 
   private unwatch(rig: WatchRig): void {
     rig.paint.cancel();
-    rig.unhearReady();
-    rig.contents.removeListener('destroyed', rig.gone);
-    rig.contents.removeListener('did-start-navigation', rig.navigating);
-    this.window.window.removeListener('closed', rig.gone);
     if (this.watches.get(rig.tab) === rig) this.watches.delete(rig.tab);
   }
 
@@ -644,8 +615,7 @@ export class TabPresentation {
     const run = this.machine.nextRun();
     // ⚠️ The frame is the point: a hidden view rasterizes nothing until something asks, and
     // without this the press that selects this Tab pays for its first frame itself (ONL-3153).
-    const gate = createTabPaintGate({
-      contents,
+    const gate = this.frameWait(warmed).ensure('warm', {
       painted: () => {
         const holdsTurn = warmed.warming?.turn === 'held';
         if (this.dispatch({ type: 'warm-primed', tab: warmed, run }) !== 'moved') return;
@@ -657,21 +627,19 @@ export class TabPresentation {
         if (this.dispatch({ type: 'warm-overdue', tab: warmed, run }) === 'moved') pass();
       },
       timeoutMs: PREWARM_READY_TIMEOUT_MS,
+      ready: () => {
+        if (this.dispatch({ type: 'warm-ready', tab: warmed, run }) === 'moved') gate.request();
+      },
+      gone: () => {
+        const rig = this.warms.get(warmed);
+        const holdsTurn = warmed.warming?.turn === 'held';
+        if (this.dispatch({ type: 'warm-view-gone', tab: warmed, run }) !== 'moved' || rig === undefined) return;
+        this.warms.delete(warmed);
+        if (holdsTurn) rig.pass();
+      },
     });
     this.dispatch({ type: 'warm-started', tab: warmed, run });
     this.warms.set(warmed, { stop: gate.cancel, pass });
-    onceView(contents, IPC_SEND.uiReady, () => {
-      if (this.dispatch({ type: 'warm-ready', tab: warmed, run }) === 'moved') gate.request();
-    });
-    // A Tab closed before it was ever pressed reports nothing; the rest of the queue does not wait it out.
-    contents.once('destroyed', () => {
-      const rig = this.warms.get(warmed);
-      const holdsTurn = warmed.warming?.turn === 'held';
-      if (this.dispatch({ type: 'warm-view-gone', tab: warmed, run }) !== 'moved' || rig === undefined) return;
-      this.warms.delete(warmed);
-      rig.stop();
-      if (holdsTurn) rig.pass();
-    });
   }
 
   private memoryKb(): number {
