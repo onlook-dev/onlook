@@ -11,6 +11,7 @@ import type { TabPresentation } from './presentation.js';
 import { tabSelected, type TabSelectMethod } from './telemetry.js';
 import type { TabViewPool } from './view-pool.js';
 import type { TabWindow } from './window.js';
+import { noteAgentBroughtTab, notePersonSwitchedTab } from './signals.js';
 
 export interface TabActivationPort {
   /** The selection left this Tab; a Settings request it had not taken goes with the person. */
@@ -30,6 +31,7 @@ export class TabActivation {
   /** Counts presses, so a wake that finishes after a later press does not select its Tab. */
   private activation = 0;
   private wakingId: string | undefined;
+  private wakingForPerson = false;
 
   constructor(book: TabBook, window: TabWindow, views: TabViewPool, presentation: TabPresentation, presence: TabPresence, port: TabActivationPort) {
     this.book = book;
@@ -45,8 +47,14 @@ export class TabActivation {
     return this.wakingId;
   }
 
+  /** The person's own press is still waking its Tab, so an agent's reveal would be dropped. */
+  get holdsAgentReveals(): boolean {
+    return this.wakingForPerson && this.wakingId !== undefined && this.book.hasTab(this.wakingId);
+  }
+
   /** `setVisible`, never detach/attach: a view once `setVisible(false)` stays invisible through every later `addChildView`, with no error (ONL-2201). */
   activate(id: string, method: TabSelectMethod = 'click', tookSpare = false): void {
+    if (method === 'agent' && this.holdsAgentReveals) return;
     const activation = ++this.activation;
     this.wakingId = undefined;
     const incoming = this.book.tabById(id);
@@ -60,14 +68,18 @@ export class TabActivation {
     }
     if (incoming.idle !== undefined) {
       this.wakingId = id;
+      this.wakingForPerson = method !== 'agent';
       this.views.noteActivity(id);
+      const woke = (): boolean => {
+        if (activation !== this.activation) return false;
+        this.wakingId = undefined;
+        return this.book.tabById(id) === incoming;
+      };
       void this.views.resume(incoming).then(() => {
-        if (activation !== this.activation || this.book.tabById(id) !== incoming) return;
-        this.activate(id, method, tookSpare);
+        if (woke()) this.activate(id, method, tookSpare);
       }).catch((error: unknown) => {
         logger.warn('resuming an idle tab failed', { tab_id: id, error });
-        if (activation !== this.activation || this.book.tabById(id) !== incoming) return;
-        if (this.book.decisionsFor(incoming).isBusy || hasUnsavedCode(incoming.view?.webContents.id)) return;
+        if (!woke() || this.book.decisionsFor(incoming).isBusy || hasUnsavedCode(incoming.view?.webContents.id)) return;
         this.views.teardown(id);
         this.activate(id, method, tookSpare);
       });
@@ -75,6 +87,8 @@ export class TabActivation {
     }
     const outgoing = this.book.selectedId === undefined ? undefined : this.book.tabById(this.book.selectedId);
     capture('tab_selected', tabSelected({ from: outgoing, to: incoming, openCount: this.book.openTabCount, method }, resolveWorkspaceTelemetryId));
+    if (method === 'agent') noteAgentBroughtTab();
+    else notePersonSwitchedTab();
     // While the leaving tab's guests are still live; the gate declines it if nothing changed (ONL-2471).
     captureThumbnailOnLeave(outgoing?.workspacePath);
 

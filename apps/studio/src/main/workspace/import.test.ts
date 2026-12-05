@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { afterAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import {
   cleanupTempFixtures,
   gitOutput as sh,
@@ -15,6 +15,8 @@ import type {
   WorkspaceCreateResult,
 } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
+import * as stateFiles from '../state/file.js';
+import * as projectStore from './store.js';
 import { knownCanvasDocId, resetCanvasRegistryCache } from '../canvas/registry.js';
 import { resetSessionsCache, storedClaudeSession } from '../agent-host/sessions.js';
 import { BLANK_MARKER_FILE, BLANK_SOURCE_DIR } from './blank.js';
@@ -130,6 +132,42 @@ function record(workspacePath: string, extra: Partial<WorkspaceCreated> = {}): W
 }
 
 describe('importing a worktree as a Project (ONL-2522)', () => {
+  it('keeps an existing Project when unreadable duplicate checks recover before registration', async () => {
+    const root = useOwnWorkspaceRoot('read-recovery');
+    const { path: repo } = makeGitRepo({ name: 'import-read-recovery' });
+    const worktree = await cut(repo, join(root, 'github-com-fixture-alpha', 'teal-skylark'), 'fixture/teal-skylark');
+    record(worktree, { sourcePath: repo, sourceRepoRoot: repo });
+    setProjectArchived(worktree, true);
+    const existing = knownProject(worktree);
+    const path = join(root, 'workspaces.json');
+    const bytes = readFileSync(path, 'utf8');
+    resetWorkspaceCache();
+    const originalRead = stateFiles.readStateFile;
+    let unreadable = true;
+    const read = spyOn(stateFiles, 'readStateFile').mockImplementation((...args) => {
+      if (args[0] === path && unreadable) {
+        throw Object.assign(new Error('read unavailable'), { code: 'EIO' });
+      }
+      return originalRead(...args);
+    });
+    const originalRemember = projectStore.rememberProject;
+    const remember = spyOn(projectStore, 'rememberProject').mockImplementation((...args) => {
+      unreadable = false;
+      return originalRemember(...args);
+    });
+    const deps = recorder();
+    try {
+      expect(await importWorktreeAt(worktree, 'picked', deps)).toEqual({ ok: false, reason: 'already-a-project' });
+      expect(knownProject(worktree)).toEqual(existing);
+      expect(readFileSync(path, 'utf8')).toBe(bytes);
+      expect(deps.broadcasts).toBe(0);
+      expect(remember).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+      remember.mockRestore();
+    }
+  });
+
   it('writes one record at the canonical key, and the Project is listed', async () => {
     const root = useOwnWorkspaceRoot('one-write');
     const { path: repo } = makeGitRepo({ name: 'import-one-write' });
@@ -499,5 +537,75 @@ describe('what an import tells telemetry (ONL-2522)', () => {
       entry_point: 'picked',
       completed_by: 'record',
     });
+  });
+});
+
+describe('importing a folder in place (ONL-3462)', () => {
+  it('records the placement on a checkout imported in place, and only there', async () => {
+    useOwnWorkspaceRoot('in-place');
+    const checkout = seedLocalRepo(join(makeWorkspaceRoot({ name: 'import-in-place-src' }), 'site'));
+    const deps = recorder();
+
+    const imported = await importWorktreeAt(checkout, 'outside-agent', deps, { placement: 'in-place' });
+
+    expect(imported).toMatchObject({ ok: true, workspace: { workspacePath: canonicalPath(checkout), sourceRepoRoot: canonicalPath(checkout), placement: 'in-place', branchName: 'main' } });
+    expect(knownProject(checkout)?.placement).toBe('in-place');
+  });
+
+  it("counts a folder an outside agent opens as a new Project, as the folder picker's are, and a refused one as a refused import", async () => {
+    useOwnWorkspaceRoot('in-place-telemetry');
+    const checkout = seedLocalRepo(join(makeWorkspaceRoot({ name: 'import-in-place-telemetry-src' }), 'site'));
+    const opened = recorder();
+
+    expect((await importWorktreeAt(checkout, 'outside-agent', opened, { placement: 'in-place' })).ok).toBe(true);
+    expect(opened.captured).toEqual([
+      {
+        event: 'project_imported',
+        properties: {
+          project_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          workspace_instance_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          origin: 'imported',
+          entry_point: 'outside-agent',
+          completed_by: 'git',
+        },
+      },
+      {
+        event: 'project_created',
+        properties: {
+          project_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          workspace_instance_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          source: 'imported',
+          entry_point: 'outside-agent',
+        },
+      },
+    ]);
+
+    const again = recorder();
+    expect((await importWorktreeAt(checkout, 'outside-agent', again, { placement: 'in-place' })).ok).toBe(false);
+    expect(again.captured).toEqual([{ event: 'project_imported', properties: { entry_point: 'outside-agent', refusal: expect.any(String) } }]);
+  });
+
+  it('imports a checkout with no remote and no main in place, its own branch as the base', async () => {
+    useOwnWorkspaceRoot('in-place-master');
+    const checkout = join(makeWorkspaceRoot({ name: 'import-in-place-master-src' }), 'site');
+    mkdirSync(checkout, { recursive: true });
+    sh(checkout, ['init', '--quiet', '-b', 'master']);
+    sh(checkout, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
+
+    const imported = await importWorktreeAt(checkout, 'outside-agent', recorder(), { placement: 'in-place' });
+
+    expect(imported).toMatchObject({ ok: true, workspace: { branchName: 'master', baseBranch: 'master' } });
+    expect((await importWorktreeAt(checkout, 'picked', recorder())).ok).toBe(false);
+  });
+
+  it('leaves a worktree picked from the Projects screen without a placement', async () => {
+    const root = useOwnWorkspaceRoot('picked-no-placement');
+    const { path: repo } = makeGitRepo({ name: 'import-picked-no-placement' });
+    const worktree = await cut(repo, join(root, 'github-com-fixture-alpha', 'teal-skylark'), 'fixture/teal-skylark');
+
+    const imported = await importWorktreeAt(worktree, 'picked', recorder());
+
+    expect(imported.ok).toBe(true);
+    expect(knownProject(worktree)?.placement).toBeUndefined();
   });
 });

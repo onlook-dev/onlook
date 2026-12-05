@@ -1,0 +1,62 @@
+import type { OutsideAgentTool } from '../telemetry/events.js';
+
+export const OFFERED_CANVAS_TOOLS = [
+  'set_frame_url',
+  'list_frames',
+  'list_pages',
+  'create_page',
+  'rename_page',
+  'reorder_page',
+  'delete_page',
+  'move_nodes_to_page',
+  'create_frame',
+  'create_section',
+  'move_frame',
+  'move_frames',
+  'duplicate_frames',
+  'rename_frame',
+  'reorder_frame',
+  'create_text',
+  'set_text',
+  'create_image',
+  'remove_frame',
+  'remove_frames',
+  'evaluate_in_frame',
+  'read_frame',
+  'capture_frame',
+  'undo_canvas',
+  'redo_canvas',
+] as const satisfies readonly OutsideAgentTool[];
+
+const ONLOOK_TOOLS = ['get_onlook_guide', 'open_folder', 'list_projects', 'open_project', 'create_project', 'list_tabs', 'close_tabs', 'list_project_files', 'read_project_file', 'write_project_file', 'edit_project_file', 'delete_project_file', 'resize_frame', 'emote'] as const satisfies readonly OutsideAgentTool[];
+
+const CURSOR_TOOLS = ['point_at', 'park_cursor', 'show_frame', 'get_view'] as const satisfies readonly OutsideAgentTool[];
+
+export type OfferedToolName = (typeof OFFERED_CANVAS_TOOLS)[number] | (typeof ONLOOK_TOOLS)[number] | (typeof CURSOR_TOOLS)[number];
+
+const OFFERED = new Set<string>([...OFFERED_CANVAS_TOOLS, ...ONLOOK_TOOLS, ...CURSOR_TOOLS]);
+
+export function isOfferedTool(name: string): name is OfferedToolName {
+  return OFFERED.has(name);
+}
+
+export interface ToolAnnotations {
+  title?: string;
+  readOnlyHint?: boolean;
+  destructiveHint?: boolean;
+  openWorldHint?: boolean;
+  idempotentHint?: boolean;
+}
+
+const OVERRIDES: Partial<Record<OfferedToolName, ToolAnnotations>> = {
+  create_frame: { openWorldHint: true },
+  set_frame_url: { openWorldHint: true },
+  evaluate_in_frame: { openWorldHint: true, destructiveHint: true },
+  undo_canvas: { destructiveHint: true },
+  redo_canvas: { destructiveHint: true },
+  capture_frame: { readOnlyHint: true },
+};
+
+export function outsideAnnotations(name: OfferedToolName, own: ToolAnnotations | undefined): ToolAnnotations {
+  return { readOnlyHint: false, destructiveHint: false, ...own, openWorldHint: false, ...OVERRIDES[name] };
+}

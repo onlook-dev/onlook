@@ -13,6 +13,7 @@ import {
   type GuestSource,
 } from './cdp.js';
 import { seatTabFreezer, type RevealFacts } from './capture-view.js';
+import { NOT_DRAWING_PREFIX, seatTabDrawing } from './not-drawing.js';
 
 interface FakeImage {
   isEmpty(): boolean;
@@ -334,16 +335,20 @@ describe('a page that navigates while a script runs', () => {
 });
 
 /** A tab renderer that answers every step at once, moving the view to a camera the frame paints whole under. */
-function hostedBy(guest: FakeGuest, log: string[]): () => void {
+function hostedBy(guest: FakeGuest, log: string[], hidden = false): () => void {
   const tab = { width: 1200, height: 500 };
   const frame = { width: 1512, height: 982 };
-  const at = (zoom: number) => ({ tab, pane: { left: 0, top: 0 }, frame, rect: { left: 100, top: 80, width: frame.width * zoom, height: frame.height * zoom }, hidden: false });
+  const at = (zoom: number) => ({ tab, pane: { left: 0, top: 0 }, frame, rect: { left: 100, top: 80, width: frame.width * zoom, height: frame.height * zoom }, hidden });
   const replies = { check: { state: 'needs-move', geometry: at(0.9) }, move: { state: 'moved', geometry: at(0.6) }, restore: { state: 'restored' } };
   const listeners = new Set<(event: unknown, answer: unknown) => void>();
   const host = {
     id: 9_000 + log.length,
     mainFrame: {},
     isDestroyed: () => false,
+    capturePage: async () => {
+      log.push('warm');
+      return fakeImage('');
+    },
     ipc: {
       on: (_channel: string, listener: (event: unknown, answer: unknown) => void) => listeners.add(listener),
       removeListener: (_channel: string, listener: (event: unknown, answer: unknown) => void) => listeners.delete(listener),
@@ -362,6 +367,76 @@ function hostedBy(guest: FakeGuest, log: string[]): () => void {
   });
   return () => seatTabFreezer(undefined);
 }
+
+describe('a Frame whose tab view is reported hidden (ONL-3479)', () => {
+  const facts = (hiddenViewsDraw: boolean) => () => ({ minimized: true, tabShown: true, hiddenViewsDraw });
+
+  it('is refused as not drawing, naming the window state main reads, when main is not keeping hidden views drawn', async () => {
+    const log: string[] = [];
+    const guest = fakeGuest();
+    const unseat = hostedBy(guest, log, true);
+    seatTabDrawing(facts(false));
+    const revealed: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null };
+    try {
+      const result = await captureGuest({ ...addressable(guest), revealed });
+      expect(!result.ok && result.reason.startsWith(NOT_DRAWING_PREFIX)).toBe(true);
+      expect(!result.ok && result.reason).toContain('minimized');
+      expect(revealed.notDrawing).toBe('minimized');
+      expect(log).not.toContain('move');
+    } finally {
+      unseat();
+      seatTabDrawing(undefined);
+    }
+  });
+
+  it('is moved, warmed and captured live when main launched with hidden views kept drawing', async () => {
+    const log: string[] = [];
+    const guest = fakeGuest();
+    const unseat = hostedBy(guest, log, true);
+    seatTabDrawing(facts(true));
+    try {
+      expect(await captureGuest(addressable(guest))).toEqual({ ok: true, pngBase64: 'iVBORw0KGgo=' });
+      expect(log).toContain('move');
+      expect(log).toContain('warm');
+    } finally {
+      unseat();
+      seatTabDrawing(undefined);
+    }
+  });
+
+  it('is refused as behind another tab even when main keeps hidden windows drawn, since a background tab never draws a move', async () => {
+    const log: string[] = [];
+    const guest = fakeGuest();
+    const unseat = hostedBy(guest, log, true);
+    seatTabDrawing(() => ({ minimized: false, tabShown: false, hiddenViewsDraw: true }));
+    try {
+      const result = await captureGuest(addressable(guest));
+      expect(!result.ok && result.reason).toContain('behind another tab');
+      expect(log).not.toContain('move');
+    } finally {
+      unseat();
+      seatTabDrawing(undefined);
+    }
+  });
+
+  it('gives a clip the not-drawing reason, and still the picture from the Frame’s last load', async () => {
+    const log: string[] = [];
+    const guest = fakeGuest({ isolated: async () => ({ width: 800, height: 600, ratio: 1, targets: [{ rect: { x: 0, y: 0, width: 10, height: 10 }, visible: true, inView: true }] }) });
+    const unseat = hostedBy(guest, log, true);
+    seatTabDrawing(() => ({ minimized: false, tabShown: false, hiddenViewsDraw: false }));
+    const tile = fakeImage('dGlsZQ==', false, { width: 144, height: 112 });
+    try {
+      const clip = await clipGuest({ ...addressable(guest), targets: [{ selector: '.card' }], remembered: () => tile as never });
+      expect(clip.ok).toBe(false);
+      expect(!clip.ok && clip.reason.startsWith(NOT_DRAWING_PREFIX)).toBe(true);
+      expect(!clip.ok && clip.reason).toContain('behind another tab');
+      expect(!clip.ok && clip.remembered).toEqual(Buffer.from('dGlsZQ==', 'base64'));
+    } finally {
+      unseat();
+      seatTabDrawing(undefined);
+    }
+  });
+});
 
 describe('a capture that moves the view', () => {
   it('captures the settled size when an off-screen frame resizes while its view is being revealed', async () => {

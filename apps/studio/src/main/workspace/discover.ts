@@ -1,6 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
-import type { DiscoveredWorktree, ProjectImportRefusalReason, WorkspaceCreated } from '@studio/events';
+import type { DiscoveredWorktree, ProjectImportRefusalReason, ProjectPlacement, WorkspaceCreated } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { canvasDir } from '../canvas/dir.js';
 import { BLANK_MARKER_FILE, BLANK_SOURCE_DIR } from './blank.js';
@@ -105,16 +105,21 @@ function bucketOf(canonicalCandidate: string): CandidateBucket | undefined {
   };
 }
 
-export async function recoverWorktreeAt(path: string, lookup: QuarantineLookup): Promise<RecoveryOutcome> {
+export interface RecoveryOptions {
+  placement?: ProjectPlacement;
+}
+
+export async function recoverWorktreeAt(path: string, lookup: QuarantineLookup, options: RecoveryOptions = {}): Promise<RecoveryOutcome> {
   const facts = await candidateFactsFor(path);
   const decided = classifyCandidate({
     facts,
     registered: (at) => registeredProject(at) !== undefined,
     creating: isCreationRunningFor,
     removing: isRemovingProject,
+    ...(options.placement === undefined ? {} : { placement: options.placement }),
   });
   if (!decided.ok) return { ok: false, reason: decided.reason };
-  return complete(decided.candidate, facts.repository?.remote, lookup);
+  return complete(decided.candidate, facts.repository?.remote, lookup, options.placement);
 }
 
 export async function discoverWorktrees(): Promise<WorktreeDiscovery> {
@@ -196,11 +201,13 @@ async function complete(
   candidate: WorktreeCandidate,
   remote: string | undefined,
   lookup: QuarantineLookup,
+  placement: ProjectPlacement | undefined,
 ): Promise<RecoveryOutcome> {
   const record = lookup.projects.get(candidate.path);
   const branchName = await currentBranch(candidate.path);
   // The cut is `--no-track`, so nothing on disk records where a branch came from; the record answers first.
-  const baseBranch = record?.baseBranch ?? (await resolveRecoveredBase(candidate.sourceRepoRoot, remote));
+  // A person's own checkout often has no remote and no `main`; in place, the branch they are on is the base.
+  const baseBranch = record?.baseBranch ?? (await resolveRecoveredBase(candidate.sourceRepoRoot, remote)) ?? (placement === 'in-place' ? branchName : undefined);
   if (branchName === undefined || baseBranch === undefined) return { ok: false, reason: 'fields-incomplete' };
 
   // The stored values win: the Workspace's name is keyed by `repoIdentity`, so a re-derived one loses the user's own name.
@@ -224,6 +231,7 @@ async function complete(
     ...(record?.displayName === undefined ? {} : { displayName: record.displayName }),
     ...(record?.displayNameSource === undefined ? {} : { displayNameSource: record.displayNameSource }),
     ...(record?.comfort === undefined ? {} : { comfort: record.comfort }),
+    ...(placement === undefined ? {} : { placement }),
     // The record of what a creation copied; a recovery copies nothing (ONL-2522).
     copiedEnvFiles: [],
   };

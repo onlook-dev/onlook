@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { WorkspaceCreated } from '@studio/events';
 import { isForeignSession } from '../chat/useAgentSession.js';
-import { canvasImageProjectRoot, sessionCovered, subscribeToWorkspaceCreated, useWorkspaceStore } from './store.js';
+import { canvasImageProjectRoot, projectChatOff, sessionCovered, subscribeToWorkspaceCreated, useWorkspaceStore } from './store.js';
 
 const WORKSPACE: WorkspaceCreated = {
   workspacePath: '/ws/a',
@@ -120,5 +120,13 @@ describe("the store feeds ChatRegion's identity gate", () => {
     expect(isForeignSession({ expectedCwd, sessionCwd: WORKSPACE.workspacePath })).toBe(true);
 
     unsubscribe();
+  });
+});
+
+describe('Project Chat in a Project shown in place (ONL-3462)', () => {
+  it('is off there unless in-place-chat is on, and always on in a worktree Onlook made', () => {
+    const inPlace: WorkspaceCreated = { ...WORKSPACE, placement: 'in-place' };
+    expect([projectChatOff(inPlace, false), projectChatOff(inPlace, true)]).toEqual([true, false]);
+    expect([projectChatOff(WORKSPACE, false), projectChatOff(WORKSPACE, true), projectChatOff(null, false)]).toEqual([false, false, false]);
   });
 });

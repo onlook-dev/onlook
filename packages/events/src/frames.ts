@@ -21,6 +21,7 @@ export interface PickFolderResult {
 
 export interface FrameIdleRequest {
   webContentsId: number;
+  requestId?: number;
   idle: boolean;
   moving?: boolean;
   pictureRevision?: number;
@@ -32,6 +33,11 @@ export interface FrameIdleResult {
   paused: boolean;
   pictureRevision?: number;
   thumbnail?: string;
+}
+
+export interface FrameIdleChanged extends FrameIdleResult {
+  webContentsId: number;
+  requestId: number;
 }
 
 /** Plumbing a Frame's webview mounts on before main hands it the page, never an address a Frame shows (ONL-2987). */

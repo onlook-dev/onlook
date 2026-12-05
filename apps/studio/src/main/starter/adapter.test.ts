@@ -38,7 +38,7 @@ describe('isStudioServerFile', () => {
   });
   test('the static server template changed: projects scaffolded with the old one stop being recognised until its hash joins RETIRED_STATIC_SERVER_SHA256 and its bytes join fixtures/', () => {
     const current = createHash('sha256').update(STATIC_FILES[STARTER_SERVER_FILE] ?? '').digest('hex');
-    expect(current).toBe('93ed2b44f712dfea4aeba94c6b4ea23242222f36a6525e49c22b1810848b711c');
+    expect(current).toBe('478810f387203506cf27b2780e331bc51865a9625814e007bcd24e0cf914773b');
   });
 });
 
@@ -104,6 +104,14 @@ describe('adapterForWorktree', () => {
     mkdirSync(isReact);
     writeScaffold(isReact, reactFiles());
     expect(adapterForWorktree(isReact)?.id).toBe('react');
+  });
+
+  test('reads static when folders only carry the React marker names', () => {
+    const planted = join(dir, 'planted');
+    mkdirSync(join(planted, 'src', 'routeTree.gen.ts'), { recursive: true });
+    mkdirSync(join(planted, 'src', 'routes'));
+    writeScaffold(planted, STATIC_FILES);
+    expect(adapterForWorktree(planted)?.id).toBe('static');
   });
 
   test('starterBriefingFor briefs a session by the adapter its worktree carries, and a bare worktree as static', () => {

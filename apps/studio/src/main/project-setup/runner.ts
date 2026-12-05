@@ -8,7 +8,7 @@ import { userEnv } from '../env/shell-env.js';
 import { log } from '../log/index.js';
 import { identifyListener, isAlive, verifiesFor, type IdentifyListener, type ListenerIdentity } from '../server/owner.js';
 import { probePort } from '../server/probe.js';
-import { pickStarterPort } from '../starter/port.js';
+import { holdPort, isPortHeld, pickStarterPort, releasePort, releasePorts } from '../starter/port.js';
 import type { SetupRunFailureReason, TelemetryProperties } from '../telemetry/events.js';
 import { previewStderrTail, reportedPreviewPort, type PreviewDiagnostics } from '../telemetry/preview-diagnostics.js';
 import { previewProjectTools } from '../workspace/preview-tools.js';
@@ -128,7 +128,6 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   const exitListeners = new Set<(cwd: string, port: number) => void>();
   const phases = new Map<string, RunPhase>();
   const reconnected = new Map<string, Set<ReconnectedEndpoint>>();
-  const reservedPorts = new Map<number, ActiveRun>();
   const portMoves = new Map<string, NonNullable<ProjectSetupSnapshot['portMoves']>>();
   const sameListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity | undefined): boolean =>
     identity?.pid === endpoint.pid && (endpoint.creationTime === undefined || identity.creationTime === endpoint.creationTime) && identity.cwd !== undefined && canonicalPath(identity.cwd) === endpoint.listenerFolder && verifiesFor(identity, endpoint.folder) === 'ours';
@@ -254,7 +253,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     portMoves.delete(cwd);
     for (const server of version.definition.servers) {
       if (ids !== undefined && !ids.includes(server.id)) continue;
-      if (!reservedPorts.has(server.port)) reservedPorts.set(server.port, run);
+      holdPort(server.port, run);
     }
     const started = Date.now();
     const launched = new Set<ProcessHandle>();
@@ -358,10 +357,10 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         check();
         const port = await pickStarterPort(undefined, async (candidate) => {
           check();
-          if (reservedPorts.has(candidate) || version.definition.servers.some((saved) => saved.port === candidate)) return false;
-          reservedPorts.set(candidate, run);
+          if (isPortHeld(candidate) || version.definition.servers.some((saved) => saved.port === candidate)) return false;
+          holdPort(candidate, run);
           if (!await probe(candidate)) return true;
-          reservedPorts.delete(candidate);
+          releasePort(candidate, run);
           return false;
         }).catch(() => { throw new Error(t('projectSetup.failure.occupiedPort', { port: server.port })); });
         check();
@@ -577,7 +576,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       if (failureReason) failureReasons.set(failed, failureReason);
       return failed;
     } finally {
-      for (const [port, owner] of reservedPorts) if (owner === run) reservedPorts.delete(port);
+      releasePorts(run);
     }
   };
   const terminateReconnected = async (endpoint: ReconnectedEndpoint): Promise<void> => {

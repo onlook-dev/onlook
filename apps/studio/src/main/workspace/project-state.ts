@@ -28,7 +28,7 @@ const STATE_FILES: [string, number][] = [
   ['composer-drafts', 1], ['canvas-camera', 2], ['location', 2],
 ];
 const WORKSPACE_FILES: [string, number][] = [
-  ['workspaces', 4], ['git-status', 1], ['server-book', 1], ['canvas-registry', 1], ['sidebar-layout', 1],
+  ['workspaces', 4], ['in-place-projects', 1], ['git-status', 1], ['server-book', 1], ['canvas-registry', 1], ['sidebar-layout', 1],
 ];
 
 function reopenProjectState(cwd: string, spellings: readonly string[]): void {

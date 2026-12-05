@@ -60,9 +60,9 @@ function Mark({ mark, label, small = false }: { mark: TileMark; label: string; s
   );
 }
 
-function Well({ children, isMuted = false }: { children: ReactNode; isMuted?: boolean }): React.JSX.Element {
+export function Well({ children, isMuted = false, size = WELL_SIZE }: { children: ReactNode; isMuted?: boolean; size?: number }): React.JSX.Element {
   return (
-    <span data-tile-well="" style={{ width: WELL_SIZE, height: WELL_SIZE, flex: '0 0 auto', display: 'grid', placeItems: 'center', borderRadius: 10, background: 'color-mix(in srgb, var(--color-text-primary) 10%, transparent)' }}>
+    <span data-tile-well="" style={{ width: size, height: size, flex: '0 0 auto', display: 'grid', placeItems: 'center', borderRadius: 10, background: 'color-mix(in srgb, var(--color-text-primary) 10%, transparent)' }}>
       <GlyphSlot size={20} {...(isMuted ? { color: 'var(--color-text-disabled)' } : {})}>{children}</GlyphSlot>
     </span>
   );

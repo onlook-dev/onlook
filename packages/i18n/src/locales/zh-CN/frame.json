@@ -59,5 +59,6 @@
   "frame.covers.ask": "询问智能体",
   "frame.covers.askPrompt.notStarted": "我的应用没有启动。你能帮我解决，或者告诉我该怎么做吗？",
   "frame.covers.askPrompt.stopped": "我的应用停止了。你能帮我解决，或者告诉我该怎么做吗？",
-  "frame.covers.askPrompt.nothing": "我的页面没有载入。你能帮我解决，或者告诉我该怎么做吗？"
+  "frame.covers.askPrompt.nothing": "我的页面没有载入。你能帮我解决，或者告诉我该怎么做吗？",
+  "frame.waitingForIndex": "正在等待 index.html"
 }

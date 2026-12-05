@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import * as files from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterAll, afterEach, describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot, until } from '@studio/fixtures';
+import * as stateFiles from './file.js';
 
 const { defineDomain, flushAllDomains } = await import('./store.js');
 
@@ -33,6 +35,102 @@ function makeDomain(
 describe('state store', () => {
   afterEach(() => {
     jest.useRealTimers();
+    mock.restore();
+  });
+
+  for (const code of ['EIO', 'EACCES']) {
+    it(`preserves unreadable state through a failed save and recovers after ${code}`, () => {
+      const { domain, path } = makeDomain(`read-recovery-${code}`);
+      const bytes = '{ "version": 2, "data": {"label":"saved","count":3} }\n';
+      writeFileSync(path, bytes);
+      const originalRead = stateFiles.readStateFile;
+      let unreadable = true;
+      spyOn(stateFiles, 'readStateFile').mockImplementation((...args) => {
+        if (args[0] === path && unreadable) throw Object.assign(new Error('read unavailable'), { code });
+        return originalRead(...args);
+      });
+
+      expect(domain.read()).toEqual({ label: 'fallback', count: 0 });
+      expect(domain.degraded()).toBe(true);
+      const update = mock((value: Thing) => ({ ...value, count: value.count + 1 }));
+      expect(() => domain.update(update)).toThrow('read unavailable');
+      expect(update).not.toHaveBeenCalled();
+      unreadable = false;
+      expect(() => domain.write({ label: 'fallback', count: 1 })).toThrow('read unavailable');
+      expect(readFileSync(path, 'utf8')).toBe(bytes);
+      domain.update((value) => ({ ...value, count: value.count + 1 }));
+      expect(domain.degraded()).toBe(false);
+      expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'saved', count: 4 });
+    });
+  }
+
+  it('keeps original bytes when a save fails and retains all entries on retry', () => {
+    const { domain, path } = makeDomain('write-recovery');
+    const bytes = '{ "version": 2, "data": {"label":"saved","count":3} }\n';
+    writeFileSync(path, bytes);
+    expect(domain.read()).toEqual({ label: 'saved', count: 3 });
+    const write = spyOn(stateFiles, 'writeStateFile').mockImplementationOnce(() => {
+      throw Object.assign(new Error('write unavailable'), { code: 'EIO' });
+    });
+    expect(() => domain.update((value) => ({ ...value, count: 4 }))).toThrow('write unavailable');
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    write.mockRestore();
+    domain.update((value) => ({ ...value, count: 5 }));
+    expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'saved', count: 5 });
+  });
+
+  it('never schedules a debounced save of unreadable state and recovers on update', async () => {
+    const { domain, path } = makeDomain('debounced-read-recovery', { debounceMs: 5_000 });
+    const bytes = '{"version":2,"data":{"label":"saved","count":3}}\n';
+    writeFileSync(path, bytes);
+    const originalRead = stateFiles.readStateFile;
+    const read = spyOn(stateFiles, 'readStateFile').mockImplementation((...args) => {
+      if (args[0] === path) throw Object.assign(new Error('read unavailable'), { code: 'EIO' });
+      return originalRead(...args);
+    });
+    const seen = mock();
+    domain.subscribe(seen);
+    domain.write({ label: 'fallback', count: 1 });
+    const update = mock((value: Thing) => ({ ...value, count: 1 }));
+    domain.update(update);
+    expect(update).not.toHaveBeenCalled();
+    expect(seen).not.toHaveBeenCalled();
+    await domain.flush();
+    read.mockRestore();
+    await domain.flush();
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    domain.update((value) => ({ ...value, count: value.count + 1 }));
+    await domain.flush();
+    expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'saved', count: 4 });
+  });
+
+  it('retains original bytes through a failed debounced write and retry', async () => {
+    const { domain, path } = makeDomain('debounced-write-recovery', { debounceMs: 5_000 });
+    const bytes = '{"version":2,"data":{"label":"saved","count":3}}\n';
+    writeFileSync(path, bytes);
+    const write = spyOn(stateFiles, 'writeStateFileAsync').mockRejectedValueOnce(new Error('write unavailable'));
+    domain.update((value) => ({ ...value, count: 4 }));
+    await domain.flush();
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    write.mockRestore();
+    domain.update((value) => ({ ...value, count: 5 }));
+    await domain.flush();
+    expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'saved', count: 5 });
+  });
+
+  it('never overwrites corrupt bytes when quarantine fails', () => {
+    const { domain, path } = makeDomain('failed-quarantine');
+    const bytes = '{ invalid json';
+    writeFileSync(path, bytes);
+    const rename = spyOn(files, 'renameSync').mockImplementation(() => {
+      throw Object.assign(new Error('rename unavailable'), { code: 'EACCES' });
+    });
+    expect(domain.read()).toEqual({ label: 'fallback', count: 0 });
+    expect(() => domain.write({ label: 'new', count: 1 })).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe(bytes);
+    rename.mockRestore();
+    domain.update((value) => ({ ...value, count: 1 }));
+    expect(JSON.parse(readFileSync(path, 'utf8')).data).toEqual({ label: 'fallback', count: 1 });
   });
 
   it('writes a value and reads it back from disk', () => {

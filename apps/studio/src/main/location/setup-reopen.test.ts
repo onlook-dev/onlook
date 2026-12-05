@@ -11,6 +11,7 @@ function fixture(saved = true) {
   const deps: SetupReopenDeps = {
     registered: (cwd) => cwd === '/project-a' || cwd === '/project-b',
     stillOpen: () => true,
+    isInPlace: () => false,
     isStarterProject: () => false,
     setup: () => ({
       read: (cwd) => { calls.push(`read:${cwd}`); return snapshot; },
@@ -82,5 +83,15 @@ describe('project reopen startup', () => {
     expect(await restartProjectOnOpen('/project-a', deps)).toBe('saved');
     expect(snapshot.state).toBe('failed');
     expect(calls).toEqual(['start:/project-a']);
+  });
+});
+
+describe('reopening a Project shown in place (ONL-3462)', () => {
+  it('runs no saved setup in the folder, and still restarts the static server of a plain one', async () => {
+    const { deps, calls } = fixture();
+    deps.isInPlace = () => true;
+    deps.isStarterProject = () => true;
+    expect(await restartProjectOnOpen('/project-a', deps)).toBe('starter');
+    expect(calls).toEqual(['starter:/project-a']);
   });
 });

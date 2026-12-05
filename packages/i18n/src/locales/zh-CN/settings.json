@@ -38,5 +38,7 @@
   "settings.defaultModel.default": "默认",
   "settings.defaultModel.empty": "打开项目后即可查看此智能体的模型。",
   "settings.defaultEffort.label": "思考强度",
-  "settings.defaultEffort.none": "此模型不支持。"
+  "settings.defaultEffort.none": "此模型不支持。",
+  "settings.agentApps.title": "智能体应用",
+  "settings.agentApps.connect": "连接智能体应用"
 }

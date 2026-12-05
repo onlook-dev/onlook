@@ -4,7 +4,7 @@ import { applyCanvasOps } from '../canvas/index.js';
 import { createSetupPortMove } from './frames.js';
 import { serverHost } from '../server/index.js';
 import { views, workspaceOf } from '../tabs/views.js';
-import { registeredProject } from '../workspace/store.js';
+import { projectShownInPlace, registeredProject } from '../workspace/store.js';
 import { isSessionStreaming, noteSetupReport } from '../workspace/setup-signals.js';
 import { placeFirstFrame } from '../workspace/create-project.js';
 import { initializeProjectSetup, projectSetupService } from './service.js';
@@ -71,6 +71,7 @@ const askProjectSetup = createProjectSetupAsk({
 export interface ProjectSetupHandlerDeps {
   workspaceOf(senderId: number): string | undefined;
   registered(cwd: string): boolean;
+  inPlace(cwd: string): boolean;
   read(cwd: string): ProjectSetupSnapshot;
   ask(cwd: string): Promise<ProjectSetupAskResult>;
   noProject(): string;
@@ -89,7 +90,8 @@ export function createProjectSetupHandlers(deps: ProjectSetupHandlerDeps) {
     },
     ask(senderId: number): Promise<ProjectSetupAskResult> {
       const cwd = projectFor(senderId);
-      return cwd ? deps.ask(cwd) : Promise.resolve({ ok: false, reason: 'no-project' });
+      if (!cwd) return Promise.resolve({ ok: false, reason: 'no-project' });
+      return deps.inPlace(cwd) ? Promise.resolve({ ok: false, reason: 'not-applicable' }) : deps.ask(cwd);
     },
   };
 }
@@ -100,6 +102,7 @@ export function registerProjectSetup(): void {
   const handlers = createProjectSetupHandlers({
     workspaceOf,
     registered: (cwd) => registeredProject(cwd) !== undefined,
+    inPlace: projectShownInPlace,
     read: (cwd) => projectSetupService().read(cwd),
     ask: askProjectSetup,
     noProject,

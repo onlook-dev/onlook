@@ -86,10 +86,10 @@ export function installClaudeConfigPlace(): ClaudeConfigPlace {
   return place;
 }
 
-/** The directory Onlook put in its own environment, so another value there was named from outside it (ONL-3438). */
-let pinnedHere: string | undefined;
+let hostConfigLocation: ClaudeConfigLocation | undefined;
 
 function namedOutside(env: Env, processEnv?: NodeJS.ProcessEnv): string | undefined {
+  const pinnedHere = hostConfigLocation?.place === 'onlook' ? hostConfigLocation.dir : undefined;
   for (const value of [readEnvSwitch('CLAUDE_CONFIG_DIR', processEnv), env['CLAUDE_CONFIG_DIR']]) {
     if (value !== undefined && value !== '' && value !== pinnedHere) return value;
   }
@@ -110,13 +110,14 @@ export function claudeConfigDir(env: Env = {}, processEnv?: NodeJS.ProcessEnv): 
 
 /** The in-process Agent SDK reads `process.env`, so the host carries what its children carry. */
 export function pinClaudeConfigDirForHost(): void {
-  const dir = claudeConfigDir(userEnvSync() ?? {});
-  pinnedHere = dir;
+  const location = claudeConfigLocation(userEnvSync() ?? {});
+  hostConfigLocation = location;
+  const dir = location.place === 'home' ? undefined : location.dir;
   if (dir === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
   else process.env['CLAUDE_CONFIG_DIR'] = dir;
 }
 
 export function resetClaudeConfigPlaceForTests(): void {
   chosen = undefined;
-  pinnedHere = undefined;
+  hostConfigLocation = undefined;
 }

@@ -3,6 +3,7 @@ import type { GithubEntryPoint, GithubImportCommand, GithubImportState } from '@
 import { capable } from '../capabilities.js';
 import { flagEnabled } from '../flags/store.js';
 import { studio } from '../bridge.js';
+import { withDeadline } from '../../../lib/with-deadline.js';
 
 export const EMPTY_GITHUB: GithubImportState = {
   enabled: false, connection: { status: 'checking' }, repositories: [], branches: [], phase: 'idle', progress: 0,
@@ -23,7 +24,7 @@ interface Dispatch {
   queue: Promise<unknown>;
 }
 let dispatch: Dispatch = { requests: new Map(), queue: Promise.resolve() };
-let statusFlight: { request: Promise<GithubImportState>; expired: boolean } | undefined;
+let statusFlight: { request: Promise<GithubImportState>; phase: 'pending' | 'expired' } | undefined;
 /** The connection the person opened in the browser; the watcher polls only while it is unanswered. */
 let connection: 'idle' | 'waiting' = 'idle';
 
@@ -94,16 +95,15 @@ export function githubCommand(command: GithubImportCommand, background = command
 async function performCommand(command: GithubImportCommand, owner: Dispatch): Promise<GithubImportState> {
   if (owner !== dispatch) return EMPTY_GITHUB;
   if (!githubOffered()) return EMPTY_GITHUB;
-  let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const trackStatus = command.kind === 'status' && useGithubImport.getState().state.phase !== 'cloning';
     if (trackStatus && statusFlight === undefined) {
-      const flight = { request: studio().githubImport(command), expired: false };
+      const flight = { request: studio().githubImport(command), phase: 'pending' as 'pending' | 'expired' };
       statusFlight = flight;
       void flight.request.then((state) => {
         if (statusFlight === flight) {
-          const loadRepositories = flight.expired && state.connection.status === 'connected' && useGithubImport.getState().state.connection.status !== 'connected';
-          if (flight.expired || owner !== dispatch) {
+          const loadRepositories = flight.phase === 'expired' && state.connection.status === 'connected' && useGithubImport.getState().state.connection.status !== 'connected';
+          if (flight.phase === 'expired' || owner !== dispatch) {
             applyState(owner === dispatch ? state : { ...useGithubImport.getState().state, connection: state.connection });
           }
           statusFlight = undefined;
@@ -114,12 +114,10 @@ async function performCommand(command: GithubImportCommand, owner: Dispatch): Pr
     const flight = trackStatus ? statusFlight : undefined;
     const request = flight?.request ?? studio().githubImport(command);
     const needsDeadline = command.kind === 'status';
-    const state = await (needsDeadline ? Promise.race([request, new Promise<never>((_resolve, reject) => {
-      timeout = setTimeout(() => {
-        if (flight !== undefined) flight.expired = true;
-        reject(new Error('GitHub status timed out'));
-      }, GITHUB_STATUS_TIMEOUT_MS);
-    })]) : request);
+    const state = await (needsDeadline ? withDeadline(request, GITHUB_STATUS_TIMEOUT_MS, () => {
+      if (flight !== undefined) flight.phase = 'expired';
+      throw new Error('GitHub status timed out');
+    }) : request);
     if (owner === dispatch) {
       if (command.kind === 'start') connection = state.connection.status === 'connecting' ? 'waiting' : 'idle';
       if (state.connection.status === 'connected' || command.kind === 'begin' || command.kind === 'cancel' || (command.kind === 'leave' && command.next !== 'waiting')) connection = 'idle';
@@ -133,8 +131,6 @@ async function performCommand(command: GithubImportCommand, owner: Dispatch): Pr
       : { ...EMPTY_GITHUB, enabled: true, connection: { status: 'unavailable', reason: 'provider_unavailable' } };
     if (owner === dispatch) useGithubImport.setState({ state });
     return owner === dispatch ? state : EMPTY_GITHUB;
-  } finally {
-    clearTimeout(timeout);
   }
 }
 

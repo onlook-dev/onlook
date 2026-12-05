@@ -19,6 +19,7 @@ import { OnlookWordmark } from '../icons/OnlookWordmark.js';
 import { MENU_SURFACE } from '../menu/surface.js';
 import { useToastFootClaim } from '../notifications/foot.js';
 import { openSettings } from '../settings/settingsDialogStore.js';
+import { AgentSetupCard } from './AgentSetupCard.jsx';
 import { DiscoverCard } from './DiscoverCard.jsx';
 import { SidebarRow } from './SidebarRow.js';
 import { SidebarSectionHeader } from './SidebarSectionHeader.js';
@@ -130,6 +131,9 @@ export interface ProjectsSidebarProps {
   isDiscoverVisible?: boolean;
   onDiscoverStar?: (url: string) => void;
   onDiscoverDismiss?: () => void;
+  isAgentSetupVisible?: boolean;
+  onAgentSetupOpen?: () => void;
+  onAgentSetupDismiss?: () => void;
 }
 
 /** A row mid-removal is left out of the order a drop commits: the write replaces the whole list, and that row's slot is about to be forgotten (ONL-2523). */
@@ -177,6 +181,9 @@ export function ProjectsSidebar({
   isDiscoverVisible = false,
   onDiscoverStar,
   onDiscoverDismiss,
+  isAgentSetupVisible = false,
+  onAgentSetupOpen,
+  onAgentSetupDismiss,
 }: ProjectsSidebarProps): React.JSX.Element {
   const railRef = useRef<HTMLElement | null>(null);
   const claimFoot = useToastFootClaim();
@@ -441,8 +448,20 @@ export function ProjectsSidebar({
 
       {/* Absent entirely when it can hold nothing: the rail's 24px group gap
           is charged for an empty group too, and the scroller loses it. */}
-      {(isDiscoverVisible || version !== undefined || account !== null) && (
+      {(isAgentSetupVisible || isDiscoverVisible || version !== undefined || account !== null) && (
         <VStack gap={6} style={FOOTER} ref={claimFoot} data-testid="projects-footer">
+          {isAgentSetupVisible && (
+            <AgentSetupCard
+              onOpen={() => {
+                handOffFocus();
+                onAgentSetupOpen?.();
+              }}
+              onDismiss={() => {
+                handOffFocus();
+                onAgentSetupDismiss?.();
+              }}
+            />
+          )}
           {isDiscoverVisible && (
             <DiscoverCard
               onStar={(url) => {

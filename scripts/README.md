@@ -10,6 +10,8 @@ Run this before you open a pull request. It runs the Node version check, `check:
 
 CI runs the same scripts as named steps in `.github/workflows/ci.yml`. A check added to one and not the other leaves them out of step.
 
+A pull request whose changes are only Markdown files, test files (`*.test.*`, `*_test.*`, `*.spec.*`, `*_spec.*`, `*.pty.ts`, `*.e2e.ts`, `*.live.ts`) and `__snapshots__` takes the light lane, which `ci-lane.ts` chooses from the files the PR's merge commit changes. It runs every check except `test:unit`, `test:pty`, `check:react` and `build`, then the touched test files and the unit tests that name a changed Markdown file; the Windows runtime job is skipped. Any other file, including test helpers and fixtures, a test that `test:windows` runs, or an error while reading the change, runs everything, and so does every push to `main`. A condition that skips a check tests for the light lane, never for the full one, so an unknown lane runs everything.
+
 ### `check:secrets`
 
 Scans tracked files and Git history for credentials with Gitleaks. It downloads the scanner version pinned in `secrets.ts` and checks the archive's SHA-256 before extracting it. Network, checksum, scanner and incomplete-history errors fail the check. Only counts and redacted locations are printed, and no key is sent anywhere for verification.

@@ -134,6 +134,9 @@ const CLOSE_OPCODE = 0x8;
 const CLOSE_FRAME = Buffer.from([0x88, 0]);
 
 const clients = new Set();
+const WAITING_TEXT = String(process.env.STARTER_WAITING_TEXT ?? '').replace(/[&<>"']/g, (char) => '&#' + char.charCodeAt(0) + ';');
+const WAITING_PAGE = '<!doctype html><html><head><meta charset="utf-8"><title>' + WAITING_TEXT + '</title></head>' +
+  '<body style="margin:0;height:100vh;display:grid;place-items:center;font:14px system-ui;color:#888">' + WAITING_TEXT + '</body></html>';
 
 function withReloadClient(html) {
   const end = html.toLowerCase().lastIndexOf('</body>');
@@ -154,6 +157,11 @@ const server = createServer((req, res) => {
     return;
   }
   const file = fileFor(req.url ?? '/');
+  if (!file && (req.url ?? '/').split('?')[0] === '/') {
+    res.writeHead(200, { 'content-type': TYPES['.html'], 'cache-control': 'no-store' });
+    res.end(withReloadClient(WAITING_PAGE));
+    return;
+  }
   if (!file) {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('Not found');

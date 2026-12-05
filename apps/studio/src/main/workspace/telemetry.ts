@@ -2,7 +2,7 @@
 
 import type {
   BlankEntryPoint,
-  ProjectImportEntryPoint,
+  ProjectImportTelemetryEntryPoint,
   SetArchivedRequest,
   ProjectImportRefusalReason,
   WorkspaceCreated,
@@ -46,7 +46,7 @@ export type ProjectImportOutcome =
 
 // Hashed off the record in hand, like a removal's: the registry does not hold the project yet when an import records (ONL-2522).
 export function recordProjectImported(
-  entry_point: ProjectImportEntryPoint,
+  entry_point: ProjectImportTelemetryEntryPoint,
   outcome: ProjectImportOutcome,
   emit: Capture,
 ): void {
@@ -61,6 +61,9 @@ export function recordProjectImported(
         }
       : { entry_point, refusal: outcome.refusal },
   );
+  if (outcome.ok && entry_point === 'outside-agent' && outcome.completedBy === 'git') {
+    emit('project_created', { ...workspaceTelemetryProperties(outcome.record.repoIdentity), source: workspaceOrigin(outcome.record), entry_point });
+  }
 }
 
 export function recordFolderRefused(plan: WorkspacePlan, entryPoint: BlankEntryPoint | undefined, emit: Capture): void {

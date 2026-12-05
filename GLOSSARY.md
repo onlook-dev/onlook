@@ -12,9 +12,9 @@ Onlook's core nouns. Each means one thing in issues, docs, code and the Onlook A
 - Code: `WorkspaceSummary`, keyed by `repoIdentity`. Telemetry's `project_id` is a Workspace's hash (`workspaceTelemetryId()`); the analytics already use that name, so it stays.
 - Not to be confused with: the stored `workspace*` names listed under Project, or a Bun workspace package.
 
-**Project.** One piece of work inside a Workspace: its own Canvas, Project Chat and copy of the user's code, today a git worktree Onlook created. Opening a Project opens a Tab.
+**Project.** One piece of work inside a Workspace: its own Canvas, Project Chat and copy of the user's code, a git worktree Onlook created, or a folder an outside agent opened, shown in place. Opening a Project opens a Tab.
 - Code: `ProjectSummary`. `WorkspaceCreated`, `workspacePath` and `workspaceName` also mean a Project; they keep their names because they are saved on disk. The module `main/workspace/` keeps its name and holds both Workspaces and Projects.
-- Not to be confused with: the user's own folder, which Onlook copies from and never writes to (`source*` in code, `PickedFolder` from the picker).
+- Not to be confused with: the user's own folder, which Onlook copies from and never writes to (`source*` in code, `PickedFolder` from the picker), unless an outside agent opens it, when it is the Project itself.
 
 **Canvas.** The board inside a Project. It has Pages and holds Frames, Artifacts, text and images.
 - Code: `CanvasDoc`. Each item on it is a `CanvasNode`.

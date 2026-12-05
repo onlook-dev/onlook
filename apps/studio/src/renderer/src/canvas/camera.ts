@@ -1,6 +1,6 @@
 // The ⌘ zoom chords are main's (`main/zoomChords.ts`, over `canvas:zoom`), the only seat that hears a focused guest; a ⌘ binding here fires twice (ONL-1989).
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { useReactFlow, useStoreApi } from '@xyflow/react';
 
 import type { PanelsState, Rect } from '@studio/events';
@@ -10,6 +10,7 @@ import { usePanelsStore } from '../panels/store.js';
 import { leftOverlayWidth, type LeftPanelView } from '../rail/leftPanel.js';
 import type { CanvasFlowNode } from './model.js';
 import { pageOpenCamera } from './mountFit.js';
+import { personCameraControls } from './agentCursor/personCamera.js';
 import { useCanvasStore } from './store.js';
 import type { PanelCover } from './panelCover.js';
 
@@ -151,18 +152,16 @@ export function useCameraControls(): CameraControls {
     });
   }, [fitView, storeApi]);
 
-  return {
-    fitAll,
-    placeOnOpen,
-    fitSelection,
-    zoomIn: useCallback(() => {
-      void zoomIn({ duration: MOVE_MS });
-    }, [zoomIn]),
-    zoomOut: useCallback(() => {
-      void zoomOut({ duration: MOVE_MS });
-    }, [zoomOut]),
-    zoomActual: useCallback(() => {
-      void zoomTo(1, { duration: MOVE_MS });
-    }, [zoomTo]),
-  };
+  return useMemo(
+    () =>
+      personCameraControls({
+        fitAll,
+        placeOnOpen,
+        fitSelection,
+        zoomIn: () => void zoomIn({ duration: MOVE_MS }),
+        zoomOut: () => void zoomOut({ duration: MOVE_MS }),
+        zoomActual: () => void zoomTo(1, { duration: MOVE_MS }),
+      }),
+    [fitAll, placeOnOpen, fitSelection, zoomIn, zoomOut, zoomTo],
+  );
 }

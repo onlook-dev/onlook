@@ -9,9 +9,10 @@ import {
   type GitSnapshotRow,
   type GitStatusChange,
   type GitStatusList,
+  isInPlaceWorkspace,
 } from '@studio/events';
 import { KILL_GRACE_MS } from '../env/cli.js';
-import { knownProject, listWorkspaces, normalizePath } from '../workspace/store.js';
+import { knownProject, listWorkspaces, normalizePath, type ProjectRecord } from '../workspace/store.js';
 import { readGitPillDefaults, writeGitPillDefaults } from './defaults.js';
 import { GH_TIMEOUT_MS } from './gh.js';
 import { emptyMeasurement, measure as realMeasure, type MeasureOutcome } from './measure.js';
@@ -86,12 +87,18 @@ interface MeasurableProject {
   baseBranch: string;
 }
 
+/** A Project shown in place is the person's own repository: no status read or fetch writes into its `.git` (ONL-3462). */
+function measuredRecord(worktreePath: string): ProjectRecord | undefined {
+  const known = knownProject(worktreePath);
+  return known === undefined || isInPlaceWorkspace(known) ? undefined : known;
+}
+
 /** Every project a measurement can run in: registered, and still on disk. */
 function measurableProjects(): MeasurableProject[] {
   const projects: MeasurableProject[] = [];
   for (const workspace of listWorkspaces()) {
     for (const project of workspace.projects) {
-      const known = knownProject(project.workspacePath);
+      const known = measuredRecord(project.workspacePath);
       if (project.missing || known === undefined) continue;
       projects.push({ worktreePath: project.workspacePath, baseBranch: known.baseBranch });
     }
@@ -298,7 +305,7 @@ export function createGitStatusHost(deps: GitStatusHostDeps): GitStatusHost {
   };
 
   const trigger = (worktreePath: string, opts: RunRequest): Promise<void> => {
-    const known = knownProject(worktreePath);
+    const known = measuredRecord(worktreePath);
     return known === undefined ? Promise.resolve() : enqueue(worktreePath, known.baseBranch, opts);
   };
 
@@ -341,7 +348,7 @@ export function createGitStatusHost(deps: GitStatusHostDeps): GitStatusHost {
 
   return {
     opened: (worktreePath) => {
-      const known = knownProject(worktreePath);
+      const known = measuredRecord(worktreePath);
       if (known === undefined) return Promise.resolve();
       return enqueue(worktreePath, known.baseBranch, { trigger: 'open', fetch: true });
     },

@@ -390,7 +390,7 @@ export function TopBarView({
         <Stack aria-hidden="true" style={{ flex: '1 0 0', minWidth: 0, marginInline: -BAND_GAP }} />
 
       <HStack align="center" style={{ flex: '0 0 auto', gap: BAND_GAP, pointerEvents: isTabDragging ? 'none' : undefined }}>
-        {slots.showFolder === undefined ? null : <RailToggle
+        {slots.showFolder === undefined || slots.rails?.hasRight === false ? null : <RailToggle
           side="right"
           isHidden={slots.rails?.right ?? false}
           isInert={isHome || slots.rails === undefined}

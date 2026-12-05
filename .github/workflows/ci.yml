@@ -18,8 +18,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lane:
+    name: Lane
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      lane: ${{ steps.lane.outputs.lane }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.2
+      - name: Choose lane
+        id: lane
+        continue-on-error: true
+        run: bun scripts/ci-lane.ts
   windows:
     name: Windows runtime
+    needs: lane
+    if: ${{ !cancelled() && needs.lane.outputs.lane != 'light' }}
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
@@ -70,6 +92,11 @@ jobs:
         with:
           bun-version: 1.4.2
 
+      - name: Choose lane
+        id: lane
+        continue-on-error: true
+        run: bun scripts/ci-lane.ts
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
@@ -91,13 +118,26 @@ jobs:
         run: bun run typecheck
 
       - name: Unit tests
+        if: steps.lane.outputs.lane != 'light'
         run: bun run test:report
 
+      - name: Touched tests
+        if: steps.lane.outputs.lane == 'light'
+        env:
+          UNIT: ${{ steps.lane.outputs.unit }}
+          PTY: ${{ steps.lane.outputs.pty }}
+        run: |
+          read -ra unit <<< "$UNIT"
+          read -ra pty <<< "$PTY"
+          if [ "${#unit[@]}" -gt 0 ]; then bun run test:report "${unit[@]}"; fi
+          if [ "${#pty[@]}" -gt 0 ]; then GIT_CONFIG_GLOBAL=/dev/null node --import ./tests/apparatus/node-test-preload.ts --test --test-timeout=30000 "${pty[@]}"; fi
+
       - name: Unit test summary
-        if: always()
+        if: always() && hashFiles('.test-results/unit.xml') != ''
         run: bun scripts/junit-summary.ts .test-results/unit.xml
 
       - name: Real PTY tests
+        if: steps.lane.outputs.lane != 'light'
         run: bun run test:pty
 
       - name: Orphaned string check
@@ -116,7 +156,9 @@ jobs:
         run: bun run check:lint
 
       - name: React doctor scan
+        if: steps.lane.outputs.lane != 'light'
         run: bun run check:react
 
       - name: Production build
+        if: steps.lane.outputs.lane != 'light'
         run: bun run build

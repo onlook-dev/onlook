@@ -73,7 +73,12 @@ import {
   CANVAS_PAGE_SWITCH_METHODS,
   CANVAS_RESIZE_METHODS,
   CONNECTOR_ACTIONS,
+  AGENT_SETUP_CARD_OUTCOMES,
   DISCOVER_CTA_OUTCOMES,
+  OUTSIDE_AGENT_CLIENT_KINDS,
+  OUTSIDE_AGENT_SETUP_ENTRY_POINTS,
+  OUTSIDE_AGENT_SETUP_ERRORS,
+  OUTSIDE_AGENT_SETUP_STEPS,
   FRAME_SCROLL_METHODS,
   GIT_PILL_NO_ACTION_REASONS,
   GIT_PILL_OUTCOMES,
@@ -101,7 +106,12 @@ import {
   type CanvasImageArrivalMethod,
   type CanvasPageSwitchMethod,
   type CanvasResizeMethod,
+  type AgentSetupCardOutcome,
   type DiscoverCtaOutcome,
+  type OutsideAgentClientKind,
+  type OutsideAgentSetupEntryPoint,
+  type OutsideAgentSetupError,
+  type OutsideAgentSetupStep,
   type HarnessId,
   type ImageRefusalReason,
   type InlineChatAnchor,
@@ -796,6 +806,31 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
       const { outcome } = payload.properties;
       if (!(DISCOVER_CTA_OUTCOMES as readonly unknown[]).includes(outcome)) return;
       capture('discover_cta_resolved', { outcome: outcome as DiscoverCtaOutcome });
+      return;
+    }
+    case 'agent_setup_card_shown': {
+      capture('agent_setup_card_shown', {});
+      return;
+    }
+    case 'agent_setup_card_resolved': {
+      if (!isRecord(payload.properties)) return;
+      const { outcome } = payload.properties;
+      if (!(AGENT_SETUP_CARD_OUTCOMES as readonly unknown[]).includes(outcome)) return;
+      capture('agent_setup_card_resolved', { outcome: outcome as AgentSetupCardOutcome });
+      return;
+    }
+    case 'outside_agent_setup_step': {
+      if (!isRecord(payload.properties)) return;
+      const { step, entry_point, client_kind, error_class } = payload.properties;
+      if (!(OUTSIDE_AGENT_SETUP_STEPS as readonly unknown[]).includes(step) || !(OUTSIDE_AGENT_SETUP_ENTRY_POINTS as readonly unknown[]).includes(entry_point)) return;
+      if (client_kind !== undefined && !(OUTSIDE_AGENT_CLIENT_KINDS as readonly unknown[]).includes(client_kind)) return;
+      if (error_class !== undefined && !(OUTSIDE_AGENT_SETUP_ERRORS as readonly unknown[]).includes(error_class)) return;
+      capture('outside_agent_setup_step', {
+        step: step as OutsideAgentSetupStep,
+        entry_point: entry_point as OutsideAgentSetupEntryPoint,
+        ...(client_kind === undefined ? {} : { client_kind: client_kind as OutsideAgentClientKind }),
+        ...(error_class === undefined ? {} : { error_class: error_class as OutsideAgentSetupError }),
+      });
       return;
     }
     case 'transcript_gap': {

@@ -1,0 +1,62 @@
+.agent-line {
+  position: absolute;
+  overflow: hidden;
+  transform-origin: 0 0;
+  border-radius: 14px;
+  background: var(--color-accent);
+  color: var(--color-on-accent);
+  font: 500 13px/18px var(--font-family-sans, system-ui);
+  contain: paint;
+}
+
+.agent-line-clip {
+  position: absolute;
+  left: 10px;
+  top: 5px;
+  overflow: hidden;
+}
+
+.agent-line-text {
+  width: max-content;
+  white-space: nowrap;
+}
+
+.agent-line-working {
+  color: transparent;
+  background-image: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--color-on-accent) 70%, transparent) 0%,
+    color-mix(in srgb, var(--color-on-accent) 70%, transparent) 40%,
+    var(--color-on-accent) 50%,
+    color-mix(in srgb, var(--color-on-accent) 70%, transparent) 60%,
+    color-mix(in srgb, var(--color-on-accent) 70%, transparent) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  animation: agent-line-shimmer 1800ms linear infinite;
+}
+
+@keyframes agent-line-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  85%,
+  to {
+    background-position: 0% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-line-working {
+    animation: none;
+    color: var(--color-on-accent);
+    background-image: none;
+  }
+}
+
+.agent-line-ruler {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+}

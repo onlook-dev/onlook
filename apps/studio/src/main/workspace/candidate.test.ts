@@ -253,3 +253,46 @@ describe('classifyCandidate — origin and identity (ONL-2522)', () => {
     );
   });
 });
+
+describe('classifyCandidate — a folder shown in place (ONL-3462)', () => {
+  const inPlace = async (path: string): Promise<ReturnType<typeof classifyCandidate>> =>
+    classifyCandidate({ ...withNothingHeld(await factsFor(path)), placement: 'in-place' });
+
+  it('accepts a checkout in place, with the checkout as its own repository, and still refuses it otherwise', async () => {
+    useOwnWorkspaceRoot('in-place-checkout');
+    const { path: repo } = makeGitRepo({ name: 'cand-in-place' });
+
+    const decided = await inPlace(repo);
+
+    expect(decided).toMatchObject({ ok: true, candidate: { path: canonicalPath(repo), sourceRepoRoot: canonicalPath(repo), origin: 'imported' } });
+    expect(await classify(repo)).toEqual({ ok: false, reason: 'is-the-repository' });
+  });
+
+  it('accepts a linked worktree in place', async () => {
+    useOwnWorkspaceRoot('in-place-linked');
+    const { path: repo, root } = makeGitRepo({ name: 'cand-in-place-linked' });
+    const worktree = await cutWorktree(repo, join(root, 'agent-ws'));
+
+    expect(await inPlace(worktree)).toMatchObject({ ok: true, candidate: { path: canonicalPath(worktree), sourceRepoRoot: canonicalPath(repo) } });
+  });
+
+  it('refuses a folder inside a checkout in place, naming the checkout', async () => {
+    useOwnWorkspaceRoot('in-place-nested');
+    const { path: repo } = makeGitRepo({ name: 'cand-in-place-nested' });
+    const nested = join(repo, 'src');
+    mkdirSync(nested, { recursive: true });
+
+    expect(await inPlace(nested)).toEqual({ ok: false, reason: 'inside-a-project' });
+  });
+
+  it('refuses a checkout whose git directory lives elsewhere, as a submodule does', async () => {
+    useOwnWorkspaceRoot('in-place-separate');
+    const base = makeDirWithFiles({ name: 'cand-separate', files: {} });
+    const checkout = join(base, 'checkout');
+    mkdirSync(checkout);
+    sh(base, ['init', '--quiet', '-b', 'main', `--separate-git-dir=${join(base, 'elsewhere.git')}`, checkout]);
+    sh(checkout, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
+
+    expect(await inPlace(checkout)).toEqual({ ok: false, reason: 'is-the-repository' });
+  });
+});

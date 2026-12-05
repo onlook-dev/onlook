@@ -125,6 +125,12 @@ describe('Projects control visibility (ONL-2625)', () => {
     expect(markup).toContain('data-testid="topbar-rail-right"');
   });
 
+  it('draws no chat-panel control for a tab with no right rail to open (ONL-3462)', () => {
+    const markup = bar({ showFolder: true, rails: { left: false, right: true, hasRight: false } }, false);
+    expect(markup).toContain('data-testid="topbar-rail-left"');
+    expect(markup).not.toContain('data-testid="topbar-rail-right"');
+  });
+
   it('keeps the control present but inert while the editor switches projects', () => {
     const markup = bar({ showFolder: false }, false);
     expect(markup).toContain('data-testid="topbar-folder"');

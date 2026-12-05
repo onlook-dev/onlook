@@ -39,6 +39,9 @@ import type { CanvasDocLoad, CanvasDocumentStore } from './adapter.js';
 import { createReverifyMoveAuthor, resolveCreateArtifactOps } from './authors.js';
 import { createOffPageCaptures, withOffPageCapture } from './off-page-capture.js';
 import * as offPageCapture from './off-page.js';
+import * as captureGate from './gate.js';
+import { notDrawingReason } from './not-drawing.js';
+import type { RevealFacts } from './capture-view.js';
 import { createArtifactStore } from '../artifacts/store.js';
 import { prepareArtifactPlacements } from '../artifacts/copy.js';
 import { resetArtifactIndexCache } from '../artifacts/state.js';
@@ -70,6 +73,7 @@ import {
   listAgentPages,
   applyCanvasOps,
   captureAgentFrame,
+  clipAgentFramePictures,
   captureThumbnailOnLeave,
   canvasSnapshot,
   canvasSnapshotFor,
@@ -2329,6 +2333,108 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
       expect(JSON.stringify(completions)).not.toContain(worktree);
     } finally {
       capture.mockRestore();
+      await flushCanvas();
+    }
+  });
+});
+
+describe('a next-task picture of a Frame Chromium is not drawing (ONL-3479)', () => {
+  it('falls back to the Frame’s remembered picture, labelled with why the live one was missed', async () => {
+    const root = useOwnWorkspaceRoot('not-drawing-clip');
+    const worktree = join(root, 'repo', 'a');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const clip = spyOn(captureGate, 'clipFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('off-screen'), retried: false, remembered: png });
+    try {
+      await openCanvasForProject(worktree);
+      const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
+      if (!made.ok) throw new Error(made.reason);
+      const report = await clipAgentFramePictures(worktree, made.node.id, [{}]);
+      expect(report.captureFailure).toBe('not-drawing');
+      expect(report.pictures).toEqual([{ ok: true, id: expect.any(String), source: 'remembered', missed: 'not-drawing' }]);
+    } finally {
+      clip.mockRestore();
+      await flushCanvas();
+    }
+  });
+});
+
+describe('a Frame Chromium is not drawing (ONL-3479)', () => {
+  beforeEach(() => recordLinesForTesting());
+  afterEach(() => resetLogForTesting());
+
+  async function liveFrame(name: string): Promise<{ worktree: string; frameId: string }> {
+    const root = useOwnWorkspaceRoot(name);
+    const worktree = join(root, 'repo', 'a');
+    await openCanvasForProject(worktree);
+    const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
+    if (!made.ok) throw new Error(made.reason);
+    return { worktree, frameId: made.node.id };
+  }
+
+  it('gets a fresh screenshot of its saved URL, and the result says why', async () => {
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('minimized') });
+    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
+    try {
+      const { worktree, frameId } = await liveFrame('not-drawing-fresh');
+      const revealed: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null, stalledStep: 'capture' };
+      const shot = await captureAgentFrame(worktree, frameId, revealed);
+      expect(revealed.stalledStep).toBeUndefined();
+      expect(shot).toMatchObject({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
+      expect(shot.ok && shot.freshBecause).toContain('minimized');
+      expect(fresh).toHaveBeenCalledTimes(1);
+      expect(peekLinesForTesting().filter((line) => line.msg === 'capture_frame failed')).toHaveLength(0);
+    } finally {
+      live.mockRestore();
+      fresh.mockRestore();
+      await flushCanvas();
+    }
+  });
+
+  it('is refused with a setup script, which only the live Frame can run, and names the fresh load as what is left', async () => {
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('background-tab') });
+    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
+    try {
+      const { worktree, frameId } = await liveFrame('not-drawing-live-only');
+      const shot = await captureAgentFrame(worktree, frameId, undefined, { mode: 'live-only' });
+      expect(shot.ok).toBe(false);
+      expect(!shot.ok && shot.reason).toContain('behind another tab');
+      expect(!shot.ok && shot.reason).toContain('without setup_script');
+      expect(fresh).not.toHaveBeenCalled();
+    } finally {
+      live.mockRestore();
+      fresh.mockRestore();
+      await flushCanvas();
+    }
+  });
+
+  it('gives both reasons when the fresh load fails too', async () => {
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('off-screen') });
+    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: false, reason: 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading.' });
+    try {
+      const { worktree, frameId } = await liveFrame('not-drawing-both-fail');
+      const revealed: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null, stalledStep: 'capture' };
+      const shot = await captureAgentFrame(worktree, frameId, revealed);
+      expect(revealed.stalledStep).toBe('capture');
+      expect(shot.ok).toBe(false);
+      expect(!shot.ok && shot.reason).toContain("Onlook isn't on screen");
+      expect(!shot.ok && shot.reason).toContain('the fresh page did not finish loading');
+    } finally {
+      live.mockRestore();
+      fresh.mockRestore();
+      await flushCanvas();
+    }
+  });
+
+  it('is never stood in for when the live capture fails for any other reason', async () => {
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: 'FRAME_VIEW_BUSY: the person is moving the canvas' });
+    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
+    try {
+      const { worktree, frameId } = await liveFrame('not-drawing-other');
+      expect((await captureAgentFrame(worktree, frameId)).ok).toBe(false);
+      expect(fresh).not.toHaveBeenCalled();
+    } finally {
+      live.mockRestore();
+      fresh.mockRestore();
       await flushCanvas();
     }
   });

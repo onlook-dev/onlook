@@ -99,6 +99,27 @@ export function packageRecord(path) {
   };
 }
 
+const VENDORED = [
+  { name: 'noto-emoji-animation', directory: 'apps/studio/src/renderer/src/canvas/emote/emoji', license: 'CC-BY-4.0', source: 'https://googlefonts.github.io/noto-emoji-animation/', notice: 'CREDITS.txt' },
+];
+
+/** Files kept in the source tree rather than installed, for each set a build bundles; the version is a hash of the files, so changing one needs a new record. */
+export function vendoredRecords(root, moduleFiles) {
+  const bundled = [...moduleFiles].map((id) => id.split('?')[0]);
+  const inBuild = ({ directory }) => existsSync(join(root, directory)) && bundled.some((id) => id.startsWith(`${realpathSync(join(root, directory))}/`));
+  return VENDORED.filter(inBuild).map(({ name, directory, license, source, notice }) => {
+    const folder = join(root, directory);
+    const files = readdirSync(folder).filter((file) => file !== notice).sort();
+    const hash = createHash('sha256');
+    for (const file of files) hash.update(file).update(readFileSync(join(folder, file)));
+    const texts = [{ file: notice, text: readFileSync(join(folder, notice), 'utf8') }];
+    return {
+      name, version: `sha256-${hash.digest('hex').slice(0, 16)}`, license, flag: licenseFlag(license), textStatus: 'preserved', source, texts,
+      evidence: createHash('sha256').update(JSON.stringify({ license, texts })).digest('hex'),
+    };
+  });
+}
+
 export function runtimePackages(path, seen = new Set(), result = new Map()) {
   path = realpathSync(path);
   if (seen.has(path)) return result;
@@ -183,7 +204,8 @@ export function thirdPartyPlugin(root, starterPins = {}) {
     },
     generateBundle() {
       const watchedAssets = this.getWatchFiles().filter((path) => /\.(css|scss|sass|less|woff2?|otf|ttf|png|jpe?g|svg|webp)(\?|$)/i.test(path));
-      for (const entry of buildPackages(root, new Set([...this.getModuleIds(), ...watchedAssets]))) {
+      const moduleFiles = new Set([...this.getModuleIds(), ...watchedAssets]);
+      for (const entry of [...buildPackages(root, moduleFiles), ...vendoredRecords(root, moduleFiles)]) {
         packages.set(`${entry.name}@${entry.version}`, entry);
       }
       if (activeBuilds > 0) return;

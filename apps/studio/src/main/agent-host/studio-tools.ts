@@ -341,10 +341,13 @@ const renameProjectSchema = {
 
 export type RenameProjectTool = SdkMcpToolDefinition<typeof renameProjectSchema>;
 
-export function renameProjectTool(onRenameProject: RenameProjectReport): RenameProjectTool {
+export function renameProjectTool(onRenameProject: RenameProjectReport, inPlace = false): RenameProjectTool {
   return tool(
     RENAME_PROJECT_TOOL_NAME,
-    "Name this project in Onlook's project list and tab, and move its git branch to match. " +
+    (inPlace
+      ? "Name this project in Onlook's project list and tab. It changes only the name Onlook shows: " +
+        "the folder and its git branch are the person's own and stay as they are. "
+      : "Name this project in Onlook's project list and tab, and move its git branch to match. ") +
       'Call it once, when a project has no name yet and you are told to name it; a project the ' +
       'user has named, or that was named already, keeps its name and the call is skipped. ' +
       'The name is at most three words.',
@@ -553,6 +556,7 @@ const MISS_WORDS: Record<PictureMiss, string> = {
   'internal-error': 'the frame could not be captured',
   'fresh-cancelled': 'the frame or the canvas page changed during the capture',
   'fresh-busy': 'other captures in this project were still running',
+  'not-drawing': 'Onlook is not drawing the frame right now',
 };
 
 function targetOf(ask: PictureAsk): PictureTarget {
@@ -653,11 +657,12 @@ export function suggestNextTasksWithSketchesTool(onSuggestNextTasks: NextTasksRe
 }
 
 export interface StudioToolSinks extends CanvasToolSinks {
+  placement?: 'in-place';
   onDeleteProjectFile?: DeleteProjectFileReport;
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: (id: string, path: string) => { ok: boolean; path?: string; reason?: string };
   onArtifact: ArtifactToolReport;
-  onServerRunning: ServerRunningReport;
+  onServerRunning?: ServerRunningReport;
   onFrameUrl: FrameUrlReport;
   onFrameWorking: FrameWorkingReport;
   onWaitingOn: WaitingOnReport;
@@ -673,21 +678,23 @@ const toolNamed = (tools: readonly SdkMcpToolDefinition<never>[], name: string):
   tools.find((definition) => definition.name === name);
 
 /** Every record bound to its definition, in the order the model reads them; `undefined` is a tool this session is not offered. `as never` per element keeps each factory's return type intact. */
-function offeredTools(sinks: StudioToolSinks): Record<StudioToolName, OfferedTool> {
+function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<StudioToolName, OfferedTool> {
   const covers = flagOn('frame-covers');
+  const quotes = covers && inProjectChat;
   const setup = sinks.projectSetup ? projectSetupTools(sinks.projectSetup) : [];
   const artifacts = artifactTools(sinks.onArtifact, covers, true);
+  const inPlace = sinks.placement === 'in-place';
   return {
     [DELETE_PROJECT_FILE_TOOL_NAME]: sinks.onDeleteProjectFile ? (deleteProjectFileTool(sinks.onDeleteProjectFile) as never) : undefined,
     [PROJECT_SETUP_TOOL_NAMES.read]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.read),
     [PROJECT_SETUP_TOOL_NAMES.save]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.save),
     [PROJECT_SETUP_TOOL_NAMES.run]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.run),
-    [SERVER_RUNNING_TOOL_NAME]: serverRunningTool(sinks.onServerRunning) as never,
+    [SERVER_RUNNING_TOOL_NAME]: sinks.onServerRunning ? (serverRunningTool(sinks.onServerRunning) as never) : undefined,
     [FRAME_WORKING_TOOL_NAME]: frameStatusTool(sinks.onFrameWorking) as never,
     [WAITING_ON_TOOL_NAME]: waitingOnTool(sinks.onWaitingOn) as never,
     [SET_FRAME_URL_TOOL_NAME]: setFrameUrlTool(sinks.onFrameUrl) as never,
-    [RENAME_PROJECT_TOOL_NAME]: renameProjectTool(sinks.onRenameProject) as never,
-    [CREATE_PROJECT_TAB_TOOL_NAME]: createProjectTabTool(sinks.onCreateProjectTab) as never,
+    [RENAME_PROJECT_TOOL_NAME]: renameProjectTool(sinks.onRenameProject, inPlace) as never,
+    [CREATE_PROJECT_TAB_TOOL_NAME]: inPlace ? undefined : (createProjectTabTool(sinks.onCreateProjectTab) as never),
     [SUGGEST_NEXT_TASKS_TOOL_NAME]: suggestNextTasksWithSketchesTool(sinks.onSuggestNextTasks, sinks.onClipNextTaskPictures) as never,
     [LIST_FRAMES_TOOL_NAME]: listFramesTool(sinks.onListFrames) as never,
     [LIST_PAGES_TOOL_NAME]: listPagesTool(sinks.onListPages) as never,
@@ -696,23 +703,23 @@ function offeredTools(sinks: StudioToolSinks): Record<StudioToolName, OfferedToo
     [REORDER_PAGE_TOOL_NAME]: reorderPageTool(sinks.onReorderPage) as never,
     [MOVE_NODES_TO_PAGE_TOOL_NAME]: moveNodesToPageTool(sinks.onMoveNodesToPage) as never,
     [DELETE_PAGE_TOOL_NAME]: deletePageTool(sinks.onDeletePage) as never,
-    [CREATE_FRAME_TOOL_NAME]: createFrameTool(sinks.onCreateFrame, covers) as never,
-    [CLEAR_FRAME_QUOTE_TOOL_NAME]: covers ? (clearFrameQuoteTool(sinks.onClearFrameQuote) as never) : undefined,
+    [CREATE_FRAME_TOOL_NAME]: createFrameTool(sinks.onCreateFrame, quotes, inProjectChat) as never,
+    [CLEAR_FRAME_QUOTE_TOOL_NAME]: quotes ? (clearFrameQuoteTool(sinks.onClearFrameQuote) as never) : undefined,
     /* Off the alpha flag the Canvas draws no Section, so the agent is not offered one to make (ONL-2661). */
     [CREATE_SECTION_TOOL_NAME]: flagOn('sections') ? (createSectionTool(sinks.onCreateFrame) as never) : undefined,
-    [MOVE_FRAME_TOOL_NAME]: moveFrameTool(sinks.onMoveFrame, covers) as never,
+    [MOVE_FRAME_TOOL_NAME]: moveFrameTool(sinks.onMoveFrame, quotes) as never,
     [MOVE_FRAMES_TOOL_NAME]: moveFramesTool(sinks.onMoveFrames) as never,
-    [DUPLICATE_FRAMES_TOOL_NAME]: duplicateFramesTool(sinks.onDuplicateFrames) as never,
+    [DUPLICATE_FRAMES_TOOL_NAME]: duplicateFramesTool(sinks.onDuplicateFrames, inProjectChat) as never,
     [RENAME_FRAME_TOOL_NAME]: renameFrameTool(sinks.onRenameFrame) as never,
     [REORDER_FRAME_TOOL_NAME]: reorderFrameTool(sinks.onReorderFrame) as never,
     [CREATE_TEXT_TOOL_NAME]: createTextTool(sinks.onCreateText) as never,
     [SET_TEXT_TOOL_NAME]: setTextTool(sinks.onSetText) as never,
-    [CREATE_IMAGE_TOOL_NAME]: createImageTool(sinks.onCreateImage) as never,
+    [CREATE_IMAGE_TOOL_NAME]: createImageTool(sinks.onCreateImage, inProjectChat) as never,
     [REMOVE_FRAME_TOOL_NAME]: removeFrameTool(sinks.onRemoveFrame) as never,
     [REMOVE_FRAMES_TOOL_NAME]: removeFramesTool(sinks.onRemoveFrames) as never,
-    [EVALUATE_IN_FRAME_TOOL_NAME]: evaluateInFrameTool(sinks.onEvaluateInFrame) as never,
-    [READ_FRAME_TOOL_NAME]: readFrameTool(sinks.onReadFrame) as never,
-    [CAPTURE_FRAME_TOOL_NAME]: captureFrameTool(sinks.onCaptureFrame, sinks.onEvaluateInFrame, covers) as never,
+    [EVALUATE_IN_FRAME_TOOL_NAME]: evaluateInFrameTool(sinks.onEvaluateInFrame, inProjectChat) as never,
+    [READ_FRAME_TOOL_NAME]: readFrameTool(sinks.onReadFrame, inProjectChat) as never,
+    [CAPTURE_FRAME_TOOL_NAME]: captureFrameTool(sinks.onCaptureFrame, sinks.onEvaluateInFrame, covers, inProjectChat) as never,
     [UNDO_CANVAS_TOOL_NAME]: undoCanvasTool(sinks.onUndoCanvas) as never,
     [REDO_CANVAS_TOOL_NAME]: redoCanvasTool(sinks.onRedoCanvas) as never,
     [ARTIFACT_TOOL_NAMES.create]: toolNamed(artifacts, ARTIFACT_TOOL_NAMES.create),
@@ -729,8 +736,8 @@ function offeredTools(sinks: StudioToolSinks): Record<StudioToolName, OfferedToo
 }
 
 /** The one list: `appserver/tools.ts` projects it into codex's `dynamicTools` (ONL-2054). */
-export function studioToolDefinitions(sinks: StudioToolSinks): SdkMcpToolDefinition<never>[] {
-  return Object.values(offeredTools(sinks)).filter((offered) => offered !== undefined);
+export function studioToolDefinitions(sinks: StudioToolSinks, inProjectChat = true): SdkMcpToolDefinition<never>[] {
+  return Object.values(offeredTools(sinks, inProjectChat)).filter((offered) => offered !== undefined);
 }
 
 export function studioToolServer(sinks: StudioToolSinks): McpSdkServerConfigWithInstance {

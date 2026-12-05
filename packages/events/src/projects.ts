@@ -60,6 +60,9 @@ export type ProjectImportRefusalReason =
 
 export type ProjectImportEntryPoint = 'discovered' | 'picked';
 
+/** Telemetry's entry points: `outside-agent` is main's own door and never crosses IPC (ONL-3462). */
+export type ProjectImportTelemetryEntryPoint = ProjectImportEntryPoint | 'outside-agent';
+
 export interface ProjectImportRequest {
   /** A discovered row's handle, or the folder the picker answered. */
   handle: string;

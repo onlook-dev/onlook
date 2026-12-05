@@ -30,6 +30,8 @@ import {
 } from './index.js';
 import type { ListenerIdentity } from './owner.js';
 import { noteServerStart, noteServerStop, observeServerStop, serverWasStopped } from './user-stop.js';
+import { observeStartIntent } from './start-intent.js';
+import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 
 afterAll(() => {
   restoreWorkspaceRoot();
@@ -2153,5 +2155,29 @@ describe('the wire is addressed per project (ONL-2266)', () => {
     expect(host.snapshotFor(world.worktree).pending).toBe(true);
     expect(lastFor(addressed, world.worktree)?.pending).toBe(true);
     host.dispose();
+  });
+});
+
+describe('Start in a Project shown in place (ONL-3462)', () => {
+  it("asks no agent to start the person's own app, and still starts Onlook's own server for a blank", async () => {
+    const world = makeWorld('in-place-start');
+    resetWorkspaceCache();
+    rememberProject({
+      workspacePath: world.worktree, workspaceName: 'main', branchName: 'main', baseBranch: 'main',
+      sourceRepoName: 'main', sourcePath: world.worktree, sourceRepoRoot: world.worktree, repoIdentity: 'fixture/in-place',
+      copiedEnvFiles: [], placement: 'in-place',
+    });
+    const intents: string[] = [];
+    observeStartIntent((worktree) => { intents.push(worktree); });
+    const { host, emitted } = makeHost(world, { listeners: new Map() }, { isBlankProject: () => false });
+    try {
+      await host.openProject(world.worktree);
+      host.press({ press: 'start' }, world.worktree);
+      expect(intents).toEqual([]);
+      expect(emitted.at(-1)?.pending ?? false).toBe(false);
+    } finally {
+      observeStartIntent(() => undefined);
+      host.dispose();
+    }
   });
 });

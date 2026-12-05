@@ -3604,6 +3604,24 @@
     ]
   },
   {
+    "name": "lottie-web",
+    "version": "5.12.2",
+    "license": "MIT",
+    "flag": "permissive",
+    "textStatus": "preserved",
+    "source": "https://registry.npmjs.org/lottie-web/5.12.2",
+    "texts": [
+      {
+        "file": "LICENSE.md",
+        "text": "The MIT License (MIT)\r\n\r\nCopyright (c) 2015 Bodymovin\r\n\r\nPermission is hereby granted, free of charge, to any person obtaining a copy\r\nof this software and associated documentation files (the \"Software\"), to deal\r\nin the Software without restriction, including without limitation the rights\r\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\r\ncopies of the Software, and to permit persons to whom the Software is\r\nfurnished to do so, subject to the following conditions:\r\n\r\nThe above copyright notice and this permission notice shall be included in all\r\ncopies or substantial portions of the Software.\r\n\r\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\r\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\r\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\r\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\r\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\r\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\r\nSOFTWARE."
+      }
+    ],
+    "evidence": "97851c38334601ee0d70ec61954999cb42a923014ce77b69ffbfec7ea6a115b9",
+    "surfaces": [
+      "renderer"
+    ]
+  },
+  {
     "name": "math-intrinsics",
     "version": "1.1.0",
     "license": "MIT",
@@ -3851,6 +3869,24 @@
       "preload",
       "renderer",
       "other-production-build"
+    ]
+  },
+  {
+    "name": "noto-emoji-animation",
+    "version": "sha256-2d5db4bc9e75b025",
+    "license": "CC-BY-4.0",
+    "flag": "custom-or-compound-review",
+    "textStatus": "preserved",
+    "source": "https://googlefonts.github.io/noto-emoji-animation/",
+    "texts": [
+      {
+        "file": "CREDITS.txt",
+        "text": "Animated Noto Emoji by Google, licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Unmodified Lottie files from https://googlefonts.github.io/noto-emoji-animation/\n"
+      }
+    ],
+    "evidence": "0664b4139fb080dc4c2aefedd866f4b503e7538348840941902bcda394f4615b",
+    "surfaces": [
+      "renderer"
     ]
   },
   {

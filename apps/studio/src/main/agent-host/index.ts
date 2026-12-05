@@ -39,6 +39,7 @@ import {
   type ClientCommand,
   type CodexSetupStatus,
   type HarnessId,
+  isInPlaceWorkspace,
   type PenView,
   type ProjectSelected,
   type QuestionEndOutcome,
@@ -215,7 +216,7 @@ import { IdleProcesses } from './idle-process.js';
 import { invalidateImageGc } from '../images/gc-epoch.js';
 import { liveCanvasImageIds } from '../canvas/index.js';
 import { codexRoot, createAppServerSession, selectedHarness } from './appserver/index.js';
-import { bindProjectHarness, prefetchProjectHarness, projectHarness } from './project-harness.js';
+import { bindProjectHarness, onlyClaudeRuns, prefetchProjectHarness, projectHarness } from './project-harness.js';
 import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
 import { devSwitches } from '../env/dev-switches.js';
@@ -1078,6 +1079,7 @@ export class AgentHost {
     const pinned = pinnedHarness();
     if (pinned !== undefined && pinned !== harness) return false;
     if (knownProject(cwd) === undefined) return false;
+    if (onlyClaudeRuns(cwd) && harness !== 'claude') return false;
 
     const { key } = this.intend(cwd, true);
     let started = false;
@@ -1427,6 +1429,11 @@ export class AgentHost {
     // Here, not in `projects:open`: two entries skip that channel (ONL-1913).
     noteWorkspaceOpened(cwd);
 
+    if (isInPlaceWorkspace(workspace) && !flagOn('in-place-chat')) {
+      logger.info('no session in a Project shown in place while in-place-chat is off (ONL-3462)');
+      return;
+    }
+
     // Before the choice, so a Project from before the Harness field reads its history off this thread (ONL-3441).
     await prefetchProjectHarness(cwd);
     const harness = storedHarness(projectHarness(cwd));
@@ -1732,6 +1739,11 @@ export class AgentHost {
       },
       ...canvasHistorySinks(cwd),
     };
+    if (isInPlaceWorkspace(workspace)) {
+      studioSinks.placement = 'in-place';
+      delete studioSinks.projectSetup;
+      delete studioSinks.onServerRunning;
+    }
     this.artifactReporters.set(projectKey(cwd), studioSinks.onArtifact);
 
     const sessionId: { current?: string } = {};

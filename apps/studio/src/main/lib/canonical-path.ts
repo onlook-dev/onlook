@@ -7,7 +7,7 @@ const canonicalPaths = new Map<string, string>();
 const hashes = new Map<string, string>();
 
 function remember(cache: Map<string, string>, key: string, value: string): string {
-  if (cache.size >= 4_096) cache.delete(cache.keys().next().value!);
+  if (!cache.has(key) && cache.size >= 4_096) cache.delete(cache.keys().next().value!);
   cache.set(key, value);
   return value;
 }
@@ -29,8 +29,8 @@ export function canonicalPath(path: string): string {
   }
 }
 
-export function canonicalProjectPath(path: string): string {
-  return canonicalPaths.get(path) ?? remember(canonicalPaths, path, canonicalPath(path));
+export function canonicalProjectPath(path: string, options: { refresh?: boolean } = {}): string {
+  return (!options.refresh ? canonicalPaths.get(path) : undefined) ?? remember(canonicalPaths, path, canonicalPath(path));
 }
 
 /** Both spellings one path can key under: the resolved one while it exists, the lexical one once it is gone (ONL-2315). */
