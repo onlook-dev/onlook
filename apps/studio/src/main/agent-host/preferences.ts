@@ -57,12 +57,13 @@ export function preferenceFor(cwd: string, harness: SessionHarness): ChatPrefere
 
 /** Writes the default as the project's own record, so a later default change never reaches it. */
 export function seedPreference(cwd: string, harness: SessionHarness): ChatPreference | undefined {
-  if (removedProjects.has(harnessKey(cwd, harness))) return undefined;
-  const own = preferenceFor(cwd, harness);
-  if (own !== undefined) return own;
-  const seed = loaded().defaults[harness];
-  if (seed === undefined) return undefined;
   const key = harnessKey(cwd, harness);
+  if (removedProjects.has(key)) return undefined;
+  const state = loaded();
+  const own = state.byWorkspace[key];
+  if (own !== undefined) return own;
+  const seed = state.defaults[harness];
+  if (seed === undefined) return undefined;
   domain.update(() => {
     const current = loaded();
     return { ...current, byWorkspace: { ...current.byWorkspace, [key]: { ...seed } } };

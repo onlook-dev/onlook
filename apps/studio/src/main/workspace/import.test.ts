@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { afterAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import {
   cleanupTempFixtures,
   gitOutput as sh,
@@ -15,6 +15,8 @@ import type {
   WorkspaceCreateResult,
 } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
+import * as stateFiles from '../state/file.js';
+import * as projectStore from './store.js';
 import { knownCanvasDocId, resetCanvasRegistryCache } from '../canvas/registry.js';
 import { resetSessionsCache, storedClaudeSession } from '../agent-host/sessions.js';
 import { BLANK_MARKER_FILE, BLANK_SOURCE_DIR } from './blank.js';
@@ -130,6 +132,42 @@ function record(workspacePath: string, extra: Partial<WorkspaceCreated> = {}): W
 }
 
 describe('importing a worktree as a Project (ONL-2522)', () => {
+  it('keeps an existing Project when unreadable duplicate checks recover before registration', async () => {
+    const root = useOwnWorkspaceRoot('read-recovery');
+    const { path: repo } = makeGitRepo({ name: 'import-read-recovery' });
+    const worktree = await cut(repo, join(root, 'github-com-fixture-alpha', 'teal-skylark'), 'fixture/teal-skylark');
+    record(worktree, { sourcePath: repo, sourceRepoRoot: repo });
+    setProjectArchived(worktree, true);
+    const existing = knownProject(worktree);
+    const path = join(root, 'workspaces.json');
+    const bytes = readFileSync(path, 'utf8');
+    resetWorkspaceCache();
+    const originalRead = stateFiles.readStateFile;
+    let unreadable = true;
+    const read = spyOn(stateFiles, 'readStateFile').mockImplementation((...args) => {
+      if (args[0] === path && unreadable) {
+        throw Object.assign(new Error('read unavailable'), { code: 'EIO' });
+      }
+      return originalRead(...args);
+    });
+    const originalRemember = projectStore.rememberProject;
+    const remember = spyOn(projectStore, 'rememberProject').mockImplementation((...args) => {
+      unreadable = false;
+      return originalRemember(...args);
+    });
+    const deps = recorder();
+    try {
+      expect(await importWorktreeAt(worktree, 'picked', deps)).toEqual({ ok: false, reason: 'already-a-project' });
+      expect(knownProject(worktree)).toEqual(existing);
+      expect(readFileSync(path, 'utf8')).toBe(bytes);
+      expect(deps.broadcasts).toBe(0);
+      expect(remember).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+      remember.mockRestore();
+    }
+  });
+
   it('writes one record at the canonical key, and the Project is listed', async () => {
     const root = useOwnWorkspaceRoot('one-write');
     const { path: repo } = makeGitRepo({ name: 'import-one-write' });

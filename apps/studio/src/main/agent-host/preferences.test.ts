@@ -1,7 +1,8 @@
-import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
+import * as stateFiles from '../state/file.js';
 
 const {
   catalogFor,
@@ -86,6 +87,25 @@ describe('preferenceFor', () => {
 });
 
 describe('seedPreference', () => {
+  it('does not replace a saved Project preference when a failed read recovers between lookups', () => {
+    rememberDefault('claude', { model: 'default-model' });
+    rememberModelChoice(a, 'claude', 'project-model');
+    const path = join(stateRoot, 'chat-preferences.json');
+    const bytes = readFileSync(path, 'utf8');
+    resetPreferencesCache();
+    const read = spyOn(stateFiles, 'readStateFile').mockImplementationOnce(() => {
+      throw Object.assign(new Error('read unavailable'), { code: 'EIO' });
+    });
+    try {
+      expect(seedPreference(a, 'claude')).toBeUndefined();
+      expect(readFileSync(path, 'utf8')).toBe(bytes);
+      expect(seedPreference(a, 'claude')).toEqual({ model: 'project-model' });
+      expect(readFileSync(path, 'utf8')).toBe(bytes);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('seeds a first session from the settings default and never re-seeds one that chose', () => {
     rememberDefault('claude', { model: 'y' });
     rememberModelChoice(a, 'claude', 'x');
