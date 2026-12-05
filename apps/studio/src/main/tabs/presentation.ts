@@ -367,6 +367,15 @@ export class TabPresentation {
     if (this.watches.get(rig.tab) === rig) this.watches.delete(rig.tab);
   }
 
+  prepareView(tab: Tab, placement: 'shown' | 'held' | 'hidden', prepared?: WebContentsView): WebContentsView {
+    if (placement === 'held') this.holdBack(tab);
+    const view = this.views.prepare(tab, placement, prepared);
+    if (placement === 'held') {
+      this.revealWhenPainted(tab, view);
+    }
+    return view;
+  }
+
   /** ⚠️ Taking the spare RE-KEYS the tab: a renderer bakes `TAB_ID` from its birth query, so a grafted view under any other id is dead (ONL-2318). */
   warm(tab: Tab, background = false): Tab {
     if (tab.view !== undefined) {
@@ -383,9 +392,7 @@ export class TabPresentation {
     const purpose = this.book.purposeOf(tab) === 'projects' ? 'projects' : 'parked';
     if (background) {
       // ⚠️ No paint wait: nobody is watching this Tab, and `giveUp` would mark one the user never touched dead 45s after launch (ONL-3153).
-      const parked = this.views.newView();
-      parked.setVisible(false);
-      this.views.adopt(tab, parked);
+      const parked = this.prepareView(tab, 'hidden');
       loadTab(parked.webContents, birthFacts(tab.id, purpose));
       return tab;
     }
@@ -394,28 +401,18 @@ export class TabPresentation {
     if (spare === undefined) {
       // Held back only once the window is up: at boot the show gate waits on this view's own report (ONL-2318).
       const holdsBack = this.window.window.isVisible();
-      const view = this.views.newView(!holdsBack);
-      this.views.adopt(tab, view);
-      if (holdsBack) {
-        this.holdBack(tab);
-        this.window.attach(view, 0);
-        view.setVisible(true);
-        this.revealWhenPainted(tab, view);
-      }
+      const view = this.prepareView(tab, holdsBack ? 'held' : 'shown');
       loadTab(view.webContents, birthFacts(tab.id, purpose));
       return tab;
     }
     const rekeyed = this.rekey(tab, spare.id);
-    this.views.adopt(rekeyed, spare.view, frameFor(spare.view).ready);
+    const ready = frameFor(spare.view).ready;
+    this.prepareView(rekeyed, ready ? 'shown' : 'held', spare.view);
     // A spare the wake beat to its own paint is no warmer than a view built here.
-    if (frameFor(spare.view).ready) {
+    if (ready) {
       this.views.scheduleSpare();
       return rekeyed;
     }
-    this.holdBack(rekeyed);
-    this.window.attach(spare.view, 0);
-    spare.view.setVisible(true);
-    this.revealWhenPainted(rekeyed, spare.view);
     return rekeyed;
   }
 

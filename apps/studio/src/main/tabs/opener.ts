@@ -1,4 +1,3 @@
-import type { WebContentsView } from 'electron';
 import type { TabLinkTarget, WindowRecord, WorkspaceCreated } from '@studio/events';
 import { readOnboardingState } from '../onboarding/state.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
@@ -46,29 +45,15 @@ export class TabOpener {
     if (createFrom !== undefined && this.opens.isAtProjectLimit()) return undefined;
     const spare = createFrom === undefined ? undefined : this.views.takeSpare();
     // The tab takes the spare's id: its renderer answers only to the id it was born with (ONL-2318).
-    let id: string;
-    let view: WebContentsView;
+    const id = spare?.id ?? this.book.nextTabId();
     const purpose = createFrom === undefined ? 'projects' : 'parked';
     const holdsBack = purpose === 'projects'
       ? this.window.window.isVisible()
       : revealsOnPaint({ ready: spare !== undefined && frameFor(spare.view).ready, isParked: true });
-    if (spare === undefined) {
-      id = this.book.nextTabId();
-      view = this.views.newView(!holdsBack);
-    } else {
-      ({ id, view } = spare);
-    }
-    if (holdsBack) {
-      this.window.attach(view, 0);
-      view.setVisible(true);
-    }
     const tab: Tab = { id, isWorking: false };
-    this.views.adopt(tab, view, spare !== undefined && frameFor(spare.view).ready);
-    if (holdsBack) this.presentation.holdBack(tab);
     this.book.enter(tab);
+    const view = this.presentation.prepareView(tab, holdsBack ? 'held' : 'shown', spare?.view);
     this.window.layout();
-    // Held back until it paints: revealed at creation it shows bare ground for the whole bundle load (ONL-2318).
-    if (holdsBack) this.presentation.revealWhenPainted(tab, view);
     if (spare === undefined) loadTab(view.webContents, birthFacts(id, purpose));
     // Before the reveal, so the tab's first broadcast already carries the create phase (ONL-2244).
     if (createFrom !== undefined)

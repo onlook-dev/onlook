@@ -32,6 +32,8 @@ export interface SpareView {
   view: WebContentsView;
 }
 
+export type ViewPlacement = 'shown' | 'held' | 'hidden' | 'recovery';
+
 type Held = Owned<'view' | 'idle' | 'health' | 'lifecycle'>;
 
 const held = (tab: Tab): Held => tab as Held;
@@ -131,6 +133,19 @@ export class TabViewPool {
     return view;
   }
 
+  prepare(tab: Tab, placement: ViewPlacement, prepared?: WebContentsView, lifecycle?: TabViewLifecycle): WebContentsView {
+    const view = prepared ?? this.newView(placement === 'shown' || placement === 'hidden');
+    if (placement === 'hidden' || placement === 'recovery') view.setVisible(false);
+    if (placement === 'recovery') this.window.attach(view, 0);
+    if (lifecycle === undefined) this.adopt(tab, view, frameFor(view).ready);
+    else this.bind(tab, view, lifecycle);
+    if (placement === 'held') {
+      this.window.attach(view, 0);
+      view.setVisible(true);
+    }
+    return view;
+  }
+
   destroyView(view: WebContentsView): void {
     this.port.viewReleased(view.webContents.id);
     abandonSetupForRenderer(view.webContents.id);
@@ -192,10 +207,7 @@ export class TabViewPool {
   private recreate(tab: Tab, lifecycle: TabViewLifecycle): number {
     const previous = tab.view;
     this.port.viewDiscarded(tab);
-    const view = this.newView(false);
-    view.setVisible(false);
-    this.window.attach(view, 0);
-    this.bind(tab, view, lifecycle);
+    const view = this.prepare(tab, 'recovery', undefined, lifecycle);
     if (previous !== undefined) this.destroyView(previous);
     this.port.viewReplaced(tab);
     loadTab(view.webContents, birthFacts(tab.id, this.book.purposeOf(tab) === 'projects' ? 'projects' : 'parked'));

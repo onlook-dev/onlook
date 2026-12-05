@@ -76,6 +76,24 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
 
 afterEach(() => { jest.useRealTimers(); });
 
+describe('preparing a Tab view', () => {
+  for (const placement of ['shown', 'held', 'hidden'] as const) {
+    it(`adopts a ${placement} view with its placement fixed before the caller loads it`, () => {
+      const { pool, enter, log } = rig();
+      const { tab } = enter('new', undefined);
+      const made = fakeView(9);
+      made.view.setVisible = (visible) => { log.push(`visible:${String(visible)}`); };
+      const create = spyOn(pool, 'newView').mockReturnValue(made.view);
+      const view = pool.prepare(tab, placement);
+      expect(create).toHaveBeenCalledWith(placement !== 'held');
+      expect(tab.view).toBe(view);
+      expect(frameFor(view).state).toEqual({ kind: 'loading', ready: false });
+      expect(log).toEqual(placement === 'held' ? ['attach', 'visible:true'] : placement === 'hidden' ? ['visible:false'] : []);
+      create.mockRestore();
+    });
+  }
+});
+
 describe('the view pool discarding a Tab\'s view', () => {
   it('goes cold in one order: the view and its health off the record, the presentation told, the view released and closed, the worktree retired, the strip told', () => {
     const { pool, log, enter } = rig();
