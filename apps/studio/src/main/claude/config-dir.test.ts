@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { claudeConfigLocation, installClaudeConfigPlace, pinClaudeConfigDirForHost, resetClaudeConfigPlaceForTests } from './config-dir.js';
 import { pinClaudeConfigDir } from './env.js';
 import { stateRoot } from '../state/root.js';
+import { type Env, resetUserEnvForTests, userEnv } from '../env/shell-env.js';
 import { HOME_CLAUDE_CONFIG, HOME_CLAUDE_SETTINGS, writeHomeClaudeSetup } from './test-support.js';
 
 const keys = ['HOME', 'USERPROFILE', 'STUDIO_STATE_ROOT', 'CLAUDE_CONFIG_DIR'] as const;
@@ -32,6 +33,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetUserEnvForTests();
   resetClaudeConfigPlaceForTests();
   for (const key of keys) {
     const value = saved.get(key);
@@ -39,6 +41,32 @@ afterEach(() => {
     else process.env[key] = value;
   }
 });
+
+for (const place of ['home', 'onlook'] as const) {
+  test.each(['process', 'shell', 'both'] as const)(`an outside directory survives repeated host pins and relaunch over ${place} from %s`, async (source) => {
+    if (place === 'home') writeHomeClaudeSetup(home);
+    const outside = join(root, 'custom-claude');
+    const shell: Env = source === 'process' ? { PATH: '/usr/bin' } : { PATH: '/usr/bin', CLAUDE_CONFIG_DIR: outside };
+    resetUserEnvForTests(async () => shell);
+    await userEnv();
+    if (source !== 'shell') process.env['CLAUDE_CONFIG_DIR'] = outside;
+
+    for (const launch of ['first', 'relaunch'] as const) {
+      if (launch === 'relaunch') {
+        relaunch();
+        if (source === 'shell') delete process.env['CLAUDE_CONFIG_DIR'];
+      }
+      for (let turn = 0; turn < 4; turn += 1) {
+        pinClaudeConfigDirForHost();
+        expect(process.env['CLAUDE_CONFIG_DIR']).toBe(outside);
+        expect(claudeConfigLocation(shell)).toEqual({ place: 'override', dir: outside });
+        expect(pinClaudeConfigDir(shell)['CLAUDE_CONFIG_DIR']).toBe(outside);
+      }
+    }
+    expect(existsSync(join(onlook, 'claude-config-location.json'))).toBe(false);
+    expect(existsSync(join(onlook, 'claude'))).toBe(false);
+  });
+}
 
 test('an install that already has a Claude setup keeps using it, unchanged and uncopied', () => {
   writeHomeClaudeSetup(home);

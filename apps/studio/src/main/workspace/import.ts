@@ -55,11 +55,15 @@ async function importWorktreeInRuntime(
     return { ok: false, reason: 'already-a-project' };
   }
   // The one registry write; a second door is a hole in the guard `main/agent-host` depends on.
-  rememberProject({
+  const remembered = rememberProject({
     ...workspace,
     ...(createdAt === undefined ? {} : { createdAt }),
     ...(lastOpenedAt === undefined ? {} : { lastOpenedAt }),
-  });
+  }, 'insert');
+  if (!remembered) {
+    recordProjectImported(entryPoint, { ok: false, refusal: 'already-a-project' }, deps.capture);
+    return { ok: false, reason: 'already-a-project' };
+  }
   // Keyed off the identity the record is actually imported with, so the lookup cannot miss.
   if (groupName !== undefined) nameUnnamedWorkspace(workspace.repoIdentity, groupName);
   deps.changed();
