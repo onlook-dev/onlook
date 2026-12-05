@@ -3,21 +3,22 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'bun:test';
 import { manualClock } from '@studio/fixtures';
-import { githubCliEnv, isShellEnvFallback, mergeEnv, refreshUserEnv, resetUserEnvForTests, resolvedUserEnv, userEnv, userEnvSync, type Env } from './shell-env.js';
+import { captureShellEnv, githubCliEnv, isShellEnvFallback, mergeEnv, refreshUserEnv, resetUserEnvForTests as resetSharedEnv, resolvedUserEnv, userEnv, userEnvSync, type Env } from './shell-env.js';
+import { type DeadlineClock, systemClock } from './deadline.js';
 import { runCli } from './cli.js';
 import { ghReader } from '../git-status/github/gh-reader.js';
 import { autoInstall } from '../install/index.js';
 import { activeLocale, setLocale, t } from '@studio/i18n';
 
-const inherited = { ...process.env };
+const inherited = { SHELL: process.env['SHELL'], PATH: process.env['PATH'], STUDIO_GH_BIN: process.env['STUDIO_GH_BIN'] };
 const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
 const made: string[] = [];
 const inheritedLocale = activeLocale();
 
 afterEach(() => {
-  resetUserEnvForTests();
+  resetSharedEnv();
   Object.defineProperty(process, 'platform', realPlatform);
-  for (const key of ['SHELL', 'PATH', 'STUDIO_GH_BIN']) {
+  for (const key of ['SHELL', 'PATH', 'STUDIO_GH_BIN'] as const) {
     if (inherited[key] === undefined) delete process.env[key];
     else process.env[key] = inherited[key];
   }
@@ -36,6 +37,10 @@ function setup() {
   process.env['SHELL'] = '/test/shell';
   process.env['PATH'] = '/usr/bin:/bin';
   return manualClock();
+}
+
+function resetUserEnvForTests(capture = captureShellEnv, clock: DeadlineClock = systemClock): void {
+  resetSharedEnv(capture, clock, () => ({ PATH: '/usr/bin:/bin', SHELL: '/test/shell', HOME: '/synthetic/home' }));
 }
 
 const flush = () => new Promise<void>(resolve => setImmediate(resolve));

@@ -178,6 +178,7 @@ let settled: Env | undefined;
 let generation = 0;
 let captureUserEnv = captureShellEnv;
 let recoveryClock = systemClock;
+let readInheritedEnv = () => mergeEnv(process.env);
 type CapturePhase =
   | { kind: 'capturing' }
   | { kind: 'waiting'; cancel: () => void }
@@ -247,7 +248,7 @@ async function captureRun(run: CaptureRun): Promise<void> {
 
 export function userEnv(): Promise<Env> {
   if (!current) {
-    const inherited = mergeEnv(process.env);
+    const inherited = readInheritedEnv();
     const run: CaptureRun = {
       id: ++generation, phase: { kind: 'capturing' }, controller: new AbortController(), shell: loginShell(),
       inherited, env: inherited, initial: Promise.withResolvers<Env>(), completion: Promise.withResolvers<Env>(), attempts: 0,
@@ -308,9 +309,11 @@ export function primeUserEnv(): void {
 export function resetUserEnvForTests(
   capture: typeof captureShellEnv = captureShellEnv,
   clock: DeadlineClock = systemClock,
+  inherited: () => Env = () => mergeEnv(process.env),
 ): void {
   supersedeRun();
   settled = undefined;
   captureUserEnv = capture;
   recoveryClock = clock;
+  readInheritedEnv = inherited;
 }

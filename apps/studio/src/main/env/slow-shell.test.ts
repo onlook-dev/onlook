@@ -40,7 +40,10 @@ shift $(($# - 1)); eval "$1"
   chmodSync(shell, 0o755);
   process.env['SHELL'] = shell;
   const clock = manualClock();
-  resetUserEnvForTests(options => captureShellEnv({ ...options, inherited: { PATH: '/usr/bin:/bin' }, clock }), clock);
+  resetUserEnvForTests(
+    options => captureShellEnv({ ...options, clock }), clock,
+    () => ({ PATH: '/usr/bin:/bin', SHELL: shell, HOME: root }),
+  );
   const initial = userEnv();
   await until(async () => existsSync(ready), Boolean, { what: 'interactive fixture readiness', limitMs: 30_000, everyMs: 10 });
   clock.advanceBy(5_000);
