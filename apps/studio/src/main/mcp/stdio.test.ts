@@ -52,6 +52,34 @@ async function publish(state: ReturnType<typeof stateRoot>, pathDir: string, rea
 }
 
 describe('the stdio entry Onlook publishes', () => {
+  it('publishes an available Node immediately and prefers the recovered shell Node later', async () => {
+    const state = stateRoot();
+    const initial = executable(join(state.root, 'initial/node'));
+    const recovered = executable(join(state.root, 'recovered/node'));
+    const recovery = Promise.withResolvers<Record<string, string>>();
+    const initialPublished = Promise.withResolvers<void>();
+    const publication = publishStdioBridge({
+      connectionFile: state.connectionFile, connection: state.connection, bridgeSource: 'bridge',
+      env: async () => ({ PATH: dirname(initial) }),
+      recoveredEnv: () => { initialPublished.resolve(); return recovery.promise; },
+    });
+    await initialPublished.promise;
+    expect(read(state.connectionFile).stdio?.command).toBe(initial);
+    recovery.resolve({ PATH: dirname(recovered) });
+    await publication;
+    expect(read(state.connectionFile).stdio?.command).toBe(recovered);
+  });
+
+  it('keeps a usable initial entry when recovery cannot find Node', async () => {
+    const state = stateRoot();
+    const node = executable(join(state.root, 'initial/node'));
+    await publishStdioBridge({
+      connectionFile: state.connectionFile, connection: state.connection, bridgeSource: 'bridge',
+      env: async () => ({ PATH: dirname(node) }), recoveredEnv: async () => ({ PATH: join(state.root, 'empty') }),
+    });
+    expect(read(state.connectionFile).stdio?.command).toBe(node);
+  });
+
   it('runs the bridge beside mcp.json and keeps every other field of mcp.json', async () => {
     const state = stateRoot();
     const node = executable(join(state.root, '.nvm/versions/node/v22.1.0/bin/node'));

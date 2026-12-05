@@ -117,6 +117,40 @@ describe('captureShellEnv — the instrument', () => {
     );
     expect(captured?.['SAW']).toBe('[none]');
   });
+
+  it('aborts an active capture and its helpers without starting the login-only rung', async () => {
+    const pids = join(scratch('abort'), 'pids');
+    const controller = new AbortController();
+    const clock = manualClock();
+    const capture = captureShellEnv({
+      ...shellWith(`sleep 120 &\necho $! >> '${pids}'\nwait\n`), clock, signal: controller.signal,
+    });
+    await untilLines(pids, 1);
+    const helper = Number(readFileSync(pids, 'utf8').trim());
+    controller.abort();
+    expect(await capture).toBeUndefined();
+    expect(clock.pending).toBe(0);
+    expect(lines(pids)).toBe(1);
+    await until(async () => isAlive(helper), present => !present, {
+      what: 'the cancelled capture helper to be reaped', limitMs: 30_000, everyMs: 10,
+    });
+  });
+
+  it('does not start an already cancelled capture', async () => {
+    const ready = join(scratch('cancelled'), 'ready');
+    const controller = new AbortController();
+    controller.abort();
+    expect(await captureShellEnv({
+      ...shellRunning(`echo ready > '${ready}'\n`), signal: controller.signal,
+    })).toBeUndefined();
+    expect(existsSync(ready)).toBe(false);
+  });
+
+  it('never treats login-only output as a completed background recovery', async () => {
+    expect(await captureShellEnv({
+      ...shellRunning('case "$1" in -i) exit 1;; esac\n'), interactiveOnly: true,
+    })).toBeUndefined();
+  });
 });
 
 describe('captureShellEnv — the interactive login shell (ONL-1902)', () => {
