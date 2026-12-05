@@ -207,6 +207,23 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
+  it('is watched when it goes on screen with nothing to hand over from', async () => {
+    const { host, a, visit } = switching();
+    await visit(a);
+    // As when the Tab in front of it was closed: the screen it takes is nobody's.
+    host.visibleId = undefined;
+    const asked = a.asked();
+
+    host.present();
+
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(a.asked()).toBe(asked + 1);
+
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
+
+    expect(a.tab.health).toBe('failed');
+  });
+
   it('is let go with the view it was watching, which reports nothing', async () => {
     const { host, a } = await drawnTab();
 

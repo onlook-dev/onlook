@@ -242,6 +242,8 @@ export class TabPresentation {
       if (tab.view !== undefined) this.dispatch({ type: 'shown', tabId: tab.id });
       this.publishVisibleSlots(tab);
       if (tab.view !== undefined) showTelemetryRenderer(tab.view.webContents.id);
+      // Nothing was on screen to hand over from, and this Tab is as much the one in front of the person.
+      this.watchBehind(tab);
       return;
     }
     const outgoingContents = outgoing.webContents;
@@ -281,6 +283,8 @@ export class TabPresentation {
   private watchBehind(tab: Tab): void {
     const incoming = tab.view?.webContents;
     if (incoming === undefined || incoming.isDestroyed() || this.machine.shown !== tab.id) return;
+    // A Tab still waiting for its first frame is watched by that wait, at its own longer timeout.
+    if (!hasFrameToShow(tab)) return;
     // A press that landed while this one went on screen owns the watch instead, and a window nobody can see is not one to report.
     if (this.machine.cover.kind !== 'none' || !this.window.window.isVisible()) return;
     const run = this.machine.nextRun();
@@ -442,6 +446,9 @@ export class TabPresentation {
 
   /** The Tab's view is going (discarded, found dead, or closed with its Tab): its first-paint watch goes with it, so nothing that view answers later places it again or reaches the Tab's next one. */
   endWatch(tab: Tab): void {
+    const cover = this.machine.cover;
+    // A watch left running over a view that is going reports the Tab it named at its timeout (ONL-3528).
+    if (cover.kind !== 'none' && cover.tabId === tab.id) this.dropCover();
     const rig = this.watches.get(tab);
     this.dispatch({ type: 'view-discarded', tab });
     if (rig !== undefined) this.unwatch(rig);
@@ -783,9 +790,6 @@ export class TabPresentation {
 
   /** The Tab's view is about to be discarded: nothing kept for showing it outlives it. */
   viewDiscarded(tab: Tab): void {
-    const cover = this.machine.cover;
-    // A watch left running over a view that is going reports the Tab it named at its timeout (ONL-3528).
-    if (cover.kind !== 'none' && cover.tabId === tab.id) this.dropCover();
     if (this.restoring?.tab === tab) this.cancelRestoration();
     this.endWatch(tab);
     this.forgetWarm(tab);
