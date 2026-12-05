@@ -30,6 +30,8 @@ function tabWithView(id: string, contentsId: number) {
     tab, view, contents,
     captures: (): number => contents.capturePage.mock.calls.length,
     ready: (): void => { contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents)); },
+    /** What the renderer sends two frames after its view is shown again: the report a wedged one never gets to. */
+    presented: (): void => { contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents)); },
     /** Answers one capture, the latest by default; `nth` answers the one asked for at that point instead. */
     draw: async (nth = -1): Promise<void> => {
       arrivals.at(nth)?.({ isEmpty: () => false });
@@ -50,9 +52,10 @@ function switching() {
   const every = [home, a, b, c];
   const children: unknown[] = [];
   let content = { width: WIDTH, height: TALL };
+  let onScreen = true;
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
-      isVisible: () => true, isFocused: () => false, isDestroyed: () => false,
+      isVisible: () => onScreen, isFocused: () => false, isDestroyed: () => false,
       getContentBounds: () => content,
       contentView: { addChildView: mock(), removeChildView: mock() },
     }),
@@ -85,6 +88,7 @@ function switching() {
   };
   return {
     host, home, a, b, c, children, visit,
+    hideWindow: (): void => { onScreen = false; },
     resizeWindow: (height: number): void => {
       content = { width: WIDTH, height };
       host.pieces.window.layout();
@@ -95,7 +99,7 @@ function switching() {
 afterEach(() => jest.useRealTimers());
 
 describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
-  /** The press that puts a drawn Tab on screen at once, with its frame asked for behind it. */
+  /** The press that puts a drawn Tab on screen at once, with its renderer still to report behind it. */
   async function drawnTab() {
     const seats = switching();
     await seats.visit(seats.a);
@@ -106,38 +110,38 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     seats.host.activate(seats.a.tab.id);
 
     expect(seats.host.visibleId).toBe(seats.a.tab.id);
-    expect(seats.a.captures()).toBe(captures + 1);
+    expect(seats.a.captures()).toBe(captures);
     return { ...seats, announced };
   }
 
-  it('goes on screen on the press, and is asked for one frame behind it', async () => {
+  it('goes on screen on the press, asking the compositor for nothing', async () => {
     const { host, home, a } = await drawnTab();
 
     expect(a.view.setVisible).toHaveBeenLastCalledWith(true);
     expect(home.view.setVisible).toHaveBeenLastCalledWith(false);
     expect(a.tab.health).toBeUndefined();
 
-    await a.draw();
+    a.presented();
 
     expect(host.visibleId).toBe(a.tab.id);
     expect(a.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('is healthy while its renderer takes nearly the whole paint timeout', async () => {
+  it('is healthy while its renderer takes nearly the whole paint timeout to report', async () => {
     const { host, a } = await drawnTab();
 
     jest.advanceTimersByTime(NEARLY_OVERDUE_MS);
     expect(a.tab.health).toBeUndefined();
 
-    await a.draw();
+    a.presented();
 
     expect(host.visibleId).toBe(a.tab.id);
     expect(a.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('is reported at the paint timeout when no frame answers, and offers the reload', async () => {
+  it('is reported at the paint timeout when its renderer never reports, and offers the reload', async () => {
     const { host, a, announced } = await drawnTab();
 
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS - 1);
@@ -150,27 +154,61 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(host.visibleId).toBe(a.tab.id);
   });
 
-  it('is well again when the frame arrives past that timeout', async () => {
+  it('is well again when the renderer reports past that timeout', async () => {
     const { host, a } = await drawnTab();
     jest.advanceTimersByTime(AFTER_OVERDUE_MS);
     expect(a.tab.health).toBe('failed');
 
-    await a.draw();
+    a.presented();
 
     expect(a.tab.health).toBeUndefined();
     expect(host.visibleId).toBe(a.tab.id);
+  });
+
+  it('is well again when a Tab reloaded under the watch mounts', async () => {
+    const { a } = await drawnTab();
+    jest.advanceTimersByTime(AFTER_OVERDUE_MS);
+    expect(a.tab.health).toBe('failed');
+
+    a.ready();
+
+    expect(a.tab.health).toBeUndefined();
   });
 
   it('is never reported for a press another press took over from', async () => {
     const { host, home, a } = await drawnTab();
 
     host.activate(home.tab.id);
-    await home.draw();
+    home.presented();
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
 
     expect(host.visibleId).toBe(home.tab.id);
     expect(a.tab.health).toBeUndefined();
     expect(home.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('is let go with the view it was watching, which reports nothing', async () => {
+    const { host, a } = await drawnTab();
+
+    host.viewDiscarded(a.tab);
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + 1);
+
+    expect(a.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('is not watched while the window is on nobody\'s screen', async () => {
+    const { host, home, a, visit, hideWindow } = switching();
+    await visit(a);
+    await visit(home);
+    hideWindow();
+
+    host.activate(a.tab.id);
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
+
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(a.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
 });
@@ -310,9 +348,9 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     host.activate(home.tab.id);
 
     expect(host.visibleId).toBe(home.tab.id);
-    expect(home.captures()).toBe(captures + 1);
+    expect(home.captures()).toBe(captures);
 
-    await home.draw();
+    home.presented();
 
     expect(jest.getTimerCount()).toBe(0);
   });

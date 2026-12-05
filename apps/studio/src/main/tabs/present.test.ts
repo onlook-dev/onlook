@@ -290,7 +290,7 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.window.emit('closed');
   });
 
-  it('goes straight on screen when the warm already took a frame, waiting for no other (ONL-3528)', async () => {
+  it('goes straight on screen when the warm already took a frame, asking for no other (ONL-3528)', async () => {
     const pending = hostShowingHome();
     const { host, contents } = pending;
     const cold = { id: 'restored', workspacePath: '/fixture/restored', isWorking: false };
@@ -305,8 +305,7 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.activate(cold.id);
 
     expect(host.visibleId).toBe(cold.id);
-    // The one behind it: the screen already changed, and nothing waits on this answer.
-    expect(contents.capturePage).toHaveBeenCalledTimes(captures + 1);
+    expect(contents.capturePage).toHaveBeenCalledTimes(captures);
     expect(host.presenting).toBeUndefined();
     host.window.emit('closed');
   });
