@@ -6,6 +6,7 @@ import {
   DEFAULT_DEV_PORT,
   IPC_EMIT,
   IPC_SEND,
+  isInPlaceWorkspace,
   originForPort,
   type RunIntent,
   type ServerBookState,
@@ -25,6 +26,7 @@ import { settleCreationPreview } from '../github-import/telemetry.js';
 import {
   knownProject,
   registeredProject,
+  servesPlainFolder,
   normalizePath,
   workspaceOrigin,
   workspaceRoot,
@@ -169,7 +171,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   const signalProcess = deps.signalProcess ?? signalTree;
   const delay = deps.delay ?? sleep;
   const timing: MonitorTiming = { ...DEFAULT_TIMING, ...deps.timing };
-  const isBlankProject = deps.isBlankProject ?? isRegisteredBlankProject;
+  const isBlankProject = deps.isBlankProject ?? isStarterServedProject;
 
   const workspaces = new Map<string, SeatsByEntry>();
   const registrations = projectMap<() => void>('server.monitors', {
@@ -660,6 +662,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
           });
           return;
         }
+        // In place the outside agent runs the folder's server and the Onlook Agent has no setup tools, so nothing would answer a Start (ONL-3462).
+        if (isShownInPlace(worktree)) return;
         pendingFor(worktree).pressedStart();
         broadcastFor(worktree);
         const named = new Set(intent.entryIds ?? []);
@@ -800,6 +804,16 @@ export function studioStarterEntry(worktreePath: string): ServerBookEntry | unde
 export function isRegisteredBlankProject(worktreePath: string): boolean {
   const record = knownProject(worktreePath);
   return record !== undefined && record.internal !== 'artifacts' && workspaceOrigin(record) === 'blank';
+}
+
+function isShownInPlace(worktreePath: string): boolean {
+  const record = knownProject(worktreePath);
+  return record !== undefined && isInPlaceWorkspace(record);
+}
+
+/** Studio's starter serves it: a blank Project, or a folder shown in place with no app of its own. */
+export function isStarterServedProject(worktreePath: string): boolean {
+  return isRegisteredBlankProject(worktreePath) || servesPlainFolder(worktreePath);
 }
 
 let host: ServerHost | undefined;

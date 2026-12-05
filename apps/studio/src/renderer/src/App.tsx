@@ -8,6 +8,7 @@ import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { ResizeHandle, useResizable } from '@astryxdesign/core/Resizable';
 import { Canvas } from './canvas/Canvas.js';
 import { CanvasModeSwitch } from './canvas/CanvasModeSwitch.js';
+import { FollowOutline } from './canvas/agentCursor/FollowOutline.js';
 import {
   PANEL_LIMITS,
   type PanelsState,
@@ -42,6 +43,8 @@ import { useTipsShortcut } from './tips/TipsButton.js';
 import { useTipMoments } from './tips/moment.js';
 import { useShortcut } from './shortcuts/index.js';
 import { LAYER } from './overlay/layers.js';
+import { useFlag } from './flags/store.js';
+import { projectChatOff, useWorkspaceStore } from './workspace/store.js';
 
 const CanvasSurface = memo(Canvas);
 const ChatSurface = memo(ChatRegion);
@@ -63,6 +66,8 @@ export function App({
   const mode = useCanvasStore((state) => state.mode);
   const isInteract = mode === 'interact';
   const isExportOpen = useExportPanel((state) => state.isOpen);
+  const inPlaceChat = useFlag('in-place-chat');
+  const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
 
   /* Two ids for one behaviour: the registry is keyed by binding, so its
      conflict guard sees each combo. */
@@ -151,7 +156,7 @@ export function App({
             them for the project switcher, and unmounting with them takes Create
             PR off a screen where submitting lands in an unseen transcript
             (ONL-1935). */}
-        <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} />
+        <EditorBarSlot onExitToProjects={onExitToProjects} onConnectGithub={openGithub} isExportOpen={isExportOpen} />
         <Dialog isOpen={githubOpen} onOpenChange={(open) => { if (!open) closeGithub(); }}
           purpose="form" width={SETTINGS_FLOW_WIDTH} maxHeight={SETTINGS_FLOW_HEIGHT} style={{ height: SETTINGS_FLOW_HEIGHT }} data-testid="github-status-dialog">
           {githubOpen && <GithubImportFlow entryPoint="topbar" onClose={closeGithub} onOpen={closeGithub} />}
@@ -253,7 +258,7 @@ export function App({
             <div style={{ position: 'relative', display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0 }}>
               {/* Hidden, not unmounted: the export panel is translucent (ONL-2593). */}
               <div style={{ display: 'flex', flex: '1 1 auto', minWidth: 0, minHeight: 0, ...(isExportOpen ? { visibility: 'hidden' } : {}) }}>
-                <ChatSurface />
+                {isChatOff ? null : <ChatSurface />}
               </div>
               <ExportPanel />
             </div>
@@ -270,6 +275,7 @@ export function App({
         >
           {!(chromeHidden && !isInteract) && <div style={{ pointerEvents: 'auto' }}><CanvasNotice place="mode-band" /></div>}
         </Stack>
+        <FollowOutline />
       </Stack>
     </ConnectFlowProvider>
   );

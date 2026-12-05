@@ -52,6 +52,7 @@ import { canvasCentre } from './failureCentre.js';
 import { useEmptyCanvasState } from './useEmptyCanvasState.js';
 import { PlaygroundGlyph } from '../icons/glyphs.js';
 import { OffscreenSelectionMarks } from './OffscreenSelectionMarks.jsx';
+import { AgentEmotes } from './emote/AgentEmotes.jsx';
 import { RecenterButton } from './RecenterButton.jsx';
 import { FrameNode } from './frame/FrameNode.jsx';
 import { frameRingScale } from './frame/geometry.js';
@@ -90,7 +91,7 @@ import { notePanEnd, notePanMove, notePanStart } from '../perf/index.js';
 import { framesVisible, panKindOf } from '../perf/pan.js';
 import { dispatchCanvasRedo, dispatchCanvasUndo } from './historyDispatch.js';
 import { dimensionBadgeNodeId, useCanvasStore, isChromeHidden } from './store.js';
-import { isBlankWorkspace, useWorkspaceStore } from '../workspace/store.js';
+import { isBlankWorkspace, useIsInPlace, useWorkspaceStore } from '../workspace/store.js';
 import { hasSavedAppFramesOnAnyPage, startControlShown } from './toolbarRunControl.js';
 import { useAppBeenUp } from './useAppBeenUp.js';
 import { useSpacePanHold } from './useSpacePanHold.js';
@@ -98,6 +99,9 @@ import { useScrollKeyHold } from './frame/scrollKey.js';
 import { useZoomModifier } from './useZoomModifier.js';
 import { useNodeNudge } from './useNodeNudge.js';
 import { NodeMeasure } from './NodeMeasure.jsx';
+import { AgentCursor, useAgentCursorPresence } from './agentCursor/AgentCursor.jsx';
+import { AgentShutter } from './agentCursor/Shutter.jsx';
+import { stopFollowingOnCameraMove, stopFollowingOnPress } from './agentCursor/personCamera.js';
 import {
   useCanvasDocumentConnection,
   useServerStateConnection,
@@ -500,6 +504,7 @@ export function Canvas({
     camera,
   };
   useCaptureReveal({ getViewport, setViewport });
+  useAgentCursorPresence();
   useCanvasServerBook(followServerPort);
   const { openImagePicker, ingestImages } = useCanvasFileDrop(screenToFlowPosition);
   const pasteFromMenu = useCanvasClipboard({ screenToFlowPosition, ingestImages });
@@ -546,7 +551,9 @@ export function Canvas({
   useSurface('canvas', activation.surface, activation.dead_end?.state, activation.dead_end);
   const showsSetupPending = setupPhase !== null && nodeCount === 0;
   /** `canSubmitPrompt` alone: the agent host refuses a session outside a project (ONL-1829), and the workspace store misses `workspace:created` after a remount. */
-  const canRun = useAgentStore(canSubmitPrompt);
+  const canAskAgent = useAgentStore(canSubmitPrompt);
+  const isInPlace = useIsInPlace();
+  const canRun = canAskAgent && !isInPlace;
 
   /** Settle points only, lossy: main debounces, and a lost one costs a `fitView`. */
   const onMoveEnd = useCallback((event: { type: string } | null): void => {
@@ -557,6 +564,7 @@ export function Canvas({
 
   const onMoveStart = useCallback((event: { type: string; ctrlKey?: boolean } | null): void => {
     beginCameraMotion(event);
+    stopFollowingOnCameraMove(event);
     const kind = panKindOf(event, isZoomHeld);
     if (kind === undefined || event === null) return;
     const frames = frameFlowNodes(useCanvasStore.getState().nodes);
@@ -588,7 +596,7 @@ export function Canvas({
   }, { enabled: canAdd });
   useShortcut('canvas.tool-artifact', () => {
     setTool('artifact');
-  }, { enabled: canAdd });
+  }, { enabled: canAdd && !isInPlace });
   useShortcut('canvas.tool-section', () => {
     setTool('section');
   }, { enabled: canAdd && hasSections });
@@ -807,7 +815,10 @@ export function Canvas({
     <Stack
       style={{ position: 'relative', height: '100%' }}
       data-tool={tool}
-      onPointerDownCapture={onTextPlacePointerDownCapture}
+      onPointerDownCapture={(event) => {
+        stopFollowingOnPress(event);
+        onTextPlacePointerDownCapture(event);
+      }}
       onPointerDown={onFramePointerDown}
     >
       <FrameRunIntentContext value={onFrameRunIntent}>
@@ -868,6 +879,9 @@ export function Canvas({
         <TextDraftNode />
         <TextSizeBar />
         <SelectionDimensionBadge />
+        <AgentEmotes />
+        <AgentShutter />
+        <AgentCursor />
       </Flow>
       </FrameRunIntentContext>
 
@@ -880,6 +894,7 @@ export function Canvas({
           copyStartedAt={copyStartedAt}
           shown={emptyState.kind !== 'unknown' && centre.kind === 'illustration' && (nodeCount === 0 || holdsForInspiration) && !chromeHidden}
           isCaptionHidden={isCopyYielding && isInspireTipShown && emptyState.kind === 'ready'}
+          hasChat={!isInPlace}
           onPick={sendIdea}
         />
       </CanvasCenter>
@@ -924,6 +939,8 @@ export function Canvas({
             hasSectionTool={hasSections}
             hasRunControl={startControlShown({ isOn: isStartControlOn, isBlankProject, isImportSettingUp: setupHidesRunControl(setupProgress, paintedCreate), hasBeenUp: wasAppUp || hasLiveServer, serverEntries, hasFrames: hasSavedFrames, isCreating })}
             isRunEnabled={showsSetupPending || hasSavedSetup || canRun || hasStarter}
+            hasArtifactTool={!isInPlace}
+            isOwnServer={isInPlace && !hasStarter}
           />
         </Stack>
       </CanvasCenter>

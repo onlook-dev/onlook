@@ -21,6 +21,7 @@ describe('project setup IPC project binding', () => {
     const handlers = createProjectSetupHandlers({
       workspaceOf: (senderId) => new Map([[11, '/project-a'], [22, '/project-b']]).get(senderId),
       registered: (cwd) => projects.has(cwd),
+      inPlace: () => false,
       read: (cwd) => projects.get(cwd)!,
       ask: async (cwd) => { asked.push(cwd); return { ok: true }; },
       noProject: () => 'Choose a registered project first',
@@ -37,6 +38,7 @@ describe('project setup IPC project binding', () => {
     const handlers = createProjectSetupHandlers({
       workspaceOf: (senderId) => senderId === 22 ? '/unregistered' : undefined,
       registered: () => false,
+      inPlace: () => false,
       read: (cwd) => { calls.push(cwd); return snapshot(); },
       ask: async (cwd) => { calls.push(cwd); return { ok: true }; },
       noProject: () => 'localized missing project',
@@ -46,6 +48,24 @@ describe('project setup IPC project binding', () => {
       expect(await handlers.ask(senderId)).toEqual({ ok: false, reason: 'no-project' });
     }
     expect(calls).toEqual([]);
+  });
+});
+
+describe('a Project shown in place (ONL-3462)', () => {
+  it('sends no setup request to the agent there, and still reads its setup', async () => {
+    const asked: string[] = [];
+    const handlers = createProjectSetupHandlers({
+      workspaceOf: (senderId) => new Map([[11, '/own'], [22, '/made']]).get(senderId),
+      registered: () => true,
+      inPlace: (cwd) => cwd === '/own',
+      read: snapshot,
+      ask: async (cwd) => { asked.push(cwd); return { ok: true }; },
+      noProject: () => 'Choose a registered project first',
+    });
+    expect(await handlers.ask(11)).toEqual({ ok: false, reason: 'not-applicable' });
+    expect(await handlers.ask(22)).toEqual({ ok: true });
+    expect(asked).toEqual(['/made']);
+    expect(handlers.read(11).state).toBe('failed');
   });
 });
 

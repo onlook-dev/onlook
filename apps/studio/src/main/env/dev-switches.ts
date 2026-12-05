@@ -2,6 +2,7 @@ import { readEnvSwitch, STATE_ROOT_SWITCH } from './switch.js';
 
 /** Every developer, test and release switch main reads from the environment, by the name the harnesses set. */
 export const SWITCH_NAMES = {
+  agentAppsHome: 'STUDIO_AGENT_APPS_HOME',
   agentHeadless: 'AGENT_HEADLESS',
   diagnosticsPort: 'AGENT_CDP_PORT',
   agentProbe: 'STUDIO_AGENT_PROBE',
@@ -9,6 +10,7 @@ export const SWITCH_NAMES = {
   agentReplay: 'STUDIO_AGENT_REPLAY',
   agentVerify: 'STUDIO_AGENT_VERIFY',
   autoUpdate: 'STUDIO_AUTO_UPDATE',
+  backgrounding: 'STUDIO_BACKGROUNDING',
   chatFixture: 'STUDIO_CHAT_FIXTURE',
   claudeBin: 'STUDIO_CLAUDE_BIN',
   claudeOpen: 'STUDIO_CLAUDE_OPEN',

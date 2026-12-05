@@ -41,6 +41,7 @@ import {
   type PictureSource,
 } from './clip.js';
 import { frameReadOf, frameReadScript, type FrameRead } from './frame-read.js';
+import { notDrawingReason, notDrawingWhy, tabDrawingFacts, type NotDrawingWhy } from './not-drawing.js';
 import { rememberedFramePicture } from '../frames/picture.js';
 import {
   GUEST_PAGE_READ_SCRIPT,
@@ -325,6 +326,11 @@ function notWholeWhy(why: RevealRefusal & { kind: 'not-whole' }): string {
   return 'The frame could not be brought onto the screen';
 }
 
+function guestNotDrawingWhy(guest: WebContents): NotDrawingWhy {
+  const host = guest.hostWebContents as WebContents | null | undefined;
+  return notDrawingWhy(host ? tabDrawingFacts(host.id) : undefined);
+}
+
 function shotSize(image: NativeImage | undefined, expected: { width: number; height: number }): string {
   if (image === undefined) return '';
   const size = image.getSize();
@@ -381,6 +387,10 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true):
     if (outcome.refusal?.kind === 'busy') return { ok: false, reason: VIEW_BUSY_REASON };
     if (outcome.refusal?.kind === 'late') return { ok: false, reason: VIEW_LATE_REASON };
     if (outcome.refusal?.kind === 'stalled') return { ok: false, reason: MOVED_STALL_REASON };
+    if (outcome.refusal?.kind === 'not-drawing') {
+      facts.notDrawing = guestNotDrawingWhy(guest);
+      return { ok: false, reason: notDrawingReason(facts.notDrawing) };
+    }
     if (outcome.refusal?.kind === 'not-whole') {
       return { ok: false, reason: `FRAME_NOT_VISIBLE: captured no whole image. Onlook moved the canvas view for this capture, and the frame still could not paint whole${shotSize(outcome.value, expected)}. ${notWholeWhy(outcome.refusal)}. ${NO_PARTIAL} ${READ_INSTEAD}` };
     }
@@ -601,6 +611,7 @@ async function clipAwakeGuest(guest: WebContents, deps: ClipGuestDeps): Promise<
     if (outcome.refusal?.kind === 'busy') return failed(VIEW_BUSY_REASON);
     if (outcome.refusal?.kind === 'late') return failed(VIEW_LATE_REASON);
     if (outcome.refusal?.kind === 'stalled') return failed(CLIP_TIMEOUT_REASON);
+    if (outcome.refusal?.kind === 'not-drawing') return failed(notDrawingReason(guestNotDrawingWhy(guest)));
     if (outcome.refusal?.kind === 'not-whole') return failed(`${SHORT_PREFIX} no whole image. ${notWholeWhy(outcome.refusal)}.`);
     const image = outcome.value;
     if (image === undefined) return failed('the frame could not be captured');

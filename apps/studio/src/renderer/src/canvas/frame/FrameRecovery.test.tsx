@@ -122,3 +122,16 @@ it('shows the pending server state and prevents repeated Restart presses', async
   expect(buttons[1]!.textContent).toBe('Starting…');
   expect(buttons[1]!.disabled).toBe(true);
 });
+
+it('offers no ask to the Onlook Agent in a Project shown in place, and keeps Restart (ONL-3462)', async () => {
+  window.studio = { ...originalBridge, telemetryEvent: () => {} };
+  useAgentStore.setState({ hasSession: false, connection: { status: 'ok' } });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(<FrameRecovery frameId="broken" url="http://localhost:3000/page" detail="Nothing answered" hasAgent={false} onRestart={() => {}} />));
+
+  const labels = [...container.querySelectorAll('button')].map((button) => button.textContent);
+  expect(labels).toEqual(['Restart']);
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+});

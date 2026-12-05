@@ -1,4 +1,4 @@
-import { isRegisteredBlankProject, studioStarterEntry, type StarterControl } from '../server/index.js';
+import { isStarterServedProject, studioStarterEntry, type StarterControl } from '../server/index.js';
 
 export interface StarterRestartDeps {
   starter: Pick<StarterControl, 'portFor' | 'isPresent'> | undefined;
@@ -16,7 +16,7 @@ export async function restartStarterOnOpen(
   worktreePath: string,
   deps: StarterRestartDeps,
 ): Promise<StarterRestartOutcome> {
-  const { starter, isBlankProject = isRegisteredBlankProject } = deps;
+  const { starter, isBlankProject = isStarterServedProject } = deps;
   if (starter === undefined || !isBlankProject(worktreePath)) return 'absent';
   if (starter.portFor(worktreePath) !== undefined) return 'already-running';
   const previous = previousStarterPort(worktreePath);

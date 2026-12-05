@@ -58,8 +58,10 @@ export function useRecoveryAsk(frameId: string): { ask: (request: RecoveryAskReq
   return { ask: (request) => { void send(request); }, sending, failed };
 }
 
-export function FrameRecovery({ frameId, url, detail, note, title, onRestart, scale = 1, showsActions = true, isSelected = false }: {
+export function FrameRecovery({ frameId, url, detail, note, title, onRestart, scale = 1, showsActions = true, isSelected = false, hasAgent = true }: {
   frameId: string;
+  /** False in a Project shown in place (ONL-3462). */
+  hasAgent?: boolean;
   url: string;
   detail: string;
   note?: string | undefined;
@@ -73,13 +75,14 @@ export function FrameRecovery({ frameId, url, detail, note, title, onRestart, sc
   const restarting = useServerStore((state) => state.pending);
   const { ask, sending, failed } = useRecoveryAsk(frameId);
 
-  return <FrameRecoverySurface showsActions={showsActions} isSelected={isSelected} title={title} note={note} scale={scale} canAsk={canAsk} sending={sending} restarting={restarting} failed={failed} onAsk={() => ask({ text: t('frame.recovery.prompt', { url, reason: detail }) })} onRestart={() => {
+  return <FrameRecoverySurface hasAgent={hasAgent} showsActions={showsActions} isSelected={isSelected} title={title} note={note} scale={scale} canAsk={canAsk} sending={sending} restarting={restarting} failed={failed} onAsk={() => ask({ text: t('frame.recovery.prompt', { url, reason: detail }) })} onRestart={() => {
     studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });
     onRestart();
   }} />;
 }
 
-export function FrameRecoverySurface({ showsActions = true, isSelected = false, note, title, scale = 1, canAsk = true, sending = false, restarting = false, failed = false, onAsk, onRestart }: {
+export function FrameRecoverySurface({ hasAgent = true, showsActions = true, isSelected = false, note, title, scale = 1, canAsk = true, sending = false, restarting = false, failed = false, onAsk, onRestart }: {
+  hasAgent?: boolean;
   note?: string | undefined;
   title?: string | undefined;
   scale?: number;
@@ -100,10 +103,10 @@ export function FrameRecoverySurface({ showsActions = true, isSelected = false, 
           <Text type="label" color="secondary" justify="center" className="frame-failure-title">{title ?? t('frame.covers.nothing.title')}</Text>
           {note !== undefined && <Text type="supporting" color="secondary" justify="center" className="frame-failure-detail">{note}</Text>}
           <VStack gap={2} align="center" className={`frame-failure-action nodrag nopan${showsActions ? '' : ' frame-failure-action-idle'}${isSelected ? ' frame-failure-action-selected' : ''}`} style={{ pointerEvents: 'auto' }} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') event.stopPropagation(); }}>
-            <Button size="sm" variant="outline" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />
+            {hasAgent && <Button size="sm" variant="outline" label={t('frame.recovery.ask')} isDisabled={!canAsk || sending} onClick={onAsk} />}
             <Button size="sm" variant="outline" label={t(restarting ? 'canvas.run.starting' : 'frame.recovery.restart')} isDisabled={restarting} onClick={onRestart} />
           </VStack>
-          {showsActions && (failed || !canAsk) && <Text type="supporting" color="secondary" justify="center" role="alert">{t(failed ? 'frame.recovery.sendFailed' : 'frame.recovery.agentUnavailable')}</Text>}
+          {hasAgent && showsActions && (failed || !canAsk) && <Text type="supporting" color="secondary" justify="center" role="alert">{t(failed ? 'frame.recovery.sendFailed' : 'frame.recovery.agentUnavailable')}</Text>}
         </VStack>
       </div>
     </div>

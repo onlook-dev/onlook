@@ -353,6 +353,32 @@ export function ProjectsShowroom({ scenario = '' }: { scenario?: string }): Reac
           />
         </Screen>
 
+        <Screen label="agent setup card · at rest, above the version row (ONL-3480)">
+          <ProjectsView
+            title="Recent projects"
+            projects={PROJECTS}
+            workspaces={WORKSPACES}
+            isRecentSelected
+            version="0.4.0-beta.812"
+            isAgentSetupVisible
+            onAgentSetupOpen={noop}
+            onAgentSetupDismiss={noop}
+          />
+        </Screen>
+
+        <Screen label="agent setup card · forty workspaces, the list scrolls under it">
+          <ProjectsView
+            title="Recent projects"
+            projects={PROJECTS}
+            workspaces={MANY_WORKSPACES}
+            isRecentSelected
+            version="0.4.0-beta.812"
+            isAgentSetupVisible
+            onAgentSetupOpen={noop}
+            onAgentSetupDismiss={noop}
+          />
+        </Screen>
+
         <Screen label="discover card · resolved, the rail the user keeps">
           <ProjectsView
             title="Recent projects"

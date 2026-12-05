@@ -97,7 +97,7 @@ test('the chrome view and a guest are refused on every Project channel before th
   const scoped = (rows: Record<string, InvokeRow | SendRow>) => Object.values(rows).filter((row) => row.scope !== undefined).map((row) => row.name);
   const invokeNames = scoped(CHANNELS.invoke);
   const sendNames = scoped(CHANNELS.send);
-  expect(invokeNames.length + sendNames.length).toBe(39);
+  expect(invokeNames.length + sendNames.length).toBe(40);
   let reached = 0;
   for (const channel of invokeNames) {
     (handle as unknown as (channel: string, handler: () => void, declined: () => void) => void)(channel, () => { reached += 1; }, () => { reached += 1; });

@@ -24,6 +24,8 @@ const {
   dismissConnectorsNotice,
   resetTips,
   stampTipsBaseline,
+  agentSetupCardResolved,
+  resolveAgentSetupCard,
 } = await import('./state.js');
 const { readGrant } = await import('../telemetry/grant.js');
 const stateRootModule = await import('../state/root.js');
@@ -79,6 +81,20 @@ describe('connectors notice', () => {
   });
 });
 
+describe('the agent setup card on the Projects screen (ONL-3480)', () => {
+  it('stays resolved across a fresh settings read, beside the other settings', () => {
+    useOwnStateRoot('agent-setup-card');
+    expect(agentSetupCardResolved()).toBe(false);
+    expect(settingsState().agentSetupCardResolved).toBeUndefined();
+    resolveAgentSetupCard();
+    setSettingsHarness('codex');
+    resetSettingsCache();
+    expect(agentSetupCardResolved()).toBe(true);
+    expect(settingsState().agentSetupCardResolved).toBe(true);
+    expect(settingsHarness()).toBe('codex');
+  });
+});
+
 describe('resetting tips', () => {
   it('brings back every tip and first-run marker and keeps the notification choice and the Harness', () => {
     const root = useOwnStateRoot('reset-tips');
@@ -86,6 +102,7 @@ describe('resetting tips', () => {
       harness: 'codex',
       analyticsEnabled: false,
       discoverCtaResolved: true,
+      agentSetupCardResolved: true,
       tipsPillDismissed: true,
       connectorsNoticeDismissed: true,
       tourSeen: true,
@@ -95,6 +112,7 @@ describe('resetting tips', () => {
     resetSettingsCache();
     const state = settingsState();
     expect(state.discoverCtaResolved).toBeUndefined();
+    expect(state.agentSetupCardResolved).toBeUndefined();
     expect(state.tipsPillDismissed).toBeUndefined();
     expect(state.connectorsNoticeDismissed).toBeUndefined();
     expect(state.tourSeen).toBeUndefined();

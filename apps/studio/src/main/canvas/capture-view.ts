@@ -12,12 +12,14 @@ import {
   type NotWholeWhy,
 } from '@studio/events';
 import { onView } from '../ipc/bridge.js';
+import { tabDrawingFacts, type NotDrawingWhy } from './not-drawing.js';
 
 const CHECK_LIMIT_MS = 2_500;
 const STEP_LIMIT_MS = 1_000;
 const PAINT_LIMIT_MS = 400;
 export const PAINT_RETRY_MS = 17;
 export const MOVED_SHOOT_LIMIT_MS = 1_000;
+export const HIDDEN_SHOOT_LIMIT_MS = 1_000;
 
 export interface RevealFacts {
   viewMoved: boolean;
@@ -32,6 +34,7 @@ export interface RevealFacts {
   /** Captures under the moved view that threw because the compositor had not drawn it yet (ONL-3431). */
   undrawnAttempts?: number;
   restore?: 'restored' | 'kept' | 'silent';
+  notDrawing?: NotDrawingWhy;
   /** How long the still picture covered the tab; 0 when none was held. */
   freezeMs?: number;
   moveAnsweredLate?: boolean;
@@ -41,7 +44,8 @@ export type RevealRefusal =
   | { kind: 'busy' }
   | { kind: 'late' }
   | { kind: 'stalled' }
-  | { kind: 'not-whole'; why: NotWholeWhy | 'hidden-tab' };
+  | { kind: 'not-whole'; why: NotWholeWhy | 'hidden-tab' }
+  | { kind: 'not-drawing' };
 
 /** `failed`: the tab is shown and Studio could not hold it still, so the view must not move. */
 export type TabFreeze = { state: 'held'; lift(): void } | { state: 'not-shown' } | { state: 'failed' };
@@ -54,6 +58,8 @@ export interface CaptureViewPort {
   freeze(): Promise<TabFreeze>;
   /** Runs a hidden tab's lifecycle once before a capture. */
   warm(): Promise<void>;
+  /** Main's answer, not the renderer's: whether a view the renderer reports hidden is still drawn (ONL-3479). */
+  drawsHidden(): boolean;
 }
 
 export interface CaptureViewDeps {
@@ -123,6 +129,11 @@ export async function withCaptureView<T>(
   try {
     const checked = await port.ask({ requestId, frameId, step: 'check' }, CHECK_LIMIT_MS);
     if (checked?.state === 'busy') return { refusal: { kind: 'busy' } };
+    if ((checked?.state === 'in-place' || checked?.state === 'needs-move') && checked.geometry.hidden && !port.drawsHidden()) {
+      if (facts) facts.geometry = checked.geometry;
+      if (checked.state === 'needs-move') return { refusal: { kind: 'not-drawing' } };
+      return shootUndrawn(timed, judge, deps, facts);
+    }
     if (checked?.state !== 'needs-move') {
       if (facts && checked?.state === 'in-place') facts.geometry = checked.geometry;
       return { value: await timed() };
@@ -219,6 +230,29 @@ export async function withCaptureView<T>(
   }
 }
 
+/** A view Chromium is not drawing gets one bounded try: neither a later frame nor a retry will draw it (ONL-3479). */
+async function shootUndrawn<T>(
+  timed: () => Promise<T>,
+  judge: (value: T) => Judged,
+  deps: CaptureViewDeps,
+  facts: RevealFacts | undefined,
+): Promise<CaptureViewOutcome<T>> {
+  const shot = timed();
+  shot.catch(() => undefined);
+  let value: T | typeof STALLED;
+  try {
+    value = await Promise.race([shot, deps.sleep(HIDDEN_SHOOT_LIMIT_MS).then((): typeof STALLED => STALLED)]);
+  } catch (error) {
+    if (isUndrawnSurface(error)) return { refusal: { kind: 'not-drawing' } };
+    throw error;
+  }
+  if (value === STALLED) {
+    if (facts) facts.stalledStep = 'capture';
+    return { refusal: { kind: 'not-drawing' } };
+  }
+  return judge(value) === 'short' ? { refusal: { kind: 'not-drawing' } } : { value };
+}
+
 /** The rows of an image a capture painted past its surface repeat its top (ONL-3031). */
 export function imageRepeatsRows(image: Pick<NativeImage, 'getSize' | 'toBitmap'>): boolean {
   const { width, height } = image.getSize();
@@ -263,6 +297,10 @@ export function captureViewPort(host: WebContents): CaptureViewPort {
     freeze: () => tabFreezer?.(host.id) ?? Promise.resolve({ state: 'not-shown' }),
     warm: async () => {
       if (!host.isDestroyed()) await host.capturePage({ x: 0, y: 0, width: 1, height: 1 }, { stayHidden: true });
+    },
+    drawsHidden: () => {
+      const facts = tabDrawingFacts(host.id);
+      return facts?.hiddenViewsDraw === true && facts.tabShown;
     },
   };
 }

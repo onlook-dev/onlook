@@ -159,11 +159,11 @@ describe('project_opened', () => {
 });
 
 describe('project_opened.source', () => {
-  function openedWith(origin?: WorkspaceCreated['origin']): Record<string, unknown> | undefined {
+  function openedWith(origin?: WorkspaceCreated['origin'], extra: Partial<WorkspaceCreated> = {}): Record<string, unknown> | undefined {
     process.env['STUDIO_POSTHOG_KEY'] = 'phc_test';
     initTelemetry();
     const workspacePath = makeRoot('workspace');
-    rememberProject(fakeWorkspace(workspacePath, origin));
+    rememberProject({ ...fakeWorkspace(workspacePath, origin), ...extra });
     recordProjectOpened(workspacePath);
     return peekQueueForTesting().find((event) => event.event === 'project_opened')?.properties;
   }
@@ -178,6 +178,13 @@ describe('project_opened.source', () => {
 
   it('a record older than the field reads as imported', () => {
     expect(openedWith(undefined)).toMatchObject({ source: 'imported', dev_server_source: 'entered' });
+  });
+
+  it('a folder shown in place says so, and an imported one carries no placement (ONL-3462)', () => {
+    expect(openedWith(undefined, { placement: 'in-place' })).toMatchObject({ source: 'imported', placement: 'in-place' });
+    resetProjectOpenedForTesting();
+    resetTelemetryForTesting();
+    expect(Object.keys(openedWith('imported') ?? {})).not.toContain('placement');
   });
 });
 

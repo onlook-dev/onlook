@@ -218,3 +218,26 @@ describe('building a page into a frame already on the canvas (ONL-2960)', () => 
     expect(paragraph(briefing(workspace))).toBe('');
   });
 });
+
+describe('a Project shown in place (ONL-3462)', () => {
+  const inPlace: WelcomeProject = { sourceRepoName: 'site', workspaceName: 'site', branchName: 'main', baseBranch: 'main' };
+
+  for (const harness of ['claude', 'codex'] as const) {
+    it(`tells ${harness} the folder is the person's own and shared, and never to start a server or move its Git state`, () => {
+      const text = briefing(inPlace, { harness, placement: 'in-place', starter: { paragraph: 'starter paragraph' } }) ?? '';
+      for (const said of ["the person's own folder", 'Another agent may be editing these same files', 'Do not switch branches, stash, reset, clean or discard changes you did not make']) {
+        expect({ said, found: text.includes(said) }).toEqual({ said, found: true });
+      }
+      for (const unsaid of ['isolated copy', 'worktree', 'this copy', 'press Start', 'server_running', 'get_project_setup', 'Which app should I start?', 'start your own on a free port', 'starter paragraph']) {
+        expect({ unsaid, found: text.includes(unsaid) }).toEqual({ unsaid, found: false });
+      }
+    });
+  }
+
+  it('tells Claude that Onlook asks before those commands there, and Codex nothing it does not hold', () => {
+    const asks = 'In this folder Onlook also asks the user before';
+    expect(briefing(inPlace, { harness: 'claude', placement: 'in-place' })).toContain(asks);
+    expect(briefing(inPlace, { harness: 'codex', placement: 'in-place' })).not.toContain(asks);
+    expect(briefing(inPlace, { harness: 'claude' })).not.toContain(asks);
+  });
+});

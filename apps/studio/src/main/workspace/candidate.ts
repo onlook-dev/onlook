@@ -1,4 +1,4 @@
-import type { HeldOrigin, ProjectImportRefusalReason, WorkspaceOrigin } from '@studio/events';
+import type { HeldOrigin, ProjectImportRefusalReason, ProjectPlacement, WorkspaceOrigin } from '@studio/events';
 import { BLANK_DIR_PREFIX, COPIED_DIR_PREFIX, repoIdentityFromRemoteUrl } from './naming.js';
 
 /** Derived, so the classifier and the channel cannot drift: `fields-incomplete` is the recovery's own, refused after this gate passes. */
@@ -42,6 +42,7 @@ export interface CandidateInput {
   registered: (path: string) => boolean;
   creating: (path: string) => boolean;
   removing: (path: string) => boolean;
+  placement?: ProjectPlacement;
 }
 
 export interface WorktreeCandidate {
@@ -67,9 +68,12 @@ export function classifyCandidate(input: CandidateInput): CandidateDecision {
   if (repository === undefined) {
     return { ok: false, reason: facts.pointer === undefined ? 'not-a-repository' : 'repository-gone' };
   }
-  if (repository.gitDir === repository.gitCommonDir) return { ok: false, reason: 'is-the-repository' };
+  const isCheckout = repository.gitDir === repository.gitCommonDir;
+  if (isCheckout && input.placement !== 'in-place') return { ok: false, reason: 'is-the-repository' };
   if (repository.topLevel !== facts.path) return { ok: false, reason: 'inside-a-project' };
-  if (!facts.linked) return { ok: false, reason: 'not-a-repository' };
+  // A submodule's or a separate git dir's checkout: Remove would read its repository as gone and delete the folder (ONL-3462).
+  if (isCheckout && repository.sourceRepoRoot !== facts.path) return { ok: false, reason: 'is-the-repository' };
+  if (!isCheckout && !facts.linked) return { ok: false, reason: 'not-a-repository' };
 
   if (input.registered(facts.path)) return { ok: false, reason: 'already-a-project' };
   if (input.creating(facts.path) || input.removing(facts.path)) return { ok: false, reason: 'busy' };

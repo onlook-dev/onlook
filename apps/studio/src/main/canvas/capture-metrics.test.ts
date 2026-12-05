@@ -4,6 +4,7 @@ import { makeStateRoot } from '@studio/fixtures';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
 import { initTelemetry, peekQueueForTesting, resetTelemetryForTesting, setAppForTesting } from '../telemetry/index.js';
 import { frameCaptureFailureReason, measureFrameCapture } from './capture-metrics.js';
+import { freshAlsoFailedReason, notDrawingReason } from './not-drawing.js';
 
 describe('Frame capture attempt metrics', () => {
   beforeEach(() => recordLinesForTesting());
@@ -46,6 +47,16 @@ describe('Frame capture attempt metrics', () => {
     ]);
   });
 
+  it('records why the Frame was not drawn, whether the capture then failed or a fresh page stood in (ONL-3479)', async () => {
+    await measureFrameCapture(async () => ({ ok: false, reason: "FRAME_NOT_DRAWING: Onlook isn't on screen" }), { viewMoved: false, revealMs: 0, geometry: null, notDrawing: 'off-screen' });
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image', source: 'fresh-page' }), { viewMoved: false, revealMs: 0, geometry: null, notDrawing: 'minimized' });
+    await measureFrameCapture(async () => ({ ok: true, pngBase64: 'private image' }));
+    const lines = peekLinesForTesting().filter((line) => line.msg === 'capture_frame completed');
+    expect(lines.map((line) => [line['failure_reason'], line['not_drawing']])).toEqual([
+      ['not-drawing', 'off-screen'], ['none', 'minimized'], ['none', 'none'],
+    ]);
+  });
+
   it('counts a successful screenshot once without recording the image', async () => {
     const result = { ok: true as const, pngBase64: 'private image' };
     expect(await measureFrameCapture(async () => result)).toBe(result);
@@ -83,6 +94,9 @@ describe('Frame capture attempt metrics', () => {
       ['FRAME_PAGE_CHANGED: navigation', 'page-changed'],
       ['FRAME_VIEWPORT_CHANGED: resize', 'viewport-changed'],
       ['FRAME_VIEW_LATE: the tab did not answer the move', 'view-late'],
+      ['FRAME_NOT_DRAWING: Onlook\'s window is minimized', 'not-drawing'],
+      [freshAlsoFailedReason(notDrawingReason('minimized'), 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading'), 'timeout'],
+      [freshAlsoFailedReason(notDrawingReason('off-screen'), 'FRAME_CAPTURE_BUSY: other fresh screenshots were running'), 'fresh-busy'],
       ['FRAME_NOT_VISIBLE: captured 0x0', 'incomplete-image'],
       ['FRAME_NOT_VISIBLE: could not capture (UnknownVizError)', 'compositor-error'],
       ['unexpected message with a private URL', 'capture-error'],

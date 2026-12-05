@@ -478,6 +478,7 @@ function makeSession(
     onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
     allowRules?: readonly string[];
     onState?: (state: BackendState) => void;
+    placement?: 'in-place';
   } = {},
 ) {
   const sdk = fakeSdk(options);
@@ -497,6 +498,7 @@ function makeSession(
     ...(options.onDeleteProjectFile === undefined ? {} : { onDeleteProjectFile: options.onDeleteProjectFile }),
     ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
     ...(options.allowRules === undefined ? {} : { allowRules: options.allowRules }),
+    ...(options.placement === undefined ? {} : { placement: options.placement }),
     onAllowRules: (rules) => granted.push(rules),
     onEvent: (event) => {
       emitted.push(event);
@@ -679,6 +681,22 @@ describe('Claude session project file deletion', () => {
     const { sdk } = open();
     const request = await connectStudioServer(sdk.studioServer);
     expect(JSON.stringify(await request('tools/list'))).not.toContain('delete_project_file');
+  });
+});
+
+describe('Claude session tools in a Project shown in place (ONL-3462)', () => {
+  it('offers no new-tab tool and a rename that keeps the branch, where a worktree Onlook made gets both', async () => {
+    const offered = async (placement?: 'in-place') => {
+      const { sdk } = open(placement === undefined ? {} : { placement });
+      const request = await connectStudioServer(sdk.studioServer);
+      const tools = (await request('tools/list'))['tools'] as { name: string; description: string }[];
+      return {
+        newTab: tools.some((entry) => entry.name === 'create_project_tab'),
+        renameMovesBranch: tools.find((entry) => entry.name === 'rename_project')?.description.includes('move its git branch') ?? false,
+      };
+    };
+    expect(await offered('in-place')).toEqual({ newTab: false, renameMovesBranch: false });
+    expect(await offered()).toEqual({ newTab: true, renameMovesBranch: true });
   });
 });
 
@@ -1239,6 +1257,31 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
       expect(
         await sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'git status' } }),
       ).toEqual({ continue: true });
+    }
+  });
+
+  it("asks before git discards changes or switches the branch in a Project shown in place, and not in a worktree Onlook made (ONL-3462)", async () => {
+    const asks = [
+      'git checkout -- .',
+      'git checkout main',
+      'git switch -c topic',
+      'git restore src/app.tsx',
+      'git clean -fd',
+      'git stash',
+      'git reset HEAD~1',
+      'bash -lc "git checkout -- src"',
+    ];
+    const inPlace = open({ placement: 'in-place' }).sdk;
+    const made = open().sdk;
+    for (const command of asks) {
+      expect({ command, hook: await inPlace.preToolUse({ tool_name: 'Bash', tool_input: { command } }) }).toMatchObject({
+        command,
+        hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+      });
+      expect({ command, hook: await made.preToolUse({ tool_name: 'Bash', tool_input: { command } }) }).toEqual({ command, hook: { continue: true } });
+    }
+    for (const command of ['git status', 'git diff', 'git stash list', 'git log --oneline', 'git clean -n']) {
+      expect({ command, hook: await inPlace.preToolUse({ tool_name: 'Bash', tool_input: { command } }) }).toEqual({ command, hook: { continue: true } });
     }
   });
 

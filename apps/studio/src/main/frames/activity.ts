@@ -323,8 +323,9 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
       }
     },
   }, (state, requestId) => {
+    if (guest.isDestroyed()) return;
     const host = guest.hostWebContents;
-    if (guest.isDestroyed() || !host || host.isDestroyed()) return;
+    if (!host || host.isDestroyed()) return;
     host.send(IPC_EMIT.frameIdleChanged, { ...state, webContentsId: guest.id, requestId } satisfies FrameIdleChanged);
   });
   activities.set(guest, activity);

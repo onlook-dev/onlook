@@ -1,3 +1,4 @@
+import { isInPlaceWorkspace } from '@studio/events';
 import { log } from '../log/index.js';
 import type { TelemetryEventName, TelemetryProperties } from '../telemetry/events.js';
 import { capture, workspaceTelemetryProperties, recordProjectRenamed } from '../telemetry/index.js';
@@ -62,7 +63,7 @@ export async function renameProjectByAgent(
   if (target === undefined) return skipped('the name has no letters or digits in it');
 
   renameProject(worktreePath, name, 'agent');
-  const moved = projectHasNoHistory(worktreePath)
+  const moved = projectHasNoHistory(worktreePath) || isInPlaceWorkspace(record)
     ? { ok: true as const, branch: record.branchName, moved: false }
     : await deps.renameBranch(worktreePath, target);
   if (moved.ok) {

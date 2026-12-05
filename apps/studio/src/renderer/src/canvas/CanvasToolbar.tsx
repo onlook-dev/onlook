@@ -56,6 +56,10 @@ export interface CanvasToolbarProps {
   hasSectionTool?: boolean;
   /** Off while an import's setup runs: the Left Rail's foot says where it is (ONL-2961). */
   hasRunControl?: boolean;
+  /** Only the Onlook Agent fills an Artifact, so a Project shown in place has no Artifact tool (ONL-3462). */
+  hasArtifactTool?: boolean;
+  /** A Project shown in place runs its own server, so a Start that can do nothing there shows no preview (ONL-3462). */
+  isOwnServer?: boolean;
 }
 
 /**
@@ -186,6 +190,8 @@ export function CanvasToolbar({
   hasFrames = true,
   hasSectionTool = false,
   hasRunControl = true,
+  hasArtifactTool = true,
+  isOwnServer = false,
 }: CanvasToolbarProps): React.JSX.Element {
   // Derived once so the variant, the glyph and the label cannot come apart.
   const isRunning = state === 'running';
@@ -306,7 +312,7 @@ export function CanvasToolbar({
           </span>
           {/* Drawn to a size, so an armed mode like the Window tool rather than the image's
               click-to-place; left of Start, as the Designs section shows (ONL-2568). */}
-          <span data-preview="artifact" style={PREVIEW_SLOT}>
+          {hasArtifactTool && <span data-preview="artifact" style={PREVIEW_SLOT}>
             <ToggleButton
               value="artifact"
               label={t('canvas.tool.artifact')}
@@ -314,7 +320,7 @@ export function CanvasToolbar({
               icon={<GlyphArtifact size={GLYPH} color="inherit" />}
               style={{ height: CONTROL_HEIGHT }}
             />
-          </span>
+          </span>}
         </Collapse>
       </ToggleButtonGroup>
 
@@ -377,7 +383,7 @@ export function CanvasToolbar({
           aria-busy={isPending || undefined}
           isDisabled={!isRunEnabled}
           data-testid="canvas-run"
-          data-preview="run"
+          data-preview={isOwnServer && !isRunEnabled ? undefined : 'run'}
           // The state as an ATTRIBUTE: every rendered string here is translatable,
           // so no label is a stable handle for an assertion.
           data-run-state={state}

@@ -82,9 +82,26 @@ export const FLAGS = {
     removeWhen: 'The machine check before the first project has held up with users (ONL-3111)',
     renderer: true,
   },
+  /** Project Chat in a folder an outside agent opened, shown in place; off, no Onlook Agent starts there and its chat panel stays empty (ONL-3462). */
+  'in-place-chat': {
+    default: false,
+    removeWhen: 'Project Chat in a folder an outside agent opened has held up with the team (ONL-3462)',
+    renderer: true,
+  },
+  /** The followed outside agent's work in another Project brings that Project's tab forward; off, following stays in its tab, and only the agent's own open_project, open_folder or create_project fronts another (ONL-3429). */
+  'follow-across-tabs': {
+    default: false,
+    removeWhen: 'Following an outside agent across Project tabs has held up with the team (ONL-3429)',
+  },
   'local-mcp-server': {
     default: true,
     removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',
+  },
+  /** Setting up the person's own coding agent, from onboarding and from a card on the Projects screen (ONL-3466, ONL-3480). */
+  'outside-agent-setup': {
+    default: false,
+    removeWhen: 'Setting up your own coding agent from onboarding and the Projects screen has held up with users (ONL-3466)',
+    renderer: 'outsideAgentSetup',
   },
   'wsl-projects': {
     default: false,

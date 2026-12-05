@@ -5,6 +5,7 @@ export type WorkMode = 'design' | 'experiment' | 'ship';
 export interface VoiceContext {
   ask: AskMethod;
   mode?: WorkMode;
+  placement?: 'in-place';
 }
 
 interface Ask {
@@ -38,6 +39,20 @@ const CANVAS: readonly string[] = [
     'not, reload the frame. Never start a second server for the same app from this worktree.',
 ];
 
+/** The person's own folder, shown in place: another agent runs its servers, so nothing here starts one (ONL-3462). */
+const IN_PLACE_CANVAS: readonly string[] = [
+  'Show a frame early. When the user asks to see something and a frame shows the site, work on ' +
+    'that frame. If none does, say so: the agent that opened this folder, or the person, runs its ' +
+    'server, so you start none. Act; do not narrate.',
+  ...CANVAS.slice(1, -1),
+  'Refresh, do not rebuild. After a code change the frame updates on its own. If it does ' +
+    'not, reload the frame. Never start a server here.',
+];
+
+const IN_PLACE_PROJECT: readonly string[] = [
+  'Your edits land in the person’s real files, so a server running from this folder shows them.',
+];
+
 const PROJECT: readonly string[] = [
   'A server already answering on this project’s port may be serving another copy of the code ' +
     '— the user’s own checkout, or another project’s worktree. A frame shows what its server serves, so your ' +
@@ -47,6 +62,10 @@ const PROJECT: readonly string[] = [
     'it even when the request makes the answer obvious. Never spend a long time booting a ' +
     'monorepo unasked.',
 ];
+
+const IN_PLACE_MODE =
+  'The user is experimenting: write real code in their folder. Do not commit, push or open a ' +
+  'pull request unless asked.';
 
 const MODE: Record<WorkMode, string> = {
   design:
@@ -81,6 +100,8 @@ function askingWith(ask: AskMethod): string {
     'person dismisses the questions, your turn ends there, and their next message says what to do.'
   );
 }
+
+const SERVER_PLAYBOOKS = new Set(['Starting a server', 'A monorepo']);
 
 const PLAYBOOKS: readonly Playbook[] = [
   {
@@ -206,24 +227,25 @@ export function playbook(entry: Playbook): string {
 const bullets = (lines: readonly string[]): string => lines.map((line) => `- ${line}`).join('\n');
 
 export function voice(context: VoiceContext): string {
+  const inPlace = context.placement === 'in-place';
+  const direction = inPlace ? IN_PLACE_MODE : MODE[context.mode ?? 'experiment'];
   return [
     'How to work in Onlook.',
     '',
     'On the canvas:',
-    bullets(CANVAS),
+    bullets(inPlace ? IN_PLACE_CANVAS : CANVAS),
     '',
     'In the project:',
     bullets([
-      ...PROJECT,
-      `${MODE[context.mode ?? 'experiment']} This is the direction; a clear request from the ` +
-        'user outranks it.',
+      ...(inPlace ? IN_PLACE_PROJECT : PROJECT),
+      `${direction} This is the direction; a clear request from the user outranks it.`,
     ]),
     '',
     'Asking:',
     bullets([...ASKING, askingWith(context.ask)]),
     '',
     'Playbooks:',
-    bullets(PLAYBOOKS.map(playbook)),
+    bullets((inPlace ? PLAYBOOKS.filter((entry) => !SERVER_PLAYBOOKS.has(entry.when)) : PLAYBOOKS).map(playbook)),
     '',
     'Talking:',
     bullets(TALKING),

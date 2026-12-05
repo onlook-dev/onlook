@@ -152,6 +152,44 @@ function nativeRig(pid = 123, size = { width: 800, height: 600 }, shared?: WebCo
 }
 
 describe('native Frame lifecycle', () => {
+  it('does not read a destroyed guest or push when it closes during a wake', async () => {
+    const test = nativeRig();
+    const host = test.guest.hostWebContents;
+    Object.defineProperty(test.guest, 'hostWebContents', {
+      get: () => {
+        if (test.guest.isDestroyed()) throw new TypeError('Object has been destroyed');
+        return host;
+      },
+    });
+    await test.activity.setIdle(true, false, true, 0, 71);
+    expect(test.pushes).toHaveLength(1);
+    const finish = test.hold('Debugger.disable');
+    const waking = test.activity.setIdle(false, false, true, 0, 72);
+    try {
+      while (!test.commands.includes('Debugger.disable')) await Promise.resolve();
+      expect(() => test.destroy()).not.toThrow();
+      expect(test.pushes).toHaveLength(1);
+    } finally {
+      finish();
+      await waking;
+    }
+    expect(test.pushes).toHaveLength(1);
+  });
+
+  it('pushes pause and wake states to a live host', async () => {
+    const test = nativeRig();
+    try {
+      await test.activity.setIdle(true, false, true, 0, 71);
+      await test.activity.setIdle(false, false, true, 0, 72);
+      expect(test.pushes).toEqual([
+        { channel: IPC_EMIT.frameIdleChanged, state: { webContentsId: test.guest.id, requestId: 71, paused: true, pictureRevision: 1, thumbnail: 'thumbnail' } },
+        { channel: IPC_EMIT.frameIdleChanged, state: { webContentsId: test.guest.id, requestId: 72, paused: false } },
+      ]);
+    } finally {
+      test.destroy();
+    }
+  });
+
   it('retries a pause refused by a stale survey after an unrelated topology event', async () => {
     const test = nativeRig(1503);
     const finish = test.hold('Debugger.enable');

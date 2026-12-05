@@ -539,3 +539,73 @@ describe('what an import tells telemetry (ONL-2522)', () => {
     });
   });
 });
+
+describe('importing a folder in place (ONL-3462)', () => {
+  it('records the placement on a checkout imported in place, and only there', async () => {
+    useOwnWorkspaceRoot('in-place');
+    const checkout = seedLocalRepo(join(makeWorkspaceRoot({ name: 'import-in-place-src' }), 'site'));
+    const deps = recorder();
+
+    const imported = await importWorktreeAt(checkout, 'outside-agent', deps, { placement: 'in-place' });
+
+    expect(imported).toMatchObject({ ok: true, workspace: { workspacePath: canonicalPath(checkout), sourceRepoRoot: canonicalPath(checkout), placement: 'in-place', branchName: 'main' } });
+    expect(knownProject(checkout)?.placement).toBe('in-place');
+  });
+
+  it("counts a folder an outside agent opens as a new Project, as the folder picker's are, and a refused one as a refused import", async () => {
+    useOwnWorkspaceRoot('in-place-telemetry');
+    const checkout = seedLocalRepo(join(makeWorkspaceRoot({ name: 'import-in-place-telemetry-src' }), 'site'));
+    const opened = recorder();
+
+    expect((await importWorktreeAt(checkout, 'outside-agent', opened, { placement: 'in-place' })).ok).toBe(true);
+    expect(opened.captured).toEqual([
+      {
+        event: 'project_imported',
+        properties: {
+          project_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          workspace_instance_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          origin: 'imported',
+          entry_point: 'outside-agent',
+          completed_by: 'git',
+        },
+      },
+      {
+        event: 'project_created',
+        properties: {
+          project_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          workspace_instance_id: expect.stringMatching(/^[0-9a-f]{16}$/),
+          source: 'imported',
+          entry_point: 'outside-agent',
+        },
+      },
+    ]);
+
+    const again = recorder();
+    expect((await importWorktreeAt(checkout, 'outside-agent', again, { placement: 'in-place' })).ok).toBe(false);
+    expect(again.captured).toEqual([{ event: 'project_imported', properties: { entry_point: 'outside-agent', refusal: expect.any(String) } }]);
+  });
+
+  it('imports a checkout with no remote and no main in place, its own branch as the base', async () => {
+    useOwnWorkspaceRoot('in-place-master');
+    const checkout = join(makeWorkspaceRoot({ name: 'import-in-place-master-src' }), 'site');
+    mkdirSync(checkout, { recursive: true });
+    sh(checkout, ['init', '--quiet', '-b', 'master']);
+    sh(checkout, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
+
+    const imported = await importWorktreeAt(checkout, 'outside-agent', recorder(), { placement: 'in-place' });
+
+    expect(imported).toMatchObject({ ok: true, workspace: { branchName: 'master', baseBranch: 'master' } });
+    expect((await importWorktreeAt(checkout, 'picked', recorder())).ok).toBe(false);
+  });
+
+  it('leaves a worktree picked from the Projects screen without a placement', async () => {
+    const root = useOwnWorkspaceRoot('picked-no-placement');
+    const { path: repo } = makeGitRepo({ name: 'import-picked-no-placement' });
+    const worktree = await cut(repo, join(root, 'github-com-fixture-alpha', 'teal-skylark'), 'fixture/teal-skylark');
+
+    const imported = await importWorktreeAt(worktree, 'picked', recorder());
+
+    expect(imported.ok).toBe(true);
+    expect(knownProject(worktree)?.placement).toBeUndefined();
+  });
+});

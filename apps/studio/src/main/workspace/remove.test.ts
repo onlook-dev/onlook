@@ -347,6 +347,27 @@ describe('removing an imported project', () => {
   });
 });
 
+describe('removing a Project shown in place (ONL-3462)', () => {
+  it("forgets it and leaves the person's folder, files, branches and history as they were", async () => {
+    useOwnWorkspaceRoot('in-place');
+    const repo = makeGitRepo({ name: 'remove-in-place', seedFile: 'app.ts' }).path;
+    const imported = await importWorktreeAt(repo, 'outside-agent', { capture: () => {}, changed: () => {} }, { placement: 'in-place' });
+    expect(imported.ok).toBe(true);
+    const before = { log: sh(repo, ['log', '--all', '--oneline']), branches: sh(repo, ['branch', '--list']), status: sh(repo, ['status', '--porcelain']) };
+    const deps = recorder({ git: 'real' });
+
+    expect(await teardownProject(repo, deps.deps)).toMatchObject({ ok: true });
+
+    expect(deps.erased).toEqual([]);
+    expect(deps.order).not.toContain('sweep');
+    expect(deps.order).not.toContain('remove-worktree');
+    expect(existsSync(join(repo, '.git'))).toBe(true);
+    expect(readFileSync(join(repo, 'app.ts'), 'utf8')).not.toBe('');
+    expect({ log: sh(repo, ['log', '--all', '--oneline']), branches: sh(repo, ['branch', '--list']), status: sh(repo, ['status', '--porcelain']) }).toEqual(before);
+    expect(listWorkspaces()).toEqual([]);
+  });
+});
+
 describe('removing a project whose repository Studio holds', () => {
   it('does not trust held metadata when the recorded repository is outside the exact source path', async () => {
     useOwnWorkspaceRoot('duplicate-external-source');

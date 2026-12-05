@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build, type Plugin, type Rollup } from 'vite';
-import { packageRecord, renderNotice, thirdPartyPlugin } from './third-party.mjs';
+import { packageRecord, renderNotice, thirdPartyPlugin, vendoredRecords } from './third-party.mjs';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -140,6 +140,26 @@ test('isolated builds still check starter pins and stale NOTICE text', async () 
   await expect(bundle(root, thirdPartyPlugin(root, { starter: '2.0.0' }), ['first', 'second'])).rejects.toThrow('Missing third-party notice: starter@2.0.0');
   writeFileSync(join(root, 'NOTICE'), 'stale');
   await expect(bundle(root, thirdPartyPlugin(root), ['first', 'second'])).rejects.toThrow('NOTICE is stale');
+});
+
+test('files vendored into the source tree need their notice in the inventory once a build bundles them', async () => {
+  const { root, entries } = fixture();
+  const folder = join(root, 'apps/studio/src/renderer/src/canvas/emote/emoji');
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, 'one.json'), '{"v":1}');
+  writeFileSync(join(folder, 'CREDITS.txt'), 'Credit where due\n');
+  writeFileSync(join(root, 'vendored.js'), "export { default as value } from './apps/studio/src/renderer/src/canvas/emote/emoji/one.json';");
+  await expect(bundle(root, thirdPartyPlugin(root), ['vendored'], false)).rejects.toThrow('Missing third-party notice: noto-emoji-animation@sha256-');
+  const covered = [...entries, ...vendoredRecords(root, [realpathSync(join(folder, 'one.json'))])];
+  writeFileSync(join(root, 'compliance/dependencies.json'), JSON.stringify(covered));
+  writeFileSync(join(root, 'NOTICE'), renderNotice(covered));
+  const { output } = await bundle(root, thirdPartyPlugin(root), ['vendored'], false);
+  const inventory = output.find((asset) => asset.fileName === 'third-party.json');
+  if (inventory?.type !== 'asset') throw new Error('Inventory missing');
+  expect(JSON.parse(String(inventory.source)).map((entry: { name: string }) => entry.name)).toEqual(['noto-emoji-animation']);
+  expect(renderNotice(covered)).toContain('Credit where due');
+  writeFileSync(join(folder, 'one.json'), '{"v":2}');
+  await expect(bundle(root, thirdPartyPlugin(root), ['vendored'], false)).rejects.toThrow('Missing third-party notice: noto-emoji-animation@sha256-');
 });
 
 test('collection mode emits the union without requiring a reviewed inventory', async () => {

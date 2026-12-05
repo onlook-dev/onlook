@@ -8,6 +8,8 @@ import { seedFlags } from '../flags/store.js';
 import { OnboardingFlow } from './OnboardingFlow.js';
 import { useMachineStore } from './machine-store.js';
 import { useBlankCreateStore } from '../create/store.js';
+import { useAgentAppsStore } from '../agent/agentApps.js';
+import { useAgentSetupStore } from '../agent-setup/store.js';
 
 const noop = (): void => undefined;
 let root: Root | undefined;
@@ -25,12 +27,12 @@ afterEach(async () => {
 });
 
 /** The step a project is created from, where the checklist would stand in the way. */
-async function renderFirstProject(onCreateBlank = noop): Promise<HTMLDivElement> {
+async function renderFirstProject(onCreateBlank = noop, onAgentAppReady = noop): Promise<HTMLDivElement> {
   container = document.createElement('div');
   document.body.appendChild(container);
   await act(async () => {
     root = createRoot(container!);
-    root.render(<OnboardingFlow startAt="import" onComplete={noop} onCreateBlank={onCreateBlank} />);
+    root.render(<OnboardingFlow startAt="import" onComplete={noop} onCreateBlank={onCreateBlank} onAgentAppReady={onAgentAppReady} />);
   });
   return container;
 }
@@ -92,4 +94,22 @@ test('New Draft is disabled while a blank project is already being created', asy
   expect(button?.disabled).toBe(true);
   await act(async () => { button?.click(); });
   expect(drafts).toBe(0);
+});
+
+test('after "Ask your agent" was shown, signing in to a subscription still leads to a first project', async () => {
+  let drafts = 0;
+  let ready = 0;
+  const row = { id: 'antigravity' as const, isInstalled: true, entry: 'current' as const };
+  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }) });
+  useAgentAppsStore.setState({ rows: [row] });
+  seedFlags({ outsideAgentSetup: true });
+  const view = await renderFirstProject(() => { drafts++; }, () => { ready++; });
+  expect(view.querySelector('[data-testid="onboarding-try-it"]')).not.toBeNull();
+  expect(ready).toBe(1);
+  const signedOut = useAgentSetupStore.getState().claude;
+  await act(async () => { useAgentSetupStore.setState({ claude: { ...signedOut, status: 'signed-in' } as typeof signedOut }); });
+  expect(view.querySelector('[data-testid="onboarding-try-it"]')).toBeNull();
+  await act(async () => { view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-blank"]')?.click(); });
+  expect(drafts).toBe(1);
+  await act(async () => { useAgentSetupStore.setState({ claude: signedOut }); useAgentAppsStore.setState({ rows: [] }); });
 });

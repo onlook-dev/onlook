@@ -161,6 +161,7 @@ test('Node quit persists the final tail before reaching quit', async () => {
     import { writeTranscript, flushTranscripts, shutdownTranscripts, transcriptPersistenceStatus } from ${JSON.stringify(new URL('./transcript.ts', import.meta.url).href)};
     import { createQuitTeardown } from ${JSON.stringify(new URL('../quit-teardown.ts', import.meta.url).href)};
     writeTranscript(${JSON.stringify(cwd)}, 'claude', ${JSON.stringify(events.slice(0, 4))});
+    await flushTranscripts();
     let quit;
     const quitReached = new Promise((resolve) => { quit = resolve; });
     const teardown = createQuitTeardown({

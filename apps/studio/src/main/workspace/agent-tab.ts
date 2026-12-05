@@ -1,4 +1,4 @@
-import { MAX_PROJECT_TABS, mintTabLink, type WorkspacePlan } from '@studio/events';
+import { isInPlaceWorkspace, MAX_PROJECT_TABS, mintTabLink, type WorkspacePlan } from '@studio/events';
 import { requestBackgroundTab } from '../tabs/signals.js';
 import { planWorkspace } from './index.js';
 import { knownProject, newProjectSource } from './store.js';
@@ -18,6 +18,9 @@ export async function createProjectTabByAgent(
   const workspace = knownProject(cwd);
   if (workspace === undefined) {
     return { ok: false, reason: 'this session is not on a workspace Onlook registered' };
+  }
+  if (isInPlaceWorkspace(workspace)) {
+    return { ok: false, reason: "this Project is the person's own folder, shown in place, so Onlook makes no second Project from it; ask the person to open one" };
   }
   const planned = await plan(newProjectSource(workspace));
   if (planned.kind === 'refused') {

@@ -1390,6 +1390,12 @@ const captureFrameSchema = {
 
 export type CaptureFrameTool = SdkMcpToolDefinition<typeof captureFrameSchema>;
 
+function freshWords(outcome: Extract<FrameCaptureResult, { ok: true }>): string {
+  if (outcome.source !== 'fresh-page') return '';
+  const fresh = 'Fresh load of the saved URL at the Frame’s saved dimensions, not its previous live state. The user’s Page and canvas did not move.';
+  return outcome.freshBecause === undefined ? ` ${fresh}` : ` ${outcome.freshBecause} ${fresh}`;
+}
+
 export function captureFrameTool(
   onCaptureFrame: CanvasToolSinks['onCaptureFrame'],
   onEvaluateInFrame: CanvasToolSinks['onEvaluateInFrame'],
@@ -1404,7 +1410,9 @@ export function captureFrameTool(
       'A frame on any other Page is not loaded, so Onlook instead loads that frame’s saved ' +
       'URL again, out of sight, at the frame’s saved size and screenshots that: a fresh page, not ' +
       'the state the frame was left in, with the user’s Page and canvas untouched, and ' +
-      `${inProjectChat ? 'setup_script, ' : ''}read_frame and evaluate_in_frame unavailable there. Use it for ` +
+      `${inProjectChat ? 'setup_script, ' : ''}read_frame and evaluate_in_frame unavailable there. When Onlook's window ` +
+      'is minimized, hidden or covered, or the frame’s Project tab is behind another tab, nothing there is drawn, so ' +
+      'Onlook takes the same fresh screenshot and says why. Use it for ' +
       'layout, spacing, overflow and visual regressions — things the DOM will not tell you. ' +
       'Captures whatever page the ' +
       'frame shows: your dev server, a LAN or tailnet address, or an external site. ' +
@@ -1442,7 +1450,7 @@ export function captureFrameTool(
           { type: 'image' as const, data: outcome.pngBase64, mimeType: 'image/png' },
           {
             type: 'text' as const,
-            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${outcome.source === 'fresh-page' ? ' Fresh load of the saved URL at the Frame’s saved dimensions, not its previous live state. The user’s Page and canvas did not move.' : ''}${setupWords}`),
+            text: withShown(`Screenshot of frame ${args.frame_id} (PNG, ${String(outcome.pngBase64.length)} base64 chars).${freshWords(outcome)}${setupWords}`),
           },
         ],
       };

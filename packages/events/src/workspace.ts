@@ -41,6 +41,9 @@ export type WorkspaceOrigin = 'blank' | 'imported' | 'copied' | 'duplicate';
 /** The repository is Studio's own, in the workspace's bucket. */
 export type HeldOrigin = 'blank' | 'copied';
 
+/** Absent means Onlook's own worktree; `in-place` is a folder an outside agent opened, which Onlook shows as it is (ONL-3462). */
+export type ProjectPlacement = 'in-place';
+
 export const DISPLAY_NAME_SOURCES = ['user', 'agent', 'provisional'] as const;
 export type DisplayNameSource = (typeof DISPLAY_NAME_SOURCES)[number];
 
@@ -67,7 +70,12 @@ export interface WorkspaceCreated {
   origin?: WorkspaceOrigin;
   heldOrigin?: HeldOrigin;
   comfort?: ComfortChoice;
+  placement?: ProjectPlacement;
   copiedEnvFiles: string[];
+}
+
+export function isInPlaceWorkspace(workspace: Pick<WorkspaceCreated, 'placement'>): boolean {
+  return workspace.placement === 'in-place';
 }
 
 export function workspaceDisplayName(workspace: {

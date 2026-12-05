@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { openExportPanel } from '../artifact/exportPanelState.js';
 import { requestComposerFocus, requestComposerText } from '../../chat/composerRequest.js';
-import { useWorkspaceStore } from '../../workspace/store.js';
+import { useIsInPlace, useWorkspaceStore } from '../../workspace/store.js';
 import { sendTelemetry } from '../telemetry.js';
 import { ContextMenu } from '@astryxdesign/core/ContextMenu';
 import { Divider } from '@astryxdesign/core/Divider';
@@ -119,6 +119,7 @@ function CanvasNodeMenuItems({
   const isCodeVisible = useCanvasStore(isCodePanelVisible);
   // Code's canvas hook is the sole requester while visible; otherwise ask only on right-click.
   useSelectionMappingRequest(isMenuOpen && !isCodeVisible);
+  const isInPlace = useIsInPlace();
   const doc = useCanvasStore((state) => state.doc);
   const selectedNodeIds = useCanvasStore((state) => state.selectedNodeIds);
   const selection = useMemo(
@@ -136,8 +137,9 @@ function CanvasNodeMenuItems({
         !codeEnabled || mapping === null
           ? null
           : { component: mapping.component, hasDefinition: mapping.definition !== null },
+        !isInPlace,
       ),
-    [selection, mapping, codeEnabled],
+    [selection, mapping, codeEnabled, isInPlace],
   );
   if (items.length === 0) return null;
   return (

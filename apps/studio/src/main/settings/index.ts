@@ -13,7 +13,7 @@ import { noteHarnessDefaultChanged } from '../agent-host/index.js';
 import { rememberDefault } from '../agent-host/preferences.js';
 import { storedHarness } from '../agent-host/sessions.js';
 import { broadcastSettingsChanged, settingsDefaults, settingsState } from './changed.js';
-import { analyticsEnabled, dismissTipsPill, markTourSeen, resetTips, resolveDiscoverCta, setAnalyticsEnabled, setExperimentalCodePanel, setSettingsHarness, setNotificationSoundSettings } from './state.js';
+import { analyticsEnabled, dismissTipsPill, markTourSeen, resetTips, resolveAgentSetupCard, resolveDiscoverCta, setAnalyticsEnabled, setExperimentalCodePanel, setSettingsHarness, setNotificationSoundSettings } from './state.js';
 import { dismissConnectorsNotice } from './state.js';
 import { capture, refreshTelemetryConsent } from '../telemetry/index.js';
 import { recordAgentDefaultChanged, recordExperimentalToggled } from './telemetry.js';
@@ -118,6 +118,13 @@ export function registerSettingsHandlers(): void {
 
   handle(IPC_INVOKE.settingsResolveDiscoverCta, (): SettingsState => {
     resolveDiscoverCta();
+    const next = settingsState();
+    broadcastSettingsChanged(next);
+    return next;
+  });
+
+  handle(IPC_INVOKE.settingsResolveAgentSetupCard, (): SettingsState => {
+    resolveAgentSetupCard();
     const next = settingsState();
     broadcastSettingsChanged(next);
     return next;

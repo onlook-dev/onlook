@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, spyOn } from 'bun:test';
 import { act, type RefObject } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { ReactFlowProvider, useStoreApi } from '@xyflow/react';
-import { GUEST_CHANNEL_TO_GUEST, GUEST_CHANNEL_TO_HOST, type PickerToGuest, type PickerToHost, type StudioBridge } from '@studio/events';
+import { GUEST_CHANNEL_TO_GUEST, GUEST_CHANNEL_TO_HOST, type OutsideAgentFollowChange, type OutsideAgentPresence, type PickerToGuest, type PickerToHost, type StudioBridge } from '@studio/events';
+import { receivePresence, resetAgentCursor, useAgentCursorStore } from '../agentCursor/store.js';
 import { resetSettingsPrimeForTests, useSettingsStore } from '../../settings/store.js';
 import { resetCanvasStoreForTests, useCanvasStore } from '../store.js';
 import { ZOOM_SETTLE_MS } from './settledZoom.js';
@@ -232,4 +233,30 @@ it('the first element the guest reports picked dismisses the tips pill for good'
   expect(useCanvasStore.getState().elementSelections).toHaveLength(1);
   expect(useSettingsStore.getState().tipsPillDismissed).toBe(true);
   expect(sources).toEqual(['selection']);
+});
+
+it("a wheel the guest relays, and its Escape, are the person's own and end following", async () => {
+  const follows: OutsideAgentFollowChange[] = [];
+  const previous = window.studio;
+  window.studio = { ...previous, outsideAgentFollow: (change: OutsideAgentFollowChange) => void follows.push(change) } as StudioBridge;
+  restorers.push(() => { window.studio = previous; resetAgentCursor(); });
+  const surface = await mountPicker();
+  await act(async () => { surface.initialGuest.ready(); });
+  const generation = surface.initialGuest.messages.filter((message) => message.type === 'arm').at(-1)!.generation;
+  const relay = async (message: PickerToHost): Promise<void> => {
+    await act(async () => {
+      surface.initialGuest.element.dispatchEvent(Object.assign(new Event('ipc-message'), { channel: GUEST_CHANNEL_TO_HOST, args: [message] }));
+    });
+  };
+  const presence: OutsideAgentPresence = { agent: 'codex', move: 1, target: { nodeId: 'frame-a' }, parked: false, say: null, working: false, fit: 0 };
+  for (const [message, why] of [
+    [{ type: 'wheel', deltaY: -40, clientX: 10, clientY: 10, isPinch: true, generation }, 'zoom'],
+    [{ type: 'escape', generation }, 'escape'],
+  ] as const) {
+    resetAgentCursor();
+    receivePresence({ docId: 'doc', presence, following: true, intent: 0 });
+    await relay(message);
+    expect(useAgentCursorStore.getState().following).toBe(false);
+    expect(follows.at(-1)).toMatchObject({ following: false, why });
+  }
 });
