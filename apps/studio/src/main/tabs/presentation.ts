@@ -274,13 +274,14 @@ export class TabPresentation {
   }
 
   /**
-   * ⚠️ The Tab is on screen already, so this waits on the renderer's own report, never a capture: a
-   * renderer that wedged after drawing still answers a capture with the frame it holds (ONL-3528).
+   * ⚠️ The Tab is on screen already, so this waits on work only its renderer's own thread can do,
+   * never a capture: one that wedged after drawing still answers a capture with the frame it holds,
+   * and a press quick enough to hide and show a view draws no `visibilitychange` to report (ONL-3528).
    */
   private watchBehind(tab: Tab): void {
     const incoming = tab.view?.webContents;
     if (incoming === undefined || incoming.isDestroyed() || this.machine.shown !== tab.id) return;
-    // A press that landed while this one went on screen owns the watch instead, and a window nobody can see draws no frame to report.
+    // A press that landed while this one went on screen owns the watch instead, and a window nobody can see is not one to report.
     if (this.machine.cover.kind !== 'none' || !this.window.window.isVisible()) return;
     const run = this.machine.nextRun();
     const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
@@ -288,9 +289,10 @@ export class TabPresentation {
     this.coverRig = {
       run, tab, outgoing: undefined, outgoingContents: undefined, incoming, paint,
       unhearPresented: onceView(incoming, IPC_SEND.tabPresented, paint.presented),
-      // A Tab reloaded while it is on screen is shown again by nobody, so its mount is the report that it runs.
       unhearReady: onView(incoming, IPC_SEND.uiReady, paint.presented),
     };
+    // A navigation rejects this, and the mount it ends in answers instead.
+    void incoming.executeJavaScript('1').then(() => paint.presented(), () => undefined);
   }
 
   /** The incoming Tab drew: the cover is over, and comes off if it was still up. */

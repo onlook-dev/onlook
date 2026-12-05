@@ -19,6 +19,8 @@ function hostShowingHome() {
   const contents = Object.assign(new EventEmitter(), {
     id: 3121, ipc: new EventEmitter(), isDestroyed: mock(() => false),
     capturePage: mock(() => frame),
+    // A renderer whose own thread is running answers the round trip behind a Tab raised from the frame it held (ONL-3528).
+    executeJavaScript: mock(async () => {}),
     loadFile: mock(async (_file: string, _options?: { query?: Record<string, string> }) => {}), loadURL: mock(async () => {}),
   });
   const view = { webContents: contents, setVisible: mock(), setBounds: mock() };
