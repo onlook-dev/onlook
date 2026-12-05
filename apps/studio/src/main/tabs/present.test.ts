@@ -28,7 +28,7 @@ function hostShowingHome() {
   const pushSlots = mock();
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
-      isVisible: () => true, isFocused: () => false, isDestroyed: () => false,
+      isVisible: () => true, isMinimized: () => false, isFocused: () => false, isDestroyed: () => false,
       contentView: { addChildView: mock() },
     }),
     seq: 0, activation: 0,

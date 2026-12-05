@@ -19,7 +19,7 @@ function projectsHost(visible = true, hasSpare = true) {
   const spare = { id: 'spare', view, hasPainted: true };
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
-      isVisible: () => visible, isFocused: () => true, isDestroyed: () => false,
+      isVisible: () => visible, isMinimized: () => false, isFocused: () => true, isDestroyed: () => false,
       contentView: { addChildView: mock(() => { attached = true; }) },
     }), seq: 0, tabs: new Map(), order: [], activation: 0,
     spare: { take: mock(() => hasSpare ? spare : undefined), schedule: mock() },

@@ -161,6 +161,12 @@ export class TabPresentation {
     this.dispatch({ type: 'deadline-cleared' });
   }
 
+  /** A window in front of someone, which is the only one whose Tab there is any point reporting (ONL-3528). */
+  private onScreen(): boolean {
+    const window = this.window.window;
+    return !window.isDestroyed() && window.isVisible() && !window.isMinimized();
+  }
+
   /** The view a handover has to take the screen from. */
   private shownView(): WebContentsView | undefined {
     const shown = this.machine.shown;
@@ -184,9 +190,9 @@ export class TabPresentation {
     if (watched) this.views.scheduleSpare();
   }
 
-  private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut?: () => void): TabPaintWait {
+  private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut?: () => void, reports: () => boolean = () => true): TabPaintWait {
     const failed = (): void => {
-      if (tab.health === undefined) {
+      if (tab.health === undefined && reports()) {
         this.dispatch({ type: 'paint-failed', tab });
         this.views.setHealth(tab, 'failed');
         this.tabsChanged();
@@ -285,10 +291,10 @@ export class TabPresentation {
     if (incoming === undefined || incoming.isDestroyed() || this.machine.shown !== tab.id) return;
     // A Tab still waiting for its first frame is watched by that wait, at its own longer timeout.
     if (!hasFrameToShow(tab)) return;
-    // A press that landed while this one went on screen owns the watch instead, and a window nobody can see is not one to report.
-    if (this.machine.cover.kind !== 'none' || !this.window.window.isVisible()) return;
+    // A press that landed while this one went on screen owns the watch instead.
+    if (this.machine.cover.kind !== 'none' || !this.onScreen()) return;
     const run = this.machine.nextRun();
-    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
+    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run), undefined, () => this.onScreen());
     this.dispatch({ type: 'cover-behind', tabId: tab.id, run });
     this.coverRig = {
       run, tab, outgoing: undefined, outgoingContents: undefined, incoming, paint,

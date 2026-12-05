@@ -33,6 +33,7 @@ function tabWithView(id: string, contentsId: number) {
     captures: (): number => contents.capturePage.mock.calls.length,
     asked: (): number => contents.executeJavaScript.mock.calls.length,
     ready: (): void => { contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents)); },
+    navigate: (): void => { contents.emit('did-start-navigation', {}, 'about:blank', false, true); },
     /** What the renderer sends two frames after its view is shown again. */
     presented: (): void => { contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents)); },
     /** The round trip only a renderer whose own thread is running comes back from. */
@@ -61,9 +62,10 @@ function switching() {
   const children: unknown[] = [];
   let content = { width: WIDTH, height: TALL };
   let onScreen = true;
+  let minimized = false;
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
-      isVisible: () => onScreen, isFocused: () => false, isDestroyed: () => false,
+      isVisible: () => onScreen, isMinimized: () => minimized, isFocused: () => false, isDestroyed: () => false,
       getContentBounds: () => content,
       contentView: { addChildView: mock(), removeChildView: mock() },
     }),
@@ -97,6 +99,7 @@ function switching() {
   return {
     host, home, a, b, c, children, visit,
     hideWindow: (): void => { onScreen = false; },
+    minimizeWindow: (): void => { minimized = true; },
     resizeWindow: (height: number): void => {
       content = { width: WIDTH, height };
       host.pieces.window.layout();
@@ -246,6 +249,44 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
 
     expect(host.visibleId).toBe(a.tab.id);
     expect(a.asked()).toBe(asked);
+    expect(a.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('is not watched while the window is minimized, which some platforms still call visible', async () => {
+    const { host, home, a, visit, minimizeWindow } = switching();
+    await visit(a);
+    await visit(home);
+    minimizeWindow();
+    const asked = a.asked();
+
+    host.activate(a.tab.id);
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
+
+    expect(a.asked()).toBe(asked);
+    expect(a.tab.health).toBeUndefined();
+  });
+
+  it('reports nothing for a window that left the screen while it was watched', async () => {
+    const { a, hideWindow } = await drawnTab();
+
+    hideWindow();
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + 1);
+
+    expect(a.tab.health).toBeUndefined();
+  });
+
+  it('starts its timeout again when the Tab navigates under it, and the new document ends it', async () => {
+    const { a } = await drawnTab();
+
+    jest.advanceTimersByTime(NEARLY_OVERDUE_MS);
+    a.navigate();
+    jest.advanceTimersByTime(NEARLY_OVERDUE_MS);
+    expect(a.tab.health).toBeUndefined();
+
+    a.ready();
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
+
     expect(a.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
