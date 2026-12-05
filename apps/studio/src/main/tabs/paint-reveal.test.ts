@@ -64,6 +64,21 @@ function pendingReveal(waitForFirstPaint = true) {
 
 afterEach(() => jest.useRealTimers());
 
+it('makes a hidden replacement visible only after its first captured frame', async () => {
+  const { host, tab, view, contents, paint } = pendingReveal(false);
+  tab.firstPaint = undefined;
+  let visible = false;
+  view.setVisible.mockImplementation((shown: boolean) => { visible = shown; });
+  host.pieces.presentation.viewReplaced(tab);
+  expect(visible).toBe(false);
+  contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
+  expect(visible).toBe(false);
+  await paint();
+  expect(visible).toBe(true);
+  expect(host.visibleId).toBe(tab.id);
+  expect(contents.capturePage).toHaveBeenCalledTimes(1);
+});
+
 function coveredReveal() {
   const pending = pendingReveal(false);
   delete pending.host.reveal;
@@ -75,6 +90,29 @@ function coveredReveal() {
   pending.host.reveal(pending.tab);
   return { ...pending, outgoing };
 }
+
+it('keeps a background replacement below the outgoing view until its capture succeeds', async () => {
+  const incoming = pendingReveal(false);
+  const outgoing = pendingReveal(false);
+  outgoing.tab.id = 'outgoing';
+  incoming.tab.firstPaint = undefined;
+  const children = [incoming.view, outgoing.view];
+  incoming.host.attach = (view: typeof incoming.view, index?: number) => {
+    const previous = children.indexOf(view);
+    if (previous !== -1) children.splice(previous, 1);
+    children.splice(index ?? children.length, 0, view);
+  };
+  incoming.host.visibleId = outgoing.tab.id;
+  incoming.host.tabs.set(outgoing.tab.id, outgoing.tab);
+  incoming.host.raiseChrome = mock();
+  delete incoming.host.reveal;
+  incoming.host.reveal(incoming.tab);
+  expect(children.at(-1)).toBe(outgoing.view);
+  expect(outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
+  await incoming.paint();
+  expect(children.at(-1)).toBe(incoming.view);
+  expect(outgoing.view.setVisible).toHaveBeenCalledWith(false);
+});
 
 function selectablePendingTabs(count: number) {
   const pending = pendingReveal(false);
@@ -122,7 +160,8 @@ describe('selecting a tab left before its first paint', () => {
     incoming.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(incoming.contents));
     await incoming.paint();
     host.activate(incoming.tab.id);
-    expect(incoming.view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(host.visibleId).toBe(incoming.tab.id);
+    expect(incoming.view.setVisible).not.toHaveBeenCalledWith(false);
     expect(incoming.tab.firstPaint).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
     host.window.emit('closed');
@@ -403,7 +442,7 @@ describe('a pending Tab reveal owns its paint and listeners (ONL-2738, ONL-2807)
     expect(pending.tab.health).toBeUndefined();
     await pending.paint();
     expect(pending.tab.health).toBeUndefined();
-    expect(pending.reveal).toHaveBeenCalledTimes(1);
+    expect(pending.host.visibleId).toBe(pending.tab.id);
   });
   it('cancels the backstop when destroyView closes the contents before paint', () => {
     const pending = pendingReveal();
@@ -434,7 +473,8 @@ describe('a pending Tab reveal owns its paint and listeners (ONL-2738, ONL-2807)
     await pending.paint();
 
     expect(pending.attach).toHaveBeenCalledTimes(1);
-    expect(pending.reveal).toHaveBeenCalledWith(pending.tab);
+    expect(pending.host.visibleId).toBe(pending.tab.id);
+    expect(pending.contents.capturePage).toHaveBeenCalledTimes(1);
     expect(pending.schedule).toHaveBeenCalledTimes(1);
     expect(awaitsFirstPaint(pending.tab)).toBe(false);
     expect(pending.contents.listenerCount('destroyed')).toBe(0);
@@ -451,7 +491,7 @@ describe('a pending Tab reveal owns its paint and listeners (ONL-2738, ONL-2807)
     await pending.paint();
 
     expect(pending.attach).toHaveBeenCalledTimes(1);
-    expect(pending.reveal).toHaveBeenCalledTimes(1);
+    expect(pending.host.visibleId).toBe(pending.tab.id);
     expect(pending.schedule).toHaveBeenCalledTimes(1);
     expect(pending.contents.ipc.listenerCount(IPC_SEND.uiReady)).toBe(0);
     expect(pending.contents.listenerCount('destroyed')).toBe(0);
@@ -501,7 +541,7 @@ describe('a pending Tab reveal owns its paint and listeners (ONL-2738, ONL-2807)
     pending.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(pending.contents));
     await pending.paint();
     expect(pending.tab.health).toBeUndefined();
-    expect(pending.reveal).toHaveBeenCalledTimes(1);
+    expect(pending.host.visibleId).toBe(pending.tab.id);
     expect(jest.getTimerCount()).toBe(0);
   });
 
@@ -520,7 +560,7 @@ describe('a pending Tab reveal owns its paint and listeners (ONL-2738, ONL-2807)
     expect(pending.contents.capturePage).toHaveBeenCalledTimes(2);
     expect(pending.tab.health).toBe('failed');
     await pending.paint();
-    expect(pending.reveal).toHaveBeenCalledTimes(1);
+    expect(pending.host.visibleId).toBe(pending.tab.id);
     expect(pending.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });

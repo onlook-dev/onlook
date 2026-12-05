@@ -2,7 +2,7 @@ import { HStack, Stack } from '@astryxdesign/core/Layout';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { ChromeSlots, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
+import type { ChromeSlots, InteractionSurface, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
 import { GitStatusPill, type GitDropdownOption } from '@studio/git-ui';
 import { pillStateOf } from '@studio/git-ui/derive';
 
@@ -113,11 +113,12 @@ export interface TopBarProps {
 }
 
 export function BandIconButton({
-  icon, label, testId, isInert = false, dimsWhenInert = false, isSelected = false, swapsView = false, status, onPress,
+  icon, label, testId, surface, isInert = false, dimsWhenInert = false, isSelected = false, swapsView = false, status, onPress,
 }: {
   icon: IconType;
   label: string;
   testId: string;
+  surface?: InteractionSurface;
   isInert?: boolean;
   dimsWhenInert?: boolean;
   isSelected?: boolean;
@@ -137,7 +138,7 @@ export function BandIconButton({
       aria-disabled={isInert ? true : undefined}
       aria-pressed={isSelected ? true : undefined}
       data-testid={testId}
-      data-perf-surface={testId === 'topbar-folder' ? 'projects-nav' : undefined}
+      data-perf-surface={surface}
       onClick={isInert ? undefined : () => {
         // No pointer-leave follows a view swap, so the tooltip's hide never fires and the claim is never released.
         if (swapsView) {
@@ -349,6 +350,7 @@ export function TopBarView({
               icon={ProjectsIcon}
               label={t('topbar.folder')}
               testId="topbar-folder"
+              surface="projects-nav"
               swapsView
               isInert={isHome || !slots.showFolder}
               isSelected={isHome}

@@ -23,7 +23,7 @@ import { TOAST_LANE } from './notifications/lane.js';
 import { studio } from './bridge.js';
 import { useAgentStore } from './agent/store.js';
 import { useCanvasStore } from './canvas/store.js';
-import { isFrameFlowNode } from './canvas/model.js';
+import { frameFlowNodes } from './canvas/model.js';
 
 // Module scope, not React context: this has to run before the first render.
 installRendererErrorHooks('tab');
@@ -61,7 +61,7 @@ const onboarding = hash.startsWith('#onboarding')
 if (!chatFixture && !onboarding && !isProjects && !isShowroom && !isDiagnostics) {
   void initReplay();
   void initPerfTelemetry({
-    framesOnPage: () => useCanvasStore.getState().nodes.filter(isFrameFlowNode).length,
+    framesOnPage: () => frameFlowNodes(useCanvasStore.getState().nodes).length,
     agentBusy: () => useAgentStore.getState().isStreaming,
     otherTabAgentBusy: () => useAgentStore.getState().otherTabAgentBusy,
     isReplayRecording,

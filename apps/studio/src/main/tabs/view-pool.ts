@@ -193,7 +193,7 @@ export class TabViewPool {
     this.port.viewDiscarded(tab);
     const view = this.newView(false);
     view.setVisible(false);
-    this.window.attach(view);
+    this.window.attach(view, 0);
     this.bind(tab, view, lifecycle);
     if (previous !== undefined) this.destroyView(previous);
     this.port.viewReplaced(tab);

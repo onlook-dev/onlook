@@ -32,6 +32,7 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
   const log: string[] = [];
   const phases: Parameters<ViewPoolPort['viewPhase']>[] = [];
   const attached: WebContentsView[] = [];
+  const children: WebContentsView[] = [];
   let shownId: string | undefined;
   let wakingId: string | undefined;
   const book = new TabBook(undefined);
@@ -40,7 +41,13 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
     body: { x: 0, y: 40, width: 800, height: 560 },
     quitting: false,
     chromeContents: { id: 1, isDestroyed: () => false },
-    attach: (view: WebContentsView) => { attached.push(view); log.push('attach'); },
+    attach: (view: WebContentsView, index?: number) => {
+      attached.push(view);
+      const previous = children.indexOf(view);
+      if (previous !== -1) children.splice(previous, 1);
+      children.splice(index ?? children.length, 0, view);
+      log.push('attach');
+    },
     detach: () => { log.push('detach'); },
   };
   const port: ViewPoolPort = {
@@ -63,7 +70,7 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
     pool.adopt(tab, made.view);
     return { tab, contents: made.contents };
   };
-  return { book, pool, log, phases, attached, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
+  return { book, pool, window, log, phases, attached, children, enter, show: (id: string | undefined) => { shownId = id; }, wake: (id: string | undefined) => { wakingId = id; } };
 }
 
 afterEach(() => { jest.useRealTimers(); });
@@ -339,14 +346,16 @@ describe('recovering a tab renderer', () => {
   });
 
   it('attaches a replacement that recovers in the background without replacing the selected tab', () => {
-    const { book, enter, tab, replacements, attached, fail, ready } = recoveryRig();
+    const { book, window, enter, tab, replacements, attached, children, fail, ready } = recoveryRig();
     const other = enter('b', 50);
     const healthyView = other.tab.view;
+    window.attach(healthyView!);
     fail();
     book.select('b');
     jest.advanceTimersByTime(500);
     ready(replacements[0]!.contents);
     expect(attached).toContain(replacements[0]!.view);
+    expect(children).toEqual([replacements[0]!.view, healthyView!]);
     expect(book.selectedId).toBe('b');
     expect(other.tab.view).toBe(healthyView);
     expect(other.tab.health).toBeUndefined();

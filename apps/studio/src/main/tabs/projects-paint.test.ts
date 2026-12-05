@@ -126,6 +126,7 @@ describe('Projects paints its own screen before replacing a running project (ONL
       contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
 
       expect(host.visibleId).toBe(homeId);
+      expect(contents.capturePage).toHaveBeenCalledTimes(1);
       expect(view.setVisible).toHaveBeenLastCalledWith(true);
       expect(projectView.setVisible).toHaveBeenLastCalledWith(false);
       const tabCount = host.tabs.size;

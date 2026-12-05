@@ -35,7 +35,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
   cooling: ['views'], spare: ['views'], newView: ['views'], destroyView: ['views'], observeHealth: ['views'], adopt: ['views'], reload: ['views'],
   resume: ['views'], cool: ['views'], teardown: ['views'], everyRenderer: ['views'], takeSpare: ['views'], scheduleSpare: ['views'],
   slots: ['presentation'], cover: ['presentation', 'coverRig'], presenting: ['presentation', 'deadlineTimer'], present: ['presentation'],
-  reveal: ['presentation'], revealWhenPainted: ['presentation'], showLoading: ['presentation'], warm: ['presentation'], forgetWarm: ['presentation'],
+  reveal: ['presentation'], revealWhenPainted: ['presentation'], warm: ['presentation'], forgetWarm: ['presentation'],
   assign: ['presentation'], assignmentFrom: ['presentation'], publishVisibleSlots: ['presentation'], isTabShown: ['presentation'],
   handleSlots: ['presentation'], warmRestored: ['presentation'], freezeTab: ['presentation'], rekey: ['presentation'], holdBack: ['presentation'],
   slotsPhase: ['presentation'], chromeForSelection: ['presentation'],
