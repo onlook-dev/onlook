@@ -24,6 +24,36 @@ function fixture() {
 afterEach(() => jest.useRealTimers());
 
 describe('one frame wait belongs to a view', () => {
+  it('completes the first frame on its renderer report even before capture answers, exactly once', async () => {
+    const { wait, effects, contents, draw } = fixture();
+    const policy = effects();
+    wait.ensure('first', policy).request();
+    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    expect(policy.painted).toHaveBeenCalledTimes(1);
+    await draw(0);
+    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    expect(policy.painted).toHaveBeenCalledTimes(1);
+    expect(contents.capturePage).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('ignores a cancelled cold capture and waits for the replacement operation report', async () => {
+    const { wait, effects, contents, draw } = fixture();
+    const cancelled = effects();
+    const first = wait.ensure('first', cancelled);
+    first.request();
+    first.cancel();
+    const replacement = effects();
+    wait.ensure('first', replacement).request();
+    await draw(0);
+    await draw(1);
+    expect(cancelled.painted).not.toHaveBeenCalled();
+    expect(replacement.painted).not.toHaveBeenCalled();
+    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    expect(replacement.painted).toHaveBeenCalledTimes(1);
+    expect(cancelled.painted).not.toHaveBeenCalled();
+  });
+
   it('ensures the same operation and listener set without duplicating captures or timers', () => {
     const { wait, effects, contents, window } = fixture();
     const policy = effects();
@@ -63,6 +93,9 @@ describe('one frame wait belongs to a view', () => {
     expect(firstPolicy.painted).not.toHaveBeenCalled();
     expect(presentationPolicy.painted).not.toHaveBeenCalled();
     await draw(1);
+    expect(firstPolicy.painted).not.toHaveBeenCalled();
+    expect(presentationPolicy.painted).not.toHaveBeenCalled();
+    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
     expect(firstPolicy.painted).toHaveBeenCalledTimes(1);
     expect(presentationPolicy.painted).toHaveBeenCalledTimes(1);
     jest.advanceTimersByTime(60_000);
@@ -95,12 +128,14 @@ describe('one frame wait belongs to a view', () => {
   });
 
   it('cancels a presentation without cancelling the surviving first-frame observation', async () => {
-    const { wait, effects, draw } = fixture();
+    const { wait, effects, draw, contents } = fixture();
     const firstPolicy = effects();
     const presentationPolicy = effects();
     wait.ensure('first', firstPolicy).request();
     wait.ensure('presentation', presentationPolicy).cancel();
     await draw(0);
+    expect(firstPolicy.painted).not.toHaveBeenCalled();
+    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
     expect(firstPolicy.painted).toHaveBeenCalledTimes(1);
     expect(presentationPolicy.painted).not.toHaveBeenCalled();
     expect(jest.getTimerCount()).toBe(0);

@@ -49,9 +49,10 @@ function pendingReveal(waitForFirstPaint = true) {
   // A reveal puts the tab on screen; a mock that skips that leaves the host permanently mid-presentation.
   reveal.mockImplementation((shown: { id: string }) => { host.visibleId = shown.id; });
   if (waitForFirstPaint) host.revealWhenPainted(tab, view);
-  return { host, tab, view, contents, attach, reveal, schedule, windowDestroyed, paint: async (empty = false) => {
+  return { host, tab, view, contents, attach, reveal, schedule, windowDestroyed, paint: async (empty = false, presented = true) => {
     paint({ isEmpty: () => empty });
     await Promise.resolve();
+    if (!empty && presented) contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
   }, nextFrame: () => {
     const previous = paint;
     frame = new Promise(resolve => { paint = resolve; });
@@ -589,7 +590,7 @@ describe('a pending Tab reveal owns its paint and listeners (ONL-2738, ONL-2807)
     jest.advanceTimersByTime(TAB_FIRST_PAINT_TIMEOUT_MS);
     pending.host.reload(pending.tab.id);
     expect(pending.contents.reload).toHaveBeenCalledTimes(1);
-    await pending.paint();
+    await pending.paint(false, false);
     expect(pending.reveal).not.toHaveBeenCalled();
     expect(pending.tab.health).toBe('failed');
     pending.nextFrame();

@@ -11,6 +11,7 @@ function watchedView(id: number) {
   const view = { webContents: contents, setVisible: mock() };
   return { view, contents, paint: async () => {
     paint({ isEmpty: () => false });
+    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
     await Promise.resolve();
   } };
 }

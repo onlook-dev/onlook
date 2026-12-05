@@ -48,9 +48,11 @@ function renderFrame(): void {
 
 it('does not acknowledge or report interactive content while its account boundary is still suspended', async () => {
   const paintedWidths: string[] = [];
+  const presentedWidths: string[] = [];
   let interactive = 0;
   installBridge({
     uiReady: () => { paintedWidths.push(container!.querySelector<HTMLElement>('aside')?.style.width ?? 'missing'); },
+    tabPresented: () => { presentedWidths.push(container!.querySelector<HTMLElement>('aside')?.style.width ?? 'missing'); },
     uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; },
   });
   let release: ((module: { default: () => React.JSX.Element }) => void) | undefined;
@@ -63,11 +65,15 @@ it('does not acknowledge or report interactive content while its account boundar
   });
   expect(paintedWidths).toEqual([]);
   expect(frames.size).toBe(0);
+  expect(presentedWidths).toEqual([]);
   await act(async () => { release!({ default: () => <aside style={{ width: 380 }} /> }); });
   expect(paintedWidths).toEqual(['380px']);
   expect(interactive).toBe(0);
   renderFrame();
   expect(interactive).toBe(1);
+  expect(presentedWidths).toEqual([]);
+  renderFrame();
+  expect(presentedWidths).toEqual(['380px']);
 });
 
 it('acknowledges parked and committed screens but never the pending frame', async () => {
@@ -92,7 +98,7 @@ it('never reports pending, parked or editor screens as interactive', async () =>
   installBridge({ uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   for (const screen of ['pending', 'parked', 'editor'] as const) {
     await renderScreen(screen);
-    expect(frames.size).toBe(0);
+    expect(frames.size).toBe(screen === 'pending' ? 0 : 1);
     renderFrame();
   }
   expect(interactive).toBe(0);
@@ -101,17 +107,17 @@ it('never reports pending, parked or editor screens as interactive', async () =>
 for (const screen of ['projects', 'onboarding'] as const) {
   it(`reports committed ${screen} after a rendering opportunity without resending unchanged renders`, async () => {
     const reports: string[] = [];
-    installBridge({ uiReady: () => { reports.push('ready'); }, uiInteractive: (phase) => { if (phase === 'ready') reports.push('interactive'); } });
+    installBridge({ uiReady: () => { reports.push('ready'); }, uiInteractive: (phase) => { if (phase === 'ready') reports.push('interactive'); }, tabPresented: () => { reports.push('presented'); } });
     await renderScreen(screen);
     expect(reports).toEqual(['ready']);
-    expect(frames.size).toBe(1);
+    expect(frames.size).toBe(2);
     await renderScreen(screen);
-    expect(frames.size).toBe(1);
+    expect(frames.size).toBe(2);
     renderFrame();
     expect(reports).toEqual(['ready', 'interactive']);
     await renderScreen(screen);
     renderFrame();
-    expect(reports).toEqual(['ready', 'interactive']);
+    expect(reports).toEqual(['ready', 'interactive', 'presented']);
   });
 }
 
@@ -121,7 +127,7 @@ it('cancels interactive reporting when the committed screen changes', async () =
   await renderScreen('projects');
   const staleFrame = [...frames.values()][0]!;
   await renderScreen('parked');
-  expect(frames.size).toBe(0);
+  expect(frames.size).toBe(1);
   act(() => { staleFrame(16); });
   expect(interactive).toBe(0);
 });

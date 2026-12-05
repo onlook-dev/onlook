@@ -46,6 +46,7 @@ function hostShowingHome() {
   return { host, home, view, contents, pushSlots, paint: async (empty = false) => {
     paint({ isEmpty: () => empty });
     await Promise.resolve();
+    if (!empty) contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
   }, currentAnswer: () => paint, nextFrame: () => { frame = new Promise(resolve => { paint = resolve; }); } };
 }
 
@@ -137,6 +138,8 @@ describe('restored projects keep the previous screen until their first paint', (
       expect(home.view.setVisible).not.toHaveBeenCalledWith(false);
       contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
       for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+      expect(host.visibleId).toBe(home.id);
+      contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
       expect(host.visibleId).toBe(selectedId);
       expect(host.tabs.get(selectedId)?.firstPaint).toBeUndefined();
       expect(jest.getTimerCount()).toBe(0);

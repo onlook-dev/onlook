@@ -33,7 +33,11 @@ function projectsHost(visible = true, hasSpare = true) {
     raiseChrome: mock(), broadcastTabs: mock(), followSettingsRequest: mock(),
     assign: mock(), expand: mock(), pushSlots: mock(), pushOnScreen: mock(), hasReachedProduct: () => true,
   });
-  return { host, view, contents, paint: async () => { paint({ isEmpty: () => false }); await Promise.resolve(); } };
+  return { host, view, contents, paint: async () => {
+    paint({ isEmpty: () => false });
+    await Promise.resolve();
+    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+  } };
 }
 
 afterEach(() => jest.useRealTimers());
