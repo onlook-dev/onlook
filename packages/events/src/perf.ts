@@ -3,7 +3,7 @@
 export const TYPING_SURFACES = ['chat_panel', 'inline_chat'] as const;
 export type TypingSurface = (typeof TYPING_SURFACES)[number];
 
-export const INTERACTION_SURFACES = [...TYPING_SURFACES, 'canvas', 'other'] as const;
+export const INTERACTION_SURFACES = [...TYPING_SURFACES, 'canvas', 'tab', 'projects-nav', 'project-card', 'top-bar', 'other'] as const;
 export type InteractionSurface = (typeof INTERACTION_SURFACES)[number];
 
 export const INTERACTION_INPUTS = ['key', 'pointer'] as const;

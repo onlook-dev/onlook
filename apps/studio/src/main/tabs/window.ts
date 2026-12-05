@@ -162,21 +162,25 @@ export class TabWindow {
     });
   }
 
-  private place(): void {
+  private place(): boolean {
     const { width, height } = this.window.getContentBounds();
     // From the extent, not the band: a resize with a popover open would shrink the chrome out from under it.
-    this.chrome.setBounds({ x: 0, y: 0, width, height: chromeHeightFor(this.tabRecovery === 'none' ? this.extent : { kind: 'full' }, height) });
-    this.bodyBounds = {
+    const chromeBounds = { x: 0, y: 0, width, height: chromeHeightFor(this.tabRecovery === 'none' ? this.extent : { kind: 'full' }, height) };
+    const previousChrome = this.chrome.getBounds();
+    if (previousChrome.width !== chromeBounds.width || previousChrome.height !== chromeBounds.height || previousChrome.x !== 0 || previousChrome.y !== 0) this.chrome.setBounds(chromeBounds);
+    const body = {
       x: 0,
       y: WINDOW_BAR_HEIGHT,
       width,
       height: Math.max(0, height - WINDOW_BAR_HEIGHT),
     };
+    if (this.bodyBounds.width === body.width && this.bodyBounds.height === body.height) return false;
+    this.bodyBounds = body;
+    return true;
   }
 
   layout(): void {
-    this.place();
-    this.events.laidOut(this.bodyBounds);
+    if (this.place()) this.events.laidOut(this.bodyBounds);
   }
 
   expand(extent: ChromeExtent): ChromeExtentApplied {
@@ -194,7 +198,6 @@ export class TabWindow {
 
   attach(view: WebContentsView, index?: number): void {
     this.window.contentView.addChildView(view, index);
-    view.setBounds(this.bodyBounds);
     this.raiseChrome();
   }
 

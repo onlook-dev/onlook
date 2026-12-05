@@ -4,11 +4,8 @@ import {
   type InteractionSurface,
   type PanKind,
   type TypingSurface,
+  type StudioBridge,
 } from '@studio/events';
-import { useAgentStore } from '../agent/store.js';
-import { isFrameFlowNode } from '../canvas/model.js';
-import { useCanvasStore } from '../canvas/store.js';
-import { isReplayRecording } from '../replay/index.js';
 import { longFrame, overlapping, totals, type LoafEntry, type LongFrame } from './loaf.js';
 import { createPanWindow, type PanOwner, type PanWindow } from './pan.js';
 import { createTypingWindow, phasesOf, type EventTimingEntry, type TypingCell, type TypingWindow } from './typing.js';
@@ -73,20 +70,24 @@ function isTypingSurface(surface: InteractionSurface): surface is TypingSurface 
   return (TYPING_SURFACES as readonly string[]).includes(surface);
 }
 
-function framesOnPage(): number {
-  return useCanvasStore.getState().nodes.filter(isFrameFlowNode).length;
-}
-
-function agentBusy(): boolean {
-  return useAgentStore.getState().isStreaming;
-}
-
 function supports(type: string): boolean {
   return PerformanceObserver.supportedEntryTypes.includes(type);
 }
 
 /** Product surface only, and only while telemetry is on: off, nothing is observed. */
-export async function initPerfTelemetry(): Promise<void> {
+export async function initPerfTelemetry({
+  bridge = studio(),
+  framesOnPage = () => 0,
+  agentBusy = () => false,
+  otherTabAgentBusy = () => false,
+  isReplayRecording = () => false,
+}: {
+  bridge?: Pick<StudioBridge, 'telemetryConfig' | 'telemetryEvent'>;
+  framesOnPage?: () => number;
+  agentBusy?: () => boolean;
+  otherTabAgentBusy?: () => boolean;
+  isReplayRecording?: () => boolean;
+} = {}): Promise<void> {
   if (recorderState.phase !== 'idle') return;
   const owner = Symbol('perf-install');
   recorderState = { phase: 'installing', owner };
@@ -100,7 +101,7 @@ export async function initPerfTelemetry(): Promise<void> {
   window.addEventListener('pagehide', stop, { once: true });
   let windowMs = WINDOW_MS;
   try {
-    const config = await studio().telemetryConfig();
+    const config = await bridge.telemetryConfig();
     if (!isCurrent()) return;
     if (!config.enabled) {
       recorderState = { phase: 'disabled' };
@@ -162,8 +163,7 @@ export async function initPerfTelemetry(): Promise<void> {
 
   const captureInput = timed(chargeTyping, (event: Event) => {
     const surface = surfaceOf(event.target);
-    const state = useAgentStore.getState();
-    const cell = { surface, agentBusy: state.isStreaming, otherTabAgentBusy: state.otherTabAgentBusy };
+    const cell = { surface, agentBusy: agentBusy(), otherTabAgentBusy: otherTabAgentBusy() };
     inputCells.set(event.timeStamp, cell);
     if (inputCells.size > PENDING_KEYSTROKES) inputCells.delete(inputCells.keys().next().value!);
     if (event.type !== 'keydown' || (event as KeyboardEvent).isComposing || !isTypingSurface(surface)) return;
@@ -182,7 +182,7 @@ export async function initPerfTelemetry(): Promise<void> {
     if (pending === undefined) return;
     const phases = phasesOf(pending.entry);
     const loafs = totals(overlapping(longFrames, pending.entry.startTime, pending.entry.startTime + pending.entry.duration));
-    studio().telemetryEvent({
+    bridge.telemetryEvent({
       event: 'slow_interaction',
       properties: {
         surface: pending.surface,
@@ -218,9 +218,9 @@ export async function initPerfTelemetry(): Promise<void> {
     const inputCell = interactionCells.get(entry.interactionId);
     slowPending.set(entry.interactionId, {
       entry,
-      surface: typingCell?.surface ?? surfaceOf(raw.target),
+      surface: typingCell?.surface ?? inputCell?.surface ?? surfaceOf(raw.target),
       input: raw.name?.startsWith('key') === true ? 'key' : 'pointer',
-      busy: typingCell?.agentBusy ?? agentBusy(),
+      busy: typingCell?.agentBusy ?? inputCell?.agentBusy ?? agentBusy(),
       otherTabBusy: typingCell?.otherTabAgentBusy ?? inputCell?.otherTabAgentBusy ?? false,
     });
     setTimeout(() => {
@@ -310,7 +310,7 @@ export async function initPerfTelemetry(): Promise<void> {
     const elapsed = began - openedAt;
     const replayRecording = isReplayRecording();
     if (typing.hasKeystrokes()) {
-      studio().telemetryEvent({
+      bridge.telemetryEvent({
         event: 'chat_typing_measured',
         properties: typing.summarize({
           replayRecording,
@@ -328,7 +328,7 @@ export async function initPerfTelemetry(): Promise<void> {
     if (!pan.isOpen()) {
       bestFrameMs = Math.min(bestFrameMs, pan.fastestInterval());
       if (pan.hasGestures()) {
-        studio().telemetryEvent({
+        bridge.telemetryEvent({
           event: 'canvas_pan_measured',
           properties: pan.summarize({
             replayRecording,

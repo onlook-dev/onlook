@@ -69,7 +69,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
 
     host.present();
 
-    expect(showLoading).toHaveBeenCalledTimes(1);
+    expect(showLoading).not.toHaveBeenCalled();
     expect(reveal).not.toHaveBeenCalled();
     expect(second.contents.capturePage).toHaveBeenCalledTimes(2);
     host.window.emit('closed');
@@ -83,7 +83,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
 
     host.present();
 
-    expect(showLoading).toHaveBeenCalledTimes(1);
+    expect(showLoading).not.toHaveBeenCalled();
     expect(reveal).not.toHaveBeenCalled();
     expect(second.contents.capturePage).toHaveBeenCalledTimes(2);
     host.window.emit('closed');
@@ -98,7 +98,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
       await second.paint();
 
       expect(attach).toHaveBeenCalledTimes(1);
-      expect(attach).toHaveBeenCalledWith(second.view);
+      expect(attach).toHaveBeenCalledWith(second.view, 0);
       expect(schedule).toHaveBeenCalledTimes(1);
       expect(second.view.setVisible).toHaveBeenLastCalledWith(false);
       expect(second.contents.ipc.listenerCount(IPC_SEND.uiReady)).toBe(0);
@@ -119,7 +119,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
 
     expect(tab.health).toBeUndefined();
     expect(attach).toHaveBeenCalledTimes(1);
-    expect(attach).toHaveBeenCalledWith(second.view);
+    expect(attach).toHaveBeenCalledWith(second.view, 0);
     host.window.emit('closed');
   });
 
@@ -130,8 +130,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
     jest.advanceTimersByTime(TAB_FIRST_PAINT_TIMEOUT_MS);
 
     expect(tab.health).toBe('failed');
-    expect(attach).toHaveBeenCalledTimes(1);
-    expect(attach).toHaveBeenCalledWith(second.view);
+    expect(attach).not.toHaveBeenCalled();
     expect(second.contents.listenerCount('destroyed')).toBe(0);
     expect(jest.getTimerCount()).toBe(0);
     host.window.emit('closed');

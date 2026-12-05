@@ -301,7 +301,7 @@ export const CHANNELS = {
     settingsDefaults: { name: 'settings:defaults', from: TAB, request: none, response: of<SettingsDefaults>(), tab: 'settingsDefaults' },
     settingsSetDefault: { name: 'settings:setDefault', from: TAB, request: one<SetDefaultRequest>(), response: of<SettingsDefaults>(), tab: 'settingsSetDefault' },
     /** The same key and off-switch as main's pipeline; the renderer reads no env var and mints no id. */
-    telemetryConfig: { name: 'telemetry:config', from: TAB, request: none, response: of<TelemetryConfig>(), tab: 'telemetryConfig' },
+    telemetryConfig: { name: 'telemetry:config', from: ANY, request: none, response: of<TelemetryConfig>(), tab: 'telemetryConfig', chrome: 'telemetryConfig' },
     telemetryConsent: { name: 'telemetry:consent', from: TAB, request: none, response: of<boolean | null>(), tab: 'telemetryConsent' },
     /** Reachable without the form, so main re-checks the lane, the trim, the length and the volume (ONL-2350). */
     reportSubmit: { name: 'report:submit', from: TAB, request: one<ReportSubmitRequest>(), response: of<ReportSubmitOutcome>(), tab: 'reportSubmit' },
@@ -351,7 +351,7 @@ export const CHANNELS = {
     runAppCommand: { name: 'appCommands:run', from: ANY, request: one<AppCommandRequest>(), tab: 'runAppCommand', chrome: 'runAppCommand' },
     /** The app menu's Help row, forwarded by main to the active tab. */
     runHelpAction: { name: 'help:run', from: CHROME, request: one<HelpAction>(), chrome: 'runHelpAction' },
-    telemetryEvent: { name: 'telemetry:event', from: TAB, request: one<RendererTelemetryEvent>(), tab: 'telemetryEvent' },
+    telemetryEvent: { name: 'telemetry:event', from: ANY, request: one<RendererTelemetryEvent>(), tab: 'telemetryEvent', chrome: 'telemetryEvent' },
     telemetrySession: { name: 'telemetry:session', from: TAB, request: one<ReplaySessionReport>(), tab: 'telemetrySession' },
     /** `renderer/src/log.ts` is the caller; it scrubs first. */
     logLine: { name: 'log:line', from: [...ANY, ...TASK_MANAGER], request: one<RendererLogLine>(), tab: 'log', chrome: 'log', taskManager: 'log' },

@@ -19,7 +19,7 @@ function switchingTab() {
   const window = Object.assign(new EventEmitter(), { isDestroyed: () => false, isFocused: () => false, contentView: { addChildView: mock() } });
   const host = seatedTabs({
     window, tabs: new Map([[incoming.id, incoming], [outgoing.id, outgoing]]),
-    visibleId: outgoing.id, raiseChrome: mock(), broadcastTabs: mock(),
+    visibleId: outgoing.id, raiseChrome: mock(), broadcastTabs: mock(), attach: mock(),
   });
   host.reveal(incoming);
   return { host, incoming, outgoing, contents, paint: async (empty = false) => {
@@ -31,6 +31,18 @@ function switchingTab() {
 afterEach(() => jest.useRealTimers());
 
 describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)', () => {
+  it('requests paint immediately without reattaching the painted screen or timing a blank handover', async () => {
+    const tab = switchingTab();
+    expect(tab.contents.capturePage).toHaveBeenCalledTimes(1);
+    expect(tab.host.window.contentView.addChildView).not.toHaveBeenCalledWith(tab.outgoing.view);
+    jest.advanceTimersByTime(1_000);
+    expect(tab.host.visibleId).toBe(tab.outgoing.id);
+    expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
+    await tab.paint();
+    expect(tab.host.visibleId).toBe(tab.incoming.id);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('keeps the last painted editor visible through rapid switches inside the cover window', async () => {
     const tab = switchingTab();
     const thirdContents = Object.assign(new EventEmitter(), {
@@ -72,31 +84,31 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     jest.advanceTimersByTime(150);
     tab.host.activate(cold.id);
     expect(tab.host.activeId).toBe(cold.id);
-    expect(tab.outgoing.view.setVisible).toHaveBeenCalledWith(false);
-    expect(tab.host.visibleId).toBe(cold.id);
+    expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
+    expect(tab.host.visibleId).toBe(tab.outgoing.id);
     await tab.paint();
-    expect(tab.outgoing.view.setVisible).toHaveBeenCalledWith(false);
+    expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
     expect(tab.incoming.view.setVisible).toHaveBeenLastCalledWith(false);
 
     jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS);
 
-    expect(tab.host.visibleId).toBe(cold.id);
-    expect(coldView.setVisible).toHaveBeenLastCalledWith(true);
-    expect(tab.outgoing.view.setVisible).toHaveBeenLastCalledWith(false);
+    expect(tab.host.visibleId).toBe(tab.outgoing.id);
+    expect(coldView.setVisible).not.toHaveBeenCalledWith(true);
+    expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
     expect(jest.getTimerCount()).toBe(0);
   });
-  it('stops covering after two frames instead of holding the tab the user left (ONL-3153)', async () => {
+  it('keeps the painted screen beyond the former two-frame ceiling until its replacement paints', async () => {
     const tab = switchingTab();
     jest.advanceTimersByTime(49);
     expect(tab.outgoing.view.setVisible).not.toHaveBeenCalled();
 
     jest.advanceTimersByTime(1);
 
-    expect(tab.outgoing.view.setVisible).toHaveBeenCalledWith(false);
+    expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
     jest.advanceTimersByTime(100);
     expect(tab.contents.capturePage).toHaveBeenCalledTimes(1);
-    expect(tab.outgoing.view.setVisible).toHaveBeenCalledWith(false);
-    expect(tab.host.visibleId).toBe(tab.incoming.id);
+    expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
+    expect(tab.host.visibleId).toBe(tab.outgoing.id);
     await tab.paint();
     expect(tab.contents.ipc.listenerCount(IPC_SEND.uiReady)).toBe(0);
   });
@@ -106,7 +118,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     tab.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(tab.contents));
     jest.advanceTimersByTime(1500);
     expect(tab.outgoing.view.setVisible).toHaveBeenCalledTimes(1);
-    expect(tab.contents.capturePage).not.toHaveBeenCalled();
+    expect(tab.contents.capturePage).toHaveBeenCalledTimes(1);
   });
 
   it('ignores a late compositor reply when the user returns to the covering tab', async () => {
@@ -124,7 +136,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     const tab = switchingTab();
     jest.advanceTimersByTime(150);
     await tab.paint(true);
-    expect(tab.host.visibleId).toBe(tab.incoming.id);
+    expect(tab.host.visibleId).toBe(tab.outgoing.id);
     expect(tab.incoming.view.setVisible).toHaveBeenLastCalledWith(true);
     expect(tab.incoming.health).toBeUndefined();
     tab.nextFrame();

@@ -5,7 +5,7 @@ import { projectCreations } from '../workspace/create-project.js';
 import { needsTelling } from './assignment.js';
 import type { TabBook } from './book.js';
 import { logger } from './log.js';
-import { awaitsFirstPaint, isWatched } from './presentation-machine.js';
+import { awaitsFirstPaint } from './presentation-machine.js';
 import type { TabPresence } from './presence.js';
 import type { TabPresentation } from './presentation.js';
 import { tabSelected, type TabSelectMethod } from './telemetry.js';
@@ -30,8 +30,7 @@ export class TabActivation {
 
   /** Counts presses, so a wake that finishes after a later press does not select its Tab. */
   private activation = 0;
-  private wakingId: string | undefined;
-  private wakingForPerson = false;
+  private wake: { phase: 'idle' } | { phase: 'waking'; run: number; tabId: string; forPerson: boolean } = { phase: 'idle' };
 
   constructor(book: TabBook, window: TabWindow, views: TabViewPool, presentation: TabPresentation, presence: TabPresence, port: TabActivationPort) {
     this.book = book;
@@ -44,36 +43,43 @@ export class TabActivation {
 
   /** The Tab a press is waking from sleep, until it is awake or another press takes over. */
   get wakingTabId(): string | undefined {
-    return this.wakingId;
+    return this.wake.phase === 'waking' ? this.wake.tabId : undefined;
   }
 
   /** The person's own press is still waking its Tab, so an agent's reveal would be dropped. */
   get holdsAgentReveals(): boolean {
-    return this.wakingForPerson && this.wakingId !== undefined && this.book.hasTab(this.wakingId);
+    return this.wake.phase === 'waking' && this.wake.forPerson && this.book.hasTab(this.wake.tabId);
+  }
+
+  private supersedeWake(): number {
+    this.wake = { phase: 'idle' };
+    return ++this.activation;
+  }
+
+  private finishWake(run: number, tabId: string): boolean {
+    if (this.wake.phase !== 'waking' || this.wake.run !== run) return false;
+    this.wake = { phase: 'idle' };
+    return this.book.hasTab(tabId);
   }
 
   /** `setVisible`, never detach/attach: a view once `setVisible(false)` stays invisible through every later `addChildView`, with no error (ONL-2201). */
   activate(id: string, method: TabSelectMethod = 'click', tookSpare = false): void {
     if (method === 'agent' && this.holdsAgentReveals) return;
-    const activation = ++this.activation;
-    this.wakingId = undefined;
+    const activation = this.supersedeWake();
     const incoming = this.book.tabById(id);
     if (!incoming) return;
     this.presentation.pressed(incoming);
     // A press on the already-selected Tab re-requests its frame now, instead of waiting out the deadline (ONL-3121).
     if (this.book.selectedId === id) {
       this.presentation.present();
-      this.presentation.requestFirstPaint(incoming);
+      if (!awaitsFirstPaint(incoming)) this.presentation.requestFirstPaint(incoming);
       return;
     }
     if (incoming.idle !== undefined) {
-      this.wakingId = id;
-      this.wakingForPerson = method !== 'agent';
+      this.wake = { phase: 'waking', run: activation, tabId: id, forPerson: method !== 'agent' };
       this.views.noteActivity(id);
       const woke = (): boolean => {
-        if (activation !== this.activation) return false;
-        this.wakingId = undefined;
-        return this.book.tabById(id) === incoming;
+        return this.finishWake(activation, id) && this.book.tabById(id) === incoming;
       };
       void this.views.resume(incoming).then(() => {
         if (woke()) this.activate(id, method, tookSpare);
@@ -101,11 +107,7 @@ export class TabActivation {
     const wasWarmed = tab.warming !== undefined;
     const leavingId = this.book.selectedId;
     this.book.select(tab.id);
-    // A Tab still watched for its first frame but no longer held back goes straight to its loading ground.
-    if (isWatched(tab) && !awaitsFirstPaint(tab)) {
-      this.presentation.showLoading(tab);
-      this.presentation.requestFirstPaint(tab);
-    } else this.presentation.present();
+    this.presentation.present();
     // After the reveal, which reads the warm's phase to decide whether this view has a frame to show; the press is still what ends the warm.
     this.presentation.forgetWarm(tab);
     this.port.followSettingsRequest(leavingId);

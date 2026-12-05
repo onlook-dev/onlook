@@ -110,16 +110,16 @@ describe('Projects paints its own screen before replacing a running project (ONL
       host.goHome();
       const homeId = host.activeId;
       expect(homeId).not.toBe(project.id);
-      expect(host.visibleId).toBe(homeId);
+      expect(host.visibleId).toBe(project.id);
       expect(view.setVisible).toHaveBeenCalledWith(true);
-      expect(projectView.setVisible).toHaveBeenCalledWith(false);
+      expect(projectView.setVisible).not.toHaveBeenCalledWith(false);
       expect(host.window.contentView.addChildView).toHaveBeenCalledWith(view, 0);
       expect(view.setVisible).not.toHaveBeenCalledWith(false);
       expect(contents.loadFile.mock.calls[0]?.[1]?.query.purpose).toBe('projects');
       const pendingTabCount = host.tabs.size;
       host.goHome();
       expect(host.activeId).toBe(homeId);
-      expect(host.visibleId).toBe(homeId);
+      expect(host.visibleId).toBe(project.id);
       expect(host.tabs.size).toBe(pendingTabCount);
       contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
       await pending.paint();
@@ -160,7 +160,7 @@ describe('Projects paints its own screen before replacing a running project (ONL
     await pending.paint();
     expect(host.activeId).toBe(project.id);
     expect(host.visibleId).toBe(project.id);
-    expect(projectView.setVisible).toHaveBeenLastCalledWith(true);
+    expect(projectView.setVisible).not.toHaveBeenCalledWith(false);
     expect(view.setVisible).toHaveBeenLastCalledWith(false);
     host.activate(homeId);
     await pending.paint();

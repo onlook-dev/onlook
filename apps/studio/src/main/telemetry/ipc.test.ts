@@ -142,7 +142,7 @@ describe('activation telemetry boundary (ONL-2686)', () => {
   });
 
   it('rapid tab reveals attribute the actual covering renderer until the incoming frame presents', () => {
-    const makeTab = (id: number) => ({ id: `tab-${id}`, view: { webContents: Object.assign(new EventEmitter(), { id, ipc: new EventEmitter(), isDestroyed: () => false }), setVisible: () => {} } });
+    const makeTab = (id: number) => ({ id: `tab-${id}`, view: { webContents: Object.assign(new EventEmitter(), { id, ipc: new EventEmitter(), isDestroyed: () => false, capturePage: () => new Promise<never>(() => {}) }), setVisible: () => {} } });
     const first = makeTab(1);
     const second = makeTab(2);
     const third = makeTab(3);
@@ -151,6 +151,7 @@ describe('activation telemetry boundary (ONL-2686)', () => {
       visibleId: first.id,
       window: Object.assign(new EventEmitter(), { isDestroyed: () => false, contentView: { addChildView: () => {} } }),
       raiseChrome: () => {},
+      attach: () => {},
     });
     showTelemetryRenderer(1);
     receiveRendererTelemetry({ event: 'activation_surface', properties: { surface: 'canvas' } }, 1);
@@ -1684,6 +1685,12 @@ describe('the perf events', () => {
     expect(panned?.properties['p99_interval_ms']).toBe(3);
     expect(opened?.properties).toMatchObject({ method: 'selection', target: 'element', confidence: 'likely' });
     expect(['text', 'path', 'url', 'file_path'].filter((key) => [typed, slowed, panned, opened].some((event) => key in event!.properties))).toEqual([]);
+    const surfaces = ['tab', 'projects-nav', 'project-card', 'top-bar'];
+    for (const surface of surfaces) send('slow_interaction', { ...slow, surface, control_text: 'Project label' });
+    send('slow_interaction', { ...slow, surface: 'Project label' });
+    const events = captured('slow_interaction').slice(1);
+    expect(events.map(event => event.properties['surface'])).toEqual(surfaces);
+    expect(events.every(event => !('control_text' in event.properties))).toBe(true);
   });
 
   it('drops one with a value that is not a count, a label outside its set, or nothing measured', () => {

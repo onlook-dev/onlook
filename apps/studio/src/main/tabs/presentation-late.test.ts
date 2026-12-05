@@ -1,12 +1,11 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { TAB_PRESENT_DEADLINE_MS } from './paint.js';
-import { COVER_HOLD_MS } from './presentation.js';
 import { seatedTabs } from './test-support.js';
 
 function tabWithView(id: string, contentsId: number) {
   const contents = Object.assign(new EventEmitter(), { id: contentsId, ipc: new EventEmitter(), isDestroyed: () => false, capturePage: mock(() => new Promise<never>(() => {})) });
-  return { id, isWorking: false, view: { webContents: contents, setVisible: mock() } };
+  return { id, isWorking: false, health: undefined as string | undefined, view: { webContents: contents, setVisible: mock() } };
 }
 
 /** `incoming` is selected while `outgoing` is still the Tab on screen. */
@@ -32,7 +31,7 @@ describe('answers that arrive after their moment in the tab host', () => {
     host.showLoading(incoming);
     expect(outgoing.view.setVisible).toHaveBeenCalledTimes(1);
 
-    jest.advanceTimersByTime(COVER_HOLD_MS);
+    jest.advanceTimersByTime(50);
 
     expect(outgoing.view.setVisible).toHaveBeenCalledTimes(1);
     expect(host.publishVisibleSlots).toHaveBeenCalledTimes(1);
@@ -53,7 +52,8 @@ describe('answers that arrive after their moment in the tab host', () => {
 
     jest.advanceTimersByTime(1000);
 
-    expect(host.visibleId).toBe(incoming.id);
+    expect(host.visibleId).toBe('outgoing');
+    expect(incoming.health).toBe('failed');
     expect(host.presenting).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });

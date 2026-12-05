@@ -126,9 +126,6 @@ apps/studio/src/renderer/src/onboarding/OnboardingFlow.tsx → apps/studio/src/r
 apps/studio/src/renderer/src/onboarding/OnboardingParts.tsx → apps/studio/src/renderer/src/cloud/slot.tsx
 apps/studio/src/renderer/src/onboarding/agents.ts → apps/studio/src/renderer/src/agent-setup/store.ts
 apps/studio/src/renderer/src/panels/LeftPanelContent.tsx → apps/studio/src/renderer/src/projects/useProjectName.ts
-apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/agent/store.ts
-apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/canvas/model.ts
-apps/studio/src/renderer/src/perf/index.ts → apps/studio/src/renderer/src/canvas/store.ts
 apps/studio/src/renderer/src/project-setup/runControl.ts → apps/studio/src/renderer/src/server/runFeedbackStore.ts
 apps/studio/src/renderer/src/project-setup/runControl.ts → apps/studio/src/renderer/src/server/store.ts
 apps/studio/src/renderer/src/project-setup/store.ts → apps/studio/src/renderer/src/server/runFeedbackStore.ts

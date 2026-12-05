@@ -137,6 +137,7 @@ export function BandIconButton({
       aria-disabled={isInert ? true : undefined}
       aria-pressed={isSelected ? true : undefined}
       data-testid={testId}
+      data-perf-surface={testId === 'topbar-folder' ? 'projects-nav' : undefined}
       onClick={isInert ? undefined : () => {
         // No pointer-leave follows a view swap, so the tooltip's hide never fires and the claim is never released.
         if (swapsView) {
@@ -336,6 +337,7 @@ export function TopBarView({
         paddingInlineStart: BAND_INSET, paddingInlineEnd: windowControls === 'trailing' ? 0 : BAND_END_INSET, gap: BAND_GAP, boxSizing: 'border-box',
       }}
       data-testid="topbar"
+      data-perf-surface="top-bar"
     >
         {/* Quieted mid-drag: each control claims a chrome-view resize on pointer-enter, and crossing them made the drag stutter (ONL-2364). `-webkit-app-region` is unaffected. */}
         <HStack align="center" style={{ gap: CLUSTER_GAP, flex: '0 0 auto', pointerEvents: isTabDragging ? 'none' : undefined }}>

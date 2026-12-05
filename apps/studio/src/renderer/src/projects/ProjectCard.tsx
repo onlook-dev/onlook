@@ -187,6 +187,7 @@ export function ProjectCard({
         aria-disabled={isOpenable || isRenaming ? undefined : true}
         {...(isOpenable ? { onClick: onOpen } : {})}
         data-testid="project-card-open"
+        data-perf-surface="project-card"
         style={isOpenable ? OPEN_TARGET : { ...OPEN_TARGET, cursor: 'default' }}
       >
         <AspectRatio ratio={THUMBNAIL_RATIO} fit="cover" style={THUMBNAIL_GROUND}>

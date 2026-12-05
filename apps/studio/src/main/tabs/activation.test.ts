@@ -83,15 +83,15 @@ describe('a press on a Tab', () => {
     expect(requested).toEqual(['a']);
   });
 
-  it('shows a held-back Tab\'s loading ground at once when its wait is already past holding it back', () => {
+  it('reconciles a watched Tab without exposing its loading ground', () => {
     const { book, activation, log, requested, enter, view } = rig();
     enter({ id: 'home', isWorking: false, view: view(1) });
     enter({ id: 'a', isWorking: false, view: view(2), firstPaint: { kind: 'loading', run: 1, ready: true } });
     book.select('home');
     activation.activate('a');
-    expect(log).toContain('show-loading:a');
-    expect(log.some((line) => line.startsWith('present'))).toBe(false);
-    expect(requested).toEqual(['a']);
+    expect(log).not.toContain('show-loading:a');
+    expect(log).toContain('present:selected=a');
+    expect(requested).toEqual([]);
   });
 
   it('acknowledges `done` in the record (ONL-2364)', () => {

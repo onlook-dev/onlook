@@ -192,6 +192,7 @@ export function Tab({
       tabIndex={isActive ? 0 : -1}
       className="region-no-drag"
       data-testid={`tab-${tab.id}`}
+      data-perf-surface="tab"
       data-active={isActive ? 'true' : undefined}
       data-health={tab.health}
       // Mouse-DOWN, not click: a press on a control is instant and never a drag.

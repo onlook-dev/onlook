@@ -31,14 +31,6 @@ interface TabPaintWait extends TabPaintGate {
   giveUp(): void;
 }
 
-export const PRESENT_CAPTURE_DELAY_MS = 150;
-
-/** About two frames: long enough for a view that was already drawn to redraw at its current size, short enough that nobody reads the Tab they left (ONL-2744, ONL-3153). */
-export const COVER_HOLD_MS = 50;
-
-/** The longest a press whose warm had no frame yet waits for the Tab's own ground before an empty view becomes the lesser evil (ONL-3153). */
-export const COVER_GROUND_MS = 1_000;
-
 /** Every step a press takes to the screen, so a stall names itself in the log (ONL-3153). */
 type PresentationTransition =
   | 'press' | 'warm' | 'first-paint-requested' | 'waiting-ui-ready' | 'ui-ready'
@@ -56,7 +48,7 @@ interface WatchRig {
   readonly gone: () => void;
 }
 
-/** What the cover in force holds: the two views, the incoming Tab's paint wait, its two listeners and its two timers. */
+/** What the cover in force holds: the two views, the incoming Tab's paint wait and its listeners. */
 interface CoverRig {
   readonly run: number;
   readonly tab: Tab;
@@ -66,8 +58,6 @@ interface CoverRig {
   readonly paint: TabPaintWait;
   readonly unhearPresented: () => void;
   readonly unhearReady: () => void;
-  readonly hold: ReturnType<typeof setTimeout>;
-  readonly capture: ReturnType<typeof setTimeout>;
 }
 
 /** What a background warm holds: how to stop its frame wait, and how to hand the queue's turn on. */
@@ -146,10 +136,7 @@ export class TabPresentation {
       return;
     }
     if (step.kind === 'reveal') this.reveal(selected);
-    else {
-      this.showLoading(selected);
-      this.requestFirstPaint(selected);
-    }
+    else this.requestFirstPaint(selected);
     if (this.machine.shown === this.book.selectedId) this.clearPresentDeadline();
     else this.armPresentDeadline(selected.id);
   }
@@ -163,7 +150,7 @@ export class TabPresentation {
     this.deadlineTimer = unrefTimer(() => {
       if (this.dispatch({ type: 'deadline-elapsed', run }) === 'stale') return;
       this.deadlineTimer = undefined;
-      this.forcePresent(tabId);
+      this.reportPresentFailure(tabId);
     }, TAB_PRESENT_DEADLINE_MS);
     this.dispatch({ type: 'deadline-armed', tabId, run });
   }
@@ -174,13 +161,14 @@ export class TabPresentation {
     this.dispatch({ type: 'deadline-cleared' });
   }
 
-  /** Past the deadline the loading ground of the Tab the user picked beats the Tab they did not (ONL-3121). */
-  private forcePresent(tabId: string): void {
+  private reportPresentFailure(tabId: string): void {
     const tab = this.book.tabById(tabId);
     if (this.book.selectedId !== tabId || tab?.view === undefined || this.machine.shown === tabId || this.window.window.isDestroyed()) return;
-    logger.info('presenting a Tab without its paint', { tab_id: tabId });
+    logger.info('a selected Tab has not painted', { tab_id: tabId });
     this.tracePresentation(tab, 'forced');
-    this.showLoading(tab);
+    this.dispatch({ type: 'paint-failed', tab });
+    this.views.setHealth(tab, 'failed');
+    this.tabsChanged();
   }
 
   /** The Tab's view on screen as it is, painted or not; a wait already running keeps watching for its frame. */
@@ -206,7 +194,7 @@ export class TabPresentation {
     showTelemetryRenderer(tab.view.webContents.id);
   }
 
-  private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut: () => void): TabPaintWait {
+  private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut?: () => void): TabPaintWait {
     const failed = (): void => {
       if (tab.health === undefined) {
         this.dispatch({ type: 'paint-failed', tab });
@@ -215,7 +203,7 @@ export class TabPresentation {
       }
     };
     const timeoutMs = awaitsFirstPaint(tab) ? TAB_FIRST_PAINT_TIMEOUT_MS : TAB_PAINT_TIMEOUT_MS;
-    const deadline = unrefTimer(timedOut, timeoutMs);
+    const deadline = timedOut === undefined ? undefined : unrefTimer(timedOut, timeoutMs);
     const gate = createTabPaintGate({
       contents,
       painted: () => {
@@ -272,39 +260,20 @@ export class TabPresentation {
       showTelemetryRenderer(tab.view.webContents.id);
       return;
     }
-    // A revealed view first shows the frame from before it hid; the outgoing view covers it until it draws again (ONL-2744).
-    this.window.window.contentView.addChildView(outgoing);
-    this.window.raiseChrome();
     showTelemetryRenderer(outgoingContents.id);
     const incoming = tab.view.webContents;
     const run = this.machine.nextRun();
-    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run), () => this.liftCover(run));
+    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
     const requestPaint = (): void => {
       if (this.dispatch({ type: 'cover-frame-due', run }) !== 'stale') paint.request();
     };
     this.dispatch({ type: 'cover-raised', tabId: tab.id, run });
-    /**
-     * A view that has drawn needs two frames to redraw at this size, and holding
-     * the cover past that reads as the Tab the user left. One the press beat to
-     * its first frame has nothing to show yet, so its own paint ends the cover
-     * instead and the ceiling is the point where an empty view is the lesser
-     * evil; `armPresentDeadline` still backstops a view that never paints.
-     */
-    const holdMs = tab.warming === undefined || tab.warming.phase === 'primed' ? COVER_HOLD_MS : COVER_GROUND_MS;
     this.coverRig = {
       run, tab, outgoing, outgoingContents, incoming, paint,
       unhearPresented: onceView(incoming, IPC_SEND.tabPresented, paint.presented),
       unhearReady: onView(incoming, IPC_SEND.uiReady, requestPaint),
-      hold: unrefTimer(() => this.liftCover(run), holdMs),
-      capture: unrefTimer(requestPaint, PRESENT_CAPTURE_DELAY_MS),
     };
-  }
-
-  /** The hold ran out, or the incoming Tab's frame is overdue: the incoming Tab is what the user sees from here, drawn or not. */
-  private liftCover(run: number): void {
-    const rig = this.coverRig;
-    if (this.dispatch({ type: 'cover-lifted', run }) !== 'moved' || rig === undefined) return;
-    this.uncover(rig);
+    requestPaint();
   }
 
   /** The incoming Tab drew: the cover is over, and comes off if it was still up. */
@@ -317,6 +286,7 @@ export class TabPresentation {
   }
 
   private uncover(rig: CoverRig): void {
+    if (rig.tab.view !== undefined) this.window.attach(rig.tab.view);
     this.dispatch({ type: 'shown', tabId: rig.tab.id });
     this.tracePresentation(rig.tab, 'revealed');
     this.present();
@@ -325,8 +295,6 @@ export class TabPresentation {
   }
 
   private retireCover(rig: CoverRig): void {
-    clearTimeout(rig.hold);
-    clearTimeout(rig.capture);
     rig.paint.cancel();
     if (!rig.incoming.isDestroyed()) rig.unhearPresented();
     if (!rig.incoming.isDestroyed()) rig.unhearReady();
@@ -402,14 +370,14 @@ export class TabPresentation {
       this.dispatch({ type: 'given-up', tab: rig.tab, run: rig.run });
       this.unwatch(rig);
     }
-    if (!wasPlaced) this.place(rig, !retires);
+    if (!wasPlaced && retires) rig.view.setVisible(false);
   }
 
   /** Puts a watched view in the window, once: on screen if its Tab is the selected one, hidden if not. */
   private place(rig: WatchRig, stillWatched: boolean): void {
     if (rig.contents.isDestroyed() || this.window.window.isDestroyed()) return;
     if (stillWatched) this.dispatch({ type: 'placed', tab: rig.tab, run: rig.run });
-    this.window.attach(rig.view);
+    this.window.attach(rig.view, 0);
     // Its replacement starts once the view the user is watching has painted.
     this.views.scheduleSpare();
     if (this.book.selectedId !== rig.tab.id) {
@@ -472,8 +440,8 @@ export class TabPresentation {
       this.views.adopt(tab, view);
       if (holdsBack) {
         this.holdBack(tab);
-        if (purpose === 'projects') this.window.attach(view, 0);
-        else view.setVisible(false);
+        this.window.attach(view, 0);
+        view.setVisible(true);
         this.revealWhenPainted(tab, view);
       }
       loadTab(view.webContents, birthFacts(tab.id, purpose));
@@ -487,6 +455,8 @@ export class TabPresentation {
       return rekeyed;
     }
     this.holdBack(rekeyed);
+    this.window.attach(spare.view, 0);
+    spare.view.setVisible(true);
     this.revealWhenPainted(rekeyed, spare.view);
     return rekeyed;
   }

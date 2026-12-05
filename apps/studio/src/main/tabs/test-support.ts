@@ -41,7 +41,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
   slotsPhase: ['presentation'], chromeForSelection: ['presentation'],
   dropCover: ['presentation'], viewDiscarded: ['presentation'], requestFirstPaint: ['presentation'], endWatch: ['presentation'],
   pushOnScreen: ['presence'], noteActiveProjectShown: ['presence'], onScreenFrom: ['presence'], presenceFor: ['presence'],
-  activation: ['activation'], wakingId: ['activation'], activate: ['activation'],
+  activation: ['activation'], wakingId: ['activation', 'wakingTabId'], activate: ['activation'],
   isCreatingDraft: ['opens'], draftRequestFor: ['opens'], createInTab: ['opens'], duplicateInTab: ['opens'], startCreate: ['opens'],
   retryCreate: ['opens'], dismissCreate: ['opens'], setDraftCreating: ['opens'], beginDraftCreation: ['opens'], reserveProjectOpen: ['opens'],
   releaseProjectOpen: ['opens'], newDraft: ['opens'], takeDraftRequest: ['opens'], isAtProjectLimit: ['opens'], noteWorkspace: ['opens'],
