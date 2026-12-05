@@ -2,7 +2,7 @@ import type { WebContentsView } from 'electron';
 import type { TabStatus } from '@studio/events';
 import type { TabHealth } from './health.js';
 import type { createTabIdle } from './idle.js';
-import type { FirstPaintPhase, FramePhase, WarmPhase } from './presentation-machine.js';
+import type { FirstPaintPhase, WarmPhase } from './presentation-machine.js';
 import type { TabViewLifecycle } from './view-lifecycle.js';
 
 /**
@@ -29,12 +29,8 @@ export interface Tab {
 
   /** The presentation's: where the Tab is on its way to the screen. Written only through `PresentationMachine.dispatch`. */
   readonly firstPaint?: FirstPaintPhase;
-  /** What its view would show if it were raised now; absent until it has drawn a frame (ONL-3528). */
-  readonly frame?: FramePhase;
   /** The background warm of this Tab, while one is in flight; its only way out is `forgetWarm()` (ONL-3153). */
   readonly warming?: WarmPhase;
-  /** The `failed` health this Tab shows was put there by a paint that never came. */
-  readonly paintFailed?: true;
   /** When the press that is on its way to the screen began; every trace line is timed from it. */
   readonly presentationStartedAt?: number;
 }

@@ -19,9 +19,10 @@ function switchingTab() {
   const window = Object.assign(new EventEmitter(), { isDestroyed: () => false, isFocused: () => false, contentView: { addChildView: mock() } });
   const host = seatedTabs({
     window, tabs: new Map([[incoming.id, incoming], [outgoing.id, outgoing]]),
-    visibleId: outgoing.id, raiseChrome: mock(), broadcastTabs: mock(), attach: mock(),
+    visibleId: outgoing.id, raiseChrome: mock(), broadcastTabs: mock(), attach: mock(), pushSlots: mock(),
   });
-  host.reveal(incoming);
+  host.activeId = incoming.id;
+  host.present();
   return { host, incoming, outgoing, contents, paint: async (empty = false) => {
     resolve({ isEmpty: () => empty });
     await Promise.resolve();
@@ -52,7 +53,9 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     const third = { id: 'third', view: { webContents: thirdContents, setVisible: mock() } };
     tab.host.tabs.set(third.id, third);
     jest.advanceTimersByTime(40);
-    tab.host.reveal(third);
+    tab.host.pieces.presentation.dropCover();
+    tab.host.activeId = third.id;
+    tab.host.present();
     expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
     expect(tab.host.visibleId).toBe(tab.outgoing.id);
     await tab.paint();
@@ -130,10 +133,13 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
   it('ignores a late compositor reply when the user returns to the covering tab', async () => {
     const tab = switchingTab();
     jest.advanceTimersByTime(150);
-    tab.host.reveal(tab.outgoing);
+    tab.host.pieces.presentation.dropCover();
+    tab.host.activeId = tab.outgoing.id;
+    tab.host.present();
     const visibilityCalls = tab.outgoing.view.setVisible.mock.calls.length;
     await tab.paint();
-    expect(tab.outgoing.view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(tab.host.visibleId).toBe(tab.outgoing.id);
+    expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
     expect(tab.outgoing.view.setVisible).toHaveBeenCalledTimes(visibilityCalls);
     expect(tab.contents.ipc.listenerCount(IPC_SEND.uiReady)).toBe(0);
   });
@@ -158,9 +164,13 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     await tab.paint(true);
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
     expect(tab.incoming.health).toBe('failed');
-    tab.host.reveal(tab.outgoing);
+    tab.host.pieces.presentation.dropCover();
+    tab.host.activeId = tab.outgoing.id;
+    tab.host.present();
     tab.outgoing.view.webContents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(tab.outgoing.view.webContents));
-    tab.host.reveal(tab.incoming);
+    tab.host.pieces.presentation.dropCover();
+    tab.host.activeId = tab.incoming.id;
+    tab.host.present();
     tab.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(tab.contents));
     expect(tab.incoming.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);

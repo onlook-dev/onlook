@@ -13,6 +13,7 @@ import { broadcastAudience } from './broadcast.js';
 import { installCoolingProof } from './cooling-proof.js';
 import { COOL_SWEEP_MS, createCooling, type Cooling } from './cooling.js';
 import { setTabFramesDiscarded } from './frames.js';
+import { frameFor } from './view-frame.js';
 import type { TabHealth } from './health.js';
 import { createTabIdle } from './idle.js';
 import { birthFacts, loadTab } from './load.js';
@@ -29,8 +30,9 @@ import { TabViewLifecycle } from './view-lifecycle.js';
 export interface SpareView {
   id: string;
   view: WebContentsView;
-  hasPainted?: true;
 }
+
+export type ViewPlacement = 'shown' | 'held' | 'hidden' | 'recovery';
 
 type Held = Owned<'view' | 'idle' | 'health' | 'lifecycle'>;
 
@@ -126,7 +128,21 @@ export class TabViewPool {
     view.setBackgroundColor('#262626');
     // Sized before it loads whether or not it is attached, or it paints at 0×0 and reflows when it joins.
     view.setBounds(this.window.body);
+    frameFor(view);
     if (attach) this.window.attach(view, 0);
+    return view;
+  }
+
+  prepare(tab: Tab, placement: ViewPlacement, prepared?: WebContentsView, lifecycle?: TabViewLifecycle): WebContentsView {
+    const view = prepared ?? this.newView(placement === 'shown' || placement === 'hidden');
+    if (placement === 'hidden' || placement === 'recovery') view.setVisible(false);
+    if (placement === 'recovery') this.window.attach(view, 0);
+    if (lifecycle === undefined) this.adopt(tab, view, frameFor(view).ready);
+    else this.bind(tab, view, lifecycle);
+    if (placement === 'held') {
+      this.window.attach(view, 0);
+      view.setVisible(true);
+    }
     return view;
   }
 
@@ -151,7 +167,7 @@ export class TabViewPool {
     view.setVisible(false);
     const spare: SpareView = { id, view };
     onceView(view.webContents, IPC_SEND.uiReady, () => {
-      spare.hasPainted = true;
+      frameFor(view).dispatch('ready');
     });
     loadTab(view.webContents, birthFacts(id, 'parked'));
     return spare;
@@ -191,10 +207,7 @@ export class TabViewPool {
   private recreate(tab: Tab, lifecycle: TabViewLifecycle): number {
     const previous = tab.view;
     this.port.viewDiscarded(tab);
-    const view = this.newView(false);
-    view.setVisible(false);
-    this.window.attach(view, 0);
-    this.bind(tab, view, lifecycle);
+    const view = this.prepare(tab, 'recovery', undefined, lifecycle);
     if (previous !== undefined) this.destroyView(previous);
     this.port.viewReplaced(tab);
     loadTab(view.webContents, birthFacts(tab.id, this.book.purposeOf(tab) === 'projects' ? 'projects' : 'parked'));

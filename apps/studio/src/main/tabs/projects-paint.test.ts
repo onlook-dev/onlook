@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND } from '@studio/events';
 import { fromMainFrame, seatedTabs } from './test-support.js';
+import { frameFor } from './view-frame.js';
+import type { WebContentsView } from 'electron';
 
 function projectsHost(visible = true, hasSpare = true) {
   let attached = false;
@@ -14,13 +16,17 @@ function projectsHost(visible = true, hasSpare = true) {
     loadFile: mock(async (_file: string, _options: { query: Record<string, string> }) => {}), loadURL: mock(async () => {}),
   });
   const view = { webContents: contents, setVisible: mock((visible: boolean) => { viewVisible = visible; }), setBounds: mock() };
-  const spare = { id: 'spare', view, hasPainted: true };
+  const spare = { id: 'spare', view };
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
       isVisible: () => visible, isFocused: () => true, isDestroyed: () => false,
       contentView: { addChildView: mock(() => { attached = true; }) },
     }), seq: 0, tabs: new Map(), order: [], activation: 0,
-    spare: { take: mock(() => hasSpare ? spare : undefined), schedule: mock() },
+    spare: { take: mock(() => {
+      if (!hasSpare) return undefined;
+      frameFor(view as unknown as WebContentsView).dispatch('ready');
+      return spare;
+    }), schedule: mock() },
     newView: mock((attach = true) => { attached = attach; return view; }), observeHealth: mock(), layout: mock(),
     revealWhenPainted: mock(), activate: mock(), persistWindows: mock(),
     slots: { adopt: mock(), rekey: mock(), forget: mock(), forTab: mock(() => []) }, cooling: { forget: mock(), touch: mock() },

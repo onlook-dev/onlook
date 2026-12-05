@@ -85,7 +85,7 @@ describe('a press on a Tab', () => {
   it('reconciles a watched Tab without exposing its loading ground', () => {
     const { book, activation, log, requested, enter, view } = rig();
     enter({ id: 'home', isWorking: false, view: view(1) });
-    enter({ id: 'a', isWorking: false, view: view(2), firstPaint: { kind: 'waiting', run: 1, ready: true } });
+    enter({ id: 'a', isWorking: false, view: view(2), firstPaint: { kind: 'waiting', run: 1 } });
     book.select('home');
     activation.activate('a');
     expect(log).not.toContain('reveal:a');

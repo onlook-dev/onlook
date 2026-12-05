@@ -162,20 +162,19 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(a.tab.health).toBeUndefined();
   });
 
-  it('is reported at the paint timeout when no frame answers, and the strip is told', async () => {
-    const { host, a, announced } = await drawnTab();
+  it('stays healthy at the paint timeout when its current-size frame is already drawn', async () => {
+    const { host, a } = await drawnTab();
 
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS - 1);
     expect(a.tab.health).toBeUndefined();
 
     jest.advanceTimersByTime(1);
 
-    expect(a.tab.health).toBe('failed');
-    expect(host.broadcastTabs.mock.calls.length).toBeGreaterThan(announced);
+    expect(a.tab.health).toBeUndefined();
     expect(host.visibleId).toBe(a.tab.id);
   });
 
-  it('is reported at the paint timeout when nothing is drawing for its window, as before this change', async () => {
+  it('keeps its drawn frame healthy when its window has no capture surface', async () => {
     const { host, home, a, visit } = switching();
     await visit(a);
     await visit(home);
@@ -186,13 +185,13 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(host.visibleId).toBe(a.tab.id);
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
 
-    expect(a.tab.health).toBe('failed');
+    expect(a.tab.health).toBeUndefined();
   });
 
-  it('is well again when a frame answers past that timeout', async () => {
+  it('stays healthy when another frame answers past that timeout', async () => {
     const { host, a } = await drawnTab();
     jest.advanceTimersByTime(AFTER_OVERDUE_MS);
-    expect(a.tab.health).toBe('failed');
+    expect(a.tab.health).toBeUndefined();
 
     await a.draw();
 
@@ -200,20 +199,20 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(host.visibleId).toBe(a.tab.id);
   });
 
-  it('is well again when the renderer reports that it drew instead', async () => {
+  it('stays healthy when the renderer reports that it drew instead', async () => {
     const { a } = await drawnTab();
     jest.advanceTimersByTime(AFTER_OVERDUE_MS);
-    expect(a.tab.health).toBe('failed');
+    expect(a.tab.health).toBeUndefined();
 
     a.presented();
 
     expect(a.tab.health).toBeUndefined();
   });
 
-  it('is asked once more when a Tab reloaded under the watch mounts, and that frame clears the report', async () => {
+  it('is asked once more when a Tab reloaded under the watch mounts, without a false failure', async () => {
     const { a } = await drawnTab();
     jest.advanceTimersByTime(AFTER_OVERDUE_MS);
-    expect(a.tab.health).toBe('failed');
+    expect(a.tab.health).toBeUndefined();
 
     a.navigate();
     const captures = a.captures();
@@ -343,6 +342,111 @@ describe('a Tab that has never drawn a frame (ONL-3528)', () => {
     expect(cold.tab.health).toBe('failed');
     expect(host.visibleId).toBe(cold.tab.id);
   });
+
+  it('shows a returning Tab as soon as its original capture answers and keeps it healthy', async () => {
+    const { host, home, cold, visit } = coldTab();
+    host.activate(cold.tab.id);
+    cold.ready();
+    const firstCapture = cold.captures() - 1;
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS);
+    expect(host.visibleId).toBe(cold.tab.id);
+
+    await visit(home);
+    jest.advanceTimersByTime(1_000);
+    host.activate(cold.tab.id);
+    expect(cold.captures()).toBe(firstCapture + 1);
+    expect(host.visibleId).toBe(home.tab.id);
+
+    jest.advanceTimersByTime(2_000);
+    await cold.draw(firstCapture);
+    expect(host.visibleId).toBe(cold.tab.id);
+    expect(cold.tab.health).toBeUndefined();
+
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS - 2_000 - 1);
+    expect(host.visibleId).toBe(cold.tab.id);
+    jest.advanceTimersByTime(1);
+    expect(host.visibleId).toBe(cold.tab.id);
+    expect(cold.tab.health).toBeUndefined();
+
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS - TAB_PRESENT_DEADLINE_MS - 1);
+    expect(cold.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(cold.tab.health).toBeUndefined();
+    await cold.draw();
+    expect(host.visibleId).toBe(cold.tab.id);
+    expect(cold.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('keeps the returning Tab deadline and failure time when no capture ever answers', async () => {
+    const { host, home, cold, visit } = coldTab();
+    host.activate(cold.tab.id);
+    cold.ready();
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS);
+    expect(host.visibleId).toBe(cold.tab.id);
+
+    await visit(home);
+    jest.advanceTimersByTime(1_000);
+    host.activate(cold.tab.id);
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS - 1);
+    expect(host.visibleId).toBe(home.tab.id);
+    expect(cold.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(host.visibleId).toBe(cold.tab.id);
+
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS - TAB_PRESENT_DEADLINE_MS - 1);
+    expect(cold.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(host.visibleId).toBe(cold.tab.id);
+    expect(cold.tab.health).toBe('failed');
+  });
+
+  it('rejects a returning pre-resize capture and reveals when the immediately requested new frame answers', async () => {
+    const { host, home, cold, visit, resizeWindow } = coldTab();
+    host.activate(cold.tab.id);
+    cold.ready();
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS);
+    await visit(home);
+    jest.advanceTimersByTime(1_000);
+    host.activate(cold.tab.id);
+    const returningCapture = cold.captures() - 1;
+
+    jest.advanceTimersByTime(1_000);
+    resizeWindow(SHORT);
+    expect(cold.view.setBounds).toHaveBeenLastCalledWith(bodyOf(SHORT));
+    expect(cold.captures()).toBeGreaterThan(returningCapture + 1);
+    expect(host.visibleId).toBe(home.tab.id);
+
+    jest.advanceTimersByTime(1_000);
+    await cold.draw(returningCapture);
+    expect(host.visibleId).toBe(home.tab.id);
+    jest.advanceTimersByTime(500);
+    await cold.draw();
+    expect(host.visibleId).toBe(cold.tab.id);
+    expect(cold.tab.health).toBeUndefined();
+  });
+
+  it('keeps the deadline and original failure time after a returning hidden resize with no answers', async () => {
+    const { host, home, cold, visit, resizeWindow } = coldTab();
+    host.activate(cold.tab.id);
+    cold.ready();
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS);
+    await visit(home);
+    jest.advanceTimersByTime(1_000);
+    host.activate(cold.tab.id);
+    jest.advanceTimersByTime(1_000);
+    const beforeResize = cold.captures();
+    resizeWindow(SHORT);
+    expect(cold.captures()).toBeGreaterThan(beforeResize);
+    jest.advanceTimersByTime(2_999);
+    expect(host.visibleId).toBe(home.tab.id);
+    jest.advanceTimersByTime(1);
+    expect(host.visibleId).toBe(cold.tab.id);
+    jest.advanceTimersByTime(10_999);
+    expect(cold.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(cold.tab.health).toBe('failed');
+  });
 });
 
 describe('a Tab resized while it was off screen (ONL-3528)', () => {
@@ -353,6 +457,50 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     seats.resizeWindow(SHORT);
     return seats;
   }
+
+  it('preserves the failure origin of a repeated presentation without postponing the screen deadline', async () => {
+    const { host, a } = await resizedWhileHidden();
+    host.activate(a.tab.id);
+    jest.advanceTimersByTime(1_000);
+    host.present();
+    jest.advanceTimersByTime(3_000);
+    expect(host.visibleId).toBe(a.tab.id);
+    jest.advanceTimersByTime(11_000);
+    expect(a.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(999);
+    expect(a.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(a.tab.health).toBe('failed');
+  });
+
+  it('retries a stalled presentation capture on a repeated press', async () => {
+    const { host, home, a } = await resizedWhileHidden();
+    host.activate(a.tab.id);
+    const captures = a.captures();
+    jest.advanceTimersByTime(1_000);
+    host.activate(a.tab.id);
+    expect(a.captures()).toBe(captures + 1);
+    expect(host.visibleId).toBe(home.tab.id);
+    await a.draw();
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(a.tab.health).toBeUndefined();
+  });
+
+  it('renews the presentation failure clock on navigation without moving handover', async () => {
+    const { host, a } = await resizedWhileHidden();
+    host.activate(a.tab.id);
+    const captures = a.captures();
+    jest.advanceTimersByTime(1_000);
+    a.navigate();
+    a.ready();
+    expect(a.captures()).toBe(captures + 1);
+    jest.advanceTimersByTime(3_000);
+    expect(host.visibleId).toBe(a.tab.id);
+    jest.advanceTimersByTime(11_999);
+    expect(a.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(a.tab.health).toBe('failed');
+  });
 
   it('is sized to the window it comes back to, and waits for a frame at that size', async () => {
     const { host, home, a } = await resizedWhileHidden();
@@ -428,20 +576,39 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
 });
 
 describe('a Tab whose view is gone (ONL-3528)', () => {
+  it('keeps the selected Tab deadline when its view is replaced mid-wait', () => {
+    const { host, home, a } = switching();
+    host.activate(a.tab.id);
+    jest.advanceTimersByTime(1_000);
+    host.viewDiscarded(a.tab);
+    const replacement = tabWithView(a.tab.id, 825);
+    a.tab.view = replacement.view;
+    host.pieces.presentation.viewReplaced(a.tab);
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS - 1_001);
+    expect(host.visibleId).toBe(home.tab.id);
+    jest.advanceTimersByTime(1);
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(replacement.view.setVisible).toHaveBeenCalledWith(true);
+    expect(a.tab.health).toBeUndefined();
+  });
+
   it('waits for the view that replaces it to draw, keeping the screen in front of it', async () => {
     const { host, home, a, visit } = switching();
     await visit(a);
     await visit(home);
 
     host.viewDiscarded(a.tab);
-    const captures = a.captures();
+    const replacement = tabWithView(a.tab.id, 825);
+    a.tab.view = replacement.view;
 
     host.activate(a.tab.id);
 
     expect(host.visibleId).toBe(home.tab.id);
-    expect(a.captures()).toBe(captures + 1);
+    expect(replacement.captures()).toBe(1);
 
     await a.draw();
+    expect(host.visibleId).toBe(home.tab.id);
+    await replacement.draw();
 
     expect(host.visibleId).toBe(a.tab.id);
     expect(a.tab.health).toBeUndefined();

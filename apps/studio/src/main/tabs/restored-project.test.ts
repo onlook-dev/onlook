@@ -10,6 +10,7 @@ import { canvasDocPath, createFsDocumentStore } from '../canvas/fs-backend.js';
 import { canvasDocIdFor, knownCanvasDocId, resetCanvasRegistryCache } from '../canvas/registry.js';
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import type { WarmPhase } from './presentation-machine.js';
+import { frameFor } from './view-frame.js';
 import type { TabPresentation } from './presentation.js';
 import type { Tab } from './tab.js';
 import { fromMainFrame, seatedTabs } from './test-support.js';
@@ -65,7 +66,7 @@ function restorationHost({ productionMemory = false }: { productionMemory?: bool
   const windowDestroyed = mock(() => false);
   const host = seatedTabs({
     tabs: new Map(), order: [], activeId: 'home',
-    window: { isDestroyed: windowDestroyed },
+    window: Object.assign(new EventEmitter(), { isDestroyed: windowDestroyed }),
     newView, teardown, present: mock(), requestFirstPaint: mock(), expand: mock(),
     broadcastTabs: mock(), persistWindows: mock(), followSettingsRequest: mock(),
     pushOnScreen: mock(), noteActiveProjectShown: mock(),
@@ -100,7 +101,8 @@ async function savedTab(rig: ReturnType<typeof restorationHost>, id: string, edi
   await createFsDocumentStore().persist(doc);
   const contents = { id: rig.host.tabs.size + 28_420, isDestroyed: mock(() => false), send: mock() };
   const view = { webContents: contents } as unknown as WebContentsView;
-  const tab: RestoredTab = { id, workspacePath, isWorking: false, view, warming: { phase: 'primed', run: 1, turn: 'passed' } };
+  frameFor(view).dispatch('drawn');
+  const tab: RestoredTab = { id, workspacePath, isWorking: false, view, warming: { run: 1, turn: 'passed' } };
   rig.host.tabs.set(id, tab);
   rig.host.order.push(id);
   const assignment: TabAssignment = { tabId: id, purpose: 'project', workspacePath, repoIdentity };
@@ -202,6 +204,15 @@ describe('restoration reads Electron process memory', () => {
 });
 
 describe('bounded background Project restoration', () => {
+  it('keeps a drawn shell eligible after a hidden resize', async () => {
+    const rig = restorationHost();
+    const restored = await savedTab(rig, 'resized');
+    frameFor(restored.view).dispatch('resized');
+    await rig.seam.restoreOne([restored.tab.id]);
+    expect(restored.contents.send).toHaveBeenCalledWith(IPC_EMIT.tabsAssigned, { ...restored.assignment, restoring: true });
+    expect(rig.memoryKb).toHaveBeenCalledTimes(1);
+  });
+
   it('admits only one primed Project, reuses its view, and never refills the budget', async () => {
     const rig = restorationHost();
     const first = await savedTab(rig, 'first');
@@ -238,9 +249,13 @@ describe('bounded background Project restoration', () => {
       doc.nodes.second = { ...doc.nodes.frame!, id: 'second', pageId: 'other' };
     });
     const loading = await savedTab(rig, 'loading');
-    loading.tab.warming = { phase: 'loading', run: 2, turn: 'held' };
+    loading.tab.warming = { run: 2, turn: 'held' };
+    loading.tab.view = { ...loading.view } as unknown as WebContentsView;
     const ready = await savedTab(rig, 'ready');
-    ready.tab.warming = { phase: 'ready', run: 3, turn: 'passed' };
+    ready.tab.warming = { run: 3, turn: 'passed' };
+    const readyView = { ...ready.view } as unknown as WebContentsView;
+    ready.tab.view = readyView;
+    frameFor(readyView).dispatch('ready');
     const notWarmed = await savedTab(rig, 'not-warmed');
     delete notWarmed.tab.warming;
     const noView = await savedTab(rig, 'no-view');
@@ -328,7 +343,7 @@ describe('bounded background Project restoration', () => {
     expect(rig.presentation.assignmentFrom(contents as unknown as Electron.WebContents)).toBeNull();
     contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
     await Promise.resolve();
-    expect(restored.tab.warming?.phase).toBe('primed');
+    expect(frameFor(restored.tab.view!).drawable).toBe(true);
     expect(contents.capturePage).toHaveBeenCalledTimes(1);
     expect(rig.presentation.warm(restored.tab as Tab)).toBe(restored.tab as Tab);
     expect(views.newView).toHaveBeenCalledTimes(1);

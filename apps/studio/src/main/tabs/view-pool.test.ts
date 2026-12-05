@@ -12,6 +12,7 @@ import type { Tab } from './tab.js';
 import { fromMainFrame, fromSubframe } from './test-support.js';
 import { TabViewPool, type ViewPoolPort } from './view-pool.js';
 import type { TabWindow } from './window.js';
+import { frameFor } from './view-frame.js';
 
 function fakeView(id: number, log: string[] = []) {
   let destroyed = false;
@@ -74,6 +75,24 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
 }
 
 afterEach(() => { jest.useRealTimers(); });
+
+describe('preparing a Tab view', () => {
+  for (const placement of ['shown', 'held', 'hidden'] as const) {
+    it(`adopts a ${placement} view with its placement fixed before the caller loads it`, () => {
+      const { pool, enter, log } = rig();
+      const { tab } = enter('new', undefined);
+      const made = fakeView(9);
+      made.view.setVisible = (visible) => { log.push(`visible:${String(visible)}`); };
+      const create = spyOn(pool, 'newView').mockReturnValue(made.view);
+      const view = pool.prepare(tab, placement);
+      expect(create).toHaveBeenCalledWith(placement !== 'held');
+      expect(tab.view).toBe(view);
+      expect(frameFor(view).state).toEqual({ kind: 'loading', ready: false });
+      expect(log).toEqual(placement === 'held' ? ['attach', 'visible:true'] : placement === 'hidden' ? ['visible:false'] : []);
+      create.mockRestore();
+    });
+  }
+});
 
 describe('the view pool discarding a Tab\'s view', () => {
   it('goes cold in one order: the view and its health off the record, the presentation told, the view released and closed, the worktree retired, the strip told', () => {
@@ -597,14 +616,18 @@ describe('the spare view', () => {
     made.contents.ipc.emit(IPC_SEND.uiReady, fromSubframe(made.contents));
     made.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(made.contents));
     const spare = pool.takeSpare();
-    expect(spare?.hasPainted).toBe(true);
+    expect(spare).toBeDefined();
+    expect(frameFor(spare!.view).ready).toBe(true);
+    expect(frameFor(spare!.view).drawable).toBe(false);
     expect(pool.takeSpare()).toBeUndefined();
   });
 
   it('is not painted on a subframe\'s report alone', () => {
     const { pool, made } = withSpare();
     made.contents.ipc.emit(IPC_SEND.uiReady, fromSubframe(made.contents));
-    expect(pool.takeSpare()?.hasPainted).toBeUndefined();
+    const spare = pool.takeSpare();
+    expect(spare).toBeDefined();
+    expect(frameFor(spare!.view).ready).toBe(false);
   });
 
   it('is destroyed, not kept, when the pool is disposed for quit (ONL-2254)', () => {
