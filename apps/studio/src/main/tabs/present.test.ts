@@ -577,21 +577,28 @@ describe('a Tab is rebuilt while its old view is still closing', () => {
     host.window.emit('closed');
   });
 
-  it('a Tab cooled under its watch and pressed onto a painted spare is revealed as any warm Tab, carrying nothing from the view it lost', () => {
-    const { host, tab, view } = watchedOldView();
+  it('holds a promoted spare for its editor report even when its parked ground is ready', async () => {
+    const { host, tab, view, home, currentAnswer } = watchedOldView();
     host.teardown(tab.id);
     expect(tab.view).toBeUndefined();
-    frameFor(view as unknown as WebContentsView).dispatch('drawn');
+    frameFor(view as unknown as WebContentsView).dispatch('ready');
     host.spare.take.mockReturnValueOnce({ id: 'tab-9', view });
 
     host.activate(tab.id);
 
     const moved = host.tabs.get('tab-9');
     expect(moved.view).toBe(view);
-    expect(moved.firstPaint).toBeUndefined();
-    expect(host.visibleId).toBe('tab-9');
+    expect(moved.firstPaint?.kind).toBe('waiting');
+    expect(host.visibleId).toBe('home');
+    view.webContents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(view.webContents));
+    currentAnswer()({ isEmpty: () => false });
+    await Promise.resolve();
+    expect(host.visibleId).toBe('home');
+    expect(home.view.setVisible).not.toHaveBeenCalledWith(false);
     reportPresented(view.webContents);
     expect(host.visibleId).toBe('tab-9');
+    expect(home.view.setVisible.mock.calls.filter(([shown]) => !shown)).toHaveLength(1);
+    expect(jest.getTimerCount()).toBe(0);
     host.window.emit('closed');
   });
 

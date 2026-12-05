@@ -5,7 +5,12 @@ import { observePresentedFrame } from './presented-frame.js';
 
 export function ReadyToPresent({ screen }: { screen: Screen['kind'] }): null {
   useLayoutEffect(() => {
-    if (screen !== 'pending') return observePresentedFrame();
+    if (screen === 'pending') return;
+    if (screen === 'parked') {
+      studio().uiReady();
+      return;
+    }
+    return observePresentedFrame();
   }, [screen]);
   useLayoutEffect(() => {
     if (screen !== 'projects' && screen !== 'onboarding') return;

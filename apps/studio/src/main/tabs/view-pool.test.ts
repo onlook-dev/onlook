@@ -611,7 +611,7 @@ describe('the spare view', () => {
     expect(made.bounds.at(-1)).toEqual(body);
   });
 
-  it('keeps a spare unpainted on readiness and counts only its own committed paint report', () => {
+  it('keeps a parked spare unpainted until promotion even when it acknowledges readiness', () => {
     const { pool, made } = withSpare();
     made.contents.ipc.emit(IPC_SEND.uiReady, fromSubframe(made.contents));
     made.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(made.contents));
@@ -622,7 +622,7 @@ describe('the spare view', () => {
     reportPresented(made.contents);
     const spare = pool.takeSpare();
     expect(spare).toBeDefined();
-    expect(frameFor(spare!.view).drawable).toBe(true);
+    expect(frameFor(spare!.view).drawable).toBe(false);
     expect(made.contents.ipc.listenerCount(IPC_SEND.tabPresented)).toBe(0);
     expect(pool.takeSpare()).toBeUndefined();
   });

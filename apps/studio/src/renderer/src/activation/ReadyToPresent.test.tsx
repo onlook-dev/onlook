@@ -94,12 +94,31 @@ it('acknowledges parked and committed screens but never the pending frame', asyn
   expect(phases).toEqual(['loading']);
 });
 
+it('never presents a parked spare and reports only after its editor panels are committed', async () => {
+  const reports: string[] = [];
+  installBridge({
+    uiReady: () => { reports.push('ready'); },
+    onTabFrameOwner: listener => { listener(3); return () => {}; },
+    tabPresented: () => { reports.push(container!.querySelector('aside')?.textContent ?? 'bare'); },
+  });
+  await renderScreen('parked');
+  renderFrame();
+  renderFrame();
+  expect(reports).toEqual(['ready']);
+  await act(async () => { root!.render(<><aside>Panels</aside><ReadyToPresent screen="editor" /></>); });
+  expect(reports).toEqual(['ready', 'ready']);
+  renderFrame();
+  expect(reports).toEqual(['ready', 'ready']);
+  renderFrame();
+  expect(reports).toEqual(['ready', 'ready', 'Panels']);
+});
+
 it('never reports pending, parked or editor screens as interactive', async () => {
   let interactive = 0;
   installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   for (const screen of ['pending', 'parked', 'editor'] as const) {
     await renderScreen(screen);
-    expect(frames.size).toBe(screen === 'pending' ? 0 : 1);
+    expect(frames.size).toBe(screen === 'editor' ? 1 : 0);
     renderFrame();
   }
   expect(interactive).toBe(0);
@@ -128,7 +147,7 @@ it('cancels interactive reporting when the committed screen changes', async () =
   await renderScreen('projects');
   const staleFrame = [...frames.values()][0]!;
   await renderScreen('parked');
-  expect(frames.size).toBe(1);
+  expect(frames.size).toBe(0);
   act(() => { staleFrame(16); });
   expect(interactive).toBe(0);
 });
