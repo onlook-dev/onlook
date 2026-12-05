@@ -35,9 +35,9 @@ export interface RenameDeps {
 
 const defaultDeps: RenameDeps = { renameBranch, capture };
 
-export function renameProjectByUser(workspacePath: string, name: string): void {
+export function renameProjectByUser(workspacePath: string, name: string, by: 'user' | 'outside-agent' = 'user'): void {
   renameProject(workspacePath, name, 'user');
-  recordProjectRenamed(workspacePath, 'user');
+  recordProjectRenamed(workspacePath, by);
   broadcastWorkspacesChanged();
   noteTabLabelsChanged();
 }

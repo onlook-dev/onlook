@@ -129,6 +129,7 @@ export type OutsideAgentTool =
   | 'list_projects'
   | 'open_project'
   | 'create_project'
+  | 'rename_project'
   | 'list_tabs'
   | 'close_tabs'
   | 'list_project_files'
@@ -601,7 +602,7 @@ export interface TelemetryEventMap {
   /** The name does not ship (ONL-2181). */
   project_renamed: {
     project_id: string;
-    by: 'agent' | 'user';
+    by: 'agent' | 'user' | 'outside-agent';
   };
 
   /** Covers unarchiving too: `archived` is the state the card moved to. */

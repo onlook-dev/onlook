@@ -784,7 +784,7 @@ export function captureException(exception: ScrubbedException, extra: Record<str
   });
 }
 
-export function recordProjectRenamed(workspacePath: string, by: 'agent' | 'user'): void {
+export function recordProjectRenamed(workspacePath: string, by: TelemetryProperties<'project_renamed'>['by']): void {
   const workspace = resolveWorkspaceTelemetryProperties(workspacePath);
   if (workspace === undefined) return;
   capture('project_renamed', { ...workspace, by });
