@@ -90,11 +90,17 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
     expect(tab.incoming.view.setVisible).toHaveBeenLastCalledWith(false);
 
-    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS);
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS - 1);
 
     expect(tab.host.visibleId).toBe(tab.outgoing.id);
     expect(coldView.setVisible).not.toHaveBeenCalledWith(true);
     expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
+
+    jest.advanceTimersByTime(1);
+
+    expect(tab.host.visibleId).toBe(cold.id);
+    expect(coldView.setVisible).toHaveBeenLastCalledWith(true);
+    expect(tab.outgoing.view.setVisible).toHaveBeenLastCalledWith(false);
     expect(jest.getTimerCount()).toBe(0);
   });
   it('keeps the painted screen beyond the former two-frame ceiling until its replacement paints', async () => {

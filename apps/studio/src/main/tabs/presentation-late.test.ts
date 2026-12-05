@@ -52,8 +52,8 @@ describe('answers that arrive after their moment in the tab host', () => {
 
     jest.advanceTimersByTime(1000);
 
-    expect(host.visibleId).toBe('outgoing');
-    expect(incoming.health).toBe('failed');
+    expect(host.visibleId).toBe('incoming');
+    expect(incoming.health).toBeUndefined();
     expect(host.presenting).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });

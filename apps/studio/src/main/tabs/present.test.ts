@@ -85,19 +85,29 @@ describe('a project created from the tab strip reaches the screen (ONL-3121)', (
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('keeps the previous screen and reports failure when its first frame never arrives', () => {
+  it('keeps the previous screen until the deadline, then shows the new project and reports it only at its own timeout', () => {
     const pending = hostShowingHome();
     const { host, home } = pending;
     const id = host.open('/fixture/source', 'plus');
     expect(host.activeId).toBe(id);
     expect(host.visibleId).toBe(home.id);
 
-    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS);
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS - 1);
 
     expect(host.visibleId).toBe(home.id);
-    expect(host.tabs.get(id)?.health).toBe('failed');
-    expect(pending.view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(host.tabs.get(id)?.health).toBeUndefined();
     expect(home.view.setVisible).not.toHaveBeenCalledWith(false);
+
+    jest.advanceTimersByTime(1);
+
+    expect(host.visibleId).toBe(id);
+    expect(host.tabs.get(id)?.health).toBeUndefined();
+    expect(pending.view.setVisible).toHaveBeenLastCalledWith(true);
+    expect(home.view.setVisible).toHaveBeenLastCalledWith(false);
+
+    jest.advanceTimersByTime(TAB_FIRST_PAINT_TIMEOUT_MS);
+
+    expect(host.tabs.get(id)?.health).toBe('failed');
     host.window.emit('closed');
   });
 });
@@ -279,7 +289,7 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.window.emit('closed');
   });
 
-  it('waits for a fresh frame when the warm already took one', async () => {
+  it('goes straight on screen when the warm already took a frame, asking for no other (ONL-3528)', async () => {
     const pending = hostShowingHome();
     const { host, contents } = pending;
     const cold = { id: 'restored', workspacePath: '/fixture/restored', isWorking: false };
@@ -289,13 +299,13 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     jest.advanceTimersByTime(PREWARM_GAP_MS);
     contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
     await pending.paint();
-    pending.nextFrame();
+    const captures = contents.capturePage.mock.calls.length;
 
     host.activate(cold.id);
-    jest.advanceTimersByTime(COVER_HOLD_MS);
-    expect(host.visibleId).toBe('home');
-    await pending.paint();
+
     expect(host.visibleId).toBe(cold.id);
+    expect(contents.capturePage).toHaveBeenCalledTimes(captures);
+    expect(host.presenting).toBeUndefined();
     host.window.emit('closed');
   });
 

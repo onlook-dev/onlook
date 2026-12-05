@@ -48,11 +48,12 @@ describe('the composition', () => {
     expect(log).toEqual(['clearPresentDeadline()', 'dropCover()']);
   });
 
-  it('a layout sizes the pool\'s views', () => {
+  it('a layout sizes the pool\'s views, then tells the presentation their frames are at the old size', () => {
     const { pieces, events, log, watch } = composed();
     watch(pieces.views, 'resize');
+    watch(pieces.presentation, 'viewsResized');
     events().laidOut({ x: 0, y: 40, width: 10, height: 10 });
-    expect(log).toEqual(['resize(object)']);
+    expect(log).toEqual(['resize(object)', 'viewsResized()']);
   });
 
   it('every piece that changes what the strip shows reaches the one broadcast', () => {

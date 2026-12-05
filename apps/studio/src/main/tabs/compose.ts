@@ -67,7 +67,10 @@ export function composeTabs(seams: TabSeams): TabPieces {
       pieces.presence.pushOnScreen();
       if (isFocused) pieces.presence.noteActiveProjectShown('window_focus');
     },
-    laidOut: (body) => pieces.views.resize(body),
+    laidOut: (body) => {
+      pieces.views.resize(body);
+      pieces.presentation.viewsResized();
+    },
     flushDrafts: () => flushComposerDrafts(),
     closed: () => {
       pieces.presentation.clearPresentDeadline();
