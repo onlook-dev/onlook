@@ -242,8 +242,6 @@ export class TabPresentation {
       if (tab.view !== undefined) this.dispatch({ type: 'shown', tabId: tab.id });
       this.publishVisibleSlots(tab);
       if (tab.view !== undefined) showTelemetryRenderer(tab.view.webContents.id);
-      // Nothing was on screen to hand over from, and this Tab is as much the one in front of the person.
-      this.watchBehind(tab);
       return;
     }
     const outgoingContents = outgoing.webContents;
@@ -275,25 +273,17 @@ export class TabPresentation {
     requestPaint();
   }
 
-  /**
-   * ⚠️ The same wait a lifted cover left running behind the Tab it raised, and nothing on screen
-   * holds on it: a frame answers it, an empty one is asked for again, and only a view with no
-   * frame at all is reported, at the Tab's own timeout. A renderer wedged after drawing answers
-   * from the frame it holds, so this does not report one, as before this change (ONL-3528).
-   */
+  /** ⚠️ A renderer wedged after drawing answers this from the frame it holds, so it reports only a view with no frame at all (ONL-3528). */
   private watchBehind(tab: Tab): void {
     const incoming = tab.view?.webContents;
     if (incoming === undefined || incoming.isDestroyed() || this.window.window.isDestroyed() || this.machine.shown !== tab.id) return;
-    // A Tab still waiting for its first frame is watched by that wait, at its own longer timeout.
-    if (!hasFrameToShow(tab)) return;
-    // A press that landed while this one went on screen owns the watch instead.
-    if (this.machine.cover.kind !== 'none') return;
     const run = this.machine.nextRun();
+    // A press that landed while this one went on screen owns the cover, and this watch is refused with it.
+    if (this.dispatch({ type: 'cover-behind', tabId: tab.id, run }) !== 'moved') return;
     const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
     const requestPaint = (): void => {
       if (this.dispatch({ type: 'cover-frame-due', run }) !== 'stale') paint.request();
     };
-    this.dispatch({ type: 'cover-behind', tabId: tab.id, run });
     this.coverRig = {
       run, tab, outgoing: undefined, outgoingContents: undefined, incoming, paint,
       unhearPresented: onceView(incoming, IPC_SEND.tabPresented, paint.presented),

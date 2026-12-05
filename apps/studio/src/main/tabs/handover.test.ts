@@ -20,9 +20,12 @@ const bodyOf = (height: number): Electron.Rectangle => ({ x: 0, y: WINDOW_BAR_HE
 
 function tabWithView(id: string, contentsId: number) {
   const arrivals: ((image: { isEmpty(): boolean }) => void)[] = [];
+  let refusing = false;
   const contents = Object.assign(new EventEmitter(), {
     id: contentsId, ipc: new EventEmitter(), isDestroyed: () => false,
-    capturePage: mock(() => new Promise<{ isEmpty(): boolean }>((resolve) => { arrivals.push(resolve); })),
+    capturePage: mock(() => refusing
+      ? Promise.reject(new Error('Current display surface not available for capture'))
+      : new Promise<{ isEmpty(): boolean }>((resolve) => { arrivals.push(resolve); })),
   });
   const view = { webContents: contents, setVisible: mock(), setBounds: mock() };
   const tab = { id, isWorking: false, view, health: undefined as TabHealth | undefined };
@@ -43,6 +46,8 @@ function tabWithView(id: string, contentsId: number) {
       arrivals.at(-1)?.({ isEmpty: () => true });
       await Promise.resolve();
     },
+    /** What a window nothing is drawing for answers, in the words the platform refuses with. */
+    refuseCaptures: (): void => { refusing = true; },
   };
 }
 
@@ -132,7 +137,7 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('is never reported while the compositor answers, however long its renderer is busy', async () => {
+  it('is never reported when a capture answers, however late that frame is', async () => {
     const { host, a } = await drawnTab();
 
     jest.advanceTimersByTime(NEARLY_OVERDUE_MS);
@@ -157,7 +162,7 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(a.tab.health).toBeUndefined();
   });
 
-  it('is reported at the paint timeout when no frame answers, and offers the reload', async () => {
+  it('is reported at the paint timeout when no frame answers, and the strip is told', async () => {
     const { host, a, announced } = await drawnTab();
 
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS - 1);
@@ -168,6 +173,20 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(a.tab.health).toBe('failed');
     expect(host.broadcastTabs.mock.calls.length).toBeGreaterThan(announced);
     expect(host.visibleId).toBe(a.tab.id);
+  });
+
+  it('is reported at the paint timeout when nothing is drawing for its window, as before this change', async () => {
+    const { host, home, a, visit } = switching();
+    await visit(a);
+    await visit(home);
+    // Minimized, or covered by another app: the platform has no surface to answer from.
+    a.refuseCaptures();
+
+    host.activate(a.tab.id);
+    expect(host.visibleId).toBe(a.tab.id);
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
+
+    expect(a.tab.health).toBe('failed');
   });
 
   it('is well again when a frame answers past that timeout', async () => {
@@ -194,10 +213,10 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
   it('is asked once more when a Tab reloaded under the watch mounts, and that frame clears the report', async () => {
     const { a } = await drawnTab();
     jest.advanceTimersByTime(AFTER_OVERDUE_MS);
-    await a.blank();
     expect(a.tab.health).toBe('failed');
-    const captures = a.captures();
 
+    a.navigate();
+    const captures = a.captures();
     a.ready();
 
     expect(a.captures()).toBe(captures + 1);
@@ -220,7 +239,7 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('is watched when it goes on screen with nothing to hand over from', async () => {
+  it('is not watched when it takes a screen with nothing to hand over from, as before this change', async () => {
     const { host, a, visit } = switching();
     await visit(a);
     // As when the Tab in front of it was closed: the screen it takes is nobody's.
@@ -230,11 +249,12 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     host.present();
 
     expect(host.visibleId).toBe(a.tab.id);
-    expect(a.captures()).toBe(captures + 1);
+    expect(a.captures()).toBe(captures);
 
-    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
+    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
 
-    expect(a.tab.health).toBe('failed');
+    expect(a.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
   });
 
   it('is let go with the view it was watching, which reports nothing', async () => {
