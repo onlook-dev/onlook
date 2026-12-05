@@ -1,30 +1,23 @@
 import type { Owned, Tab } from './tab.js';
 
-/**
- * Where a Tab's view stands with its first frame; absent on the record when there is nothing to wait for.
- *
- * - `held`: held off screen, not watched yet.
- * - `waiting`: held off screen, watched.
- * - `loading`: placed in the window before its frame, still watched.
- *
- * `ready` is whether the renderer has reported `ui:ready` since its last main-frame navigation.
- */
+/** `held` and `waiting` are off screen; `loading` was handed over past the present deadline and is still watched (ONL-3121, ONL-3528). */
 export type FirstPaintPhase =
   | { readonly kind: 'held' }
   | { readonly kind: 'waiting' | 'loading'; readonly run: number; readonly ready: boolean };
 
-/**
- * The background warm of a restored Tab: `loading` is a renderer being built, `ready` has
- * reported `ui:ready`, `primed` has given a frame, so the press that selects it has nothing
- * left to wait for. `turn` is the prewarm queue's, handed on once (ONL-3153).
- */
+/** What the Tab's view would put on screen if it were raised now; absent until it has drawn one (ONL-3528). */
+export type FramePhase =
+  | { readonly kind: 'drawn' }
+  | { readonly kind: 'resized' };
+
+/** A restored Tab's background warm: `loading` is building, `ready` has reported `ui:ready`, `primed` has a frame, so the press that picks it waits for nothing. `turn` is the prewarm queue's, handed on once (ONL-3153). */
 export interface WarmPhase {
   readonly phase: 'loading' | 'ready' | 'primed';
   readonly run: number;
   readonly turn: 'held' | 'passed';
 }
 
-/** `covering`: the outgoing view is over the incoming Tab. `settling`: the incoming Tab is what the user sees, and its frame is still watched. */
+/** `covering`: the outgoing view is over the incoming Tab. `settling`: the incoming Tab is what the user sees, and its frame is still watched (ONL-3121, ONL-3528). */
 export type CoverPhase =
   | { readonly kind: 'none' }
   | { readonly kind: 'covering' | 'settling'; readonly tabId: string; readonly run: number };
@@ -36,11 +29,13 @@ export type DeadlinePhase =
 
 export type FirstPaintEvent =
   | { type: 'held-back' | 'handed-over' | 'view-discarded'; tab: Tab }
-  | { type: 'watch-started' | 'ui-ready' | 'navigated' | 'overdue' | 'placed' | 'given-up' | 'first-painted' | 'view-gone'; tab: Tab; run: number };
+  | { type: 'watch-started' | 'ui-ready' | 'navigated' | 'overdue' | 'given-up' | 'first-painted' | 'view-gone'; tab: Tab; run: number };
+
+export type FrameEvent = { type: 'frame-drawn' | 'frame-resized' | 'frame-forgotten'; tab: Tab };
 
 export type CoverEvent =
-  | { type: 'cover-raised'; tabId: string; run: number }
-  | { type: 'cover-lifted' | 'cover-frame-due' | 'cover-painted'; run: number }
+  | { type: 'cover-raised' | 'cover-behind'; tabId: string; run: number }
+  | { type: 'cover-frame-due' | 'cover-painted'; run: number }
   | { type: 'cover-handed-over' | 'cover-dropped' };
 
 export type DeadlineEvent =
@@ -56,14 +51,9 @@ export type WarmEvent =
 
 export type FailureEvent = { type: 'paint-failed' | 'paint-recovered'; tab: Tab };
 
-export type PresentationEvent = FirstPaintEvent | CoverEvent | DeadlineEvent | ShownEvent | WarmEvent | FailureEvent;
+export type PresentationEvent = FirstPaintEvent | FrameEvent | CoverEvent | DeadlineEvent | ShownEvent | WarmEvent | FailureEvent;
 
-/**
- * - `moved`: taken, and a phase changed.
- * - `stayed`: taken, and nothing changed.
- * - `stale`: an answer for a run that is no longer the one in force; dropped.
- * - `refused`: not a step this phase can take; reported, and nothing changed.
- */
+/** `moved` and `stayed` were taken; `stale` answered for a run no longer in force and `refused` is not a step this phase can take, and both are dropped and reported. */
 export type Verdict = 'moved' | 'stayed' | 'stale' | 'refused';
 
 export interface PresentationRefusal {
@@ -90,6 +80,11 @@ export function isWatched(tab: { readonly firstPaint?: FirstPaintPhase | undefin
   return kind === 'waiting' || kind === 'loading';
 }
 
+/** Its last frame is the one its view would show now, so raising it needs no capture first (ONL-3528). */
+export function hasFrameToShow(tab: { readonly frame?: FramePhase | undefined }): boolean {
+  return tab.frame?.kind === 'drawn';
+}
+
 export function firstPaintStep(phase: FirstPaintPhase | undefined, event: FirstPaintEvent): FirstPaintPhase | undefined | Dropped {
   switch (event.type) {
     case 'held-back':
@@ -98,6 +93,7 @@ export function firstPaintStep(phase: FirstPaintPhase | undefined, event: FirstP
       return phase?.kind === 'held' ? { kind: 'waiting', run: event.run, ready: false } : REFUSED;
     case 'handed-over':
       if (phase === undefined || phase.kind === 'loading') return phase;
+      // Nothing is watching a Tab still only held back, so there is nothing left to wait for.
       return phase.kind === 'held' ? undefined : { kind: 'loading', run: phase.run, ready: phase.ready };
     case 'view-discarded':
       // The view takes its watch with it: whatever that view answers later belongs to a run that is over.
@@ -105,7 +101,6 @@ export function firstPaintStep(phase: FirstPaintPhase | undefined, event: FirstP
     case 'ui-ready':
     case 'navigated':
     case 'overdue':
-    case 'placed':
     case 'given-up':
     case 'first-painted':
     case 'view-gone':
@@ -120,7 +115,7 @@ export function firstPaintStep(phase: FirstPaintPhase | undefined, event: FirstP
 
 type Watched = Exclude<FirstPaintPhase, { kind: 'held' }>;
 
-function watchedStep(phase: Watched, type: 'ui-ready' | 'navigated' | 'overdue' | 'placed' | 'given-up' | 'first-painted' | 'view-gone'): FirstPaintPhase | undefined | Dropped {
+function watchedStep(phase: Watched, type: 'ui-ready' | 'navigated' | 'overdue' | 'given-up' | 'first-painted' | 'view-gone'): FirstPaintPhase | undefined | Dropped {
   switch (type) {
     case 'ui-ready':
       return phase.ready ? phase : { ...phase, ready: true };
@@ -128,8 +123,6 @@ function watchedStep(phase: Watched, type: 'ui-ready' | 'navigated' | 'overdue' 
       return phase.ready ? { ...phase, ready: false } : phase;
     case 'overdue':
       return phase;
-    case 'placed':
-      return phase.kind === 'loading' ? REFUSED : { kind: 'loading', run: phase.run, ready: phase.ready };
     case 'given-up':
     case 'first-painted':
     case 'view-gone':
@@ -141,18 +134,34 @@ function watchedStep(phase: Watched, type: 'ui-ready' | 'navigated' | 'overdue' 
   }
 }
 
+export function frameStep(phase: FramePhase | undefined, event: FrameEvent): FramePhase | undefined {
+  switch (event.type) {
+    case 'frame-drawn':
+      return phase?.kind === 'drawn' ? phase : { kind: 'drawn' };
+    case 'frame-resized':
+      // A view that has never drawn has no frame to outdate.
+      return phase === undefined || phase.kind === 'resized' ? phase : { kind: 'resized' };
+    case 'frame-forgotten':
+      return undefined;
+    default: {
+      const unreached: never = event.type;
+      throw new Error(`unhandled frame event ${String(unreached)}`);
+    }
+  }
+}
+
 export function coverStep(phase: CoverPhase, event: CoverEvent): CoverPhase | Dropped {
   switch (event.type) {
     case 'cover-raised':
       return phase.kind === 'none' ? { kind: 'covering', tabId: event.tabId, run: event.run } : REFUSED;
+    // The Tab went on screen from the frame it already held, so the wait starts where a cover ends.
+    case 'cover-behind':
+      return phase.kind === 'none' ? { kind: 'settling', tabId: event.tabId, run: event.run } : REFUSED;
     case 'cover-handed-over':
       if (phase.kind === 'none') return REFUSED;
       return phase.kind === 'covering' ? { kind: 'settling', tabId: phase.tabId, run: phase.run } : phase;
     case 'cover-dropped':
       return phase.kind === 'none' ? phase : NO_COVER;
-    case 'cover-lifted':
-      if (phase.kind === 'none' || phase.run !== event.run) return STALE;
-      return phase.kind === 'covering' ? { kind: 'settling', tabId: phase.tabId, run: phase.run } : phase;
     case 'cover-frame-due':
       return phase.kind === 'none' || phase.run !== event.run ? STALE : phase;
     case 'cover-painted':
@@ -200,26 +209,10 @@ export function warmStep(phase: WarmPhase | undefined, event: WarmEvent): WarmPh
   }
 }
 
-type Phases = Owned<'firstPaint' | 'warming' | 'paintFailed'>;
+type Phases = Owned<'firstPaint' | 'frame' | 'warming' | 'paintFailed'>;
 
 const phasesOf = (tab: Tab): Phases => tab as Phases;
 
-/**
- * Every phase of a Tab's way to the screen, and the one door they change through.
- *
- * Per Tab, on its record: the first-paint watch, the background warm, the paint-failure mark.
- * Per window, here: which Tab is shown, the cover, the present deadline. Each region has its
- * own small table (the `*Step` functions above); an event belongs to exactly one.
- *
- * Whatever answers later (a timer, a renderer's report, a capture, a view's `destroyed`) takes
- * a run number when its operation starts and hands it back with its answer. An answer for a
- * run that is no longer in force is `stale` and changes nothing. A view that is discarded,
- * found dead or closed with its Tab takes its watch with it, so nothing it answers afterwards
- * can place it again or reach the Tab's next view. A step the phase cannot take
- * is `refused`: reported to the owner, which logs it, and thrown by the test seat.
- *
- * No effect happens here: `presentation.ts` attaches, shows, times and listens.
- */
 export class PresentationMachine {
   private shownId: string | undefined;
   private coverPhase: CoverPhase = NO_COVER;
@@ -258,7 +251,6 @@ export class PresentationMachine {
       case 'navigated':
       case 'handed-over':
       case 'overdue':
-      case 'placed':
       case 'given-up':
       case 'first-painted':
       case 'view-gone':
@@ -271,9 +263,19 @@ export class PresentationMachine {
         else phasesOf(event.tab).firstPaint = next;
         return 'moved';
       }
+      case 'frame-drawn':
+      case 'frame-resized':
+      case 'frame-forgotten': {
+        const phase = event.tab.frame;
+        const next = frameStep(phase, event);
+        if (next === phase) return 'stayed';
+        if (next === undefined) delete phasesOf(event.tab).frame;
+        else phasesOf(event.tab).frame = next;
+        return 'moved';
+      }
       case 'cover-raised':
+      case 'cover-behind':
       case 'cover-handed-over':
-      case 'cover-lifted':
       case 'cover-frame-due':
       case 'cover-painted':
       case 'cover-dropped': {

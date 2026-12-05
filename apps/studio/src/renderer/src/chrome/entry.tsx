@@ -8,6 +8,7 @@ import '../styles.css';
 import { installRendererErrorHooks } from '../errors.js';
 import { trackInputModality } from '../inputModality.js';
 import { trackTooltipWarmth } from '../tooltipWarmth.js';
+import { initPerfTelemetry } from '../perf/index.js';
 import { log } from '../log.js';
 import { registerStudioIcons } from '../icons/registry.js';
 import { RegionErrorBoundary } from '../RegionErrorBoundary.js';
@@ -25,6 +26,7 @@ document.documentElement.lang = htmlLang();
 registerStudioIcons();
 trackInputModality();
 trackTooltipWarmth();
+void initPerfTelemetry({ bridge: window.studioChrome });
 log('renderer').info('chrome view mounted');
 
 const previewTab = (id: string): Promise<TabPreview> => window.studioChrome.tabPreview(id);

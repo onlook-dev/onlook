@@ -7,7 +7,8 @@ export const TAB_PAINT_TIMEOUT_MS = 15_000;
 export const TAB_FIRST_PAINT_TIMEOUT_MS = 45_000;
 /** A Tab the user picked reaches the screen within this, painted or not (ONL-3121). */
 export const TAB_PRESENT_DEADLINE_MS = 4_000;
-const CAPTURE_RETRY_MS = 150;
+/** How long a wait leaves a view that answered with no frame before asking again. */
+export const CAPTURE_RETRY_MS = 150;
 
 export interface TabPaintGate {
   request(): void;

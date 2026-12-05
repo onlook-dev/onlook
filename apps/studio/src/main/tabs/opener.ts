@@ -54,12 +54,12 @@ export class TabOpener {
     if (spare === undefined) {
       id = this.book.nextTabId();
       view = this.views.newView(!holdsBack);
-      if (holdsBack) {
-        if (purpose === 'projects') this.window.attach(view, 0);
-        else view.setVisible(false);
-      }
     } else {
       ({ id, view } = spare);
+    }
+    if (holdsBack) {
+      this.window.attach(view, 0);
+      view.setVisible(true);
     }
     const tab: Tab = { id, isWorking: false };
     this.views.adopt(tab, view, spare?.hasPainted === true);

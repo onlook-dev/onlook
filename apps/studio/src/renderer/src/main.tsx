@@ -11,7 +11,7 @@ import { registerStudioIcons } from './icons/registry.js';
 import { trackInputModality } from './inputModality.js';
 import { trackTooltipWarmth } from './tooltipWarmth.js';
 import { initPerfTelemetry } from './perf/index.js';
-import { initReplay } from './replay/index.js';
+import { initReplay, isReplayRecording } from './replay/index.js';
 import { Root } from './Root.js';
 import { capable } from './capabilities.js';
 import { CloudCompatibility } from './cloud/UpdateRequired.js';
@@ -21,6 +21,9 @@ import { AstryxLanguage } from './AstryxLanguage.js';
 import { LayerProvider } from '@astryxdesign/core/Layer';
 import { TOAST_LANE } from './notifications/lane.js';
 import { studio } from './bridge.js';
+import { useAgentStore } from './agent/store.js';
+import { useCanvasStore } from './canvas/store.js';
+import { frameFlowNodes } from './canvas/model.js';
 
 // Module scope, not React context: this has to run before the first render.
 installRendererErrorHooks('tab');
@@ -57,7 +60,12 @@ const onboarding = hash.startsWith('#onboarding')
 // A developer instrument is not a user session and never records; module scope so StrictMode cannot double-init, not awaited so replay never gates first paint.
 if (!chatFixture && !onboarding && !isProjects && !isShowroom && !isDiagnostics) {
   void initReplay();
-  void initPerfTelemetry();
+  void initPerfTelemetry({
+    framesOnPage: () => frameFlowNodes(useCanvasStore.getState().nodes).length,
+    agentBusy: () => useAgentStore.getState().isStreaming,
+    otherTabAgentBusy: () => useAgentStore.getState().otherTabAgentBusy,
+    isReplayRecording,
+  });
 }
 
 // Each instrument is its own chunk, fetched only behind its hash, so the tab bundle carries none of `dev/`.

@@ -51,7 +51,10 @@ test('attributes typing and slow key/pointer inputs before observer delivery and
     });
     replace('setTimeout', (callback: () => void) => { delayed.push(callback); return delayed.length; });
     replace('setInterval', (callback: () => void) => { flush = callback; return 1; });
-    await initPerfTelemetry();
+    await initPerfTelemetry({
+      agentBusy: () => useAgentStore.getState().isStreaming,
+      otherTabAgentBusy: () => useAgentStore.getState().otherTabAgentBusy,
+    });
 
     const input = (type: string, timeStamp: number, surface: string, busy: boolean): void => {
       useAgentStore.setState({ isStreaming: false, otherTabAgentBusy: busy });
@@ -70,7 +73,7 @@ test('attributes typing and slow key/pointer inputs before observer delivery and
     deliver(3, 700, 'pointerdown', 'canvas', 40);
     useAgentStore.setState({ otherTabAgentBusy: true });
     deliver(2, 400, 'keydown', 'inline_chat');
-    deliver(4, 1000, 'pointerdown', 'canvas');
+    deliver(4, 1000, 'pointerdown', 'other');
     input('pointerup', 740, 'canvas', false);
     deliver(3, 740, 'pointerup', 'canvas', 300);
     useAgentStore.setState({ otherTabAgentBusy: false });
@@ -79,6 +82,16 @@ test('attributes typing and slow key/pointer inputs before observer delivery and
     expect(slow.map((event) => [event.properties.input, event.properties.other_tab_agent_busy])).toEqual([
       ['key', true], ['key', false], ['pointer', false], ['pointer', true],
     ]);
+    expect(slow[2]?.properties.surface).toBe('canvas');
+    flush!();
+    for (const [index, surface] of ['tab', 'projects-nav', 'project-card', 'top-bar', '/fixture/private'].entries()) {
+      const stamp = 10_000 + index * 500;
+      input('pointerdown', stamp, surface, false);
+      deliver(100 + index, stamp, 'pointerdown', 'other');
+    }
+    for (const report of delayed) report();
+    expect(reports.filter(event => event.event === 'slow_interaction').slice(-5).map(event => event.properties.surface))
+      .toEqual(['tab', 'projects-nav', 'project-card', 'top-bar', 'other']);
     for (const event of slow) {
       expect(event.properties).not.toHaveProperty('top_script');
       expect(event.properties).not.toHaveProperty('top_script_ms');

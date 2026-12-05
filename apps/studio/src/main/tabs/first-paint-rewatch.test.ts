@@ -24,11 +24,10 @@ function rewatched() {
   const tab: { id: string; isWorking: boolean; view: unknown; health?: string } = { id: 'tab-1', isWorking: false, view: first.view };
   const attach = mock();
   const reveal = mock();
-  const showLoading = mock();
   const schedule = mock();
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), { isDestroyed: () => false, contentView: { removeChildView: mock() } }),
-    attach, reveal, showLoading, spare: { schedule }, broadcastTabs: mock(), publishVisibleSlots: mock(),
+    attach, reveal, spare: { schedule }, broadcastTabs: mock(), publishVisibleSlots: mock(),
     tabs: new Map<string, unknown>([[tab.id, tab], [shown.id, shown]]),
     activeId: shown.id, visibleId: shown.id,
   });
@@ -39,7 +38,7 @@ function rewatched() {
   tab.view = second.view;
   presentation.holdBack(tab);
   host.revealWhenPainted(tab, second.view);
-  return { host, tab, first, second, attach, reveal, showLoading, schedule };
+  return { host, tab, first, second, attach, reveal, schedule };
 }
 
 afterEach(() => jest.useRealTimers());
@@ -63,27 +62,25 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
   });
 
   it('holds the Tab back and asks it for its frame while the old view is still closing', () => {
-    const { host, tab, second, reveal, showLoading } = rewatched();
+    const { host, tab, second, reveal } = rewatched();
     second.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(second.contents));
     host.activeId = tab.id;
 
     host.present();
 
-    expect(showLoading).toHaveBeenCalledTimes(1);
     expect(reveal).not.toHaveBeenCalled();
     expect(second.contents.capturePage).toHaveBeenCalledTimes(2);
     host.window.emit('closed');
   });
 
   it('still holds the Tab back and asks it for its frame once the old view is destroyed', () => {
-    const { host, tab, first, second, reveal, showLoading } = rewatched();
+    const { host, tab, first, second, reveal } = rewatched();
     second.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(second.contents));
     first.contents.emit('destroyed');
     host.activeId = tab.id;
 
     host.present();
 
-    expect(showLoading).toHaveBeenCalledTimes(1);
     expect(reveal).not.toHaveBeenCalled();
     expect(second.contents.capturePage).toHaveBeenCalledTimes(2);
     host.window.emit('closed');
@@ -98,7 +95,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
       await second.paint();
 
       expect(attach).toHaveBeenCalledTimes(1);
-      expect(attach).toHaveBeenCalledWith(second.view);
+      expect(attach).toHaveBeenCalledWith(second.view, 0);
       expect(schedule).toHaveBeenCalledTimes(1);
       expect(second.view.setVisible).toHaveBeenLastCalledWith(false);
       expect(second.contents.ipc.listenerCount(IPC_SEND.uiReady)).toBe(0);
@@ -119,7 +116,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
 
     expect(tab.health).toBeUndefined();
     expect(attach).toHaveBeenCalledTimes(1);
-    expect(attach).toHaveBeenCalledWith(second.view);
+    expect(attach).toHaveBeenCalledWith(second.view, 0);
     host.window.emit('closed');
   });
 
@@ -130,8 +127,7 @@ describe('a discarded view is destroyed after its Tab was warmed again', () => {
     jest.advanceTimersByTime(TAB_FIRST_PAINT_TIMEOUT_MS);
 
     expect(tab.health).toBe('failed');
-    expect(attach).toHaveBeenCalledTimes(1);
-    expect(attach).toHaveBeenCalledWith(second.view);
+    expect(attach).not.toHaveBeenCalled();
     expect(second.contents.listenerCount('destroyed')).toBe(0);
     expect(jest.getTimerCount()).toBe(0);
     host.window.emit('closed');

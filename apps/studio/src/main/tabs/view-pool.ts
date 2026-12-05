@@ -126,7 +126,7 @@ export class TabViewPool {
     view.setBackgroundColor('#262626');
     // Sized before it loads whether or not it is attached, or it paints at 0×0 and reflows when it joins.
     view.setBounds(this.window.body);
-    if (attach) this.window.attach(view);
+    if (attach) this.window.attach(view, 0);
     return view;
   }
 
@@ -193,7 +193,7 @@ export class TabViewPool {
     this.port.viewDiscarded(tab);
     const view = this.newView(false);
     view.setVisible(false);
-    this.window.attach(view);
+    this.window.attach(view, 0);
     this.bind(tab, view, lifecycle);
     if (previous !== undefined) this.destroyView(previous);
     this.port.viewReplaced(tab);

@@ -179,6 +179,8 @@ const bridge: StudioChromeBridge = {
   log: () => undefined,
   reloadTab: () => undefined,
   telemetryException: () => undefined,
+  telemetryConfig: async () => ({ enabled: false }),
+  telemetryEvent: () => undefined,
 };
 
 window.studioChrome = bridge;

@@ -3,8 +3,8 @@ import { TabBook } from './book.js';
 import { composeTabs } from './compose.js';
 import { logger } from './log.js';
 import {
-  awaitsFirstPaint, isWatched, PresentationMachine,
-  type CoverPhase, type DeadlinePhase, type FirstPaintPhase, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
+  awaitsFirstPaint, hasFrameToShow, isWatched, PresentationMachine,
+  type CoverPhase, type DeadlinePhase, type FirstPaintPhase, type FrameEvent, type FramePhase, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
 } from './presentation-machine.js';
 import type { Tab } from './tab.js';
 import { seatedTabs } from './test-support.js';
@@ -33,37 +33,36 @@ describe('the first-paint watch of a Tab', () => {
     none: undefined,
     held: { kind: 'held' },
     waiting: { kind: 'waiting', run: RUN, ready: false },
-    loading: { kind: 'loading', run: RUN, ready: false },
     'waiting, ready': { kind: 'waiting', run: RUN, ready: true },
+    loading: { kind: 'loading', run: RUN, ready: false },
     'loading, ready': { kind: 'loading', run: RUN, ready: true },
   } satisfies Record<string, FirstPaintPhase | undefined>;
   type Name = keyof typeof PHASES;
-  const COLUMNS = ['none', 'held', 'waiting', 'loading'] as const satisfies readonly Name[];
+  const COLUMNS = ['none', 'held', 'waiting', 'waiting, ready', 'loading', 'loading, ready'] as const satisfies readonly Name[];
 
   const event = (type: string, run?: number) => (tab: Tab): PresentationEvent => ({ type, tab, ...(run === undefined ? {} : { run }) }) as PresentationEvent;
 
   /** One row per event, one cell per phase in `COLUMNS` order. */
   const TABLE: [string, (tab: Tab) => PresentationEvent, readonly Outcome<Name>[]][] = [
-    ['held-back', event('held-back'), ['held', 'refused', 'refused', 'refused']],
-    ['watch-started', event('watch-started', RUN), ['refused', 'waiting', 'refused', 'refused']],
-    ['ui-ready', event('ui-ready', RUN), ['stale', 'stale', 'waiting, ready', 'loading, ready']],
-    ['ui-ready from another run', event('ui-ready', LATE), ['stale', 'stale', 'stale', 'stale']],
-    ['navigated', event('navigated', RUN), ['stale', 'stale', 'stayed', 'stayed']],
-    ['navigated from another run', event('navigated', LATE), ['stale', 'stale', 'stale', 'stale']],
-    ['handed-over', event('handed-over'), ['stayed', 'none', 'loading', 'stayed']],
-    ['overdue', event('overdue', RUN), ['stale', 'stale', 'stayed', 'stayed']],
-    ['overdue from another run', event('overdue', LATE), ['stale', 'stale', 'stale', 'stale']],
-    ['placed', event('placed', RUN), ['stale', 'stale', 'loading', 'refused']],
-    ['placed from another run', event('placed', LATE), ['stale', 'stale', 'stale', 'stale']],
-    ['given-up', event('given-up', RUN), ['stale', 'stale', 'none', 'none']],
-    ['given-up from another run', event('given-up', LATE), ['stale', 'stale', 'stale', 'stale']],
-    ['first-painted', event('first-painted', RUN), ['stale', 'stale', 'none', 'none']],
-    ['first-painted from another run', event('first-painted', LATE), ['stale', 'stale', 'stale', 'stale']],
-    ['view-gone', event('view-gone', RUN), ['stale', 'stale', 'none', 'none']],
+    ['held-back', event('held-back'), ['held', 'refused', 'refused', 'refused', 'refused', 'refused']],
+    ['watch-started', event('watch-started', RUN), ['refused', 'waiting', 'refused', 'refused', 'refused', 'refused']],
+    // Past the present deadline a watched Tab is placed on screen, and stays watched there.
+    ['handed-over', event('handed-over'), ['stayed', 'none', 'loading', 'loading, ready', 'stayed', 'stayed']],
+    ['ui-ready', event('ui-ready', RUN), ['stale', 'stale', 'waiting, ready', 'stayed', 'loading, ready', 'stayed']],
+    ['ui-ready from another run', event('ui-ready', LATE), ['stale', 'stale', 'stale', 'stale', 'stale', 'stale']],
+    ['navigated', event('navigated', RUN), ['stale', 'stale', 'stayed', 'waiting', 'stayed', 'loading']],
+    ['navigated from another run', event('navigated', LATE), ['stale', 'stale', 'stale', 'stale', 'stale', 'stale']],
+    ['overdue', event('overdue', RUN), ['stale', 'stale', 'stayed', 'stayed', 'stayed', 'stayed']],
+    ['overdue from another run', event('overdue', LATE), ['stale', 'stale', 'stale', 'stale', 'stale', 'stale']],
+    ['given-up', event('given-up', RUN), ['stale', 'stale', 'none', 'none', 'none', 'none']],
+    ['given-up from another run', event('given-up', LATE), ['stale', 'stale', 'stale', 'stale', 'stale', 'stale']],
+    ['first-painted', event('first-painted', RUN), ['stale', 'stale', 'none', 'none', 'none', 'none']],
+    ['first-painted from another run', event('first-painted', LATE), ['stale', 'stale', 'stale', 'stale', 'stale', 'stale']],
+    ['view-gone', event('view-gone', RUN), ['stale', 'stale', 'none', 'none', 'none', 'none']],
     // A view's `destroyed` ends the watch on that view and no other: one from an earlier view changes nothing.
-    ['view-gone from another run', event('view-gone', LATE), ['stale', 'stale', 'stale', 'stale']],
+    ['view-gone from another run', event('view-gone', LATE), ['stale', 'stale', 'stale', 'stale', 'stale', 'stale']],
     // A discarded view takes its watch with it.
-    ['view-discarded', event('view-discarded'), ['stayed', 'none', 'none', 'none']],
+    ['view-discarded', event('view-discarded'), ['stayed', 'none', 'none', 'none', 'none', 'none']],
   ];
 
   for (const [name, make, row] of TABLE) {
@@ -83,12 +82,10 @@ describe('the first-paint watch of a Tab', () => {
   }
 
   it('a navigation takes back a renderer\'s report, and only that', () => {
-    for (const kind of ['waiting', 'loading'] as const) {
-      const { machine } = machineUnderTest();
-      const tab: Tab = { id: 'a', isWorking: false, firstPaint: { kind, run: RUN, ready: true } };
-      expect(machine.dispatch({ type: 'navigated', tab, run: RUN })).toBe('moved');
-      expect(tab.firstPaint).toEqual({ kind, run: RUN, ready: false });
-    }
+    const { machine } = machineUnderTest();
+    const tab: Tab = { id: 'a', isWorking: false, firstPaint: { kind: 'waiting', run: RUN, ready: true } };
+    expect(machine.dispatch({ type: 'navigated', tab, run: RUN })).toBe('moved');
+    expect(tab.firstPaint).toEqual({ kind: 'waiting', run: RUN, ready: false });
   });
 
   it('a second report from the same renderer changes nothing', () => {
@@ -97,17 +94,7 @@ describe('the first-paint watch of a Tab', () => {
     expect(machine.dispatch({ type: 'ui-ready', tab, run: RUN })).toBe('stayed');
   });
 
-  it('a hand-over and a placement keep what the renderer reported', () => {
-    const { machine } = machineUnderTest();
-    const tab: Tab = { id: 'a', isWorking: false, firstPaint: { kind: 'waiting', run: RUN, ready: true } };
-    machine.dispatch({ type: 'handed-over', tab });
-    expect(tab.firstPaint).toEqual({ kind: 'loading', run: RUN, ready: true });
-    const waiting: Tab = { id: 'b', isWorking: false, firstPaint: { kind: 'waiting', run: RUN, ready: true } };
-    machine.dispatch({ type: 'placed', tab: waiting, run: RUN });
-    expect(waiting.firstPaint).toEqual({ kind: 'loading', run: RUN, ready: true });
-  });
-
-  it('holds a Tab back while it is held or waiting, and can ask it for its frame while it is waiting or loading', () => {
+  it('holds a Tab back while it is held or waiting, and can ask it for its frame while it is watched', () => {
     const read = (name: Name) => {
       const seated = PHASES[name];
       const tab: Tab = { id: 'a', isWorking: false, ...(seated === undefined ? {} : { firstPaint: seated }) };
@@ -116,7 +103,47 @@ describe('the first-paint watch of a Tab', () => {
     expect(read('none')).toEqual({ awaits: false, watched: false });
     expect(read('held')).toEqual({ awaits: true, watched: false });
     expect(read('waiting')).toEqual({ awaits: true, watched: true });
+    expect(read('waiting, ready')).toEqual({ awaits: true, watched: true });
     expect(read('loading')).toEqual({ awaits: false, watched: true });
+    expect(read('loading, ready')).toEqual({ awaits: false, watched: true });
+  });
+});
+
+describe('the frame a Tab\'s view holds (ONL-3528)', () => {
+  const PHASES = {
+    none: undefined,
+    drawn: { kind: 'drawn' },
+    resized: { kind: 'resized' },
+  } satisfies Record<string, FramePhase | undefined>;
+  type Name = keyof typeof PHASES;
+  const COLUMNS = ['none', 'drawn', 'resized'] as const satisfies readonly Name[];
+
+  const TABLE: [string, FrameEvent['type'], readonly Outcome<Name>[]][] = [
+    ['frame-drawn', 'frame-drawn', ['drawn', 'stayed', 'drawn']],
+    // A view that has never drawn has no frame to outdate.
+    ['frame-resized', 'frame-resized', ['stayed', 'resized', 'stayed']],
+    ['frame-forgotten', 'frame-forgotten', ['stayed', 'none', 'none']],
+  ];
+
+  for (const [name, type, row] of TABLE) {
+    for (const [index, outcome] of row.entries()) {
+      const from = COLUMNS[index]!;
+      it(`${name}, ${from}: ${outcome}`, () => {
+        const { machine, refusals } = machineUnderTest();
+        const seated = PHASES[from];
+        const tab: Tab = { id: 'a', isWorking: false, ...(seated === undefined ? {} : { frame: seated }) };
+        const verdict = machine.dispatch({ type, tab });
+        expectCell(verdict, refusals, outcome, type);
+        const moved = outcome !== 'stayed';
+        expect(tab.frame).toEqual(moved ? PHASES[outcome as Name] : seated);
+      });
+    }
+  }
+
+  it('answers whether the Tab has a frame to show', () => {
+    expect(hasFrameToShow({})).toBe(false);
+    expect(hasFrameToShow({ frame: { kind: 'drawn' } })).toBe(true);
+    expect(hasFrameToShow({ frame: { kind: 'resized' } })).toBe(false);
   });
 });
 
@@ -133,14 +160,14 @@ describe('the cover over a revealed Tab', () => {
   const reach: Record<Name, PresentationEvent[]> = {
     none: [],
     covering: [{ type: 'cover-raised', tabId: 'a', run: RUN }],
-    settling: [{ type: 'cover-raised', tabId: 'a', run: RUN }, { type: 'cover-lifted', run: RUN }],
+    settling: [{ type: 'cover-raised', tabId: 'a', run: RUN }, { type: 'cover-handed-over' }],
   };
 
   const TABLE: [string, PresentationEvent, readonly Outcome<Name>[]][] = [
     ['cover-raised', { type: 'cover-raised', tabId: 'a', run: RUN }, ['covering', 'refused', 'refused']],
+    ['cover-behind', { type: 'cover-behind', tabId: 'a', run: RUN }, ['settling', 'refused', 'refused']],
+    // Past the present deadline the incoming Tab is on screen, and its frame is still watched.
     ['cover-handed-over', { type: 'cover-handed-over' }, ['refused', 'settling', 'stayed']],
-    ['cover-lifted', { type: 'cover-lifted', run: RUN }, ['stale', 'settling', 'stayed']],
-    ['cover-lifted from another run', { type: 'cover-lifted', run: LATE }, ['stale', 'stale', 'stale']],
     ['cover-frame-due', { type: 'cover-frame-due', run: RUN }, ['stale', 'stayed', 'stayed']],
     ['cover-frame-due from another run', { type: 'cover-frame-due', run: LATE }, ['stale', 'stale', 'stale']],
     ['cover-painted', { type: 'cover-painted', run: RUN }, ['stale', 'none', 'none']],
@@ -280,7 +307,7 @@ describe('runs and refusals', () => {
     const run = machine.nextRun();
     machine.dispatch({ type: 'watch-started', tab, run });
     machine.dispatch({ type: 'first-painted', tab, run });
-    for (const type of ['ui-ready', 'navigated', 'overdue', 'placed', 'given-up', 'first-painted', 'view-gone'] as const) {
+    for (const type of ['ui-ready', 'navigated', 'overdue', 'given-up', 'first-painted', 'view-gone'] as const) {
       expect(machine.dispatch({ type, tab, run })).toBe('stale');
     }
     expect(tab.firstPaint).toBeUndefined();
@@ -298,7 +325,7 @@ describe('runs and refusals', () => {
     machine.dispatch({ type: 'held-back', tab });
     const second = machine.nextRun();
     machine.dispatch({ type: 'watch-started', tab, run: second });
-    for (const type of ['ui-ready', 'navigated', 'overdue', 'placed', 'given-up', 'first-painted', 'view-gone'] as const) {
+    for (const type of ['ui-ready', 'navigated', 'overdue', 'given-up', 'first-painted', 'view-gone'] as const) {
       expect(machine.dispatch({ type, tab, run: first })).toBe('stale');
     }
     expect(tab.firstPaint).toEqual({ kind: 'waiting', run: second, ready: false });
@@ -312,7 +339,7 @@ describe('runs and refusals', () => {
     machine.dispatch({ type: 'cover-dropped' });
     const second = machine.nextRun();
     machine.dispatch({ type: 'cover-raised', tabId: 'b', run: second });
-    for (const type of ['cover-lifted', 'cover-frame-due', 'cover-painted'] as const) {
+    for (const type of ['cover-frame-due', 'cover-painted'] as const) {
       expect(machine.dispatch({ type, run: first })).toBe('stale');
     }
     expect(machine.cover).toEqual({ kind: 'covering', tabId: 'b', run: second });
