@@ -1,4 +1,5 @@
 {
+  "machine.wsl.choose": "WSL から追加",
   "machine.wsl.unavailable.title": "WSLのプロジェクトを開けませんでした",
   "machine.wsl.unavailable.body": "WSLディストリビューションが起動していて、新しいWSLターミナルでGitとNode.jsが動作することを確認してから、もう一度お試しください。",
   "machine.wsl.toolsUnavailable": "WSL ディストリビューション {distro} で {tools} を実行できませんでした。このディストリビューションにツールをインストールし、新しい WSL ターミナルで実行できることを確認してから、もう一度お試しください。",

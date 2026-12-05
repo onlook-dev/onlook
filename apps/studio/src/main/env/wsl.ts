@@ -1,4 +1,5 @@
 import { posix } from 'node:path';
+import { t } from '@studio/i18n';
 import { hostPlatform, systemExecutable } from './platform.js';
 import { flagOn } from '../flags/index.js';
 
@@ -8,9 +9,35 @@ export interface WslProject {
   hostPath: string;
 }
 
+export function isWslPath(path: string | undefined, platform: NodeJS.Platform = hostPlatform()): path is string {
+  return platform === 'win32' && path !== undefined && /^(?:\\\\\?\\UNC\\|\\\\|\/\/)(?:wsl\$|wsl\.localhost)(?:[\\/]|$)/i.test(path);
+}
+
 export function wslProject(path: string | undefined, platform: NodeJS.Platform = hostPlatform(), enabled?: boolean): WslProject | undefined {
-  if (platform !== 'win32' || path === undefined || !/^(?:\\\\\?\\UNC\\|\\\\|\/\/)(?:wsl\$|wsl\.localhost)[\\/]/i.test(path)) return undefined;
-  return (enabled ?? flagOn('wsl-projects')) ? parseWslPath(path) : undefined;
+  if (!isWslPath(path, platform)) return undefined;
+  if (!(enabled ?? flagOn('wsl-projects'))) return undefined;
+  const project = parseWslPath(path);
+  if (project === undefined) throw new Error('Invalid WSL project path');
+  return project;
+}
+
+// An execution boundary must distinguish a native directory from a disabled or malformed WSL share.
+export function wslExecutionProject(path: string | undefined): WslProject | undefined {
+  if (!isWslPath(path)) return undefined;
+  try {
+    const project = wslProject(path);
+    if (project !== undefined) return project;
+  } catch { /* The same localized refusal covers an invalid share. */ }
+  throw new Error(t('machine.wsl.unavailable.body'));
+}
+
+// Registry identity must not change when the runtime rollout switch changes.
+export function canonicalWslPath(path: string, platform = hostPlatform()): string | undefined {
+  try { return wslProject(path, platform, true)?.hostPath; } catch { return undefined; }
+}
+
+function normalizeLinuxPath(path: string): string {
+  return posix.normalize(path).replace(/\/+$/, '') || '/';
 }
 
 function parseWslPath(path: string): WslProject | undefined {
@@ -18,13 +45,13 @@ function parseWslPath(path: string): WslProject | undefined {
   if (match === null) return undefined;
   const distro = match[1]!.toLowerCase();
   if (distro === '.' || distro === '..' || /[<>:"|?*\0\r\n]/.test(distro) || /[\0\r\n]/.test(path)) throw new Error('Invalid WSL project path');
-  const linuxPath = posix.normalize((match[2] ?? '/').replaceAll('\\', '/'));
+  const linuxPath = normalizeLinuxPath((match[2] ?? '/').replaceAll('\\', '/'));
   return { distro, linuxPath, hostPath: `\\\\wsl.localhost\\${distro}${linuxPath === '/' ? '\\' : linuxPath.replaceAll('/', '\\')}` };
 }
 
 export function wslHostPath(project: WslProject, path: string): string {
   if (!path.startsWith('/')) return path;
-  return `\\\\wsl.localhost\\${project.distro}${posix.normalize(path).replaceAll('/', '\\')}`;
+  return `\\\\wsl.localhost\\${project.distro}${normalizeLinuxPath(path).replaceAll('/', '\\')}`;
 }
 
 export function wslWorktreeRoot(project: WslProject): string {

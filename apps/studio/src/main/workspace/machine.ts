@@ -30,6 +30,7 @@ function checkMachine(): Promise<MachineSnapshot> {
     checks: await runMachineChecks(machineCheckDeps(workspaceRoot(), () => checkHelperProcess(), (check_id) => capture('machine_check_failed', { check_id }))),
     platform: isMac() ? 'mac' as const : isWindows() ? 'windows' as const : 'linux' as const,
     canChooseFolder: canChooseFolder(),
+    ...(isWindows() && flagOn('wsl-projects') ? { canChooseWslFolder: true } : {}),
   }))().finally(() => { checking = undefined; });
   return checking;
 }

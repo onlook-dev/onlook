@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 test('folder picker measures the start before the OS answer and rejects Chrome without side effects', async () => {
-  process.env['STUDIO_FLAGS'] = '';
+  process.env['STUDIO_FLAGS'] = '-wsl-projects';
   const events: GithubObservation[] = [];
   (globalThis as ProofGlobal).__studioGithubProof = { observe: (event) => { events.push(event); } };
   const handlers = new Map<string, Parameters<typeof electron.ipcMain.handle>[1]>();

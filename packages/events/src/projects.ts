@@ -12,6 +12,8 @@ export interface ProjectSummary {
   createdAt: string;
   /** Listed, not dropped: only the user knows whether the deletion was deliberate. */
   missing: boolean;
+  /** An unavailable WSL share can be retried by starting its distribution on open. */
+  runtime?: 'wsl';
   archived: boolean;
   /** Derived at summary time, absent when no capture has landed; the token is what versions the image (ONL-2471). */
   previewUrl?: string;
@@ -90,7 +92,7 @@ export type OpenProjectResult =
   | {
       ok: false;
       /** `removing`: an open that completed mid-teardown would leave a tab on a deleted path (ONL-2315). */
-      reason: 'unknown-project' | 'workspace-missing' | 'removing' | 'at-limit';
+      reason: 'unknown-project' | 'workspace-missing' | 'wsl-unavailable' | 'removing' | 'at-limit';
     };
 
 export interface RevealProjectRequest {

@@ -4,9 +4,12 @@ import { afterAll, afterEach, describe, expect, it, jest, spyOn } from 'bun:test
 import { IPC_INVOKE, type OpenProjectRequest, type OpenProjectResult } from '@studio/events';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import * as canvas from '../canvas/index.js';
+import * as platform from '../env/platform.js';
+import * as distros from '../env/wsl-distros.js';
 import * as bridge from '../ipc/bridge.js';
 import * as removal from './remove-project.js';
 import { registerWorkspaceHandlers } from './index.js';
+import * as registry from './store.js';
 import { projectAt, rememberProject, resetWorkspaceCache } from './store.js';
 
 afterEach(() => {
@@ -97,6 +100,30 @@ describe('the registered openProject handler', () => {
     expect(flow.present).toHaveBeenCalledTimes(1);
     expect(flow.present).toHaveBeenCalledWith(flow.workspacePath);
     expect(flow.tabs.releaseOpen).not.toHaveBeenCalled();
+  });
+
+  it('recovers a registered WSL project before focusing it and refuses an unavailable distro', async () => {
+    const flow = fixture();
+    const resolved = projectAt(flow.workspacePath);
+    if (!resolved.ok) throw new Error('fixture project was not registered');
+    const wslPath = '\\\\wsl.localhost\\Ubuntu\\home\\me\\project';
+    spyOn(platform, 'hostPlatform').mockReturnValue('win32');
+    spyOn(registry, 'registeredProject').mockReturnValue({ ...resolved.workspace, workspacePath: wslPath });
+    const order: string[] = [];
+    const recover = spyOn(distros, 'prepareWslProjectOpen').mockImplementation(async path => {
+      order.push(path);
+      return true;
+    });
+    flow.tabs.focusOpen.mockImplementation(() => { order.push('focus'); return true; });
+
+    expect(await flow.open()).toEqual({ ok: true, focused: true });
+    expect(order).toEqual([wslPath, 'focus']);
+
+    recover.mockImplementation(async path => { order.push(path); return false; });
+    order.length = 0;
+    expect(await flow.open()).toEqual({ ok: false, reason: 'wsl-unavailable' });
+    expect(order).toEqual([wslPath]);
+    expect(flow.present).not.toHaveBeenCalled();
   });
 
   for (const reason of ['removing', 'unknown-project', 'workspace-missing'] as const) {

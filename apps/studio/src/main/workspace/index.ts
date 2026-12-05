@@ -2,7 +2,8 @@ import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
 import { handle } from '../ipc/bridge.js';
 import { checkWslTools } from '../env/wsl-tools.js';
-import { wslProject } from '../env/wsl.js';
+import { isWslPath } from '../env/wsl.js';
+import { prepareWslProjectOpen } from '../env/wsl-distros.js';
 import {
   IPC_EMIT,
   IPC_INVOKE,
@@ -66,6 +67,7 @@ import {
   heldWorkspaceAt,
   listWorkspaces,
   projectAt,
+  registeredProject,
   refreshWorkspaceAvailability,
   renameWorkspace,
   reorderWorkspaces,
@@ -84,7 +86,7 @@ export async function planWorkspace(sourcePath: string): Promise<WorkspacePlan> 
     await checkWslTools(sourcePath, ['git', 'node']);
     return await planWorkspaceInRuntime(sourcePath);
   } catch (error) {
-    if (wslProject(sourcePath) === undefined) throw error;
+    if (!isWslPath(sourcePath)) throw error;
     return { kind: 'refused', reason: 'runtime-unavailable', detail: error instanceof Error ? error.message : String(error) };
   }
 }
@@ -292,11 +294,16 @@ export function noteWorkspaceOpened(path: string): void {
 async function openProject(req: OpenProjectRequest, focusExisting: () => boolean): Promise<OpenProjectResult> {
   // Refused while its teardown runs: an open that completed mid-removal would leave a tab on a deleted path (ONL-2315).
   if (isRemovingProject(req.workspacePath)) return { ok: false, reason: 'removing' };
+  const registered = registeredProject(req.workspacePath);
+  if (registered !== undefined && isWslPath(registered.workspacePath)) {
+    if (!await prepareWslProjectOpen(registered.workspacePath)) return { ok: false, reason: 'wsl-unavailable' };
+    if (isRemovingProject(req.workspacePath)) return { ok: false, reason: 'removing' };
+  }
   const resolved = projectAt(req.workspacePath);
   void refreshWorkspaceAvailability().then((changed) => { if (changed) broadcastWorkspacesChanged(); });
   if (!resolved.ok) return resolved;
   if (!req.background && focusExisting()) return { ok: true, focused: true };
-  const presentation = await canvasPresentationFor(req.workspacePath);
+  const presentation = await canvasPresentationFor(resolved.workspace.workspacePath);
   return { ok: true, workspace: resolved.workspace, ...presentation };
 }
 
