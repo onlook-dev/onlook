@@ -19,8 +19,6 @@ function hostShowingHome() {
   const contents = Object.assign(new EventEmitter(), {
     id: 3121, ipc: new EventEmitter(), isDestroyed: mock(() => false),
     capturePage: mock(() => frame),
-    // A renderer whose own thread is running answers the round trip behind a Tab raised from the frame it held (ONL-3528).
-    executeJavaScript: mock(async () => {}),
     loadFile: mock(async (_file: string, _options?: { query?: Record<string, string> }) => {}), loadURL: mock(async () => {}),
   });
   const view = { webContents: contents, setVisible: mock(), setBounds: mock() };
@@ -28,7 +26,7 @@ function hostShowingHome() {
   const pushSlots = mock();
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
-      isVisible: () => true, isMinimized: () => false, isFocused: () => false, isDestroyed: () => false,
+      isVisible: () => true, isFocused: () => false, isDestroyed: () => false,
       contentView: { addChildView: mock() },
     }),
     seq: 0, activation: 0,
@@ -292,7 +290,7 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.window.emit('closed');
   });
 
-  it('goes straight on screen when the warm already took a frame, asking for no other (ONL-3528)', async () => {
+  it('goes straight on screen when the warm already took a frame, asking for one behind it (ONL-3528)', async () => {
     const pending = hostShowingHome();
     const { host, contents } = pending;
     const cold = { id: 'restored', workspacePath: '/fixture/restored', isWorking: false };
@@ -307,7 +305,8 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.activate(cold.id);
 
     expect(host.visibleId).toBe(cold.id);
-    expect(contents.capturePage).toHaveBeenCalledTimes(captures);
+    // The one the watch behind it asks for, which nothing on screen waits on.
+    expect(contents.capturePage).toHaveBeenCalledTimes(captures + 1);
     expect(host.presenting).toBeUndefined();
     host.window.emit('closed');
   });

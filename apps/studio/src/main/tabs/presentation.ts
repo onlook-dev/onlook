@@ -161,12 +161,6 @@ export class TabPresentation {
     this.dispatch({ type: 'deadline-cleared' });
   }
 
-  /** A window in front of someone, which is the only one whose Tab there is any point reporting (ONL-3528). */
-  private onScreen(): boolean {
-    const window = this.window.window;
-    return !window.isDestroyed() && window.isVisible() && !window.isMinimized();
-  }
-
   /** The view a handover has to take the screen from. */
   private shownView(): WebContentsView | undefined {
     const shown = this.machine.shown;
@@ -190,9 +184,9 @@ export class TabPresentation {
     if (watched) this.views.scheduleSpare();
   }
 
-  private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut?: () => void, reports: () => boolean = () => true): TabPaintWait {
+  private waitForTabPaint(tab: Tab, contents: WebContents, painted: () => void, timedOut?: () => void): TabPaintWait {
     const failed = (): void => {
-      if (tab.health === undefined && reports()) {
+      if (tab.health === undefined) {
         this.dispatch({ type: 'paint-failed', tab });
         this.views.setHealth(tab, 'failed');
         this.tabsChanged();
@@ -282,27 +276,30 @@ export class TabPresentation {
   }
 
   /**
-   * ⚠️ The Tab is on screen already, so this waits on work only its renderer's own thread can do,
-   * never a capture: one that wedged after drawing still answers a capture with the frame it holds,
-   * and a press quick enough to hide and show a view draws no `visibilitychange` to report (ONL-3528).
+   * ⚠️ The same wait a lifted cover left running behind the Tab it raised, and nothing on screen
+   * holds on it: a frame answers it, an empty one is asked for again, and only a view with no
+   * frame at all is reported, at the Tab's own timeout. A renderer wedged after drawing answers
+   * from the frame it holds, so this does not report one, as before this change (ONL-3528).
    */
   private watchBehind(tab: Tab): void {
     const incoming = tab.view?.webContents;
-    if (incoming === undefined || incoming.isDestroyed() || this.machine.shown !== tab.id) return;
+    if (incoming === undefined || incoming.isDestroyed() || this.window.window.isDestroyed() || this.machine.shown !== tab.id) return;
     // A Tab still waiting for its first frame is watched by that wait, at its own longer timeout.
     if (!hasFrameToShow(tab)) return;
     // A press that landed while this one went on screen owns the watch instead.
-    if (this.machine.cover.kind !== 'none' || !this.onScreen()) return;
+    if (this.machine.cover.kind !== 'none') return;
     const run = this.machine.nextRun();
-    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run), undefined, () => this.onScreen());
+    const paint = this.waitForTabPaint(tab, incoming, () => this.coverPainted(run));
+    const requestPaint = (): void => {
+      if (this.dispatch({ type: 'cover-frame-due', run }) !== 'stale') paint.request();
+    };
     this.dispatch({ type: 'cover-behind', tabId: tab.id, run });
     this.coverRig = {
       run, tab, outgoing: undefined, outgoingContents: undefined, incoming, paint,
       unhearPresented: onceView(incoming, IPC_SEND.tabPresented, paint.presented),
-      unhearReady: onView(incoming, IPC_SEND.uiReady, paint.presented),
+      unhearReady: onView(incoming, IPC_SEND.uiReady, requestPaint),
     };
-    // A navigation rejects this, and the mount it ends in answers instead.
-    void incoming.executeJavaScript('1').then(() => paint.presented(), () => undefined);
+    requestPaint();
   }
 
   /** The incoming Tab drew: the cover is over, and comes off if it was still up. */

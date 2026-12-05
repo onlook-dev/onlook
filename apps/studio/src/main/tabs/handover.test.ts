@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND, WINDOW_BAR_HEIGHT } from '@studio/events';
 import type { TabHealth } from './health.js';
-import { TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js';
+import { CAPTURE_RETRY_MS, TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js';
 import { fromMainFrame, seatedTabs } from './test-support.js';
 
 /** Two points on a slow renderer's clock: one inside the present deadline, one past it. */
@@ -20,30 +20,27 @@ const bodyOf = (height: number): Electron.Rectangle => ({ x: 0, y: WINDOW_BAR_HE
 
 function tabWithView(id: string, contentsId: number) {
   const arrivals: ((image: { isEmpty(): boolean }) => void)[] = [];
-  const answers: (() => void)[] = [];
   const contents = Object.assign(new EventEmitter(), {
     id: contentsId, ipc: new EventEmitter(), isDestroyed: () => false,
     capturePage: mock(() => new Promise<{ isEmpty(): boolean }>((resolve) => { arrivals.push(resolve); })),
-    executeJavaScript: mock(() => new Promise<void>((resolve) => { answers.push(resolve); })),
   });
   const view = { webContents: contents, setVisible: mock(), setBounds: mock() };
   const tab = { id, isWorking: false, view, health: undefined as TabHealth | undefined };
   return {
     tab, view, contents,
     captures: (): number => contents.capturePage.mock.calls.length,
-    asked: (): number => contents.executeJavaScript.mock.calls.length,
     ready: (): void => { contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents)); },
     navigate: (): void => { contents.emit('did-start-navigation', {}, 'about:blank', false, true); },
     /** What the renderer sends two frames after its view is shown again. */
     presented: (): void => { contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents)); },
-    /** The round trip only a renderer whose own thread is running comes back from. */
-    answer: async (): Promise<void> => {
-      answers.at(-1)?.();
-      await Promise.resolve();
-    },
     /** Answers one capture, the latest by default; `nth` answers the one asked for at that point instead. */
     draw: async (nth = -1): Promise<void> => {
       arrivals.at(nth)?.({ isEmpty: () => false });
+      await Promise.resolve();
+    },
+    /** What the compositor answers for a view holding no frame. */
+    blank: async (): Promise<void> => {
+      arrivals.at(-1)?.({ isEmpty: () => true });
       await Promise.resolve();
     },
   };
@@ -61,11 +58,9 @@ function switching() {
   const every = [home, a, b, c];
   const children: unknown[] = [];
   let content = { width: WIDTH, height: TALL };
-  let onScreen = true;
-  let minimized = false;
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
-      isVisible: () => onScreen, isMinimized: () => minimized, isFocused: () => false, isDestroyed: () => false,
+      isVisible: () => true, isFocused: () => false, isDestroyed: () => false,
       getContentBounds: () => content,
       contentView: { addChildView: mock(), removeChildView: mock() },
     }),
@@ -98,8 +93,6 @@ function switching() {
   };
   return {
     host, home, a, b, c, children, visit,
-    hideWindow: (): void => { onScreen = false; },
-    minimizeWindow: (): void => { minimized = true; },
     resizeWindow: (height: number): void => {
       content = { width: WIDTH, height };
       host.pieces.window.layout();
@@ -110,7 +103,7 @@ function switching() {
 afterEach(() => jest.useRealTimers());
 
 describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
-  /** The press that puts a drawn Tab on screen at once, with its renderer asked for a round trip behind it. */
+  /** The press that puts a drawn Tab on screen at once, with one frame asked for behind it. */
   async function drawnTab() {
     const seats = switching();
     await seats.visit(seats.a);
@@ -121,39 +114,50 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     seats.host.activate(seats.a.tab.id);
 
     expect(seats.host.visibleId).toBe(seats.a.tab.id);
-    expect(seats.a.captures()).toBe(captures);
-    expect(seats.a.asked()).toBe(1);
+    expect(seats.a.captures()).toBe(captures + 1);
     return { ...seats, announced };
   }
 
-  it('goes on screen on the press, asking the compositor for nothing', async () => {
+  it('goes on screen on the press, with the frame it is asked for behind it', async () => {
     const { host, home, a } = await drawnTab();
 
     expect(a.view.setVisible).toHaveBeenLastCalledWith(true);
     expect(home.view.setVisible).toHaveBeenLastCalledWith(false);
     expect(a.tab.health).toBeUndefined();
 
-    await a.answer();
+    await a.draw();
 
     expect(host.visibleId).toBe(a.tab.id);
     expect(a.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('is healthy while its renderer takes nearly the whole paint timeout to answer', async () => {
+  it('is never reported while the compositor answers, however long its renderer is busy', async () => {
     const { host, a } = await drawnTab();
 
     jest.advanceTimersByTime(NEARLY_OVERDUE_MS);
     expect(a.tab.health).toBeUndefined();
 
-    await a.answer();
+    await a.draw();
+    jest.advanceTimersByTime(AFTER_OVERDUE_MS);
 
     expect(host.visibleId).toBe(a.tab.id);
     expect(a.tab.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('is reported at the paint timeout when its renderer never answers, and offers the reload', async () => {
+  it('asks again while the frame it is answered with is empty', async () => {
+    const { a } = await drawnTab();
+    const captures = a.captures();
+
+    await a.blank();
+    jest.advanceTimersByTime(CAPTURE_RETRY_MS);
+
+    expect(a.captures()).toBe(captures + 1);
+    expect(a.tab.health).toBeUndefined();
+  });
+
+  it('is reported at the paint timeout when no frame answers, and offers the reload', async () => {
     const { host, a, announced } = await drawnTab();
 
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS - 1);
@@ -166,12 +170,12 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(host.visibleId).toBe(a.tab.id);
   });
 
-  it('is well again when its renderer answers past that timeout', async () => {
+  it('is well again when a frame answers past that timeout', async () => {
     const { host, a } = await drawnTab();
     jest.advanceTimersByTime(AFTER_OVERDUE_MS);
     expect(a.tab.health).toBe('failed');
 
-    await a.answer();
+    await a.draw();
 
     expect(a.tab.health).toBeUndefined();
     expect(host.visibleId).toBe(a.tab.id);
@@ -187,21 +191,27 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(a.tab.health).toBeUndefined();
   });
 
-  it('is well again when a Tab reloaded under the watch mounts', async () => {
+  it('is asked once more when a Tab reloaded under the watch mounts, and that frame clears the report', async () => {
     const { a } = await drawnTab();
     jest.advanceTimersByTime(AFTER_OVERDUE_MS);
+    await a.blank();
     expect(a.tab.health).toBe('failed');
+    const captures = a.captures();
 
     a.ready();
 
+    expect(a.captures()).toBe(captures + 1);
+    await a.draw();
+
     expect(a.tab.health).toBeUndefined();
+    expect(jest.getTimerCount()).toBe(0);
   });
 
   it('is never reported for a press another press took over from', async () => {
     const { host, home, a } = await drawnTab();
 
     host.activate(home.tab.id);
-    await home.answer();
+    await home.draw();
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
 
     expect(host.visibleId).toBe(home.tab.id);
@@ -215,12 +225,12 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     await visit(a);
     // As when the Tab in front of it was closed: the screen it takes is nobody's.
     host.visibleId = undefined;
-    const asked = a.asked();
+    const captures = a.captures();
 
     host.present();
 
     expect(host.visibleId).toBe(a.tab.id);
-    expect(a.asked()).toBe(asked + 1);
+    expect(a.captures()).toBe(captures + 1);
 
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
 
@@ -237,45 +247,6 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 
-  it('is not watched while the window is on nobody\'s screen', async () => {
-    const { host, home, a, visit, hideWindow } = switching();
-    await visit(a);
-    await visit(home);
-    hideWindow();
-    const asked = a.asked();
-
-    host.activate(a.tab.id);
-    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
-
-    expect(host.visibleId).toBe(a.tab.id);
-    expect(a.asked()).toBe(asked);
-    expect(a.tab.health).toBeUndefined();
-    expect(jest.getTimerCount()).toBe(0);
-  });
-
-  it('is not watched while the window is minimized, which some platforms still call visible', async () => {
-    const { host, home, a, visit, minimizeWindow } = switching();
-    await visit(a);
-    await visit(home);
-    minimizeWindow();
-    const asked = a.asked();
-
-    host.activate(a.tab.id);
-    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + TAB_FIRST_PAINT_TIMEOUT_MS);
-
-    expect(a.asked()).toBe(asked);
-    expect(a.tab.health).toBeUndefined();
-  });
-
-  it('reports nothing for a window that left the screen while it was watched', async () => {
-    const { a, hideWindow } = await drawnTab();
-
-    hideWindow();
-    jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS + 1);
-
-    expect(a.tab.health).toBeUndefined();
-  });
-
   it('starts its timeout again when the Tab navigates under it, and the new document ends it', async () => {
     const { a } = await drawnTab();
 
@@ -285,6 +256,7 @@ describe('a Tab whose frame is the one it last drew (ONL-3528)', () => {
     expect(a.tab.health).toBeUndefined();
 
     a.ready();
+    await a.draw();
     jest.advanceTimersByTime(TAB_PAINT_TIMEOUT_MS);
 
     expect(a.tab.health).toBeUndefined();
@@ -427,9 +399,9 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     host.activate(home.tab.id);
 
     expect(host.visibleId).toBe(home.tab.id);
-    expect(home.captures()).toBe(captures);
+    expect(home.captures()).toBe(captures + 1);
 
-    await home.answer();
+    await home.draw();
 
     expect(jest.getTimerCount()).toBe(0);
   });

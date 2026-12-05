@@ -11,15 +11,13 @@ function projectsHost(visible = true, hasSpare = true) {
   const contents = Object.assign(new EventEmitter(), {
     id: 2991, ipc: new EventEmitter(), isDestroyed: () => false,
     capturePage: mock(() => attached && viewVisible ? frame : Promise.reject(new Error('Current display surface not available for capture'))),
-    // A renderer whose own thread is running answers the round trip behind a Tab raised from the frame it held (ONL-3528).
-    executeJavaScript: mock(async () => {}),
     loadFile: mock(async (_file: string, _options: { query: Record<string, string> }) => {}), loadURL: mock(async () => {}),
   });
   const view = { webContents: contents, setVisible: mock((visible: boolean) => { viewVisible = visible; }), setBounds: mock() };
   const spare = { id: 'spare', view, hasPainted: true };
   const host = seatedTabs({
     window: Object.assign(new EventEmitter(), {
-      isVisible: () => visible, isMinimized: () => false, isFocused: () => true, isDestroyed: () => false,
+      isVisible: () => visible, isFocused: () => true, isDestroyed: () => false,
       contentView: { addChildView: mock(() => { attached = true; }) },
     }), seq: 0, tabs: new Map(), order: [], activation: 0,
     spare: { take: mock(() => hasSpare ? spare : undefined), schedule: mock() },
@@ -148,7 +146,7 @@ describe('Projects paints its own screen before replacing a running project (ONL
     jest.useFakeTimers();
     const pending = projectsHost();
     const { host, view, contents } = pending;
-    const projectView = { webContents: Object.assign(new EventEmitter(), { id: 2992, ipc: new EventEmitter(), isDestroyed: () => false, capturePage: mock(async () => ({ isEmpty: () => false })), executeJavaScript: mock(async () => {}) }), setVisible: mock() };
+    const projectView = { webContents: Object.assign(new EventEmitter(), { id: 2992, ipc: new EventEmitter(), isDestroyed: () => false, capturePage: mock(async () => ({ isEmpty: () => false })) }), setVisible: mock() };
     const project = { id: 'project', isWorking: false, view: projectView };
     host.tabs.set(project.id, project);
     host.order = [project.id];
