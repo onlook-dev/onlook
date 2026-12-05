@@ -56,7 +56,7 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
     const next = Math.min(...[...deadlines.values()].map(deadline => deadline.at));
     timer = setTimeout(() => {
       if (phase === 'cancelled' || contents.isDestroyed()) return;
-      const due = [...deadlines].filter(([, deadline]) => deadline.at <= Date.now());
+      const due = [...deadlines].filter(([, deadline]) => deadline.at <= performance.now());
       for (const [owner, deadline] of due) {
         if (cancelled()) break;
         if (deadlines.get(owner) !== deadline) continue;
@@ -68,12 +68,12 @@ export function createTabPaintGate({ contents, painted, failed, timeoutMs = TAB_
         deadline.elapsed();
       }
       armDeadline();
-    }, Math.max(0, next - Date.now()));
+    }, Math.max(0, next - performance.now()));
     timer.unref?.();
   };
   const deadline = (owner: object, delayMs: number, elapsed: () => void): (() => void) => {
     if (phase === 'cancelled') return () => {};
-    deadlines.set(owner, { at: Date.now() + delayMs, elapsed });
+    deadlines.set(owner, { at: performance.now() + delayMs, elapsed });
     if (phase === 'overdue') phase = 'idle';
     else if (phase === 'overdue-pending') phase = 'pending';
     armDeadline();

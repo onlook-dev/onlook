@@ -121,6 +121,24 @@ describe('one frame wait belongs to a view', () => {
     expect(selectedPolicy.painted).toHaveBeenCalledTimes(1);
   });
 
+  it('starts a fresh capture when presentation takes over a background warm', async () => {
+    const { wait, effects, contents, draw } = fixture();
+    const warmPolicy = { ...effects(), timeoutMs: 20_000 };
+    const warm = wait.ensure('warm', warmPolicy);
+    warm.request();
+    jest.advanceTimersByTime(5_000);
+    const presentationPolicy = { ...effects(), timeoutMs: 15_000 };
+    wait.ensure('presentation', presentationPolicy).request();
+    warm.cancel();
+    expect(contents.capturePage).toHaveBeenCalledTimes(2);
+    await draw(0);
+    expect(presentationPolicy.painted).not.toHaveBeenCalled();
+    await draw(1);
+    expect(presentationPolicy.painted).toHaveBeenCalledTimes(1);
+    expect(warmPolicy.painted).not.toHaveBeenCalled();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   it('disposes every policy on destruction and never applies its late answer', async () => {
     const { wait, effects, contents, window, draw } = fixture();
     const policy = effects();

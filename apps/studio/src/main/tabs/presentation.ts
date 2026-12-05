@@ -54,6 +54,7 @@ interface PresentationWait {
 interface WarmRig {
   readonly stop: () => void;
   readonly pass: () => void;
+  readonly recapture: () => void;
 }
 
 /**
@@ -215,9 +216,10 @@ export class TabPresentation {
     const waiting = this.presentationWait;
     if (waiting !== undefined && waiting.view === tab.view) {
       waiting.paint.renew();
+      if (!isWatched(tab)) waiting.paint.recapture();
       return;
     }
-    this.dropCover();
+    this.dropCover('replaced');
     const view = tab.view;
     if (view === undefined || view.webContents.isDestroyed() || this.window.window.isDestroyed() || this.shownView() === undefined) return;
     view.setVisible(true);
@@ -247,10 +249,10 @@ export class TabPresentation {
   }
 
   /** Ends the cover in force unseen, as another press or a closed window does: an incoming Tab still under it goes back off screen. */
-  dropCover(): void {
+  dropCover(reason: 'cancelled' | 'replaced' = 'cancelled'): void {
+    if (reason === 'cancelled') this.clearPresentDeadline();
     const rig = this.presentationWait;
     if (rig === undefined) return;
-    this.clearPresentDeadline();
     this.presentationWait = undefined;
     rig.paint.cancel();
     if (this.machine.shown !== rig.tab.id && !rig.view.webContents.isDestroyed()) rig.view.setVisible(false);
@@ -276,9 +278,10 @@ export class TabPresentation {
       return;
     }
     const cover = this.presentationWait;
-    if (cover === undefined || cover.tab.id !== tab.id) return;
-    cover.paint.restart();
-    cover.paint.request();
+    if (cover?.tab.id === tab.id) {
+      cover.paint.restart();
+      cover.paint.request();
+    } else if (tab.view !== undefined && frameFor(tab.view).ready) this.warms.get(tab)?.recapture();
   }
 
   /** Holds a view that has never painted off screen until it has a frame to show, or the wait gives up. */
@@ -356,7 +359,7 @@ export class TabPresentation {
 
   /** The Tab's view is going (discarded, found dead, or closed with its Tab): its first-paint watch goes with it, so nothing that view answers later places it again or reaches the Tab's next one. */
   endWatch(tab: Tab): void {
-    if (this.presentationWait?.tab === tab) this.dropCover();
+    if (this.presentationWait?.tab === tab) this.dropCover('replaced');
     const rig = this.watches.get(tab);
     this.dispatch({ type: 'view-discarded', tab });
     if (rig !== undefined) this.unwatch(rig);
@@ -573,7 +576,7 @@ export class TabPresentation {
       },
     });
     this.dispatch({ type: 'warm-started', tab: warmed, run });
-    this.warms.set(warmed, { stop: gate.cancel, pass });
+    this.warms.set(warmed, { stop: gate.cancel, pass, recapture: gate.recapture });
   }
 
   private memoryKb(): number {
@@ -592,7 +595,7 @@ export class TabPresentation {
     const generation = ++this.restoreGeneration;
     for (const id of ids) {
       const tab = this.book.tabById(id);
-      if (tab?.workspacePath === undefined || tab.warming === undefined || this.book.selectedId === id || tab.view === undefined || !frameFor(tab.view).drawable || tab.view.webContents.isDestroyed()) continue;
+      if (tab?.workspacePath === undefined || tab.warming === undefined || this.book.selectedId === id || tab.view === undefined || frameFor(tab.view).picture.kind === 'loading' || tab.view.webContents.isDestroyed()) continue;
       const contents = tab.view.webContents;
       try {
         const docId = knownCanvasDocId(tab.workspacePath);
@@ -601,7 +604,7 @@ export class TabPresentation {
         continue;
       }
       if (generation !== this.restoreGeneration) return;
-      if (this.window.quitting || this.window.window.isDestroyed() || this.book.tabById(id) !== tab || this.book.selectedId === id || tab.view?.webContents !== contents || contents.isDestroyed() || tab.warming === undefined || !frameFor(tab.view).drawable) continue;
+      if (this.window.quitting || this.window.window.isDestroyed() || this.book.tabById(id) !== tab || this.book.selectedId === id || tab.view?.webContents !== contents || contents.isDestroyed() || tab.warming === undefined || frameFor(tab.view).picture.kind === 'loading') continue;
       const baselineKb = this.memoryKb();
       if (!restoreWithinBudget(baselineKb, baselineKb)) return;
       this.restoring = { tab, contents, baselineKb };

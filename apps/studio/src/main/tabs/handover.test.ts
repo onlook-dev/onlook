@@ -473,6 +473,35 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     expect(a.tab.health).toBe('failed');
   });
 
+  it('retries a stalled presentation capture on a repeated press', async () => {
+    const { host, home, a } = await resizedWhileHidden();
+    host.activate(a.tab.id);
+    const captures = a.captures();
+    jest.advanceTimersByTime(1_000);
+    host.activate(a.tab.id);
+    expect(a.captures()).toBe(captures + 1);
+    expect(host.visibleId).toBe(home.tab.id);
+    await a.draw();
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(a.tab.health).toBeUndefined();
+  });
+
+  it('renews the presentation failure clock on navigation without moving handover', async () => {
+    const { host, a } = await resizedWhileHidden();
+    host.activate(a.tab.id);
+    const captures = a.captures();
+    jest.advanceTimersByTime(1_000);
+    a.navigate();
+    a.ready();
+    expect(a.captures()).toBe(captures + 1);
+    jest.advanceTimersByTime(3_000);
+    expect(host.visibleId).toBe(a.tab.id);
+    jest.advanceTimersByTime(11_999);
+    expect(a.tab.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(a.tab.health).toBe('failed');
+  });
+
   it('is sized to the window it comes back to, and waits for a frame at that size', async () => {
     const { host, home, a } = await resizedWhileHidden();
     expect(a.view.setBounds).toHaveBeenLastCalledWith(bodyOf(SHORT));
@@ -547,6 +576,22 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
 });
 
 describe('a Tab whose view is gone (ONL-3528)', () => {
+  it('keeps the selected Tab deadline when its view is replaced mid-wait', () => {
+    const { host, home, a } = switching();
+    host.activate(a.tab.id);
+    jest.advanceTimersByTime(1_000);
+    host.viewDiscarded(a.tab);
+    const replacement = tabWithView(a.tab.id, 825);
+    a.tab.view = replacement.view;
+    host.pieces.presentation.viewReplaced(a.tab);
+    jest.advanceTimersByTime(TAB_PRESENT_DEADLINE_MS - 1_001);
+    expect(host.visibleId).toBe(home.tab.id);
+    jest.advanceTimersByTime(1);
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(replacement.view.setVisible).toHaveBeenCalledWith(true);
+    expect(a.tab.health).toBeUndefined();
+  });
+
   it('waits for the view that replaces it to draw, keeping the screen in front of it', async () => {
     const { host, home, a, visit } = switching();
     await visit(a);

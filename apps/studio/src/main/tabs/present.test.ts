@@ -46,7 +46,7 @@ function hostShowingHome() {
   return { host, home, view, contents, pushSlots, paint: async (empty = false) => {
     paint({ isEmpty: () => empty });
     await Promise.resolve();
-  }, nextFrame: () => { frame = new Promise(resolve => { paint = resolve; }); } };
+  }, currentAnswer: () => paint, nextFrame: () => { frame = new Promise(resolve => { paint = resolve; }); } };
 }
 
 afterEach(() => jest.useRealTimers());
@@ -146,6 +146,53 @@ describe('restored projects keep the previous screen until their first paint', (
 });
 
 describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
+  it('keeps the original background turn deadline when resized captures never answer', () => {
+    const pending = hostShowingHome();
+    const { host, contents } = pending;
+    for (const id of ['restored-a', 'restored-b']) {
+      host.tabs.set(id, { id, workspacePath: `/fixture/${id}`, isWorking: false });
+      host.order.push(id);
+    }
+    host.armSpare();
+    jest.advanceTimersByTime(PREWARM_GAP_MS);
+    contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
+    jest.advanceTimersByTime(5_000);
+    pending.nextFrame();
+    host.pieces.presentation.viewsResized();
+    expect(contents.capturePage).toHaveBeenCalledTimes(2);
+    jest.advanceTimersByTime(PREWARM_READY_TIMEOUT_MS - 5_000 + PREWARM_GAP_MS - 1);
+    expect(host.newView).toHaveBeenCalledTimes(1);
+    expect(host.tabs.get('restored-a')?.health).toBeUndefined();
+    jest.advanceTimersByTime(1);
+    expect(host.newView).toHaveBeenCalledTimes(2);
+    expect(host.visibleId).toBe('home');
+    expect(host.tabs.get('restored-a')?.health).toBeUndefined();
+    host.window.emit('closed');
+  });
+
+  it('requests a fresh background frame on resize and rejects the old-size answer', async () => {
+    const pending = hostShowingHome();
+    const { host, contents, view } = pending;
+    host.tabs.set('restored', { id: 'restored', workspacePath: '/fixture/restored', isWorking: false });
+    host.order.push('restored');
+    host.armSpare();
+    jest.advanceTimersByTime(PREWARM_GAP_MS);
+    contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
+    const oldAnswer = pending.currentAnswer();
+    const first = contents.capturePage.mock.results[0]?.value;
+    pending.nextFrame();
+    host.pieces.presentation.viewsResized();
+    expect(contents.capturePage).toHaveBeenCalledTimes(2);
+    expect(contents.capturePage.mock.results[1]?.value).not.toBe(first);
+    oldAnswer({ isEmpty: () => false });
+    await Promise.resolve();
+    expect(frameFor(view as unknown as WebContentsView).drawable).toBe(false);
+    await pending.paint();
+    expect(frameFor(view as unknown as WebContentsView).drawable).toBe(true);
+    expect(host.visibleId).toBe('home');
+    host.window.emit('closed');
+  });
+
   it('builds a renderer in the background, off screen, without taking the spare', () => {
     const { host, home, view, contents } = hostShowingHome();
     const cold: { id: string; workspacePath: string; isWorking: boolean; view?: unknown; warming?: { phase: string } } = { id: 'restored', workspacePath: '/fixture/restored', isWorking: false };

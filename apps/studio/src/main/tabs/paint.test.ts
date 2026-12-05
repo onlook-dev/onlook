@@ -76,6 +76,18 @@ describe('a tab is uncovered only after a compositor frame', () => {
     }
   });
 
+  it('does not move the failure deadline when the system clock moves backward', () => {
+    jest.useFakeTimers();
+    const tab = fixture();
+    jest.advanceTimersByTime(10_000);
+    jest.setSystemTime(Date.now() - 60_000);
+    jest.advanceTimersByTime(4_999);
+    expect(tab.calls).toEqual([]);
+    jest.advanceTimersByTime(1);
+    expect(tab.calls).toEqual(['failed']);
+    tab.gate.cancel();
+  });
+
   it('invalidates old navigation captures but accepts a late frame after the watchdog', async () => {
     jest.useFakeTimers();
     for (const phase of ['navigation', 'timeout']) {

@@ -16,7 +16,7 @@ export interface FrameObservation {
   overdue?(): void;
 }
 
-export interface FrameLease extends TabPaintGate {
+export interface FrameLease extends Omit<TabPaintGate, 'deadline'> {
   giveUp(): void;
   renew(): void;
 }
@@ -41,7 +41,7 @@ type WaitPhase = { kind: 'idle' | 'disposed' } | Waiting;
 const ignore = (): void => {};
 const disposedLease: FrameLease = {
   request: ignore, presented: ignore, restart: ignore, recapture: ignore,
-  cancel: ignore, giveUp: ignore, renew: ignore, deadline: () => ignore,
+  cancel: ignore, giveUp: ignore, renew: ignore,
 };
 
 export class ViewFrameWait {
@@ -55,6 +55,7 @@ export class ViewFrameWait {
 
   ensure(purpose: Purpose, effects: FrameObservation): FrameLease {
     if (this.phase.kind === 'disposed' || this.view.webContents.isDestroyed()) return disposedLease;
+    if (purpose === 'presentation' && this.phase.kind === 'waiting') this.phase.observations.get('warm')?.lease.cancel();
     const operation = this.operation();
     const existing = operation.observations.get(purpose);
     if (existing !== undefined) return existing.lease;
@@ -82,7 +83,6 @@ export class ViewFrameWait {
         resetDeadline();
       },
       recapture: () => { if (current()) operation.gate.recapture(); },
-      deadline: (owner, timeoutMs, elapsed) => operation.gate.deadline(owner, timeoutMs, elapsed),
       cancel,
       giveUp: () => { if (current()) { effects.failed(); cancel(); } },
       renew: () => { if (current()) resetDeadline(); },

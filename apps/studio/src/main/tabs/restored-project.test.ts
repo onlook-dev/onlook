@@ -204,6 +204,15 @@ describe('restoration reads Electron process memory', () => {
 });
 
 describe('bounded background Project restoration', () => {
+  it('keeps a drawn shell eligible after a hidden resize', async () => {
+    const rig = restorationHost();
+    const restored = await savedTab(rig, 'resized');
+    frameFor(restored.view).dispatch('resized');
+    await rig.seam.restoreOne([restored.tab.id]);
+    expect(restored.contents.send).toHaveBeenCalledWith(IPC_EMIT.tabsAssigned, { ...restored.assignment, restoring: true });
+    expect(rig.memoryKb).toHaveBeenCalledTimes(1);
+  });
+
   it('admits only one primed Project, reuses its view, and never refills the budget', async () => {
     const rig = restorationHost();
     const first = await savedTab(rig, 'first');
