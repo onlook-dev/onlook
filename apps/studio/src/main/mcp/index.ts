@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { app } from 'electron';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { devSwitches } from '../env/dev-switches.js';
-import { userEnv } from '../env/shell-env.js';
+import { resolvedUserEnv, userEnv } from '../env/shell-env.js';
 import { flagOn } from '../flags/index.js';
 import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
@@ -72,5 +72,5 @@ export async function startOutsideAgentServer(): Promise<void> {
     logger.warn('mcp bridge missing from the build');
     return;
   }
-  await publishStdioBridge({ connectionFile, connection: running.connection, bridgeSource, env: userEnv });
+  await publishStdioBridge({ connectionFile, connection: running.connection, bridgeSource, env: userEnv, recoveredEnv: resolvedUserEnv });
 }
