@@ -4,7 +4,7 @@ import { IPC_SEND } from '@studio/events';
 import { setPageLifecycleState } from '../canvas/cdp.js';
 import { forgetCodeDirty, hasUnsavedCode } from '../code/dirty.js';
 import { captureError, recordNativeProcessCrash } from '../errors/index.js';
-import { onceView } from '../ipc/bridge.js';
+import { onceView, onView } from '../ipc/bridge.js';
 import { forgetTelemetryRenderer, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { abandonSetupForRenderer } from '../telemetry/setup-step.js';
 import { protectAppContents } from '../window/host.js';
@@ -14,6 +14,7 @@ import { installCoolingProof } from './cooling-proof.js';
 import { COOL_SWEEP_MS, createCooling, type Cooling } from './cooling.js';
 import { setTabFramesDiscarded } from './frames.js';
 import { frameFor } from './view-frame.js';
+import { frameOwnerFor, observeFrameOwner } from './frame-owner.js';
 import type { TabHealth } from './health.js';
 import { createTabIdle } from './idle.js';
 import { birthFacts, loadTab } from './load.js';
@@ -129,6 +130,7 @@ export class TabViewPool {
     // Sized before it loads whether or not it is attached, or it paints at 0×0 and reflows when it joins.
     view.setBounds(this.window.body);
     frameFor(view);
+    observeFrameOwner(view.webContents);
     if (attach) this.window.attach(view, 0);
     return view;
   }
@@ -169,6 +171,13 @@ export class TabViewPool {
     onceView(view.webContents, IPC_SEND.uiReady, () => {
       frameFor(view).dispatch('ready');
     });
+    const presented = onView(view.webContents, IPC_SEND.tabPresented, (_event, report) => {
+      if (!frameOwnerFor(view.webContents).accepts(report)) return;
+      if (this.spare.peek()?.view === view) frameFor(view).dispatch('drawn');
+      presented();
+      view.webContents.removeListener('destroyed', presented);
+    });
+    view.webContents.once('destroyed', presented);
     loadTab(view.webContents, birthFacts(id, 'parked'));
     return spare;
   }

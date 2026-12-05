@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND, WINDOW_BAR_HEIGHT } from '@studio/events';
 import type { TabHealth } from './health.js';
 import { CAPTURE_RETRY_MS, TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js';
-import { fromMainFrame, seatedTabs } from './test-support.js';
+import { fromMainFrame, reportPresented, seatedTabs } from './test-support.js';
 
 /** Two points on a slow renderer's clock: one inside the present deadline, one past it. */
 const SLOW_MS = 2_000;
@@ -35,7 +35,7 @@ function tabWithView(id: string, contentsId: number) {
     ready: (): void => { contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents)); },
     navigate: (): void => { contents.emit('did-start-navigation', {}, 'about:blank', false, true); },
     /** What the renderer sends two frames after its view is shown again. */
-    presented: (): void => { contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents)); },
+    presented: (): void => { reportPresented(contents); },
     /** Answers one capture, the latest by default; `nth` answers the one asked for at that point instead. */
     draw: async (nth = -1): Promise<void> => {
       arrivals.at(nth)?.({ isEmpty: () => false });

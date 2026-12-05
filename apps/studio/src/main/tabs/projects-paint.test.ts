@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND } from '@studio/events';
-import { fromMainFrame, seatedTabs } from './test-support.js';
+import { fromMainFrame, reportPresented, seatedTabs } from './test-support.js';
 import { frameFor } from './view-frame.js';
 import type { WebContentsView } from 'electron';
 
@@ -36,7 +36,7 @@ function projectsHost(visible = true, hasSpare = true) {
   return { host, view, contents, paint: async () => {
     paint({ isEmpty: () => false });
     await Promise.resolve();
-    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    reportPresented(contents);
   } };
 }
 
@@ -133,7 +133,7 @@ describe('Projects paints its own screen before replacing a running project (ONL
       expect(host.tabs.size).toBe(pendingTabCount);
       contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
       await pending.paint();
-      contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+      reportPresented(contents);
 
       expect(host.visibleId).toBe(homeId);
       expect(contents.capturePage).toHaveBeenCalledTimes(1);
@@ -166,7 +166,7 @@ describe('Projects paints its own screen before replacing a running project (ONL
     delete host.revealWhenPainted;
     const homeId = host.open();
     host.activate(project.id);
-    projectView.webContents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(projectView.webContents));
+    reportPresented(projectView.webContents);
     contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
     await pending.paint();
     expect(host.activeId).toBe(project.id);
@@ -175,7 +175,7 @@ describe('Projects paints its own screen before replacing a running project (ONL
     expect(view.setVisible).toHaveBeenLastCalledWith(false);
     host.activate(homeId);
     await pending.paint();
-    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    reportPresented(contents);
     expect(host.visibleId).toBe(homeId);
     expect(view.setVisible).toHaveBeenLastCalledWith(true);
     expect(projectView.setVisible).toHaveBeenLastCalledWith(false);

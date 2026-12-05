@@ -340,7 +340,7 @@ export const CHANNELS = {
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
     uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
     /** A revealed tab has drawn a fresh frame, so the one it replaced can go (ONL-2744). */
-    tabPresented: { name: 'tab:presented', from: TAB, request: none, tab: 'tabPresented' },
+    tabPresented: { name: 'tab:presented', from: TAB, request: one<number>(), tab: 'tabPresented' },
     tabFramesApplied: { name: 'tab:framesApplied', from: TAB, request: one<number>(), tab: 'tabFramesApplied' },
     /** Pushed on every clean-to-dirty transition: the idle sweep, a close and a quit all decide in main, and none can wait on a renderer that may already be gone (ONL-2563). */
     codeDirty: { name: 'code:dirty', from: TAB, request: one<CodeDirtyReport>(), tab: 'codeDirty' },
@@ -459,6 +459,7 @@ export const CHANNELS = {
     tabsChanged: { name: 'tabs:changed', payload: of<TabsState>(), tab: 'onTabsState', chrome: 'onTabsChanged' },
     tabFrames: { name: 'tab:frames', payload: of<{ discarded: boolean; request: number }>(), tab: 'onTabFrames' },
     tabOnScreen: { name: 'tab:onScreen', payload: of<TabPresenceFacts>(), tab: 'onTabOnScreen' },
+    tabFrameOwner: { name: 'tab:frameOwner', payload: of<number>(), tab: 'onTabFrameOwner' },
     tabsAssigned: { name: 'tabs:assigned', payload: of<TabAssignment>(), tab: 'onTabAssigned' },
     tabsDraftRequested: { name: 'tabs:draftRequested', payload: of<void>(), tab: 'onDraftRequested' },
     chromeSlotsChanged: { name: 'chrome:slotsChanged', payload: of<ChromeSlotsPush>(), chrome: 'onSlots' },

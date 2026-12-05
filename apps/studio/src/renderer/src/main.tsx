@@ -129,12 +129,3 @@ void Promise.all([loadInstrument(), fontsReady]).then(([instrument]) => {
     </StrictMode>,
   );
 });
-
-/* A developer instrument bypasses `Root`, so it reports `uiReady` here or its window waits out main's backstop. */
-const isDevInstrument =
-  chatFixture !== undefined ||
-  onboarding !== undefined ||
-  isProjects ||
-  isShowroom ||
-  isDiagnostics;
-if (isDevInstrument) studio().uiReady();

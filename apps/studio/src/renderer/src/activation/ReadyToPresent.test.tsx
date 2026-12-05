@@ -52,6 +52,7 @@ it('does not acknowledge or report interactive content while its account boundar
   let interactive = 0;
   installBridge({
     uiReady: () => { paintedWidths.push(container!.querySelector<HTMLElement>('aside')?.style.width ?? 'missing'); },
+    onTabFrameOwner: listener => { listener(0); return () => {}; },
     tabPresented: () => { presentedWidths.push(container!.querySelector<HTMLElement>('aside')?.style.width ?? 'missing'); },
     uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; },
   });
@@ -79,7 +80,7 @@ it('does not acknowledge or report interactive content while its account boundar
 it('acknowledges parked and committed screens but never the pending frame', async () => {
   let acknowledgements = 0;
   const phases: string[] = [];
-  installBridge({ uiReady: () => { acknowledgements += 1; }, uiInteractive: (phase) => { phases.push(phase); } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => { acknowledgements += 1; }, uiInteractive: (phase) => { phases.push(phase); } });
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -95,7 +96,7 @@ it('acknowledges parked and committed screens but never the pending frame', asyn
 
 it('never reports pending, parked or editor screens as interactive', async () => {
   let interactive = 0;
-  installBridge({ uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   for (const screen of ['pending', 'parked', 'editor'] as const) {
     await renderScreen(screen);
     expect(frames.size).toBe(screen === 'pending' ? 0 : 1);
@@ -107,7 +108,7 @@ it('never reports pending, parked or editor screens as interactive', async () =>
 for (const screen of ['projects', 'onboarding'] as const) {
   it(`reports committed ${screen} after a rendering opportunity without resending unchanged renders`, async () => {
     const reports: string[] = [];
-    installBridge({ uiReady: () => { reports.push('ready'); }, uiInteractive: (phase) => { if (phase === 'ready') reports.push('interactive'); }, tabPresented: () => { reports.push('presented'); } });
+    installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, uiReady: () => { reports.push('ready'); }, uiInteractive: (phase) => { if (phase === 'ready') reports.push('interactive'); }, tabPresented: () => { reports.push('presented'); } });
     await renderScreen(screen);
     expect(reports).toEqual(['ready']);
     expect(frames.size).toBe(2);
@@ -123,7 +124,7 @@ for (const screen of ['projects', 'onboarding'] as const) {
 
 it('cancels interactive reporting when the committed screen changes', async () => {
   let interactive = 0;
-  installBridge({ uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   await renderScreen('projects');
   const staleFrame = [...frames.values()][0]!;
   await renderScreen('parked');
@@ -134,7 +135,7 @@ it('cancels interactive reporting when the committed screen changes', async () =
 
 it('cancels interactive reporting on unmount even if the old frame callback runs', async () => {
   let interactive = 0;
-  installBridge({ uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
+  installBridge({ onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: () => {}, uiReady: () => {}, uiInteractive: (phase) => { if (phase === 'ready') interactive += 1; } });
   await renderScreen('onboarding');
   const staleFrame = [...frames.values()][0]!;
   await act(async () => { root!.unmount(); });

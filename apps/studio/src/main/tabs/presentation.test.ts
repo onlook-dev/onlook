@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND } from '@studio/events';
-import { fromMainFrame, seatedTabs } from './test-support.js';
+import { fromMainFrame, reportPresented, seatedTabs } from './test-support.js';
 import type { TabHealth } from './health.js';
 import { TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js';
 
@@ -60,7 +60,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     expect(tab.host.visibleId).toBe(tab.outgoing.id);
     await tab.paint();
     expect(tab.outgoing.view.setVisible).not.toHaveBeenCalledWith(false);
-    thirdContents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(thirdContents));
+    reportPresented(thirdContents);
     expect(tab.outgoing.view.setVisible).toHaveBeenCalledWith(false);
     expect(tab.host.visibleId).toBe(third.id);
     expect(jest.getTimerCount()).toBe(0);
@@ -124,7 +124,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
 
   it('accepts the renderer presentation without waiting for the fallback', () => {
     const tab = switchingTab();
-    tab.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(tab.contents));
+    reportPresented(tab.contents);
     jest.advanceTimersByTime(1500);
     expect(tab.outgoing.view.setVisible).toHaveBeenCalledTimes(1);
     expect(tab.contents.capturePage).toHaveBeenCalledTimes(1);
@@ -167,11 +167,11 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
     tab.host.pieces.presentation.dropCover();
     tab.host.activeId = tab.outgoing.id;
     tab.host.present();
-    tab.outgoing.view.webContents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(tab.outgoing.view.webContents));
+    reportPresented(tab.outgoing.view.webContents);
     tab.host.pieces.presentation.dropCover();
     tab.host.activeId = tab.incoming.id;
     tab.host.present();
-    tab.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(tab.contents));
+    reportPresented(tab.contents);
     expect(tab.incoming.health).toBeUndefined();
     expect(jest.getTimerCount()).toBe(0);
   });
@@ -179,7 +179,7 @@ describe('the outgoing tab covers an incoming tab until it presents (ONL-2807)',
   it('never clears a native failure just because an old frame presents', () => {
     const tab = switchingTab();
     Object.assign(tab.incoming, { health: 'failed' });
-    tab.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(tab.contents));
+    reportPresented(tab.contents);
     expect(tab.incoming.health).toBe('failed');
   });
 

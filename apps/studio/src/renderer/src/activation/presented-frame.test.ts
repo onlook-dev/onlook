@@ -17,7 +17,7 @@ beforeEach(() => {
   });
   const cancel = spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(frame => { callbacks.delete(frame); });
   presented.mockClear();
-  installBridge({ tabPresented: presented });
+  installBridge({ uiReady: () => {}, onTabFrameOwner: listener => { listener(0); return () => {}; }, tabPresented: presented });
   restore = () => { request.mockRestore(); cancel.mockRestore(); };
 });
 
@@ -68,4 +68,33 @@ it('cancels mid-flight and removes the visibility listener when its screen leave
   frame();
   expect(presented).not.toHaveBeenCalled();
   expect(callbacks.size).toBe(0);
+});
+
+it('cancels an outgoing document report on pagehide', () => {
+  stop = observePresentedFrame();
+  frame();
+  const stale = [...callbacks.values()][0]!;
+  window.dispatchEvent(new Event('pagehide'));
+  stale(16);
+  frame();
+  expect(presented).not.toHaveBeenCalled();
+  expect(callbacks.size).toBe(0);
+});
+
+it('waits for the main-issued document owner and retains it when a mounted screen returns', () => {
+  let receive!: (owner: number) => void;
+  installBridge({ uiReady: () => {}, onTabFrameOwner: listener => { receive = listener; return () => {}; }, tabPresented: presented });
+  stop = observePresentedFrame();
+  frame();
+  frame();
+  expect(presented).not.toHaveBeenCalled();
+  receive(2);
+  expect(presented).toHaveBeenLastCalledWith(2);
+  document.dispatchEvent(new Event('visibilitychange'));
+  frame();
+  frame();
+  expect(presented).toHaveBeenCalledTimes(2);
+  expect(presented).toHaveBeenLastCalledWith(2);
+  receive(1);
+  expect(presented).toHaveBeenCalledTimes(2);
 });

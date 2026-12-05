@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND } from '@studio/events';
-import { fromMainFrame, fromSubframe, seatedTabs } from './test-support.js';
+import { fromMainFrame, fromSubframe, reportPresented, seatedTabs } from './test-support.js';
 import { TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js';
 import { awaitsFirstPaint, isWatched, type FirstPaintPhase } from './presentation-machine.js';
 import { PREWARM_GAP_MS, PREWARM_READY_TIMEOUT_MS } from './prewarm.js';
@@ -46,7 +46,7 @@ function hostShowingHome() {
   return { host, home, view, contents, pushSlots, paint: async (empty = false) => {
     paint({ isEmpty: () => empty });
     await Promise.resolve();
-    if (!empty) contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    if (!empty) reportPresented(contents);
   }, currentAnswer: () => paint, nextFrame: () => { frame = new Promise(resolve => { paint = resolve; }); } };
 }
 
@@ -80,7 +80,7 @@ describe('a project created from the tab strip reaches the screen (ONL-3121)', (
     host.activate(id);
     expect(contents.capturePage).toHaveBeenCalledTimes(captures + 1);
     await pending.paint();
-    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    reportPresented(contents);
 
     expect(host.visibleId).toBe(id);
     expect(pending.view.setVisible).toHaveBeenLastCalledWith(true);
@@ -139,7 +139,7 @@ describe('restored projects keep the previous screen until their first paint', (
       contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents));
       for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
       expect(host.visibleId).toBe(home.id);
-      contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+      reportPresented(contents);
       expect(host.visibleId).toBe(selectedId);
       expect(host.tabs.get(selectedId)?.firstPaint).toBeUndefined();
       expect(jest.getTimerCount()).toBe(0);
@@ -578,10 +578,10 @@ describe('a Tab is rebuilt while its old view is still closing', () => {
   });
 
   it('a Tab cooled under its watch and pressed onto a painted spare is revealed as any warm Tab, carrying nothing from the view it lost', () => {
-    const { host, tab, view, home } = watchedOldView();
+    const { host, tab, view } = watchedOldView();
     host.teardown(tab.id);
     expect(tab.view).toBeUndefined();
-    frameFor(view as unknown as WebContentsView).dispatch('ready');
+    frameFor(view as unknown as WebContentsView).dispatch('drawn');
     host.spare.take.mockReturnValueOnce({ id: 'tab-9', view });
 
     host.activate(tab.id);
@@ -589,9 +589,8 @@ describe('a Tab is rebuilt while its old view is still closing', () => {
     const moved = host.tabs.get('tab-9');
     expect(moved.view).toBe(view);
     expect(moved.firstPaint).toBeUndefined();
-    expect(host.visibleId).toBe(home.id);
-    jest.advanceTimersByTime(FORMER_COVER_HOLD_MS);
-    view.webContents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(view.webContents));
+    expect(host.visibleId).toBe('tab-9');
+    reportPresented(view.webContents);
     expect(host.visibleId).toBe('tab-9');
     host.window.emit('closed');
   });

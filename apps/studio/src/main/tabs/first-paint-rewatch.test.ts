@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND } from '@studio/events';
 import { TAB_FIRST_PAINT_TIMEOUT_MS } from './paint.js';
-import { fromMainFrame, seatedTabs } from './test-support.js';
+import { fromMainFrame, reportPresented, seatedTabs } from './test-support.js';
 
 function watchedView(id: number) {
   let paint!: (image: { isEmpty(): boolean }) => void;
@@ -11,7 +11,7 @@ function watchedView(id: number) {
   const view = { webContents: contents, setVisible: mock() };
   return { view, contents, paint: async () => {
     paint({ isEmpty: () => false });
-    contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+    reportPresented(contents);
     await Promise.resolve();
   } };
 }
