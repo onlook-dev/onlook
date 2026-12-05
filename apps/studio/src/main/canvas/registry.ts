@@ -19,9 +19,12 @@ export function canvasDocIdFor(worktreePath: string): CanvasDocId {
   const key = normalizePath(worktreePath);
   const existing = domain.read().documents[key];
   if (existing !== undefined) return existing;
-  const minted: CanvasDocId = randomUUID();
-  domain.update((state) => ({ documents: { ...state.documents, [key]: minted } }));
-  return minted;
+  let docId: CanvasDocId = randomUUID();
+  domain.update((state) => {
+    docId = state.documents[key] ?? docId;
+    return { documents: { ...state.documents, [key]: docId } };
+  });
+  return docId;
 }
 
 /** Never mints: asking about a project is not opening it. */

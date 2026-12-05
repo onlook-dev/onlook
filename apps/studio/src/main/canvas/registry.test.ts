@@ -1,9 +1,10 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import type { CanvasDoc, CanvasDocId } from '@studio/events';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
+import * as stateFiles from '../state/file.js';
 import { canvasDir, canvasDocPath, createFsDocumentStore } from './fs-backend.js';
 import {
   canvasDocIdFor,
@@ -30,6 +31,27 @@ const fixtureDoc = (): CanvasDoc =>
   ) as CanvasDoc;
 
 describe('the canvas registry — minting, proven first', () => {
+  it('keeps a saved Canvas association when a failed read recovers before an update', () => {
+    const root = useOwnWorkspaceRoot('read-recovery');
+    const worktree = join(root, 'repo', 'project');
+    const bystander = join(root, 'repo', 'bystander');
+    const savedId = canvasDocIdFor(worktree);
+    const bystanderId = canvasDocIdFor(bystander);
+    const path = join(root, 'canvas-registry.json');
+    const bytes = readFileSync(path, 'utf8');
+    resetCanvasRegistryCache();
+    const read = spyOn(stateFiles, 'readStateFile').mockImplementationOnce(() => {
+      throw Object.assign(new Error('read unavailable'), { code: 'EIO' });
+    });
+    try {
+      expect(canvasDocIdFor(worktree)).toBe(savedId);
+      expect(canvasDocIdFor(bystander)).toBe(bystanderId);
+      expect(readFileSync(path, 'utf8')).toBe(bytes);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it('mints a doc id for an unknown worktree once, and answers it stably across calls and a cache drop', () => {
     const root = useOwnWorkspaceRoot('mint');
     const worktree = join(root, 'github-com-fixture-alpha', 'teal-skylark');
