@@ -1,6 +1,6 @@
 import type { Owned, Tab } from './tab.js';
 
-/** `held` and `waiting` are off screen; `loading` was handed over past the present deadline and is still watched (ONL-3121). */
+/** `held` and `waiting` are off screen; `loading` was handed over past the present deadline and is still watched (ONL-3121, ONL-3528). */
 export type FirstPaintPhase =
   | { readonly kind: 'held' }
   | { readonly kind: 'waiting' | 'loading'; readonly run: number; readonly ready: boolean };
@@ -10,13 +10,14 @@ export type FramePhase =
   | { readonly kind: 'drawn' }
   | { readonly kind: 'resized' };
 
+/** A restored Tab's background warm: `loading` is building, `ready` has reported `ui:ready`, `primed` has a frame, so the press that picks it waits for nothing. `turn` is the prewarm queue's, handed on once (ONL-3153). */
 export interface WarmPhase {
   readonly phase: 'loading' | 'ready' | 'primed';
   readonly run: number;
   readonly turn: 'held' | 'passed';
 }
 
-/** `covering`: the outgoing view is over the incoming Tab. `settling`: the incoming Tab is what the user sees, and its frame is still watched. */
+/** `covering`: the outgoing view is over the incoming Tab. `settling`: the incoming Tab is what the user sees, and its frame is still watched (ONL-3121, ONL-3528). */
 export type CoverPhase =
   | { readonly kind: 'none' }
   | { readonly kind: 'covering' | 'settling'; readonly tabId: string; readonly run: number };
@@ -52,6 +53,7 @@ export type FailureEvent = { type: 'paint-failed' | 'paint-recovered'; tab: Tab 
 
 export type PresentationEvent = FirstPaintEvent | FrameEvent | CoverEvent | DeadlineEvent | ShownEvent | WarmEvent | FailureEvent;
 
+/** `moved` and `stayed` were taken; `stale` answered for a run no longer in force and `refused` is not a step this phase can take, and both are dropped and reported. */
 export type Verdict = 'moved' | 'stayed' | 'stale' | 'refused';
 
 export interface PresentationRefusal {

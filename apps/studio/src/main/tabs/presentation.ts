@@ -161,6 +161,12 @@ export class TabPresentation {
     this.dispatch({ type: 'deadline-cleared' });
   }
 
+  /** The view a handover has to take the screen from. */
+  private shownView(): WebContentsView | undefined {
+    const shown = this.machine.shown;
+    return shown === undefined ? undefined : this.book.tabById(shown)?.view;
+  }
+
   /** Past the deadline the Tab the user picked beats the Tab they did not, drawn or not; its paint wait keeps watching, so it reports `failed` at its own timeout and no sooner (ONL-3121, ONL-3528). */
   private handOverPicked(tabId: string): void {
     const tab = this.book.tabById(tabId);
@@ -172,8 +178,7 @@ export class TabPresentation {
     const cover = this.machine.cover;
     if (cover.kind !== 'none' && cover.tabId === tab.id) this.dispatch({ type: 'cover-handed-over' });
     else this.dropCover();
-    const shown = this.machine.shown;
-    const outgoing = shown === undefined ? undefined : this.book.tabById(shown)?.view;
+    const outgoing = this.shownView();
     this.showPrepared(tab, outgoing, outgoing?.webContents);
     // The `place` that would have scheduled the spare never ran.
     if (watched) this.views.scheduleSpare();
@@ -308,8 +313,26 @@ export class TabPresentation {
   /** Every view was just resized; one that was off screen holds its frame at the old size until it draws again (ONL-3528). */
   viewsResized(): void {
     for (const tab of this.book.everyTab()) {
-      if (tab.id !== this.machine.shown) this.dispatch({ type: 'frame-resized', tab });
+      if (tab.id === this.machine.shown) continue;
+      this.dispatch({ type: 'frame-resized', tab });
+      this.recapture(tab);
     }
+  }
+
+  /** A capture asked for before the resize answers with a frame of the size it was asked at, so the wait in force asks again (ONL-3528). */
+  private recapture(tab: Tab): void {
+    const rig = this.watches.get(tab);
+    const phase = tab.firstPaint;
+    if (rig !== undefined) {
+      if (phase === undefined || phase.kind === 'held' || !phase.ready || phase.run !== rig.run) return;
+      rig.paint.restart();
+      rig.paint.request();
+      return;
+    }
+    const cover = this.coverRig;
+    if (cover === undefined || cover.tab.id !== tab.id) return;
+    cover.paint.restart();
+    if (this.dispatch({ type: 'cover-frame-due', run: cover.run }) !== 'stale') cover.paint.request();
   }
 
   /** Holds a view that has never painted off screen until it has a frame to show, or the wait gives up. */
@@ -384,8 +407,7 @@ export class TabPresentation {
       rig.view.setVisible(false);
       return;
     }
-    const shown = this.machine.shown;
-    const outgoing = shown === undefined ? undefined : this.book.tabById(shown)?.view;
+    const outgoing = this.shownView();
     this.showPrepared(rig.tab, outgoing, outgoing?.webContents);
   }
 

@@ -16,10 +16,10 @@ const SHORT = 700;
 const bodyOf = (height: number): Electron.Rectangle => ({ x: 0, y: WINDOW_BAR_HEIGHT, width: WIDTH, height: height - WINDOW_BAR_HEIGHT });
 
 function tabWithView(id: string, contentsId: number) {
-  let arrive: ((image: { isEmpty(): boolean }) => void) | undefined;
+  const arrivals: ((image: { isEmpty(): boolean }) => void)[] = [];
   const contents = Object.assign(new EventEmitter(), {
     id: contentsId, ipc: new EventEmitter(), isDestroyed: () => false,
-    capturePage: mock(() => new Promise<{ isEmpty(): boolean }>((resolve) => { arrive = resolve; })),
+    capturePage: mock(() => new Promise<{ isEmpty(): boolean }>((resolve) => { arrivals.push(resolve); })),
   });
   const view = { webContents: contents, setVisible: mock(), setBounds: mock() };
   const tab = { id, isWorking: false, view, health: undefined as TabHealth | undefined };
@@ -27,9 +27,9 @@ function tabWithView(id: string, contentsId: number) {
     tab, view, contents,
     captures: (): number => contents.capturePage.mock.calls.length,
     ready: (): void => { contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(contents)); },
-    draw: async (): Promise<void> => {
-      arrive?.({ isEmpty: () => false });
-      arrive = undefined;
+    /** Answers one capture, the latest by default; `nth` answers the one asked for at that point instead. */
+    draw: async (nth = -1): Promise<void> => {
+      arrivals.at(nth)?.({ isEmpty: () => false });
       await Promise.resolve();
     },
   };
@@ -232,6 +232,25 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     expect(host.visibleId).toBe(a.tab.id);
   });
 
+  it('does not take the frame it asked for before the resize', async () => {
+    const { host, home, a, resizeWindow } = await resizedWhileHidden();
+    host.activate(a.tab.id);
+    const asked = a.captures();
+    expect(host.visibleId).toBe(home.tab.id);
+
+    resizeWindow(TALL);
+    await a.draw(asked - 1);
+
+    expect(host.visibleId).toBe(home.tab.id);
+    expect(a.captures()).toBe(asked + 1);
+    expect(a.tab.health).toBeUndefined();
+
+    await a.draw();
+
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(a.view.setBounds).toHaveBeenLastCalledWith(bodyOf(TALL));
+  });
+
   it('leaves the Tab that was on screen through the resize nothing to wait for', async () => {
     const { host, home, a } = await resizedWhileHidden();
     host.activate(a.tab.id);
@@ -243,6 +262,27 @@ describe('a Tab resized while it was off screen (ONL-3528)', () => {
     expect(host.visibleId).toBe(home.tab.id);
     expect(home.captures()).toBe(captures);
     expect(jest.getTimerCount()).toBe(0);
+  });
+});
+
+describe('a Tab whose view is gone (ONL-3528)', () => {
+  it('waits for the view that replaces it to draw, keeping the screen in front of it', async () => {
+    const { host, home, a, visit } = switching();
+    await visit(a);
+    await visit(home);
+
+    host.viewDiscarded(a.tab);
+    const captures = a.captures();
+
+    host.activate(a.tab.id);
+
+    expect(host.visibleId).toBe(home.tab.id);
+    expect(a.captures()).toBe(captures + 1);
+
+    await a.draw();
+
+    expect(host.visibleId).toBe(a.tab.id);
+    expect(a.tab.health).toBeUndefined();
   });
 });
 

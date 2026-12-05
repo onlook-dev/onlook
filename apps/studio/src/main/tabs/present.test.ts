@@ -7,9 +7,10 @@ import { awaitsFirstPaint, isWatched, type FirstPaintPhase } from './presentatio
 import { PREWARM_GAP_MS, PREWARM_READY_TIMEOUT_MS } from './prewarm.js';
 import { ClosedTabs } from './reopen.js';
 
-const COVER_HOLD_MS = 50;
-const COVER_GROUND_MS = 1_000;
-const PRESENT_CAPTURE_DELAY_MS = 150;
+/** The delays the cover used to wait out. No product timer holds them any more (ONL-3528). */
+const FORMER_COVER_HOLD_MS = 50;
+const FORMER_COVER_GROUND_MS = 1_000;
+const FORMER_CAPTURE_DELAY_MS = 150;
 
 function hostShowingHome() {
   jest.useFakeTimers();
@@ -263,9 +264,9 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     host.activate(cold.id);
 
     // Nothing is drawn yet, so two frames would uncover an empty view — the surface that was rejected.
-    jest.advanceTimersByTime(COVER_HOLD_MS);
+    jest.advanceTimersByTime(FORMER_COVER_HOLD_MS);
     expect(host.visibleId).toBe('home');
-    jest.advanceTimersByTime(PRESENT_CAPTURE_DELAY_MS);
+    jest.advanceTimersByTime(FORMER_CAPTURE_DELAY_MS);
     expect(contents.capturePage).toHaveBeenCalled();
     await pending.paint();
 
@@ -282,7 +283,7 @@ describe('a launch warms the tabs it restored cold (ONL-3153)', () => {
     jest.advanceTimersByTime(PREWARM_GAP_MS);
 
     host.activate(cold.id);
-    jest.advanceTimersByTime(COVER_GROUND_MS);
+    jest.advanceTimersByTime(FORMER_COVER_GROUND_MS);
 
     expect(host.visibleId).toBe('home');
     expect(host.presenting).toBeDefined();
@@ -534,7 +535,7 @@ describe('a Tab is rebuilt while its old view is still closing', () => {
     expect(moved.view).toBe(view);
     expect(moved.firstPaint).toBeUndefined();
     expect(host.visibleId).toBe(home.id);
-    jest.advanceTimersByTime(COVER_HOLD_MS);
+    jest.advanceTimersByTime(FORMER_COVER_HOLD_MS);
     view.webContents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(view.webContents));
     expect(host.visibleId).toBe('tab-9');
     host.window.emit('closed');
