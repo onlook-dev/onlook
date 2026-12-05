@@ -23,7 +23,7 @@ export function landingFacts(landing: CreateLanding | undefined, create: Project
 
 /** The chat's canvas: none once the import landed, and the latest card waits with an import still waiting on its Frame. */
 export function useSetupCanvas(): SetupCanvas | undefined {
-  const ports = useCanvasStore(useShallow((state) => liveFramePorts(state.nodes)));
+  const ports = useCanvasStore(useShallow((state) => liveFramePorts(state.nodes, state.serverEntries)));
   const open = useWorkspaceStore((state) => state.workspace);
   const create = ownCreateState(useProjectCreateStore((state) => state.state), open);
   const landed = useProjectCreateStore((state) => create !== null && state.landing?.record === create);
@@ -41,7 +41,7 @@ export function connectSetupLanding(): () => void {
     if (create === null || (create.kind !== 'live' && create.kind !== 'failed') || landing?.record === create) return;
     const open = useWorkspaceStore.getState().workspace;
     const snapshot = selectProjectSetupSnapshot(useProjectSetupStore.getState());
-    const canvas = { liveFramePorts: liveFramePorts(useCanvasStore.getState().nodes) };
+    const canvas = { liveFramePorts: liveFramePorts(useCanvasStore.getState().nodes, useCanvasStore.getState().serverEntries) };
     if (projectSetupProgress(open, { create, snapshot, canvas })?.state === 'up') noteLanding(create, snapshot?.failure ?? null);
   };
   const stops = [useProjectCreateStore, useCanvasStore, useProjectSetupStore, useWorkspaceStore].map((store) => store.subscribe(check));
@@ -63,7 +63,7 @@ export function useImportSetupProgress(): ImportSetupProgress | null {
   const create = usePaintedCreateState();
   const turn = useSetupTurnStore((state) => state.turn);
   const snapshot = useProjectSetupStore(selectProjectSetupSnapshot);
-  const ports = useCanvasStore(useShallow((state) => liveFramePorts(state.nodes)));
+  const ports = useCanvasStore(useShallow((state) => liveFramePorts(state.nodes, state.serverEntries)));
   const canvas = useMemo(() => ({ liveFramePorts: ports }), [ports]);
   const landing = useProjectCreateStore((state) => state.landing);
   return projectSetupProgress(open, { create, snapshot, canvas, ...landingFacts(landing, create), ...(turn === undefined ? {} : { turn }) });

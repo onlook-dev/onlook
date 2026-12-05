@@ -11,6 +11,32 @@ afterAll(cleanupTempFixtures);
 const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'sleep 10', port: 48001 }] };
 
 describe('setup runner failures and state', () => {
+  it('persists and validates the preview URL independently of the process port', async () => {
+    const project = makeDirWithFiles({});
+    const root = makeDirWithFiles({});
+    const state = createSetupState(() => root);
+    const reports: Array<{ port: number; previewUrl: string | undefined }> = [];
+    const service = createProjectSetupService({
+      state, env: async () => process.env,
+      probe: async () => true, identify: async () => ({ pid: process.pid, cwd: project }),
+      report: async (_cwd, _folder, port, _signal, previewUrl) => { reports.push({ port, previewUrl }); },
+    });
+    try {
+      expect(service.save(project, definition, null).ok).toBe(true);
+      expect(service.setPreviewUrl(project, 'web', 'file:///etc/passwd').ok).toBe(false);
+      expect(service.setPreviewUrl(project, 'missing', 'https://my-app.localhost').ok).toBe(false);
+      const url = 'https://my-app.localhost/preview?q=1';
+      expect(service.setPreviewUrl(project, 'web', url).ok).toBe(true);
+      expect(createSetupState(() => root).read(project).saved?.definition.servers[0]).toMatchObject({ port: 48001, previewUrl: url });
+      expect(service.setPreviewUrl(project, 'web', '').ok).toBe(true);
+      expect(service.read(project).saved?.definition.servers[0]?.previewUrl).toBeUndefined();
+      expect(service.setPreviewUrl(project, 'web', url).ok).toBe(true);
+      expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+      expect(reports).toEqual([{ port: 48001, previewUrl: url }]);
+      expect(service.setPreviewUrl(project, 'web', '').ok).toBe(false);
+    } finally { await service.dispose(); }
+  });
+
   it('finishes a superseded stop after the project is forgotten without reading its registration again', async () => {
     const project = makeDirWithFiles({});
     const root = makeDirWithFiles({});

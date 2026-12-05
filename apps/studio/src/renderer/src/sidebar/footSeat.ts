@@ -360,7 +360,7 @@ export function useFootSeat(): FootSeatView {
   const wasPromptShown = usePromptTipStore((state) => path !== null && promptTipWasShown(state, path));
   const isPromptEnded = usePromptTipStore((state) => path !== null && promptTipEnded(state, path));
   const isPromptDue = usePromptTipStore((state) => path !== null && state.due === path);
-  const isAppLive = useCanvasStore((state) => liveFramePorts(state.nodes).length > 0);
+  const isAppLive = useCanvasStore((state) => liveFramePorts(state.nodes, state.serverEntries).length > 0);
   const tipMoment = useTipMomentStore((state) => (path === null ? undefined : state.moments[path]));
   const moment = momentGate(tipMoment, early.everyProject);
   const input: FootInput = {

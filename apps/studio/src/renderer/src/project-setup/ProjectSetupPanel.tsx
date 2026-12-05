@@ -1,17 +1,19 @@
-import { canRedoProjectSetup, projectSetupAskKind, type ProjectSetupAskKind, type ProjectSetupFailure, type ProjectSetupSnapshot } from '@studio/events';
+import { canRedoProjectSetup, normalizePreviewUrl, projectSetupAskKind, type ProjectSetupAskKind, type ProjectSetupFailure, type ProjectSetupSnapshot } from '@studio/events';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { Divider } from '@astryxdesign/core/Divider';
 import { CodeBlock } from '@astryxdesign/core/CodeBlock';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import { Token } from '@astryxdesign/core/Token';
 import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
+import { useState } from 'react';
 import { StatusDot } from '../chrome/StatusDot.js';
 import { STATUS_DOT_SIZE } from '../chrome/tabs/geometry.js';
 import { t, type StringKey } from '@studio/i18n';
-import { setupFailure, setupHeader, setupSteps, type SetupHeader, type SetupStep } from './state.js';
-import type { AskState } from './store.js';
+import { canEditPreviewUrl, setupFailure, setupHeader, setupSteps, type SetupHeader, type SetupStep } from './state.js';
+import type { AskState, PreviewUrlSaveState } from './store.js';
 
 const ASK: Record<ProjectSetupAskKind | 'redo', { label: StringKey; status: Record<Exclude<AskState, 'idle'>, StringKey> }> = {
   redo: {
@@ -119,6 +121,41 @@ export interface ProjectSetupPanelProps {
   readFailed?: boolean;
   ask?: AskState;
   onAsk: () => void;
+  isServerLive?: boolean;
+  previewUrlSave?: PreviewUrlSaveState;
+  onSavePreviewUrl?: (serverId: string, previewUrl: string) => void;
+  onEditPreviewUrl?: (serverId: string) => void;
+}
+
+function PreviewUrlField({ serverId, savedUrl, editable, save, onSave, onEdit }: {
+  serverId: string;
+  savedUrl: string;
+  editable: boolean;
+  save: PreviewUrlSaveState;
+  onSave: (serverId: string, previewUrl: string) => void;
+  onEdit?: (serverId: string) => void;
+}): React.JSX.Element {
+  const [draft, setDraft] = useState(savedUrl);
+  const unchanged = (draft.trim() === '' ? '' : normalizePreviewUrl(draft)) === savedUrl;
+  const disabled = !editable || save.kind === 'saving';
+  const submit = (): void => {
+    if (!disabled && !unchanged) onSave(serverId, draft.trim());
+  };
+  const saving = save.kind === 'saving' && save.serverId === serverId;
+  return <VStack gap={2} style={{ minWidth: 0 }} data-testid={`project-setup-preview-${serverId}`}>
+    <TextInput label={t('projectSetup.previewUrl.label', { name: serverId })}
+      value={draft} isDisabled={disabled} onChange={(value) => { setDraft(value); onEdit?.(serverId); }}
+      onEnter={submit} data-testid={`project-setup-preview-input-${serverId}`} />
+    <Text size="xsm" color="secondary">{t('projectSetup.previewUrl.hint')}</Text>
+    {!editable ? <Text size="xsm" color="secondary">{t('projectSetup.previewUrl.stopped')}</Text> : null}
+    <HStack hAlign="end" gap={2}>
+      <Button label={t(saving ? 'projectSetup.previewUrl.saving' : 'projectSetup.previewUrl.save')}
+        variant="secondary" isDisabled={disabled || unchanged} onClick={submit}
+        data-testid={`project-setup-preview-save-${serverId}`} />
+    </HStack>
+    {save.kind === 'failed' && save.serverId === serverId ? <Text size="sm" role="alert"
+      style={{ overflowWrap: 'anywhere', color: 'var(--color-text-orange)' }}>{save.reason}</Text> : null}
+  </VStack>;
 }
 
 /** Global settings' geometry, restated: features do not import each other. */
@@ -144,7 +181,8 @@ function StatusRow({ header, actions }: { header: SetupHeader; actions: React.Re
 }
 
 /** Running and stopping belong to the canvas run control; this section is the setup script alone. */
-export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', onAsk }: ProjectSetupPanelProps): React.JSX.Element {
+export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', isServerLive = false, onAsk,
+  previewUrlSave = { kind: 'idle' }, onSavePreviewUrl, onEditPreviewUrl }: ProjectSetupPanelProps): React.JSX.Element {
   const header = setupHeader(snapshot, readFailed);
   const steps = snapshot === null ? [] : setupSteps(snapshot);
   const install = snapshot?.saved?.definition.install;
@@ -173,6 +211,10 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', o
       {step.server === undefined ? null : <Text type="supporting" style={{ overflowWrap: 'anywhere' }}>
         {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
       </Text>}
+      {step.server === undefined || onSavePreviewUrl === undefined ? null : <PreviewUrlField
+        key={step.server.previewUrl ?? ''} serverId={step.id} savedUrl={step.server.previewUrl ?? ''}
+        editable={canEditPreviewUrl(snapshot, isServerLive)} save={previewUrlSave}
+        onSave={onSavePreviewUrl} {...(onEditPreviewUrl === undefined ? {} : { onEdit: onEditPreviewUrl })} />}
     </VStack>);
   }
   if (failure !== null) rows.push(<div key="failure" style={ROW}><FailureBlock failure={failure} /></div>);

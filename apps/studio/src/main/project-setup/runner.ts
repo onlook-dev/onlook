@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
+import { normalizePreviewUrl, type ProjectSetupAction, type ProjectSetupFailure, type ProjectSetupResult, type ProjectSetupSnapshot, type ServerOwnership, type VersionedProjectSetup } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { userEnv } from '../env/shell-env.js';
@@ -78,7 +78,7 @@ export interface ProjectSetupDeps {
   installationChecked?: (cwd: string, reused: boolean) => void;
   diagnostics?: (cwd: string, measurement: Partial<PreviewDiagnostics>, reset?: boolean) => void;
   serverExited?: (cwd: string) => void;
-  report: (cwd: string, folder: string, port: number, signal: AbortSignal) => Promise<void>;
+  report: (cwd: string, folder: string, port: number, signal: AbortSignal, previewUrl?: string, previousPreviewUrl?: string) => Promise<void>;
   movePort?: (cwd: string, from: number, to: number, signal: AbortSignal) => Promise<() => Promise<void>>;
   installTimeoutMs?: number;
   readyTimeoutMs?: number;
@@ -316,6 +316,10 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       const shellPath = (deps.shell ?? setupShell)(cwd, env);
       if (shellPath === undefined) throw new Error(t('projectSetup.failure.shellMissing'));
       let requested = version.definition.servers.filter((server) => ids === undefined || ids.includes(server.id));
+      const reportServer = (server: Server, folder: string) => {
+        const previous = store.read(cwd).verified?.definition.servers.find((saved) => saved.id === server.id)?.previewUrl;
+        return untilAborted(deps.report(cwd, folder, server.port, controller.signal, server.previewUrl, previous), controller.signal);
+      };
       const requestedHandles = new Map<string, ProcessHandle>();
       const requestedEndpoints = new Map<string, ReconnectedEndpoint>();
       if (requested.length === 0 || ids?.some((id) => !version.definition.servers.some((server) => server.id === id))) throw new Error(t('projectSetup.failure.unknownServer'));
@@ -391,7 +395,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (ownership === 'unknown') { failureReason = 'listener_unseen'; throw new Error(t('projectSetup.failure.listenerUnseen', { port: server.port })); }
           if (ownership !== 'ours') { failureReason = 'listener_foreign'; throw new Error(t('projectSetup.failure.unverifiedListener')); }
           check();
-          if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+          if (moves.length === 0) await reportServer(server, folder);
           check();
           if (existing.exit || existing.error) fail('start', command, existing.error ?? t('projectSetup.failure.earlyExit'), existing);
           requestedHandles.set(server.id, existing);
@@ -424,7 +428,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (remembered) endpoints.delete(remembered);
           endpoints.add(endpoint);
           requestedEndpoints.set(server.id, endpoint);
-          if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+          if (moves.length === 0) await reportServer(server, folder);
           check();
           continue;
         }
@@ -455,7 +459,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         }
         if (!ready) fail('ready', command, t('projectSetup.failure.readinessTimeout'), handle, 'readiness_timeout');
         check();
-        if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+        if (moves.length === 0) await reportServer(server, folder);
         check();
         if (handle.exit || handle.error) fail('start', command, handle.error ?? t('projectSetup.failure.earlyExit'), handle);
         requestedHandles.set(server.id, handle);
@@ -508,7 +512,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           command = server.start.replaceAll('{{port}}', String(server.port));
           stage = 'ready';
           const folder = containedPath(cwd, server.cwd);
-          await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
+          await reportServer(server, folder);
           check();
           const endpoint = requestedEndpoints.get(server.id);
           const identity = await identityOf(server.port, folder, controller.signal);
@@ -725,6 +729,33 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         const saved = versionDefinition(definition);
         validatePaths(cwd, saved.definition);
         store.write(cwd, { ...record, saved });
+        deps.changed?.(cwd, read(cwd));
+        return result(cwd);
+      } catch (error) { return result(cwd, error instanceof Error ? error.message : String(error)); }
+    },
+    setPreviewUrl(cwd: string, serverId: string, previewUrl: string): ProjectSetupResult {
+      allowed(cwd);
+      cwd = store.key(cwd);
+      const record = store.read(cwd);
+      const saved = record.saved;
+      if (!saved?.definition.servers.some((server) => server.id === serverId)) return result(cwd, t('projectSetup.failure.unknownServer'));
+      const phase = phases.get(cwd);
+      if (phase?.state === 'running' || phase?.state === 'stopping' || pendingRun(phase) !== undefined ||
+        [...handles.get(cwd) ?? []].some(groupAlive) || (reconnected.get(cwd)?.size ?? 0) > 0) {
+        return result(cwd, t('projectSetup.failure.changedSetup'));
+      }
+      const normalized = previewUrl.trim() === '' ? undefined : normalizePreviewUrl(previewUrl);
+      if (normalized === null) return result(cwd, t('projectSetup.previewUrl.invalid'));
+      try {
+        const definition = versionDefinition({
+          ...saved.definition,
+          servers: saved.definition.servers.map((server) => {
+            if (server.id !== serverId) return server;
+            const { previewUrl: _previous, ...rest } = server;
+            return normalized === undefined ? rest : { ...rest, previewUrl: normalized };
+          }),
+        });
+        store.write(cwd, { ...record, saved: definition });
         deps.changed?.(cwd, read(cwd));
         return result(cwd);
       } catch (error) { return result(cwd, error instanceof Error ? error.message : String(error)); }
