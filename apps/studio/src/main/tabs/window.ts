@@ -13,7 +13,7 @@ import { trackWorkActivity } from '../background-work/window.js';
 import { hasOnlookSession } from '../cloud/access.js';
 import { diagnosticsArguments } from '../diagnostics/gate.js';
 import { isMac } from '../env/platform.js';
-import { rememberWindow, restoreWindowOptions, wasMaximized } from '../window/bounds.js';
+import { presentWindow, rememberWindow, restoreWindowOptions } from '../window/bounds.js';
 import { protectAppContents } from '../window/host.js';
 import { appViewPreferences } from '../window/preferences.js';
 import { DRAWS_CAPTION_BUTTONS, captionButtonsFor } from './caption-buttons.js';
@@ -99,8 +99,14 @@ export class TabWindow {
       this.events.focusChanged(false);
       repaintBand();
     });
-    this.window.on('enter-full-screen', repaintBand);
-    this.window.on('leave-full-screen', repaintBand);
+    this.window.on('enter-full-screen', () => {
+      repaintBand();
+      this.remember();
+    });
+    this.window.on('leave-full-screen', () => {
+      repaintBand();
+      this.remember();
+    });
     this.chrome.webContents.on('did-finish-load', () => pushFocus(this.window.isFocused()));
     restOnNewDocument(this.chrome.webContents, () => this.expand({ kind: 'band' }));
 
@@ -155,10 +161,11 @@ export class TabWindow {
   }
 
   private remember(): void {
-    if (this.window.isDestroyed()) return;
+    if (this.window.isDestroyed() || this.isQuitting || this.closePhase !== 'open') return;
     rememberWindow({
       bounds: this.window.getNormalBounds(),
       isMaximized: this.window.isMaximized(),
+      isFullScreen: this.window.isFullScreen(),
     });
   }
 
@@ -231,7 +238,6 @@ export class TabWindow {
   }
 
   show(): void {
-    if (wasMaximized()) this.window.maximize();
-    this.window.show();
+    presentWindow(this.window);
   }
 }
