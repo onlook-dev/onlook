@@ -2,6 +2,16 @@ import { composeTabs, type TabPieces, type TabSeams } from './compose.js';
 import { TabHost } from './host.js';
 import type { PresentationMachine, PresentationRefusal } from './presentation-machine.js';
 import { TabWindow } from './window.js';
+import { IPC_SEND } from '@studio/events';
+import type { WebContents } from 'electron';
+import { frameOwnerFor } from './frame-owner.js';
+
+export function reportPresented(contents: { ipc: { emit(channel: string, ...args: unknown[]): unknown } }): void {
+  const event = fromMainFrame(contents);
+  const owner = frameOwnerFor(contents as WebContents);
+  owner.loaded();
+  contents.ipc.emit(IPC_SEND.tabPresented, event, owner.request());
+}
 
 /** The event a view's own main frame sends, as the door's view guard reads it. */
 export function fromMainFrame<T extends object>(contents: T): { sender: T; senderFrame: object } {

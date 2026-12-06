@@ -1,6 +1,5 @@
 import { EventEmitter } from 'node:events';
 import { describe, expect, it, jest, mock, spyOn } from 'bun:test';
-import { IPC_SEND } from '@studio/events';
 import type { WebContentsView } from 'electron';
 import { TabBook } from './book.js';
 import { composeTabs } from './compose.js';
@@ -10,7 +9,7 @@ import {
   type DeadlinePhase, type FirstPaintPhase, type FrameEvent, type PresentationEvent, type PresentationRefusal, type Verdict, type WarmPhase,
 } from './presentation-machine.js';
 import type { Tab } from './tab.js';
-import { fromMainFrame, seatedTabs } from './test-support.js';
+import { reportPresented, seatedTabs } from './test-support.js';
 import { TabWindow } from './window.js';
 import { frameFor } from './view-frame.js';
 
@@ -214,7 +213,7 @@ describe('presentation reconciles the selected view with the screen', () => {
           if (event === 'capture' || event === 'late-answer') {
             answer({ isEmpty: () => false });
             await Promise.resolve();
-          } else if (event === 'presented') contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(contents));
+          } else if (event === 'presented') reportPresented(contents);
           else if (event === 'repeat') host.present();
           expect(host.visibleId).toBe(event === 'leave' || event === 'late-answer' ? home.id
             : event === 'repeat' && state === 'waiting' ? home.id : incoming.id);

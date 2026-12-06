@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, describe, expect, it, jest, mock } from 'bun:test';
 import { IPC_SEND } from '@studio/events';
-import { fromMainFrame, fromSubframe, seatedTabs } from './test-support.js';
+import { fromMainFrame, fromSubframe, reportPresented, seatedTabs } from './test-support.js';
 import { TAB_FIRST_PAINT_TIMEOUT_MS, TAB_PAINT_TIMEOUT_MS, TAB_PRESENT_DEADLINE_MS } from './paint.js';
 import type { TabHealth } from './health.js';
 import { awaitsFirstPaint, type FirstPaintPhase } from './presentation-machine.js';
@@ -49,9 +49,10 @@ function pendingReveal(waitForFirstPaint = true) {
   // A reveal puts the tab on screen; a mock that skips that leaves the host permanently mid-presentation.
   reveal.mockImplementation((shown: { id: string }) => { host.visibleId = shown.id; });
   if (waitForFirstPaint) host.revealWhenPainted(tab, view);
-  return { host, tab, view, contents, attach, reveal, schedule, windowDestroyed, paint: async (empty = false) => {
+  return { host, tab, view, contents, attach, reveal, schedule, windowDestroyed, paint: async (empty = false, presented = true) => {
     paint({ isEmpty: () => empty });
     await Promise.resolve();
+    if (!empty && presented) reportPresented(contents);
   }, nextFrame: () => {
     const previous = paint;
     frame = new Promise(resolve => { paint = resolve; });
@@ -182,7 +183,7 @@ describe('selecting a tab left before its first paint', () => {
     expect(host.visibleId).toBe(projects.id);
     expect(awaitsFirstPaint(incoming.tab)).toBe(true);
     await incoming.paint();
-    incoming.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(incoming.contents));
+    reportPresented(incoming.contents);
 
     expect(host.visibleId).toBe(incoming.tab.id);
     expect(pushSlots).toHaveBeenLastCalledWith({ tabId: incoming.tab.id, slots: { showFolder: true } });
@@ -203,7 +204,7 @@ describe('selecting a tab left before its first paint', () => {
     expect(incoming.contents.capturePage).toHaveBeenCalledTimes(captures + 1);
     expect(host.visibleId).toBe(projects.id);
     await incoming.paint();
-    incoming.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(incoming.contents));
+    reportPresented(incoming.contents);
 
     expect(host.visibleId).toBe(incoming.tab.id);
     expect(awaitsFirstPaint(incoming.tab)).toBe(false);
@@ -284,7 +285,7 @@ describe('a Tab the strip already highlights (ONL-3121)', () => {
     host.activate(incoming.tab.id);
     expect(incoming.contents.capturePage).toHaveBeenCalledTimes(captures + 1);
     await incoming.paint();
-    incoming.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(incoming.contents));
+    reportPresented(incoming.contents);
 
     expect(host.visibleId).toBe(incoming.tab.id);
     expect(pushSlots).toHaveBeenLastCalledWith({ tabId: incoming.tab.id, slots: { showFolder: true } });
@@ -432,7 +433,7 @@ describe('a Tab reveal survives its outgoing cover closing (ONL-3044)', () => {
       expect(pending.outgoing.contents.isDestroyed()).toBe(true);
 
       if (completion === 'presented') {
-        expect(() => pending.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(pending.contents))).not.toThrow();
+        expect(() => reportPresented(pending.contents)).not.toThrow();
       } else {
         pending.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(pending.contents));
         await pending.paint();
@@ -452,8 +453,8 @@ describe('a Tab reveal survives its outgoing cover closing (ONL-3044)', () => {
 
   it('hides a surviving outgoing cover exactly once', () => {
     const pending = coveredReveal();
-    pending.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(pending.contents));
-    pending.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(pending.contents));
+    reportPresented(pending.contents);
+    reportPresented(pending.contents);
     expect(pending.outgoing.view.setVisible).toHaveBeenCalledTimes(1);
     expect(pending.outgoing.view.setVisible).toHaveBeenCalledWith(false);
     expect(pending.host.visibleId).toBe(pending.tab.id);
@@ -464,7 +465,7 @@ describe('a Tab reveal survives its outgoing cover closing (ONL-3044)', () => {
     const pending = coveredReveal();
     pending.host.destroyView(pending.outgoing.view);
     pending.host.dropCover();
-    pending.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(pending.contents));
+    reportPresented(pending.contents);
     expect(pending.view.setVisible).toHaveBeenLastCalledWith(false);
     expect(pending.host.visibleId).toBe(pending.outgoing.tab.id);
     expect(pending.host.cover).toBeUndefined();
@@ -589,7 +590,7 @@ describe('a pending Tab reveal owns its paint and listeners (ONL-2738, ONL-2807)
     jest.advanceTimersByTime(TAB_FIRST_PAINT_TIMEOUT_MS);
     pending.host.reload(pending.tab.id);
     expect(pending.contents.reload).toHaveBeenCalledTimes(1);
-    await pending.paint();
+    await pending.paint(false, false);
     expect(pending.reveal).not.toHaveBeenCalled();
     expect(pending.tab.health).toBe('failed');
     pending.nextFrame();
@@ -621,7 +622,7 @@ describe('a view listener takes only its view\'s own main frame', () => {
     pending.contents.ipc.emit(IPC_SEND.tabPresented, fromSubframe(pending.contents));
     expect(pending.host.cover).toBeDefined();
     expect(pending.host.visibleId).toBe('outgoing');
-    pending.contents.ipc.emit(IPC_SEND.tabPresented, fromMainFrame(pending.contents));
+    reportPresented(pending.contents);
     expect(pending.host.cover).toBeUndefined();
     expect(pending.host.visibleId).toBe(pending.tab.id);
     pending.host.window.emit('closed');

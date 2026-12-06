@@ -24,6 +24,7 @@ import { studio } from './bridge.js';
 import { useAgentStore } from './agent/store.js';
 import { useCanvasStore } from './canvas/store.js';
 import { frameFlowNodes } from './canvas/model.js';
+import { observePresentedFrame } from './activation/presented-frame.js';
 
 // Module scope, not React context: this has to run before the first render.
 installRendererErrorHooks('tab');
@@ -32,11 +33,6 @@ registerStudioIcons();
 trackInputModality();
 trackTooltipWarmth();
 installTabFrames();
-// Two frames after the tab is shown again, it has drawn at its current widths; main then drops the view covering it (ONL-2744).
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
-  requestAnimationFrame(() => requestAnimationFrame(() => studio().tabPresented()));
-});
 log('renderer').info('tab view mounted');
 
 const container = document.getElementById('root');
@@ -97,6 +93,7 @@ async function loadInstrument(): Promise<React.JSX.Element | undefined> {
 }
 
 function InstrumentReady(): null {
+  useEffect(observePresentedFrame, []);
   useEffect(() => {
     studio().uiInteractive('loading');
     let frameId: number | null = requestAnimationFrame(() => {
@@ -132,12 +129,3 @@ void Promise.all([loadInstrument(), fontsReady]).then(([instrument]) => {
     </StrictMode>,
   );
 });
-
-/* A developer instrument bypasses `Root`, so it reports `uiReady` here or its window waits out main's backstop. */
-const isDevInstrument =
-  chatFixture !== undefined ||
-  onboarding !== undefined ||
-  isProjects ||
-  isShowroom ||
-  isDiagnostics;
-if (isDevInstrument) studio().uiReady();

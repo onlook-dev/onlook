@@ -2,6 +2,7 @@ import type { BaseWindow, WebContentsView } from 'electron';
 import { IPC_SEND } from '@studio/events';
 import { onView } from '../ipc/bridge.js';
 import { createTabPaintGate, type TabCaptureResult, type TabPaintGate } from './paint.js';
+import { frameOwnerFor } from './frame-owner.js';
 
 type Purpose = 'first' | 'presentation' | 'warm';
 
@@ -56,7 +57,7 @@ export class ViewFrameWait {
   ensure(purpose: Purpose, effects: FrameObservation): FrameLease {
     if (this.phase.kind === 'disposed' || this.view.webContents.isDestroyed()) return disposedLease;
     if (purpose === 'presentation' && this.phase.kind === 'waiting') this.phase.observations.get('warm')?.lease.cancel();
-    const operation = this.operation();
+    const operation = this.operation(purpose);
     const existing = operation.observations.get(purpose);
     if (existing !== undefined) return existing.lease;
     const current = (): boolean => this.phase === operation && operation.observations.get(purpose) === observation;
@@ -94,12 +95,14 @@ export class ViewFrameWait {
     return lease;
   }
 
-  private operation(): Waiting {
+  private operation(purpose: Purpose): Waiting {
     if (this.phase.kind === 'waiting') return this.phase;
     const contents = this.view.webContents;
+    const owner = frameOwnerFor(contents);
     const observations = new Map<Purpose, Observation>();
     const gate = createTabPaintGate({
       contents,
+      completion: purpose === 'first' ? 'renderer' : 'capture',
       timeoutMs: null,
       failed: () => {},
       captured: this.captured,
@@ -115,11 +118,11 @@ export class ViewFrameWait {
       if (this.phase !== operation) return;
       for (const observation of [...observations.values()]) observation.effects.ready?.();
     });
-    const presented = onView(contents, IPC_SEND.tabPresented, () => {
-      if (this.phase === operation && observations.has('presentation')) gate.presented();
+    const presented = onView(contents, IPC_SEND.tabPresented, (_event, report) => {
+      if (this.phase === operation && owner.accepts(report)) gate.presented();
     });
-    const navigating = (_event: unknown, _url: string, _isInPlace: boolean, isMainFrame: boolean): void => {
-      if (!isMainFrame || this.phase !== operation) return;
+    const navigating = (_event: unknown, _url: string, isInPlace: boolean, isMainFrame: boolean): void => {
+      if (!isMainFrame || isInPlace || this.phase !== operation) return;
       for (const observation of [...observations.values()]) {
         if (observation.purpose === 'warm') continue;
         observation.lease.restart();

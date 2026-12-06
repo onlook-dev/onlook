@@ -9,7 +9,7 @@ import { SPARE_IDLE_MS } from './spare.js';
 import { TAB_FIRST_PAINT_TIMEOUT_MS } from './paint.js';
 import { SlotBook } from './slot-book.js';
 import type { Tab } from './tab.js';
-import { fromMainFrame, fromSubframe } from './test-support.js';
+import { fromMainFrame, fromSubframe, reportPresented } from './test-support.js';
 import { TabViewPool, type ViewPoolPort } from './view-pool.js';
 import type { TabWindow } from './window.js';
 import { frameFor } from './view-frame.js';
@@ -611,14 +611,19 @@ describe('the spare view', () => {
     expect(made.bounds.at(-1)).toEqual(body);
   });
 
-  it('counts as painted once its own main frame reports ready, never on a subframe\'s word', () => {
+  it('keeps a parked spare unpainted until promotion even when it acknowledges readiness', () => {
     const { pool, made } = withSpare();
     made.contents.ipc.emit(IPC_SEND.uiReady, fromSubframe(made.contents));
     made.contents.ipc.emit(IPC_SEND.uiReady, fromMainFrame(made.contents));
+    expect(frameFor(made.view).ready).toBe(true);
+    expect(frameFor(made.view).drawable).toBe(false);
+    made.contents.ipc.emit(IPC_SEND.tabPresented, fromSubframe(made.contents), 0);
+    expect(frameFor(made.view).drawable).toBe(false);
+    reportPresented(made.contents);
     const spare = pool.takeSpare();
     expect(spare).toBeDefined();
-    expect(frameFor(spare!.view).ready).toBe(true);
     expect(frameFor(spare!.view).drawable).toBe(false);
+    expect(made.contents.ipc.listenerCount(IPC_SEND.tabPresented)).toBe(0);
     expect(pool.takeSpare()).toBeUndefined();
   });
 
