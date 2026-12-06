@@ -1,4 +1,4 @@
-import { isBrowserNode, matchServerPort, normalizeDevUrl, type CanvasDoc, type CanvasNodeId, type ServerEntryState } from '@studio/events';
+import { isBrowserNode, matchServerPort, normalizeDevUrl, urlOrigin, type CanvasDoc, type CanvasNodeId, type ServerEntryState } from '@studio/events';
 import type { StateCreator } from 'zustand';
 import { shallow } from 'zustand/shallow';
 import { composable, recomposed } from '../compose.js';
@@ -215,11 +215,16 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
 
   followServerPort: (port) => {
     const frames = frameFlowNodes(get().nodes);
-    // `unreachable` alone: it is terminal, and widening to `loading` doubles the navigation (ONL-1868).
+    // Never interrupt a load (ONL-1868). A custom proxy can serve an error page while the app is stopped,
+    // so even a live guest at its configured origin needs to reload when the server becomes ready.
     for (const frame of frames) {
-      if (!isAtLocalPort(framePointedUrl(frame.data), port)) continue;
-      if (frame.data.health === 'unreachable') {
-        get().retargetFrame(framePointedUrl(frame.data), frame.id);
+      const url = framePointedUrl(frame.data);
+      const match = matchServerPort(get().serverEntries, url);
+      if (match === undefined ? !isAtLocalPort(url, port) : match.port.port !== port) continue;
+      const preview = match?.port.previewUrl;
+      const custom = preview !== undefined && urlOrigin(preview) === urlOrigin(url);
+      if (frame.data.health === 'unreachable' || (custom && frame.data.health === 'live')) {
+        get().retargetFrame(url, frame.id);
       }
     }
   },

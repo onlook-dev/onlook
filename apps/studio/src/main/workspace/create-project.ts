@@ -12,6 +12,8 @@ import { creationWorkspace } from '@studio/events';
 import type { WebContents } from 'electron';
 import {
   IPC_EMIT,
+  displayUrl,
+  MAX_CANVAS_OPS_PER_REQUEST,
   isBrowserNode,
   localPort,
   originForPort,
@@ -47,7 +49,7 @@ import { createCancelToken, type CancelToken } from './cancel.js';
 import { RUNNING_BOUND_MS } from './create-blank.js';
 import { completeCopiedRegistration } from './copy.js';
 import { completeDuplicateRegistration, fabricateDuplicate, planDuplicate, rollbackDuplicate } from './duplicate.js';
-import { drainCopiedFrameRebinds } from '../canvas/duplicate.js';
+import { drainCanvasOps, drainCopiedFrameRebinds, duplicateFrameRebindOps } from '../canvas/duplicate.js';
 import { detectionContextFor, type DetectionOutcome } from './detect.js';
 import {
   fabricateFromPlan,
@@ -64,6 +66,7 @@ import {
   awaitStartOutcome,
   type FirstFrameAnswer,
   type FirstFramePlacer,
+  type PreviewFrameAddress,
   type ProjectOpenOutcome,
   type StartOutcome,
 } from './setup-signals.js';
@@ -99,7 +102,7 @@ export interface ProjectCreateDeps {
   awaitOpen(cwd: string, token: CancelToken): Promise<ProjectOpenOutcome>;
   awaitStart(cwd: string, token: CancelToken, place: FirstFramePlacer): Promise<StartOutcome>;
   sendStartIntent(cwd: string, context: string | undefined): Promise<boolean>;
-  authorFrame(cwd: string, port: number, signal?: AbortSignal): Promise<FirstFrameAnswer>;
+  authorFrame(cwd: string, port: number, signal?: AbortSignal, preview?: PreviewFrameAddress): Promise<FirstFrameAnswer>;
   awaitRunning(cwd: string, port: number, boundMs: number): Promise<AwaitRunningOutcome>;
   runningBoundMs?: number;
   emit(state: ProjectCreateState | null): void;
@@ -265,7 +268,7 @@ export async function createProject(
   if (opened === 'canceled' || token.canceled) return settle({ kind: 'canceled' });
   if (opened === 'timed-out') return fail('starting', t('project.create.detail.neverOpened'), context, 'timeout');
   if ((await deps.awaitIdle(cwd, token)) === 'canceled') return settle({ kind: 'canceled' });
-  const placeFor: FirstFramePlacer = (port, signal) => deps.authorFrame(cwd, port, signal);
+  const placeFor: FirstFramePlacer = (port, signal, preview) => deps.authorFrame(cwd, port, signal, preview);
   let outcome = deps.awaitStart(cwd, token, placeFor);
   let sent: boolean;
   try {
@@ -597,7 +600,9 @@ observeCreationRunning((workspacePath) => projectCreations.isRunningFor(workspac
 export async function placeFirstFrame(
   apply: (resolve: (doc: CanvasDoc) => CanvasOp[] | { reason: string }) => Promise<CanvasAuthorResult>,
   port: number,
+  preview?: PreviewFrameAddress,
 ): Promise<FirstFrameAnswer> {
+  if (preview !== undefined) return placePreviewFrame(apply, port, preview);
   let shown: BrowserNode | undefined;
   const result = await drainCopiedFrameRebinds(apply, port, (doc, rebound) => {
     if (rebound.length > 0) return rebound;
@@ -613,6 +618,34 @@ export async function placeFirstFrame(
   return node === undefined || !isBrowserNode(node)
     ? { kind: 'not-placed', reason: 'the frame did not land' }
     : { kind: 'placed', node };
+}
+
+async function placePreviewFrame(
+  apply: Parameters<typeof placeFirstFrame>[0],
+  port: number,
+  preview: PreviewFrameAddress,
+): Promise<FirstFrameAnswer> {
+  const destination = preview.url ?? new URL(originForPort(port)).href;
+  let shown: BrowserNode | undefined;
+  const result = await drainCanvasOps(apply, (doc) => {
+    const pending = duplicateFrameRebindOps(doc, port);
+    if (pending.length > 0) return pending;
+    const ops: CanvasOp[] = [];
+    const frames = Object.values(doc.nodes).filter(isBrowserNode);
+    shown = frames.find((node) => node.content.homeUrl === destination || (preview.url === undefined && localPort(node.content.homeUrl) === port));
+    for (const frame of frames) {
+      const home = frame.content.homeUrl;
+      if (home === destination || (!preview.previous.includes(home) && (preview.url === undefined || localPort(home) !== port))) continue;
+      const rename = frame.name === displayUrl(home);
+      if (ops.length + (rename ? 2 : 1) > MAX_CANVAS_OPS_PER_REQUEST) break;
+      ops.push({ type: 'set-home-url', id: frame.id, homeUrl: destination });
+      if (rename) ops.push({ type: 'rename', id: frame.id, name: displayUrl(destination) });
+    }
+    if (ops.length > 0) return ops;
+    return shown === undefined ? resolveCreateFrameOps(doc, { url: destination }) : [];
+  });
+  if (!result.ok) return { kind: 'not-placed', reason: result.reason };
+  return shown === undefined ? { kind: 'not-placed', reason: 'the frame did not land' } : { kind: result.entries.some(({ op }) => op.type === 'create' || op.type === 'set-home-url') ? 'placed' : 'already-shown', node: shown };
 }
 
 // `workspace:created` goes to the owning view alone: a view that hears it adopts the project as its identity (ONL-2252).
@@ -665,8 +698,8 @@ export function appProjectCreateDeps(
     awaitStart: awaitStartOutcome,
     sendStartIntent: (cwd, context) =>
       takeStartIntentForProof(cwd, context) ? Promise.resolve(true) : sendStudioPrompt(cwd, startPrompt([], { pendingFrame: flagOn('frame-covers') }), context),
-    authorFrame: async (cwd, port, signal) => {
-      const frame = await placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal?.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), port);
+    authorFrame: async (cwd, port, signal, preview) => {
+      const frame = await placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal?.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), port, preview);
       if (frame.kind === 'not-placed') logger.warn('first frame declined', { reason: frame.reason });
       return frame;
     },

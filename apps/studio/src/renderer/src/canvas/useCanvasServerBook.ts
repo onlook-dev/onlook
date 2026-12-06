@@ -13,14 +13,15 @@ export function newlyLiveServerPorts(
   }
   const live: number[] = [];
   for (const entry of current) {
-    const previousMeasuredByPort = new Map<number, ServerEntryState['ports'][number]['measured']>();
+    const previousMeasuredByPort = new Map<number, ServerEntryState['ports'][number]>();
     for (const port of previousByEntryId.get(entry.entryId)?.ports ?? []) {
       if (!previousMeasuredByPort.has(port.port)) {
-        previousMeasuredByPort.set(port.port, port.measured);
+        previousMeasuredByPort.set(port.port, port);
       }
     }
     for (const port of entry.ports) {
-      if (port.measured === 'live' && previousMeasuredByPort.get(port.port) !== 'live') {
+      const prior = previousMeasuredByPort.get(port.port);
+      if (port.measured === 'live' && (prior?.measured !== 'live' || prior.previewUrl !== port.previewUrl)) {
         live.push(port.port);
       }
     }

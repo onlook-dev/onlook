@@ -30,7 +30,7 @@ function initialize(): void {
       host: serverHost,
       telemetryProperties: resolveWorkspaceTelemetryProperties,
       noteReport: noteSetupReport,
-      placeFrame: (cwd, port, signal) => placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), port),
+      placeFrame: (cwd, port, signal, preview) => placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), port, preview),
       failure: (kind, reason) => {
         switch (kind) {
           case 'hostUnavailable': return t('projectSetup.failure.hostUnavailable');
@@ -109,5 +109,16 @@ export function registerProjectSetup(): void {
   });
   // The handlers look the sender up again: they also refuse a Project the registry no longer holds.
   handle(IPC_INVOKE.projectSetupRead, (_project, _request, event) => handlers.read(event.sender.id), () => { throw new Error(noProject()); });
+  handle(IPC_INVOKE.projectSetupSetPreviewUrl, (_project, request, event) => {
+    const cwd = workspaceOf(event.sender.id);
+    if (!cwd || !registeredProject(cwd)) throw new Error(noProject());
+    if (typeof request?.serverId !== 'string' || typeof request?.previewUrl !== 'string') throw new Error(t('projectSetup.failure.invalidServer'));
+    const service = projectSetupService();
+    const before = service.read(cwd).saved?.definition.servers.find((server) => server.id === request.serverId)?.previewUrl;
+    const result = service.setPreviewUrl(cwd, request.serverId, request.previewUrl);
+    const after = result.snapshot.saved?.definition.servers.find((server) => server.id === request.serverId)?.previewUrl;
+    if (result.ok && before !== after) capture('project_setup_preview_url_changed', { ...resolveWorkspaceTelemetryProperties(cwd), configured: after !== undefined });
+    return result;
+  }, () => { throw new Error(noProject()); });
   handle(IPC_INVOKE.projectSetupAsk, (_project, _request, event) => handlers.ask(event.sender.id), () => ({ ok: false, reason: 'no-project' }));
 }

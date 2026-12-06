@@ -10,6 +10,7 @@ export type PortListener = NonNullable<ServerPortState['listener']>;
 
 interface BookPort {
   port: number;
+  previewUrl?: string;
   measured: ServerPortMeasurement;
   everLive: boolean;
   listener?: PortListener;
@@ -163,6 +164,17 @@ export function moveServerEntryPort(
     ports: entry.ports.map((p) =>
       p.port === move.from ? { port: move.to, measured: 'unverified', everLive: false } : p,
     ),
+  }));
+}
+
+export function setServerPreviewUrl(worktreePath: string, entryId: string, port: number, previewUrl: string | undefined): void {
+  mutate(worktreePath, entryId, (entry) => ({
+    ...entry,
+    ports: entry.ports.map((claim) => {
+      if (claim.port !== port) return claim;
+      const { previewUrl: _previous, ...rest } = claim;
+      return previewUrl === undefined ? rest : { ...rest, previewUrl };
+    }),
   }));
 }
 

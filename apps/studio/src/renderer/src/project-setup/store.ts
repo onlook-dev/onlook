@@ -1,11 +1,18 @@
 import { create } from 'zustand';
-import { canRedoProjectSetup, projectSetupAskKind, type ProjectSetupSnapshot, type StudioBridge } from '@studio/events';
-import { useServerStore } from '../server/store.js';
+import { canRedoProjectSetup, normalizePreviewUrl, projectSetupAskKind, type ProjectSetupSnapshot, type StudioBridge } from '@studio/events';
+import { hasLiveEntry, useServerStore } from '../server/store.js';
 import { runFeedback } from '../server/runFeedbackStore.js';
 import { sessionCovered, useWorkspaceStore } from '../workspace/store.js';
 import { studio } from '../bridge.js';
+import { t } from '@studio/i18n';
+import { canEditPreviewUrl } from './state.js';
 
 export type AskState = 'idle' | 'sending' | 'sent' | 'busy' | 'unavailable';
+
+export type PreviewUrlSaveState =
+  | { kind: 'idle' }
+  | { kind: 'saving'; serverId: string }
+  | { kind: 'failed'; serverId: string; reason: string };
 
 export type SnapshotRead =
   | { kind: 'unloaded' }
@@ -16,15 +23,21 @@ export type SnapshotRead =
 interface ProjectSetupStore {
   read: SnapshotRead;
   ask: AskState;
+  previewUrlSave: PreviewUrlSaveState;
 }
 
 export const useProjectSetupStore = create<ProjectSetupStore>()(() => ({
   read: { kind: 'unloaded' },
   ask: 'idle',
+  previewUrlSave: { kind: 'idle' },
 }));
 
 export function selectProjectSetupSnapshot(state: ProjectSetupStore): ProjectSetupSnapshot | null {
   return state.read.kind === 'ready' ? state.read.snapshot : null;
+}
+
+export function useProjectSetupServerLive(): boolean {
+  return useServerStore((state) => hasLiveEntry(state.entries));
 }
 
 export function selectProjectSetupReadFailed(state: ProjectSetupStore): boolean {
@@ -41,7 +54,47 @@ function askKey(snapshot: ProjectSetupSnapshot | null): string {
 export function resetProjectSetup(): void {
   generation += 1;
   runFeedback.reset();
-  useProjectSetupStore.setState({ read: { kind: 'unloaded' }, ask: 'idle' });
+  useProjectSetupStore.setState({ read: { kind: 'unloaded' }, ask: 'idle', previewUrlSave: { kind: 'idle' } });
+}
+
+export function clearPreviewUrlError(serverId: string): void {
+  const { previewUrlSave } = useProjectSetupStore.getState();
+  if (previewUrlSave.kind === 'failed' && previewUrlSave.serverId === serverId) {
+    useProjectSetupStore.setState({ previewUrlSave: { kind: 'idle' } });
+  }
+}
+
+export async function saveProjectSetupPreviewUrl(
+  serverId: string, previewUrl: string,
+  bridge: Pick<StudioBridge, 'projectSetupSetPreviewUrl'> = studio(),
+): Promise<void> {
+  const state = useProjectSetupStore.getState();
+  const snapshot = selectProjectSetupSnapshot(state);
+  const server = snapshot?.saved?.definition.servers.find((candidate) => candidate.id === serverId);
+  if (!canEditPreviewUrl(snapshot, hasLiveEntry(useServerStore.getState().entries)) || server === undefined || state.previewUrlSave.kind === 'saving') return;
+  const value = previewUrl.trim() === '' ? '' : normalizePreviewUrl(previewUrl);
+  if (value === null) {
+    useProjectSetupStore.setState({ previewUrlSave: { kind: 'failed', serverId, reason: t('projectSetup.previewUrl.invalid') } });
+    return;
+  }
+  if (value === (server.previewUrl ?? '')) return;
+  const token = generation;
+  useProjectSetupStore.setState({ previewUrlSave: { kind: 'saving', serverId } });
+  try {
+    const result = await bridge.projectSetupSetPreviewUrl({ serverId, previewUrl: value });
+    if (token !== generation) return;
+    const current = useProjectSetupStore.getState();
+    const next = current.read === state.read ? result.snapshot : selectProjectSetupSnapshot(current);
+    useProjectSetupStore.setState({
+      ...(current.read === state.read ? { read: { kind: 'ready', snapshot: result.snapshot } as const } : {}),
+      ...(askKey(snapshot) === askKey(next) ? {} : { ask: 'idle' as const }),
+      previewUrlSave: result.ok ? { kind: 'idle' } : { kind: 'failed', serverId, reason: result.reason },
+    });
+  } catch {
+    if (token === generation) {
+      useProjectSetupStore.setState({ previewUrlSave: { kind: 'failed', serverId, reason: t('projectSetup.previewUrl.saveFailed') } });
+    }
+  }
 }
 
 export async function askProjectSetup(
