@@ -2,8 +2,10 @@ import { strict as assert } from 'node:assert';
 import type { ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { afterEach, test } from 'node:test';
+import { t } from '@studio/i18n';
 import { canonicalPath, setCanonicalPathMapper, workspaceHash } from '../lib/canonical-path.js';
-import { startChild } from './child.js';
+import { runChildOutput, startChild } from './child.js';
+import { runCli } from './cli.js';
 import { runGit, USER_GIT_CONFIG } from './git.js';
 import { checkWslTools } from './wsl-tools.js';
 import { rememberWslEnvironment, WSL_EXEC_SCRIPT, wslEnvironment, wslLaunch, wslProject, wslStop, wslWorktreePath } from './wsl.js';
@@ -19,9 +21,9 @@ afterEach(() => {
   else process.env['STUDIO_FLAGS'] = flags;
 });
 
-test('WSL routing is opt-in and leaves ordinary Windows projects on the host', () => {
+test('WSL routing is enabled by default and leaves ordinary Windows projects on the host', () => {
   delete process.env['STUDIO_FLAGS'];
-  assert.equal(wslProject(folder, 'win32'), undefined);
+  assert.deepEqual(wslProject(folder, 'win32'), project);
   process.env['STUDIO_FLAGS'] = '-wsl-projects';
   assert.equal(wslProject(folder, 'win32'), undefined);
   process.env['STUDIO_FLAGS'] = 'wsl-projects';
@@ -107,6 +109,30 @@ test('flag-off native launches preserve their cwd, arguments and built environme
     cwd: process.cwd(), env: { EXAMPLE_VALUE: 'literal value', SystemRoot: process.env['SystemRoot'] }, stdio: ['ignore', 'pipe', 'pipe'],
   }, () => { throw new Error('Native launches must not use the WSL launcher'); });
   assert.deepEqual(JSON.parse(await output(child)), { cwd: process.cwd(), value: 'literal value', args });
+});
+
+test('recognized disabled or invalid WSL paths never reach native Git or child execution', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  const unexpected = (): never => { assert.fail('Native execution must not be attempted for this WSL path'); };
+  const message = { message: t('machine.wsl.unavailable.body') };
+  try {
+    Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+    for (const [flag, cwd] of [
+      ['-wsl-projects', folder],
+      ['-wsl-projects', project.hostPath],
+      ['wsl-projects', '\\\\wsl$\\..\\project'],
+    ] as const) {
+      process.env['STUDIO_FLAGS'] = flag;
+      await assert.rejects(runGit(cwd, ['status'], { config: USER_GIT_CONFIG, timeoutMs: 1000 }, {
+        userEnv: unexpected, gitExecutable: unexpected, runCli: unexpected,
+      }), message);
+      await assert.rejects(runCli('git', cwd, ['status'], { timeoutMs: 1000 }, { spawn: unexpected, signalGroup: unexpected }), message);
+      assert.throws(() => startChild('git', ['status'], { cwd, env: {} }, unexpected), message);
+      await assert.rejects(runChildOutput('git', ['status'], { cwd, env: {} }), message);
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', descriptor);
+  }
 });
 
 test('native children retain literal arguments even if shell execution is requested', async () => {

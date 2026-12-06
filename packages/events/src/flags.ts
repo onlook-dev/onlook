@@ -104,7 +104,7 @@ export const FLAGS = {
     renderer: 'outsideAgentSetup',
   },
   'wsl-projects': {
-    default: false,
+    default: true,
     removeWhen: 'Projects in WSL open, start and pick up edits reliably on Windows (ONL-3395)',
   },
 } as const satisfies Record<string, FlagDef>;

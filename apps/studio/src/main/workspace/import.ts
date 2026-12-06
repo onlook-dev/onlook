@@ -6,7 +6,7 @@ import { nameUnnamedWorkspace, registeredProject, rememberProject, workspaceRoot
 import { recordProjectImported, type Capture } from './telemetry.js';
 import { broadcastWorkspacesChanged } from './workspaces-changed.js';
 import { checkWslTools } from '../env/wsl-tools.js';
-import { wslProject } from '../env/wsl.js';
+import { isWslPath } from '../env/wsl.js';
 
 export type ProjectImportResult =
   | { ok: true; workspace: WorkspaceCreated }
@@ -30,7 +30,7 @@ export async function importWorktreeAt(
     await checkWslTools(workspacePath, ['git', 'node']);
     return await importWorktreeInRuntime(workspacePath, entryPoint, deps, options);
   } catch (error) {
-    if (wslProject(workspacePath) === undefined) throw error;
+    if (!isWslPath(workspacePath)) throw error;
     recordProjectImported(entryPoint, { ok: false, refusal: 'runtime-unavailable' }, deps.capture);
     return { ok: false, reason: 'runtime-unavailable', detail: error instanceof Error ? error.message : String(error) };
   }

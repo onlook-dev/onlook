@@ -9,7 +9,7 @@ import { t } from '@studio/i18n';
 import { OnboardingAccount, OnboardingDisplayHeading, OnboardingFooter, OnboardingHeading } from './OnboardingParts.js';
 import { OnboardingShell } from './OnboardingShell.js';
 import { machineDetail, machineRows, type MachineRecovery, type MachineRow, type MachineState } from './machine-rows.js';
-import { blankMachineBlocked, chooseMachineFolder, closeMachineDetail, copyMachineCommand, installMachineTools, openMachineDetail, openMachineHelp, recheckMachineCheck, useMachineStore } from './machine-store.js';
+import { blankMachineBlocked, chooseMachineFolder, closeMachineDetail, copyMachineCommand, installMachineTools, machineAllowsWsl, openMachineDetail, openMachineHelp, recheckMachineCheck, useMachineStore } from './machine-store.js';
 import { useConnectedAgents } from './agents.js';
 
 const CHECK_ICONS = { git: CodeBracketsGlyph, workspace: FolderIcon, port: WindowGlyph, helper: ConsoleIcon } as const;
@@ -36,6 +36,8 @@ export interface MachineStepViewProps extends MachineState {
   onContinue: () => void;
   onCreateBlank?: () => void;
   isCreatingBlank?: boolean;
+  onPickWsl?: () => void;
+  isPickingWsl?: boolean;
   onBack?: () => void;
   onInstall: () => void;
   onChoose: () => void;
@@ -129,7 +131,7 @@ function CheckDetail({ state, agents, onCopy, onHelp, onOpenAgent }: {
 }
 
 export function MachineStepView(props: MachineStepViewProps): React.JSX.Element {
-  const { aside, onContinue, onCreateBlank, isCreatingBlank = false, onBack, onInstall, onChoose, onFix, onCheckAgain, onCloseDetail, onCopy, onHelp, onOpenAgent, agents = [], ...state } = props;
+  const { aside, onContinue, onCreateBlank, isCreatingBlank = false, onPickWsl, isPickingWsl = false, onBack, onInstall, onChoose, onFix, onCheckAgain, onCloseDetail, onCopy, onHelp, onOpenAgent, agents = [], ...state } = props;
   const detail = machineDetail(state);
   const blocked = machineHasFailure(state.snapshot.checks);
   const busy = state.action !== undefined;
@@ -152,8 +154,11 @@ export function MachineStepView(props: MachineStepViewProps): React.JSX.Element 
         )}
       </VStack>
       <VStack width="100%" gap={3} align="start" style={{ flexShrink: 0 }}>
+        {detail === undefined && blocked && machineAllowsWsl(state) && onPickWsl !== undefined ? (
+          <Button label={t('machine.wsl.choose')} variant="secondary" size="md" isDisabled={busy || isCreatingBlank || isPickingWsl} onClick={onPickWsl} data-testid="onboarding-import-wsl" />
+        ) : null}
         {blocked && !blankMachineBlocked(state) && onCreateBlank !== undefined ? (
-          <Button label={t(isCreatingBlank ? 'blank.create.busy' : 'onboarding.import.blank')} variant="secondary" size="md" isDisabled={busy || isCreatingBlank} onClick={onCreateBlank} data-testid="onboarding-import-blank" />
+          <Button label={t(isCreatingBlank ? 'blank.create.busy' : 'onboarding.import.blank')} variant="secondary" size="md" isDisabled={busy || isCreatingBlank || isPickingWsl} onClick={onCreateBlank} data-testid="onboarding-import-blank" />
         ) : null}
         {detail !== undefined || state.notice === undefined ? null : <output><Text color="secondary">{t(state.notice)}</Text></output>}
         {detail === undefined ? (
@@ -171,7 +176,7 @@ export function MachineStepView(props: MachineStepViewProps): React.JSX.Element 
   );
 }
 
-export function MachineStep(props: { aside?: React.ReactNode; onContinue: () => void; onCreateBlank?: () => void; isCreatingBlank?: boolean; onBack?: () => void }): React.JSX.Element {
+export function MachineStep(props: { aside?: React.ReactNode; onContinue: () => void; onCreateBlank?: () => void; isCreatingBlank?: boolean; onPickWsl?: () => void; isPickingWsl?: boolean; onBack?: () => void }): React.JSX.Element {
   const state = useMachineStore();
   const detail = machineDetail(state);
   const agents = useConnectedAgents();

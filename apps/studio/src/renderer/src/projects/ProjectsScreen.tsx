@@ -369,8 +369,9 @@ export function ProjectsScreen({
       return {
         id: project.workspacePath,
         name: project.name,
-        meta: project.missing ? t('projects.card.missing') : timeText,
+        meta: project.missing ? t(project.runtime === 'wsl' ? 'projects.card.wslRetry' : 'projects.card.missing') : timeText,
         isMissing: project.missing,
+        canRetryMissing: project.runtime === 'wsl',
         isArchived: project.archived,
         ...(project.previewUrl === undefined ? {} : { previewSrc: project.previewUrl }),
         ...gitCardPropsFor(gitRows[project.workspacePath], gitDefaults, isReceded(project)),

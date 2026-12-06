@@ -15,8 +15,9 @@ import { ignoreRefusal } from '../refusal.js';
 import { MachineStep } from './MachineStep.js';
 import { showsChecklist } from './checklist.js';
 import { useFlag } from '../flags/store.js';
-import { blankMachineBlocked, machineBlocked, machineCreationBlocked, machineNeedsAttention, refreshMachineChecks, useMachineStore } from './machine-store.js';
+import { blankMachineBlocked, machineAllowsWsl, machineBlocked, machineCreationBlocked, machineNeedsAttention, refreshMachineChecks, useMachineStore } from './machine-store.js';
 import { studio } from '../bridge.js';
+import { t } from '@studio/i18n';
 import { capable } from '../capabilities.js';
 import { BlockedWindowBarContext } from '../topbar/slots.js';
 import { createOnboardingWalk } from './walk.js';
@@ -34,6 +35,11 @@ function reportPassed(screen: Exclude<OnboardingScreen, 'import'>): void;
 function reportPassed(screen: 'import', choice: OnboardingImportChoice): void;
 function reportPassed(screen: OnboardingScreen, choice?: OnboardingImportChoice): void {
   studio().telemetryEvent({ event: 'onboarding_screen_passed', properties: { screen, ...(choice === undefined ? {} : { choice }) } });
+}
+
+async function chooseWslFolder(openCodebase: (path: string, existing: boolean, wsl: boolean) => Promise<void>): Promise<void> {
+  const result = await studio().pickFolder({ title: t('project.dialog.title'), buttonLabel: t('project.dialog.confirm'), creationSource: 'folder', location: 'wsl' });
+  if (!result.canceled && result.folder?.runtime === 'wsl') await openCodebase(result.folder.path, false, true);
 }
 
 export interface OnboardingFlowProps {
@@ -95,14 +101,18 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   const [roleAnswer, setRoleAnswer] = useState<SurveyAnswer | undefined>(undefined);
   const [foundAnswer, setFoundAnswer] = useState<SurveyAnswer | undefined>(undefined);
   const [refusal, setRefusal] = useState<Refusal | undefined>(undefined);
+  const [isPickingWsl, setIsPickingWsl] = useState(false);
+  const pickingWsl = useRef(false);
   const harness = useRef<HarnessId | undefined>(resumeHarness);
   // Two picks in flight both resolve on the import step; only the first may create.
   const isCompleted = useRef(false);
 
   // A folder with no remote is refused (ONL-2178).
   const openCodebase = useCallback(
-    (path: string, existing: boolean): void => {
-      if (stepRef.current !== 'import' || showMachineRef.current || isCompleted.current || machineCreationBlocked() || useBlankCreateStore.getState().status.kind !== 'idle') return;
+    async (path: string, existing: boolean, wsl = false): Promise<void> => {
+      const canOpen = (): boolean => stepRef.current === 'import' && !isCompleted.current && useBlankCreateStore.getState().status.kind === 'idle' &&
+        ((!showMachineRef.current && !machineCreationBlocked()) || (wsl && machineAllowsWsl(useMachineStore.getState())));
+      if (!canOpen()) return;
       setRefusal(undefined);
       if (existing) {
         if (onOpenExisting) {
@@ -112,20 +122,30 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
         }
         return;
       }
-      void (async () => {
-        const result = await studio().workspacePlan({ sourcePath: path, entryPoint: 'onboarding' });
-        if (stepRef.current !== 'import' || showMachineRef.current || isCompleted.current || machineCreationBlocked() || useBlankCreateStore.getState().status.kind !== 'idle') return;
-        if (result.kind === 'refused') {
-          setRefusal(refusalFrom(result, path));
-          return;
-        }
-        isCompleted.current = true;
-        reportPassed('import', 'new');
-        onComplete(result, harness.current);
-      })();
+      const result = await studio().workspacePlan({ sourcePath: path, entryPoint: 'onboarding' });
+      if (!canOpen()) return;
+      if (result.kind === 'refused') {
+        setRefusal(refusalFrom(result, path));
+        return;
+      }
+      isCompleted.current = true;
+      reportPassed('import', 'new');
+      onComplete(result, harness.current);
     },
     [onComplete, onOpenExisting],
   );
+
+  const pickWsl = (): void => {
+    if (pickingWsl.current || !machineAllowsWsl(useMachineStore.getState()) || stepRef.current !== 'import' || isCompleted.current || useBlankCreateStore.getState().status.kind !== 'idle') return;
+    pickingWsl.current = true;
+    setIsPickingWsl(true);
+    void chooseWslFolder(openCodebase)
+      .catch(ignoreRefusal('onboarding', 'choose WSL folder'))
+      .finally(() => {
+        pickingWsl.current = false;
+        setIsPickingWsl(false);
+      });
+  };
 
   const isTryItShown = step === 'import' && !showMachine && asksAgent;
   const isAgentAppReady = useRef(false);
@@ -137,7 +157,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
 
   const createBlank = (): void => {
     const status = useBlankCreateStore.getState().status.kind;
-    if (isCompleted.current || status === 'creating' || status === 'canceling' || blankMachineBlocked(useMachineStore.getState())) return;
+    if (pickingWsl.current || isCompleted.current || status === 'creating' || status === 'canceling' || blankMachineBlocked(useMachineStore.getState())) return;
     reportPassed('import', 'blank');
     onCreateBlank(harness.current);
   };
@@ -175,6 +195,8 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     }}
       onCreateBlank={createBlank}
       isCreatingBlank={isCreatingBlank}
+      onPickWsl={pickWsl}
+      isPickingWsl={isPickingWsl}
       onBack={() => { setStep('agent'); }} />
   ) : step === 'agent' ? (
     <ConnectStep
@@ -192,16 +214,18 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   ) : isTryItShown ? (
     <TryItStep onBack={() => { setStep('agent'); }} onDone={() => onSkipToProjects?.()} />
   ) : (
-    <>
       <ImportSourceChooser
         aside={aside}
-        onOpen={openCodebase}
-        onPick={(folder) => openCodebase(folder.path, false)}
+        onOpen={(path, existing) => { void openCodebase(path, existing); }}
+        onPick={(folder) => { void openCodebase(folder.path, false, folder.runtime === 'wsl'); }}
         onBack={() => {
           setStep('agent');
         }}
         onCreateBlank={createBlank}
       />
+  );
+  const withRefusal = step === 'import' ? <>
+      {body}
       <RefusalDialog
         refusal={refusal}
         onDismiss={() => {
@@ -212,8 +236,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
           createBlank();
         }}
       />
-    </>
-  );
+    </> : body;
   const shownAside = isTryItShown && aside !== undefined ? <TryItAside scene={tryItScene ?? aside} /> : aside;
-  return shownAside === undefined ? body : <OnboardingSplit aside={shownAside}>{body}</OnboardingSplit>;
+  return shownAside === undefined ? withRefusal : <OnboardingSplit aside={shownAside}>{withRefusal}</OnboardingSplit>;
 }

@@ -13,6 +13,7 @@ describe('opening a project is refused', () => {
     ['at-limit', t('tabs.newAtLimit', { max: MAX_PROJECT_TABS })],
     ['unknown-project', t('projects.open.unknown')],
     ['workspace-missing', t('projects.open.missing')],
+    ['wsl-unavailable', t('projects.open.wslUnavailable')],
     ['removing', t('projects.open.removing')],
     ['failed', t('projects.open.failed')],
   ] as const) {
