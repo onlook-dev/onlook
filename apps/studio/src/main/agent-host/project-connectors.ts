@@ -3,6 +3,7 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentConnector, ProjectConnectorApproval } from '@studio/events';
+import { t } from '@studio/i18n';
 import { readStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
 
@@ -100,7 +101,7 @@ export class ProjectConnectors {
     const approvals = Object.fromEntries(this.servers.filter((server) => server.config !== undefined && this.approvals[server.id] === server.fingerprint).map((server) => [server.id, server.fingerprint]));
     if (JSON.stringify(approvals) !== JSON.stringify(this.approvals)) {
       this.approvals = approvals;
-      if (!writeStateFile(this.approvalPath, 1, approvals)) throw new Error('Connector approvals could not be saved');
+      if (!writeStateFile(this.approvalPath, 1, approvals)) throw new Error(t('chat.error.sendFailed'));
     }
     if (previous !== JSON.stringify([this.servers, this.approvals])) this.changed();
   }

@@ -6,6 +6,7 @@ import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { foldSessionState } from '@studio/events';
 import type { AgentConnection, ElementEvidence, PromptOrigin, StudioEvent } from '@studio/events';
 import type { BackendState } from '../backend.js';
+import { ProjectConnectors } from '../project-connectors.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
 import { t } from '@studio/i18n';
 import { resetImagesStore } from '../../images/store.js';
@@ -453,6 +454,100 @@ describe('warm connector inventory', () => {
     pending.resolve({ thread: { id: 'thread-1' } });
     expect(await admission).toBe(!cancel);
     expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(false);
+  });
+
+  for (const fallback of ['idle-gap', 'rejected-steer'] as const) {
+    it.each(['edit', 'disable'])(`refuses ${fallback} fallback on an obsolete project connector configuration after %s`, async (change) => {
+      const cwd = mkdtempSync(join(scratch, 'fallback-connectors-cwd-'));
+      const path = join(cwd, '.mcp.json');
+      writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
+      const approvals = new ProjectConnectors(cwd, async () => {});
+      await approvals.synchronize();
+      const row = approvals.inventory([])[0]!;
+      approvals.approve(row.id, { ...row.project!, enabled: true });
+      approvals.close();
+      const pending = Promise.withResolvers<unknown>();
+      const wire = fakeWire((method) => method === 'turn/steer' ? pending.promise : method === 'mcpServerStatus/list' ? { data: [{ name: row.id, authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
+      const emitted: StudioEvent[] = [];
+      const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'fallback-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+      cleanups.push(() => session.close());
+      session.open();
+      await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
+      session.prompt('first');
+      await until(() => wire.sent.some((sent) => sent.method === 'turn/start'));
+      wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+      if (change === 'edit') writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'changed-node' } } }));
+      else session.actOnConnector(row.id, { ...row.project!, enabled: false });
+      if (fallback === 'idle-gap') {
+        wire.frame({ method: 'thread/status/changed', params: { threadId: 'thread-1', status: { type: 'active', activeFlags: [] } } });
+        wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+      }
+      session.prompt('use the palette next');
+      if (fallback === 'rejected-steer') {
+        await until(() => wire.sent.some((sent) => sent.method === 'turn/steer'));
+        wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+        pending.reject(new Error('the turn already ended'));
+      } else wire.frame({ method: 'thread/status/changed', params: { threadId: 'thread-1', status: { type: 'idle' } } });
+      await until(() => ofType(emitted, 'message.delivery').some((event) => event.outcome === 'discarded'));
+      expect(wire.sent.filter((sent) => sent.method === 'turn/start')).toHaveLength(1);
+      const message = ofType(emitted, 'message.user').find((event) => event.text === 'use the palette next')!;
+      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId).map((event) => event.outcome)).toEqual(['discarded']);
+      expect(ofType(emitted, 'session.error').at(-1)?.message).toBe(t('chat.error.sendFailed'));
+      expect(session.isStreaming).toBe(false);
+      expect(await session.needsConnectorRestart()).toBe(true);
+    });
+  }
+
+  it.each(['edit', 'stop', 'close', 'fail'])('keeps a fallback message pending until final connector preflight and discards that same owner on %s', async (action) => {
+    const cwd = mkdtempSync(join(scratch, 'late-fallback-cwd-'));
+    const path = join(cwd, '.mcp.json');
+    writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
+    const approvals = new ProjectConnectors(cwd, async () => {});
+    await approvals.synchronize();
+    const row = approvals.inventory([])[0]!;
+    approvals.approve(row.id, { ...row.project!, enabled: true });
+    approvals.close();
+    const rejected = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method) => method === 'turn/steer' ? rejected.promise : method === 'mcpServerStatus/list' ? { data: [] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'late-fallback-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => wire.sent.some((sent) => sent.method === 'thread/start'));
+    session.prompt('first');
+    await until(() => wire.sent.some((sent) => sent.method === 'turn/start'));
+    wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    session.prompt('keep this message');
+    await until(() => wire.sent.some((sent) => sent.method === 'turn/steer'));
+    const entered = Promise.withResolvers<ProjectConnectors>();
+    const release = Promise.withResolvers<void>();
+    const synchronize = ProjectConnectors.prototype.synchronize;
+    let held = false;
+    const spy = jest.spyOn(ProjectConnectors.prototype, 'synchronize').mockImplementation(async function (this: ProjectConnectors) {
+      await synchronize.call(this);
+      if (!held) { held = true; entered.resolve(this); await release.promise; if (action === 'fail') throw new Error('connector preflight failed'); }
+    });
+    try {
+      wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+      rejected.reject(new Error('the turn already ended'));
+      const owner = await entered.promise;
+      const message = ofType(emitted, 'message.user').find((event) => event.text === 'keep this message')!;
+      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId)).toEqual([]);
+      if (action === 'edit') {
+        writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'changed-node' } } }));
+        await synchronize.call(owner);
+      } else if (action !== 'fail') {
+        const cancelled = action === 'stop' ? session.interrupt() : session.close();
+        release.resolve();
+        await cancelled;
+      }
+      release.resolve();
+      await until(() => ofType(emitted, 'message.delivery').some((event) => event.messageId === message.messageId));
+      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId).map((event) => event.outcome)).toEqual(['discarded']);
+      expect(wire.sent.filter((sent) => sent.method === 'turn/start')).toHaveLength(1);
+      await session.close();
+      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId).map((event) => event.outcome)).toEqual(['discarded']);
+    } finally { release.resolve(); spy.mockRestore(); }
   });
   it('uses the active thread for every page and publishes before a prompt', async () => {
     const cwd = mkdtempSync(join(scratch, 'connectors-cwd-'));

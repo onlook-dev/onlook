@@ -447,10 +447,7 @@ export class AppServerSession implements AgentBackend {
     }
     const { transport, threadId, turnId } = this;
     if (turnId === undefined && !this.threadActive && this.outstanding === 0) {
-      this.steersInFlight.delete(messageId);
-      if (this.undelivered.delete(messageId)) this.log.push({ type: 'message.delivery', messageId, outcome: 'delivered' });
-      this.turnOrigin = origin;
-      this.starting = this.run(text, attachments, elements, context, skills);
+      this.startFallback(messageId, text, attachments, elements, context, skills, origin);
       return;
     }
     if (transport === undefined || threadId === undefined || turnId === undefined) {
@@ -484,15 +481,20 @@ export class AppServerSession implements AgentBackend {
         await this.steer(messageId, text, attachments, elements, context, skills, origin);
         return;
       }
-      if (this.undelivered.delete(messageId)) this.log.push({ type: 'message.delivery', messageId, outcome: 'delivered' });
-      this.turnOrigin = origin;
-      this.starting = this.run(text, attachments, elements, context, skills);
+      this.startFallback(messageId, text, attachments, elements, context, skills, origin);
     }
+  }
+
+  private startFallback(messageId: string, text: string, attachments: readonly ResolvedAttachment[], elements: readonly ElementEvidence[], context: string | undefined, skills: readonly SkillAttachment[], origin: PromptOrigin): void {
+    this.steersInFlight.delete(messageId);
+    this.pendingPromptId = messageId;
+    this.turnOrigin = origin;
+    this.starting = this.run(text, attachments, elements, context, skills, messageId);
   }
 
   private settleAcceptedSteers(): void {
     for (const messageId of this.undelivered) {
-      if (this.steersInFlight.has(messageId)) continue;
+      if (this.steersInFlight.has(messageId) || this.pendingPromptId === messageId) continue;
       this.undelivered.delete(messageId);
       this.log.push({ type: 'message.delivery', messageId, outcome: 'delivered' });
     }
@@ -595,11 +597,11 @@ export class AppServerSession implements AgentBackend {
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
     this.settleParked();
+    this.discardPrompt(this.pendingPromptId);
     settleUndelivered(this.log, this.undelivered, 'discarded');
     this.wakeAddressable();
     if (this.transport === undefined || this.threadId === undefined) {
       // Nothing reached codex, so Stop ends the turn here; deferring to the queued run would hold the row for the whole runtime download (ONL-2925).
-      this.discardPrompt(this.pendingPromptId);
       // The turn opened with the prompt, and `stopStreaming()` below takes the books from the run
       // that would have closed it, so it is closed here or it stays live under the next one (ONL-2863).
       const stopped = this.log.turnTally();
@@ -639,6 +641,7 @@ export class AppServerSession implements AgentBackend {
     // Nothing else ends a block on this path, and an interrupted turn leaves one open (ONL-3441).
     this.log.settleStreamedBlocks();
     this.settleParked();
+    this.discardPrompt(this.pendingPromptId);
     settleUndelivered(this.log, this.undelivered, 'discarded');
     // The turn this close killed, before the teardown await, on the same grounds the
     // session end is: `turnTally()` reports once, so a completed turn adds nothing (ONL-2463).
@@ -780,6 +783,7 @@ export class AppServerSession implements AgentBackend {
   /** Its row stays in the transcript, so a prompt that never reached codex reads as sent without this (ONL-2925). */
   private discardPrompt(messageId: string | undefined): void {
     if (messageId === undefined || this.pendingPromptId !== messageId) return;
+    this.undelivered.delete(messageId);
     this.log.push({ type: 'message.delivery', messageId, outcome: 'discarded' });
     this.pendingPromptId = undefined;
   }
@@ -1385,6 +1389,7 @@ export class AppServerSession implements AgentBackend {
       if (holding) this.log.holdTurnSilence();
       try {
         await this.ready;
+        await this.projectConnectors?.synchronize();
       } finally {
         if (holding) this.log.releaseTurnSilence();
       }
@@ -1410,9 +1415,15 @@ export class AppServerSession implements AgentBackend {
         this.discardPrompt(queuedMessageId);
         return;
       }
+      if (JSON.stringify(this.projectConfig) !== this.startedProjectConfig) {
+        this.reportError(t('chat.error.sendFailed'), 'unknown', false);
+        this.discardPrompt(queuedMessageId);
+        return;
+      }
       this.turn = createAppServerTurnState();
       const connectorContext = flagOn('connectors') ? this.connectorSignIn?.promptContext(text) : undefined;
       const { modelText, input } = prepareTurnInput(text, attachments, elements, [context, connectorContext].filter(Boolean).join('\n\n') || undefined, skills);
+      if (queuedMessageId !== undefined && this.undelivered.delete(queuedMessageId)) this.log.push({ type: 'message.delivery', messageId: queuedMessageId, outcome: 'delivered' });
       this.pendingPromptId = undefined;
       this.capture.write('out', {
         method: 'turn/start',
@@ -1432,6 +1443,7 @@ export class AppServerSession implements AgentBackend {
       this.turnId ??= started?.turn?.id;
     } catch (error) {
       logger.warn('turn/start failed', { error });
+      this.discardPrompt(queuedMessageId);
       // The turn did not start; the session may still be usable, so this is not fatal to it.
       this.reportError((error as Error).message, 'unknown', false);
     } finally {
