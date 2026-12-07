@@ -5,6 +5,7 @@ import { wslProject } from '../env/wsl.js';
 import { startWslAgent } from './wsl.js';
 import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { ClaudePlanUsage } from './plan-usage.js';
+import { obj } from './coerce.js';
 import { t } from '@studio/i18n';
 import { claudeConnectors, ConnectorMonitor } from './connectors.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
@@ -463,7 +464,6 @@ export class AgentSession {
     this.connectors?.close();
     this.connectorSignIn?.close();
     this.start();
-    if (this.q !== undefined) this.planUsage = new ClaudePlanUsage(this.q, (windows) => this.log.push({ type: 'usage.limits', windows, replace: true }));
     this.log.push({ type: 'session.settings', connectors: null });
     // What we started on: without it a session opened on a stored choice shows the default row until the first prompt (ONL-2183).
     if (this.model !== undefined) {
@@ -476,6 +476,7 @@ export class AgentSession {
       permissionModes: [...CLAUDE_PERMISSION_MODES],
     });
     void this.publishModels();
+    void this.planUsage?.refresh();
     void this.publishSkills();
     this.monitorConnectors();
     void this.setEffort(this.effort ?? DEFAULT_EFFORT).catch(() => {
@@ -1088,17 +1089,19 @@ export class AgentSession {
       },
     );
 
+    this.planUsage = new ClaudePlanUsage(this.q, (update) => this.log.push({ type: 'usage.limits', ...update }));
     void this.pump();
   }
 
   private async pump(): Promise<void> {
     if (!this.q) return;
+    const planUsage = this.planUsage;
     try {
       for await (const msg of this.q) {
         // Drained, never reduced: a late `result` would land behind `session.ended` (ONL-2254).
         if (this.closed) continue;
-        if (msg.type === 'rate_limit_event') this.planUsage?.invalidate();
-        if (msg.type === 'system' && msg.subtype === 'init') void this.planUsage?.refresh();
+        if (msg.type === 'rate_limit_event') planUsage?.acceptEvent(obj(msg.rate_limit_info) ?? {});
+        if (msg.type === 'system' && msg.subtype === 'init') void planUsage?.refresh();
         if (msg.type === 'system' && (msg.subtype === 'commands_changed' || msg.subtype === 'init')) void this.publishSkills();
         // Before the streaming check, so a latched kill holds the state down.
         if (
@@ -1157,7 +1160,7 @@ export class AgentSession {
         }
 
         if (msg.type === 'result') {
-          void this.planUsage?.refresh();
+          void planUsage?.refresh();
           this.retryEventsFrom = this.log.events.length;
           settleUndelivered(this.log, this.undelivered, 'delivered');
           this.lastResultSubtype = msg.subtype;
@@ -1213,7 +1216,7 @@ export class AgentSession {
         this.opts.onConnection({ status: classifyError(message), detail: message, harness: 'claude' });
       }
     } finally {
-      this.planUsage?.close();
+      planUsage?.close();
       this.connectors?.close();
       this.connectorSignIn?.close();
       if (!this.closed) this.log.push({ type: 'session.settings', connectors: { servers: [], unavailable: true } });

@@ -469,6 +469,7 @@ describe("the codex rate limit the translate used to drop (ONL-2197)", () => {
     expect(limits).toHaveLength(1);
     const [event] = limits;
     if (event?.type !== 'usage.limits') throw new Error('shape');
+    expect(event.availability).toBe('available');
     expect(event.windows).toEqual([
       { kind: 'primary', usedPercent: 41, resetsAt: 1_790_000_000, windowDurationMins: 300 },
       { kind: 'secondary', usedPercent: 7 },
@@ -486,6 +487,7 @@ describe("the codex rate limit the translate used to drop (ONL-2197)", () => {
 
     const last = events.filter((event) => event.type === 'usage.limits').at(-1);
     if (last?.type !== 'usage.limits') throw new Error('shape');
+    expect(last.availability).toBe('available');
     expect(last.windows).toEqual([
       { kind: 'primary', usedPercent: 55 },
       { kind: 'secondary', usedPercent: 7 },

@@ -527,7 +527,10 @@ export function createSessionProjection(): SessionProjection {
         break;
       }
       case 'usage.limits':
-        state.limits = [...new Map([...(e.replace ? [] : state.limits ?? []), ...e.windows].map((window) => [window.kind, window])).values()];
+        state.limits = e.availability === undefined
+          ? [...new Map([...(state.limits ?? []), ...e.windows].map((window) => [window.kind, window])).values()]
+          : e.windows;
+        state.limitsAvailability = e.availability ?? 'available';
         {
           const last = items[items.length - 1];
           if (last?.kind === 'error' && isLimitShaped(last.code, last.apiErrorStatus) && last.limit?.window === 'unknown') {

@@ -11,6 +11,7 @@ import {
   type CostSample,
 } from './reduce.js';
 import { t } from '@studio/i18n';
+import { ClaudePlanUsage } from './plan-usage.js';
 
 function makeLog(): { log: EventLog; emitted: StudioEvent[] } {
   const emitted: StudioEvent[] = [];
@@ -827,7 +828,7 @@ describe('image capture at tool results (ONL-1881)', () => {
 });
 
 describe('the rate limit the reducer used to drop (ONL-2197)', () => {
-  it('maps a rate_limit_event onto a typed window and counts as no drift', () => {
+  it('leaves rate_limit_event publication to the session owner and counts as no drift', () => {
     const { log, emitted } = makeLog();
     handleSdkMessage(log, {
       type: 'rate_limit_event',
@@ -839,38 +840,8 @@ describe('the rate limit the reducer used to drop (ONL-2197)', () => {
       },
     });
 
-    expect(types(emitted)).toEqual(['usage.limits']);
-    const [event] = emitted;
-    if (event?.type !== 'usage.limits') throw new Error('shape');
-    expect(event.windows).toEqual([
-      { kind: 'seven_day_opus', usedPercent: 82, resetsAt: 1_790_000_000, status: 'allowed_warning' },
-    ]);
+    expect(emitted).toEqual([]);
     expect(log.unmappedTypes.size).toBe(0);
-  });
-
-  it('leaves an unreported utilization absent, never zero', () => {
-    const { log, emitted } = makeLog();
-    handleSdkMessage(log, {
-      type: 'rate_limit_event',
-      rate_limit_info: { status: 'allowed', rateLimitType: 'five_hour' },
-    });
-
-    const [event] = emitted;
-    if (event?.type !== 'usage.limits') throw new Error('shape');
-    expect(event.windows[0]).toEqual({ kind: 'five_hour', status: 'allowed' });
-    expect(event.windows[0]).not.toHaveProperty('usedPercent');
-  });
-
-  it('normalises a millisecond-scale reset, because only codex documents its unit', () => {
-    const { log, emitted } = makeLog();
-    handleSdkMessage(log, {
-      type: 'rate_limit_event',
-      rate_limit_info: { status: 'rejected', rateLimitType: 'overage', resetsAt: 1_790_000_000_000 },
-    });
-
-    const [event] = emitted;
-    if (event?.type !== 'usage.limits') throw new Error('shape');
-    expect(event.windows[0]?.resetsAt).toBe(1_790_000_000);
   });
 
   it('a blocking_limit ending is rate_limited, and still does not touch the connection', () => {
@@ -962,12 +933,14 @@ describe('a failed turn reports the reason the SDK declared (ONL-2463)', () => {
   it('folds a Claude rate-limit event into the ended turn’s local-clock snapshot', () => {
     const { log, emitted } = makeLog();
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
-    handleSdkMessage(log, { type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', status: 'rejected', resetsAt, utilization: 1 } });
+    const usage = new ClaudePlanUsage({}, (update) => log.push({ type: 'usage.limits', ...update }));
+    usage.acceptEvent({ rateLimitType: 'five_hour', status: 'rejected', resetsAt });
     handleSdkMessage(log, { type: 'result', subtype: 'success', is_error: true, terminal_reason: 'blocking_limit' });
     const state = foldSessionState(emitted);
     const row = state.items.find((item) => item.kind === 'error');
     expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'session', resetsAt });
-    expect(state.limits?.[0]?.usedPercent).toBe(100);
+    expect(state.limits?.[0]?.status).toBe('rejected');
+    expect(state.limits?.[0]?.usedPercent).toBeUndefined();
   });
   it('billing failures carry their own code and cannot retry (ONL-2454)', () => {
     for (const failure of [

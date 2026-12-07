@@ -290,7 +290,7 @@ export function handleAppServerFrame(
       const merged = mergeRateLimits(account.rateLimits, obj(params['rateLimits']));
       account.rateLimits = merged;
       const windows = Object.values(merged);
-      if (windows.length > 0) log.push({ type: 'usage.limits', windows });
+      if (windows.length > 0) log.push({ type: 'usage.limits', windows, availability: 'available' });
       return;
     }
 

@@ -91,7 +91,6 @@ export function UsageTooltipBody({
   detail,
   consequence,
 }: {
-  percent: number;
   title: string;
   detail: string;
   consequence?: string;
@@ -209,7 +208,6 @@ export function UsageMeter({
           content={
             <VStack gap={2} style={{ width: limits.length ? 216 : undefined }}>
               <UsageTooltipBody
-                percent={percent}
                 title={tooltipTitle}
                 detail={tooltipDetail}
                 {...(tooltipConsequence === undefined ? {} : { consequence: tooltipConsequence })}

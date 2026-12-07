@@ -523,19 +523,22 @@ function makeSession(
   return { sdk, session, emitted, states, turns, starts, stalls, endings, order, granted };
 }
 
-it('refreshes Claude plan usage on initialization and settled turns', async () => {
+it('refreshes Claude plan usage at open before a prompt, initialization, and settled turns', async () => {
   let reads = 0;
   const { session, sdk, emitted } = makeSession({ usage: async () => {
     reads += 1;
     return { rate_limits_available: true, rate_limits: { five_hour: { utilization: reads * 10, resets_at: '2030-01-02T12:00:00Z' } } } as SDKControlGetUsageResponse;
   } });
   session.open();
-  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
   await drain();
   expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(10);
-  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  expect(sdk.sent).toEqual([]);
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
   await drain();
   expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(20);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(30);
   await session.close();
   sdk.end();
 });
@@ -574,19 +577,45 @@ for (const ending of ['close', 'stream-end'] as const) {
   });
 }
 
-it('clears prior Claude plan readings when the account no longer provides limits', async () => {
+it('keeps a replacement Query independent of the old pending usage read', async () => {
+  let resolve!: (response: SDKControlGetUsageResponse) => void;
+  const pending = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: () => {
+    reads += 1;
+    return reads === 1 ? pending : Promise.resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 45, resets_at: null } } } as SDKControlGetUsageResponse);
+  } });
+  session.open();
+  await drain();
+  sdk.fail('Claude Code process exited with code 1');
+  await drain();
+  sdk.recover();
+  session.open();
+  await drain();
+  expect(reads).toBe(2);
+  resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 1, resets_at: null } } } as SDKControlGetUsageResponse);
+  await drain();
+  expect(foldSessionState(emitted).limits).toEqual([{ kind: 'five_hour', usedPercent: 45 }]);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(reads).toBe(3);
+  await session.close();
+  sdk.end();
+});
+
+it('publishes unavailable Claude plan readings without erasing held windows', async () => {
   let reads = 0;
   const { session, sdk, emitted } = makeSession({ usage: async () => {
     reads += 1;
     return { rate_limits_available: reads === 1, rate_limits: reads === 1 ? { five_hour: { utilization: 32, resets_at: null } } : null } as SDKControlGetUsageResponse;
   } });
   session.open();
-  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
   await drain();
   expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(32);
   sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
   await drain();
-  expect(foldSessionState(emitted).limits).toEqual([]);
+  expect(foldSessionState(emitted).limits).toEqual([{ kind: 'five_hour', usedPercent: 32 }]);
+  expect(foldSessionState(emitted).limitsAvailability).toBe('account_unavailable');
   await session.close();
   sdk.end();
 });

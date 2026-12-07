@@ -1075,7 +1075,7 @@ export class AppServerSession implements AgentBackend {
         windows[kind] = { ...windows[kind], ...window };
       }
       this.account.rateLimits = windows;
-      if (Object.keys(windows).length > 0) this.log.push({ type: 'usage.limits', windows: Object.values(windows) });
+      if (Object.keys(windows).length > 0) this.log.push({ type: 'usage.limits', windows: Object.values(windows), availability: 'available' });
     } catch {}
 
     await this.publishModels();

@@ -267,7 +267,7 @@ describe('plan windows survive the fold and belong to the failed turn', () => {
       { type: 'usage.limits', windows },
       { type: 'message.user', turnId: 't1', text: 'Build the page' },
       { type: 'session.error', code: 'rate_limited', message: 'provider limit' },
-      { type: 'usage.limits', windows: [{ kind: 'seven_day', usedPercent: 25 }] },
+      { type: 'usage.limits', windows: [...windows, { kind: 'seven_day', usedPercent: 25 }] },
     ));
     const row = state.items.find((item) => item.kind === 'error');
     expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'session', resetsAt: 2_000_000_000 });
@@ -1054,13 +1054,34 @@ describe('an event type this fold does not know (ONL-2353)', () => {
 });
 
 describe('a usage.limits event is known, not drift (ONL-2197)', () => {
-  it('replaces subscription snapshots, including an unavailable account, but merges live window updates', () => {
-    const first: Input = { type: 'usage.limits', replace: true, windows: [{ kind: 'five_hour', usedPercent: 32 }, { kind: 'seven_day', usedPercent: 7 }] };
-    expect(foldSessionState(log(first, { type: 'usage.limits', windows: [{ kind: 'five_hour', usedPercent: 40 }] })).limits).toEqual([
-      { kind: 'five_hour', usedPercent: 40 }, { kind: 'seven_day', usedPercent: 7 },
+  it('projects complete host-owned window sets without merging a second time', () => {
+    const first: Input = { type: 'usage.limits', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 32 }, { kind: 'seven_day', usedPercent: 7 }] };
+    expect(foldSessionState(log(first, { type: 'usage.limits', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 40 }] })).limits).toEqual([
+      { kind: 'five_hour', usedPercent: 40 },
     ]);
-    expect(foldSessionState(log(first, { type: 'usage.limits', replace: true, windows: [{ kind: 'five_hour', usedPercent: 50 }] })).limits).toEqual([{ kind: 'five_hour', usedPercent: 50 }]);
-    expect(foldSessionState(log(first, { type: 'usage.limits', replace: true, windows: [] })).limits).toEqual([]);
+    expect(foldSessionState(log(first, { type: 'usage.limits', availability: 'available', windows: [] })).limits).toEqual([]);
+  });
+
+  it('replays historical sparse deltas before a limit-shaped error', () => {
+    const state = foldSessionState(log(
+      { type: 'usage.limits', windows: [{ kind: 'seven_day', status: 'rejected', resetsAt: 2_000_000_000 }] },
+      { type: 'usage.limits', windows: [{ kind: 'five_hour', usedPercent: 40 }] },
+      { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' },
+    ));
+    expect(state.limits).toEqual([{ kind: 'seven_day', status: 'rejected', resetsAt: 2_000_000_000 }, { kind: 'five_hour', usedPercent: 40 }]);
+    const row = state.items.find((item) => item.kind === 'error');
+    expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'weekly', resetsAt: 2_000_000_000 });
+  });
+
+  it('projects explicit availability and defaults other providers to available', () => {
+    for (const availability of ['available', 'unsupported', 'read_failed', 'account_unavailable'] as const) {
+      expect(foldSessionState(log({ type: 'usage.limits', windows: [], availability })).limitsAvailability).toBe(availability);
+      for (const kind of ['five_hour', 'primary']) {
+        const prior: Input = { type: 'usage.limits', availability: 'available', windows: [{ kind, usedPercent: 32 }] };
+        expect(foldSessionState(log(prior, { type: 'usage.limits', windows: [], availability })).limits).toEqual([]);
+      }
+    }
+    expect(foldSessionState(log({ type: 'usage.limits', windows: [] })).limitsAvailability).toBe('available');
   });
 
   it('folds without landing in the unknown-type counter that reports SDK drift', () => {

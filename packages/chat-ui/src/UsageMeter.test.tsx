@@ -11,7 +11,7 @@ describe('neutral context usage', () => {
   for (const percent of [0, 40, 70, 85, 90, 100]) {
     it(`keeps the ring and tooltip dot neutral at ${percent}%`, () => {
       const ring = renderToStaticMarkup(<UsageMeter {...PROPS} percent={percent} />);
-      const tooltip = renderToStaticMarkup(<UsageTooltipBody percent={percent} title="Context window" detail="Context reading" />);
+      const tooltip = renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />);
       expect(ring).toContain('stroke="var(--color-icon-secondary)"');
       expect(tooltip).toContain('fill="var(--color-icon-secondary)"');
       expect(ring + tooltip).not.toContain('--color-warning');

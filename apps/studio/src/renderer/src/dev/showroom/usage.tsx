@@ -107,7 +107,6 @@ function TooltipStory({ percent }: { percent: number }): React.JSX.Element {
     <VStack gap={2} style={{ alignItems: 'flex-start' }}>
       <TooltipSkin>
         <UsageTooltipBody
-          percent={props.percent}
           title={props.tooltipTitle}
           detail={props.tooltipDetail}
           {...(props.tooltipConsequence ? { consequence: props.tooltipConsequence } : {})}
