@@ -21,6 +21,7 @@ export interface StickyPlan {
   scrim: number;
   /** `translateY` for the pinned row, or null when the next prompt is not yet pushing it out. */
   lift: number | null;
+  entrance: number | null;
 }
 
 /** Measurements in, decision out, so every read lands before the first write; `heightOf` runs once, for the pinned row only (ONL-2553). */
@@ -35,23 +36,32 @@ export function planStickyPass(
     if ((tops[i] as number) <= PIN_TOP) pinned = i;
     else break;
   }
-  if (pinned === -1) return { pinned, scrim: 0, lift: null };
+  if (pinned === -1) return { pinned, scrim: 0, lift: null, entrance: null };
 
   const replyTop = replyTopOf?.(pinned);
   let height: number | undefined;
+  let entrance: number | null = null;
+  let scrim: number;
   if (replyTop !== undefined) {
     height = heightOf(pinned);
-    if (replyTop + height > PIN_TOP) return { pinned: -1, scrim: 0, lift: null };
+    const gap = replyTop - (tops[pinned] as number) - height;
+    const start = Math.min(PIN_TOP, gap);
+    if (replyTop >= start) return { pinned: -1, scrim: 0, lift: null, entrance: null };
+    const travel = start - replyTop;
+    const distance = height + PIN_TOP;
+    entrance = Math.min(0, travel - distance);
+    scrim = Math.min(1, travel / distance);
+  } else {
+    const travel = PIN_TOP - (tops[pinned] as number);
+    scrim = Math.min(1, Math.max(0, travel / SCRIM_RAMP));
   }
 
-  const travel = PIN_TOP - (tops[pinned] as number);
-  const scrim = Math.min(1, Math.max(0, travel / SCRIM_RAMP));
   const nextTop = tops[pinned + 1];
-  if (nextTop === undefined) return { pinned, scrim, lift: null };
+  if (nextTop === undefined) return { pinned, scrim, lift: null, entrance };
   const pinnedHeight = height ?? heightOf(pinned);
   const lift =
     nextTop < PIN_TOP + pinnedHeight + STUCK_GAP ? nextTop - STUCK_GAP - pinnedHeight - PIN_TOP : null;
-  return { pinned, scrim, lift };
+  return { pinned, scrim, lift, entrance };
 }
 
 /* The app's stylesheet gives these their values; the pinned row sits under every other user row. */
@@ -133,8 +143,8 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    let layout: { phase: 'dirty' | 'measured'; row: HTMLElement | undefined; top: number } = {
-      phase: 'dirty', row: undefined, top: 0,
+    let layout: { phase: 'dirty' | 'measured'; row: HTMLElement | undefined; top: number; replyTop: number | undefined } = {
+      phase: 'dirty', row: undefined, top: 0, replyTop: undefined,
     };
 
     function invalidateLayout(): void {
@@ -148,17 +158,25 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
 
       const scrollTop = scroller.scrollTop;
       const tops = rows.map((row) => (row === layout.row && layout.phase === 'measured' ? layout.top : flowTop(row, scroller)) - scrollTop);
+      let candidate = -1;
+      let replyTop: number | undefined;
       const plan = planStickyPass(tops, (index) => pinnedHeight(rows[index] as HTMLElement), (index) => {
+        candidate = index;
         const row = rows[index] as HTMLElement;
+        if (layout.phase === 'measured' && row === layout.row) {
+          replyTop = layout.replyTop;
+          return replyTop === undefined ? undefined : replyTop - scrollTop;
+        }
         if (!row.matches('[data-role="user"]:not([data-origin="suggestion"])')) return undefined;
         const reply = row.nextElementSibling;
-        return reply instanceof HTMLElement && reply.matches('[data-role="assistant"]')
-          ? flowTop(reply, scroller) - scrollTop
+        replyTop = reply instanceof HTMLElement && reply.matches('[data-role="assistant"]')
+          ? flowTop(reply, scroller)
           : undefined;
+        return replyTop === undefined ? undefined : replyTop - scrollTop;
       });
       layout = {
-        phase: 'measured', row: rows[plan.pinned],
-        top: plan.pinned === -1 ? 0 : (tops[plan.pinned] as number) + scrollTop,
+        phase: 'measured', row: rows[candidate], replyTop,
+        top: candidate === -1 ? 0 : (tops[candidate] as number) + scrollTop,
       };
 
       for (let i = 0; i < rows.length; i++) {
@@ -174,8 +192,9 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
           if (row.style.zIndex !== OTHER_ROW) row.style.zIndex = OTHER_ROW;
           continue;
         }
-        const position = plan.lift === null ? 'sticky' : 'relative';
-        const top = plan.lift === null ? `${String(PIN_TOP)}px` : `${String(plan.lift + PIN_TOP - (tops[i] as number))}px`;
+        const offset = Math.min(plan.entrance ?? 0, plan.lift ?? 0);
+        const position = offset === 0 ? 'sticky' : 'relative';
+        const top = offset === 0 ? `${String(PIN_TOP)}px` : `${String(offset + PIN_TOP - (tops[i] as number))}px`;
         if (row.style.position !== position) row.style.position = position;
         if (row.style.top !== top) row.style.top = top;
         if (row.style.zIndex !== PINNED_ROW) row.style.zIndex = PINNED_ROW;
@@ -223,7 +242,7 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
           const width = entry.contentRect.width;
           if (widths.get(entry.target) !== width) invalidateLayout();
           widths.set(entry.target, width);
-        } else if (layout.row && (entry.target === layout.row || (entry.target.compareDocumentPosition(layout.row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)) {
+        } else if (layout.row && (entry.target === layout.row || entry.target === layout.row.nextElementSibling || (entry.target.compareDocumentPosition(layout.row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)) {
           invalidateLayout();
         }
       }
