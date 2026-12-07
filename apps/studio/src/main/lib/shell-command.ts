@@ -1,3 +1,4 @@
+/** Wrappers that run their remaining argv unchanged; the built-in list the CLI strips. */
 const TRANSPARENT = new Set([
   'timeout',
   'time',
@@ -10,12 +11,18 @@ const TRANSPARENT = new Set([
   'noglob',
 ]);
 
+/** `timeout 30s` and `nice -n 10` take an operand of their own before the command they wrap (ONL-2190). */
 const WRAPPER_OPERAND = /^\d+(?:\.\d+)?[smhd]?$/;
+/** Runners that execute their arguments, which a prefix rule matches past. */
 const RUNNERS = new Set(['mise', 'npx', 'direnv', 'devbox', 'docker', 'pnpm', 'bunx', 'xargs']);
+/** Keywords and grouping that stand before the real program in a loop, a conditional or a subshell. */
 const LEADERS = new Set(['if', 'while', 'until', 'do', 'then', 'else', 'elif']);
+/** Subverbs those runners take before the command they run. */
 const RUNNER_VERBS = new Set(['exec', 'run', 'x']);
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+/** Seen through only in a folder shown in place, so what asks in a worktree Onlook made stays as it was (ONL-3462). */
 const IN_PLACE_TRANSPARENT = new Set(['exec', 'sudo', 'doas']);
+/** Wrapper options that take a value of their own, as `timeout -s KILL` and `sudo -u bob` do. */
 const WRAPPER_VALUE_OPTIONS = new Set(['-s', '--signal', '-k', '--kill-after', '-u', '--user', '-g', '--group']);
 const FIND_EXEC = new Set(['-exec', '-execdir', '-ok', '-okdir']);
 
@@ -24,6 +31,7 @@ function basename(program: string): string {
   return slash === -1 ? program : program.slice(slash + 1);
 }
 
+/** Splits on the shell's command separators and respects quotes, so a quoted separator stays one token. */
 function segments(command: string): string[] {
   const out: string[] = [];
   let current = '';
@@ -41,6 +49,7 @@ function segments(command: string): string[] {
       current += character;
       continue;
     }
+    // A continued line is one command, so the newline it escapes must not split it.
     if (character === '\\' && command[index + 1] === '\n') {
       current += ' ';
       index++;
@@ -68,6 +77,7 @@ function segments(command: string): string[] {
   return out;
 }
 
+/** Quotes are stripped here, so a quoted subcommand reads the same as a bare one. */
 export function tokenize(segment: string): string[] {
   const out: string[] = [];
   let current = '';
@@ -107,10 +117,12 @@ export function isEnvAssignment(token: string): boolean {
   return equals > 0 && !token.startsWith('-') && /^[A-Za-z_][A-Za-z0-9_]*$/.test(token.slice(0, equals));
 }
 
+/** `-fu` is one token carrying two short options, so an exact match on `-f` misses it (ONL-2190). */
 export function shortFlag(token: string, letter: string): boolean {
   return token.length > 1 && token[0] === '-' && token[1] !== '-' && token.slice(1).includes(letter);
 }
 
+/** One program the command would actually run, with its own argv; wrappers, runners and shells unwrapped. */
 export interface Invocation {
   program: string;
   args: string[];
@@ -127,6 +139,7 @@ export function* invocationsOf(tokens: string[], depth: number, inPlace: boolean
       rest = rest.slice(1);
       continue;
     }
+    // `(git push -f)` and `{ git push -f; }` put the grouping on the program token itself.
     const bare = head.replace(/^[({!]+/u, '');
     if (bare === head) break;
     rest = bare === '' ? rest.slice(1) : [bare, ...rest.slice(1)];
@@ -192,6 +205,7 @@ export function* invocationsOf(tokens: string[], depth: number, inPlace: boolean
   yield { program, args: rest.slice(1) };
 }
 
+/** The text of each `$(…)` and backtick substitution outside single quotes, which the shell runs before the command around it. */
 function substitutions(command: string): string[] {
   const out: string[] = [];
   let single = false;
@@ -227,6 +241,8 @@ export function* invocations(command: string, depth: number, inPlace: boolean): 
   if (inPlace && depth <= 4) {
     for (const inner of substitutions(command)) yield* invocations(inner, depth + 1, inPlace);
   }
+  // A group closes on the last token, which is the one a subcommand is read from; a closing
+  // quote sits past the paren, so this never reaches quoted text (ONL-2933).
   for (const segment of segments(command)) {
     yield* invocationsOf(tokenize(segment.replace(/[)}\s]+$/u, '')), depth, inPlace);
   }
