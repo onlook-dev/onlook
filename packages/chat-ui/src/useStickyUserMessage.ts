@@ -27,6 +27,7 @@ export interface StickyPlan {
 export function planStickyPass(
   tops: readonly number[],
   heightOf: (index: number) => number,
+  replyTopOf?: (index: number) => number | undefined,
 ): StickyPlan {
   /* `<= PIN_TOP`, not 0: a 0 test leaves an 8px band where a row is pinned but not yet counted as passed. */
   let pinned = -1;
@@ -36,13 +37,20 @@ export function planStickyPass(
   }
   if (pinned === -1) return { pinned, scrim: 0, lift: null };
 
+  const replyTop = replyTopOf?.(pinned);
+  let height: number | undefined;
+  if (replyTop !== undefined) {
+    height = heightOf(pinned);
+    if (replyTop + height > PIN_TOP) return { pinned: -1, scrim: 0, lift: null };
+  }
+
   const travel = PIN_TOP - (tops[pinned] as number);
   const scrim = Math.min(1, Math.max(0, travel / SCRIM_RAMP));
   const nextTop = tops[pinned + 1];
   if (nextTop === undefined) return { pinned, scrim, lift: null };
-  const height = heightOf(pinned);
+  const pinnedHeight = height ?? heightOf(pinned);
   const lift =
-    nextTop < PIN_TOP + height + STUCK_GAP ? nextTop - STUCK_GAP - height - PIN_TOP : null;
+    nextTop < PIN_TOP + pinnedHeight + STUCK_GAP ? nextTop - STUCK_GAP - pinnedHeight - PIN_TOP : null;
   return { pinned, scrim, lift };
 }
 
@@ -125,9 +133,13 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    let pinnedRow: HTMLElement | undefined;
-    let pinnedTop = 0;
-    let layoutChanged = true;
+    let layout: { phase: 'dirty' | 'measured'; row: HTMLElement | undefined; top: number } = {
+      phase: 'dirty', row: undefined, top: 0,
+    };
+
+    function invalidateLayout(): void {
+      layout = { ...layout, phase: 'dirty' };
+    }
 
     function apply(): void {
       if (!scroller) return;
@@ -135,11 +147,19 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
       if (rows.length === 0) return;
 
       const scrollTop = scroller.scrollTop;
-      const tops = rows.map((row) => (row === pinnedRow && !layoutChanged ? pinnedTop : flowTop(row, scroller)) - scrollTop);
-      const plan = planStickyPass(tops, (index) => pinnedHeight(rows[index] as HTMLElement));
-      pinnedRow = rows[plan.pinned];
-      pinnedTop = plan.pinned === -1 ? 0 : (tops[plan.pinned] as number) + scrollTop;
-      layoutChanged = false;
+      const tops = rows.map((row) => (row === layout.row && layout.phase === 'measured' ? layout.top : flowTop(row, scroller)) - scrollTop);
+      const plan = planStickyPass(tops, (index) => pinnedHeight(rows[index] as HTMLElement), (index) => {
+        const row = rows[index] as HTMLElement;
+        if (!row.matches('[data-role="user"]:not([data-origin="suggestion"])')) return undefined;
+        const reply = row.nextElementSibling;
+        return reply instanceof HTMLElement && reply.matches('[data-role="assistant"]')
+          ? flowTop(reply, scroller) - scrollTop
+          : undefined;
+      });
+      layout = {
+        phase: 'measured', row: rows[plan.pinned],
+        top: plan.pinned === -1 ? 0 : (tops[plan.pinned] as number) + scrollTop,
+      };
 
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i] as HTMLElement;
@@ -195,10 +215,10 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
       for (const entry of entries) {
         if (containers.has(entry.target)) {
           const width = entry.contentRect.width;
-          if (widths.get(entry.target) !== width) layoutChanged = true;
+          if (widths.get(entry.target) !== width) invalidateLayout();
           widths.set(entry.target, width);
-        } else if (pinnedRow && (entry.target === pinnedRow || (entry.target.compareDocumentPosition(pinnedRow) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)) {
-          layoutChanged = true;
+        } else if (layout.row && (entry.target === layout.row || (entry.target.compareDocumentPosition(layout.row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0)) {
+          invalidateLayout();
         }
       }
       applyNow();
@@ -214,7 +234,7 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
       });
       if (!membershipChanged && !stylesChanged) return;
       if (membershipChanged) containers = observeTranscriptRows(scroller, observer, observed);
-      layoutChanged = true;
+      invalidateLayout();
       schedule();
     });
     mutations.observe(scroller, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'open', 'data-state', 'data-chat-pin', 'data-role'] });

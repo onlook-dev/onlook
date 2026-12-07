@@ -243,3 +243,62 @@ it('ignores its own pin styles but invalidates a containing layout style change'
   scroll(290);
   expect(reads[1]).toBe(1);
 });
+
+function withReply() {
+  const view = fixture();
+  const reply = document.createElement('div');
+  reply.setAttribute('data-role', 'assistant');
+  view.rows[1]!.after(reply);
+  let gap = 8;
+  Object.defineProperties(reply, {
+    offsetParent: { get: () => view.scroller },
+    offsetTop: { get: () => view.tops[1]! + 32 + gap },
+  });
+  mutate([{ type: 'childList', target: view.inner }] as unknown as MutationRecord[], {} as MutationObserver);
+  return { ...view, reply, setGap: (next: number) => { gap = next; } };
+}
+
+it('releases a prompt when its reply opening enters view and restores it farther down the reply', () => {
+  const { rows, scroll } = withReply();
+  scroll(260);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+  expect(rows[0]!.hasAttribute('data-stuck')).toBe(false);
+  scroll(300);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+  scroll(220);
+  expect(rows[1]!.style.position).toBe('');
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+  scroll(300);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+});
+
+it('rechecks the opening when the reply moves without scrolling', () => {
+  const { rows, scroll, reply, setGap } = withReply();
+  scroll(300);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+  setGap(100);
+  resize([{ target: reply }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(false);
+});
+
+it('cancels a pending scroll measurement when the hook unmounts', () => {
+  const { scroller, rows } = withReply();
+  scroller.dispatchEvent(new Event('scroll'));
+  expect(frames.size).toBe(1);
+  cleanup?.();
+  cleanup = undefined;
+  expect(frames.size).toBe(0);
+  expect(rows.every(row => !row.hasAttribute('data-stuck'))).toBe(true);
+  scroller.dispatchEvent(new Event('scroll'));
+  expect(frames.size).toBe(0);
+});
+
+it('consumes the pending scroll frame before measuring a resize', () => {
+  const { scroller, rows } = withReply();
+  scroller.scrollTop = 300;
+  scroller.dispatchEvent(new Event('scroll'));
+  expect(frames.size).toBe(1);
+  resize([{ target: scroller, contentRect: { width: 300 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  expect(frames.size).toBe(0);
+  expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
+});

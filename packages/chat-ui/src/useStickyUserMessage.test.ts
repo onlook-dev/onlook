@@ -17,6 +17,42 @@ function heights(byIndex: Record<number, number>): {
 }
 
 describe('the sticky prompt pass', () => {
+  it('does not pin over the opening of a reply when the turn only slightly overflows', () => {
+    const { heightOf } = heights({ 0: 60 });
+    expect(planStickyPass([-20], heightOf, () => 48)).toEqual({ pinned: -1, scrim: 0, lift: null });
+  });
+
+  it('keeps the opening clear until a prompt-height of the reply has passed the pin line', () => {
+    const { heightOf } = heights({ 0: 60 });
+    expect(planStickyPass([-80], heightOf, () => -12).pinned).toBe(-1);
+    expect(planStickyPass([-120], heightOf, () => -52).pinned).toBe(0);
+  });
+
+  it('does not fall back to an older prompt while the current reply opening is visible', () => {
+    const { heightOf } = heights({ 0: 30, 1: 60 });
+    expect(planStickyPass([-600, -20], heightOf, () => 48).pinned).toBe(-1);
+  });
+
+  it('still measures only the candidate when checking its reply opening', () => {
+    const { heightOf, reads } = heights({ 1: 30 });
+    expect(planStickyPass([-600, -100, 600], heightOf, () => -62).pinned).toBe(1);
+    expect(reads()).toBe(1);
+  });
+
+  it('releases the pin when a resize or expanded prompt brings the opening back into its space', () => {
+    expect(planStickyPass([-200], () => 40, () => -72).pinned).toBe(0);
+    expect(planStickyPass([-200], () => 100, () => -12).pinned).toBe(-1);
+    expect(planStickyPass([-200], () => 40, () => -72).pinned).toBe(0);
+  });
+
+  it('still yields to the next prompt after its own reply opening has passed', () => {
+    expect(planStickyPass([-300, 40], () => 30, () => -262).lift).toBe(-6);
+  });
+
+  it('keeps setup and task pins without a regular reply opening', () => {
+    expect(planStickyPass([-40], () => 30, () => undefined).pinned).toBe(0);
+  });
+
   it('pins nothing while every prompt is still below the pin line', () => {
     const { heightOf, reads } = heights({});
     expect(planStickyPass([40, 200, 400], heightOf)).toEqual({ pinned: -1, scrim: 0, lift: null });
