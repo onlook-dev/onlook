@@ -11,6 +11,7 @@ import {
   type FrameCaptureStep,
 } from '@studio/events';
 import { messageOf } from '../errors/message.js';
+import { restoreCaptureScroll, saveCaptureScroll } from './capture-scroll.js';
 import { framesSession } from '../frames/partition.js';
 import { withFrameAwake } from '../frames/activity.js';
 import { everyWebContents } from '../frames/guests.js';
@@ -206,6 +207,8 @@ export interface GuestCommandDeps {
   deadlineMs?: number;
   navigationLoadMs?: number;
   revealed?: RevealFacts;
+  setupScript?: string;
+  signal?: AbortSignal;
 }
 
 /** Runs only behind the origin gate in `gate.ts` (ONL-1995). */
@@ -288,9 +291,49 @@ export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCapture
   const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
   if (!found.ok) return { ok: false, reason: found.reason };
   try {
-    return await withFrameAwake(found.guest, () => captureRevealedGuest(deps));
+    return await withFrameAwake(found.guest, () => captureWithSetup(found.guest, deps));
   } catch (error) {
     return { ok: false, reason: messageOf(error) };
+  }
+}
+
+type CapturePhase = 'saving' | 'setting-up' | 'capturing' | 'restoring' | 'finished';
+const captureOwners = new WeakMap<WebContents, { id: string; phase: CapturePhase }>();
+
+async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps): Promise<FrameCaptureResult> {
+  if (captureOwners.has(guest)) return { ok: false, reason: 'a capture is already running in that frame' };
+  if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
+  if (deps.setupScript !== undefined) {
+    const admitted = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+    if (!admitted.ok) return admitted;
+  }
+  const operation: { id: string; phase: CapturePhase } = {
+    id: crypto.randomUUID(), phase: deps.setupScript === undefined ? 'capturing' : 'saving',
+  };
+  captureOwners.set(guest, operation);
+  let setup: EvaluateResult | undefined;
+  try {
+    if (deps.setupScript === undefined) return await captureRevealedGuest(deps);
+    const saved = await withDeadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: saveCaptureScroll(operation.id) }]), GUEST_COMMAND_DEADLINE_MS);
+    if (saved !== true) return { ok: false, reason: 'the frame could not save its scroll position' };
+    if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
+    operation.phase = 'setting-up';
+    setup = await evaluateAwakeGuest(deps, deps.setupScript);
+    if (!setup.ok) return { ok: false, reason: `the setup script could not run: ${setup.reason}`, setup };
+    if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled', setup };
+    operation.phase = 'capturing';
+    const result = await captureRevealedGuest(deps);
+    return deps.signal?.aborted ? { ok: false, reason: 'the capture was cancelled', setup } : { ...result, setup };
+  } finally {
+    operation.phase = 'restoring';
+    try {
+      if (deps.setupScript !== undefined && !guest.isDestroyed()) {
+        await withDeadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: restoreCaptureScroll(operation.id) }]), GUEST_COMMAND_DEADLINE_MS);
+      }
+    } finally {
+      operation.phase = 'finished';
+      if (captureOwners.get(guest) === operation) captureOwners.delete(guest);
+    }
   }
 }
 

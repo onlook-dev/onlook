@@ -719,7 +719,7 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
     [REMOVE_FRAMES_TOOL_NAME]: removeFramesTool(sinks.onRemoveFrames) as never,
     [EVALUATE_IN_FRAME_TOOL_NAME]: evaluateInFrameTool(sinks.onEvaluateInFrame, inProjectChat) as never,
     [READ_FRAME_TOOL_NAME]: readFrameTool(sinks.onReadFrame, inProjectChat) as never,
-    [CAPTURE_FRAME_TOOL_NAME]: captureFrameTool(sinks.onCaptureFrame, sinks.onEvaluateInFrame, covers, inProjectChat) as never,
+    [CAPTURE_FRAME_TOOL_NAME]: captureFrameTool(sinks.onCaptureFrame, covers, inProjectChat) as never,
     [UNDO_CANVAS_TOOL_NAME]: undoCanvasTool(sinks.onUndoCanvas) as never,
     [REDO_CANVAS_TOOL_NAME]: redoCanvasTool(sinks.onRedoCanvas) as never,
     [ARTIFACT_TOOL_NAMES.create]: toolNamed(artifacts, ARTIFACT_TOOL_NAMES.create),

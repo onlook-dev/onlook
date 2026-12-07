@@ -148,6 +148,111 @@ function fakeGuest(options: FakeOptions = {}): FakeGuest {
 const sourceFor = (guest: FakeGuest | undefined): GuestSource =>
   (() => guest) as unknown as GuestSource;
 
+it('restores live scroll after capturing a setup script, including a failed capture', async () => {
+  for (const fails of [false, true]) {
+    const steps: string[] = [];
+    const guest = fakeGuest({
+      respond: async (method) => {
+        if (method === 'Runtime.evaluate') steps.push('setup');
+        return { result: { value: 'ready' } };
+      },
+      capture: async () => {
+        steps.push('capture');
+        if (fails) throw new Error('capture failed');
+        return fakeImage('QUJD');
+      },
+    });
+    const isolated = guest.executeJavaScriptInIsolatedWorld;
+    guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+      if (scripts[0]?.code.includes('onlookCaptureScroll')) {
+        steps.push(scripts[0].code.includes('delete') ? 'restore' : 'save');
+        return true;
+      }
+      return isolated(world, scripts);
+    };
+    await captureGuest({ frameId: 'frame-a', webContentsId: 1, guests: sourceFor(guest), setupScript: 'scrollTo(0, 900)' });
+    expect(steps).toEqual(['save', 'setup', 'capture', 'restore']);
+  }
+});
+
+it('restores after setup failure or cancellation without taking a picture', async () => {
+  for (const cancelled of [false, true]) {
+    const turn = new AbortController();
+    const steps: string[] = [];
+    const guest = fakeGuest({ respond: async () => {
+      if (cancelled) turn.abort();
+      return cancelled ? { result: { value: 'ready' } } : { exceptionDetails: { text: 'setup failed' } };
+    } });
+    guest.executeJavaScriptInIsolatedWorld = async (_world, scripts) => {
+      steps.push(scripts[0]?.code.includes('delete') ? 'restore' : 'save');
+      return true;
+    };
+    const result = await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', signal: turn.signal });
+    expect(result.ok).toBe(false);
+    expect(guest.captureRects).toEqual([]);
+    expect(steps).toEqual(['save', 'restore']);
+  }
+});
+
+it('owns the frame until cleanup finishes and admits another capture afterwards', async () => {
+  const pending = Promise.withResolvers<unknown>();
+  let restoring: ReturnType<typeof Promise.withResolvers<unknown>> | undefined;
+  const guest = fakeGuest({ respond: () => pending.promise });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (scripts[0]?.code.includes('delete')) {
+      restoring = Promise.withResolvers();
+      return restoring.promise;
+    }
+    return scripts[0]?.code.includes('onlookCaptureScroll') ? true : isolated(world, scripts);
+  };
+  const first = captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)' });
+  await Bun.sleep(0);
+  expect(await captureGuest(deps(guest, 1))).toMatchObject({ ok: false, reason: 'a capture is already running in that frame' });
+  pending.resolve({ exceptionDetails: { text: 'setup failed' } });
+  await Bun.sleep(0);
+  expect(restoring).toBeDefined();
+  expect((await captureGuest(deps(guest, 1))).ok).toBe(false);
+  restoring?.resolve(undefined);
+  await first;
+  expect((await captureGuest(deps(guest, 1))).ok).toBe(true);
+});
+
+it('does not start setup on a cancelled turn or when saving scroll failed', async () => {
+  for (const cancelled of [false, true]) {
+    const turn = new AbortController();
+    if (cancelled) turn.abort();
+    const guest = fakeGuest({ isolatedThrows: 'page gone' });
+    const result = await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', signal: turn.signal });
+    expect(result.ok).toBe(false);
+    expect(guest.attachCount).toBe(0);
+    expect(guest.captureRects).toEqual([]);
+  }
+});
+
+it('discards a capture cancelled mid-flight, restores scroll, and releases its owner', async () => {
+  const turn = new AbortController();
+  const capturing = Promise.withResolvers<void>();
+  const image = Promise.withResolvers<FakeImage>();
+  const guest = fakeGuest({
+    capture: () => { capturing.resolve(); return image.promise; },
+  });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  let restored = false;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    if (scripts[0].code.includes('delete')) restored = true;
+    return true;
+  };
+  const result = captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', signal: turn.signal });
+  await capturing.promise;
+  turn.abort();
+  image.resolve(fakeImage('QUJD'));
+  expect(await result).toMatchObject({ ok: false, reason: 'the capture was cancelled' });
+  expect(restored).toBe(true);
+  expect((await captureGuest(deps(guest, 1))).ok).toBe(true);
+});
+
 // No default for `webContentsId`: a default fires on an explicit `undefined` and hollows the unaddressable case.
 const deps = (guest: FakeGuest | undefined, webContentsId?: number) => ({
   frameId: 'frame-a',
