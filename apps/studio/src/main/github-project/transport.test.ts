@@ -47,7 +47,9 @@ test('app-run fetch keeps fetched objects after isolated transport cleanup', asy
   gitOutput(fixture.path, ['config', 'remote.origin.url', credential.remoteUrl]);
   const facts = await githubProjectFacts(fixture.path, 'main');
   const writer = join(fixture.root, 'writer');
-  gitOutput(fixture.root, ['clone', fixture.origin, writer]);
+  gitOutput(fixture.origin, ['symbolic-ref', 'HEAD', 'refs/heads/another-default']);
+  gitOutput(fixture.root, ['clone', '--branch', 'main', fixture.origin, writer]);
+  expect(gitOutput(writer, ['rev-parse', 'HEAD'])).toBe(facts!.oid);
   gitOutput(writer, ['config', 'user.name', 'Fixture']);
   gitOutput(writer, ['config', 'user.email', 'fixture@example.test']);
   writeFileSync(join(writer, 'remote.txt'), 'Remote update\n');
