@@ -29,6 +29,40 @@ it('updates and clears the live conversation lookup status without removing tran
   expect(foldSessionState([...rows, ...log({ type: 'session.settings', resume: 'Checking' }, { type: 'session.settings', resume: null })]).resume).toBeUndefined();
 });
 
+it('shows waiting from turn acceptance, survives empty blocks, and tracks only the current progress owner', () => {
+  const events = log(
+    { type: 'turn.started', turnId: 'first' },
+    { type: 'message.user', turnId: 'first', text: 'Start the app', origin: 'studio' },
+    { type: 'text.start', blockId: 'empty' },
+  );
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'first', phase: 'waiting' });
+  events.push(...log({ type: 'turn.status', turnId: 'first', status: 'compacting' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'first', phase: 'compacting' });
+  events.push(...log({ type: 'turn.started', turnId: 'second' }, { type: 'turn.status', turnId: 'first', status: 'compacting' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'second', phase: 'waiting' });
+  events.push(...log({ type: 'text.delta', blockId: 'new', delta: 'Ready' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'second', phase: 'responding' });
+  events.push(...log({ type: 'turn.ended', turnId: 'second', stopReason: 'interrupted' }, { type: 'turn.status', turnId: 'second', status: 'requesting' }));
+  expect(foldSessionState(events).turnProgress).toBeUndefined();
+});
+
+it('keeps progress identity until its phase changes', () => {
+  const projection = createSessionProjection();
+  const events = log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'requesting' },
+    { type: 'text.start', blockId: 'answer' },
+    { type: 'text.delta', blockId: 'answer', delta: 'Ready' },
+    { type: 'text.delta', blockId: 'answer', delta: ' now' },
+    { type: 'text.end', blockId: 'answer', text: 'Ready now' },
+  );
+  const waiting = projection.append(events.slice(0, 1)).turnProgress;
+  expect(projection.append(events.slice(1, 3)).turnProgress).toBe(waiting);
+  const responding = projection.append(events.slice(3, 4)).turnProgress;
+  expect(responding).not.toBe(waiting);
+  expect(projection.append(events.slice(4)).turnProgress).toBe(responding);
+});
+
 /** Distributive on purpose: a plain `Omit<StudioEvent, …>` collapses the union and lets a fixture omit `toolCallId`. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type Input = DistributiveOmit<StudioEvent, 'sessionId' | 'eventId' | 'seq' | 'ts'>;

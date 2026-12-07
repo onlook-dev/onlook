@@ -107,6 +107,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
     errorRetryAction: t('chat.error.retry'),
     noticeStopAndResend: t('chat.notice.stopAndResend'),
     delivery: {
+      steering: t('chat.delivery.steering'),
       waiting: t('chat.delivery.waiting'),
       refused: t('chat.delivery.refused'),
       discarded: t('chat.delivery.discarded'),
@@ -119,6 +120,8 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
     responseDuration: t('chat.response.duration'),
     responseDurationLong: t('chat.response.durationLong'),
     turnWaiting: t('chat.turn.waiting'),
+    turnRequesting: t('chat.turn.requesting', { agent }),
+    turnCompacting: t('chat.turn.compacting', { agent }),
     turnWaitingSkip: t('chat.turn.waitingSkip'),
     turnSkip: t('chat.turn.skip'),
     responseTokens: t('chat.response.tokens'),

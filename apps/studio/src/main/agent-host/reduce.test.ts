@@ -24,6 +24,18 @@ function makeLog(): { log: EventLog; emitted: StudioEvent[] } {
 
 const types = (emitted: StudioEvent[]): string[] => emitted.map((e) => e.type);
 
+it('publishes Claude preparation and request status for the turn that owns it', () => {
+  const { log, emitted } = makeLog();
+  const turnId = log.beginTurn('studio');
+  handleSdkMessage(log, { type: 'system', subtype: 'status', status: 'compacting' });
+  handleSdkMessage(log, { type: 'system', subtype: 'status', status: null });
+  handleSdkMessage(log, { type: 'system', subtype: 'status', status: 'requesting' }, { interrupted: true });
+  expect(emitted.filter(event => event.type === 'turn.status')).toEqual([
+    expect.objectContaining({ turnId, status: 'compacting' }),
+    expect.objectContaining({ turnId, status: 'requesting' }),
+  ]);
+});
+
 describe('parseQuestions', () => {
   it('drops what cannot be answered and keeps what can, from the same payload', () => {
     // Every rejection beside one survivor: an all-malformed payload passes a validator that returns nothing.

@@ -40,6 +40,34 @@ export const emptyState: SessionState = {
 
 type UserRow = Extract<TranscriptItem, { kind: 'user' }>;
 
+function advanceTurnProgress(progress: SessionState['turnProgress'], event: StudioEvent): SessionState['turnProgress'] {
+  if (event.type === 'turn.started') return { turnId: event.turnId, phase: 'waiting' };
+  if (progress === undefined) return undefined;
+  switch (event.type) {
+    case 'turn.status': {
+      if (event.turnId !== progress.turnId) return progress;
+      const phase = event.status === 'compacting' ? 'compacting' : 'waiting';
+      return phase === progress.phase ? progress : { turnId: progress.turnId, phase };
+    }
+    case 'turn.ended':
+      return event.turnId === progress.turnId ? undefined : progress;
+    case 'session.ended':
+    case 'session.error':
+      return undefined;
+    case 'text.delta':
+    case 'thinking.delta':
+      return event.delta.length > 0 && progress.phase !== 'responding' ? { ...progress, phase: 'responding' } : progress;
+    case 'text.end':
+    case 'thinking.end':
+      return event.text.length > 0 && progress.phase !== 'responding' ? { ...progress, phase: 'responding' } : progress;
+    case 'tool.start':
+    case 'permission.requested':
+      return progress.phase === 'responding' ? progress : { ...progress, phase: 'responding' };
+    default:
+      return progress;
+  }
+}
+
 const structures = new WeakMap<readonly TranscriptItem[], readonly TranscriptItem[]>();
 
 export function transcriptStructureOf(items: readonly TranscriptItem[]): readonly TranscriptItem[] {
@@ -169,6 +197,7 @@ export function createSessionProjection(): SessionProjection {
   state = { ...state };
   for (const e of events) {
     state.lastSeq = e.seq;
+    state.turnProgress = advanceTurnProgress(state.turnProgress, e);
     if (AGENT_ACTIVITY.has(e.type)) {
       state.retrying = undefined;
       state.retryingSince = undefined;
@@ -244,6 +273,9 @@ export function createSessionProjection(): SessionProjection {
         }
         state.error = { message: e.message, code: e.code };
         if (currentTurnId !== undefined) state.failedTurn = { turnId: currentTurnId, code: e.code };
+        break;
+
+      case 'turn.status':
         break;
 
       case 'turn.started':

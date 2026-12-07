@@ -1153,6 +1153,29 @@ const claudeResume: Category = {
   id: 'claude-resume',
   title: 'Claude conversation recovery',
   stories: [
+    ...(['waiting', 'compacting'] as const).map((phase) => ({
+      id: `chat-claude-resume-${phase}`,
+      title: phase === 'waiting' ? 'Waiting for Claude' : 'Claude is preparing the conversation',
+      render: () => <LivePanel state={{ ...panelState([
+        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
+        { kind: 'assistant-text', id: 'saved-answer', text: 'The layout is ready.', isStreaming: false },
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase } }} />,
+    })),
+    {
+      id: 'chat-claude-resume-draft',
+      title: 'Send a message while Claude waits',
+      render: () => <LivePanel composerValue="Please change the heading" state={{ ...panelState([
+        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'waiting' } }} />,
+    },
+    {
+      id: 'chat-claude-resume-queued',
+      title: 'A message queued while Claude waits',
+      render: () => <LivePanel state={{ ...panelState([
+        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
+        { kind: 'user', id: 'queued-user', text: 'Please change the heading', delivery: 'steering' },
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'waiting' } }} />,
+    },
     {
       id: 'chat-claude-resume-checking',
       title: 'Checking the saved conversation',

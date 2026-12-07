@@ -6,6 +6,39 @@ import { ChatPanel } from '@studio/chat-ui';
 import { createSessionProjection, SUGGEST_NEXT_TASKS_TOOL, transcriptStructureOf, type SessionState, type StudioEvent } from '@studio/events';
 import { chatStrings } from './chatStrings.js';
 
+it('announces a pending setup turn immediately and lets a draft send without pressing Stop', async () => {
+  const offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent');
+  Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => null });
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const projection = createSessionProjection();
+  const stamp = (seq: number) => ({ sessionId: 'session', seq, eventId: `pending-${seq}`, ts: Date.now() });
+  const state = projection.append([
+    { ...stamp(1), type: 'turn.started', turnId: 'setup' },
+    { ...stamp(2), type: 'message.user', turnId: 'setup', origin: 'studio', hidden: true, text: 'Start the app' },
+    { ...stamp(3), type: 'message.user', turnId: 'setup', text: 'Earlier queued message', delivery: 'steering' },
+  ]);
+  const sent: string[] = [];
+  let stops = 0;
+  try {
+    await act(async () => root.render(<ChatPanel state={state} connection={{ status: 'ok' }} strings={chatStrings('Claude', 'claude', false)} composerValue="Change the heading" onComposerChange={() => {}} onSend={text => { sent.push(text); }} onInterrupt={() => { stops += 1; }} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} />));
+    expect(container.querySelector('[data-testid="chat-turn-status"]')?.textContent).toBe('Waiting for Claude…');
+    expect(container.querySelector('[data-testid="chat-delivery"]')?.textContent).toBe('Queued');
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!.click());
+    expect(sent).toEqual(['Change the heading']);
+    expect(stops).toBe(0);
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-stop"]')!.click());
+    expect(stops).toBe(1);
+    expect(sent).toEqual(['Change the heading']);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    if (offsetParent) Object.defineProperty(HTMLElement.prototype, 'offsetParent', offsetParent);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'offsetParent');
+  }
+});
+
 it('copies the latest reply from a relocated task footer after a text-only update', async () => {
   const fonts = Object.getOwnPropertyDescriptor(document, 'fonts');
   const offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent');
