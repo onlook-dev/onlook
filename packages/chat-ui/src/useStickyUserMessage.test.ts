@@ -17,9 +17,71 @@ function heights(byIndex: Record<number, number>): {
 }
 
 describe('the sticky prompt pass', () => {
+  it('does not pin over the opening of a reply when the turn only slightly overflows', () => {
+    const { heightOf } = heights({ 0: 60 });
+    expect(planStickyPass([-20], heightOf, () => 48)).toEqual({ pinned: -1, scrim: 0, lift: null, entrance: null });
+  });
+
+  it('slides in by exactly the distance the opening has travelled past the pin line', () => {
+    const { heightOf } = heights({ 0: 60 });
+    expect(planStickyPass([-60], heightOf, () => 8)).toEqual({ pinned: -1, scrim: 0, lift: null, entrance: null });
+    expect(planStickyPass([-80], heightOf, () => -12)).toEqual({ pinned: 0, scrim: 20 / 68, lift: null, entrance: -48 });
+    expect(planStickyPass([-94], heightOf, () => -26)).toEqual({ pinned: 0, scrim: 0.5, lift: null, entrance: -34 });
+    expect(planStickyPass([-128], heightOf, () => -60)).toEqual({ pinned: 0, scrim: 1, lift: null, entrance: 0 });
+    expect(planStickyPass([-200], heightOf, () => -132)).toEqual({ pinned: 0, scrim: 1, lift: null, entrance: 0 });
+  });
+
+  it('enters from outside the clipped viewport without a visible jump for different reply gaps', () => {
+    for (const gap of [0, 4, 8, 24]) {
+      const start = Math.min(8, gap);
+      const before = planStickyPass([start - 60 - gap], () => 60, () => start);
+      const after = planStickyPass([start - 61 - gap], () => 60, () => start - 1);
+      expect(before.pinned).toBe(-1);
+      expect(start - gap).toBeLessThanOrEqual(0);
+      expect(8 + after.entrance! + 60).toBe(1);
+      expect(after.scrim).toBe(1 / 68);
+    }
+  });
+
+  it('reverses the entrance and scrim exactly when scrolling back up', () => {
+    const positions = [20, 8, -7, -22, -37, -52, -80];
+    const plans = positions.map(replyTop => planStickyPass([replyTop - 68], () => 60, () => replyTop));
+    expect([...positions].reverse().map(replyTop => planStickyPass([replyTop - 68], () => 60, () => replyTop)))
+      .toEqual([...plans].reverse());
+  });
+
+  it('does not fall back to an older prompt while the current reply opening is visible', () => {
+    const { heightOf } = heights({ 0: 30, 1: 60 });
+    expect(planStickyPass([-600, -20], heightOf, () => 48).pinned).toBe(-1);
+  });
+
+  it('still measures only the candidate when checking its reply opening', () => {
+    const { heightOf, reads } = heights({ 1: 30 });
+    expect(planStickyPass([-600, -100, 600], heightOf, () => -62).pinned).toBe(1);
+    expect(reads()).toBe(1);
+  });
+
+  it('releases the pin when a resize or expanded prompt brings the opening back into its space', () => {
+    expect(planStickyPass([-200], () => 40, () => -72).pinned).toBe(0);
+    expect(planStickyPass([-200], () => 100, () => 12).pinned).toBe(-1);
+    expect(planStickyPass([-200], () => 40, () => -72).pinned).toBe(0);
+  });
+
+  it('still yields to the next prompt after its own reply opening has passed', () => {
+    expect(planStickyPass([-300, 40], () => 30, () => -262))
+      .toEqual({ pinned: 0, scrim: 1, lift: -6, entrance: 0 });
+  });
+
+  it('keeps setup and task pins without a regular reply opening', () => {
+    expect(planStickyPass([-12, 40], () => 30, () => undefined))
+      .toEqual({ pinned: 0, scrim: 0.5, lift: -6, entrance: null });
+    expect(planStickyPass([-40], () => 30, () => undefined))
+      .toEqual({ pinned: 0, scrim: 1, lift: null, entrance: null });
+  });
+
   it('pins nothing while every prompt is still below the pin line', () => {
     const { heightOf, reads } = heights({});
-    expect(planStickyPass([40, 200, 400], heightOf)).toEqual({ pinned: -1, scrim: 0, lift: null });
+    expect(planStickyPass([40, 200, 400], heightOf, () => { throw new Error('No candidate to measure'); })).toEqual({ pinned: -1, scrim: 0, lift: null, entrance: null });
     // Nothing is pinned, so nothing is measured.
     expect(reads()).toBe(0);
   });
