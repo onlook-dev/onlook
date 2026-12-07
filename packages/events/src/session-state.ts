@@ -33,7 +33,7 @@ export const emptyState: SessionState = {
   items: [],
   touchedFiles: [],
   awaitingApproval: [],
-  modelSelection: { kind: 'provider-default' },
+  modelSelection: { kind: 'default' },
   models: [],
   permissionModes: [],
   lastSeq: 0,

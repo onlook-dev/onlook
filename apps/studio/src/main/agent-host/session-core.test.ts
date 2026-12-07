@@ -8,25 +8,33 @@ const newLog = (): EventLog => new EventLog({ sessionId: 's1', cwd: '/tmp/studio
 const settings = (log: EventLog): StudioEvent[] => log.events.filter((event) => event.type === 'session.settings');
 
 describe('publishModelCatalog', () => {
+  it('keeps the catalog available without claiming a refused default is running', () => {
+    const log = newLog();
+    const models = [{ value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' }];
+    const selection = publishModelCatalog(log, models, undefined, 'claude-sonnet-5', 'claude', 'refused');
+    expect(selection).toEqual({ kind: 'default' });
+    expect(settings(log)).toMatchObject([{ models, modelSelection: selection }]);
+  });
+
   it('publishes a resolved provider default without declaring a pick', () => {
     const log = newLog();
     const models = [{ value: 'runtime-model', displayName: 'Runtime model' }];
-    const selection = publishModelCatalog(log, models, undefined, 'runtime-model');
-    expect(selection).toEqual({ kind: 'provider-default', resolved: 'runtime-model' });
+    const selection = publishModelCatalog(log, models, undefined, 'runtime-model', 'claude');
+    expect(selection).toEqual({ kind: 'default', resolved: 'runtime-model' });
     expect(settings(log)).toMatchObject([{ models, modelSelection: selection }]);
   });
 
   it('publishes an unresolved provider default when no current default is known', () => {
     const log = newLog();
-    const selection = publishModelCatalog(log, [], undefined, undefined);
-    expect(selection).toEqual({ kind: 'provider-default' });
+    const selection = publishModelCatalog(log, [], undefined, undefined, 'claude');
+    expect(selection).toEqual({ kind: 'default' });
     expect(settings(log)).toMatchObject([{ models: [], modelSelection: selection }]);
   });
 
   it('keeps a deliberate pick even when the catalog omits it', () => {
     const log = newLog();
     const models = [{ value: 'runtime-model', displayName: 'Runtime model' }];
-    const selection = publishModelCatalog(log, models, 'chosen-model', 'runtime-model');
+    const selection = publishModelCatalog(log, models, 'chosen-model', 'runtime-model', 'claude');
     expect(selection).toEqual({ kind: 'picked', model: 'chosen-model' });
     expect(settings(log)).toMatchObject([{ models, modelSelection: selection }]);
   });
@@ -34,8 +42,16 @@ describe('publishModelCatalog', () => {
   it.each(['resolved', 'unresolved'])('normalizes the automatic sentinel with a %s default', (resolution) => {
     const log = newLog();
     const resolved = resolution === 'resolved' ? 'runtime-model' : undefined;
-    const selection = publishModelCatalog(log, [], PROVIDER_DEFAULT_MODEL, resolved);
-    expect(selection).toEqual(resolved === undefined ? { kind: 'provider-default' } : { kind: 'provider-default', resolved });
+    const models = resolved === undefined ? [] : [{ value: resolved, displayName: 'Runtime model' }];
+    const selection = publishModelCatalog(log, models, PROVIDER_DEFAULT_MODEL, resolved, 'claude');
+    expect(selection).toEqual(resolved === undefined ? { kind: 'default' } : { kind: 'default', resolved });
+    expect(settings(log)).toMatchObject([{ models, modelSelection: selection }]);
+  });
+
+  it('keeps an empty Claude catalog unresolved even when the provider reports a Sonnet default', () => {
+    const log = newLog();
+    const selection = publishModelCatalog(log, [], undefined, 'claude-sonnet-4-6', 'claude');
+    expect(selection).toEqual({ kind: 'default' });
     expect(settings(log)).toMatchObject([{ models: [], modelSelection: selection }]);
   });
 
@@ -46,8 +62,8 @@ describe('publishModelCatalog', () => {
       { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'runtime-model', displayName: 'Default' },
       { value: 'chosen-model', displayName: 'Chosen model' },
       wide,
-    ], undefined, 'runtime-model');
-    expect(selection).toEqual({ kind: 'provider-default', resolved: 'runtime-model' });
+    ], undefined, 'runtime-model', 'claude');
+    expect(selection).toEqual({ kind: 'default', resolved: 'runtime-model' });
     expect(settings(log)).toMatchObject([{ models: [wide], modelSelection: selection }]);
   });
 });

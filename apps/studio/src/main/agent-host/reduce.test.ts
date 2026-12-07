@@ -55,7 +55,7 @@ describe('the model selection reported by Claude init', () => {
   it('resolves automatic display without declaring a deliberate pick', () => {
     const { log, emitted } = makeLog();
     handleSdkMessage(log, { type: 'system', subtype: 'init', model: 'runtime-model' });
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'runtime-model' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'runtime-model' });
   });
 
   it('keeps an explicit pick even if the runtime reports a different model', () => {
@@ -67,7 +67,7 @@ describe('the model selection reported by Claude init', () => {
   it('leaves automatic unresolved when init contains no model', () => {
     const { log, emitted } = makeLog();
     handleSdkMessage(log, { type: 'system', subtype: 'init' });
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
   });
 });
 

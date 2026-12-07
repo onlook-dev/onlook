@@ -13,6 +13,7 @@ export type ClaudeTurnEvent =
   | { type: 'boundary' }
   | { type: 'interrupt' }
   | { type: 'result' }
+  | { type: 'local-cancel' }
   /** The turn closes with no `result`, so an interrupt it was asked for stays unanswered. */
   | { type: 'turn-abandoned' }
   | { type: 'stream'; value: boolean }
@@ -57,6 +58,9 @@ export class ClaudeTurnLifecycle {
         return;
       case 'result':
         this.phase = { kind: 'idle', streaming: phase.streaming };
+        return;
+      case 'local-cancel':
+        this.phase = { kind: 'idle', streaming: false };
         return;
       case 'turn-abandoned':
         this.phase = phase.kind === 'interrupting'

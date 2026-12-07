@@ -691,14 +691,14 @@ describe('session.settings', () => {
 describe('model selection', () => {
   const selections: ModelSelection[] = [
     { kind: 'picked', model: 'model-a' },
-    { kind: 'provider-default' },
-    { kind: 'provider-default', resolved: 'model-b' },
+    { kind: 'default' },
+    { kind: 'default', resolved: 'model-b' },
   ];
 
   it('starts with an explicit unresolved provider default before any catalog arrives', () => {
-    expect(foldSessionState([]).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(foldSessionState([]).modelSelection).toEqual({ kind: 'default' });
     const state = foldSessionState(log({ type: 'session.settings', models: [{ value: 'model-a', displayName: 'Model A' }] }));
-    expect(state.modelSelection).toEqual({ kind: 'provider-default' });
+    expect(state.modelSelection).toEqual({ kind: 'default' });
   });
 
   for (const type of ['session.settings', 'session.started'] as const) {
@@ -712,7 +712,7 @@ describe('model selection', () => {
       }
     });
 
-    it(`${type} without a selection preserves picked and provider-default states`, () => {
+    it(`${type} without a selection preserves picked and default states`, () => {
       for (const modelSelection of selections) {
         const events = log(
           { type: 'session.settings', modelSelection },
@@ -745,13 +745,13 @@ describe('model selection', () => {
   it('replays a reset and later resolution without an unrelated start blanking them', () => {
     const events = log(
       { type: 'session.settings', modelSelection: { kind: 'picked', model: 'model-a' } },
-      { type: 'session.settings', modelSelection: { kind: 'provider-default' } },
+      { type: 'session.settings', modelSelection: { kind: 'default' } },
       { type: 'session.started', cwd: '/workspace' },
-      { type: 'session.settings', modelSelection: { kind: 'provider-default', resolved: 'model-b' } },
+      { type: 'session.settings', modelSelection: { kind: 'default', resolved: 'model-b' } },
       { type: 'session.started', cwd: '/workspace' },
     );
-    expect(foldSessionState(events.slice(0, 3)).modelSelection).toEqual({ kind: 'provider-default' });
-    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'provider-default', resolved: 'model-b' });
+    expect(foldSessionState(events.slice(0, 3)).modelSelection).toEqual({ kind: 'default' });
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'default', resolved: 'model-b' });
   });
 });
 

@@ -2704,7 +2704,7 @@ describe('a codex model pick (ONL-2542)', () => {
     });
     const started = startingSession(wire, 'unknown-default', { cwd });
     await started.ready;
-    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default' });
     expect(await started.session.setModel('chosen-model')).toEqual({ accepted: true });
     const selections = ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
     expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
@@ -2732,16 +2732,16 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(request).toBeDefined();
     expect(request?.params).not.toHaveProperty('model');
     expect(wire.sent.some(sent => sent.method === 'thread/resume')).toBe(false);
-    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'fresh-provider-default' });
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'fresh-provider-default' });
     expect(rememberedThread(started.session.cwd)).not.toHaveProperty('model');
     expect(started.session.prompt('Use the freshly resolved default.')).toBe(true);
     await turnStarted.promise;
     expect(wire.sent.find(sent => sent.method === 'turn/start')?.params).toMatchObject({ threadId: 'fresh-default-thread', model: 'fresh-provider-default' });
     expect(ofType(started.emitted, 'session.error').some(event => event.message === t('chat.codex.defaultUnavailable'))).toBe(false);
-    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'fresh-provider-default' });
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'fresh-provider-default' });
   });
 
-  test('returns to automatic, sends the resolved override, and remembers no resolved default as a pick', async () => {
+  test('falls back to the provider without Sol, sends the override, and remembers no default as a pick', async () => {
     const turn = Promise.withResolvers<void>();
     const wire = fakeWire((method, params) => {
       if (method === 'model/list') return { data: [{ id: 'current-default', isDefault: true }] };
@@ -2753,7 +2753,7 @@ describe('a codex model pick (ONL-2542)', () => {
     await first.ready;
     expect(rememberedThread(first.session.cwd)).toMatchObject({ model: 'chosen-model' });
     expect(await first.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
-    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'current-default' });
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'current-default' });
     expect(first.session.prompt('Use the provider default.')).toBe(true);
     await turn.promise;
     expect(wire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'current-default' });
@@ -2766,7 +2766,7 @@ describe('a codex model pick (ONL-2542)', () => {
     });
     const resumed = startingSession(resumedWire, 'automatic-resume', { cwd: first.session.cwd });
     await resumed.ready;
-    expect(foldSessionState(resumed.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'new-default' });
+    expect(foldSessionState(resumed.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'new-default' });
     expect(resumedWire.sent.find(request => request.method === 'thread/resume')?.params).toMatchObject({ model: 'new-default' });
     expect(rememberedThread(resumed.session.cwd)).toMatchObject({ threadId: 'automatic-thread' });
     expect(rememberedThread(resumed.session.cwd)).not.toHaveProperty('model');
@@ -2788,7 +2788,7 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(await started.session.setModel(choice === 'pick' ? 'newer-pick' : PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
     const expected: ModelSelection = choice === 'pick'
       ? { kind: 'picked', model: 'newer-pick' }
-      : { kind: 'provider-default', resolved: 'current-default' };
+      : { kind: 'default', resolved: 'current-default' };
     response.resolve({ thread: { id: 'late-model-thread' }, model: 'stale-runtime-model' });
     await started.ready;
     expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
@@ -2815,8 +2815,8 @@ describe('a codex model pick (ONL-2542)', () => {
         { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', model: 'legacy-start-model' },
         { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model: 'legacy-settings-model', models: [{ value: 'legacy-settings-model', displayName: 'Legacy model' }] },
       ])) as unknown as StudioEvent[]),
-      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'provider-default', resolved: 'old-default' } },
-      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'provider-default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
+      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'default', resolved: 'old-default' } },
+      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
     ];
     const wire = fakeWire(method => {
       if (method === 'model/list') {
@@ -2835,7 +2835,7 @@ describe('a codex model pick (ONL-2542)', () => {
         if (event.type === 'session.error' && event.message === t('chat.codex.defaultUnavailable')) defaultUnavailable.resolve();
       },
     });
-    const expected: ModelSelection = model === undefined ? { kind: 'provider-default' } : { kind: 'picked', model };
+    const expected: ModelSelection = model === undefined ? { kind: 'default' } : { kind: 'picked', model };
     expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
     await started.ready;
     expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
@@ -2860,7 +2860,7 @@ describe('a codex model pick (ONL-2542)', () => {
       expect(ofType(started.emitted, 'message.delivery')).toContainEqual(expect.objectContaining({ messageId: idOf(prompt), outcome: 'discarded' }));
       expect(wire.sent.some(request => request.method === 'turn/start')).toBe(false);
       expect(started.session.isTurnLive).toBe(false);
-      expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default' });
+      expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default' });
       expect(rememberedThread(cwd)).not.toHaveProperty('model');
       expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
       expect(await started.session.setModel('recovery-pick')).toEqual({ accepted: true });
@@ -2890,18 +2890,25 @@ describe('a codex model pick (ONL-2542)', () => {
   });
 
   test('keeps a deliberate pick made while model discovery is pending', async () => {
+    const requested = Promise.withResolvers<void>();
     const catalog = Promise.withResolvers<unknown>();
     const wire = fakeWire((method, params) => {
-      if (method === 'model/list') return catalog.promise;
+      if (method === 'model/list') {
+        requested.resolve();
+        return catalog.promise;
+      }
       if (method === 'thread/start') return { thread: { id: 'chosen-model-thread' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
     });
-    const { session, emitted } = startingSession(wire, 'pending-model-choice');
-    await until(() => wire.sent.some(request => request.method === 'model/list'));
+    const { session, emitted, ready } = startingSession(wire, 'pending-model-choice', { model: 'saved-pick' });
+    await requested.promise;
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'saved-pick' });
     expect(await session.setModel('gpt-6.1-sol')).toEqual({ accepted: true });
-    catalog.resolve({ data: [{ id: 'gpt-6.2-sol', isDefault: true }] });
-    await until(() => ofType(emitted, 'session.settings').some(event => event.models !== undefined));
+    catalog.resolve({ data: [{ id: 'gpt-6.2-astra', isDefault: true }, { id: 'gpt-6.2-sol' }] });
+    await ready;
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.1-sol' });
+    expect(rememberedThread(session.cwd)).toMatchObject({ model: 'gpt-6.1-sol' });
   });
 
   test('does not publish a model catalog after close', async () => {
@@ -2916,61 +2923,110 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(emitted).toHaveLength(count);
   });
 
-  test.each(['present', 'removed'])('follows a new catalog default with the previous default %s', async (previous) => {
+  test.each(['present', 'removed'])('follows the newest offered Sol on reopen with the previous Sol %s', async (previous) => {
     const keepOld = previous === 'present';
     const first = await openedSession((method, params) => {
-      if (method === 'model/list') return { data: [{ id: 'gpt-6.1-sol', isDefault: true }] };
+      if (method === 'model/list') return { data: [{ id: 'gpt-6.1-sol' }, { id: 'gpt-6.1-astra', isDefault: true }] };
       if (method === 'thread/start') return { thread: { id: 'previous-thread' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
     });
-    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'gpt-6.1-sol' });
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.1-sol' });
+    expect(rememberedThread(first.session.cwd)).not.toHaveProperty('model');
     await first.session.close();
     const next = await openedSession((method, params) => {
       if (method === 'model/list') return { data: [
-        { id: 'gpt-6.2-sol', isDefault: true },
+        { id: 'gpt-6.2-sol' },
+        { id: 'gpt-6.2-terra', isDefault: true },
         ...(keepOld ? [{ id: 'gpt-6.1-sol', isDefault: false }] : []),
       ] };
-      if (method === 'thread/resume') return { thread: { id: 'previous-thread' }, model: (params as { model: string }).model };
+      if (method === 'thread/resume') return { thread: { id: 'previous-thread' }, model: 'gpt-6.1-sol' };
       if (method === 'thread/start') return { thread: { id: 'next-thread' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
     }, { cwd: first.session.cwd });
-    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'gpt-6.2-sol' });
+    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.2-sol' });
     expect(next.wire.sent.find((request) => request.method === 'thread/resume')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
     expect(next.wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(rememberedThread(next.session.cwd)).not.toHaveProperty('model');
   });
 
-  test('offers GPT-6.2 Sol and Astra and uses the catalog default for the next turn', async () => {
-    const { session, emitted, wire } = await openedSession((method, params) => {
+  test.each(['astra', 'terra'])('uses the newest offered Sol instead of provider-default %s on start, reset and turn', async (provider) => {
+    const turn = Promise.withResolvers<void>();
+    const wire = fakeWire((method) => {
       if (method === 'model/list') return {
         data: [
-          { id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol', isDefault: true },
-          { id: 'gpt-6.2-astra', displayName: 'GPT-6.2 Astra', isDefault: false },
+          { id: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol' },
+          { id: `gpt-6.2-${provider}`, displayName: `GPT-6.2 ${provider}`, isDefault: true },
+          { id: 'current-sol-row', model: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
         ],
       };
-      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: (params as { model: string }).model };
+      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: `gpt-6.2-${provider}` };
+      if (method === 'turn/start') turn.resolve();
       return HANDSHAKE(method);
     });
+    const { session, emitted, ready } = startingSession(wire, 'onlook-default');
+    await ready;
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
     expect(foldSessionState(emitted)).toMatchObject({
-      modelSelection: { kind: 'provider-default', resolved: 'gpt-6.2-sol' },
+      modelSelection: { kind: 'default', resolved: 'gpt-6.2-sol' },
       models: [
+        { value: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol' },
+        { value: `gpt-6.2-${provider}`, displayName: `GPT-6.2 ${provider}` },
         { value: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
-        { value: 'gpt-6.2-astra', displayName: 'GPT-6.2 Astra' },
       ],
     });
-    session.prompt('Update the heading.');
-    await until(() => startsSent(wire) === 1);
+    expect(rememberedThread(session.cwd)).not.toHaveProperty('model');
+    expect(await session.setModel(`gpt-6.2-${provider}`)).toEqual({ accepted: true });
+    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.2-sol' });
+    expect(session.prompt('Update the heading.')).toBe(true);
+    await turn.promise;
     expect(wire.sent.find((request) => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
   });
 
-  test('keeps a saved model when the catalog default changes to Sol', async () => {
-    const { emitted } = await openedSession((method, params) => {
-      if (method === 'model/list') return {
-        data: [{ id: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol', isDefault: true }],
-      };
-      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: (params as { model: string }).model };
+  test.each(['present', 'removed'])('keeps a saved pick through pending discovery and reopen when the picked row is %s', async (previous) => {
+    const requested = Promise.withResolvers<void>();
+    const catalog = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method, params) => {
+      if (method === 'model/list') {
+        requested.resolve();
+        return catalog.promise;
+      }
+      if (method === 'thread/start') return { thread: { id: 'saved-model-thread' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
-    }, { model: 'gpt-6.1-sol' });
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    });
+    const first = startingSession(wire, 'saved-pending-model', { model: 'gpt-6.1-sol' });
+    await requested.promise;
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    catalog.resolve({ data: [
+      { id: 'gpt-6.2-astra', isDefault: true },
+      { id: 'gpt-6.2-sol' },
+      ...(previous === 'present' ? [{ id: 'gpt-6.1-sol' }] : []),
+    ] });
+    await first.ready;
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.1-sol' });
+    expect(rememberedThread(first.session.cwd)).toMatchObject({ threadId: 'saved-model-thread', model: 'gpt-6.1-sol' });
+    await first.session.close();
+
+    const turn = Promise.withResolvers<void>();
+    const resumedWire = fakeWire((method, params) => {
+      if (method === 'model/list') return { data: [
+        { id: 'gpt-6.3-terra', isDefault: true },
+        { id: 'gpt-6.3-sol' },
+      ] };
+      if (method === 'thread/resume') return { thread: { id: 'saved-model-thread' }, model: (params as { model: string }).model };
+      if (method === 'turn/start') turn.resolve();
+      return HANDSHAKE(method);
+    });
+    const resumed = startingSession(resumedWire, 'saved-model-reopen', { cwd: first.session.cwd, model: 'gpt-6.1-sol' });
+    await resumed.ready;
+    expect(foldSessionState(resumed.emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
+    expect(resumedWire.sent.find(request => request.method === 'thread/resume')?.params).toMatchObject({ threadId: 'saved-model-thread', model: 'gpt-6.1-sol' });
+    expect(resumedWire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(resumed.session.prompt('Keep using the saved model.')).toBe(true);
+    await turn.promise;
+    expect(resumedWire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.1-sol' });
+    expect(rememberedThread(resumed.session.cwd)).toMatchObject({ model: 'gpt-6.1-sol' });
   });
 
   test('offers GPT 6.1 Sol with its reported efforts and sends the selected model on the next turn (ONL-2741)', async () => {

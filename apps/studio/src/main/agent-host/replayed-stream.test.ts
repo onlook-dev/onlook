@@ -14,8 +14,9 @@ const LIVE = 'answered by this run';
 
 const sessions: AgentSession[] = [];
 
-it('keeps the reported default selected through the first replayed turn', async () => {
-  const model = 'claude-sonnet-5';
+it('keeps Onlook Opus selected over the account Sonnet default through the first replayed turn', async () => {
+  const model = 'claude-opus-4-6';
+  const providerDefault = 'claude-sonnet-5';
   const requested: (string | undefined)[] = [];
   const discovered = Promise.withResolvers<void>();
   const ended = Promise.withResolvers<void>();
@@ -24,8 +25,9 @@ it('keeps the reported default selected through the first replayed turn', async 
     if (method !== 'supportedModels') return Response.json({});
     requested.push(input.model);
     return Response.json([
-      { value: 'default', resolvedModel: model, displayName: 'Default', description: 'Provider default' },
-      { value: 'sonnet', resolvedModel: model, displayName: 'Sonnet', description: 'Sonnet' },
+      { value: 'default', resolvedModel: providerDefault, displayName: 'Default', description: 'Provider default' },
+      { value: 'sonnet', resolvedModel: providerDefault, displayName: 'Sonnet', description: 'Sonnet' },
+      { value: 'opus', resolvedModel: model, displayName: 'Opus', description: 'Opus' },
     ]);
   } });
   const path = join(makeStateRoot({ name: 'replayed-model-default' }), 'turn.jsonl');
@@ -44,12 +46,12 @@ it('keeps the reported default selected through the first replayed turn', async 
   try {
     session.open();
     await discovered.promise;
-    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'provider-default', resolved: model });
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'default', resolved: model });
     expect(session.prompt('Describe the layout')).toBe(true);
     await ended.promise;
-    expect(events).toContainEqual(expect.objectContaining({ type: 'session.started', modelSelection: { kind: 'provider-default', resolved: model } }));
-    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'provider-default', resolved: model });
-    expect(requested).toEqual(['default']);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'session.started', modelSelection: { kind: 'default', resolved: model } }));
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'default', resolved: model });
+    expect(requested).toEqual(['opus']);
   } finally {
     await session.close();
     await server.stop(true);

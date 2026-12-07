@@ -8,6 +8,7 @@ import {
   pickedModel,
   PROVIDER_DEFAULT_MODEL,
   providerDefaultModel,
+  resolveDefaultModel,
   selectedModel,
 } from './models.js';
 
@@ -15,8 +16,8 @@ describe('model selection helpers', () => {
   it('normalizes an absent pick and the provider sentinel to automatic selection', () => {
     expect(PROVIDER_DEFAULT_MODEL).toBe('default');
     for (const pick of [undefined, PROVIDER_DEFAULT_MODEL]) {
-      expect(modelSelectionFor(pick)).toEqual({ kind: 'provider-default' });
-      expect(modelSelectionFor(pick, 'model-a')).toEqual({ kind: 'provider-default', resolved: 'model-a' });
+      expect(modelSelectionFor(pick)).toEqual({ kind: 'default' });
+      expect(modelSelectionFor(pick, 'model-a')).toEqual({ kind: 'default', resolved: 'model-a' });
     }
   });
 
@@ -46,6 +47,87 @@ describe('model selection helpers', () => {
     expect(providerDefaultModel(choices.slice(0, 1))).toBeUndefined();
     expect(providerDefaultModel([{ value: PROVIDER_DEFAULT_MODEL }])).toBeUndefined();
     expect(providerDefaultModel([])).toBeUndefined();
+  });
+});
+
+describe('resolveDefaultModel', () => {
+  const sonnet = { value: 'sonnet', resolvedModel: 'claude-sonnet-4-6', displayName: 'Sonnet' };
+  const opus = { value: 'opus', resolvedModel: 'claude-opus-4-6', displayName: 'Opus' };
+  const providerSonnet = { value: 'default', resolvedModel: sonnet.resolvedModel, displayName: 'Default' };
+
+  it('requests the Opus alias and resolves its offered version instead of the provider Sonnet default', () => {
+    expect(resolveDefaultModel('claude', [providerSonnet, sonnet, opus], sonnet.resolvedModel)).toEqual({
+      model: 'opus', resolved: opus.resolvedModel,
+    });
+  });
+
+  it('resolves the context-window Opus alias without changing the requested alias', () => {
+    const wide = { value: 'opus[1m]', resolvedModel: 'claude-opus-4-6[1m]', displayName: 'Opus (1M)' };
+    expect(resolveDefaultModel('claude', [providerSonnet, sonnet, wide])).toEqual({
+      model: 'opus', resolved: wide.resolvedModel,
+    });
+  });
+
+  it('falls back to the provider default only when the known Claude catalog offers no Opus', () => {
+    expect(resolveDefaultModel('claude', [sonnet], sonnet.resolvedModel)).toEqual({
+      model: sonnet.resolvedModel, resolved: sonnet.resolvedModel,
+    });
+    expect(resolveDefaultModel('claude', [providerSonnet, sonnet])).toEqual({
+      model: sonnet.resolvedModel, resolved: sonnet.resolvedModel,
+    });
+  });
+
+  it('leaves the raw Claude fallback unresolved when a known catalog has neither Opus nor a provider default', () => {
+    expect(resolveDefaultModel('claude', [sonnet])).toEqual({ model: 'default' });
+    expect(resolveDefaultModel('claude', [{ value: 'default', displayName: 'Default' }])).toEqual({ model: 'default' });
+  });
+
+  it('requests unresolved Opus while the Claude catalog is unknown, even with a provider default', () => {
+    expect(resolveDefaultModel('claude', undefined)).toEqual({ model: 'opus' });
+    expect(resolveDefaultModel('claude', undefined, sonnet.resolvedModel)).toEqual({ model: 'opus' });
+    expect(resolveDefaultModel('claude', [])).toEqual({ model: 'opus' });
+    expect(resolveDefaultModel('claude', [], sonnet.resolvedModel)).toEqual({ model: 'opus' });
+  });
+
+  it('selects numeric Sol 6.10 over 6.9, never Astra, Terra, or ultrafast variants', () => {
+    const newest = { value: 'gpt-6.10-sol', displayName: 'GPT-6.10-Sol' };
+    const choices = [
+      { value: 'default', resolvedModel: 'gpt-99-astra', displayName: 'Default' },
+      { value: 'gpt-6.9-sol', displayName: 'GPT-6.9-Sol' },
+      { value: 'gpt-99-astra', displayName: 'GPT-99-Astra' },
+      { value: 'gpt-100-terra', displayName: 'GPT-100-Terra' },
+      { value: 'gpt-101-sol-ultrafast', displayName: 'GPT-101-Sol-Ultrafast' },
+      newest,
+      { value: 'gpt-5.6-sol', displayName: 'GPT-5.6-Sol' },
+    ];
+    for (const offered of [choices, [...choices].reverse()]) {
+      expect(resolveDefaultModel('codex', offered, 'gpt-99-astra')).toEqual({
+        model: newest.value, resolved: newest.value,
+      });
+    }
+  });
+
+  it('keeps the runtime resolution of the selected base Sol row', () => {
+    const sol = { value: 'gpt-6.1-sol', resolvedModel: 'gpt-6.1-sol-runtime', displayName: 'Sol' };
+    expect(resolveDefaultModel('codex', [sol])).toEqual({ model: sol.value, resolved: sol.resolvedModel });
+  });
+
+  it('falls back to the provider default when no base Sol is offered', () => {
+    const astra = { value: 'gpt-6-astra', displayName: 'Astra' };
+    const choices = [astra, { value: 'gpt-7-sol-ultrafast', displayName: 'Sol Ultrafast' }];
+    expect(resolveDefaultModel('codex', choices, astra.value)).toEqual({ model: astra.value, resolved: astra.value });
+    expect(resolveDefaultModel('codex', [
+      { value: 'default', resolvedModel: astra.value, displayName: 'Default' }, ...choices,
+    ])).toEqual({ model: astra.value, resolved: astra.value });
+    expect(resolveDefaultModel('codex', [])).toBeUndefined();
+    expect(resolveDefaultModel('codex', choices)).toBeUndefined();
+  });
+
+  it('does not invent a Codex model while the catalog and provider default are unknown', () => {
+    expect(resolveDefaultModel('codex', undefined)).toBeUndefined();
+    expect(resolveDefaultModel('codex', undefined, 'gpt-6-astra')).toEqual({
+      model: 'gpt-6-astra', resolved: 'gpt-6-astra',
+    });
   });
 });
 

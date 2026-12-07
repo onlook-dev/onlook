@@ -3256,7 +3256,7 @@ describe("a composer pick is the project's stored choice (ONL-2541)", () => {
     const host = new AgentHost(false, map);
     expect(await host.command({ type: 'session.setModel', model: 'chosen-model' }, '/workspaces/a')).toEqual({ accepted: true });
     await host.command({ type: 'session.setEffort', effort: 'high' }, '/workspaces/a');
-    current.push({ sessionId: current.session.id, cwd: '/workspaces/a', eventId: 'resolved-default', seq: 1, ts: 1, type: 'session.settings', modelSelection: { kind: 'provider-default', resolved: 'runtime-default' } });
+    current.push({ sessionId: current.session.id, cwd: '/workspaces/a', eventId: 'resolved-default', seq: 1, ts: 1, type: 'session.settings', modelSelection: { kind: 'default', resolved: 'runtime-default' } });
     expect(await host.command({ type: 'session.setModel', model: PROVIDER_DEFAULT_MODEL }, '/workspaces/a')).toEqual({ accepted: true });
     resetPreferencesCache();
     expect(preferenceFor('/workspaces/a', harness)).toEqual({ effort: 'high' });

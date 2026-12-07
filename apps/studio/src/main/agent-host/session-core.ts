@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { modelSelectionFor, offeredModels, type AgentSkill, type ModelChoice, type ModelSelection, type PromptAttachment } from '@studio/events';
+import { modelSelectionFor, offeredModels, resolveDefaultModel, type AgentSkill, type HarnessId, type ModelChoice, type ModelSelection, type PromptAttachment } from '@studio/events';
 import type { EventLog } from './event-log.js';
 import { formatArtifactAttachments, type splitAttachments } from './prompt-content.js';
 
@@ -42,8 +42,11 @@ export function publishModelCatalog(
   models: ModelChoice[],
   pick: string | undefined,
   providerDefault: string | undefined,
+  harness: HarnessId,
+  defaultPhase: 'ready' | 'refused' = 'ready',
 ): ModelSelection {
-  const modelSelection = modelSelectionFor(pick, providerDefault);
+  const resolved = defaultPhase === 'ready' ? resolveDefaultModel(harness, models, providerDefault)?.resolved : undefined;
+  const modelSelection = modelSelectionFor(pick, resolved);
   log.push({ type: 'session.settings', models: offeredModels(models), modelSelection });
   return modelSelection;
 }

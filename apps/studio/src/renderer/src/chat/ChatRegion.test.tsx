@@ -176,7 +176,7 @@ async function mountModelChoices() {
     state: {
       ...session.state,
       harnessId: 'claude',
-      modelSelection: { kind: 'provider-default', resolved: 'sonnet' },
+      modelSelection: { kind: 'default', resolved: 'sonnet' },
       models: ['sonnet', 'opus', 'fable'].map((value) => ({ value, displayName: value })),
     },
   };
@@ -320,8 +320,8 @@ describe('ChatRegion optimistic model', () => {
       expect(fixture.selected()).toBe('opus');
       await act(async () => fixture.requests[0]?.settle({ accepted: true }));
       expect(fixture.selected()).toBe('opus');
-      expect(panel?.state.modelSelection).toEqual({ kind: 'provider-default', resolved: 'sonnet' });
-      await fixture.publish({ models: [...(panel?.state.models ?? [])], modelSelection: { kind: 'provider-default', resolved: 'sonnet' } });
+      expect(panel?.state.modelSelection).toEqual({ kind: 'default', resolved: 'sonnet' });
+      await fixture.publish({ models: [...(panel?.state.models ?? [])], modelSelection: { kind: 'default', resolved: 'sonnet' } });
       expect(fixture.selected()).toBe('opus');
       await fixture.publish({ modelSelection: { kind: 'picked', model: 'opus' } });
       expect(fixture.selected()).toBe('opus');
@@ -369,7 +369,7 @@ describe('ChatRegion optimistic model', () => {
     try {
       await fixture.choose('sonnet');
       await act(async () => fixture.requests[0]?.settle({ accepted: true }));
-      await fixture.publish({ modelSelection: { kind: 'provider-default', resolved: 'fable' } });
+      await fixture.publish({ modelSelection: { kind: 'default', resolved: 'fable' } });
       expect(fixture.selected()).toBe('sonnet');
       await fixture.publish({ modelSelection: { kind: 'picked', model: 'sonnet' } });
       expect(panel?.state.modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });

@@ -182,7 +182,10 @@ function fakeSdk(
     allowedTools = args.options.allowedTools ?? [];
     void (async () => {
       for await (const message of args.prompt) sent.push(message);
-    })();
+    })().catch((error: unknown) => {
+      failure = String(error);
+      wake?.();
+    });
     const q = {
       async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
         while (!done) {
@@ -474,6 +477,7 @@ function makeSession(
     modelRefused?: string;
     modelChange?: (model: string) => Promise<void>;
     model?: string;
+    resume?: string;
     commands?: { name: string; description: string; builtin?: boolean }[];
     connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[];
     cwd?: string;
@@ -498,6 +502,7 @@ function makeSession(
     cwd: options.cwd ?? CWD,
     sessionId: 'sid-2180',
     query: sdk.queryFn,
+    ...(options.resume === undefined ? {} : { resume: options.resume }),
     ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.projectSetup === undefined ? {} : { projectSetup: options.projectSetup }),
     ...(options.onDeleteProjectFile === undefined ? {} : { onDeleteProjectFile: options.onDeleteProjectFile }),
@@ -1769,17 +1774,17 @@ describe('a model pick (ONL-2542)', () => {
     await firstStarted.promise;
     const latest = choice === 'pick' ? 'opus' : PROVIDER_DEFAULT_MODEL;
     const second = session.setModel(latest);
-    expect(calls).toEqual(['sonnet', latest]);
+    expect(calls).toEqual(['sonnet', 'opus']);
     await secondStarted.promise;
     firstAck.resolve();
     expect(await first).toEqual({ accepted: true });
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
-    expect(calls).toEqual(['sonnet', latest]);
+    expect(calls).toEqual(['sonnet', 'opus']);
     secondAck.resolve();
     expect(await second).toEqual({ accepted: true });
     expect(foldSessionState(emitted).modelSelection).toEqual(choice === 'pick'
       ? { kind: 'picked', model: 'opus' }
-      : { kind: 'provider-default' });
+      : { kind: 'default' });
   });
 
   it.each(['first refused', 'second refused'])('keeps the latest successful choice when %s among overlapping requests', async (refusal) => {
@@ -1809,7 +1814,7 @@ describe('a model pick (ONL-2542)', () => {
     else firstAck.resolve();
     expect(await first).toEqual(refusal === 'first refused' ? { accepted: false, refusal: 'refused' } : { accepted: true });
     expect(foldSessionState(emitted).modelSelection).toEqual(refusal === 'first refused'
-      ? { kind: 'provider-default' }
+      ? { kind: 'default' }
       : { kind: 'picked', model: 'sonnet' });
     if (refusal === 'second refused') secondAck.reject(new Error('Second model is unavailable'));
     else secondAck.resolve();
@@ -1832,7 +1837,7 @@ describe('a model pick (ONL-2542)', () => {
     const first = session.setModel('sonnet');
     const latest = choice === 'pick' ? 'opus' : PROVIDER_DEFAULT_MODEL;
     const second = session.setModel(latest);
-    expect(calls).toEqual(['sonnet', latest]);
+    expect(calls).toEqual(['sonnet', 'opus']);
     secondAck.resolve();
     expect(await second).toEqual({ accepted: true });
     const selections = ofType(emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
@@ -1841,7 +1846,7 @@ describe('a model pick (ONL-2542)', () => {
     expect(ofType(emitted, 'session.settings').filter(event => event.modelSelection !== undefined)).toEqual(selections);
     expect(foldSessionState(emitted).modelSelection).toEqual(choice === 'pick'
       ? { kind: 'picked', model: 'opus' }
-      : { kind: 'provider-default' });
+      : { kind: 'default' });
   });
 
   it('a newer refusal keeps an older request eligible to succeed while still pending', async () => {
@@ -1918,7 +1923,7 @@ describe('a model pick (ONL-2542)', () => {
     expect(ofType(emitted, 'session.settings').flatMap(event => event.modelSelection?.kind === 'picked' ? [event.modelSelection.model] : [])).toEqual(['fable']);
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'fable' });
     expect(calls).toEqual(['sonnet', 'opus', 'fable']);
-    expect(sdk.spawnModels).toEqual([PROVIDER_DEFAULT_MODEL, PROVIDER_DEFAULT_MODEL]);
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
   });
 
   it.each(['manual pick', 'automatic reset'])('a delayed runtime init preserves %s intent', async (intent) => {
@@ -1930,13 +1935,13 @@ describe('a model pick (ONL-2542)', () => {
     expect(await session.setModel('sonnet')).toEqual({ accepted: true });
     if (intent === 'automatic reset') {
       expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
-      expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+      expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
     }
     sdk.push({ ...INIT, model: 'actual-runtime-model' });
     await reported.promise;
     expect(foldSessionState(emitted).modelSelection).toEqual(intent === 'manual pick'
       ? { kind: 'picked', model: 'sonnet' }
-      : { kind: 'provider-default', resolved: 'actual-runtime-model' });
+      : { kind: 'default', resolved: 'actual-runtime-model' });
   });
 });
 
@@ -2120,6 +2125,191 @@ describe('the live-turn fact the session publishes (ONL-2294)', () => {
 });
 
 describe('the model catalog the session publishes (ONL-2075)', () => {
+  it.each(['new', 'legacy-model-field', 'legacy-provider-default-selection'])('runs and shows Opus with a Sonnet account default for a %s conversation', async (savedShape) => {
+    const made = makeSession({
+      ...(savedShape === 'new' ? {} : { resume: 'saved-conversation' }),
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+        { value: 'opus', resolvedModel: 'claude-opus-5', displayName: 'Opus' },
+      ],
+    });
+    const { session, sdk, emitted } = made;
+    cleanups.push(async () => { sdk.end(); await session.close(); });
+    if (savedShape !== 'new') {
+      const saved = JSON.parse(JSON.stringify([{
+        seq: 1, eventId: 'saved-settings', sessionId: 'saved', ts: 1, type: 'session.settings',
+        ...(savedShape === 'legacy-model-field' ? { model: 'claude-sonnet-5' } : { modelSelection: { kind: 'provider-default', resolved: 'claude-sonnet-5' } }),
+      }]));
+      session.restoreTranscript(saved);
+    }
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-opus-5' });
+    expect(session.prompt('Describe the layout')).toBe(true);
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+  });
+
+  it('uses the newest Opus alias after the previous Opus version disappears', async () => {
+    const models = [
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'opus', resolvedModel: 'claude-opus-5', displayName: 'Opus' },
+    ];
+    const { session, sdk, emitted } = open({ models });
+    await drain();
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-opus-5' });
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    models[1] = { value: 'opus', resolvedModel: 'claude-opus-6', displayName: 'Opus' };
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-opus-6' });
+  });
+
+  it('applies the account fallback before delivering an early prompt when Opus is not offered', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const fallback = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, sdk, emitted } = open({ models: catalog.promise, modelChange: model => { calls.push(model); return fallback.promise; } });
+    session.prompt('Describe the layout');
+    await drain();
+    expect(sdk.sent).toHaveLength(0);
+    catalog.resolve([
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+    ]);
+    await drain();
+    expect(calls).toEqual(['claude-sonnet-5']);
+    expect(sdk.sent).toHaveLength(0);
+    fallback.resolve();
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
+  });
+
+  it.each(['close', 'pick', 'refusal'])('settles a pending account fallback on %s without delivering on the wrong model', async (event) => {
+    const fallback = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const { session, sdk, emitted } = open({
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+      ],
+      modelChange: model => {
+        if (model !== 'claude-sonnet-5') return Promise.resolve();
+        started.resolve();
+        return fallback.promise;
+      },
+    });
+    session.prompt('Describe the layout');
+    await started.promise;
+    expect(sdk.sent).toHaveLength(0);
+    if (event === 'close') { sdk.end(); await session.close(); }
+    if (event === 'pick') expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    if (event === 'refusal') fallback.reject(new Error('Model unavailable'));
+    else fallback.resolve();
+    await drain();
+    expect(sdk.sent).toHaveLength(event === 'pick' ? 1 : 0);
+    if (event === 'pick') expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+    if (event === 'refusal') expect(ofType(emitted, 'session.error')).toHaveLength(1);
+  });
+
+  it.each(['catalog', 'fallback'])('Stop discards a local prompt while %s is pending and a new prompt can continue', async (pendingPhase) => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const fallback = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const { session, sdk, emitted, states, turns } = open({ interruptHangs: true, models: catalog.promise, modelChange: () => { started.resolve(); return fallback.promise; } });
+    session.prompt('Cancelled request');
+    const models = [
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+    ];
+    if (pendingPhase === 'fallback') { catalog.resolve(models); await started.promise; }
+    const stopped = session.interrupt();
+    expect(sdk.interrupts).toBe(0);
+    expect(ofType(emitted, 'turn.ended')).toMatchObject([{ stopReason: 'interrupted', isError: false }]);
+    expect(session.isTurnLive).toBe(false);
+    expect(states.at(-1)).toMatchObject({ isStreaming: false, isTurnLive: false });
+    expect(turns).toHaveLength(1);
+    expect(ofType(emitted, 'message.delivery')).toMatchObject([{ outcome: 'discarded' }]);
+    session.prompt('New request');
+    await stopped;
+    expect(session.isTurnLive).toBe(true);
+    expect(states.at(-1)).toMatchObject({ isStreaming: true, isTurnLive: true });
+    catalog.resolve(models);
+    fallback.resolve();
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    expect(JSON.stringify(sdk.sent[0])).toContain('New request');
+    expect(JSON.stringify(sdk.sent)).not.toContain('Cancelled request');
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+    expect(ofType(emitted, 'turn.ended').at(-1)).toMatchObject({ stopReason: 'success', isError: false });
+    expect(turns.at(-1)).toMatchObject({ stopReason: 'success' });
+  });
+
+  it.each(['success', 'refusal'])('a newer pending manual pick survives an automatic fallback %s', async (outcome) => {
+    const fallback = Promise.withResolvers<void>();
+    const picked = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const { session, sdk, emitted } = open({
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+      ],
+      modelChange: model => {
+        if (model === 'sonnet') return picked.promise;
+        started.resolve();
+        return fallback.promise;
+      },
+    });
+    session.prompt('Describe the layout');
+    await started.promise;
+    const accepted = session.setModel('sonnet');
+    if (outcome === 'refusal') fallback.reject(new Error('Model unavailable'));
+    else fallback.resolve();
+    await drain();
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(sdk.sent).toHaveLength(0);
+    picked.resolve();
+    expect(await accepted).toEqual({ accepted: true });
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+  });
+
+  it('keeps offered models available after an automatic fallback refusal and recovers with a pick', async () => {
+    const { session, sdk, emitted } = open({
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+      ],
+      modelChange: async model => {
+        if (model === 'claude-sonnet-5') throw new Error('Model unavailable');
+      },
+    });
+    session.prompt('First request');
+    await drain();
+    const state = foldSessionState(emitted);
+    expect(state.modelSelection).toEqual({ kind: 'default' });
+    expect(state.models).toMatchObject([{ value: 'sonnet' }]);
+    expect(ofType(emitted, 'session.error')).toHaveLength(1);
+    expect(sdk.sent).toHaveLength(0);
+    sdk.recover();
+    expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    expect(session.prompt('New request')).toBe(true);
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus', 'sonnet']);
+    expect(sdk.sent).toHaveLength(1);
+    expect(JSON.stringify(sdk.sent[0])).toContain('New request');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+  });
+
   it.each(['automatic', 'picked'])('clears query-local defaults when reopening %s after a failure and a failed catalog', async (intent) => {
     const discovered = Promise.withResolvers<void>();
     const failed = Promise.withResolvers<void>();
@@ -2136,7 +2326,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     };
     const { session, sdk, emitted } = open(options);
     await discovered.promise;
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'previous-runtime-default' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'previous-runtime-default' });
     expect(foldSessionState(emitted).models).toHaveLength(1);
     if (intent === 'picked') expect(await session.setModel('sonnet')).toEqual({ accepted: true });
     sdk.fail('Claude Code process exited with code 1');
@@ -2146,13 +2336,13 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     session.open();
     expect(foldSessionState(emitted).modelSelection).toEqual(intent === 'picked'
       ? { kind: 'picked', model: 'sonnet' }
-      : { kind: 'provider-default' });
+      : { kind: 'default' });
     expect(foldSessionState(emitted).models).toEqual([]);
     failedCatalog.reject(new Error('Catalog unavailable'));
     expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
     expect(foldSessionState(emitted).models).toEqual([]);
-    expect(sdk.spawnModels).toEqual([PROVIDER_DEFAULT_MODEL, intent === 'picked' ? 'sonnet' : PROVIDER_DEFAULT_MODEL]);
+    expect(sdk.spawnModels).toEqual(['opus', intent === 'picked' ? 'sonnet' : 'opus']);
   });
 
   it('returns to automatic without remembering its resolved default as a pick', async () => {
@@ -2161,15 +2351,15 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     await drain();
     expect(await session.setModel('opus')).toEqual({ accepted: true });
     expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-5' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     sdk.recover();
     models.splice(0, models.length, { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'claude-sonnet-6', displayName: 'Default' });
     session.open();
     await drain();
-    expect(sdk.spawnModels).toEqual([PROVIDER_DEFAULT_MODEL, PROVIDER_DEFAULT_MODEL]);
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-6' });
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-6' });
   });
 
   it.each([
@@ -2187,18 +2377,18 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
         { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', model: 'legacy-start-model' },
         { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model: 'legacy-settings-model', models: [{ value: 'legacy-settings-model', displayName: 'Legacy model' }] },
       ])) as unknown as StudioEvent[]),
-      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'provider-default', resolved: 'old-default' } },
-      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'provider-default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
+      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'default', resolved: 'old-default' } },
+      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
     ]);
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
     session.open();
-    const expected: ModelSelection = model === undefined ? { kind: 'provider-default' } : { kind: 'picked', model };
+    const expected: ModelSelection = model === undefined ? { kind: 'default' } : { kind: 'picked', model };
     expect(foldSessionState(emitted).modelSelection).toEqual(expected);
     if (catalogStatus === 'failed') catalog.reject(new Error('Catalog unavailable'));
     else catalog.resolve([]);
     await drain();
     expect(foldSessionState(emitted)).toMatchObject({ modelSelection: expected, models: [] });
-    expect(sdk.spawnModels).toEqual([model ?? PROVIDER_DEFAULT_MODEL]);
+    expect(sdk.spawnModels).toEqual([model ?? 'opus']);
   });
 
   it.each(['present', 'removed'])('follows a new provider default with the old row %s', async (previous) => {
@@ -2209,7 +2399,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     ];
     const { session, sdk, emitted } = open({ models });
     await drain();
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-5' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     sdk.recover();
@@ -2220,8 +2410,8 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     );
     session.open();
     await drain();
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-6' });
-    expect(sdk.spawnModels).toEqual(['default', 'default']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-6' });
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
   });
 
   it('shows the provider default without turning it into a deliberate choice', async () => {
@@ -2230,14 +2420,14 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
       { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
     ] });
     await drain();
-    expect(sdk.spawnModels).toEqual(['default']);
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-5' });
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     sdk.recover();
     session.open();
     await drain();
-    expect(sdk.spawnModels).toEqual(['default', 'default']);
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
   });
 
   it('keeps a deliberate pick made while the catalog is loading', async () => {
@@ -2261,7 +2451,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     await drain();
     earlier.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' }]);
     await drain();
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-6' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-6' });
   });
 
   it('does not publish a catalog after the session closes', async () => {
@@ -2291,16 +2481,16 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
 });
 
 describe('the model a conversation asks for', () => {
-  it('keeps an unpicked chat on the provider default through a forced re-spawn', async () => {
+  it('keeps an unpicked chat on Opus through a forced re-spawn', async () => {
     const { sdk, session } = open();
-    expect(sdk.spawnModels).toEqual(['default']);
+    expect(sdk.spawnModels).toEqual(['opus']);
     session.prompt('go');
     await drain();
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     session.prompt('again');
     await drain();
-    expect(sdk.spawnModels).toEqual(['default', 'default']);
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
   });
 
   const requestedModel = (model?: string, resume?: string): unknown => {
@@ -2327,8 +2517,8 @@ describe('the model a conversation asks for', () => {
     return seen;
   };
 
-  it.each([undefined, 'saved-conversation'])('requests the provider default without a saved pick, resume=%s', (resume) => {
-    expect(requestedModel(undefined, resume)).toBe('default');
+  it.each([undefined, 'saved-conversation'])('requests Opus without a saved pick, resume=%s', (resume) => {
+    expect(requestedModel(undefined, resume)).toBe('opus');
   });
 
   it.each([undefined, 'saved-conversation'])('keeps a saved pick, resume=%s', (resume) => {

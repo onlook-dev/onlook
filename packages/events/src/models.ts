@@ -14,11 +14,11 @@ export const PROVIDER_DEFAULT_MODEL = 'default';
 
 export type ModelSelection =
   | { kind: 'picked'; model: string }
-  | { kind: 'provider-default'; resolved?: string };
+  | { kind: 'default'; resolved?: string };
 
 export function modelSelectionFor(pick: string | undefined, resolved?: string): ModelSelection {
   if (pick !== undefined && pick !== PROVIDER_DEFAULT_MODEL) return { kind: 'picked', model: pick };
-  return resolved === undefined ? { kind: 'provider-default' } : { kind: 'provider-default', resolved };
+  return resolved === undefined ? { kind: 'default' } : { kind: 'default', resolved };
 }
 
 export function pickedModel(selection: ModelSelection): string | undefined {
@@ -31,6 +31,33 @@ export function selectedModel(selection: ModelSelection): string | undefined {
 
 export function providerDefaultModel(choices: readonly Pick<ModelChoice, 'value' | 'resolvedModel'>[]): string | undefined {
   return choices.find((choice) => choice.value === PROVIDER_DEFAULT_MODEL)?.resolvedModel;
+}
+
+export function resolveDefaultModel(
+  harness: HarnessId,
+  choices: readonly ModelChoice[] | undefined,
+  providerDefault?: string,
+): { model: string; resolved?: string } | undefined {
+  if (harness === 'claude') {
+    if (choices === undefined || choices.length === 0) return { model: 'opus' };
+    const opus = findModelChoice(choices, 'opus');
+    if (opus) return { model: 'opus', resolved: opus.resolvedModel ?? opus.value };
+  } else {
+    const sol = choices?.filter((choice) => /^gpt-\d+(?:\.\d+)*-sol$/.test(choice.value))
+      .sort((left, right) => {
+        const leftVersion = left.value.slice(4, -4).split('.').map(Number);
+        const rightVersion = right.value.slice(4, -4).split('.').map(Number);
+        for (let index = 0; index < Math.max(leftVersion.length, rightVersion.length); index++) {
+          const difference = (rightVersion[index] ?? 0) - (leftVersion[index] ?? 0);
+          if (difference !== 0) return difference;
+        }
+        return 0;
+      })[0];
+    if (sol) return { model: sol.value, resolved: sol.resolvedModel ?? sol.value };
+  }
+  const fallback = providerDefault ?? (choices === undefined ? undefined : providerDefaultModel(choices));
+  if (fallback !== undefined) return { model: fallback, resolved: fallback };
+  return harness === 'claude' ? { model: PROVIDER_DEFAULT_MODEL } : undefined;
 }
 
 export function modelLabel(modelId: string): string {

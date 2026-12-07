@@ -110,7 +110,7 @@ describe('optimistic model ownership', () => {
     const requesting = reduceOptimisticModel(idle, { kind: 'pick', owner });
     const confirming = reduceOptimisticModel(requesting, { kind: 'accept', owner });
     expect(reduceOptimisticModel(confirming, {
-      kind: 'confirm', owner, selection: { kind: 'provider-default', resolved: 'sonnet' },
+      kind: 'confirm', owner, selection: { kind: 'default', resolved: 'sonnet' },
     })).toBe(confirming);
     expect(reduceOptimisticModel(confirming, { kind: 'confirm', owner, selection: modelSelectionFor('sonnet') })).toEqual(idle);
   });

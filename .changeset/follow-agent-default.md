@@ -2,4 +2,4 @@
 "@studio/app": minor
 ---
 
-Project Chat follows your agent’s default model.
+Project Chat keeps Opus and Sol up to date.

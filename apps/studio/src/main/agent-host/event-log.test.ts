@@ -718,7 +718,7 @@ describe('restore', () => {
         ts: 1,
         eventId: 'e1',
         type: 'session.settings',
-        modelSelection: { kind: 'provider-default', resolved: 'gpt-5.5' },
+        modelSelection: { kind: 'default', resolved: 'gpt-5.5' },
         effort: 'high',
         models: [{ value: 'gpt-5.5', displayName: 'gpt-5.5' }],
       },
@@ -728,7 +728,7 @@ describe('restore', () => {
     expect(replayed?.models).toBeUndefined();
     expect(replayed?.modelSelection).toBeUndefined();
     expect(replayed).toMatchObject({ effort: 'high' });
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
     expect(log.events[0]).toEqual(replayed as StudioEvent);
   });
 
@@ -737,8 +737,8 @@ describe('restore', () => {
     const modelSelection = intent === 'picked'
       ? { kind: 'picked' as const, model: 'old-pick' }
       : intent === 'resolved default'
-        ? { kind: 'provider-default' as const, resolved: 'old-default' }
-        : { kind: 'provider-default' as const };
+        ? { kind: 'default' as const, resolved: 'old-default' }
+        : { kind: 'default' as const };
     const base = { sessionId: 'old', cwd: CWD, ts: 1 };
     log.restore([
       { ...base, seq: 1, eventId: 'started', type: 'session.started', sdkSessionId: 'old-sdk', modelSelection },
@@ -749,7 +749,7 @@ describe('restore', () => {
     expect(ofType(emitted, 'session.settings')[0]).toMatchObject({ effort: 'high' });
     expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('modelSelection');
     expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('models');
-    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'provider-default' }, models: [] });
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'default' }, models: [] });
     expect(log.events).toEqual(emitted);
   });
 
@@ -761,10 +761,29 @@ describe('restore', () => {
       { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model, models: [{ value: model, displayName: 'Legacy model' }], effort: 'high' },
     ])) as unknown as StudioEvent[];
     log.restore(rows);
-    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'provider-default' }, models: [], effort: 'high' });
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'default' }, models: [], effort: 'high' });
     expect(foldSessionState(emitted)).not.toHaveProperty('model');
+    log.push({ type: 'session.settings', modelSelection: { kind: 'default', resolved: 'current-default' } });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'current-default' });
     log.push({ type: 'session.settings', modelSelection: { kind: 'picked', model: 'current-pick' } });
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'current-pick' });
+  });
+
+  it.each([undefined, 'old-default'])('ignores legacy provider-default JSON selections resolved to %s during replay', (resolved) => {
+    const { log, emitted } = makeLog();
+    const base = { sessionId: 'legacy', cwd: CWD, ts: 1 };
+    const modelSelection = { kind: 'provider-default', ...(resolved === undefined ? {} : { resolved }) };
+    const rows = JSON.parse(JSON.stringify([
+      { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', modelSelection },
+      { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', modelSelection, models: [{ value: 'old-default', displayName: 'Old default' }], effort: 'high' },
+    ])) as StudioEvent[];
+    log.restore(rows);
+    expect(ofType(emitted, 'session.started')[0]).not.toHaveProperty('modelSelection');
+    expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('modelSelection');
+    expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('models');
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'default' }, models: [], effort: 'high' });
+    log.push({ type: 'session.settings', modelSelection: { kind: 'default', resolved: 'current-default' } });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'current-default' });
   });
 
   it('a LIVE session.settings still carries its catalog and selection', () => {

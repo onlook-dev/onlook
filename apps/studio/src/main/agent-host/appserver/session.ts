@@ -21,7 +21,7 @@ import type {
   ToolStatus,
   WelcomeProject,
 } from '@studio/events';
-import { asksQuestion, modelSelectionFor, pickedModel, selectedModel, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import { asksQuestion, modelSelectionFor, pickedModel, resolveDefaultModel, selectedModel, PROVIDER_DEFAULT_MODEL } from '@studio/events';
 import { QUESTION_TOOL } from '../reduce.js';
 import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
@@ -232,7 +232,7 @@ export class AppServerSession implements AgentBackend {
   private readonly steersAwaitingTurn = new Set<string>();
   private readonly addressableWaiters = new Set<() => void>();
   private modelSelection: ModelSelection;
-  private providerDefault: string | undefined;
+  private defaultModel: string | undefined;
   private effort?: EffortLevel;
   /** `open()` is not awaited by the host; `run()` awaits this or a prompt is silently dropped. */
   private ready?: Promise<void>;
@@ -575,8 +575,8 @@ export class AppServerSession implements AgentBackend {
 
   async setModel(model: string): Promise<ModelPick> {
     if (this.closed) return { accepted: false };
-    if (model === PROVIDER_DEFAULT_MODEL && this.providerDefault === undefined) return { accepted: false };
-    this.modelSelection = modelSelectionFor(model, this.providerDefault);
+    if (model === PROVIDER_DEFAULT_MODEL && this.defaultModel === undefined) return { accepted: false };
+    this.modelSelection = modelSelectionFor(model, this.defaultModel);
     this.log.push({ type: 'session.settings', modelSelection: this.modelSelection });
     return Promise.resolve({ accepted: true });
   }
@@ -831,7 +831,7 @@ export class AppServerSession implements AgentBackend {
       const models: ModelChoice[] = data
         .filter((model) => model.hidden !== true)
         .flatMap((model) => {
-          const value = model.id ?? model.model;
+          const value = model.model ?? model.id;
           if (value === undefined) return [];
           const levels = (model.supportedReasoningEfforts ?? [])
             .map((option) => option.reasoningEffort)
@@ -848,12 +848,14 @@ export class AppServerSession implements AgentBackend {
         });
 
       const fallback = data.find((model) => model.isDefault === true);
-      this.providerDefault = fallback?.id ?? fallback?.model;
+      const providerDefault = fallback?.model ?? fallback?.id;
+      this.defaultModel = resolveDefaultModel('codex', models, providerDefault)?.model;
       this.modelSelection = publishModelCatalog(
         this.log,
         models,
         pickedModel(this.modelSelection),
-        this.providerDefault,
+        providerDefault,
+        'codex',
       );
     } catch {}
   }
@@ -892,7 +894,7 @@ export class AppServerSession implements AgentBackend {
     if (thread === undefined || this.closed) return;
     const model = thread.model;
     const effort = thread.reasoningEffort;
-    const modelSelection = model !== undefined && this.modelSelection === owner && (freshThread || owner.kind === 'picked' || this.providerDefault !== undefined)
+    const modelSelection = model !== undefined && this.modelSelection === owner && (owner.kind === 'picked' || (freshThread && this.defaultModel === undefined))
       ? modelSelectionFor(pickedModel(owner), model)
       : undefined;
     if (modelSelection === undefined && effort === undefined) return;

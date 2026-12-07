@@ -25,6 +25,7 @@ import {
   pickedModel,
   providerDefaultModel,
   PROVIDER_DEFAULT_MODEL,
+  resolveDefaultModel,
   type ModelSelection,
   type AgentConnection,
   type DestructiveClass,
@@ -310,6 +311,22 @@ type ModelChangeOperation = {
   version: number;
   acceptedVersion: number;
   requests: Set<ModelChangeRequest>;
+  finished: Promise<void>;
+  finish: () => void;
+};
+
+type ModelDiscovery = {
+  phase: 'pending' | 'ready' | 'unavailable' | 'refused' | 'cancelled';
+  ready: Promise<void>;
+  finish: () => void;
+};
+
+type LocalPrompt = {
+  messageId: string;
+  phase: 'queued' | 'handed-off' | 'discarded';
+  text: string;
+  attachments: PromptAttachment[];
+  origin: PromptOrigin;
 };
 
 export class AgentSession {
@@ -326,7 +343,7 @@ export class AgentSession {
   private skillsRevision = 0;
   private readonly publishedSkills: PublishedSkills = { fingerprint: undefined };
 
-  private inbox: { text: string; attachments: PromptAttachment[]; origin: PromptOrigin }[] = [];
+  private inbox: LocalPrompt[] = [];
   private wake?: () => void;
   private readonly lifecycle = new ClaudeTurnLifecycle();
   private get closed(): boolean { return this.lifecycle.closed; }
@@ -379,7 +396,8 @@ export class AgentSession {
 
   /** Apart from `opts`: a re-spawn after a pump error starts from these, so an in-session pick survives. */
   private modelSelection: ModelSelection;
-  private providerDefault: string | undefined;
+  private defaultModel = resolveDefaultModel('claude', undefined)!;
+  private modelDiscovery: ModelDiscovery | undefined;
   private modelChange: { phase: 'idle' } | ModelChangeOperation = { phase: 'idle' };
   private effort?: EffortLevel;
   private permissionMode: ClaudePermissionMode;
@@ -443,8 +461,11 @@ export class AgentSession {
   }
 
   /** Streaming input mode is what makes `query.interrupt()` exist. */
-  private async *prompts(): AsyncGenerator<SDKUserMessage> {
-    while (!this.closed) {
+  private async *prompts(discovery: ModelDiscovery): AsyncGenerator<SDKUserMessage> {
+    await discovery.ready;
+    if (discovery.phase === 'cancelled' || this.modelDiscovery !== discovery) return;
+    if (discovery.phase === 'refused') throw new Error(t('chat.codex.defaultUnavailable'));
+    while (!this.closed && this.modelDiscovery === discovery) {
       const queued = this.inbox.shift();
       if (queued === undefined) {
         await new Promise<void>((resolve) => {
@@ -461,6 +482,7 @@ export class AgentSession {
       const argument = projectSkill ? withoutSkillMention(queued.text, projectSkill.skill.name) : queued.text;
       const text = projectSkill ? `Project skill ${projectSkill.skill.name}\nDirectory: ${dirname(projectSkill.skill.path!)}\n${projectSkillBody(projectSkill.body, argument)}\n\n${argument}` : queued.text;
       const resolved = resolveAttachments([...images, ...files], (id) => readProjectAttachment(this.cwd, id));
+      queued.phase = 'handed-off';
       yield {
         type: 'user',
         session_id: this.id,
@@ -553,7 +575,7 @@ export class AgentSession {
       this.lifecycle.dispatch({ type: 'prompt-pushed' });
     }
     const modelText = [text, context ?? ''].filter((part) => part !== '').join('\n\n');
-    this.inbox.push({ text: modelText, attachments, origin });
+    this.inbox.push({ messageId, phase: 'queued', text: modelText, attachments, origin });
     this.wake?.();
     this.wake = undefined;
     this.open();
@@ -811,7 +833,7 @@ export class AgentSession {
     if (carriesMore) {
       this.undelivered.add(messageId);
       this.lifecycle.dispatch({ type: 'prompt-pushed' });
-      this.inbox.push({ text: skills.length > 0 ? response : '', attachments, origin: 'user' });
+      this.inbox.push({ messageId, phase: 'queued', text: skills.length > 0 ? response : '', attachments, origin: 'user' });
       this.wake?.();
       this.wake = undefined;
     }
@@ -863,10 +885,22 @@ export class AgentSession {
 
   private async publishModels(): Promise<void> {
     const owner = this.q;
+    const discovery = this.modelDiscovery;
     try {
       const models = await owner?.supportedModels();
       if (!models || this.closed || this.q !== owner) return;
-      this.providerDefault = providerDefaultModel(models);
+      const providerDefault = providerDefaultModel(models);
+      this.defaultModel = resolveDefaultModel('claude', models, providerDefault)!;
+      if (this.modelChange.phase === 'pending') await this.modelChange.finished;
+      if (this.closed || this.q !== owner) return;
+      if (pickedModel(this.modelSelection) === undefined && this.defaultModel.model !== 'opus') {
+        const result = await this.setModel(PROVIDER_DEFAULT_MODEL);
+        if (this.modelChange.phase === 'pending') await this.modelChange.finished;
+        if (this.closed || this.q !== owner) return;
+        if (!result.accepted && pickedModel(this.modelSelection) === undefined) {
+          if (discovery) discovery.phase = 'refused';
+        }
+      }
       this.modelSelection = publishModelCatalog(
         this.log,
         models.map((m) => ({
@@ -878,10 +912,16 @@ export class AgentSession {
           supportedEffortLevels: m.supportedEffortLevels as EffortLevel[] | undefined,
         })),
         pickedModel(this.modelSelection),
-        this.providerDefault,
+        providerDefault,
+        'claude',
+        discovery?.phase === 'refused' ? 'refused' : 'ready',
       );
+      if (discovery?.phase === 'pending') discovery.phase = 'ready';
     } catch {
-      // Leaves `models` empty; the picker renders disabled rather than wrong.
+      return;
+    } finally {
+      if (discovery?.phase === 'pending') discovery.phase = 'unavailable';
+      discovery?.finish();
     }
   }
 
@@ -927,9 +967,11 @@ export class AgentSession {
   setModel(model: string): Promise<ModelPick> {
     if (this.closed) return Promise.resolve({ accepted: false });
     return new Promise((resolve) => {
-      const operation: ModelChangeOperation = this.modelChange.phase === 'pending'
-        ? this.modelChange
-        : { phase: 'pending', query: this.q, version: 0, acceptedVersion: 0, requests: new Set() };
+      let operation = this.modelChange;
+      if (operation.phase === 'idle') {
+        const finished = Promise.withResolvers<void>();
+        operation = { phase: 'pending', query: this.q, version: 0, acceptedVersion: 0, requests: new Set(), finished: finished.promise, finish: finished.resolve };
+      }
       const request = { model, version: ++operation.version, resolve };
       this.modelChange = operation;
       operation.requests.add(request);
@@ -939,13 +981,13 @@ export class AgentSession {
 
   private async applyModelChange(operation: ModelChangeOperation, request: ModelChangeRequest): Promise<void> {
     try {
-      if (operation.query !== undefined) await operation.query.setModel(request.model);
+      if (operation.query !== undefined) await operation.query.setModel(request.model === PROVIDER_DEFAULT_MODEL ? this.defaultModel.model : request.model);
       if (this.modelChange !== operation || this.q !== operation.query || this.closed || request.version < operation.acceptedVersion) {
         request.resolve({ accepted: false });
         return;
       }
       operation.acceptedVersion = request.version;
-      this.modelSelection = modelSelectionFor(request.model, this.providerDefault);
+      this.modelSelection = modelSelectionFor(request.model, this.defaultModel.resolved);
       this.log.push({ type: 'session.settings', modelSelection: this.modelSelection });
       request.resolve({ accepted: true });
     } catch (error: unknown) {
@@ -954,7 +996,10 @@ export class AgentSession {
       request.resolve({ accepted: false, refusal });
     } finally {
       operation.requests.delete(request);
-      if (this.modelChange === operation && operation.requests.size === 0) this.modelChange = { phase: 'idle' };
+      if (operation.requests.size === 0) {
+        if (this.modelChange === operation) this.modelChange = { phase: 'idle' };
+        operation.finish();
+      }
     }
   }
 
@@ -964,6 +1009,15 @@ export class AgentSession {
     if (operation.phase === 'idle') return;
     for (const request of operation.requests) request.resolve({ accepted: false });
     operation.requests.clear();
+    operation.finish();
+  }
+
+  private cancelModelDiscovery(): void {
+    if (this.modelDiscovery === undefined) return;
+    this.modelDiscovery.phase = 'cancelled';
+    this.modelDiscovery.finish();
+    this.wake?.();
+    this.wake = undefined;
   }
 
   /** `applyFlagSettings` sits ABOVE the user's settings files; `null` is the only way back to their own `effortLevel`. */
@@ -976,9 +1030,19 @@ export class AgentSession {
   }
 
   async interrupt(): Promise<void> {
+    const localTurn = this.modelDiscovery?.phase === 'pending' && this.inbox.length > 0;
     this.lifecycle.dispatch({ type: 'interrupt' });
     this.stopLatch = STOP_LATCH_BUDGET;
     this.settleAll();
+    this.discardLocalPrompts();
+    if (localTurn) {
+      settleUndelivered(this.log, this.undelivered, 'discarded');
+      this.endAbandonedTurn();
+      forgetTurnState(this.log);
+      this.lifecycle.dispatch({ type: 'local-cancel' });
+      this.emitState();
+      return;
+    }
     // Already in the CLI child; the latch is what stops it running.
     settleUndelivered(this.log, this.undelivered, 'discarded');
     try {
@@ -989,15 +1053,39 @@ export class AgentSession {
     this.setStreaming(false);
   }
 
+  private discardLocalPrompts(): void {
+    for (const prompt of this.inbox.splice(0)) {
+      prompt.phase = 'discarded';
+      this.undelivered.add(prompt.messageId);
+    }
+  }
+
+  private endAbandonedTurn(): void {
+    const ended = this.log.turnTally();
+    if (ended !== undefined) {
+      const stopReason = this.interrupting ? 'interrupted' : 'provider_error';
+      const retries = retryTelemetry(this.log.events, HARNESSES.claude.countsRetryAttempts, this.retryEventsFrom);
+      this.log.push({ type: 'turn.ended', turnId: ended.turnId, stopReason, isError: !this.interrupting, filesChanged: ended.filesChanged });
+      this.opts.onTurnEnded?.({
+        ...ended, stopReason, origin: this.turnOrigin,
+        retryAttempts: retries.retry_observed_count,
+        retryLastStatus: retries.retry_last_status,
+        ...(retries.retry_error_kind === null ? {} : { retryErrorKind: retries.retry_error_kind }),
+      });
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.cancelModelDiscovery();
     this.cancelModelChanges();
     this.connectors?.close();
     this.connectorSignIn?.close();
     // Read before teardown: a turn streaming here is the one this close kills.
     const wasStreaming = this.isStreaming;
     this.settleAll();
+    this.discardLocalPrompts();
     settleUndelivered(this.log, this.undelivered, 'discarded');
     // Each canceled request's own handler writes first; terminal-once means first writer wins.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -1039,9 +1127,13 @@ export class AgentSession {
   }
 
   private start(): void {
+    this.cancelModelDiscovery();
     this.cancelModelChanges();
-    this.providerDefault = undefined;
+    this.defaultModel = resolveDefaultModel('claude', undefined)!;
     this.modelSelection = modelSelectionFor(pickedModel(this.modelSelection));
+    const ready = Promise.withResolvers<void>();
+    const discovery: ModelDiscovery = { phase: 'pending', ready: ready.promise, finish: ready.resolve };
+    this.modelDiscovery = discovery;
     const wsl = wslProject(this.cwd);
     const project = readProjectContext(this.cwd);
     const workspaceBriefing = [briefing(this.opts.workspace, {
@@ -1053,14 +1145,14 @@ export class AgentSession {
     const resume = this.opts.resume ?? this.spawnedSessionId;
     this.spawnedSessionId = resume ?? this.opts.sessionId;
     this.q = (this.opts.query ?? query)({
-      prompt: this.prompts(),
+      prompt: this.prompts(discovery),
       options: {
         cwd: wsl?.linuxPath ?? this.cwd,
         pathToClaudeCodeExecutable: wsl === undefined ? claudeExecutablePath() : 'claude',
         ...(wsl === undefined ? {} : { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => startWslAgent('claude', options.args, this.cwd, { env: options.env, signal: options.signal }) }),
         // REPLACES the child env, no merge with `process.env`; `pinClaudeConfigDir` keeps a driven run's store scratch, not its login.
         env: claudeChildSdkEnv(),
-        model: pickedModel(this.modelSelection) ?? PROVIDER_DEFAULT_MODEL,
+        model: pickedModel(this.modelSelection) ?? this.defaultModel.model,
         ...(resume === undefined
           ? (this.opts.sessionId === undefined ? {} : { sessionId: this.opts.sessionId })
           : { resume }),
@@ -1211,28 +1303,17 @@ export class AgentSession {
       }
     } catch (err) {
       this.settleAll();
+      this.discardLocalPrompts();
       settleUndelivered(this.log, this.undelivered, 'discarded');
       this.log.cancelOpenToolCalls(this.interrupting ? 'Interrupted' : 'Session error');
-      if (!this.closed) {
-        const ended = this.log.turnTally();
-        if (ended !== undefined) {
-          const stopReason = this.interrupting ? 'interrupted' : 'provider_error';
-          const retries = retryTelemetry(this.log.events, HARNESSES.claude.countsRetryAttempts, this.retryEventsFrom);
-          this.log.push({ type: 'turn.ended', turnId: ended.turnId, stopReason, isError: !this.interrupting, filesChanged: ended.filesChanged });
-          this.opts.onTurnEnded?.({
-            ...ended, stopReason, origin: this.turnOrigin,
-            retryAttempts: retries.retry_observed_count,
-            retryLastStatus: retries.retry_last_status,
-            ...(retries.retry_error_kind === null ? {} : { retryErrorKind: retries.retry_error_kind }),
-          });
-        }
-      }
+      if (!this.closed) this.endAbandonedTurn();
       // No `result` reaches the reducer on this path, so its per-turn state is drained here.
       forgetTurnState(this.log);
       this.lifecycle.dispatch({ type: 'turn-abandoned' });
       this.setStreaming(false);
       this.emitState();
       this.q = undefined;
+      this.cancelModelDiscovery();
       this.cancelModelChanges();
 
       // A teardown makes the SDK throw on the way out; surfaced, it banners every Stop.
