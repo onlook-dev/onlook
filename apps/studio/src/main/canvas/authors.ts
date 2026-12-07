@@ -16,7 +16,6 @@ import {
   isBrowserNode,
   isDividerPage,
   isLastNonDividerPage,
-  localPort,
   nextPageOrder,
   nextPosition,
   nodesOnPage,
@@ -26,6 +25,7 @@ import {
   resolveNodePageId,
   resolveStackOps,
   sectionMembersOnPage,
+  serverUrlMatches,
   withSectionContentsOnPage,
   type CanvasDoc,
   type CanvasDocId,
@@ -55,7 +55,7 @@ export type ApplyCanvasOps = (
 ) => Promise<unknown>;
 
 function followHomeUrl(homeUrl: string, fromPort: number, toPort: number): string | null {
-  if (localPort(homeUrl) !== fromPort) return null;
+  if (!serverUrlMatches(homeUrl, fromPort)) return null;
   const url = new URL(homeUrl);
   url.port = String(toPort);
   return url.toString();
@@ -88,7 +88,11 @@ export interface ServerPortFollow {
 /** `refused` means no frame moved, so whatever still points at the old port is still pointing there. */
 export type PortMoveOutcome = 'moved' | 'refused';
 
-export function createServerPortFollow(apply: ApplyCanvasOps, worktreePath?: string): ServerPortFollow {
+export function createServerPortFollow(
+  apply: ApplyCanvasOps,
+  worktreePath?: string,
+  previewUrlForPort?: (port: number) => string | undefined,
+): ServerPortFollow {
   let sequence = 0;
   let latest: { sequence: number; port: number } | undefined;
   const documents = new Map<CanvasDocId, { sequence: number; port: number; fromPorts: Set<number> }>();
@@ -112,7 +116,7 @@ export function createServerPortFollow(apply: ApplyCanvasOps, worktreePath?: str
             followed.port = wanted.port;
             followed.sequence = wanted.sequence;
           }
-          const ops = duplicateFrameRebindOps(doc, followed.port);
+          const ops = duplicateFrameRebindOps(doc, followed.port, previewUrlForPort?.(followed.port));
           if (ops.length === MAX_CANVAS_OPS_PER_REQUEST) return ops;
           for (const fromPort of followed.fromPorts) {
             for (const op of portFollowOps(doc, fromPort, followed.port)) {

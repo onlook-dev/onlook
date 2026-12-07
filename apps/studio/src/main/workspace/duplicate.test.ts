@@ -14,6 +14,7 @@ import { createCanvasHost } from '../canvas/index.js';
 import { knownCanvasDocId, rebindCanvasDoc, resetCanvasRegistryCache } from '../canvas/registry.js';
 import { readImage, registerImage, resetImagesStore } from '../images/store.js';
 import { createServerEntry, entryForFolder, moveServerEntryPort, removeServerEntry, serverBookEntries } from '../server/book.js';
+import { emptyRecord, setupState, versionDefinition } from '../project-setup/state.js';
 import { createCancelToken } from './cancel.js';
 import { createProject, placeFirstFrame, type ProjectCreateDeps, type ProjectCreateResume } from './create-project.js';
 import { completeDuplicateRegistration, fabricateDuplicate, planDuplicate, rollbackDuplicate } from './duplicate.js';
@@ -37,6 +38,7 @@ afterEach(() => {
   resetTranscriptCache();
   resetImagesStore();
   resetSetupSignals();
+  setupState.reset();
   if (previousStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = previousStateRoot;
   restoreWorkspaceRoot();
@@ -210,6 +212,68 @@ function createdWorkspace(state: ProjectCreateState): WorkspaceCreated {
 }
 
 describe('Make a copy creation lifecycle (ONL-2515)', () => {
+  it.each([
+    ['https://source.localhost:8443/', 'https://copy.preview.test:9443/design?theme=dark#canvas'],
+    ['https://source.preview.test:8443/', 'https://copy.localhost/design?theme=dark#canvas'],
+  ])('freezes the source preview %s and binds every owned copied Frame to %s', async (sourcePreviewUrl, destinationPreviewUrl) => {
+    const source = await sourceProject('preview-origin', 'design');
+    const sourceDoc = readExistingCanvasDoc('source-doc');
+    const home = sourceDoc.nodes.home;
+    const details = sourceDoc.nodes.details;
+    if (home?.kind !== 'browser' || details?.kind !== 'browser') throw new Error('expected source app Frames');
+    home.content.homeUrl = sourcePreviewUrl;
+    details.content.homeUrl = new URL('/products?sort=new#details', sourcePreviewUrl).toString();
+    sourceDoc.nodes.pending = {
+      ...details, id: 'pending', name: 'Pending',
+      content: { homeUrl: 'about:blank', pendingHomeUrl: new URL('/pricing', sourcePreviewUrl).toString() },
+    };
+    sourceDoc.nodes.reference = {
+      ...details, id: 'reference', name: 'Reference', content: { homeUrl: 'https://reference.preview.test/guide' },
+    };
+    await createFsDocumentStore().persist(sourceDoc);
+    const definition = {
+      prepare: '', install: { script: '', inputs: [], outputs: [] },
+      servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 4317, previewUrl: sourcePreviewUrl }],
+    };
+    setupState.write(source.workspacePath, { ...emptyRecord(), saved: versionDefinition(definition) });
+    const plan = await planDuplicate(source.workspacePath);
+    if (plan.kind !== 'ready') throw new Error('expected preview copy plan');
+    setupState.write(source.workspacePath, { ...emptyRecord(), saved: versionDefinition({
+      ...definition, servers: [{ ...definition.servers[0]!, port: 4999, previewUrl: 'https://changed.localhost/' }],
+    }) });
+    const claim = entryForFolder(source.workspacePath, source.workspacePath);
+    if (claim === undefined) throw new Error('expected source claim');
+    moveServerEntryPort(source.workspacePath, claim.id, { from: 4317, to: 4999 });
+
+    const canvas = createCanvasHost({ store: createFsDocumentStore(), emitUpdate: () => {}, emitRejection: () => {}, markDirty: () => {} });
+    try {
+      const result = await fabricateDuplicate(plan);
+      if (!result.ok) throw new Error(result.reason);
+      const docId = knownCanvasDocId(plan.workspacePath);
+      if (docId === undefined) throw new Error('expected copied Canvas');
+      const parked = Object.values(readExistingCanvasDoc(docId).nodes);
+      expect(parked.filter((node) => node.kind === 'browser' && node.content.homeUrl === 'about:blank')).toHaveLength(3);
+      expect(parked.find((node) => node.name === 'Reference')?.content).toEqual(sourceDoc.nodes.reference.content);
+      await canvas.open(plan.workspacePath);
+      const placed = await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), 5182, destinationPreviewUrl);
+      expect(placed.kind).toBe('placed');
+      const snapshot = await canvas.snapshotFor(plan.workspacePath);
+      if (snapshot.doc === null) throw new Error('expected rebound Canvas');
+      expect(Object.values(snapshot.doc.nodes).map((node) => node.content)).toEqual([
+        { homeUrl: destinationPreviewUrl },
+        { homeUrl: new URL('/products?sort=new#details', destinationPreviewUrl).toString() },
+        { homeUrl: new URL('/pricing', destinationPreviewUrl).toString() },
+        { homeUrl: 'https://reference.preview.test/guide' },
+      ]);
+      expect((await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), 5182, destinationPreviewUrl)).kind).toBe('already-shown');
+      expect(readExistingCanvasDoc('source-doc')).toEqual(sourceDoc);
+    } finally {
+      await canvas.flushAll();
+      canvas.discard();
+      await rollbackDuplicate(plan);
+    }
+  });
+
   it('copies a project whose saved branch name is missing', async () => {
     const source = await sourceProject('missing-branch', 'design');
     const { branchName: _branchName, ...withoutBranch } = source;

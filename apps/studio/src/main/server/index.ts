@@ -78,6 +78,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { signalTree } from '../env/child.js';
 import { wslProject } from '../env/wsl.js';
 import { signalWslListener } from '../env/wsl-processes.js';
+import { projectPreviewUrl } from '../project-setup/preview-url.js';
 
 const logger = log('server');
 
@@ -130,6 +131,7 @@ export interface ServerHostDeps {
 
 export interface ServerHost {
   refreshVisibility(): void;
+  refreshPreview(worktreePath: string): void;
   openProject(worktreePath: string): Promise<void>;
   closeProject(onlyIf?: string): Promise<void>;
   deactivateProject(): Promise<void>;
@@ -174,6 +176,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   const isBlankProject = deps.isBlankProject ?? isStarterServedProject;
 
   const workspaces = new Map<string, SeatsByEntry>();
+  const previewUrls = new Map<string, { revision: string; urls: Map<string, string | undefined> }>();
   const registrations = projectMap<() => void>('server.monitors', {
     closes: true,
     dispose: (release) => release(),
@@ -227,7 +230,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
   const chain = <T>(key: string | undefined, step: () => Promise<T>): Promise<T> => lanes.run(key === undefined ? undefined : projectKey(key), step);
 
-  function toWire(entry: ServerBookEntry, seats: SeatsByEntry | undefined): ServerEntryState {
+  function toWire(entry: ServerBookEntry, seats: SeatsByEntry | undefined, urls: ReadonlyMap<string, string | undefined>): ServerEntryState {
     const state = seats?.get(entry.id)?.monitor.state;
     return {
       entryId: entry.id,
@@ -238,6 +241,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       ports: entry.ports.map((p) => ({
         port: p.port,
         origin: originForPort(p.port),
+        ...(urls.get(`${entry.folder}:${String(p.port)}`) === undefined ? {} : { previewUrl: urls.get(`${entry.folder}:${String(p.port)}`) }),
         measured: p.measured,
         everLive: p.everLive,
         ...(p.listener === undefined ? {} : { listener: p.listener }),
@@ -248,8 +252,19 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
   function snapshotFor(worktreePath: string): ServerBookState {
     const seats = seatsFor(worktreePath);
+    const entries = serverBookEntries(worktreePath);
+    const saved = entries.length === 0 ? undefined : deps.setup?.read(worktreePath).saved;
+    let cached = previewUrls.get(worktreePath);
+    if (saved !== null && saved !== undefined && cached?.revision !== saved.revision) {
+      cached = { revision: saved.revision, urls: new Map(saved.definition.servers.map((server) => [
+        `${canonicalPath(`${worktreePath}/${server.cwd}`)}:${String(server.port)}`, projectPreviewUrl(worktreePath, server, saved.definition.prepare),
+      ])) };
+      previewUrls.set(worktreePath, cached);
+    }
+    if (saved == null) previewUrls.delete(worktreePath);
+    const urls = saved == null ? new Map<string, string | undefined>() : cached!.urls;
     return {
-      entries: serverBookEntries(worktreePath).map((e) => toWire(e, seats)),
+      entries: entries.map((entry) => toWire(entry, seats, urls)),
       pending: pendingIfAny(worktreePath)?.current().status === 'starting',
       ...(starterSpawns.has(normalizePath(worktreePath)) ? { starterSpawning: true } : {}),
     };
@@ -523,6 +538,10 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
   return {
     refreshVisibility: () => activate(deps.selectedProject?.()),
+    refreshPreview: (worktreePath) => {
+      previewUrls.delete(worktreePath);
+      broadcastFor(worktreePath);
+    },
 
     openProject: (worktreePath) =>
       chain(worktreePath, async () => {
@@ -786,6 +805,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         teardownSlot(seats);
       }
       workspaces.clear();
+      previewUrls.clear();
       exitSubscription?.();
       setupExitSubscription?.();
       registrations.clear();
@@ -858,7 +878,11 @@ export function registerServerBook(options: { starter?: StarterControl } = {}): 
     },
     emit: (worktreePath, state) => views.routeTo(worktreePath, IPC_EMIT.serverState, state),
     ...(options.starter === undefined ? {} : { starter: options.starter }),
-    createPortFollow: (worktreePath) => createServerPortFollow(applyCanvasOps, worktreePath),
+    createPortFollow: (worktreePath) => createServerPortFollow(applyCanvasOps, worktreePath, (port) => {
+      const definition = projectSetupService().read(worktreePath).saved?.definition;
+      const server = definition?.servers.find((candidate) => candidate.port === port);
+      return server === undefined ? undefined : projectPreviewUrl(worktreePath, server, definition?.prepare);
+    }),
     authorPortMove: createReverifyMoveAuthor(applyCanvasOps),
     attributionRoots: (worktreePath) => ({
       workspaceRoot: workspaceRoot(),

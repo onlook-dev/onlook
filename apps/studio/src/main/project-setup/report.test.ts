@@ -18,7 +18,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 afterEach(resetSetupSignals);
 afterAll(() => { restoreWorkspaceRoot(); cleanupTempFixtures(); });
 
-function fixture(name: string, measuredLive = true, frameFails = false) {
+function fixture(name: string, measuredLive = true, frameFails = false, previewUrl?: string) {
   const root = canonicalPath(makeWorkspaceRoot({ name: `setup-report-${name}` }));
   process.env['STUDIO_WORKSPACE_ROOT'] = root;
   resetServerBookCache();
@@ -39,7 +39,7 @@ function fixture(name: string, measuredLive = true, frameFails = false) {
     timing: { waitingAttempts: 1, runningFailures: 1 },
     onFrameState: (change) => frameStates.push(change),
   });
-  const place = async (port: number) => {
+  const place = async (port: number, _signal?: AbortSignal, destination?: string) => {
     calls.push('frame');
     return placeFirstFrame(async (resolve) => {
       if (frameFails) return { ok: false, reason: 'canvas refused the write' };
@@ -53,19 +53,38 @@ function fixture(name: string, measuredLive = true, frameFails = false) {
         entries.push(applied.entry);
       }
       return { ok: true, doc, entries };
-    }, port);
+    }, port, destination);
   };
   const report = createProjectSetupReport({
     host: () => host,
     telemetryProperties: (project) => project === cwd ? { project_id: 'workspace-hash', workspace_instance_id: 'workspace-instance-hash' } : undefined,
-    noteReport: async (project, port, signal) => { calls.push('setup-report'); return noteSetupReport(project, port, signal); },
-    placeFrame: (_project, port) => place(port),
+    noteReport: async (project, port, signal, destination) => { calls.push('setup-report'); return noteSetupReport(project, port, signal, destination); },
+    placeFrame: (_project, port, signal, destination) => place(port, signal, destination),
+    previewUrl: () => previewUrl,
     failure: (kind, reason) => `localized:${kind}${reason ? `:${reason}` : ''}`,
   });
   return { cwd, host, report, place, calls, frameStates, doc: () => doc };
 }
 
 describe('main setup reporting composition', () => {
+  it('places the complete preview URL through both the setup waiter and fallback', async () => {
+    for (const waiting of [true, false]) {
+      const destination = 'https://web.localhost/design?theme=dark';
+      const item = fixture(`preview-${String(waiting)}`, true, false, destination);
+      const token = createCancelToken();
+      try {
+        await item.host.openProject(item.cwd);
+        const started = waiting ? awaitStartOutcome(item.cwd, token, item.place) : undefined;
+        await item.report(item.cwd, item.cwd, 49000, new AbortController().signal);
+        if (started !== undefined) expect((await started).kind).toBe('reported');
+        const frames = Object.values(item.doc().nodes).filter(isBrowserNode);
+        expect(frames).toHaveLength(1);
+        expect(frames[0]?.content.homeUrl).toBe(destination);
+        expect(serverBookEntries(item.cwd)[0]?.ports[0]?.port).toBe(49000);
+      } finally { token.cancel(); item.host.dispose(); }
+    }
+  });
+
   it('measures the server book before creating one idempotent Frame', async () => {
     const item = fixture('measured-frame');
     try {

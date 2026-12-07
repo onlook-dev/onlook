@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { ProjectSetupDefinition, ProjectSetupFailure, ProjectSetupSnapshot, VersionedProjectSetup } from '@studio/events';
+import { normalizePreviewUrl } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
@@ -63,7 +64,8 @@ function validateDefinition(value: unknown): ProjectSetupDefinition {
   for (const server of record.servers) {
     if (!server || typeof server.id !== 'string' || !/^[a-zA-Z0-9_-]{1,100}$/.test(server.id) || typeof server.cwd !== 'string' || !server.cwd || isAbsolute(server.cwd) || server.cwd.split('/').includes('..') || server.cwd.includes('\0') ||
       typeof server.start !== 'string' || !server.start.trim() || server.start.length > 65536 || !Number.isInteger(server.port) || server.port < 1 || server.port > 65535 ||
-      Object.keys(server).some((key) => !['id', 'cwd', 'start', 'port'].includes(key)) ||
+      (server.previewUrl !== undefined && (typeof server.previewUrl !== 'string' || normalizePreviewUrl(server.previewUrl) === null)) ||
+      Object.keys(server).some((key) => !['id', 'cwd', 'start', 'port', 'previewUrl'].includes(key)) ||
       ids.has(server.id) || folders.has(resolve('/', server.cwd)) || ports.has(server.port)) throw new Error(t('projectSetup.failure.invalidServer'));
     ids.add(server.id);
     folders.add(resolve('/', server.cwd));
@@ -72,7 +74,7 @@ function validateDefinition(value: unknown): ProjectSetupDefinition {
   return {
     prepare: record.prepare,
     install: { script: record.install.script, inputs: [...record.install.inputs], outputs: [...record.install.outputs] },
-    servers: record.servers.map(({ id, cwd, start, port }) => ({ id, cwd, start, port })),
+    servers: record.servers.map(({ id, cwd, start, port, previewUrl }) => ({ id, cwd, start, port, ...(previewUrl === undefined ? {} : { previewUrl: normalizePreviewUrl(previewUrl)! }) })),
   };
 }
 

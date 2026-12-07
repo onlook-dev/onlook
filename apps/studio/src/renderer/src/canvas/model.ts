@@ -1,5 +1,5 @@
 import type { Node } from '@xyflow/react';
-import { localPort, originForPort, type CanvasTextSize, type FrameHealth } from '@studio/events';
+import { localPort, originForPort, serverUrlMatches, type CanvasTextSize, type FrameHealth } from '@studio/events';
 import type { FrameServerCover, FrameShownFacts } from '@studio/events';
 import type { FrameLoadFailure } from './frame/loadFailure.js';
 import type { FrameLoadPhase } from './frame/frameLoad.js';
@@ -184,8 +184,8 @@ export function newFrameUrl(firstHomeUrl: string | undefined, livePort: number |
 }
 
 /** Covering a frame that shows a remote site because a local dev server died is the lie this stops. */
-export function isAtLocalPort(currentUrl: string, port: number): boolean {
-  return localPort(currentUrl) === port;
+export function isAtLocalPort(currentUrl: string, port: number, previewUrl?: string): boolean {
+  return serverUrlMatches(currentUrl, port, previewUrl);
 }
 
 export function frameShownFacts(data: FrameNodeData): FrameShownFacts {

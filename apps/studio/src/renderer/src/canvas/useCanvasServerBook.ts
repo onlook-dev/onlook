@@ -28,14 +28,17 @@ export function newlyLiveServerPorts(
   return live;
 }
 
-export function useCanvasServerBook(followServerPort: (port: number) => void): void {
+export function useCanvasServerBook(followServerPort: (port: number, previewUrl?: string) => void): void {
   useEffect(() => {
     const applyServerBook = useCanvasStore.getState().applyServerBook;
     applyServerBook(useServerStore.getState().entries);
     return useServerStore.subscribe((state, previous) => {
       applyServerBook(state.entries);
       for (const port of newlyLiveServerPorts(previous.entries, state.entries)) {
-        followServerPort(port);
+        for (const entry of state.entries) {
+          const live = entry.ports.find((claim) => claim.port === port && claim.measured === 'live');
+          if (live !== undefined) followServerPort(port, live.previewUrl);
+        }
       }
     });
   }, [followServerPort]);

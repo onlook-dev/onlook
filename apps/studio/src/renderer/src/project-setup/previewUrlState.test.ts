@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'bun:test';
+import type { ProjectSetupResult } from '@studio/events';
+import { deferred } from '../testing/bridge.js';
+import { setupSnapshot, twoServerSetup } from './fixtures.test-support.js';
+import { createPreviewUrlController, previewUrlInitialState, previewUrlReducer, type PreviewUrlState } from './previewUrlState.js';
+
+function pending(value = 'https://web.localhost/designs?theme=dark'): PreviewUrlState {
+  const initial = previewUrlInitialState(twoServerSetup().saved!, 'web');
+  return previewUrlReducer(previewUrlReducer(initial, { type: 'edited', value }), { type: 'submitted' });
+}
+
+function success(state: PreviewUrlState): ProjectSetupResult {
+  if (state.phase !== 'saving') throw new Error('Expected a pending save');
+  return { ok: true, snapshot: { ...setupSnapshot(), saved: { revision: 'saved-preview', definition: state.expected } } };
+}
+
+describe('Preview URL save ownership', () => {
+  it('captures the revision and normalized URL, changing only the selected server', () => {
+    const state = pending('  HTTPS://WEB.localhost/designs?theme=dark  ');
+    expect(state.phase).toBe('saving');
+    if (state.phase !== 'saving') throw new Error('Expected a pending save');
+    expect(state.request).toEqual({ serverId: 'web', expectedRevision: 'saved-1', previewUrl: 'https://web.localhost/designs?theme=dark' });
+    expect(state.expected.servers[1]).toEqual(twoServerSetup().saved!.definition.servers[1]);
+    expect(state.expected.install).toEqual(state.saved.definition.install);
+    expect(previewUrlReducer(state, { type: 'submitted' })).toBe(state);
+    expect(previewUrlReducer(state, { type: 'resolved', owner: state.owner, result: success(state) }).phase).toBe('saved');
+  });
+
+  it('clears the manual override with an empty request, not a synthesized detected value', () => {
+    const saved = setupSnapshot().saved!;
+    saved.definition.servers[0]!.previewUrl = 'https://web.localhost/';
+    const initial = previewUrlInitialState(saved, 'web');
+    const state = previewUrlReducer(previewUrlReducer(initial, { type: 'edited', value: '  ' }), { type: 'submitted' });
+    if (state.phase !== 'saving') throw new Error('Expected a pending clear');
+    expect(state.request.previewUrl).toBe('');
+    expect(state.expected.servers[0]).not.toHaveProperty('previewUrl');
+    const result = previewUrlReducer(state, { type: 'resolved', owner: state.owner, result: success(state) });
+    expect(result.phase).toBe('saved');
+    expect(result.value).toBe('');
+  });
+
+  it.each(['web.localhost', '3000', 'ftp://web.localhost', 'https://name:secret@web.localhost', 'https://'])('validates %s without starting a request', (value) => {
+    expect(pending(value)).toMatchObject({ phase: 'editing', error: 'invalid', value });
+  });
+
+  it('keeps ownership across its own broadcast before the acknowledgement', () => {
+    const state = pending();
+    const result = success(state);
+    const broadcast = previewUrlReducer(state, { type: 'observed', saved: result.snapshot.saved! });
+    expect(broadcast.phase).toBe('saving');
+    expect(broadcast.owner).toBe(state.owner);
+    const acknowledged = previewUrlReducer(broadcast, { type: 'resolved', owner: state.owner, result });
+    expect(acknowledged.phase).toBe('saved');
+    expect(previewUrlReducer(acknowledged, { type: 'observed', saved: result.snapshot.saved! })).toBe(acknowledged);
+  });
+
+  it('retains a failed acknowledgement after an unchanged broadcast', () => {
+    const state = pending();
+    const failed = previewUrlReducer(state, { type: 'resolved', owner: state.owner, result: {
+      ok: false, snapshot: { ...setupSnapshot(), saved: state.saved }, reason: 'Save refused',
+    } });
+    expect(failed).toMatchObject({ phase: 'failed', reason: 'Save refused' });
+    expect(previewUrlReducer(failed, { type: 'observed', saved: state.saved })).toBe(failed);
+  });
+
+  it('supersedes the owner when another server or a command changes, even with the desired URL present', () => {
+    const state = pending();
+    const result = success(state);
+    const competing = structuredClone(result.snapshot.saved!);
+    competing.revision = 'competing';
+    competing.definition.servers[1]!.start = 'bun run api';
+    const changed = previewUrlReducer(state, { type: 'observed', saved: competing });
+    expect(changed).toMatchObject({ phase: 'editing', error: 'changed', value: state.value });
+    expect(changed.owner).toBeGreaterThan(state.owner);
+    expect(previewUrlReducer(changed, { type: 'resolved', owner: state.owner, result })).toBe(changed);
+    const retried = previewUrlReducer(changed, { type: 'submitted' });
+    expect(retried).toMatchObject({ phase: 'saving', request: { expectedRevision: 'competing' } });
+  });
+
+  it.each(['edited', 'canceled'] as const)('ignores successful and rejected replies after %s', (type) => {
+    const state = pending();
+    const superseded = previewUrlReducer(state, type === 'edited' ? { type, value: 'https://other.localhost/' } : { type });
+    expect(previewUrlReducer(superseded, { type: 'resolved', owner: state.owner, result: success(state) })).toBe(superseded);
+    expect(previewUrlReducer(superseded, { type: 'rejected', owner: state.owner })).toBe(superseded);
+  });
+
+  it('never lets an older reply finish a newer save', () => {
+    const older = pending();
+    const newer = previewUrlReducer(previewUrlReducer(older, { type: 'edited', value: 'https://next.localhost/' }), { type: 'submitted' });
+    expect(previewUrlReducer(newer, { type: 'resolved', owner: older.owner, result: success(older) })).toBe(newer);
+    expect(previewUrlReducer(newer, { type: 'rejected', owner: older.owner })).toBe(newer);
+  });
+
+  it('the controller blocks double submit, catches bridge refusal, and permits retry', async () => {
+    const controller = createPreviewUrlController(previewUrlInitialState(setupSnapshot().saved!, 'web'));
+    const answer = deferred<ProjectSetupResult>();
+    let calls = 0;
+    const save = () => { calls += 1; return answer.promise; };
+    const request = controller.submit(save);
+    await controller.submit(save);
+    expect(calls).toBe(1);
+    answer.refuse(new Error('Bridge refused'));
+    await request;
+    expect(controller.getSnapshot()).toMatchObject({ phase: 'failed', reason: null });
+    await controller.submit(async () => success(controller.getSnapshot()));
+    expect(controller.getSnapshot().phase).toBe('saved');
+  });
+});

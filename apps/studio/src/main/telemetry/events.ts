@@ -485,6 +485,11 @@ export interface TelemetryEventMap {
     reused: boolean;
   };
 
+  project_preview_url_saved: {
+    project_id?: string;
+    configured: boolean;
+  };
+
   /** What Project settings asked this project's agent for, and whether it reached it (ONL-2499). */
   project_setup_agent_requested: {
     project_id?: string;

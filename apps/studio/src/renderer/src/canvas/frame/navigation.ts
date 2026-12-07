@@ -49,7 +49,7 @@ export interface FrameNavigationActions {
   /** A localhost link from chat: the frame already showing it (the selected one first, then the one on top), else a new frame at it. */
   openLocalLink: (url: string) => void;
   /** A measurement is not a request: it re-navigates frames already on `port` and never adds or moves one (ONL-1966). */
-  followServerPort: (port: number) => void;
+  followServerPort: (port: number, previewUrl?: string) => void;
   /** A resync carries a moved address without the op that moved it, which would leave the guest on a dead origin (ONL-2568). */
   reaimMovedFrames: (previous: CanvasDoc | null, preserveTargets?: ReadonlySet<CanvasNodeId>) => void;
   /** Overlay only: the guest's load events never author an op. */
@@ -213,11 +213,11 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
     });
   },
 
-  followServerPort: (port) => {
+  followServerPort: (port, previewUrl) => {
     const frames = frameFlowNodes(get().nodes);
     // `unreachable` alone: it is terminal, and widening to `loading` doubles the navigation (ONL-1868).
     for (const frame of frames) {
-      if (!isAtLocalPort(framePointedUrl(frame.data), port)) continue;
+      if (!isAtLocalPort(framePointedUrl(frame.data), port, previewUrl)) continue;
       if (frame.data.health === 'unreachable') {
         get().retargetFrame(framePointedUrl(frame.data), frame.id);
       }

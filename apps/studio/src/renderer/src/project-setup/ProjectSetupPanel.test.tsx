@@ -7,12 +7,14 @@ import { ProjectSetupBody } from './ProjectSetupPanel.js';
 import { setupSnapshot, twoServerSetup } from './fixtures.test-support.js';
 import type { AskState } from './store.js';
 
+const savePreviewUrl = async () => ({ ok: true as const, snapshot: setupSnapshot() });
+
 function render(snapshot: ProjectSetupSnapshot | null, ask: AskState = 'idle'): string {
   return renderToStaticMarkup(<ProjectSetupBody snapshot={snapshot} ask={ask}
-    onAsk={() => undefined} />);
+    onAsk={() => undefined} onSavePreviewUrl={savePreviewUrl} />);
 }
 
-describe('the read-only project setup surface', () => {
+describe('the project setup surface', () => {
   it('explains an automatic port change in one sentence', () => {
     const snapshot = { ...setupSnapshot('running'), portMoves: [{ from: 48001, to: 4700 }] };
     expect(render(snapshot)).toContain(t('projectSetup.portMoved', snapshot.portMoves[0]!));
@@ -38,7 +40,8 @@ describe('the read-only project setup surface', () => {
     expect(markup).toContain('pnpm dev --port 3000');
     expect(markup).toContain('apps/web');
     expect(markup).toContain('role="group"');
-    expect(markup).not.toContain('role="textbox"');
+    expect(markup).toContain(t('projectSetup.preview.label'));
+    expect(markup).toContain('project-setup-preview-save-web');
     expect(markup).not.toContain('aria-readonly');
     expect(markup).not.toContain('<textarea');
     expect(markup).not.toContain('contenteditable');
@@ -147,7 +150,7 @@ describe('the read-only project setup surface', () => {
   it('renders no dialog heading, so the modal around it keeps its own name', () => {
     const markup = renderToStaticMarkup(
       <Dialog isOpen isInline aria-label="Settings" onOpenChange={() => undefined}>
-        <ProjectSetupBody snapshot={setupSnapshot()} onAsk={() => undefined} />
+        <ProjectSetupBody snapshot={setupSnapshot()} onAsk={() => undefined} onSavePreviewUrl={savePreviewUrl} />
       </Dialog>,
     );
     expect(markup).toContain(t('projectSetup.state.unverified'));

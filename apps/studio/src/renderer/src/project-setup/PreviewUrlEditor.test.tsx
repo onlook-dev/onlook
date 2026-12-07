@@ -1,0 +1,181 @@
+import '../testing/dom.js';
+import { afterEach, expect, test } from 'bun:test';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import type { ProjectSetupResult, VersionedProjectSetup } from '@studio/events';
+import { t } from '@studio/i18n';
+import { deferred, installBridge } from '../testing/bridge.js';
+import { takeComplaints } from '../testing/dom.js';
+import { setupSnapshot } from './fixtures.test-support.js';
+import { PreviewUrlEditor } from './PreviewUrlEditor.js';
+import { ProjectSetupSection } from './ProjectSetupSection.js';
+import { resetProjectSetup, useProjectSetupStore } from './store.js';
+import type { PreviewUrlRequest, SavePreviewUrl } from './previewUrlState.js';
+
+let root: Root | undefined;
+let container: HTMLDivElement | undefined;
+
+afterEach(async () => {
+  await act(async () => { root?.unmount(); });
+  container?.remove();
+  root = undefined;
+  container = undefined;
+  resetProjectSetup();
+  expect(takeComplaints()).toEqual([]);
+});
+
+async function mount(element: React.ReactNode): Promise<void> {
+  if (root === undefined) {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  }
+  await act(async () => { root!.render(element); });
+}
+
+async function render(saved: VersionedProjectSetup, onSave: SavePreviewUrl): Promise<void> {
+  await mount(<PreviewUrlEditor saved={saved} serverId="web" onSave={onSave} />);
+}
+
+function field(): HTMLInputElement {
+  return container!.querySelector<HTMLInputElement>('[data-testid="project-setup-preview-web"] input')!;
+}
+
+function button(): HTMLButtonElement {
+  return container!.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')!;
+}
+
+async function edit(value: string): Promise<void> {
+  await act(async () => {
+    const input = field();
+    input.focus();
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new KeyboardEvent('keyup', { key: 'a', bubbles: true }));
+  });
+}
+
+async function save(): Promise<void> {
+  await act(async () => { button().click(); });
+}
+
+function result(previewUrl: string): ProjectSetupResult {
+  const snapshot = setupSnapshot();
+  snapshot.saved!.revision = 'saved-preview';
+  if (previewUrl !== '') snapshot.saved!.definition.servers[0]!.previewUrl = previewUrl;
+  return { ok: true, snapshot };
+}
+
+test('saves only on an explicit press, disables repeat saves, and acknowledges its broadcast before reply', async () => {
+  const answer = deferred<ProjectSetupResult>();
+  const calls: PreviewUrlRequest[] = [];
+  const onSave: SavePreviewUrl = (request) => { calls.push(request); return answer.promise; };
+  await render(setupSnapshot().saved!, onSave);
+  await edit('https://web.localhost/designs?theme=dark');
+  expect(calls).toEqual([]);
+  await save();
+  expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', previewUrl: 'https://web.localhost/designs?theme=dark' }]);
+  expect(button().disabled).toBe(true);
+  expect(field().disabled).toBe(false);
+  expect(container!.textContent).toContain(t('projectSetup.preview.saving'));
+  const reply = result(calls[0]!.previewUrl);
+  await render(reply.snapshot.saved!, onSave);
+  expect(button().disabled).toBe(true);
+  await act(async () => { answer.settle(reply); });
+  expect(container!.textContent).toContain(t('projectSetup.preview.saved'));
+  expect(button().disabled).toBe(false);
+});
+
+test('empty plus Save clears a configured URL and never fills the field with an invented detection', async () => {
+  const calls: PreviewUrlRequest[] = [];
+  const saved = result('https://web.localhost/').snapshot.saved!;
+  await render(saved, async (request) => { calls.push(request); return result(request.previewUrl); });
+  await edit('');
+  expect(calls).toHaveLength(0);
+  await save();
+  expect(calls[0]).toEqual({ serverId: 'web', expectedRevision: 'saved-preview', previewUrl: '' });
+  expect(field().value).toBe('');
+  expect(container!.textContent).toContain(t('projectSetup.preview.saved'));
+});
+
+test('invalid and credential-bearing URLs show an accessible error without IPC', async () => {
+  let calls = 0;
+  await render(setupSnapshot().saved!, async () => { calls += 1; return result(''); });
+  for (const invalid of ['web.localhost', 'https://person:secret@web.localhost/']) {
+    await edit(invalid);
+    await save();
+    expect(calls).toBe(0);
+    expect(field().getAttribute('aria-invalid')).toBe('true');
+    expect(container!.querySelector('[role="alert"]')?.textContent).toBe(t('projectSetup.preview.invalid'));
+    expect(container!.textContent!.split(t('projectSetup.preview.invalid'))).toHaveLength(2);
+  }
+  await edit('https://web.localhost/');
+  expect(field().getAttribute('aria-invalid')).not.toBe('true');
+});
+
+test('main refusals and thrown bridge errors remain visible and retryable', async () => {
+  await render(setupSnapshot().saved!, async () => ({ ok: false, snapshot: setupSnapshot(), reason: t('projectSetup.failure.staleRevision') }));
+  await save();
+  expect(container!.querySelector('[role="alert"]')?.textContent).toBe(t('projectSetup.failure.staleRevision'));
+  expect(button().disabled).toBe(false);
+  await render(setupSnapshot().saved!, async () => { throw new Error('IPC unavailable'); });
+  await save();
+  expect(container!.querySelector('[role="alert"]')?.textContent).toBe(t('projectSetup.preview.unavailable'));
+});
+
+test('an edit while saving owns the draft and ignores the old acknowledgement', async () => {
+  const answer = deferred<ProjectSetupResult>();
+  await render(setupSnapshot().saved!, () => answer.promise);
+  await edit('https://first.localhost/');
+  await save();
+  await edit('https://second.localhost/');
+  await act(async () => { answer.settle(result('https://first.localhost/')); });
+  expect(field().value).toBe('https://second.localhost/');
+  expect(container!.textContent).not.toContain(t('projectSetup.preview.saved'));
+  expect(button().disabled).toBe(false);
+});
+
+test('a competing revision invalidates the request, retains the draft, and becomes the next expected revision', async () => {
+  const answer = deferred<ProjectSetupResult>();
+  const calls: PreviewUrlRequest[] = [];
+  const onSave: SavePreviewUrl = (request) => { calls.push(request); return answer.promise; };
+  await render(setupSnapshot().saved!, onSave);
+  await edit('https://web.localhost/');
+  await save();
+  const competing = setupSnapshot().saved!;
+  competing.revision = 'other-revision';
+  competing.definition.prepare = 'bun install';
+  await render(competing, onSave);
+  await act(async () => { answer.settle(result('https://web.localhost/')); });
+  expect(container!.textContent).toContain(t('projectSetup.preview.changed'));
+  expect(container!.textContent).not.toContain(t('projectSetup.preview.saved'));
+  expect(field().value).toBe('https://web.localhost/');
+  await save();
+  expect(calls[1]!.expectedRevision).toBe('other-revision');
+});
+
+test('unmount retires a save before its promise resolves', async () => {
+  const answer = deferred<ProjectSetupResult>();
+  await render(setupSnapshot().saved!, () => answer.promise);
+  await edit('https://web.localhost/');
+  await save();
+  await mount(null);
+  await act(async () => { answer.settle(result('https://web.localhost/')); });
+  expect(container!.textContent).toBe('');
+  await render(setupSnapshot().saved!, async () => result(''));
+  expect(field().value).toBe('');
+  expect(container!.textContent).not.toContain(t('projectSetup.preview.saved'));
+});
+
+test('Project settings injects only the Preview URL bridge operation and leaves Ask unchanged', async () => {
+  const calls: PreviewUrlRequest[] = [];
+  installBridge({ projectSetupPreviewUrl: async (request) => { calls.push(request); return result(request.previewUrl); } });
+  useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: setupSnapshot() }, ask: 'sent' });
+  await mount(<ProjectSetupSection />);
+  await edit('https://web.localhost/start?mode=design');
+  await save();
+  expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', previewUrl: 'https://web.localhost/start?mode=design' }]);
+  expect(useProjectSetupStore.getState().ask).toBe('sent');
+  expect(container!.textContent).toContain(t('projectSetup.preview.saved'));
+});

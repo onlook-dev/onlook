@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { runFeedback } from './runFeedbackStore.js';
 import {
-  localPort,
+  matchServerPort,
   type ServerBookState,
   type ServerEntryState,
 } from '@studio/events';
@@ -77,10 +77,7 @@ export function hasLiveEntry(entries: readonly ServerEntryState[]): boolean {
 }
 
 function claimsFrameUrl(entry: ServerEntryState, frameUrls: readonly string[]): boolean {
-  return frameUrls.some((url) => {
-    const port = localPort(url);
-    return port !== null && entry.ports.some((p) => p.port === port);
-  });
+  return frameUrls.some((url) => matchServerPort([entry], url) !== undefined);
 }
 
 /** A users-own entry never enters, live or dead: the agent cannot start a server in the user's checkout. */

@@ -25,6 +25,74 @@ afterEach(() => {
 });
 
 describe('Make a copy Canvas ownership (ONL-2515)', () => {
+  it.each([
+    ['https://source.localhost:8443/', 'https://copy.preview.test:9443/design?theme=dark#canvas'],
+    ['https://source.preview.test:8443/', 'https://copy.localhost/design?theme=dark#canvas'],
+    ['https://source.preview.test/', undefined],
+  ] as const)('parks only source-owned homes from %s before binding the destination %s', async (sourcePreviewUrl, destinationPreviewUrl) => {
+    const source = emptyCanvasDoc('source-preview');
+    source.pages.page = { id: 'page', name: 'Page', order: 0 };
+    const box = { pageId: 'page', x: 0, y: 0, width: 640, height: 480, order: 0 };
+    const route = '/products?sort=new#details';
+    source.nodes = {
+      root: { ...box, id: 'root', name: 'Root', kind: 'browser', content: { homeUrl: sourcePreviewUrl } },
+      route: { ...box, id: 'route', name: 'Route', kind: 'browser', content: { homeUrl: new URL(route, sourcePreviewUrl).toString() } },
+      pending: { ...box, id: 'pending', name: 'Pending', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: new URL('/pricing', sourcePreviewUrl).toString() } },
+      reference: { ...box, id: 'reference', name: 'Reference', kind: 'browser', content: { homeUrl: 'https://reference.preview.test/guide' } },
+      proxy: { ...box, id: 'proxy', name: 'Proxy', kind: 'browser', content: { homeUrl: 'http://unrelated.localhost:4317/settings' } },
+    };
+    const before = structuredClone(source);
+    let { doc } = await cloneCanvasDocument(source, 'copy-preview', join(root, 'copy-preview'), 4317, sourcePreviewUrl);
+    const owned = Object.values(doc.nodes).filter((node) => ['Root', 'Route', 'Pending'].includes(node.name));
+    expect(owned.map((node) => node.content)).toEqual([
+      { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/' },
+      { homeUrl: 'about:blank', pendingHomeUrl: `http://localhost:4317${route}` },
+      { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/pricing' },
+    ]);
+    const ops = duplicateFrameRebindOps(doc, 5182, destinationPreviewUrl);
+    expect(ops).toHaveLength(3);
+    for (const op of ops) {
+      const result = applyOp(doc, op, { author: 'system', at: '2026-12-07T12:00:00.000Z' });
+      if (!result.ok) throw new Error(result.reason);
+      doc = result.doc;
+    }
+    const destination = destinationPreviewUrl ?? 'http://localhost:5182/';
+    expect(Object.values(doc.nodes).map((node) => node.content)).toEqual([
+      { homeUrl: destination },
+      { homeUrl: new URL(route, destination).toString() },
+      { homeUrl: new URL('/pricing', destination).toString() },
+      { homeUrl: 'https://reference.preview.test/guide' },
+      { homeUrl: 'http://unrelated.localhost:4317/settings' },
+    ]);
+    expect(duplicateFrameRebindOps(doc, 5182, destinationPreviewUrl)).toEqual([]);
+    expect(source).toEqual(before);
+  });
+
+  it.each([
+    ['http://preview.localhost/design?theme=dark#canvas', 'http://preview.localhost'],
+    ['https://preview.localhost/design?theme=dark#canvas', 'https://preview.localhost'],
+    ['http://preview.localhost:80/design?theme=dark#canvas', 'http://preview.localhost'],
+    ['https://preview.localhost:443/design?theme=dark#canvas', 'https://preview.localhost'],
+    ['http://preview.localhost:8080/design?theme=dark#canvas', 'http://preview.localhost:8080'],
+    ['https://preview.localhost:8443/design?theme=dark#canvas', 'https://preview.localhost:8443'],
+  ])('rebinds pending routes to the exact proxy origin of %s', (previewUrl, origin) => {
+    const doc = emptyCanvasDoc('pending-preview');
+    const box = { pageId: 'page', name: '', x: 0, y: 0, width: 640, height: 480, order: 0 };
+    doc.nodes = {
+      root: { ...box, id: 'root', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/' } },
+      route: { ...box, id: 'route', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/products?sort=new#details' } },
+      query: { ...box, id: 'query', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/?sort=new#details' } },
+    };
+    const before = structuredClone(doc);
+
+    expect(duplicateFrameRebindOps(doc, 5182, previewUrl)).toEqual([
+      { type: 'set-home-url', id: 'root', homeUrl: new URL(previewUrl).toString() },
+      { type: 'set-home-url', id: 'route', homeUrl: `${origin}/products?sort=new#details` },
+      { type: 'set-home-url', id: 'query', homeUrl: `${origin}/?sort=new#details` },
+    ]);
+    expect(doc).toEqual(before);
+  });
+
   it('drains all 1001 copied homes during first-frame placement and repeated setup is a no-op', async () => {
     let doc = emptyCanvasDoc('large-copy');
     doc.pages.page = { id: 'page', name: 'Page', order: 0 };
@@ -188,11 +256,13 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     doc.nodes = {
       local: { ...box, id: 'local', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/products?sort=new#details' } },
       external: { ...box, id: 'external', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'https://example.com/products?q=one#section' } },
+      proxy: { ...box, id: 'proxy', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'https://unclaimed.localhost/products?q=one#section' } },
       legacy: { ...box, id: 'legacy', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'legacy home value' } },
     };
-    expect(duplicateFrameRebindOps(doc, 5182)).toEqual([
-      { type: 'set-home-url', id: 'local', homeUrl: 'http://localhost:5182/products?sort=new#details' },
+    expect(duplicateFrameRebindOps(doc, 5182, 'https://destination.preview.test/design')).toEqual([
+      { type: 'set-home-url', id: 'local', homeUrl: 'https://destination.preview.test/products?sort=new#details' },
       { type: 'set-home-url', id: 'external', homeUrl: 'https://example.com/products?q=one#section' },
+      { type: 'set-home-url', id: 'proxy', homeUrl: 'https://unclaimed.localhost/products?q=one#section' },
       { type: 'set-home-url', id: 'legacy', homeUrl: 'legacy home value' },
     ]);
   });

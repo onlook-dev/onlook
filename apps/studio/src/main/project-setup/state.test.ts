@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'bun:test';
@@ -9,6 +10,34 @@ afterAll(cleanupTempFixtures);
 const definition = () => ({ prepare: '', install: { script: '', inputs: ['package.json'], outputs: ['node_modules'] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 3000 }] });
 
 describe('project setup state', () => {
+  it('keeps legacy definition serialization and revision when Preview URL is absent', () => {
+    const legacy = definition();
+    const versioned = versionDefinition(legacy);
+    expect(JSON.stringify(versioned.definition)).toBe(JSON.stringify(legacy));
+    expect(versioned.revision).toBe(createHash('sha256').update(JSON.stringify(legacy)).digest('hex'));
+    expect(Object.hasOwn(versioned.definition.servers[0]!, 'previewUrl')).toBe(false);
+    expect(versionDefinition({ ...legacy, servers: [{ ...legacy.servers[0], previewUrl: undefined }] })).toEqual(versioned);
+  });
+
+  it('normalizes, versions and persists an explicit Preview URL', () => {
+    const root = makeDirWithFiles({});
+    const project = makeDirWithFiles({});
+    const saved = versionDefinition({ ...definition(), servers: [{ ...definition().servers[0], previewUrl: ' HTTPS://WEB.LOCALHOST:443/preview?theme=dark#card ' }] });
+    expect(saved.definition.servers[0]!.previewUrl).toBe('https://web.localhost/preview?theme=dark#card');
+    expect(saved.revision).not.toBe(versionDefinition(definition()).revision);
+    const state = createSetupState(() => root);
+    state.write(project, { ...emptyRecord(), saved });
+    state.reset();
+    expect(state.read(project).saved).toEqual(saved);
+  });
+
+  it('rejects invalid Preview URLs and unrelated server fields', () => {
+    for (const previewUrl of [null, 3000, '', 'web.localhost', 'https:///web.localhost', 'file://localhost/app', 'https://user:password@web.localhost', 'https://web.localhost/\nroute', 'https://web.localhost/%00', `https://web.localhost/${'a'.repeat(8192)}`]) {
+      expect(() => versionDefinition({ ...definition(), servers: [{ ...definition().servers[0], previewUrl }] }), String(previewUrl)).toThrow();
+    }
+    expect(() => versionDefinition({ ...definition(), servers: [{ ...definition().servers[0], unexpected: true }] })).toThrow();
+  });
+
   it('does not persist an absent project when forgetting it', () => {
     const root = makeDirWithFiles({});
     const project = makeDirWithFiles({});

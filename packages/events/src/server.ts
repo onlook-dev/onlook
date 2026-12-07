@@ -16,6 +16,7 @@ export type ServerPortMeasurement = 'live' | 'dead' | 'stranger' | 'unverified';
 export interface ServerPortState {
   port: number;
   origin: string;
+  previewUrl?: string;
   measured: ServerPortMeasurement;
   everLive: boolean;
   listener?: 'container';

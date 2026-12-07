@@ -110,6 +110,44 @@ function lastFor(addressed: Addressed[], worktree: string): ServerBookState | un
 }
 
 describe('saved setup direct controls', () => {
+  it('declines detected preview URLs when preparation can override the proxy', () => {
+    const world = makeWorld('prepared-preview');
+    const snapshot: ProjectSetupSnapshot = {
+      saved: { revision: 'prepared', definition: { prepare: 'export PORTLESS_HTTPS=0', install: { script: '', inputs: [], outputs: [] }, servers: [
+        { id: 'web', cwd: '.', start: 'portless web vite', port: 49000 },
+      ] } }, verified: null, state: 'idle', failure: null,
+    };
+    const item = makeHost(world, { listeners: new Map() }, { setup: {
+      read: () => snapshot, ownsPort: () => false, serverIdsForPorts: () => [], run: async () => ({ ok: true, snapshot }),
+    } });
+    try {
+      createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
+      expect(item.host.snapshotFor(world.worktree).entries[0]?.ports[0]?.previewUrl).toBeUndefined();
+      snapshot.saved = { ...snapshot.saved!, revision: 'empty-prepare', definition: { ...snapshot.saved!.definition, prepare: '' } };
+      item.host.refreshPreview(world.worktree);
+      expect(lastEntry(item.emitted)?.ports[0]?.previewUrl).toBe('https://web.localhost/');
+    } finally { item.host.dispose(); }
+  });
+
+  it('broadcasts the saved preview URL on its child port and refreshes it after editing', async () => {
+    const world = makeWorld('preview-url');
+    const snapshot: ProjectSetupSnapshot = {
+      saved: { revision: 'first', definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [
+        { id: 'web', cwd: '.', start: 'npm run dev', port: 49000, previewUrl: 'https://web.localhost/design?theme=dark' },
+      ] } }, verified: null, state: 'idle', failure: null,
+    };
+    const item = makeHost(world, { listeners: new Map() }, { setup: {
+      read: () => snapshot, ownsPort: () => false, serverIdsForPorts: () => [], run: async () => ({ ok: true, snapshot }),
+    } });
+    try {
+      createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
+      expect(item.host.snapshotFor(world.worktree).entries[0]?.ports[0]).toMatchObject({ port: 49000, previewUrl: 'https://web.localhost/design?theme=dark' });
+      snapshot.saved = { ...snapshot.saved!, revision: 'second', definition: { ...snapshot.saved!.definition, servers: [{ ...snapshot.saved!.definition.servers[0]!, previewUrl: 'https://new.localhost/path?view=all' }] } };
+      item.host.refreshPreview(world.worktree);
+      expect(lastEntry(item.emitted)?.ports[0]?.previewUrl).toBe('https://new.localhost/path?view=all');
+    } finally { item.host.dispose(); }
+  });
+
   it('routes owned child exits to the hidden Project and unsubscribes on disposal', async () => {
     for (const owner of ['starter', 'setup'] as const) {
       const world = makeWorld(`exit-subscription-${owner}`);

@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { cp, mkdir, rm } from 'node:fs/promises';
 import { workspaceDisplayName, type CanvasDoc, type HeldOrigin, type WorkspaceCreateResult, type WorkspacePlan } from '@studio/events';
 import { t } from '@studio/i18n';
-import { pathSpellings } from '../lib/canonical-path.js';
+import { canonicalPath, pathSpellings } from '../lib/canonical-path.js';
 import { readCanvasPageCameras, readStoredCurrentPage, writeCanvasCamera, writeCurrentPage, forgetCanvasCamera } from '../canvas/camera.js';
 import { cloneCanvasDocument } from '../canvas/duplicate.js';
 import { emptyCanvasDoc } from '../canvas/document.js';
@@ -13,6 +13,8 @@ import { canvasSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId, rebindCanvasDoc, forgetCanvasDoc } from '../canvas/registry.js';
 import { clearWorkspaceImages, settlePending } from '../images/store.js';
 import { entryForFolder, serverBookEntries } from '../server/book.js';
+import { projectPreviewUrl } from '../project-setup/preview-url.js';
+import { setupState } from '../project-setup/state.js';
 import { copyEnvFiles } from './env-files.js';
 import { addWorktree, branchExists, captureDiskSnapshot, git, materializeDiskSnapshot, removeWorktree, type DiskSnapshot } from './git.js';
 import type { ReadyWorkspacePlan } from './index.js';
@@ -25,6 +27,7 @@ interface DuplicateCut {
   heldOrigin?: HeldOrigin;
   name: string;
   sourcePort?: number;
+  sourcePreviewUrl?: string;
   snapshot?: DiskSnapshot;
   doc?: CanvasDoc;
   docId: string;
@@ -47,11 +50,16 @@ export async function planDuplicate(sourcePath: string): Promise<WorkspacePlan> 
   const sourceDocId = knownCanvasDocId(source.workspacePath);
   const servers = serverBookEntries(source.workspacePath);
   const server = entryForFolder(source.workspacePath, source.workspacePath) ?? (servers.length === 1 ? servers[0] : undefined);
+  const sourcePort = server?.ports.find((port) => port.measured === 'live') ?? server?.ports[0];
+  const saved = setupState.read(source.workspacePath).saved;
+  const setupServer = saved?.definition.servers.find((candidate) => candidate.port === sourcePort?.port
+    && canonicalPath(join(source.workspacePath, candidate.cwd)) === server?.folder);
   const heldOrigin = workspaceHeldOrigin(source);
   const cut: DuplicateCut = {
     ...(source.history === 'none' && heldOrigin === 'blank' ? { history: 'none' as const } : {}),
     source: structuredClone(source), name, docId: randomUUID(), ownsWorktree: false, imageIds: [],
-    sourcePort: server?.ports.find((port) => port.measured === 'live')?.port ?? server?.ports[0]?.port,
+    sourcePort: sourcePort?.port,
+    sourcePreviewUrl: setupServer === undefined ? undefined : projectPreviewUrl(source.workspacePath, setupServer, saved?.definition.prepare),
     heldOrigin,
     cameras: sourceDocId === undefined ? {} : readCanvasPageCameras(sourceDocId),
     currentPageId: sourceDocId === undefined ? undefined : readStoredCurrentPage(sourceDocId),
@@ -99,7 +107,7 @@ export async function fabricateDuplicate(plan: ReadyWorkspacePlan): Promise<Work
       await materializeDiskSnapshot(plan.workspacePath, snapshot);
       copiedEnvFiles = await copyEnvFiles({ repoRoot: cut.source.workspacePath, workspacePath: plan.workspacePath, untracked: 'all' });
     }
-    const { doc, pageIds } = await cloneCanvasDocument(cut.doc, cut.docId, plan.workspacePath, cut.sourcePort);
+    const { doc, pageIds } = await cloneCanvasDocument(cut.doc, cut.docId, plan.workspacePath, cut.sourcePort, cut.sourcePreviewUrl);
     cut.imageIds = Object.values(doc.nodes).flatMap((node) => node.kind === 'image' ? [node.content.imageId] : []);
     await createFsDocumentStore().persist(doc);
     for (const [pageId, camera] of Object.entries(cut.cameras)) {

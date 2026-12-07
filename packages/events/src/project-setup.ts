@@ -1,7 +1,7 @@
 export interface ProjectSetupDefinition {
   prepare: string;
   install: { script: string; inputs: string[]; outputs: string[] };
-  servers: { id: string; cwd: string; start: string; port: number }[];
+  servers: { id: string; cwd: string; start: string; port: number; previewUrl?: string }[];
 }
 
 export interface VersionedProjectSetup {

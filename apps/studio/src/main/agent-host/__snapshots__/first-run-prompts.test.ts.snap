@@ -631,6 +631,10 @@ Save a reusable setup script outside the repository. First read get_project_setu
                 "type": "integer",
                 "minimum": 1,
                 "maximum": 65535
+              },
+              "previewUrl": {
+                "description": "Full HTTP(S) Preview URL, including any path and query. Omit to use automatic detection. No credentials.",
+                "type": "string"
               }
             },
             "required": [

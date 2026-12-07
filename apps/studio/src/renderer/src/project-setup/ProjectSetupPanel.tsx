@@ -12,6 +12,8 @@ import { STATUS_DOT_SIZE } from '../chrome/tabs/geometry.js';
 import { t, type StringKey } from '@studio/i18n';
 import { setupFailure, setupHeader, setupSteps, type SetupHeader, type SetupStep } from './state.js';
 import type { AskState } from './store.js';
+import { PreviewUrlEditor } from './PreviewUrlEditor.js';
+import type { SavePreviewUrl } from './previewUrlState.js';
 
 const ASK: Record<ProjectSetupAskKind | 'redo', { label: StringKey; status: Record<Exclude<AskState, 'idle'>, StringKey> }> = {
   redo: {
@@ -119,6 +121,7 @@ export interface ProjectSetupPanelProps {
   readFailed?: boolean;
   ask?: AskState;
   onAsk: () => void;
+  onSavePreviewUrl: SavePreviewUrl;
 }
 
 /** Global settings' geometry, restated: features do not import each other. */
@@ -144,7 +147,7 @@ function StatusRow({ header, actions }: { header: SetupHeader; actions: React.Re
 }
 
 /** Running and stopping belong to the canvas run control; this section is the setup script alone. */
-export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', onAsk }: ProjectSetupPanelProps): React.JSX.Element {
+export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', onAsk, onSavePreviewUrl }: ProjectSetupPanelProps): React.JSX.Element {
   const header = setupHeader(snapshot, readFailed);
   const steps = snapshot === null ? [] : setupSteps(snapshot);
   const install = snapshot?.saved?.definition.install;
@@ -173,6 +176,8 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', o
       {step.server === undefined ? null : <Text type="supporting" style={{ overflowWrap: 'anywhere' }}>
         {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
       </Text>}
+      {step.server === undefined || snapshot?.saved == null ? null
+        : <PreviewUrlEditor saved={snapshot.saved} serverId={step.id} onSave={onSavePreviewUrl} />}
     </VStack>);
   }
   if (failure !== null) rows.push(<div key="failure" style={ROW}><FailureBlock failure={failure} /></div>);

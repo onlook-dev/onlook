@@ -1,9 +1,10 @@
-import { useLayoutEffect, useRef } from 'react';
-import type { ProjectSetupSnapshot } from '@studio/events';
+import { useLayoutEffect, useRef, useState } from 'react';
+import type { ProjectSetupResult, ProjectSetupSnapshot } from '@studio/events';
 import { t } from '@studio/i18n';
 import { PANEL_HREF, PANEL_RULES } from '../../panel/panelStyles.js';
 import { ProjectSetupBody } from '../../project-setup/ProjectSetupPanel.js';
 import type { AskState } from '../../project-setup/store.js';
+import type { SavePreviewUrl } from '../../project-setup/previewUrlState.js';
 import { noop, type Gallery } from './Showroom.js';
 
 const SAVED: NonNullable<ProjectSetupSnapshot['saved']> = {
@@ -61,6 +62,15 @@ const LONG: ProjectSetupSnapshot = {
 
 export const PROJECT_SETUP_EMPTY: ProjectSetupSnapshot = { saved: null, verified: null, state: 'idle', failure: null };
 
+function previewSnapshot(previewUrl: string): ProjectSetupSnapshot {
+  return { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, saved: {
+    ...SAVED, definition: { ...SAVED.definition, servers: SAVED.definition.servers.map((server) => ({ ...server, previewUrl })) },
+  } };
+}
+
+const PREVIEW_CONFIGURED = previewSnapshot('https://studio.localhost/designs?theme=dark');
+const PREVIEW_LONG = previewSnapshot(`https://studio.localhost/projects/design-system/components/navigation/preview?theme=dark&viewport=desktop&variant=${'expanded-navigation-'.repeat(12)}`);
+
 const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskState; readFailed?: boolean; note?: string }[] = [
   { id: 'empty', snapshot: PROJECT_SETUP_EMPTY, note: 'The state a project opens in before its agent has saved anything: what a setup script is for, and the one press that asks for it.' },
   { id: 'empty-focus', snapshot: PROJECT_SETUP_EMPTY },
@@ -72,6 +82,12 @@ const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskStat
   { id: 'unverified', snapshot: PROJECT_SETUP_SHOWROOM_SNAPSHOT },
   { id: 'verified', snapshot: PROJECT_SETUP_VERIFIED },
   { id: 'verified-focus', snapshot: PROJECT_SETUP_VERIFIED },
+  { id: 'preview-empty-focus', snapshot: PROJECT_SETUP_SHOWROOM_SNAPSHOT, note: 'No manual override, with field focus. Saving an empty field leaves detection or the local port in charge; no detected value is fabricated here.' },
+  { id: 'preview-configured-hover', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-error', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-saving', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-saved', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-long-url', snapshot: PREVIEW_LONG },
   ...(['preparing', 'installing', 'starting', 'running', 'stopping'] as const).map((state) => ({
     id: state, snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, state },
   })),
@@ -94,6 +110,10 @@ const PANEL_MAIN_WIDTH = 648;
 /* One column and no rise: the shell's own height and entrance belong to the modal, and a still has to hold whatever the state is tall enough to need. */
 const PAGE: React.CSSProperties = { gridTemplateColumns: '1fr', width: PANEL_MAIN_WIDTH, height: 'auto', animation: 'none' };
 
+const PREVIEW_STILL_RULES = `[data-project-setup-still="preview-configured-hover"] [data-testid="project-setup-preview-save-web"] {
+  background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover));
+}`;
+
 /** The section's real host, without the modal around it: `.panel-content` is what the Settings modal gives it. */
 function Page({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <div className="panel-shell" style={PAGE}>
@@ -106,24 +126,46 @@ const FOCUS_TARGET: Record<string, string> = {
   'verified-focus': '[data-testid="project-setup-install"] [role="group"]',
   'repair-focus': '[data-testid="project-setup-ask"]',
   'empty-focus': '[data-testid="project-setup-ask"]',
+  'preview-empty-focus': '[data-testid="project-setup-preview-web"] input',
 };
 
-function SectionStill({ id, snapshot, ask, readFailed }: (typeof STATES)[number]): React.JSX.Element {
+function SectionStill({ id, snapshot: initialSnapshot, ask, readFailed }: (typeof STATES)[number]): React.JSX.Element {
+  const [snapshot, setSnapshot] = useState(initialSnapshot);
   const root = useRef<HTMLDivElement>(null);
+  const savePreviewUrl: SavePreviewUrl = async (request) => {
+    if (id === 'preview-saving') return new Promise<ProjectSetupResult>(() => {});
+    if (id === 'preview-error') throw new Error('Showroom save refusal');
+    if (snapshot?.saved == null) throw new Error('Showroom has no saved setup');
+    const next: ProjectSetupSnapshot = { ...snapshot, saved: {
+      revision: `${request.expectedRevision}-preview`,
+      definition: { ...snapshot.saved.definition, servers: snapshot.saved.definition.servers.map((server) => {
+        if (server.id !== request.serverId) return server;
+        const { previewUrl: _previous, ...rest } = server;
+        return { ...rest, ...(request.previewUrl === '' ? {} : { previewUrl: request.previewUrl }) };
+      }) },
+    } };
+    setSnapshot(next);
+    return { ok: true, snapshot: next };
+  };
+  useLayoutEffect(() => {
+    if (!['preview-saving', 'preview-saved', 'preview-error'].includes(id)) return;
+    root.current?.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')?.click();
+  }, [id]);
   useLayoutEffect(() => {
     const selector = FOCUS_TARGET[id];
     if (selector === undefined || !window.location.hash.includes(id)) return;
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
     root.current?.querySelector<HTMLElement>(selector)?.focus({ preventScroll: true });
   }, [id]);
-  return <div ref={root}><Page>
+  return <div ref={root} data-project-setup-still={id}><Page>
+    <style href="project-setup-preview-stills" precedence="medium">{PREVIEW_STILL_RULES}</style>
     <ProjectSetupBody snapshot={snapshot} {...(ask === undefined ? {} : { ask })}
-      {...(readFailed === undefined ? {} : { readFailed })} onAsk={noop} />
+      {...(readFailed === undefined ? {} : { readFailed })} onAsk={noop} onSavePreviewUrl={savePreviewUrl} />
   </Page></div>;
 }
 
 export const PROJECT_SETUP_GALLERY: Gallery = {
-  id: 'project-setup', title: 'Setup script', subtitle: 'Read-only saved scripts and explicit agent recovery, in the column Project settings gives them.',
+  id: 'project-setup', title: 'Setup script', subtitle: 'Saved scripts, editable Preview URLs and explicit agent recovery, in the column Project settings gives them.',
   categories: STATES.map((state) => ({
     id: state.id, title: state.id,
     stories: [{

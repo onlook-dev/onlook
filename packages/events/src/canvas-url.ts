@@ -19,6 +19,20 @@ export function normalizeDevUrl(input: string): string | null {
   }
 }
 
+export function normalizePreviewUrl(input: string): string | null {
+  if (input.length > 8192 || /[\u0000-\u001f\u007f-\u009f]|%(?:0[0-9a-f]|1[0-9a-f]|7f)|%c2%[89][0-9a-f]/i.test(input)) return null;
+  const raw = input.trim();
+  if (!/^https?:\/\/[^/\\\s?#]+(?:[/?#]|$)/i.test(raw) || raw.includes('\\')) return null;
+  try {
+    const url = new URL(raw);
+    if (!url.hostname || url.username || url.password || raw.slice(raw.indexOf('://') + 3).split(/[/?#]/, 1)[0]!.includes('@')) return null;
+    const normalized = url.toString();
+    return normalized.length <= 8192 ? normalized : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Display form, scheme stripped; not a navigable URL. */
 export function displayUrl(input: string): string {
   try {
@@ -53,9 +67,22 @@ export function localPort(url: string): number | null {
   }
   // Without the scheme check, `file://localhost/etc/passwd` reads as local.
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-  if (!LOCAL_HOSTS.has(parsed.hostname)) return null;
+  if (!LOCAL_HOSTS.has(parsed.hostname) && !(parsed.hostname.length > '.localhost'.length && parsed.hostname.endsWith('.localhost'))) return null;
   // An empty `port` is the scheme default, not "no port".
   return parsed.port === '' ? (parsed.protocol === 'https:' ? 443 : 80) : Number(parsed.port);
+}
+
+export function serverUrlMatches(url: string, port: number, previewUrl?: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+  const preview = previewUrl === undefined ? null : normalizePreviewUrl(previewUrl);
+  if (preview !== null && !parsed.username && !parsed.password && parsed.origin === new URL(preview).origin) return true;
+  return LOCAL_HOSTS.has(parsed.hostname) && localPort(url) === port;
 }
 
 /** Viewport size, chrome excluded (ONL-1862). */
