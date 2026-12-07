@@ -37,18 +37,18 @@ it('keeps the reported default selected through the first replayed turn', async 
   const events: StudioEvent[] = [];
   const session = new AgentSession({ cwd: '/replay', query: replayedQuery(path), onState: () => undefined, onConnection: () => undefined, onEvent: event => {
     events.push(event);
-    if (event.type === 'session.settings' && event.models !== undefined) discovered.resolve();
+    if (event.type === 'session.settings' && event.models?.length) discovered.resolve();
     if (event.type === 'turn.ended') ended.resolve();
   } });
   sessions.push(session);
   try {
     session.open();
     await discovered.promise;
-    expect(foldSessionState(events).model).toBe(model);
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'provider-default', resolved: model });
     expect(session.prompt('Describe the layout')).toBe(true);
     await ended.promise;
-    expect(events).toContainEqual(expect.objectContaining({ type: 'session.started', model }));
-    expect(foldSessionState(events).model).toBe(model);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'session.started', modelSelection: { kind: 'provider-default', resolved: model } }));
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'provider-default', resolved: model });
     expect(requested).toEqual(['default']);
   } finally {
     await session.close();

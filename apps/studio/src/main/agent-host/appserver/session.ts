@@ -12,6 +12,7 @@ import type {
   ElementEvidence,
   MidTurnPolicy,
   ModelChoice,
+  ModelSelection,
   PromptAttachment,
   PromptOrigin,
   QuestionAnswers,
@@ -20,7 +21,7 @@ import type {
   ToolStatus,
   WelcomeProject,
 } from '@studio/events';
-import { asksQuestion } from '@studio/events';
+import { asksQuestion, modelSelectionFor, pickedModel, selectedModel, PROVIDER_DEFAULT_MODEL } from '@studio/events';
 import { QUESTION_TOOL } from '../reduce.js';
 import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
@@ -46,7 +47,7 @@ import {
   type DynamicToolResult,
 } from './tools.js';
 import { EventLog, SESSION_CLOSED, settleUndelivered } from '../event-log.js';
-import { publishChangedSkills, recordQuestionReply, settleQuestionPark, type PublishedSkills } from '../session-core.js';
+import { publishChangedSkills, publishModelCatalog, recordQuestionReply, settleQuestionPark, type PublishedSkills } from '../session-core.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
 import type { SessionErrorCode } from '@studio/events';
 import {
@@ -230,7 +231,8 @@ export class AppServerSession implements AgentBackend {
   private readonly steersInFlight = new Set<string>();
   private readonly steersAwaitingTurn = new Set<string>();
   private readonly addressableWaiters = new Set<() => void>();
-  private model?: string;
+  private modelSelection: ModelSelection;
+  private providerDefault: string | undefined;
   private effort?: EffortLevel;
   /** `open()` is not awaited by the host; `run()` awaits this or a prompt is silently dropped. */
   private ready?: Promise<void>;
@@ -238,7 +240,7 @@ export class AppServerSession implements AgentBackend {
   constructor(options: AppServerSessionOptions) {
     this.opts = options;
     this.cwd = options.cwd;
-    this.model = options.model;
+    this.modelSelection = modelSelectionFor(options.model);
     this.runTool = options.tools ? appServerToolRunner(options.tools, () => this.toolCancels.signal) : undefined;
     this.toolTitles = options.tools ? appServerToolTitles(options.tools) : {};
     this.log = new EventLog({
@@ -314,7 +316,7 @@ export class AppServerSession implements AgentBackend {
     this.log.push({
       type: 'session.started',
       cwd: this.cwd,
-      model: this.opts.model,
+      modelSelection: this.modelSelection,
       harnessId: 'codex',
       permissionMode: APPSERVER_SANDBOX,
     });
@@ -572,8 +574,10 @@ export class AppServerSession implements AgentBackend {
   }
 
   async setModel(model: string): Promise<ModelPick> {
-    this.model = model;
-    this.log.push({ type: 'session.settings', model });
+    if (this.closed) return { accepted: false };
+    if (model === PROVIDER_DEFAULT_MODEL && this.providerDefault === undefined) return { accepted: false };
+    this.modelSelection = modelSelectionFor(model, this.providerDefault);
+    this.log.push({ type: 'session.settings', modelSelection: this.modelSelection });
     return Promise.resolve({ accepted: true });
   }
 
@@ -817,13 +821,12 @@ export class AppServerSession implements AgentBackend {
   }
 
   private async publishModels(): Promise<void> {
-    const owner = this.transport;
     try {
-      const response = (await owner?.request('model/list', {})) as
+      const response = (await this.transport?.request('model/list', {})) as
         | { data?: WireModel[] }
         | undefined;
       const data = response?.data;
-      if (!Array.isArray(data) || this.closed || this.transport !== owner) return;
+      if (!Array.isArray(data) || this.closed) return;
 
       const models: ModelChoice[] = data
         .filter((model) => model.hidden !== true)
@@ -844,15 +847,14 @@ export class AppServerSession implements AgentBackend {
           ];
         });
 
-      // A session reporting no model renders the composer's Anthropic default (ONL-2020).
       const fallback = data.find((model) => model.isDefault === true);
-      const chosen = this.model ?? fallback?.id ?? fallback?.model;
-      this.log.push({
-        type: 'session.settings',
+      this.providerDefault = fallback?.id ?? fallback?.model;
+      this.modelSelection = publishModelCatalog(
+        this.log,
         models,
-        ...(chosen === undefined ? {} : { model: chosen }),
-      });
-      this.model ??= chosen;
+        pickedModel(this.modelSelection),
+        this.providerDefault,
+      );
     } catch {}
   }
 
@@ -886,16 +888,19 @@ export class AppServerSession implements AgentBackend {
     }
   }
 
-  private publishThreadSettings(thread: ThreadResponse | undefined): void {
-    if (thread === undefined) return;
+  private publishThreadSettings(thread: ThreadResponse | undefined, owner: ModelSelection, freshThread: boolean): void {
+    if (thread === undefined || this.closed) return;
     const model = thread.model;
     const effort = thread.reasoningEffort;
-    if (model === undefined && effort === undefined) return;
-    if (model !== undefined) this.model = model;
+    const modelSelection = model !== undefined && this.modelSelection === owner && (freshThread || owner.kind === 'picked' || this.providerDefault !== undefined)
+      ? modelSelectionFor(pickedModel(owner), model)
+      : undefined;
+    if (modelSelection === undefined && effort === undefined) return;
+    if (modelSelection !== undefined) this.modelSelection = modelSelection;
     if (effort !== undefined) this.effort = effort;
     this.log.push({
       type: 'session.settings',
-      ...(model === undefined ? {} : { model }),
+      ...(modelSelection === undefined ? {} : { modelSelection }),
       ...(effort === undefined ? {} : { effort }),
     });
   }
@@ -1100,9 +1105,10 @@ export class AppServerSession implements AgentBackend {
       ...(briefingText === undefined ? {} : { developerInstructions: briefingText }),
       // Thread-level only; a resume cannot change the set.
       ...(toolSpecs.length === 0 ? {} : { dynamicTools: toolSpecs }),
-      ...(this.model === undefined ? {} : { model: this.model }),
+      ...(selectedModel(this.modelSelection) === undefined ? {} : { model: selectedModel(this.modelSelection) }),
     };
 
+    const modelOwner = this.modelSelection;
     const resumeId = storedAppServerThread(this.cwd);
     let thread: ThreadResponse | undefined;
     if (resumeId !== undefined) {
@@ -1137,7 +1143,7 @@ export class AppServerSession implements AgentBackend {
 
     const path = thread?.thread?.path;
     if (typeof path === 'string' && path !== '') this.savedAt = path;
-    this.publishThreadSettings(thread);
+    this.publishThreadSettings(thread, modelOwner, !resumed);
     // Published beside the backend that enforces it; one entry means the control has no choice to offer (ONL-2190).
     this.log.push({
       type: 'session.settings',
@@ -1176,7 +1182,7 @@ export class AppServerSession implements AgentBackend {
       void this.connectors.refresh();
     }
     if (this.threadId !== undefined) {
-      rememberAppServerThread(this.cwd, this.threadId, this.model);
+      rememberAppServerThread(this.cwd, this.threadId, pickedModel(this.modelSelection));
     }
     if (this.threadId !== undefined) {
       this.capture = openCapture({
@@ -1366,6 +1372,11 @@ export class AppServerSession implements AgentBackend {
         this.discardPrompt(queuedMessageId);
         return;
       }
+      if (selectedModel(this.modelSelection) === undefined) {
+        this.reportError(t('chat.codex.defaultUnavailable'), 'model_error', false);
+        this.discardPrompt(queuedMessageId);
+        return;
+      }
       this.turn = createAppServerTurnState();
       const connectorContext = flagOn('connectors') ? this.connectorSignIn?.promptContext(text) : undefined;
       const { modelText, input } = prepareTurnInput(text, attachments, elements, [context, connectorContext].filter(Boolean).join('\n\n') || undefined, skills);
@@ -1380,7 +1391,7 @@ export class AppServerSession implements AgentBackend {
         // Without this the turn inherits a restricted policy and an agent-started dev server dies on EPERM (ONL-2069).
         sandboxPolicy: { type: 'dangerFullAccess' },
         // Sent every turn and omitted when unset: a null clears the thread's resolved value (ONL-2071).
-        ...(this.model === undefined ? {} : { model: this.model }),
+        ...(selectedModel(this.modelSelection) === undefined ? {} : { model: selectedModel(this.modelSelection) }),
         ...(this.effort === undefined ? {} : { effort: this.effort }),
       })) as { turn?: { id?: string } } | undefined;
       running = true;

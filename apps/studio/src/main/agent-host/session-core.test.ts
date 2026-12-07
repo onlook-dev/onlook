@@ -1,11 +1,56 @@
 import { describe, expect, it } from 'bun:test';
-import type { AgentSkill, PromptAttachment, StudioEvent } from '@studio/events';
+import { PROVIDER_DEFAULT_MODEL, type AgentSkill, type PromptAttachment, type StudioEvent } from '@studio/events';
 import { EventLog } from './event-log.js';
 import { splitAttachments } from './prompt-content.js';
-import { publishChangedSkills, recordQuestionReply, settleQuestionPark, type PublishedSkills } from './session-core.js';
+import { publishChangedSkills, publishModelCatalog, recordQuestionReply, settleQuestionPark, type PublishedSkills } from './session-core.js';
 
 const newLog = (): EventLog => new EventLog({ sessionId: 's1', cwd: '/tmp/studio-workspace', emit: () => {} });
 const settings = (log: EventLog): StudioEvent[] => log.events.filter((event) => event.type === 'session.settings');
+
+describe('publishModelCatalog', () => {
+  it('publishes a resolved provider default without declaring a pick', () => {
+    const log = newLog();
+    const models = [{ value: 'runtime-model', displayName: 'Runtime model' }];
+    const selection = publishModelCatalog(log, models, undefined, 'runtime-model');
+    expect(selection).toEqual({ kind: 'provider-default', resolved: 'runtime-model' });
+    expect(settings(log)).toMatchObject([{ models, modelSelection: selection }]);
+  });
+
+  it('publishes an unresolved provider default when no current default is known', () => {
+    const log = newLog();
+    const selection = publishModelCatalog(log, [], undefined, undefined);
+    expect(selection).toEqual({ kind: 'provider-default' });
+    expect(settings(log)).toMatchObject([{ models: [], modelSelection: selection }]);
+  });
+
+  it('keeps a deliberate pick even when the catalog omits it', () => {
+    const log = newLog();
+    const models = [{ value: 'runtime-model', displayName: 'Runtime model' }];
+    const selection = publishModelCatalog(log, models, 'chosen-model', 'runtime-model');
+    expect(selection).toEqual({ kind: 'picked', model: 'chosen-model' });
+    expect(settings(log)).toMatchObject([{ models, modelSelection: selection }]);
+  });
+
+  it.each(['resolved', 'unresolved'])('normalizes the automatic sentinel with a %s default', (resolution) => {
+    const log = newLog();
+    const resolved = resolution === 'resolved' ? 'runtime-model' : undefined;
+    const selection = publishModelCatalog(log, [], PROVIDER_DEFAULT_MODEL, resolved);
+    expect(selection).toEqual(resolved === undefined ? { kind: 'provider-default' } : { kind: 'provider-default', resolved });
+    expect(settings(log)).toMatchObject([{ models: [], modelSelection: selection }]);
+  });
+
+  it('filters the sentinel and a plain twin without changing the selected intent', () => {
+    const log = newLog();
+    const wide = { value: 'chosen-model[1m]', displayName: 'Chosen model (1M)' };
+    const selection = publishModelCatalog(log, [
+      { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'runtime-model', displayName: 'Default' },
+      { value: 'chosen-model', displayName: 'Chosen model' },
+      wide,
+    ], undefined, 'runtime-model');
+    expect(selection).toEqual({ kind: 'provider-default', resolved: 'runtime-model' });
+    expect(settings(log)).toMatchObject([{ models: [wide], modelSelection: selection }]);
+  });
+});
 
 describe('settleQuestionPark', () => {
   it('keeps the wait running while a question is still open', () => {

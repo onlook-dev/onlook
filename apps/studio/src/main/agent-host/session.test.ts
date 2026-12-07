@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
 import type { McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
-import { foldSessionState } from '@studio/events';
-import type { AgentConnection, PermissionMode, StudioEvent } from '@studio/events';
+import { foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import type { AgentConnection, ModelSelection, PermissionMode, StudioEvent } from '@studio/events';
 import type { BackendState } from './backend.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, DISPOSE_SESSION_LIMIT_MS } from './close-limits.js';
 import {
@@ -135,7 +135,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { interruptHangs?: boolean; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -201,8 +201,9 @@ function fakeSdk(
         interrupts += 1;
         if (options.interruptHangs) await new Promise<void>(() => undefined);
       },
-      setModel: async (): Promise<void> => {
+      setModel: async (model: string): Promise<void> => {
         if (options.modelRefused !== undefined) throw new Error(options.modelRefused);
+        await options.modelChange?.(model);
       },
       setPermissionMode: async (): Promise<void> => {
         if (options.modeRefused === true) throw new Error('control request failed');
@@ -471,6 +472,8 @@ function makeSession(
     permissionMode?: PermissionMode;
     modeRefused?: boolean;
     modelRefused?: string;
+    modelChange?: (model: string) => Promise<void>;
+    model?: string;
     commands?: { name: string; description: string; builtin?: boolean }[];
     connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[];
     cwd?: string;
@@ -478,6 +481,7 @@ function makeSession(
     onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
     allowRules?: readonly string[];
     onState?: (state: BackendState) => void;
+    onEvent?: (event: StudioEvent) => void;
     placement?: 'in-place';
   } = {},
 ) {
@@ -494,6 +498,7 @@ function makeSession(
     cwd: options.cwd ?? CWD,
     sessionId: 'sid-2180',
     query: sdk.queryFn,
+    ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.projectSetup === undefined ? {} : { projectSetup: options.projectSetup }),
     ...(options.onDeleteProjectFile === undefined ? {} : { onDeleteProjectFile: options.onDeleteProjectFile }),
     ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
@@ -503,6 +508,7 @@ function makeSession(
     onEvent: (event) => {
       emitted.push(event);
       order.push(`event:${event.type}`);
+      options.onEvent?.(event);
     },
     onState: (state) => {
       states.push(state);
@@ -1704,7 +1710,7 @@ describe('a model pick (ONL-2542)', () => {
     await drain();
 
     expect(await session.setModel('claude-fable-5-1')).toStrictEqual({ accepted: false, refusal: 'signed-out' });
-    expect(ofType(emitted, 'session.settings').some((e) => e.model === 'claude-fable-5-1')).toBe(false);
+    expect(ofType(emitted, 'session.settings').some((event) => event.modelSelection?.kind === 'picked' && event.modelSelection.model === 'claude-fable-5-1')).toBe(false);
 
     sdk.fail('Claude Code process exited with code 1');
     await drain();
@@ -1732,13 +1738,205 @@ describe('a model pick (ONL-2542)', () => {
     await drain();
 
     expect(await session.setModel('sonnet')).toStrictEqual({ accepted: true });
-    expect(foldSessionState(emitted).model).toBe('sonnet');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
 
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     session.prompt('again');
     await drain();
     expect(sdk.spawnModels.at(-1)).toBe('sonnet');
+  });
+
+  it.each(['pick', 'automatic reset'])('sends a newer %s immediately and accepts both successes in request order', async (choice) => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: (model) => {
+        calls.push(model);
+        if (model === 'sonnet') {
+          firstStarted.resolve();
+          return firstAck.promise;
+        }
+        secondStarted.resolve();
+        return secondAck.promise;
+      },
+    });
+    const first = session.setModel('sonnet');
+    await firstStarted.promise;
+    const latest = choice === 'pick' ? 'opus' : PROVIDER_DEFAULT_MODEL;
+    const second = session.setModel(latest);
+    expect(calls).toEqual(['sonnet', latest]);
+    await secondStarted.promise;
+    firstAck.resolve();
+    expect(await first).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+    expect(calls).toEqual(['sonnet', latest]);
+    secondAck.resolve();
+    expect(await second).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual(choice === 'pick'
+      ? { kind: 'picked', model: 'opus' }
+      : { kind: 'provider-default' });
+  });
+
+  it.each(['first refused', 'second refused'])('keeps the latest successful choice when %s among overlapping requests', async (refusal) => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: (model) => {
+        calls.push(model);
+        if (model === 'sonnet') {
+          firstStarted.resolve();
+          return firstAck.promise;
+        }
+        secondStarted.resolve();
+        return secondAck.promise;
+      },
+    });
+    const first = session.setModel('sonnet');
+    await firstStarted.promise;
+    const second = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    await secondStarted.promise;
+    if (refusal === 'first refused') firstAck.reject(new Error('First model is unavailable'));
+    else firstAck.resolve();
+    expect(await first).toEqual(refusal === 'first refused' ? { accepted: false, refusal: 'refused' } : { accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual(refusal === 'first refused'
+      ? { kind: 'provider-default' }
+      : { kind: 'picked', model: 'sonnet' });
+    if (refusal === 'second refused') secondAck.reject(new Error('Second model is unavailable'));
+    else secondAck.resolve();
+    expect(await second).toEqual(refusal === 'second refused' ? { accepted: false, refusal: 'refused' } : { accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: refusal === 'first refused' ? 'opus' : 'sonnet' });
+    expect(calls).toEqual(['sonnet', 'opus']);
+  });
+
+  it.each(['pick', 'automatic reset'])('keeps a newer successful %s when an older acknowledgment arrives late', async (choice) => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: (model) => {
+        calls.push(model);
+        return model === 'sonnet' ? firstAck.promise : secondAck.promise;
+      },
+    });
+    const first = session.setModel('sonnet');
+    const latest = choice === 'pick' ? 'opus' : PROVIDER_DEFAULT_MODEL;
+    const second = session.setModel(latest);
+    expect(calls).toEqual(['sonnet', latest]);
+    secondAck.resolve();
+    expect(await second).toEqual({ accepted: true });
+    const selections = ofType(emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
+    firstAck.resolve();
+    expect(await first).toEqual({ accepted: false });
+    expect(ofType(emitted, 'session.settings').filter(event => event.modelSelection !== undefined)).toEqual(selections);
+    expect(foldSessionState(emitted).modelSelection).toEqual(choice === 'pick'
+      ? { kind: 'picked', model: 'opus' }
+      : { kind: 'provider-default' });
+  });
+
+  it('a newer refusal keeps an older request eligible to succeed while still pending', async () => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: model => { calls.push(model); return model === 'sonnet' ? firstAck.promise : secondAck.promise; },
+    });
+    const first = session.setModel('sonnet');
+    const second = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    secondAck.reject(new Error('Newer model is unavailable'));
+    expect(await second).toEqual({ accepted: false, refusal: 'refused' });
+    firstAck.resolve();
+    expect(await first).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+  });
+
+  it('close cancels all overlapping changes immediately and ignores their later acknowledgments', async () => {
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, sdk, emitted } = open({ modelChange: model => { calls.push(model); started.resolve(); return pending.promise; } });
+    const change = session.setModel('sonnet');
+    await started.promise;
+    const overlapping = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    sdk.end();
+    await session.close();
+    const count = emitted.length;
+    expect(await overlapping).toEqual({ accepted: false });
+    expect(await change).toEqual({ accepted: false });
+    pending.resolve();
+    await pending.promise;
+    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
+    expect(emitted).toHaveLength(count);
+  });
+
+  it('query replacement cancels overlapping changes without letting old completions clear the new operation', async () => {
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const newAcknowledgment = Promise.withResolvers<void>();
+    const newStarted = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, sdk, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: model => {
+        calls.push(model);
+        if (model === 'sonnet' || model === 'opus') { started.resolve(); return pending.promise; }
+        newStarted.resolve();
+        return newAcknowledgment.promise;
+      },
+      onEvent: event => { if (event.type === 'session.error') failed.resolve(); },
+    });
+    const change = session.setModel('sonnet');
+    await started.promise;
+    const overlapping = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    sdk.fail('Claude Code process exited with code 1');
+    await failed.promise;
+    sdk.recover();
+    session.open();
+    expect(await overlapping).toEqual({ accepted: false });
+    expect(await change).toEqual({ accepted: false });
+    const current = session.setModel('fable');
+    await newStarted.promise;
+    pending.resolve();
+    newAcknowledgment.resolve();
+    expect(await change).toEqual({ accepted: false });
+    expect(await current).toEqual({ accepted: true });
+    expect(ofType(emitted, 'session.settings').flatMap(event => event.modelSelection?.kind === 'picked' ? [event.modelSelection.model] : [])).toEqual(['fable']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'fable' });
+    expect(calls).toEqual(['sonnet', 'opus', 'fable']);
+    expect(sdk.spawnModels).toEqual([PROVIDER_DEFAULT_MODEL, PROVIDER_DEFAULT_MODEL]);
+  });
+
+  it.each(['manual pick', 'automatic reset'])('a delayed runtime init preserves %s intent', async (intent) => {
+    const reported = Promise.withResolvers<void>();
+    const { session, sdk, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      onEvent: event => { if (event.type === 'session.started') reported.resolve(); },
+    });
+    expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    if (intent === 'automatic reset') {
+      expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+      expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    }
+    sdk.push({ ...INIT, model: 'actual-runtime-model' });
+    await reported.promise;
+    expect(foldSessionState(emitted).modelSelection).toEqual(intent === 'manual pick'
+      ? { kind: 'picked', model: 'sonnet' }
+      : { kind: 'provider-default', resolved: 'actual-runtime-model' });
   });
 });
 
@@ -1922,6 +2120,87 @@ describe('the live-turn fact the session publishes (ONL-2294)', () => {
 });
 
 describe('the model catalog the session publishes (ONL-2075)', () => {
+  it.each(['automatic', 'picked'])('clears query-local defaults when reopening %s after a failure and a failed catalog', async (intent) => {
+    const discovered = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const failedCatalog = Promise.withResolvers<unknown[]>();
+    const options = {
+      models: [
+        { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'previous-runtime-default', displayName: 'Default' },
+        { value: 'previous-runtime-default', displayName: 'Previous model' },
+      ] as unknown[] | Promise<unknown[]>,
+      onEvent: (event: StudioEvent) => {
+        if (event.type === 'session.settings' && event.models?.length) discovered.resolve();
+        if (event.type === 'session.error') failed.resolve();
+      },
+    };
+    const { session, sdk, emitted } = open(options);
+    await discovered.promise;
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'previous-runtime-default' });
+    expect(foldSessionState(emitted).models).toHaveLength(1);
+    if (intent === 'picked') expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    sdk.fail('Claude Code process exited with code 1');
+    await failed.promise;
+    sdk.recover();
+    options.models = failedCatalog.promise;
+    session.open();
+    expect(foldSessionState(emitted).modelSelection).toEqual(intent === 'picked'
+      ? { kind: 'picked', model: 'sonnet' }
+      : { kind: 'provider-default' });
+    expect(foldSessionState(emitted).models).toEqual([]);
+    failedCatalog.reject(new Error('Catalog unavailable'));
+    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(foldSessionState(emitted).models).toEqual([]);
+    expect(sdk.spawnModels).toEqual([PROVIDER_DEFAULT_MODEL, intent === 'picked' ? 'sonnet' : PROVIDER_DEFAULT_MODEL]);
+  });
+
+  it('returns to automatic without remembering its resolved default as a pick', async () => {
+    const models = [{ value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'claude-sonnet-5', displayName: 'Default' }];
+    const { session, sdk, emitted } = open({ models });
+    await drain();
+    expect(await session.setModel('opus')).toEqual({ accepted: true });
+    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-5' });
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    models.splice(0, models.length, { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'claude-sonnet-6', displayName: 'Default' });
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual([PROVIDER_DEFAULT_MODEL, PROVIDER_DEFAULT_MODEL]);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-6' });
+  });
+
+  it.each([
+    ['automatic', 'empty', undefined],
+    ['automatic', 'failed', undefined],
+    ['picked', 'empty', 'sonnet'],
+    ['picked', 'failed', 'sonnet'],
+  ] as const)('restores %s intent with a current %s catalog instead of historical resolution', async (_intent, catalogStatus, model) => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, sdk, emitted } = makeSession({ model, models: catalog.promise });
+    cleanups.push(async () => { await session.close(); sdk.end(); });
+    const base = { sessionId: 'historical', cwd: CWD, ts: 1 };
+    session.restoreTranscript([
+      ...(JSON.parse(JSON.stringify([
+        { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', model: 'legacy-start-model' },
+        { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model: 'legacy-settings-model', models: [{ value: 'legacy-settings-model', displayName: 'Legacy model' }] },
+      ])) as unknown as StudioEvent[]),
+      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'provider-default', resolved: 'old-default' } },
+      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'provider-default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
+    ]);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    session.open();
+    const expected: ModelSelection = model === undefined ? { kind: 'provider-default' } : { kind: 'picked', model };
+    expect(foldSessionState(emitted).modelSelection).toEqual(expected);
+    if (catalogStatus === 'failed') catalog.reject(new Error('Catalog unavailable'));
+    else catalog.resolve([]);
+    await drain();
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: expected, models: [] });
+    expect(sdk.spawnModels).toEqual([model ?? PROVIDER_DEFAULT_MODEL]);
+  });
+
   it.each(['present', 'removed'])('follows a new provider default with the old row %s', async (previous) => {
     const keepOld = previous === 'present';
     const models = [
@@ -1930,7 +2209,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     ];
     const { session, sdk, emitted } = open({ models });
     await drain();
-    expect(foldSessionState(emitted).model).toBe('claude-sonnet-5');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-5' });
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     sdk.recover();
@@ -1941,7 +2220,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     );
     session.open();
     await drain();
-    expect(foldSessionState(emitted).model).toBe('claude-sonnet-6');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-6' });
     expect(sdk.spawnModels).toEqual(['default', 'default']);
   });
 
@@ -1952,7 +2231,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     ] });
     await drain();
     expect(sdk.spawnModels).toEqual(['default']);
-    expect(foldSessionState(emitted).model).toBe('claude-sonnet-5');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-5' });
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     sdk.recover();
@@ -1967,7 +2246,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     expect(await session.setModel('sonnet')).toEqual({ accepted: true });
     catalog.resolve([{ value: 'default', resolvedModel: 'claude-opus-5', displayName: 'Default' }]);
     await drain();
-    expect(foldSessionState(emitted).model).toBe('sonnet');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
   });
 
   it('ignores a catalog from a query that a newer query replaced', async () => {
@@ -1982,7 +2261,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     await drain();
     earlier.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' }]);
     await drain();
-    expect(foldSessionState(emitted).model).toBe('claude-sonnet-6');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'claude-sonnet-6' });
   });
 
   it('does not publish a catalog after the session closes', async () => {
@@ -2007,8 +2286,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     });
     await drain();
     const catalogs = ofType(emitted, 'session.settings').filter((e) => e.models !== undefined);
-    expect(catalogs.length).toBe(1);
-    expect(catalogs[0]?.models?.map((m) => m.value)).toEqual(['opus[1m]', 'sonnet']);
+    expect(catalogs.map((event) => event.models?.map((model) => model.value))).toEqual([[], ['opus[1m]', 'sonnet']]);
   });
 });
 

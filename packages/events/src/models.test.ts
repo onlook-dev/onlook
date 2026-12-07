@@ -1,5 +1,53 @@
 import { describe, expect, it } from 'bun:test';
-import { findModelChoice, modelDisplayName, modelLabel, offeredModels } from './models.js';
+import {
+  findModelChoice,
+  modelDisplayName,
+  modelLabel,
+  modelSelectionFor,
+  offeredModels,
+  pickedModel,
+  PROVIDER_DEFAULT_MODEL,
+  providerDefaultModel,
+  selectedModel,
+} from './models.js';
+
+describe('model selection helpers', () => {
+  it('normalizes an absent pick and the provider sentinel to automatic selection', () => {
+    expect(PROVIDER_DEFAULT_MODEL).toBe('default');
+    for (const pick of [undefined, PROVIDER_DEFAULT_MODEL]) {
+      expect(modelSelectionFor(pick)).toEqual({ kind: 'provider-default' });
+      expect(modelSelectionFor(pick, 'model-a')).toEqual({ kind: 'provider-default', resolved: 'model-a' });
+    }
+  });
+
+  it('keeps an explicit pick rather than replacing it with a provider resolution', () => {
+    expect(modelSelectionFor('model-a')).toEqual({ kind: 'picked', model: 'model-a' });
+    expect(modelSelectionFor('model-a', 'model-b')).toEqual({ kind: 'picked', model: 'model-a' });
+  });
+
+  it('separates an explicit pick from a known provider-selected model', () => {
+    const picked = modelSelectionFor('model-a');
+    const unresolved = modelSelectionFor(undefined);
+    const resolved = modelSelectionFor(undefined, 'model-b');
+    expect(pickedModel(picked)).toBe('model-a');
+    expect(selectedModel(picked)).toBe('model-a');
+    expect(pickedModel(unresolved)).toBeUndefined();
+    expect(selectedModel(unresolved)).toBeUndefined();
+    expect(pickedModel(resolved)).toBeUndefined();
+    expect(selectedModel(resolved)).toBe('model-b');
+  });
+
+  it('reads the provider resolution only from the sentinel row', () => {
+    const choices = [
+      { value: 'model-a', resolvedModel: 'model-a-resolved' },
+      { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'model-b' },
+    ] as const;
+    expect(providerDefaultModel(choices)).toBe('model-b');
+    expect(providerDefaultModel(choices.slice(0, 1))).toBeUndefined();
+    expect(providerDefaultModel([{ value: PROVIDER_DEFAULT_MODEL }])).toBeUndefined();
+    expect(providerDefaultModel([])).toBeUndefined();
+  });
+});
 
 describe('modelLabel', () => {
   it('handles repeated opening brackets in a model suffix quickly', () => {
@@ -69,7 +117,7 @@ describe('offeredModels', () => {
   const row = (value: string) => ({ value, displayName: value });
 
   it('drops the SDK default row — it is a choice, not a model', () => {
-    expect(offeredModels([row('default'), row('sonnet')]).map((r) => r.value)).toEqual(['sonnet']);
+    expect(offeredModels([row(PROVIDER_DEFAULT_MODEL), row('sonnet')]).map((r) => r.value)).toEqual(['sonnet']);
   });
 
   it('offers only the [1m] variant when a family lists both, and the plain row when it is alone', () => {

@@ -1,16 +1,16 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
-import { foldSessionState } from '@studio/events';
-import type { AgentConnection, ElementEvidence, PromptOrigin, StudioEvent } from '@studio/events';
+import { foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import type { AgentConnection, ElementEvidence, ModelSelection, PromptOrigin, StudioEvent } from '@studio/events';
 import type { BackendState } from '../backend.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
 import { t } from '@studio/i18n';
 import { resetImagesStore } from '../../images/store.js';
 import { resetUserEnvForTests } from '../../env/shell-env.js';
-import { rememberAppServerThread, resetSessionsCache } from '../sessions.js';
+import { harnessKey, rememberAppServerThread, resetSessionsCache } from '../sessions.js';
 import { prepareCodexForSession, registerCodexHost } from '../../codex/index.js';
 import type { LoginOutcome } from '../../codex/login.js';
 import { codexInstallRoot } from '../../codex/paths.js';
@@ -67,9 +67,11 @@ afterEach(() => {
 });
 let scratch: string;
 let codexRoot: string;
+let stateRoot: string;
 
 beforeAll(() => {
-  process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'appserver-session' });
+  stateRoot = makeStateRoot({ name: 'appserver-session' });
+  process.env['STUDIO_STATE_ROOT'] = stateRoot;
   resetSessionsCache();
   resetTranscriptCache();
   scratch = mkdtempSync(join(tmpdir(), 'appserver-session-'));
@@ -811,7 +813,7 @@ describe('a runtime upgrade during project startup', () => {
     expect(session.isTurnLive).toBe(false);
     expect(session.prompt('Try the footer instead')).toBe(true);
     expect(session.isTurnLive).toBe(true);
-    openThread({ thread: { id: 'thread-1' } });
+    openThread({ thread: { id: 'thread-1' }, model: 'gpt-5.5' });
     await until(() => wire.sent.some((request) => request.method === 'turn/start'));
     expect(session.isTurnLive).toBe(true);
     expect(wire.sent.filter((request) => request.method === 'turn/start')).toHaveLength(1);
@@ -891,7 +893,11 @@ describe('a runtime upgrade during project startup', () => {
   it('shows the saved conversation before a prompt typed while the runtime installs', async () => {
     const cwd = mkdtempSync(join(scratch, 'restore-order-cwd-'));
     rememberAppServerThread(cwd, 'thread-1');
-    const wire = fakeWire((method) => (method === 'thread/resume' ? { thread: { id: 'thread-1' } } : HANDSHAKE(method)));
+    const wire = fakeWire(method => {
+      if (method === 'thread/resume') return { thread: { id: 'thread-1' } };
+      if (method === 'model/list') return { data: [{ id: 'gpt-5.5', isDefault: true }] };
+      return HANDSHAKE(method);
+    });
     const emitted: StudioEvent[] = [];
     const { promise: prepared, resolve: finish } = Promise.withResolvers<void>();
     const session = new AppServerSession({
@@ -1435,16 +1441,22 @@ const failedToStart = (emitted: StudioEvent[]) =>
   ofType(emitted, 'session.error').filter((row) => row.message === t('chat.codex.failedToStart'));
 
 /** Opened without awaiting the handshake: these tests act while startup is still in flight. */
-function startingSession(wire: { connect: AppServerSessionOptions['connect'] }, name: string) {
+function startingSession(wire: { connect: AppServerSessionOptions['connect'] }, name: string, extra: Partial<AppServerSessionOptions> = {}) {
   const emitted: StudioEvent[] = [];
   const codes: string[] = [];
   const record: { ended?: SessionEndSummary } = {};
+  const ready = Promise.withResolvers<void>();
   const session = new AppServerSession({
     cwd: mkdtempSync(join(scratch, `${name}-`)),
     codexRoot,
     captureRoot: mkdtempSync(join(scratch, `${name}-capture-`)),
     connect: wire.connect,
-    onEvent: (event) => emitted.push(event),
+    ...extra,
+    onEvent: (event) => {
+      emitted.push(event);
+      extra.onEvent?.(event);
+      if (event.type === 'session.settings' && event.permissionModes !== undefined) ready.resolve();
+    },
     onState: () => undefined,
     onConnection: () => undefined,
     onError: (code) => codes.push(code),
@@ -1452,7 +1464,7 @@ function startingSession(wire: { connect: AppServerSessionOptions['connect'] }, 
   });
   cleanups.push(() => session.close());
   session.open();
-  return { session, emitted, codes, get ended(): SessionEndSummary | undefined { return record.ended; } };
+  return { session, emitted, codes, ready: ready.promise, get ended(): SessionEndSummary | undefined { return record.ended; } };
 }
 
 describe('unanswered Codex turns and user resumes', () => {
@@ -2672,6 +2684,211 @@ describe('the permission mode codex publishes (ONL-2190)', () => {
 });
 
 describe('a codex model pick (ONL-2542)', () => {
+  const rememberedThread = (cwd: string): unknown => {
+    const written = JSON.parse(readFileSync(join(stateRoot, 'sessions.json'), 'utf8')) as { data: { byWorkspace: Record<string, unknown> } };
+    return written.data.byWorkspace[harnessKey(cwd, 'appserver')];
+  };
+
+  test.each(['failed', 'empty', 'no default'])('refuses an automatic reset after a %s catalog and keeps the chosen wire model', async (catalog) => {
+    const turnStarted = Promise.withResolvers<void>();
+    const cwd = mkdtempSync(join(scratch, 'unknown-resumed-default-'));
+    rememberAppServerThread(cwd, 'unknown-default-thread');
+    const wire = fakeWire((method) => {
+      if (method === 'model/list') {
+        if (catalog === 'failed') throw new Error('Catalog unavailable');
+        return { data: catalog === 'empty' ? [] : [{ id: 'offered-model', isDefault: false }] };
+      }
+      if (method === 'thread/resume') return { thread: { id: 'unknown-default-thread', cwd }, model: 'sticky-previous-model' };
+      if (method === 'turn/start') turnStarted.resolve();
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'unknown-default', { cwd });
+    await started.ready;
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default' });
+    expect(await started.session.setModel('chosen-model')).toEqual({ accepted: true });
+    const selections = ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
+    expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
+    expect(ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined)).toEqual(selections);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'picked', model: 'chosen-model' });
+    expect(started.session.prompt('Keep using the chosen model.')).toBe(true);
+    await turnStarted.promise;
+    expect(wire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'chosen-model' });
+  });
+
+  test.each(['failed', 'empty', 'no default'])('a fresh thread resolves automatic from its runtime with a %s catalog', async (catalog) => {
+    const turnStarted = Promise.withResolvers<void>();
+    const wire = fakeWire(method => {
+      if (method === 'model/list') {
+        if (catalog === 'failed') throw new Error('Catalog unavailable');
+        return { data: catalog === 'empty' ? [] : [{ id: 'offered-model', isDefault: false }] };
+      }
+      if (method === 'thread/start') return { thread: { id: 'fresh-default-thread' }, model: 'fresh-provider-default' };
+      if (method === 'turn/start') turnStarted.resolve();
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'fresh-unknown-catalog');
+    await started.ready;
+    const request = wire.sent.find(sent => sent.method === 'thread/start');
+    expect(request).toBeDefined();
+    expect(request?.params).not.toHaveProperty('model');
+    expect(wire.sent.some(sent => sent.method === 'thread/resume')).toBe(false);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'fresh-provider-default' });
+    expect(rememberedThread(started.session.cwd)).not.toHaveProperty('model');
+    expect(started.session.prompt('Use the freshly resolved default.')).toBe(true);
+    await turnStarted.promise;
+    expect(wire.sent.find(sent => sent.method === 'turn/start')?.params).toMatchObject({ threadId: 'fresh-default-thread', model: 'fresh-provider-default' });
+    expect(ofType(started.emitted, 'session.error').some(event => event.message === t('chat.codex.defaultUnavailable'))).toBe(false);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'fresh-provider-default' });
+  });
+
+  test('returns to automatic, sends the resolved override, and remembers no resolved default as a pick', async () => {
+    const turn = Promise.withResolvers<void>();
+    const wire = fakeWire((method, params) => {
+      if (method === 'model/list') return { data: [{ id: 'current-default', isDefault: true }] };
+      if (method === 'thread/start') return { thread: { id: 'automatic-thread' }, model: (params as { model?: string }).model };
+      if (method === 'turn/start') turn.resolve();
+      return HANDSHAKE(method);
+    });
+    const first = startingSession(wire, 'reset-to-automatic', { model: 'chosen-model' });
+    await first.ready;
+    expect(rememberedThread(first.session.cwd)).toMatchObject({ model: 'chosen-model' });
+    expect(await first.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'current-default' });
+    expect(first.session.prompt('Use the provider default.')).toBe(true);
+    await turn.promise;
+    expect(wire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'current-default' });
+    await first.session.close();
+
+    const resumedWire = fakeWire((method, params) => {
+      if (method === 'model/list') return { data: [{ id: 'new-default', isDefault: true }] };
+      if (method === 'thread/resume') return { thread: { id: 'automatic-thread' }, model: (params as { model?: string }).model };
+      return HANDSHAKE(method);
+    });
+    const resumed = startingSession(resumedWire, 'automatic-resume', { cwd: first.session.cwd });
+    await resumed.ready;
+    expect(foldSessionState(resumed.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'new-default' });
+    expect(resumedWire.sent.find(request => request.method === 'thread/resume')?.params).toMatchObject({ model: 'new-default' });
+    expect(rememberedThread(resumed.session.cwd)).toMatchObject({ threadId: 'automatic-thread' });
+    expect(rememberedThread(resumed.session.cwd)).not.toHaveProperty('model');
+  });
+
+  test.each(['pick', 'automatic reset'])('a late thread start cannot overwrite a newer %s', async (choice) => {
+    const requested = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<unknown>();
+    const wire = fakeWire(method => {
+      if (method === 'model/list') return { data: [{ id: 'current-default', isDefault: true }] };
+      if (method === 'thread/start') {
+        requested.resolve();
+        return response.promise;
+      }
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'late-model-response', { model: 'earlier-pick' });
+    await requested.promise;
+    expect(await started.session.setModel(choice === 'pick' ? 'newer-pick' : PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    const expected: ModelSelection = choice === 'pick'
+      ? { kind: 'picked', model: 'newer-pick' }
+      : { kind: 'provider-default', resolved: 'current-default' };
+    response.resolve({ thread: { id: 'late-model-thread' }, model: 'stale-runtime-model' });
+    await started.ready;
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
+    expect(ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined).at(-1)?.modelSelection).toEqual(expected);
+    if (choice === 'pick') expect(rememberedThread(started.session.cwd)).toMatchObject({ model: 'newer-pick' });
+    else expect(rememberedThread(started.session.cwd)).not.toHaveProperty('model');
+  });
+
+  test.each([
+    ['automatic', 'empty', undefined],
+    ['automatic', 'failed', undefined],
+    ['automatic', 'no default', undefined],
+    ['picked', 'empty', 'saved-pick'],
+    ['picked', 'failed', 'saved-pick'],
+    ['picked', 'no default', 'saved-pick'],
+  ] as const)('restores %s intent with a current %s catalog instead of historical resolution', async (_intent, catalogStatus, model) => {
+    const turnRequested = Promise.withResolvers<void>();
+    const defaultUnavailable = Promise.withResolvers<void>();
+    const cwd = mkdtempSync(join(scratch, 'model-replay-'));
+    rememberAppServerThread(cwd, 'historical-thread');
+    const base = { sessionId: 'historical', cwd, ts: 1 };
+    const restoredEvents: StudioEvent[] = [
+      ...(JSON.parse(JSON.stringify([
+        { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', model: 'legacy-start-model' },
+        { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model: 'legacy-settings-model', models: [{ value: 'legacy-settings-model', displayName: 'Legacy model' }] },
+      ])) as unknown as StudioEvent[]),
+      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'provider-default', resolved: 'old-default' } },
+      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'provider-default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
+    ];
+    const wire = fakeWire(method => {
+      if (method === 'model/list') {
+        if (catalogStatus === 'failed') throw new Error('Catalog unavailable');
+        return { data: catalogStatus === 'no default' ? [{ id: 'offered-model', displayName: 'Offered model', isDefault: false }] : [] };
+      }
+      if (method === 'thread/resume') return { thread: { id: 'historical-thread', cwd }, model: 'resumed-runtime-model', modelProvider: 'fixture-provider', cwd };
+      if (method === 'turn/start') turnRequested.resolve();
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'replay-model', {
+      cwd,
+      model,
+      restoredEvents,
+      onEvent: event => {
+        if (event.type === 'session.error' && event.message === t('chat.codex.defaultUnavailable')) defaultUnavailable.resolve();
+      },
+    });
+    const expected: ModelSelection = model === undefined ? { kind: 'provider-default' } : { kind: 'picked', model };
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
+    await started.ready;
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
+    expect(foldSessionState(started.emitted).models.map(choice => choice.value)).toEqual(catalogStatus === 'no default' ? ['offered-model'] : []);
+    expect(foldSessionState(started.emitted)).not.toHaveProperty('model');
+    const resume = wire.sent.find(request => request.method === 'thread/resume');
+    expect(resume).toBeDefined();
+    if (model === undefined) {
+      expect(resume?.params).not.toHaveProperty('model');
+      expect(rememberedThread(cwd)).not.toHaveProperty('model');
+    } else {
+      expect(resume?.params).toMatchObject({ model });
+      expect(rememberedThread(cwd)).toMatchObject({ model });
+    }
+    const promptText = 'Continue without adopting the sticky read-back as a default.';
+    expect(started.session.prompt(promptText)).toBe(true);
+    const prompt = ofType(started.emitted, 'message.user').at(-1);
+    expect(prompt).toMatchObject({ text: promptText, origin: 'user' });
+    if (model === undefined) {
+      await defaultUnavailable.promise;
+      expect(ofType(started.emitted, 'session.error').at(-1)).toMatchObject({ message: t('chat.codex.defaultUnavailable'), code: 'model_error' });
+      expect(ofType(started.emitted, 'message.delivery')).toContainEqual(expect.objectContaining({ messageId: idOf(prompt), outcome: 'discarded' }));
+      expect(wire.sent.some(request => request.method === 'turn/start')).toBe(false);
+      expect(started.session.isTurnLive).toBe(false);
+      expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'provider-default' });
+      expect(rememberedThread(cwd)).not.toHaveProperty('model');
+      expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
+      expect(await started.session.setModel('recovery-pick')).toEqual({ accepted: true });
+      expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
+      expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'picked', model: 'recovery-pick' });
+      expect(started.session.prompt('Continue with the model I chose.')).toBe(true);
+    }
+    await turnRequested.promise;
+    const turn = wire.sent.find(request => request.method === 'turn/start');
+    expect(turn).toBeDefined();
+    expect(turn?.params).toMatchObject({ threadId: 'historical-thread', model: model ?? 'recovery-pick' });
+    expect(wire.sent.filter(request => request.method === 'thread/resume')).toHaveLength(1);
+    expect(wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'picked', model: model ?? 'recovery-pick' });
+  });
+
+  test('refuses model changes after close without publishing a selection', async () => {
+    const started = startingSession(fakeWire(HANDSHAKE), 'closed-model-change');
+    await started.ready;
+    await started.session.close();
+    const selection = foldSessionState(started.emitted).modelSelection;
+    const count = started.emitted.length;
+    expect(await started.session.setModel('chosen-model')).toEqual({ accepted: false });
+    expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
+    expect(started.emitted).toHaveLength(count);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(selection);
+  });
+
   test('keeps a deliberate pick made while model discovery is pending', async () => {
     const catalog = Promise.withResolvers<unknown>();
     const wire = fakeWire((method, params) => {
@@ -2684,7 +2901,7 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(await session.setModel('gpt-6.1-sol')).toEqual({ accepted: true });
     catalog.resolve({ data: [{ id: 'gpt-6.2-sol', isDefault: true }] });
     await until(() => ofType(emitted, 'session.settings').some(event => event.models !== undefined));
-    expect(foldSessionState(emitted).model).toBe('gpt-6.1-sol');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
   });
 
   test('does not publish a model catalog after close', async () => {
@@ -2706,7 +2923,7 @@ describe('a codex model pick (ONL-2542)', () => {
       if (method === 'thread/start') return { thread: { id: 'previous-thread' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
     });
-    expect(foldSessionState(first.emitted).model).toBe('gpt-6.1-sol');
+    expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'gpt-6.1-sol' });
     await first.session.close();
     const next = await openedSession((method, params) => {
       if (method === 'model/list') return { data: [
@@ -2717,7 +2934,7 @@ describe('a codex model pick (ONL-2542)', () => {
       if (method === 'thread/start') return { thread: { id: 'next-thread' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
     }, { cwd: first.session.cwd });
-    expect(foldSessionState(next.emitted).model).toBe('gpt-6.2-sol');
+    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'provider-default', resolved: 'gpt-6.2-sol' });
     expect(next.wire.sent.find((request) => request.method === 'thread/resume')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
     expect(next.wire.sent.some(request => request.method === 'thread/start')).toBe(false);
   });
@@ -2734,7 +2951,7 @@ describe('a codex model pick (ONL-2542)', () => {
       return HANDSHAKE(method);
     });
     expect(foldSessionState(emitted)).toMatchObject({
-      model: 'gpt-6.2-sol',
+      modelSelection: { kind: 'provider-default', resolved: 'gpt-6.2-sol' },
       models: [
         { value: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
         { value: 'gpt-6.2-astra', displayName: 'GPT-6.2 Astra' },
@@ -2753,7 +2970,7 @@ describe('a codex model pick (ONL-2542)', () => {
       if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: (params as { model: string }).model };
       return HANDSHAKE(method);
     }, { model: 'gpt-6.1-sol' });
-    expect(foldSessionState(emitted).model).toBe('gpt-6.1-sol');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-6.1-sol' });
   });
 
   test('offers GPT 6.1 Sol with its reported efforts and sends the selected model on the next turn (ONL-2741)', async () => {
@@ -2779,7 +2996,7 @@ describe('a codex model pick (ONL-2542)', () => {
   test('is accepted and announced at once, since codex checks the model per turn', async () => {
     const { session, emitted } = await openedSession();
     expect(await session.setModel('gpt-5.5')).toStrictEqual({ accepted: true });
-    expect(foldSessionState(emitted).model).toBe('gpt-5.5');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'gpt-5.5' });
   });
 });
 

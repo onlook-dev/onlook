@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { AgentSkill, PromptAttachment } from '@studio/events';
+import { modelSelectionFor, offeredModels, type AgentSkill, type ModelChoice, type ModelSelection, type PromptAttachment } from '@studio/events';
 import type { EventLog } from './event-log.js';
 import { formatArtifactAttachments, type splitAttachments } from './prompt-content.js';
 
@@ -35,6 +35,17 @@ export function recordQuestionReply(
 
 export interface PublishedSkills {
   fingerprint: string | undefined;
+}
+
+export function publishModelCatalog(
+  log: EventLog,
+  models: ModelChoice[],
+  pick: string | undefined,
+  providerDefault: string | undefined,
+): ModelSelection {
+  const modelSelection = modelSelectionFor(pick, providerDefault);
+  log.push({ type: 'session.settings', models: offeredModels(models), modelSelection });
+  return modelSelection;
 }
 
 /** A catalog equal to the last one published is not published again. */

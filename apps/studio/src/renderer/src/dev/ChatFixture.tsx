@@ -563,6 +563,7 @@ const state = (
   items,
   touchedFiles: [],
   awaitingApproval: [],
+  modelSelection: { kind: 'provider-default' },
   // No SDK behind this fixture, so nothing can answer `supportedModels()`.
   // Empty is the honest value and renders the pickers disabled.
   models: [],

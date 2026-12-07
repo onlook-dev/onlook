@@ -6,6 +6,7 @@ import {
   CLAUDE_LOGIN_COMMAND,
   DEFAULT_DEV_PORT,
   foldSessionState,
+  PROVIDER_DEFAULT_MODEL,
   type AgentConnection,
   type AgentConnectionStatus,
   type ClaudeSetupStatus,
@@ -2024,7 +2025,7 @@ describe('a view that returns to a project whose session is still live (ONL-2456
       baseBranch: 'main',
     };
     live.push({ ...base, type: 'session.welcome', eventId: 'w', seq: 1, workspace: names });
-    live.push({ ...base, type: 'session.settings', eventId: 's', seq: 2, models, model: 'opus' });
+    live.push({ ...base, type: 'session.settings', eventId: 's', seq: 2, models, modelSelection: { kind: 'picked', model: 'opus' } });
     live.session.eventsSince = (sinceSeq = 0) => live.session.events.filter((event) => event.seq > sinceSeq);
     const map = new SessionMap();
     map.set(live.session);
@@ -2752,7 +2753,7 @@ describe('a codex credential the API refuses (ONL-2114)', () => {
 });
 
 describe("a stored 'default' is no model choice (ONL-2075)", () => {
-  test('it starts the session on no model, which is DEFAULT_MODEL, while a real choice still wins', () => {
+  test('it starts without a model pick while a deliberate choice still wins', () => {
     expect(startModel(undefined, 'default')).toBeUndefined();
     expect(startModel('default', 'sonnet')).toBeUndefined();
     expect(startModel(undefined, 'sonnet')).toBe('sonnet');
@@ -3244,6 +3245,38 @@ describe("a composer pick is the project's stored choice (ONL-2541)", () => {
     resetPreferencesCache();
 
     expect(preferenceFor('/workspaces/a', 'claude')).toStrictEqual({ model: 'sonnet', effort: 'high' });
+  });
+
+  test.each(['claude', 'appserver'] as const)('returning %s to automatic removes the saved pick rather than saving its resolution', async (harness) => {
+    process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: `agent-host-automatic-${harness}` });
+    resetPreferencesCache();
+    const map = new SessionMap();
+    const current = fakeSession('/workspaces/a', harness);
+    map.set(current.session);
+    const host = new AgentHost(false, map);
+    expect(await host.command({ type: 'session.setModel', model: 'chosen-model' }, '/workspaces/a')).toEqual({ accepted: true });
+    await host.command({ type: 'session.setEffort', effort: 'high' }, '/workspaces/a');
+    current.push({ sessionId: current.session.id, cwd: '/workspaces/a', eventId: 'resolved-default', seq: 1, ts: 1, type: 'session.settings', modelSelection: { kind: 'provider-default', resolved: 'runtime-default' } });
+    expect(await host.command({ type: 'session.setModel', model: PROVIDER_DEFAULT_MODEL }, '/workspaces/a')).toEqual({ accepted: true });
+    resetPreferencesCache();
+    expect(preferenceFor('/workspaces/a', harness)).toEqual({ effort: 'high' });
+    expect(current.setModelCalls).toEqual(['chosen-model', PROVIDER_DEFAULT_MODEL]);
+  });
+
+  test.each(['claude', 'appserver'] as const)('a refused %s change preserves the last successfully stored model', async (harness) => {
+    process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: `agent-host-refused-reset-${harness}` });
+    resetPreferencesCache();
+    const map = new SessionMap();
+    const options: { modelPick: ModelPick } = { modelPick: { accepted: true } };
+    const current = fakeSession('/workspaces/a', harness, options);
+    map.set(current.session);
+    const host = new AgentHost(false, map);
+    expect(await host.command({ type: 'session.setModel', model: 'successful-pick' }, '/workspaces/a')).toEqual({ accepted: true });
+    options.modelPick = { accepted: false };
+    expect(await host.command({ type: 'session.setModel', model: PROVIDER_DEFAULT_MODEL }, '/workspaces/a')).toEqual({ accepted: false });
+    resetPreferencesCache();
+    expect(preferenceFor('/workspaces/a', harness)).toEqual({ model: 'successful-pick' });
+    expect(current.setModelCalls).toEqual(['successful-pick', PROVIDER_DEFAULT_MODEL]);
   });
 
   test('a pick the session refuses is not stored, and the answer names why (ONL-2542)', async () => {

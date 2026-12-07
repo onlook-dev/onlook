@@ -1,6 +1,6 @@
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
 import { MENU_SURFACE } from '../menu/surface.js';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
@@ -21,7 +21,7 @@ import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHei
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
 import { ChatPanel, isComposerConnected, isOfferingNextTasks, placeNextTasks, isSignInShaped, signInPlacement, type ChatStrings, type ComposerFacts, type ComposerSlots, type ComposerStatus, type ConnectionRemedy, type NextTaskPick, type ToolFrameLinks } from '@studio/chat-ui';
-import { askedSetupFailure, isInPlaceWorkspace, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
+import { askedSetupFailure, isInPlaceWorkspace, notificationInvitationAsks, frameLinkMarkdown, parseFrameLink, parseTabLink, latestSetupTurnSteps, resendOfLastPrompt, retriesAsSetupAsk, selectedModel, setupTurnCards, type SetupStepsLive, type EffortLevel, type ResumeMethod, type HarnessId, type ModelRefusal, type QuestionAnswers, type RetryPrompt } from '@studio/events';
 import { useLatestRef } from '../useLatestRef.js';
 import { failedSetupLineKey, narrationFor, usePaintedCreateState } from '../create/projectCreate.js';
 import { hasLiveEntry, useServerStore } from '../server/store.js';
@@ -45,6 +45,7 @@ import { newChatRefusalFor } from './newChatRefusal.js';
 import { resolveCanvasImageRef } from './canvasImageRefs.js';
 import { resolveImage } from './imageCache.js';
 import { composerControls } from './composerControls.js';
+import { reduceOptimisticModel, type PendingModelChoice } from './optimisticModel.js';
 import { planLimits } from './limitCopy.js';
 import { chatStrings } from './chatStrings.js';
 import { createChatSession, INITIAL_CHAT_SESSION } from './chatSession.js';
@@ -543,54 +544,65 @@ export function ChatRegion(): React.JSX.Element {
   );
 
   // Optimistic echo across the IPC round-trip; confirmed values win, so a silent SDK downgrade shows.
+  const [pendingModel, dispatchModelChoice] = useReducer(reduceOptimisticModel, { kind: 'idle' });
+  const modelSessionKey = JSON.stringify([workspacePath, session.announcedSessionId]);
+  const modelSession = useMemo(() => ({ key: modelSessionKey }), [modelSessionKey]);
+  const latestModelSession = useLatestRef(modelSession);
+  useLayoutEffect(() => {
+    dispatchModelChoice({ kind: 'reset' });
+  }, [modelSession]);
+  useEffect(() => {
+    if (pendingModel.kind === 'confirming') {
+      dispatchModelChoice({ kind: 'confirm', owner: pendingModel.owner, selection: session.state.modelSelection });
+    }
+  }, [pendingModel, session.state.modelSelection]);
+  useEffect(() => {
+    if (pendingModel.kind !== 'refused') return;
+    showToast({
+      body: t(pendingModel.refusal === 'signed-out' ? 'chat.composer.model.refusedSignedOut' : 'chat.composer.model.refused'),
+      type: 'info',
+    });
+    dispatchModelChoice({ kind: 'settle', owner: pendingModel.owner });
+  }, [pendingModel, showToast]);
   const [pendingChoice, setPendingChoice] = useState<{
-    model?: { value: string; base: string | undefined };
     effort?: { value: EffortLevel | null; base: EffortLevel | null };
   }>({});
   useEffect(() => {
     // Settled means moved off the pick-time baseline; an exact-match settle never fires when the SDK answers with a different value.
     setPendingChoice((pending) => {
       const next = { ...pending };
-      if (pending.model !== undefined && session.state.model !== pending.model.base) {
-        delete next.model;
-      }
       if (pending.effort !== undefined && (session.state.effort ?? null) !== pending.effort.base) {
         delete next.effort;
       }
-      return next.model === pending.model && next.effort === pending.effort ? pending : next;
+      return next.effort === pending.effort ? pending : next;
     });
-  }, [session.state.model, session.state.effort]);
+  }, [session.state.effort]);
 
   const controls = useMemo(
     () =>
       composerControls({
         harness: harnessId ?? 'claude',
         models: session.state.models,
-        model: pendingChoice.model?.value ?? session.state.model,
+        model: pendingModel.kind === 'requesting' || pendingModel.kind === 'confirming'
+          ? pendingModel.owner.value
+          : selectedModel(session.state.modelSelection),
         effort:
           pendingChoice.effort !== undefined
             ? (pendingChoice.effort.value ?? undefined)
             : session.state.effort,
         setModel: (value) => {
-          setPendingChoice((pending) => ({
-            ...pending,
-            model: { value, base: session.state.model },
-          }));
+          const owner: PendingModelChoice = { value };
+          dispatchModelChoice({ kind: 'pick', owner });
           const rollback = (refusal?: ModelRefusal): void => {
-            setPendingChoice((pending) => {
-              if (pending.model?.value !== value) return pending;
-              const { model: _refused, ...rest } = pending;
-              return rest;
-            });
-            showToast({
-              body: t(refusal === 'signed-out' ? 'chat.composer.model.refusedSignedOut' : 'chat.composer.model.refused'),
-              type: 'info',
-            });
+            if (latestModelSession.current !== modelSession) return;
+            dispatchModelChoice({ kind: 'refuse', owner, ...(refusal === undefined ? {} : { refusal }) });
           };
           void session
             .setModel(value)
             .then((acceptance) => {
-              if (!acceptance.accepted) rollback(acceptance.modelRefusal);
+              if (latestModelSession.current !== modelSession) return;
+              if (acceptance.accepted) dispatchModelChoice({ kind: 'accept', owner });
+              else rollback(acceptance.modelRefusal);
             })
             .catch(() => rollback());
         },
@@ -605,12 +617,14 @@ export function ChatRegion(): React.JSX.Element {
     [
       harnessId,
       session.state.models,
-      session.state.model,
+      session.state.modelSelection,
       session.state.effort,
       session.setModel,
       session.setEffort,
       pendingChoice,
-      showToast,
+      pendingModel,
+      modelSession,
+      latestModelSession,
     ],
   );
 

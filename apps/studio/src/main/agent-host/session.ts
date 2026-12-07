@@ -21,7 +21,11 @@ import {
   asksQuestion,
   withoutSkillMention,
   DEFAULT_EFFORT,
-  offeredModels,
+  modelSelectionFor,
+  pickedModel,
+  providerDefaultModel,
+  PROVIDER_DEFAULT_MODEL,
+  type ModelSelection,
   type AgentConnection,
   type DestructiveClass,
   type EffortLevel,
@@ -41,7 +45,7 @@ import { registerImage } from '../images/store.js';
 import { buildPromptContent, formatArtifactAttachments, resolveAttachments, splitAttachments } from './prompt-content.js';
 import { readProjectAttachment, canSendAttachedFiles } from '../images/store.js';
 import { claudeSkills, selectedSkillsAvailable } from './skills.js';
-import { publishChangedSkills, recordQuestionReply, settleQuestionPark, type PublishedSkills } from './session-core.js';
+import { publishChangedSkills, publishModelCatalog, recordQuestionReply, settleQuestionPark, type PublishedSkills } from './session-core.js';
 import { projectSkillBody, readProjectContext, type ProjectSkill } from './project-context.js';
 import type { AgentSkill } from '@studio/events';
 import { mergeEnv, userEnvSync, type Env } from '../env/shell-env.js';
@@ -294,6 +298,20 @@ interface Pending {
   cancel: () => void;
 }
 
+type ModelChangeRequest = {
+  model: string;
+  version: number;
+  resolve: (result: ModelPick) => void;
+};
+
+type ModelChangeOperation = {
+  phase: 'pending';
+  query: Query | undefined;
+  version: number;
+  acceptedVersion: number;
+  requests: Set<ModelChangeRequest>;
+};
+
 export class AgentSession {
   readonly id = `s${Date.now().toString(36)}`;
   readonly harness = 'claude' as const;
@@ -360,7 +378,9 @@ export class AgentSession {
   }
 
   /** Apart from `opts`: a re-spawn after a pump error starts from these, so an in-session pick survives. */
-  private model?: string;
+  private modelSelection: ModelSelection;
+  private providerDefault: string | undefined;
+  private modelChange: { phase: 'idle' } | ModelChangeOperation = { phase: 'idle' };
   private effort?: EffortLevel;
   private permissionMode: ClaudePermissionMode;
   private readonly allowRules: Set<string>;
@@ -368,7 +388,7 @@ export class AgentSession {
   constructor(options: AgentSessionOptions) {
     this.opts = options;
     this.cwd = options.cwd;
-    this.model = options.model;
+    this.modelSelection = modelSelectionFor(options.model);
     this.effort = options.effort;
     this.allowRules = new Set(options.allowRules ?? []);
     // A remembered mode the backend no longer offers falls back rather than starting on a posture nothing keeps.
@@ -461,9 +481,7 @@ export class AgentSession {
     this.start();
     this.log.push({ type: 'session.settings', connectors: null });
     // What we started on: without it a session opened on a stored choice shows the default row until the first prompt (ONL-2183).
-    if (this.model !== undefined) {
-      this.log.push({ type: 'session.settings', model: this.model });
-    }
+    this.log.push({ type: 'session.settings', modelSelection: this.modelSelection, models: [] });
     // Published from here, beside the backend that enforces them, rather than chosen in the renderer (ONL-2190).
     this.log.push({
       type: 'session.settings',
@@ -848,11 +866,10 @@ export class AgentSession {
     try {
       const models = await owner?.supportedModels();
       if (!models || this.closed || this.q !== owner) return;
-      const defaultModel = models.find((model) => model.value === 'default')?.resolvedModel;
-      this.log.push({
-        type: 'session.settings',
-        ...(this.model === undefined && defaultModel !== undefined ? { model: defaultModel } : {}),
-        models: offeredModels(models).map((m) => ({
+      this.providerDefault = providerDefaultModel(models);
+      this.modelSelection = publishModelCatalog(
+        this.log,
+        models.map((m) => ({
           value: m.value,
           resolvedModel: m.resolvedModel,
           displayName: m.displayName,
@@ -860,7 +877,9 @@ export class AgentSession {
           supportsEffort: m.supportsEffort,
           supportedEffortLevels: m.supportedEffortLevels as EffortLevel[] | undefined,
         })),
-      });
+        pickedModel(this.modelSelection),
+        this.providerDefault,
+      );
     } catch {
       // Leaves `models` empty; the picker renders disabled rather than wrong.
     }
@@ -905,19 +924,46 @@ export class AgentSession {
     return true;
   }
 
-  async setModel(model: string): Promise<ModelPick> {
-    if (this.q !== undefined) {
-      try {
-        await this.q.setModel(model);
-      } catch (error: unknown) {
-        const refusal = classifyError(String(error)) === 'unauthenticated' ? 'signed-out' : 'refused';
-        logger.warn('setModel refused', { refusal });
-        return { accepted: false, refusal };
+  setModel(model: string): Promise<ModelPick> {
+    if (this.closed) return Promise.resolve({ accepted: false });
+    return new Promise((resolve) => {
+      const operation: ModelChangeOperation = this.modelChange.phase === 'pending'
+        ? this.modelChange
+        : { phase: 'pending', query: this.q, version: 0, acceptedVersion: 0, requests: new Set() };
+      const request = { model, version: ++operation.version, resolve };
+      this.modelChange = operation;
+      operation.requests.add(request);
+      void this.applyModelChange(operation, request);
+    });
+  }
+
+  private async applyModelChange(operation: ModelChangeOperation, request: ModelChangeRequest): Promise<void> {
+    try {
+      if (operation.query !== undefined) await operation.query.setModel(request.model);
+      if (this.modelChange !== operation || this.q !== operation.query || this.closed || request.version < operation.acceptedVersion) {
+        request.resolve({ accepted: false });
+        return;
       }
+      operation.acceptedVersion = request.version;
+      this.modelSelection = modelSelectionFor(request.model, this.providerDefault);
+      this.log.push({ type: 'session.settings', modelSelection: this.modelSelection });
+      request.resolve({ accepted: true });
+    } catch (error: unknown) {
+      const refusal = classifyError(String(error)) === 'unauthenticated' ? 'signed-out' : 'refused';
+      logger.warn('setModel refused', { refusal });
+      request.resolve({ accepted: false, refusal });
+    } finally {
+      operation.requests.delete(request);
+      if (this.modelChange === operation && operation.requests.size === 0) this.modelChange = { phase: 'idle' };
     }
-    this.model = model;
-    this.log.push({ type: 'session.settings', model });
-    return { accepted: true };
+  }
+
+  private cancelModelChanges(): void {
+    const operation = this.modelChange;
+    this.modelChange = { phase: 'idle' };
+    if (operation.phase === 'idle') return;
+    for (const request of operation.requests) request.resolve({ accepted: false });
+    operation.requests.clear();
   }
 
   /** `applyFlagSettings` sits ABOVE the user's settings files; `null` is the only way back to their own `effortLevel`. */
@@ -946,6 +992,7 @@ export class AgentSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.cancelModelChanges();
     this.connectors?.close();
     this.connectorSignIn?.close();
     // Read before teardown: a turn streaming here is the one this close kills.
@@ -992,6 +1039,9 @@ export class AgentSession {
   }
 
   private start(): void {
+    this.cancelModelChanges();
+    this.providerDefault = undefined;
+    this.modelSelection = modelSelectionFor(pickedModel(this.modelSelection));
     const wsl = wslProject(this.cwd);
     const project = readProjectContext(this.cwd);
     const workspaceBriefing = [briefing(this.opts.workspace, {
@@ -1010,7 +1060,7 @@ export class AgentSession {
         ...(wsl === undefined ? {} : { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => startWslAgent('claude', options.args, this.cwd, { env: options.env, signal: options.signal }) }),
         // REPLACES the child env, no merge with `process.env`; `pinClaudeConfigDir` keeps a driven run's store scratch, not its login.
         env: claudeChildSdkEnv(),
-        model: this.model ?? 'default',
+        model: pickedModel(this.modelSelection) ?? PROVIDER_DEFAULT_MODEL,
         ...(resume === undefined
           ? (this.opts.sessionId === undefined ? {} : { sessionId: this.opts.sessionId })
           : { resume }),
@@ -1183,6 +1233,7 @@ export class AgentSession {
       this.setStreaming(false);
       this.emitState();
       this.q = undefined;
+      this.cancelModelChanges();
 
       // A teardown makes the SDK throw on the way out; surfaced, it banners every Stop.
       if (this.closed || this.interrupting) return;
@@ -1212,6 +1263,7 @@ export class AgentSession {
 
   /** Rebuilt per message: a captured-once object goes stale on `interrupting`. */
   private handleOptions(): {
+    modelPick: string | undefined;
     interrupted: boolean;
     previousTotalCostUsd: number;
     onCost: (sample: CostSample) => void;
@@ -1221,6 +1273,7 @@ export class AgentSession {
     captureImage: (bytes: Uint8Array) => ImageRef | null;
   } {
     return {
+      modelPick: pickedModel(this.modelSelection),
       interrupted: this.interrupting,
       previousTotalCostUsd: this.previousTotalCostUsd,
       onCost: (sample) => {

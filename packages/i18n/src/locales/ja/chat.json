@@ -492,6 +492,7 @@
   "chat.codex.notLocated": "ChatGPT が選択されていますが、ChatGPT エージェントが見つかりませんでした。オンボーディングからセットアップをもう一度実行してください。",
   "chat.codex.unusable": "このコンピューター上の ChatGPT エージェントは使用できません。",
   "chat.codex.notRunning": "ChatGPT が実行されていません。",
+  "chat.codex.defaultUnavailable": "デフォルトのモデルが見つかりませんでした。モデルを選ぶか、新しいチャットを始めてください。",
   "chat.codex.cannotContinue": "ChatGPT はこのチャットを続けられません。次のメッセージから新しいチャットが始まります。",
   "chat.codex.cannotContinueAfterPrompt": "ChatGPT は以前のチャットを続けられません。このメッセージから新しいチャットが始まります。",
   "chat.codex.failedToStart": "ChatGPT エージェントを起動できませんでした。",

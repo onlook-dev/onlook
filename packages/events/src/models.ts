@@ -10,8 +10,28 @@ const MODELS: Record<ModelAlias, string> = {
 
 export const MODEL_ALIASES = Object.keys(MODELS) as ModelAlias[];
 
-/** A bare alias, undated: resolving it to an id gives up "latest" (ONL-1885). */
-export const DEFAULT_MODEL: ModelAlias = 'opus';
+export const PROVIDER_DEFAULT_MODEL = 'default';
+
+export type ModelSelection =
+  | { kind: 'picked'; model: string }
+  | { kind: 'provider-default'; resolved?: string };
+
+export function modelSelectionFor(pick: string | undefined, resolved?: string): ModelSelection {
+  if (pick !== undefined && pick !== PROVIDER_DEFAULT_MODEL) return { kind: 'picked', model: pick };
+  return resolved === undefined ? { kind: 'provider-default' } : { kind: 'provider-default', resolved };
+}
+
+export function pickedModel(selection: ModelSelection): string | undefined {
+  return selection.kind === 'picked' ? selection.model : undefined;
+}
+
+export function selectedModel(selection: ModelSelection): string | undefined {
+  return selection.kind === 'picked' ? selection.model : selection.resolved;
+}
+
+export function providerDefaultModel(choices: readonly Pick<ModelChoice, 'value' | 'resolvedModel'>[]): string | undefined {
+  return choices.find((choice) => choice.value === PROVIDER_DEFAULT_MODEL)?.resolvedModel;
+}
 
 export function modelLabel(modelId: string): string {
   const id = modelId.toLowerCase().replace(/\[[^[\]]*\]$/, '');
@@ -53,7 +73,7 @@ export function offeredModels<T extends Pick<ModelChoice, 'value'>>(choices: rea
   );
   return choices.filter((c) => {
     const value = c.value.toLowerCase();
-    if (value === 'default') return false;
+    if (value === PROVIDER_DEFAULT_MODEL) return false;
     return CONTEXT_WINDOW_SUFFIX.test(value) || !withWindow.has(value);
   });
 }
