@@ -293,7 +293,7 @@ const COMPOSER_NOTICE_BAND = { width: '100%', padding: 'var(--spacing-2)', point
 
 /** The design's panel edge, matching `ChatPanelFrame`'s. */
 const HAIRLINE = 'var(--border-width) solid var(--color-border)';
-const OVER_CHAT: CSSProperties = { position: 'absolute', insetInline: 0, bottom: '100%', zIndex: 'var(--studio-layer-raised)', paddingInline: 'var(--spacing-3)', paddingBlockEnd: 'var(--spacing-3)', pointerEvents: 'none' };
+const ABOVE_COMPOSER: CSSProperties = { flexShrink: 0, paddingInline: 'var(--spacing-3)', paddingBlockEnd: 'var(--spacing-3)' };
 
 const BOUNDARY_LINE = { textAlign: 'center' } as React.CSSProperties;
 
@@ -919,6 +919,12 @@ export function ChatPanel({
         ) : null}
       </ChatLayout>
 
+      {isOverChatShown ? (
+        <div data-testid="chat-over-chat" style={ABOVE_COMPOSER}>
+          {composerSlots.overChat}
+        </div>
+      ) : null}
+
       {/* `flexShrink: 0` or a tall transcript compresses the composer and the send button leaves the panel (ONL-1806). */}
       <VStack
         gap={0}
@@ -935,11 +941,6 @@ export function ChatPanel({
           ...(isImageDropActive ? COMPOSER_DROP_LIT : {}),
         }}
       >
-        {isOverChatShown ? (
-          <div data-testid="chat-over-chat" style={OVER_CHAT}>
-            <div style={{ pointerEvents: 'auto' }}>{composerSlots.overChat}</div>
-          </div>
-        ) : null}
         {isConnectionBannerShown ? (
           /* A row in this band, not an overlay: an overlay hid the sent prompt and its error row (ONL-2080). */
           <VStack

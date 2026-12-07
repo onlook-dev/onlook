@@ -12,3 +12,13 @@ export function useProjectName(): string | undefined {
   );
   return listedName ?? (workspace ? workspaceDisplayName(workspace) : undefined);
 }
+
+export function useProjectBranchName(): string | undefined {
+  const workspace = useWorkspaceStore((state) => state.workspace);
+  const listedBranch = useProjectsStore((state) =>
+    workspace === null ? undefined : state.workspaces
+      .flatMap((entry) => entry.projects)
+      .find((project) => project.workspacePath === workspace.workspacePath)?.branchName,
+  );
+  return listedBranch ?? workspace?.branchName;
+}

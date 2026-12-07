@@ -934,6 +934,7 @@ export class AgentSession {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.log.interruptFileChanges();
     this.stopLatch = STOP_LATCH_BUDGET;
     this.settleAll();
     // Already in the CLI child; the latch is what stops it running.
@@ -950,6 +951,7 @@ export class AgentSession {
     if (this.closed) return;
     this.planUsage?.close();
     this.lifecycle.dispatch({ type: 'close' });
+    this.log.closeFileChanges();
     this.connectors?.close();
     this.connectorSignIn?.close();
     // Read before teardown: a turn streaming here is the one this close kills.
@@ -1014,13 +1016,12 @@ export class AgentSession {
         ...(wsl === undefined ? {} : { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => startWslAgent('claude', options.args, this.cwd, { env: options.env, signal: options.signal }) }),
         // REPLACES the child env, no merge with `process.env`; `pinClaudeConfigDir` keeps a driven run's store scratch, not its login.
         env: claudeChildSdkEnv(),
-        // Verbatim, no alias table. An explicit `model` OVERRIDES the one a resume restores; with no choice, `'default'` moves a resume off the model it was started on, which an SDK bump retires (ONL-2435).
+        model: this.model ?? DEFAULT_MODEL,
         ...(resume === undefined
           ? {
-              model: this.model ?? DEFAULT_MODEL,
               ...(this.opts.sessionId === undefined ? {} : { sessionId: this.opts.sessionId }),
             }
-          : { resume, model: this.model ?? 'default' }),
+          : { resume }),
         // Required for token-level deltas.
         includePartialMessages: true,
         // A classifier, not a bypass: under `bypassPermissions` the SDK approves everything before `canUseTool` is reached, which is why the destructive gate rides the hook instead (ONL-2190).
