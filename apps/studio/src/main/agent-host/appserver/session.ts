@@ -21,7 +21,7 @@ import type {
   ToolStatus,
   WelcomeProject,
 } from '@studio/events';
-import { asksQuestion, modelSelectionFor, pickedModel, resolveDefaultModel, selectedModel, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import { asksQuestion, modelSelectionFor, pickedModel, resolveDefaultModel } from '@studio/events';
 import { QUESTION_TOOL } from '../reduce.js';
 import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
@@ -575,8 +575,7 @@ export class AppServerSession implements AgentBackend {
 
   async setModel(model: string): Promise<ModelPick> {
     if (this.closed) return { accepted: false };
-    if (model === PROVIDER_DEFAULT_MODEL && this.defaultModel === undefined) return { accepted: false };
-    this.modelSelection = modelSelectionFor(model, this.defaultModel);
+    this.modelSelection = { kind: 'picked', model };
     this.log.push({ type: 'session.settings', modelSelection: this.modelSelection });
     return Promise.resolve({ accepted: true });
   }
@@ -890,11 +889,11 @@ export class AppServerSession implements AgentBackend {
     }
   }
 
-  private publishThreadSettings(thread: ThreadResponse | undefined, owner: ModelSelection, freshThread: boolean): void {
+  private publishThreadSettings(thread: ThreadResponse | undefined, owner: ModelSelection): void {
     if (thread === undefined || this.closed) return;
     const model = thread.model;
     const effort = thread.reasoningEffort;
-    const modelSelection = model !== undefined && this.modelSelection === owner && (owner.kind === 'picked' || (freshThread && this.defaultModel === undefined))
+    const modelSelection = model !== undefined && this.modelSelection === owner
       ? modelSelectionFor(pickedModel(owner), model)
       : undefined;
     if (modelSelection === undefined && effort === undefined) return;
@@ -1096,6 +1095,7 @@ export class AppServerSession implements AgentBackend {
       ...(this.opts.starter === undefined ? {} : { starter: this.opts.starter }),
     });
 
+    const model = pickedModel(this.modelSelection) ?? this.defaultModel;
     const params = {
       cwd: this.cwd,
       // Kebab-case here; the per-turn `sandboxPolicy` in `run()` is camel-case.
@@ -1107,7 +1107,7 @@ export class AppServerSession implements AgentBackend {
       ...(briefingText === undefined ? {} : { developerInstructions: briefingText }),
       // Thread-level only; a resume cannot change the set.
       ...(toolSpecs.length === 0 ? {} : { dynamicTools: toolSpecs }),
-      ...(selectedModel(this.modelSelection) === undefined ? {} : { model: selectedModel(this.modelSelection) }),
+      ...(model === undefined ? {} : { model }),
     };
 
     const modelOwner = this.modelSelection;
@@ -1145,7 +1145,7 @@ export class AppServerSession implements AgentBackend {
 
     const path = thread?.thread?.path;
     if (typeof path === 'string' && path !== '') this.savedAt = path;
-    this.publishThreadSettings(thread, modelOwner, !resumed);
+    this.publishThreadSettings(thread, modelOwner);
     // Published beside the backend that enforces it; one entry means the control has no choice to offer (ONL-2190).
     this.log.push({
       type: 'session.settings',
@@ -1374,11 +1374,6 @@ export class AppServerSession implements AgentBackend {
         this.discardPrompt(queuedMessageId);
         return;
       }
-      if (selectedModel(this.modelSelection) === undefined) {
-        this.reportError(t('chat.codex.defaultUnavailable'), 'model_error', false);
-        this.discardPrompt(queuedMessageId);
-        return;
-      }
       this.turn = createAppServerTurnState();
       const connectorContext = flagOn('connectors') ? this.connectorSignIn?.promptContext(text) : undefined;
       const { modelText, input } = prepareTurnInput(text, attachments, elements, [context, connectorContext].filter(Boolean).join('\n\n') || undefined, skills);
@@ -1387,13 +1382,14 @@ export class AppServerSession implements AgentBackend {
         method: 'turn/start',
         params: { promptChars: modelText.length, imageCount: attachments.length },
       });
+      const model = pickedModel(this.modelSelection) ?? this.defaultModel;
       const started = (await this.transport.request('turn/start', {
         threadId: this.threadId,
         input,
         // Without this the turn inherits a restricted policy and an agent-started dev server dies on EPERM (ONL-2069).
         sandboxPolicy: { type: 'dangerFullAccess' },
         // Sent every turn and omitted when unset: a null clears the thread's resolved value (ONL-2071).
-        ...(selectedModel(this.modelSelection) === undefined ? {} : { model: selectedModel(this.modelSelection) }),
+        ...(model === undefined ? {} : { model }),
         ...(this.effort === undefined ? {} : { effort: this.effort }),
       })) as { turn?: { id?: string } } | undefined;
       running = true;

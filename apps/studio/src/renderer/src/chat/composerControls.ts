@@ -65,10 +65,7 @@ export function composerControls(input: {
   setEffort: (level: EffortLevel | null) => void;
 }): ComposerControls {
   const isClaude = input.harness === 'claude';
-  const defaultModel = input.model !== undefined || input.models.length === 0
-    ? undefined
-    : resolveDefaultModel(input.harness, input.models);
-  const model = input.model ?? defaultModel?.resolved;
+  const model = input.model ?? resolveDefaultModel(input.harness, undefined)?.model;
   const effort = input.effort ?? (isClaude ? DEFAULT_EFFORT : undefined);
 
   const selectedModel = model === undefined ? undefined : findModelChoice(offeredModels(input.models), model);

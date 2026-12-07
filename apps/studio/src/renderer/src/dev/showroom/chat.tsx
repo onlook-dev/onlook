@@ -1083,20 +1083,6 @@ const codexErrors: Category = {
   id: 'codex-errors',
   title: 'ChatGPT — the rows a runtime change can put up (ONL-2925)',
   stories: [
-    ...(['default', 'hover'] as const).map((mode) => ({
-      id: `chat-codex-default-unavailable-${mode}`,
-      title: `the current default is unknown · ${mode}`,
-      render: () => (
-        <Focused selector={mode === 'hover' ? '[data-testid="chat-failure-line-lead"]' : undefined} hover={mode === 'hover'}>
-          <LivePanel
-            state={panelState([
-              { kind: 'user', id: 'default-prompt', text: 'Make the hero two columns.', delivery: 'discarded' },
-              { kind: 'error', id: 'default-error', message: t('chat.codex.defaultUnavailable'), code: 'model_error' },
-            ], false, 'steer')}
-          />
-        </Focused>
-      ),
-    })),
     {
       id: 'chat-codex-not-running',
       title: 'a prompt that never reached ChatGPT',

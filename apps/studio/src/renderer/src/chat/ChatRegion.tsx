@@ -545,7 +545,6 @@ export function ChatRegion(): React.JSX.Element {
     [agent, harnessId, isStartingFresh],
   );
 
-  // Optimistic echo across the IPC round-trip; confirmed values win, so a silent SDK downgrade shows.
   const [pendingModel, dispatchModelChoice] = useReducer(reduceOptimisticModel, { kind: 'idle' });
   const modelSessionKey = JSON.stringify([workspacePath, session.announcedSessionId]);
   const modelSession = useMemo(() => ({ key: modelSessionKey }), [modelSessionKey]);

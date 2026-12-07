@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
-import { foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import { foldSessionState } from '@studio/events';
 import type { AgentConnection, ElementEvidence, ModelSelection, PromptOrigin, StudioEvent } from '@studio/events';
 import type { BackendState } from '../backend.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
@@ -2689,7 +2689,7 @@ describe('a codex model pick (ONL-2542)', () => {
     return written.data.byWorkspace[harnessKey(cwd, 'appserver')];
   };
 
-  test.each(['failed', 'empty', 'no default'])('refuses an automatic reset after a %s catalog and keeps the chosen wire model', async (catalog) => {
+  test.each(['failed', 'empty', 'no default'])('lets the provider choose on a reopened chat with a %s catalog and no runtime readback', async (catalog) => {
     const turnStarted = Promise.withResolvers<void>();
     const cwd = mkdtempSync(join(scratch, 'unknown-resumed-default-'));
     rememberAppServerThread(cwd, 'unknown-default-thread');
@@ -2698,21 +2698,26 @@ describe('a codex model pick (ONL-2542)', () => {
         if (catalog === 'failed') throw new Error('Catalog unavailable');
         return { data: catalog === 'empty' ? [] : [{ id: 'offered-model', isDefault: false }] };
       }
-      if (method === 'thread/resume') return { thread: { id: 'unknown-default-thread', cwd }, model: 'sticky-previous-model' };
+      if (method === 'thread/resume') return { thread: { id: 'unknown-default-thread', cwd } };
       if (method === 'turn/start') turnStarted.resolve();
       return HANDSHAKE(method);
     });
     const started = startingSession(wire, 'unknown-default', { cwd });
     await started.ready;
     expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default' });
-    expect(await started.session.setModel('chosen-model')).toEqual({ accepted: true });
-    const selections = ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
-    expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
-    expect(ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined)).toEqual(selections);
-    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'picked', model: 'chosen-model' });
-    expect(started.session.prompt('Keep using the chosen model.')).toBe(true);
+    expect(wire.sent.find(request => request.method === 'thread/resume')?.params).not.toHaveProperty('model');
+    expect(started.session.prompt('Let the provider choose.')).toBe(true);
     await turnStarted.promise;
-    expect(wire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'chosen-model' });
+    const turn = wire.sent.find(request => request.method === 'turn/start');
+    expect(turn).toBeDefined();
+    expect(turn?.params).toMatchObject({ threadId: 'unknown-default-thread' });
+    expect(turn?.params).not.toHaveProperty('model');
+    expect(wire.sent.filter(request => request.method === 'thread/resume')).toHaveLength(1);
+    expect(wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(ofType(started.emitted, 'session.error')).toHaveLength(0);
+    expect(ofType(started.emitted, 'message.delivery').some(event => event.outcome === 'discarded')).toBe(false);
+    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default' });
+    expect(rememberedThread(cwd)).not.toHaveProperty('model');
   });
 
   test.each(['failed', 'empty', 'no default'])('a fresh thread resolves automatic from its runtime with a %s catalog', async (catalog) => {
@@ -2736,8 +2741,9 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(rememberedThread(started.session.cwd)).not.toHaveProperty('model');
     expect(started.session.prompt('Use the freshly resolved default.')).toBe(true);
     await turnStarted.promise;
-    expect(wire.sent.find(sent => sent.method === 'turn/start')?.params).toMatchObject({ threadId: 'fresh-default-thread', model: 'fresh-provider-default' });
-    expect(ofType(started.emitted, 'session.error').some(event => event.message === t('chat.codex.defaultUnavailable'))).toBe(false);
+    expect(wire.sent.find(sent => sent.method === 'turn/start')?.params).toMatchObject({ threadId: 'fresh-default-thread' });
+    expect(wire.sent.find(sent => sent.method === 'turn/start')?.params).not.toHaveProperty('model');
+    expect(ofType(started.emitted, 'session.error')).toHaveLength(0);
     expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'fresh-provider-default' });
   });
 
@@ -2749,10 +2755,10 @@ describe('a codex model pick (ONL-2542)', () => {
       if (method === 'turn/start') turn.resolve();
       return HANDSHAKE(method);
     });
-    const first = startingSession(wire, 'reset-to-automatic', { model: 'chosen-model' });
+    const first = startingSession(wire, 'provider-default');
     await first.ready;
-    expect(rememberedThread(first.session.cwd)).toMatchObject({ model: 'chosen-model' });
-    expect(await first.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'current-default' });
+    expect(rememberedThread(first.session.cwd)).not.toHaveProperty('model');
     expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'current-default' });
     expect(first.session.prompt('Use the provider default.')).toBe(true);
     await turn.promise;
@@ -2772,29 +2778,31 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(rememberedThread(resumed.session.cwd)).not.toHaveProperty('model');
   });
 
-  test.each(['pick', 'automatic reset'])('a late thread start cannot overwrite a newer %s', async (choice) => {
+  test.each(['thread/start', 'thread/resume'])('a late %s cannot overwrite a newer pick, even when its value matches the original', async (threadMethod) => {
     const requested = Promise.withResolvers<void>();
     const response = Promise.withResolvers<unknown>();
     const wire = fakeWire(method => {
       if (method === 'model/list') return { data: [{ id: 'current-default', isDefault: true }] };
-      if (method === 'thread/start') {
+      if (method === threadMethod) {
         requested.resolve();
         return response.promise;
       }
       return HANDSHAKE(method);
     });
-    const started = startingSession(wire, 'late-model-response', { model: 'earlier-pick' });
+    const cwd = mkdtempSync(join(scratch, 'late-model-response-'));
+    if (threadMethod === 'thread/resume') rememberAppServerThread(cwd, 'late-model-thread');
+    const started = startingSession(wire, 'late-model-response', { cwd, model: 'earlier-pick' });
     await requested.promise;
-    expect(await started.session.setModel(choice === 'pick' ? 'newer-pick' : PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
-    const expected: ModelSelection = choice === 'pick'
-      ? { kind: 'picked', model: 'newer-pick' }
-      : { kind: 'default', resolved: 'current-default' };
+    expect(await started.session.setModel('newer-pick')).toEqual({ accepted: true });
+    expect(await started.session.setModel('earlier-pick')).toEqual({ accepted: true });
+    const expected: ModelSelection = { kind: 'picked', model: 'earlier-pick' };
+    const selections = ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
     response.resolve({ thread: { id: 'late-model-thread' }, model: 'stale-runtime-model' });
     await started.ready;
     expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
+    expect(ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined)).toEqual(selections);
     expect(ofType(started.emitted, 'session.settings').filter(event => event.modelSelection !== undefined).at(-1)?.modelSelection).toEqual(expected);
-    if (choice === 'pick') expect(rememberedThread(started.session.cwd)).toMatchObject({ model: 'newer-pick' });
-    else expect(rememberedThread(started.session.cwd)).not.toHaveProperty('model');
+    expect(rememberedThread(started.session.cwd)).toMatchObject({ model: 'earlier-pick' });
   });
 
   test.each([
@@ -2806,7 +2814,6 @@ describe('a codex model pick (ONL-2542)', () => {
     ['picked', 'no default', 'saved-pick'],
   ] as const)('restores %s intent with a current %s catalog instead of historical resolution', async (_intent, catalogStatus, model) => {
     const turnRequested = Promise.withResolvers<void>();
-    const defaultUnavailable = Promise.withResolvers<void>();
     const cwd = mkdtempSync(join(scratch, 'model-replay-'));
     rememberAppServerThread(cwd, 'historical-thread');
     const base = { sessionId: 'historical', cwd, ts: 1 };
@@ -2831,14 +2838,12 @@ describe('a codex model pick (ONL-2542)', () => {
       cwd,
       model,
       restoredEvents,
-      onEvent: event => {
-        if (event.type === 'session.error' && event.message === t('chat.codex.defaultUnavailable')) defaultUnavailable.resolve();
-      },
     });
     const expected: ModelSelection = model === undefined ? { kind: 'default' } : { kind: 'picked', model };
     expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
     await started.ready;
-    expect(foldSessionState(started.emitted).modelSelection).toEqual(expected);
+    const resolved: ModelSelection = model === undefined ? { kind: 'default', resolved: 'resumed-runtime-model' } : expected;
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(resolved);
     expect(foldSessionState(started.emitted).models.map(choice => choice.value)).toEqual(catalogStatus === 'no default' ? ['offered-model'] : []);
     expect(foldSessionState(started.emitted)).not.toHaveProperty('model');
     const resume = wire.sent.find(request => request.method === 'thread/resume');
@@ -2850,31 +2855,26 @@ describe('a codex model pick (ONL-2542)', () => {
       expect(resume?.params).toMatchObject({ model });
       expect(rememberedThread(cwd)).toMatchObject({ model });
     }
-    const promptText = 'Continue without adopting the sticky read-back as a default.';
+    const promptText = 'Continue with the current model intent.';
     expect(started.session.prompt(promptText)).toBe(true);
     const prompt = ofType(started.emitted, 'message.user').at(-1);
     expect(prompt).toMatchObject({ text: promptText, origin: 'user' });
-    if (model === undefined) {
-      await defaultUnavailable.promise;
-      expect(ofType(started.emitted, 'session.error').at(-1)).toMatchObject({ message: t('chat.codex.defaultUnavailable'), code: 'model_error' });
-      expect(ofType(started.emitted, 'message.delivery')).toContainEqual(expect.objectContaining({ messageId: idOf(prompt), outcome: 'discarded' }));
-      expect(wire.sent.some(request => request.method === 'turn/start')).toBe(false);
-      expect(started.session.isTurnLive).toBe(false);
-      expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'default' });
-      expect(rememberedThread(cwd)).not.toHaveProperty('model');
-      expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
-      expect(await started.session.setModel('recovery-pick')).toEqual({ accepted: true });
-      expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
-      expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'picked', model: 'recovery-pick' });
-      expect(started.session.prompt('Continue with the model I chose.')).toBe(true);
-    }
     await turnRequested.promise;
     const turn = wire.sent.find(request => request.method === 'turn/start');
     expect(turn).toBeDefined();
-    expect(turn?.params).toMatchObject({ threadId: 'historical-thread', model: model ?? 'recovery-pick' });
+    expect(turn?.params).toMatchObject({ threadId: 'historical-thread' });
+    if (model === undefined) {
+      expect(turn?.params).not.toHaveProperty('model');
+      expect(rememberedThread(cwd)).not.toHaveProperty('model');
+    } else {
+      expect(turn?.params).toMatchObject({ model });
+      expect(rememberedThread(cwd)).toMatchObject({ model });
+    }
+    expect(ofType(started.emitted, 'session.error')).toHaveLength(0);
+    expect(ofType(started.emitted, 'message.delivery')).not.toContainEqual(expect.objectContaining({ messageId: idOf(prompt), outcome: 'discarded' }));
     expect(wire.sent.filter(request => request.method === 'thread/resume')).toHaveLength(1);
     expect(wire.sent.some(request => request.method === 'thread/start')).toBe(false);
-    expect(foldSessionState(started.emitted).modelSelection).toEqual({ kind: 'picked', model: model ?? 'recovery-pick' });
+    expect(foldSessionState(started.emitted).modelSelection).toEqual(resolved);
   });
 
   test('refuses model changes after close without publishing a selection', async () => {
@@ -2884,7 +2884,6 @@ describe('a codex model pick (ONL-2542)', () => {
     const selection = foldSessionState(started.emitted).modelSelection;
     const count = started.emitted.length;
     expect(await started.session.setModel('chosen-model')).toEqual({ accepted: false });
-    expect(await started.session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
     expect(started.emitted).toHaveLength(count);
     expect(foldSessionState(started.emitted).modelSelection).toEqual(selection);
   });
@@ -2933,6 +2932,7 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(foldSessionState(first.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.1-sol' });
     expect(rememberedThread(first.session.cwd)).not.toHaveProperty('model');
     await first.session.close();
+    const nextTurn = Promise.withResolvers<void>();
     const next = await openedSession((method, params) => {
       if (method === 'model/list') return { data: [
         { id: 'gpt-6.2-sol' },
@@ -2941,15 +2941,20 @@ describe('a codex model pick (ONL-2542)', () => {
       ] };
       if (method === 'thread/resume') return { thread: { id: 'previous-thread' }, model: 'gpt-6.1-sol' };
       if (method === 'thread/start') return { thread: { id: 'next-thread' }, model: (params as { model: string }).model };
+      if (method === 'turn/start') nextTurn.resolve();
       return HANDSHAKE(method);
     }, { cwd: first.session.cwd });
-    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.2-sol' });
+    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.1-sol' });
     expect(next.wire.sent.find((request) => request.method === 'thread/resume')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
     expect(next.wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+    expect(next.session.prompt('Use the newest offered Sol.')).toBe(true);
+    await nextTurn.promise;
+    expect(next.wire.sent.find(request => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
+    expect(foldSessionState(next.emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.1-sol' });
     expect(rememberedThread(next.session.cwd)).not.toHaveProperty('model');
   });
 
-  test.each(['astra', 'terra'])('uses the newest offered Sol instead of provider-default %s on start, reset and turn', async (provider) => {
+  test.each(['astra', 'terra'])('requests the newest offered Sol instead of provider-default %s while displaying the runtime readback', async (provider) => {
     const turn = Promise.withResolvers<void>();
     const wire = fakeWire((method) => {
       if (method === 'model/list') return {
@@ -2967,7 +2972,7 @@ describe('a codex model pick (ONL-2542)', () => {
     await ready;
     expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
     expect(foldSessionState(emitted)).toMatchObject({
-      modelSelection: { kind: 'default', resolved: 'gpt-6.2-sol' },
+      modelSelection: { kind: 'default', resolved: `gpt-6.2-${provider}` },
       models: [
         { value: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol' },
         { value: `gpt-6.2-${provider}`, displayName: `GPT-6.2 ${provider}` },
@@ -2975,9 +2980,6 @@ describe('a codex model pick (ONL-2542)', () => {
       ],
     });
     expect(rememberedThread(session.cwd)).not.toHaveProperty('model');
-    expect(await session.setModel(`gpt-6.2-${provider}`)).toEqual({ accepted: true });
-    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
-    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.2-sol' });
     expect(session.prompt('Update the heading.')).toBe(true);
     await turn.promise;
     expect(wire.sent.find((request) => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });

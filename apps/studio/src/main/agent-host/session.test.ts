@@ -135,7 +135,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { inputReady?: Promise<void>; interruptHangs?: boolean; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -145,6 +145,7 @@ function fakeSdk(
   let connectorReads = 0;
   const authenticated: string[] = [];
   const sent: SDKUserMessage[] = [];
+  const firstPrompt = Promise.withResolvers<SDKUserMessage>();
   let canUseTool: CanUseTool | undefined;
   let permissions: { ask?: string[]; deny?: string[]; allow?: string[] } | undefined;
   let preToolUse: PreToolUse | undefined;
@@ -181,7 +182,11 @@ function fakeSdk(
     studioServer = args.options.mcpServers?.[STUDIO_MCP_SERVER];
     allowedTools = args.options.allowedTools ?? [];
     void (async () => {
-      for await (const message of args.prompt) sent.push(message);
+      if (options.inputReady !== undefined) await options.inputReady;
+      for await (const message of args.prompt) {
+        sent.push(message);
+        firstPrompt.resolve(message);
+      }
     })().catch((error: unknown) => {
       failure = String(error);
       wake?.();
@@ -268,6 +273,7 @@ function fakeSdk(
       return interrupts;
     },
     sent,
+    firstPrompt: firstPrompt.promise,
     canUseTool: (...args: Parameters<CanUseTool>) => {
       if (canUseTool === undefined) throw new Error('query() has not been called');
       return canUseTool(...args);
@@ -470,6 +476,7 @@ it('security preserves project conventions and selected skill text while excludi
 
 function makeSession(
   options: {
+    inputReady?: Promise<void>;
     interruptHangs?: boolean;
     models?: unknown[] | Promise<unknown[]>;
     permissionMode?: PermissionMode;
@@ -982,6 +989,66 @@ describe('a classified wire failure names its runtime (ONL-2247)', () => {
 });
 
 describe('Stop means stop (ONL-2180)', () => {
+  it('settles an unhanded first prompt without interrupting the idle SDK, then starts a clean turn', async () => {
+    const inputReady = Promise.withResolvers<void>();
+    const completed = Promise.withResolvers<void>();
+    const { sdk, session, emitted, states, turns } = open({
+      inputReady: inputReady.promise,
+      models: Promise.withResolvers<unknown[]>().promise,
+      onEvent: (event) => {
+        if (event.type === 'turn.ended' && event.stopReason === 'success') completed.resolve();
+      },
+    });
+    expect(session.prompt('Cancel before handoff')).toBe(true);
+    const stopped = session.interrupt();
+    expect(sdk.interrupts).toBe(0);
+    expect(sdk.sent).toHaveLength(0);
+    expect(session.isTurnLive).toBe(false);
+    expect(states.at(-1)).toMatchObject({ isStreaming: false, isTurnLive: false });
+    expect(ofType(emitted, 'turn.ended')).toMatchObject([{ stopReason: 'interrupted', isError: false }]);
+    expect(turns).toHaveLength(1);
+    expect(ofType(emitted, 'message.delivery')).toMatchObject([{ outcome: 'discarded' }]);
+    await stopped;
+
+    inputReady.resolve();
+    expect(session.prompt('Start a clean turn')).toBe(true);
+    expect(JSON.stringify(await sdk.firstPrompt)).toContain('Start a clean turn');
+    expect(sdk.sent).toHaveLength(1);
+    expect(JSON.stringify(sdk.sent)).not.toContain('Cancel before handoff');
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await completed.promise;
+    expect(ofType(emitted, 'turn.started')).toHaveLength(2);
+    expect(ofType(emitted, 'turn.ended').map((event) => event.stopReason)).toEqual(['interrupted', 'success']);
+    expect(turns.map((turn) => turn.stopReason)).toEqual(['interrupted', 'success']);
+    expect(session.isTurnLive).toBe(false);
+    expect(states.at(-1)).toMatchObject({ isStreaming: false, isTurnLive: false });
+    expect(sdk.interrupts).toBe(0);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+  });
+
+  it('keeps a handed-off turn result-driven when Stop discards a queued steer', async () => {
+    const completed = Promise.withResolvers<void>();
+    const { sdk, session, emitted } = open({
+      onEvent: (event) => { if (event.type === 'turn.ended') completed.resolve(); },
+    });
+    session.prompt('Hand this request to the SDK');
+    await sdk.firstPrompt;
+    session.prompt('Discard this queued steer');
+    const stopped = session.interrupt();
+    expect(sdk.interrupts).toBe(1);
+    expect(sdk.sent).toHaveLength(1);
+    expect(session.isTurnLive).toBe(true);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+    await stopped;
+    expect(session.isStreaming).toBe(false);
+    expect(session.isTurnLive).toBe(true);
+    sdk.push(RESULT_ABORTED);
+    await completed.promise;
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toMatchObject([{ stopReason: 'interrupted', isError: false }]);
+    expect(ofType(emitted, 'message.delivery')).toMatchObject([{ outcome: 'discarded' }]);
+  });
+
   it('discards the undelivered row, then kills the turn the CLI restarts — bounded, until the next prompt', async () => {
     const { sdk, session, emitted, states, turns } = open();
     session.prompt('first');
@@ -2170,28 +2237,31 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-opus-6' });
   });
 
-  it('applies the account fallback before delivering an early prompt when Opus is not offered', async () => {
+  it('sends immediately and applies a discovered account fallback without gating later prompts', async () => {
     const catalog = Promise.withResolvers<unknown[]>();
     const fallback = Promise.withResolvers<void>();
     const calls: string[] = [];
     const { session, sdk, emitted } = open({ models: catalog.promise, modelChange: model => { calls.push(model); return fallback.promise; } });
     session.prompt('Describe the layout');
     await drain();
-    expect(sdk.sent).toHaveLength(0);
+    expect(sdk.sent).toHaveLength(1);
     catalog.resolve([
       { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
       { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
     ]);
     await drain();
     expect(calls).toEqual(['claude-sonnet-5']);
-    expect(sdk.sent).toHaveLength(0);
+    expect(sdk.sent).toHaveLength(1);
+    session.prompt('Another request');
+    await drain();
+    expect(sdk.sent).toHaveLength(2);
     fallback.resolve();
     await drain();
-    expect(sdk.sent).toHaveLength(1);
+    expect(sdk.sent).toHaveLength(2);
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
   });
 
-  it.each(['close', 'pick', 'refusal'])('settles a pending account fallback on %s without delivering on the wrong model', async (event) => {
+  it.each(['close', 'pick', 'refusal'])('settles a pending account fallback on %s without affecting prompt delivery', async (event) => {
     const fallback = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
     const { session, sdk, emitted } = open({
@@ -2207,49 +2277,44 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     });
     session.prompt('Describe the layout');
     await started.promise;
-    expect(sdk.sent).toHaveLength(0);
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
     if (event === 'close') { sdk.end(); await session.close(); }
     if (event === 'pick') expect(await session.setModel('sonnet')).toEqual({ accepted: true });
     if (event === 'refusal') fallback.reject(new Error('Model unavailable'));
     else fallback.resolve();
     await drain();
-    expect(sdk.sent).toHaveLength(event === 'pick' ? 1 : 0);
+    expect(sdk.sent).toHaveLength(1);
     if (event === 'pick') expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
-    if (event === 'refusal') expect(ofType(emitted, 'session.error')).toHaveLength(1);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
   });
 
-  it.each(['catalog', 'fallback'])('Stop discards a local prompt while %s is pending and a new prompt can continue', async (pendingPhase) => {
+  it('hands off the first prompt even when the model list never resolves', async () => {
     const catalog = Promise.withResolvers<unknown[]>();
-    const fallback = Promise.withResolvers<void>();
-    const started = Promise.withResolvers<void>();
-    const { session, sdk, emitted, states, turns } = open({ interruptHangs: true, models: catalog.promise, modelChange: () => { started.resolve(); return fallback.promise; } });
-    session.prompt('Cancelled request');
-    const models = [
-      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
-      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
-    ];
-    if (pendingPhase === 'fallback') { catalog.resolve(models); await started.promise; }
-    const stopped = session.interrupt();
-    expect(sdk.interrupts).toBe(0);
-    expect(ofType(emitted, 'turn.ended')).toMatchObject([{ stopReason: 'interrupted', isError: false }]);
-    expect(session.isTurnLive).toBe(false);
-    expect(states.at(-1)).toMatchObject({ isStreaming: false, isTurnLive: false });
-    expect(turns).toHaveLength(1);
-    expect(ofType(emitted, 'message.delivery')).toMatchObject([{ outcome: 'discarded' }]);
-    session.prompt('New request');
-    await stopped;
-    expect(session.isTurnLive).toBe(true);
-    expect(states.at(-1)).toMatchObject({ isStreaming: true, isTurnLive: true });
-    catalog.resolve(models);
-    fallback.resolve();
+    const { session, sdk, emitted } = open({ models: catalog.promise });
+    expect(session.prompt('First request')).toBe(true);
     await drain();
     expect(sdk.sent).toHaveLength(1);
-    expect(JSON.stringify(sdk.sent[0])).toContain('New request');
-    expect(JSON.stringify(sdk.sent)).not.toContain('Cancelled request');
+    expect(JSON.stringify(sdk.sent[0])).toContain('First request');
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(ofType(emitted, 'message.delivery')).toHaveLength(0);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
     sdk.push(INIT, MESSAGE_START(), RESULT_OK);
     await drain();
     expect(ofType(emitted, 'turn.ended').at(-1)).toMatchObject({ stopReason: 'success', isError: false });
-    expect(turns.at(-1)).toMatchObject({ stopReason: 'success' });
+  });
+
+  it('does not fail or drop prompts when model discovery fails', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, sdk, emitted } = open({ models: catalog.promise });
+    session.prompt('First request');
+    await drain();
+    catalog.reject(new Error('Catalog unavailable'));
+    session.prompt('Another request');
+    await drain();
+    expect(sdk.sent).toHaveLength(2);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(ofType(emitted, 'message.delivery').filter(event => event.outcome === 'discarded')).toHaveLength(0);
   });
 
   it.each(['success', 'refusal'])('a newer pending manual pick survives an automatic fallback %s', async (outcome) => {
@@ -2274,7 +2339,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     else fallback.resolve();
     await drain();
     expect(ofType(emitted, 'session.error')).toHaveLength(0);
-    expect(sdk.sent).toHaveLength(0);
+    expect(sdk.sent).toHaveLength(1);
     picked.resolve();
     expect(await accepted).toEqual({ accepted: true });
     await drain();
@@ -2283,7 +2348,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     expect(ofType(emitted, 'session.error')).toHaveLength(0);
   });
 
-  it('keeps offered models available after an automatic fallback refusal and recovers with a pick', async () => {
+  it('keeps sending and leaves offered models selectable after an automatic fallback refusal', async () => {
     const { session, sdk, emitted } = open({
       models: [
         { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
@@ -2298,19 +2363,18 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     const state = foldSessionState(emitted);
     expect(state.modelSelection).toEqual({ kind: 'default' });
     expect(state.models).toMatchObject([{ value: 'sonnet' }]);
-    expect(ofType(emitted, 'session.error')).toHaveLength(1);
-    expect(sdk.sent).toHaveLength(0);
-    sdk.recover();
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(sdk.sent).toHaveLength(1);
     expect(await session.setModel('sonnet')).toEqual({ accepted: true });
     expect(session.prompt('New request')).toBe(true);
     await drain();
-    expect(sdk.spawnModels).toEqual(['opus', 'sonnet']);
-    expect(sdk.sent).toHaveLength(1);
-    expect(JSON.stringify(sdk.sent[0])).toContain('New request');
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(sdk.sent).toHaveLength(2);
+    expect(JSON.stringify(sdk.sent[1])).toContain('New request');
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
   });
 
-  it.each(['automatic', 'picked'])('clears query-local defaults when reopening %s after a failure and a failed catalog', async (intent) => {
+  it.each(['automatic', 'picked'])('keeps the picker populated when reopening %s after a failure and a failed catalog', async (intent) => {
     const discovered = Promise.withResolvers<void>();
     const failed = Promise.withResolvers<void>();
     const failedCatalog = Promise.withResolvers<unknown[]>();
@@ -2337,11 +2401,11 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     expect(foldSessionState(emitted).modelSelection).toEqual(intent === 'picked'
       ? { kind: 'picked', model: 'sonnet' }
       : { kind: 'default' });
-    expect(foldSessionState(emitted).models).toEqual([]);
+    expect(foldSessionState(emitted).models).toHaveLength(1);
     failedCatalog.reject(new Error('Catalog unavailable'));
     expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
     expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
-    expect(foldSessionState(emitted).models).toEqual([]);
+    expect(foldSessionState(emitted).models).toHaveLength(1);
     expect(sdk.spawnModels).toEqual(['opus', intent === 'picked' ? 'sonnet' : 'opus']);
   });
 
@@ -2476,7 +2540,7 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     });
     await drain();
     const catalogs = ofType(emitted, 'session.settings').filter((e) => e.models !== undefined);
-    expect(catalogs.map((event) => event.models?.map((model) => model.value))).toEqual([[], ['opus[1m]', 'sonnet']]);
+    expect(catalogs.map((event) => event.models?.map((model) => model.value))).toEqual([['opus[1m]', 'sonnet']]);
   });
 });
 

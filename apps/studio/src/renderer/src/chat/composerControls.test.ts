@@ -64,9 +64,9 @@ function controls(over: {
 }
 
 describe('the defaults, before the SDK has said anything (ONL-1885)', () => {
-  it('names the agent and selects no model while its catalog is unknown', () => {
+  it('names Opus immediately while its catalog is unknown', () => {
     const { modelName, selectedModel, modelRows } = controls({ models: [], model: undefined });
-    expect(modelName).toBe(t('agent.name.claude'));
+    expect(modelName).toBe('Opus');
     expect(selectedModel).toBeUndefined();
     expect(modelRows).toEqual([]);
   });
@@ -84,7 +84,7 @@ describe('the defaults, before the SDK has said anything (ONL-1885)', () => {
 describe('a session that has not reported its model, per agent (ONL-2920)', () => {
   it('keeps offered models selectable without naming an unresolved fallback as running', () => {
     const { modelName, selectedModel, modelRows, isDisabled } = controls({ models: [SONNET] });
-    expect(modelName).toBe(t('agent.name.claude'));
+    expect(modelName).toBe('Opus');
     expect(selectedModel).toBeUndefined();
     expect(isDisabled).toBe(false);
     expect(modelRows.map(row => row.value)).toEqual(['sonnet']);
@@ -96,10 +96,10 @@ describe('a session that has not reported its model, per agent (ONL-2920)', () =
     expect(combinedLabel).toBe(t('agent.name.codex'));
   });
 
-  it('a Claude session names its agent and default effort', () => {
+  it('a Claude session names Opus and default effort before discovery', () => {
     const { combinedLabel } = controls({ harness: 'claude', models: [], model: undefined });
     expect(combinedLabel).toBe(
-      t('chat.composer.modelEffort', { model: t('agent.name.claude'), effort: effortLabel(DEFAULT_EFFORT) }),
+      t('chat.composer.modelEffort', { model: 'Opus', effort: effortLabel(DEFAULT_EFFORT) }),
     );
   });
 });
@@ -210,16 +210,17 @@ describe('the Onlook default and SDK default row (ONL-2075)', () => {
     expect(modelRows.filter((row) => row.isSelected).map((row) => row.value)).toEqual(['opus']);
   });
 
-  it('falls back to the account Sonnet default when no Opus is offered', () => {
+  it('shows the session-resolved Sonnet fallback when no Opus is offered', () => {
     const { modelName, modelRows, selectedModel } = controls({
       models: [{ ...SDK_DEFAULT, resolvedModel: SONNET.resolvedModel }, SONNET],
+      model: SONNET.resolvedModel,
     });
     expect(selectedModel).toBe(SONNET);
     expect(modelName).toBe('Sonnet 4.6');
     expect(modelRows.filter((row) => row.isSelected).map((row) => row.value)).toEqual(['sonnet']);
   });
 
-  it('selects the newest numeric base Sol instead of the account Astra default', () => {
+  it('shows the session-resolved newest Sol instead of the account Astra default', () => {
     const newestSol: ModelChoice = { value: 'gpt-6.10-sol', displayName: 'GPT-6.10-Sol' };
     const alternatives: ModelChoice[] = [
       { value: 'gpt-6.9-sol', displayName: 'GPT-6.9-Sol' },
@@ -231,6 +232,7 @@ describe('the Onlook default and SDK default row (ONL-2075)', () => {
     const { modelName, modelRows, selectedModel } = controls({
       harness: 'codex',
       models: [{ ...SDK_DEFAULT, resolvedModel: 'gpt-99-astra' }, ...alternatives, newestSol],
+      model: newestSol.value,
     });
     expect(selectedModel).toBe(newestSol);
     expect(modelName).toBe('GPT 6.10 Sol');
@@ -256,10 +258,11 @@ describe('the Onlook default and SDK default row (ONL-2075)', () => {
     expect(modelRows.filter((row) => row.isSelected)).toEqual([]);
   });
 
-  it('falls back to the account Astra default only when no base Sol is offered', () => {
+  it('shows the session-resolved Astra fallback when no base Sol is offered', () => {
     const astra: ModelChoice = { value: 'gpt-6-astra', displayName: 'GPT-6-Astra' };
     const { selectedModel, modelRows } = controls({
       harness: 'codex',
+      model: astra.value,
       models: [
         { ...SDK_DEFAULT, resolvedModel: astra.value },
         astra,
