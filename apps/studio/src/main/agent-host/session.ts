@@ -6,6 +6,7 @@ import { startWslAgent } from './wsl.js';
 import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { t } from '@studio/i18n';
 import { claudeConnectors, ConnectorMonitor } from './connectors.js';
+import { ProjectConnectors } from './project-connectors.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
 import { recordConnectorActivity } from './connector-telemetry.js';
 import { claudeConnectorSignIn } from './claude-connector-sign-in.js';
@@ -316,6 +317,8 @@ export class AgentSession {
   private get turnOpen(): boolean { return this.lifecycle.turnOpen; }
   private get interrupting(): boolean { return this.lifecycle.interrupting; }
   private connectors?: ConnectorMonitor;
+  private projectConnectors?: ProjectConnectors;
+  private studioMcp?: ReturnType<typeof studioToolServer>;
   private connectorSignIn?: ConnectorSignIn;
   private savedAt: string | undefined;
   private retryEventsFrom = 0;
@@ -434,6 +437,8 @@ export class AgentSession {
         continue;
       }
       this.cliTurnOrigin = queued.origin;
+      await this.projectConnectors?.synchronize();
+      if (this.closed) return;
       // Split first: `resolveAttachments` drops every element id.
       const { images, files, skills, elements } = splitAttachments(queued.attachments);
       const selected = skills[0];
@@ -458,6 +463,7 @@ export class AgentSession {
   open(): void {
     if (this.closed || this.q) return;
     this.connectors?.close();
+    this.projectConnectors?.close();
     this.connectorSignIn?.close();
     this.start();
     this.log.push({ type: 'session.settings', connectors: null });
@@ -482,10 +488,19 @@ export class AgentSession {
   private monitorConnectors(): void {
     if (!flagOn('connectors')) return;
     const connectorQuery = this.q;
+    const studioMcp = this.studioMcp;
+    const projectConnectors = new ProjectConnectors(this.cwd, async (servers) => {
+      if (connectorQuery === undefined || studioMcp === undefined) throw new Error('Session not ready');
+      await connectorQuery.setMcpServers({ ...servers, [STUDIO_MCP_SERVER]: studioMcp });
+    });
+    this.projectConnectors = projectConnectors;
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
     this.connectors = new ConnectorMonitor(async () => {
       if (connectorQuery === undefined) throw new Error('Session not ready');
-      return claudeConnectors(await connectorQuery.mcpServerStatus());
+      await projectConnectors.synchronize();
+      const statuses = await connectorQuery.mcpServerStatus();
+      const projects = projectConnectors.inventory(claudeConnectors(statuses.map((server) => ({ ...server, source: undefined }))));
+      return [...claudeConnectors(statuses).filter((server) => !projects.some((project) => project.id === server.id)), ...projects];
     }, (connectors) => this.connectorSignIn?.update(connectors));
     void this.connectors.refresh();
   }
@@ -494,7 +509,12 @@ export class AgentSession {
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.start(provider) ?? false);
   }
 
-  actOnConnector(id: string): boolean {
+  actOnConnector(id: string, project?: import('@studio/events').ProjectConnectorApproval): boolean {
+    if (project !== undefined) {
+      const accepted = flagOn('connectors') && !this.closed && (this.projectConnectors?.approve(id, project) ?? false);
+      if (accepted) void this.connectors?.revalidate();
+      return accepted;
+    }
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
   }
 
@@ -945,6 +965,7 @@ export class AgentSession {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
     this.connectors?.close();
+    this.projectConnectors?.close();
     this.connectorSignIn?.close();
     // Read before teardown: a turn streaming here is the one this close kills.
     const wasStreaming = this.isStreaming;
@@ -1024,7 +1045,7 @@ export class AgentSession {
           SessionStart: [{ hooks: [this.sessionStart as never] }],
         },
         mcpServers: {
-          [STUDIO_MCP_SERVER]: studioToolServer({
+          [STUDIO_MCP_SERVER]: this.studioMcp = studioToolServer({
             ...(this.opts.placement === undefined ? {} : { placement: this.opts.placement }),
             ...(this.opts.projectSetup ? { projectSetup: this.opts.projectSetup } : {}),
             ...(this.opts.onSaveAttachment ? { onSaveAttachment: this.opts.onSaveAttachment } : {}),
@@ -1205,6 +1226,7 @@ export class AgentSession {
       }
     } finally {
       this.connectors?.close();
+      this.projectConnectors?.close();
       this.connectorSignIn?.close();
       if (!this.closed) this.log.push({ type: 'session.settings', connectors: { servers: [], unavailable: true } });
     }

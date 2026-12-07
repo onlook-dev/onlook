@@ -675,10 +675,11 @@ export function ChatRegion(): React.JSX.Element {
       log('chat').warn('connector command could not be sent');
     });
   }, []);
-  const actOnConnector = useCallback((id: string): void => {
+  const actOnConnector = useCallback((id: string, project?: import('@studio/events').ProjectConnectorApproval): void => {
+    if (project !== undefined) studio().telemetryEvent({ event: 'connector_action', properties: { action: project.enabled ? 'turn-on-project' : 'turn-off-project' } });
     const featured = session.state.connectors?.servers.find((server) => server.id === id)?.featured;
     if (featured !== undefined) studio().telemetryEvent({ event: 'connector_action', properties: { action: featured === 'figma' ? 'add-figma' : 'add-mobbin' } });
-    void studio().agentCommand({ type: 'connectors.act', id }).catch(() => { log('chat').warn('connector command could not be sent'); });
+    void studio().agentCommand({ type: 'connectors.act', id, ...(project === undefined ? {} : { project }) }).catch(() => { log('chat').warn('connector command could not be sent'); });
   }, [session.state.connectors]);
 
   const composerSlots = useMemo<ComposerSlots>(

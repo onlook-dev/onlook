@@ -28,8 +28,9 @@ it('replayed connector controls use only a loopback fixture and preserve the SDK
     const replay = replayedQuery(path)({ prompt: silent() }) as ReturnType<ReturnType<typeof replayedQuery>> & { mcpAuthenticate(name: string): Promise<{ requiresUserAction: boolean }> };
     expect(await replay.mcpServerStatus()).toEqual([{ name: 'mobbin', status: 'needs-auth' }]);
     await replay.reloadPlugins();
+    await replay.setMcpServers({ palette: { command: 'node', args: ['palette-server.js'] } });
     expect(await replay.mcpAuthenticate('mobbin')).toMatchObject({ requiresUserAction: true });
-    expect(calls).toEqual(['mcpServerStatus', 'reloadPlugins', 'mcpAuthenticate']);
+    expect(calls).toEqual(['mcpServerStatus', 'reloadPlugins', 'setMcpServers', 'mcpAuthenticate']);
     writeFileSync(path, JSON.stringify({ type: 'replay.controls', url: 'https://provider.test' }));
     expect(() => replayedQuery(path)({ prompt: silent() })).toThrow('loopback');
   } finally { await server.stop(true); }

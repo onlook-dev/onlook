@@ -15,6 +15,35 @@ function spoken(node: Element | null | undefined): string | undefined {
 }
 
 describe('connectors menu', () => {
+  it('shows the exact project command and sends the displayed definition with an explicit enable action', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const calls: unknown[] = [];
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'shown-definition', definition: '"node" "palette-server.js" "--theme=violet"', enabled: false, supported: true } };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} />));
+      expect(container.querySelector('[data-testid="chat-project-connector-definition"]')?.textContent).toBe(server.project.definition);
+      const button = container.querySelector<HTMLButtonElement>('.chat-project-connector-toggle')!;
+      expect(button.textContent).toBe('Turn on');
+      await act(async () => button.click());
+      expect(calls).toEqual([{ id: server.id, approval: { fingerprint: 'shown-definition', enabled: true } }]);
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [{ ...server, state: 'connected', project: { ...server.project, enabled: true } }] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} />));
+      expect(button.textContent).toBe('Turn off');
+      await act(async () => button.click());
+      expect(calls.at(-1)).toEqual({ id: server.id, approval: { fingerprint: 'shown-definition', enabled: false } });
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('explains the ChatGPT project-tools limit without offering approval or hiding existing connectors', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'existing', name: 'Existing tools', state: 'connected' }, { id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'shown', definition: 'https://tools.example.test/mcp', supported: false, enabled: false } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      expect(container.textContent).toContain('Use Claude to turn on project tools.');
+      expect(container.textContent).toContain('Existing tools');
+      expect(container.querySelector('.chat-project-connector-toggle')).toBeNull();
+    } finally { await act(async () => root.unmount()); }
+  });
   it('keeps account-managed sign-in actionable with supporting-size status and a readable external arrow', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);

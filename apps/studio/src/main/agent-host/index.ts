@@ -1188,7 +1188,7 @@ export class AgentHost {
       }
       case 'connectors.act':
         if (!flagOn('connectors') || typeof command.id !== 'string') return { accepted: false };
-        return { accepted: session?.actOnConnector?.(command.id) ?? false };
+        return { accepted: session?.actOnConnector?.(command.id, command.project) ?? false };
       case 'connectors.add':
         if (!flagOn('connectors') || (command.provider !== 'figma' && command.provider !== 'mobbin')) return { accepted: false };
         return { accepted: session?.addConnector?.(command.provider) ?? false };

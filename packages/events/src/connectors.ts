@@ -1,6 +1,11 @@
 export type ConnectorState = 'connected' | 'starting' | 'needs-sign-in' | 'failed' | 'off' | 'adding' | 'awaiting-sign-in' | 'sign-in-failed';
 export type FeaturedConnector = 'figma' | 'mobbin';
 
+export interface ProjectConnectorApproval {
+  fingerprint: string;
+  enabled: boolean;
+}
+
 export interface AgentConnector {
   id: string;
   name: string;
@@ -8,6 +13,7 @@ export interface AgentConnector {
   featured?: FeaturedConnector;
   error?: string;
   managedExternally?: boolean;
+  project?: ProjectConnectorApproval & { definition: string; supported: boolean };
 }
 
 export interface ConnectorInventory {

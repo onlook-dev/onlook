@@ -7,7 +7,7 @@ import { CheckIcon, ForwardIcon, OpenExternalIcon } from '../../icons/glyphs.js'
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useListFocus } from '@astryxdesign/core/hooks';
 import { ShimmerText } from '@studio/chat-ui';
-import { connectorRowAction, type AgentConnector, type ConnectorInventory, type ConnectorState, type FeaturedConnector, type HarnessId } from '@studio/events';
+import { connectorRowAction, type AgentConnector, type ConnectorInventory, type ConnectorState, type FeaturedConnector, type HarnessId, type ProjectConnectorApproval } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import { MENU_PANEL } from '../../menu/surface.js';
 import { MenuHeading } from '../../menu/composerMenuRow.js';
@@ -74,7 +74,7 @@ function Handoff({ server }: { server?: AgentConnector }): React.JSX.Element | n
   return <div role="status" data-testid="chat-connectors-handoff" style={{ ...DETAIL_TEXT, margin: '0 var(--spacing-2) var(--spacing-1-5)', color: GRAY }}>{t('chat.connectors.handoff', { connector: rowName(server) })}</div>;
 }
 
-export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDismiss, maxHeight, defaultExpanded = false }: { agent: HarnessId; inventory?: ConnectorInventory; recentIds?: ReadonlySet<string>; onAdd: (featured: FeaturedConnector) => void; onAct: (id: string) => void; onDismiss?: () => void; maxHeight?: number; defaultExpanded?: boolean }): React.JSX.Element {
+export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDismiss, maxHeight, defaultExpanded = false }: { agent: HarnessId; inventory?: ConnectorInventory; recentIds?: ReadonlySet<string>; onAdd: (featured: FeaturedConnector) => void; onAct: (id: string, project?: ProjectConnectorApproval) => void; onDismiss?: () => void; maxHeight?: number; defaultExpanded?: boolean }): React.JSX.Element {
   const [expanded, setExpanded] = useState(defaultExpanded);
   /* The list grows the menu upward, so rows slide under a pointer that never moved; they take no hover until it does. */
   const [shifted, setShifted] = useState(false);
@@ -137,7 +137,12 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
           data-state={server.state}
           data-recent={recent ? 'true' : undefined}
           style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }}
-        /><Handoff server={server} /></Fragment>;
+        />{server.project !== undefined && <div className="chat-project-connector" data-testid="chat-project-connector">
+          <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.source')}</span>
+          <code data-testid="chat-project-connector-definition" style={{ ...DETAIL_TEXT, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--color-on-dark)' }}>{server.project.definition}</code>
+          {server.project.supported && !server.project.enabled && <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.approval')}</span>}
+          {server.project.supported ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: server.project!.fingerprint, enabled: !server.project!.enabled })}>{t(server.project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button> : <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t(agent === 'codex' ? 'chat.connectors.project.claudeOnly' : 'chat.connectors.project.unsupported')}</span>}
+        </div>}<Handoff server={server} /></Fragment>;
       })}</div>}
     </div>
   );

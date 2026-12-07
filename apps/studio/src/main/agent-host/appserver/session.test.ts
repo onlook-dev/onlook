@@ -358,6 +358,22 @@ describe('warm connector inventory', () => {
     expect(reads).toBe(2);
     expect(foldSessionState(emitted).connectors?.servers).toEqual([]);
   });
+  it('lists project servers as unsupported and off without writing them to Codex configuration', async () => {
+    const cwd = mkdtempSync(join(scratch, 'project-connectors-cwd-'));
+    writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }));
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: 'existing', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'project-connectors-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => foldSessionState(emitted).connectors?.servers.length === 2);
+    const inventory = foldSessionState(emitted).connectors!;
+    expect(inventory.servers[0]).toMatchObject({ name: 'existing', state: 'connected' });
+    const project = inventory.servers[1]!;
+    expect(project).toMatchObject({ name: 'palette', state: 'off', project: { enabled: false, supported: false } });
+    expect(session.actOnConnector(project.id, { ...project.project!, enabled: true })).toBe(false);
+    expect(wire.sent.some((item) => item.method === 'config/batchWrite' || item.method === 'config/value/write')).toBe(false);
+  });
   it('uses the active thread for every page and publishes before a prompt', async () => {
     const cwd = mkdtempSync(join(scratch, 'connectors-cwd-'));
     const wire = fakeWire((method, params) => {

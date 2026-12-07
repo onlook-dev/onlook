@@ -296,6 +296,7 @@ export function replayedQuery(path: string, run: ReplayRun = {}): typeof query {
       setMcpPermissionModeOverride: () => Promise.resolve(),
       supportedModels: () => Promise.resolve([]),
       ...(controls === undefined ? {} : {
+        setMcpServers: (servers: Record<string, McpServerConfig>) => control('setMcpServers', { servers: Object.fromEntries(Object.entries(servers).filter(([, config]) => config.type !== 'sdk')) }),
         mcpServerStatus: () => control('mcpServerStatus'),
         reloadPlugins: () => control('reloadPlugins'),
         mcpAuthenticate: (name: string) => control('mcpAuthenticate', { name }),

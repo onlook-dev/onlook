@@ -22,3 +22,35 @@
 .chat-connectors-fading[data-overflows='true'] { mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
 /* No transition: a fade here would read as the hover lag just removed (ONL-3181). */
 .chat-connector-row[data-recent='true'] { background-color: var(--color-background-green); }
+.chat-project-connector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-1);
+  padding: 0 var(--spacing-2) var(--spacing-2);
+}
+
+.chat-project-connector-toggle {
+  align-self: flex-start;
+  border: 0;
+  border-radius: var(--radius-container);
+  padding: var(--spacing-1) var(--spacing-2);
+  background: var(--color-overlay-hover);
+  color: var(--color-on-dark);
+  font: inherit;
+  cursor: pointer;
+}
+
+.chat-project-connector-toggle:hover,
+.chat-project-connector-toggle[data-project-hover] {
+  background: var(--color-overlay-pressed);
+}
+
+.chat-project-connector-toggle:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.chat-project-connector-toggle:disabled {
+  color: var(--color-text-disabled);
+  cursor: default;
+}

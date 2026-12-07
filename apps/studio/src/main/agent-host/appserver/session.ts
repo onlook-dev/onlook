@@ -5,6 +5,7 @@ import { ConnectorSignIn } from '../connector-sign-in.js';
 import { recordConnectorActivity } from '../connector-telemetry.js';
 import { CodexConnectorSignIn } from './connector-sign-in.js';
 import { flagOn } from '../../flags/index.js';
+import { ProjectConnectors } from '../project-connectors.js';
 
 import type {
   AgentConnection,
@@ -212,6 +213,7 @@ export class AppServerSession implements AgentBackend {
   /** Awaited by a steer that beat the turn id onto the wire (ONL-2383). */
   private starting?: Promise<void>;
   private connectors?: ConnectorMonitor;
+  private projectConnectors?: ProjectConnectors;
   private connectorSignIn?: ConnectorSignIn;
   private connectorAdapter?: CodexConnectorSignIn;
   private readonly internalMcpServers = new Set<string>();
@@ -625,6 +627,7 @@ export class AppServerSession implements AgentBackend {
     // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
     this.toolCancels.abort();
     this.connectors?.close();
+    this.projectConnectors?.close();
     this.connectorSignIn?.close();
     this.steersInFlight.clear();
     this.wakeAddressable();
@@ -861,7 +864,8 @@ export class AppServerSession implements AgentBackend {
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.start(provider) ?? false);
   }
 
-  actOnConnector(id: string): boolean {
+  actOnConnector(id: string, project?: import('@studio/events').ProjectConnectorApproval): boolean {
+    if (project !== undefined) return false;
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
   }
 
@@ -1015,6 +1019,7 @@ export class AppServerSession implements AgentBackend {
       onServerRequest: (method, id, params) => this.onServerRequest(method, id, params),
       onExit: () => {
         this.connectors?.close();
+        this.projectConnectors?.close();
         this.connectorSignIn?.close();
         const midTurn = this.streaming;
         if (this.closed || this.lifecycle.exited) {
@@ -1171,7 +1176,12 @@ export class AppServerSession implements AgentBackend {
       };
       this.connectorAdapter = new CodexConnectorSignIn(this.transport, threadId, this.cwd, readServers);
       this.connectorSignIn = new ConnectorSignIn(this.connectorAdapter, (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('appserver', activity));
-      this.connectors = new ConnectorMonitor(async () => codexConnectors(await readServers()), (connectors) => this.connectorSignIn?.update(connectors));
+      const projectConnectors = new ProjectConnectors(this.cwd);
+      this.projectConnectors = projectConnectors;
+      this.connectors = new ConnectorMonitor(async () => {
+        await projectConnectors.synchronize();
+        return [...codexConnectors(await readServers()), ...projectConnectors.inventory([])];
+      }, (connectors) => this.connectorSignIn?.update(connectors));
       void this.connectors.refresh();
     }
     if (this.threadId !== undefined) {

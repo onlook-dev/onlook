@@ -1,5 +1,7 @@
 # chat
 
+- From `chat.connectors.project.*`: A project's MCP servers are off until the person approves the displayed command or URL. `.mcp.json` is a literal file name. The Claude-only message describes the current ChatGPT integration's limit, not a sign-in error.
+
 - From `chat.header.newBusy`: The refusal points at the Stop button already in the chat box; a tooltip can only hold text, not a button.
 - From `chat.newChat.confirm.title`: Says what is lost and what is kept, and promises nothing about getting the old chat back.
 - From `chat.composer.effort.default`: The chat box's control row. `default` is not a level: it clears Onlook's choice so the user's own settings apply again.

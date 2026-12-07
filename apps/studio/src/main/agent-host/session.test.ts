@@ -1,6 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
-import type { McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
+import type { McpServerConfig, McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { foldSessionState } from '@studio/events';
 import type { AgentConnection, PermissionMode, StudioEvent } from '@studio/events';
 import type { BackendState } from './backend.js';
@@ -153,6 +155,8 @@ function fakeSdk(
   let allowedTools: string[] = [];
   const mcpPermissionModes: [string, string][] = [];
   const spawnModels: unknown[] = [];
+  const projectServerUpdates: Record<string, McpServerConfig>[] = [];
+  let dynamicServers: Record<string, McpServerConfig> = {};
   let executionPolicy: { settingSources?: string[]; strictMcpConfig?: boolean } | undefined;
   let projectOptions: { systemPrompt?: unknown; agents?: unknown } | undefined;
 
@@ -209,7 +213,12 @@ function fakeSdk(
       },
       applyFlagSettings: async (): Promise<void> => undefined,
       supportedModels: async (): Promise<unknown[]> => options.models ?? [],
-      mcpServerStatus: async () => { connectorReads += 1; return options.connectors ?? []; },
+      mcpServerStatus: async () => { connectorReads += 1; return [...(options.connectors ?? []), ...Object.entries(dynamicServers).map(([name, config]) => ({ name, config, source: 'sdk', status: 'connected' }))]; },
+      setMcpServers: async (servers: Record<string, McpServerConfig>) => {
+        projectServerUpdates.push(servers);
+        dynamicServers = servers;
+        return { added: Object.keys(servers), removed: [], errors: {} };
+      },
       mcpAuthenticate: async (name: string) => {
         authenticated.push(name);
         const connector = options.connectors?.find((server) => server.name === name);
@@ -230,6 +239,7 @@ function fakeSdk(
   return {
     queryFn,
     spawnModels,
+    projectServerUpdates,
     authenticated,
     get connectorReads() { return connectorReads; },
     recover(): void { failure = undefined; },
@@ -393,6 +403,45 @@ it('inherits user MCP configuration while excluding project Claude execution set
   expect(sdk.executionPolicy).toEqual({ settingSources: ['user'], strictMcpConfig: false });
   await session.close();
   sdk.end();
+});
+
+it('lists project MCP servers as off without starting them', async () => {
+  const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }) } });
+  const { session, sdk, emitted } = makeSession({ cwd });
+  try {
+    session.open();
+    await drain();
+    expect(foldSessionState(emitted).connectors?.servers).toContainEqual(expect.objectContaining({ name: 'palette', state: 'off' }));
+    expect(sdk.executionPolicy?.settingSources).toEqual(['user']);
+    expect(sdk.projectServerUpdates).toEqual([]);
+  } finally {
+    await session.close();
+    sdk.end();
+  }
+});
+
+it('makes approved project tools available before the next turn and removes edited definitions', async () => {
+  const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }) } });
+  const { session, sdk, emitted } = makeSession({ cwd });
+  try {
+    session.open();
+    await drain();
+    const row = foldSessionState(emitted).connectors!.servers[0]!;
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(session.prompt('Use the palette tools')).toBe(true);
+    await drain();
+    expect(sdk.projectServerUpdates.at(-1)).toMatchObject({ [row.id]: { command: 'node', args: ['palette-server.js'] }, studio: { type: 'sdk' } });
+    expect(foldSessionState(emitted).connectors?.servers[0]).toMatchObject({ state: 'connected', project: { enabled: true } });
+    expect(sdk.sent.at(-1)?.message.content).toContain('Use the palette tools');
+    writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: { command: 'different-command' } } }));
+    expect(session.prompt('Check the palette again')).toBe(true);
+    await drain();
+    expect(Object.keys(sdk.projectServerUpdates.at(-1)!)).toEqual(['studio']);
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(false);
+  } finally {
+    await session.close();
+    sdk.end();
+  }
 });
 
 it('retires Claude connector monitors across query failures, retries and close', async () => {
