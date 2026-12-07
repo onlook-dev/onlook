@@ -1149,6 +1149,36 @@ const TIMER_ROWS: TranscriptItem[] = [
   { kind: 'assistant-text', id: 'q0a', text: 'Looking at the hero now', isStreaming: true },
 ];
 
+const claudeTurnProgress: Category = {
+  id: 'claude-resume',
+  title: 'Claude turn progress',
+  stories: [
+    ...(['pending', 'compacting'] as const).map((phase) => ({
+      id: `chat-claude-resume-${phase}`,
+      title: phase === 'pending' ? 'Claude is working without another status line' : 'Claude is preparing the conversation',
+      render: () => <LivePanel state={{ ...panelState([
+        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
+        { kind: 'assistant-text', id: 'saved-answer', text: 'The layout is ready.', isStreaming: false },
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase } }} />,
+    })),
+    {
+      id: 'chat-claude-resume-draft',
+      title: 'Send a message while Claude waits',
+      render: () => <LivePanel composerValue="Please change the heading" state={{ ...panelState([
+        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'pending' } }} />,
+    },
+    {
+      id: 'chat-claude-resume-queued',
+      title: 'A message queued while Claude waits',
+      render: () => <LivePanel state={{ ...panelState([
+        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
+        { kind: 'user', id: 'queued-user', text: 'Please change the heading', delivery: 'steering' },
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'pending' } }} />,
+    },
+  ],
+};
+
 const turnTimer: Category = {
   id: 'turn-timer',
   title: 'Turn timer — working, and waiting on you (ONL-2295)',
@@ -1798,7 +1828,7 @@ export const CHAT_GALLERY: Gallery = {
         strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop}
       />,
     })),
-  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, scrollIndicator],
+  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, scrollIndicator],
   frame: (children) => (
     <div className="chat-gallery-still">
       <style href="chat-gallery-still" precedence="high">
