@@ -73,10 +73,10 @@ export function previewUrlReducer(state: PreviewUrlState, event: PreviewUrlEvent
       if (state.phase === 'saving' && definitionKey(event.saved.definition) === definitionKey(state.expected)) {
         return { ...state, saved: event.saved };
       }
+      const untouched = state.phase !== 'saving' && state.value === savedValue(state.saved, state.serverId);
       return {
-        ...base(state), phase: 'editing', error: 'changed', owner: state.owner + 1, saved: event.saved,
-        value: state.phase !== 'saving' && state.value === savedValue(state.saved, state.serverId)
-          ? savedValue(event.saved, state.serverId) : state.value,
+        ...base(state), phase: 'editing', error: untouched ? null : 'changed', owner: state.owner + 1, saved: event.saved,
+        value: untouched ? savedValue(event.saved, state.serverId) : state.value,
       };
     }
     case 'resolved': {

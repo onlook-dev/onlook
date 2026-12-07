@@ -15,6 +15,27 @@ function success(state: PreviewUrlState): ProjectSetupResult {
 }
 
 describe('Preview URL save ownership', () => {
+  it('adopts a changed setup without a conflict when the field has no unsaved edit', () => {
+    const initial = previewUrlInitialState(twoServerSetup().saved!, 'web');
+    const saved = structuredClone(initial.saved);
+    saved.revision = 'another-server-saved';
+    saved.definition.servers[1]!.previewUrl = 'https://api.localhost/';
+    const observed = previewUrlReducer(initial, { type: 'observed', saved });
+    expect(observed).toMatchObject({ phase: 'editing', error: null, value: initial.value, saved });
+    saved.definition.servers[0]!.previewUrl = 'https://web.localhost/updated';
+    saved.revision = 'this-server-updated';
+    expect(previewUrlReducer(initial, { type: 'observed', saved }))
+      .toMatchObject({ phase: 'editing', error: null, value: 'https://web.localhost/updated', saved });
+  });
+
+  it('keeps an unsaved edit and marks a competing revision for review', () => {
+    const initial = previewUrlInitialState(twoServerSetup().saved!, 'web');
+    const edited = previewUrlReducer(initial, { type: 'edited', value: 'https://web.localhost/draft' });
+    const saved = { ...initial.saved, revision: 'another-server-saved' };
+    expect(previewUrlReducer(edited, { type: 'observed', saved }))
+      .toMatchObject({ phase: 'editing', error: 'changed', value: edited.value, saved });
+  });
+
   it('captures the revision and normalized URL, changing only the selected server', () => {
     const state = pending('  HTTPS://WEB.localhost/designs?theme=dark  ');
     expect(state.phase).toBe('saving');
