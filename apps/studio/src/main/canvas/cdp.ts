@@ -290,6 +290,8 @@ function untilLoaded(guest: WebContents, ms: number): Promise<boolean> {
 export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCaptureResult> {
   const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
   if (!found.ok) return { ok: false, reason: found.reason };
+  if (captureOwners.has(found.guest)) return { ok: false, reason: 'a capture is already running in that frame' };
+  if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
   try {
     return await withFrameAwake(found.guest, () => captureWithSetup(found.guest, deps));
   } catch (error) {
@@ -311,14 +313,13 @@ async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps): Pro
     id: crypto.randomUUID(), phase: deps.setupScript === undefined ? 'capturing' : 'saving',
   };
   captureOwners.set(guest, operation);
-  let setup: EvaluateResult | undefined;
   try {
     if (deps.setupScript === undefined) return await captureRevealedGuest(deps);
     const saved = await withDeadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: saveCaptureScroll(operation.id) }]), GUEST_COMMAND_DEADLINE_MS);
     if (saved !== true) return { ok: false, reason: 'the frame could not save its scroll position' };
     if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
     operation.phase = 'setting-up';
-    setup = await evaluateAwakeGuest(deps, deps.setupScript);
+    const setup = await evaluateAwakeGuest(deps, deps.setupScript);
     if (!setup.ok) return { ok: false, reason: `the setup script could not run: ${setup.reason}`, setup };
     if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled', setup };
     operation.phase = 'capturing';
