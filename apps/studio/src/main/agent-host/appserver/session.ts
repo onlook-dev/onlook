@@ -817,12 +817,13 @@ export class AppServerSession implements AgentBackend {
   }
 
   private async publishModels(): Promise<void> {
+    const owner = this.transport;
     try {
-      const response = (await this.transport?.request('model/list', {})) as
+      const response = (await owner?.request('model/list', {})) as
         | { data?: WireModel[] }
         | undefined;
       const data = response?.data;
-      if (!Array.isArray(data)) return;
+      if (!Array.isArray(data) || this.closed || this.transport !== owner) return;
 
       const models: ModelChoice[] = data
         .filter((model) => model.hidden !== true)

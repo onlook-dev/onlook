@@ -21,7 +21,6 @@ import {
   asksQuestion,
   withoutSkillMention,
   DEFAULT_EFFORT,
-  DEFAULT_MODEL,
   offeredModels,
   type AgentConnection,
   type DestructiveClass,
@@ -845,11 +844,14 @@ export class AgentSession {
   }
 
   private async publishModels(): Promise<void> {
+    const owner = this.q;
     try {
-      const models = await this.q?.supportedModels();
-      if (!models) return;
+      const models = await owner?.supportedModels();
+      if (!models || this.closed || this.q !== owner) return;
+      const defaultModel = models.find((model) => model.value === 'default')?.resolvedModel;
       this.log.push({
         type: 'session.settings',
+        ...(this.model === undefined && defaultModel !== undefined ? { model: defaultModel } : {}),
         models: offeredModels(models).map((m) => ({
           value: m.value,
           resolvedModel: m.resolvedModel,
@@ -1008,13 +1010,10 @@ export class AgentSession {
         ...(wsl === undefined ? {} : { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => startWslAgent('claude', options.args, this.cwd, { env: options.env, signal: options.signal }) }),
         // REPLACES the child env, no merge with `process.env`; `pinClaudeConfigDir` keeps a driven run's store scratch, not its login.
         env: claudeChildSdkEnv(),
-        // Verbatim, no alias table. An explicit `model` OVERRIDES the one a resume restores; with no choice, `'default'` moves a resume off the model it was started on, which an SDK bump retires (ONL-2435).
+        model: this.model ?? 'default',
         ...(resume === undefined
-          ? {
-              model: this.model ?? DEFAULT_MODEL,
-              ...(this.opts.sessionId === undefined ? {} : { sessionId: this.opts.sessionId }),
-            }
-          : { resume, model: this.model ?? 'default' }),
+          ? (this.opts.sessionId === undefined ? {} : { sessionId: this.opts.sessionId })
+          : { resume }),
         // Required for token-level deltas.
         includePartialMessages: true,
         // A classifier, not a bypass: under `bypassPermissions` the SDK approves everything before `canUseTool` is reached, which is why the destructive gate rides the hook instead (ONL-2190).

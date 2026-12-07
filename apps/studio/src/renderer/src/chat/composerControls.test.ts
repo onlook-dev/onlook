@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
   DEFAULT_EFFORT,
-  DEFAULT_MODEL,
-  modelLabel,
   type EffortLevel,
   type HarnessId,
   type ModelChoice,
@@ -66,8 +64,8 @@ function controls(over: {
 }
 
 describe('the defaults, before the SDK has said anything (ONL-1885)', () => {
-  it('names the default model rather than an empty state', () => {
-    expect(controls({ models: [], model: undefined }).modelName).toBe(modelLabel(DEFAULT_MODEL));
+  it('names the agent until its runtime reports the default', () => {
+    expect(controls({ models: [], model: undefined }).modelName).toBe(t('agent.name.claude'));
   });
 
   it('names the default effort, and the running row marks Default and it as in force', () => {
@@ -86,10 +84,10 @@ describe('a session that has not reported its model, per agent (ONL-2920)', () =
     expect(combinedLabel).toBe(t('agent.name.codex'));
   });
 
-  it('a Claude session still names its own default model and effort', () => {
+  it('a Claude session names its agent and default effort', () => {
     const { combinedLabel } = controls({ harness: 'claude', models: [], model: undefined });
     expect(combinedLabel).toBe(
-      t('chat.composer.modelEffort', { model: modelLabel(DEFAULT_MODEL), effort: effortLabel(DEFAULT_EFFORT) }),
+      t('chat.composer.modelEffort', { model: t('agent.name.claude'), effort: effortLabel(DEFAULT_EFFORT) }),
     );
   });
 });
@@ -191,10 +189,16 @@ describe('the consolidated control', () => {
 describe('the SDK default row (ONL-2075)', () => {
   const SDK_DEFAULT: ModelChoice = { value: 'default', displayName: 'Default (recommended)' };
 
-  it("a stored 'default' that main mapped to no choice checks our own default row", () => {
+  it('does not invent a selected row before the runtime reports a model', () => {
     const { modelRows, selectedModel } = controls({ models: [SDK_DEFAULT, OPUS, SONNET], model: undefined });
-    expect(selectedModel).toBe(OPUS);
-    expect(modelRows.filter((r) => r.isSelected).map((r) => r.value)).toEqual([DEFAULT_MODEL]);
+    expect(selectedModel).toBeUndefined();
+    expect(modelRows.filter((row) => row.isSelected)).toEqual([]);
+  });
+
+  it('selects the runtime-reported default even when it is not Opus', () => {
+    const { selectedModel, modelRows } = controls({ models: [OPUS, SONNET], model: SONNET.resolvedModel });
+    expect(selectedModel).toBe(SONNET);
+    expect(modelRows.filter((row) => row.isSelected).map((row) => row.value)).toEqual(['sonnet']);
   });
 });
 

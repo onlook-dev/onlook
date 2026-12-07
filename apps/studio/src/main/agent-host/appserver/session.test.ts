@@ -1414,14 +1414,17 @@ async function openedSession(
     codexRoot,
     captureRoot: mkdtempSync(join(scratch, 'capture-')),
     connect: wire.connect,
-    onEvent: (event) => emitted.push(event),
     onState: (state) => states.push(state),
     onConnection: () => undefined,
     ...extra,
+    onEvent: (event) => {
+      emitted.push(event);
+      extra.onEvent?.(event);
+    },
   });
   cleanups.push(() => session.close());
   session.open();
-  await until(() => wire.sent.some((s) => s.method === 'thread/start'));
+  await until(() => ofType(emitted, 'session.settings').some((event) => event.permissionModes !== undefined));
   return { wire, emitted, states, session };
 }
 
@@ -2669,6 +2672,55 @@ describe('the permission mode codex publishes (ONL-2190)', () => {
 });
 
 describe('a codex model pick (ONL-2542)', () => {
+  test('keeps a deliberate pick made while model discovery is pending', async () => {
+    const catalog = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method, params) => {
+      if (method === 'model/list') return catalog.promise;
+      if (method === 'thread/start') return { thread: { id: 'chosen-model-thread' }, model: (params as { model: string }).model };
+      return HANDSHAKE(method);
+    });
+    const { session, emitted } = startingSession(wire, 'pending-model-choice');
+    await until(() => wire.sent.some(request => request.method === 'model/list'));
+    expect(await session.setModel('gpt-6.1-sol')).toEqual({ accepted: true });
+    catalog.resolve({ data: [{ id: 'gpt-6.2-sol', isDefault: true }] });
+    await until(() => ofType(emitted, 'session.settings').some(event => event.models !== undefined));
+    expect(foldSessionState(emitted).model).toBe('gpt-6.1-sol');
+  });
+
+  test('does not publish a model catalog after close', async () => {
+    const catalog = Promise.withResolvers<unknown>();
+    const wire = fakeWire(method => method === 'model/list' ? catalog.promise : HANDSHAKE(method));
+    const { session, emitted } = startingSession(wire, 'closed-model-catalog');
+    await until(() => wire.sent.some(request => request.method === 'model/list'));
+    await session.close();
+    const count = emitted.length;
+    catalog.resolve({ data: [{ id: 'gpt-6.2-sol', isDefault: true }] });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(emitted).toHaveLength(count);
+  });
+
+  test.each([true, false])('follows a new catalog default when the previous default remains=%s', async (keepOld) => {
+    const first = await openedSession((method, params) => {
+      if (method === 'model/list') return { data: [{ id: 'gpt-6.1-sol', isDefault: true }] };
+      if (method === 'thread/start') return { thread: { id: 'previous-thread' }, model: (params as { model: string }).model };
+      return HANDSHAKE(method);
+    });
+    expect(foldSessionState(first.emitted).model).toBe('gpt-6.1-sol');
+    await first.session.close();
+    const next = await openedSession((method, params) => {
+      if (method === 'model/list') return { data: [
+        { id: 'gpt-6.2-sol', isDefault: true },
+        ...(keepOld ? [{ id: 'gpt-6.1-sol', isDefault: false }] : []),
+      ] };
+      if (method === 'thread/resume') return { thread: { id: 'previous-thread' }, model: (params as { model: string }).model };
+      if (method === 'thread/start') return { thread: { id: 'next-thread' }, model: (params as { model: string }).model };
+      return HANDSHAKE(method);
+    }, { cwd: first.session.cwd });
+    expect(foldSessionState(next.emitted).model).toBe('gpt-6.2-sol');
+    expect(next.wire.sent.find((request) => request.method === 'thread/resume')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
+    expect(next.wire.sent.some(request => request.method === 'thread/start')).toBe(false);
+  });
+
   test('offers GPT-6.2 Sol and Astra and uses the catalog default for the next turn', async () => {
     const { session, emitted, wire } = await openedSession((method, params) => {
       if (method === 'model/list') return {

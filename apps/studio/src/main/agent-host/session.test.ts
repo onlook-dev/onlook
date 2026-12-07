@@ -135,7 +135,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { interruptHangs?: boolean; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -467,7 +467,7 @@ it('security preserves project conventions and selected skill text while excludi
 function makeSession(
   options: {
     interruptHangs?: boolean;
-    models?: unknown[];
+    models?: unknown[] | Promise<unknown[]>;
     permissionMode?: PermissionMode;
     modeRefused?: boolean;
     modelRefused?: string;
@@ -1922,6 +1922,79 @@ describe('the live-turn fact the session publishes (ONL-2294)', () => {
 });
 
 describe('the model catalog the session publishes (ONL-2075)', () => {
+  it.each([true, false])('follows a new provider default when the old row remains=%s', async (keepOld) => {
+    const models = [
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'claude-sonnet-5', displayName: 'Sonnet 5' },
+    ];
+    const { session, sdk, emitted } = open({ models });
+    await drain();
+    expect(foldSessionState(emitted).model).toBe('claude-sonnet-5');
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    models.splice(0, models.length,
+      { value: 'default', resolvedModel: 'claude-sonnet-6', displayName: 'Default' },
+      { value: 'claude-sonnet-6', displayName: 'Sonnet 6' },
+      ...(keepOld ? [{ value: 'claude-sonnet-5', displayName: 'Sonnet 5' }] : []),
+    );
+    session.open();
+    await drain();
+    expect(foldSessionState(emitted).model).toBe('claude-sonnet-6');
+    expect(sdk.spawnModels).toEqual(['default', 'default']);
+  });
+
+  it('shows the provider default without turning it into a deliberate choice', async () => {
+    const { session, sdk, emitted } = open({ models: [
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+    ] });
+    await drain();
+    expect(sdk.spawnModels).toEqual(['default']);
+    expect(foldSessionState(emitted).model).toBe('claude-sonnet-5');
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual(['default', 'default']);
+  });
+
+  it('keeps a deliberate pick made while the catalog is loading', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, emitted } = open({ models: catalog.promise });
+    expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    catalog.resolve([{ value: 'default', resolvedModel: 'claude-opus-5', displayName: 'Default' }]);
+    await drain();
+    expect(foldSessionState(emitted).model).toBe('sonnet');
+  });
+
+  it('ignores a catalog from a query that a newer query replaced', async () => {
+    const earlier = Promise.withResolvers<unknown[]>();
+    const options = { models: earlier.promise };
+    const { session, sdk, emitted } = open(options);
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    options.models = Promise.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-6', displayName: 'Default' }]);
+    session.open();
+    await drain();
+    earlier.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' }]);
+    await drain();
+    expect(foldSessionState(emitted).model).toBe('claude-sonnet-6');
+  });
+
+  it('does not publish a catalog after the session closes', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, sdk, emitted } = open({ models: catalog.promise });
+    sdk.end();
+    await session.close();
+    const count = emitted.length;
+    catalog.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' }]);
+    await drain();
+    expect(emitted).toHaveLength(count);
+  });
+
   it("drops the SDK's default row and the plain twin of a [1m] row", async () => {
     const { emitted } = open({
       models: [
@@ -1938,8 +2011,8 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
   });
 });
 
-describe('the model a resume asks for', () => {
-  const modelOnResume = (model?: string): unknown => {
+describe('the model a conversation asks for', () => {
+  const requestedModel = (model?: string, resume?: string): unknown => {
     let seen: unknown;
     const queryFn = ((args: { options: { model?: unknown } }) => {
       seen = args.options.model;
@@ -1952,7 +2025,7 @@ describe('the model a resume asks for', () => {
     }) as unknown as typeof query;
     const session = new AgentSession({
       cwd: CWD,
-      resume: 'sid-2435',
+      ...(resume === undefined ? {} : { resume }),
       ...(model === undefined ? {} : { model }),
       query: queryFn,
       onEvent: () => undefined,
@@ -1963,12 +2036,12 @@ describe('the model a resume asks for', () => {
     return seen;
   };
 
-  it("asks for the SDK's default when the user never chose, so an old chat leaves its retired model", () => {
-    expect(modelOnResume()).toBe('default');
+  it.each([undefined, 'saved-conversation'])('requests the provider default without a saved pick, resume=%s', (resume) => {
+    expect(requestedModel(undefined, resume)).toBe('default');
   });
 
-  it("keeps the user's own choice", () => {
-    expect(modelOnResume('sonnet')).toBe('sonnet');
+  it.each([undefined, 'saved-conversation'])('keeps a saved pick, resume=%s', (resume) => {
+    expect(requestedModel('sonnet', resume)).toBe('sonnet');
   });
 });
 
