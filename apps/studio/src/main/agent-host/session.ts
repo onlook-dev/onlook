@@ -953,6 +953,7 @@ export class AgentSession {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.log.interruptFileChanges();
     this.stopLatch = STOP_LATCH_BUDGET;
     this.settleAll();
     // Already in the CLI child; the latch is what stops it running.
@@ -968,6 +969,7 @@ export class AgentSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.log.closeFileChanges();
     this.connectors?.close();
     this.projectConnectors?.close();
     this.connectorSignIn?.close();

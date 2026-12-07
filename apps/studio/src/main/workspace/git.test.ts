@@ -1,4 +1,5 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'bun:test';
 import {
@@ -11,7 +12,9 @@ import { ignoredEnvFiles } from './env-files.js';
 import {
   addWorktree,
   branchExists,
+  captureDiskSnapshot,
   defaultRemote,
+  git,
   gitCommonDir,
   gitDir,
   gitFailureDetail,
@@ -32,6 +35,64 @@ import {
 
 afterAll(() => {
   cleanupTempFixtures();
+});
+
+async function legacyMainSnapshot(cwd: string): Promise<{ head: string; tree: string }> {
+  const head = sh(cwd, ['rev-parse', 'HEAD']);
+  const directory = mkdtempSync(join(tmpdir(), 'studio-copy-index-'));
+  const index = join(directory, 'index');
+  const run = async (args: string[]) => {
+    const result = await git(cwd, args, { env: { GIT_INDEX_FILE: index } });
+    if (!result.ok) throw new Error(result.err);
+    return result.out;
+  };
+  try {
+    const source = sh(cwd, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    if (existsSync(source)) copyFileSync(source, index);
+    else await run(['read-tree', head]);
+    await run(['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**']);
+    await run(['add', '--renormalize', '--', '.', ':(exclude,glob)**/node_modules/**']);
+    await run(['rm', '-r', '--cached', '--ignore-unmatch', '--', ':(glob)**/node_modules/**']);
+    return { head, tree: await run(['write-tree']) };
+  } finally { rmSync(directory, { recursive: true, force: true }); }
+}
+
+describe('captureDiskSnapshot', () => {
+  it('matches the legacy tree for a sparse checkout without deleting omitted tracked files', async () => {
+    const repo = makeGitRepo({ name: 'copy-sparse-tree', seedFile: 'visible/page.txt', seedContent: 'before\n', remote: false });
+    mkdirSync(join(repo.path, 'hidden'));
+    writeFileSync(join(repo.path, 'hidden', 'page.txt'), 'outside sparse checkout\n');
+    sh(repo.path, ['add', '-A']);
+    sh(repo.path, ['commit', '--quiet', '-m', 'Seed sparse files']);
+    sh(repo.path, ['sparse-checkout', 'init', '--cone']);
+    sh(repo.path, ['sparse-checkout', 'set', 'visible']);
+    writeFileSync(join(repo.path, 'visible', 'page.txt'), 'after\n');
+    expect(existsSync(join(repo.path, 'hidden', 'page.txt'))).toBe(false);
+    const source = sh(repo.path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    const original = readFileSync(source);
+    const legacy = await legacyMainSnapshot(repo.path);
+    const snapshot = await captureDiskSnapshot(repo.path);
+    expect(snapshot).toEqual(legacy);
+    expect(sh(repo.path, ['show', `${snapshot.tree}:hidden/page.txt`])).toBe('outside sparse checkout');
+    expect(sh(repo.path, ['show', `${snapshot.tree}:visible/page.txt`])).toBe('after');
+    expect(readFileSync(source)).toEqual(original);
+  });
+
+  it('matches the legacy tree for changed assume-unchanged files without clearing source flags', async () => {
+    const repo = makeGitRepo({ name: 'copy-assume-unchanged-tree', seedFile: 'page.txt', seedContent: 'before\n', remote: false });
+    sh(repo.path, ['update-index', '--assume-unchanged', 'page.txt']);
+    writeFileSync(join(repo.path, 'page.txt'), 'after\n');
+    writeFileSync(join(repo.path, 'new.txt'), 'new file\n');
+    const source = sh(repo.path, ['rev-parse', '--path-format=absolute', '--git-path', 'index']);
+    const original = readFileSync(source);
+    const flags = sh(repo.path, ['ls-files', '-v']);
+    const legacy = await legacyMainSnapshot(repo.path);
+    const snapshot = await captureDiskSnapshot(repo.path);
+    expect(snapshot).toEqual(legacy);
+    expect(sh(repo.path, ['show', `${snapshot.tree}:new.txt`])).toBe('new file');
+    expect(sh(repo.path, ['ls-files', '-v'])).toBe(flags);
+    expect(readFileSync(source)).toEqual(original);
+  });
 });
 
 describe('readCommit', () => {
