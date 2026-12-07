@@ -7,7 +7,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { isRailHidden, useCanvasStore } from '../canvas/store.js';
 import { SidebarFoot } from './SidebarFoot.js';
 import { isBlankWorkspace, useWorkspaceStore } from '../workspace/store.js';
-import { useProjectName } from '../projects/useProjectName.js';
+import { useProjectBranchName, useProjectName } from '../projects/useProjectName.js';
 import { RenameField as NameField } from '../RenameField.js';
 import { ignoreRefusal } from '../refusal.js';
 import { t } from '@studio/i18n';
@@ -62,6 +62,7 @@ function ProjectTitle(): React.JSX.Element {
   const workspace = useWorkspaceStore((state) => state.workspace);
   const [isRenaming, setIsRenaming] = useState(false);
   const title = useProjectName();
+  const branchName = useProjectBranchName();
 
   const commit = (name: string): void => {
     setIsRenaming(false);
@@ -100,10 +101,10 @@ function ProjectTitle(): React.JSX.Element {
           onDoubleClick={title === undefined ? undefined : () => setIsRenaming(true)}
           style={{ cursor: 'default', userSelect: 'none' }}
         >
-          {title === undefined ? '\u00a0' : workspace !== null && isBlankWorkspace(workspace) && isDrawnName(title, workspace.branchName) ? t('sidebar.projectTitle.untitled') : title}
+          {title === undefined ? '\u00a0' : workspace !== null && isBlankWorkspace(workspace) && isDrawnName(title, branchName) ? t('sidebar.projectTitle.untitled') : title}
         </Text>
       )}
-      {workspace && workspace.history !== 'none' && typeof workspace.branchName === 'string' && workspace.branchName !== '' ? (
+      {workspace && workspace.history !== 'none' && typeof branchName === 'string' && branchName !== '' ? (
         <Tooltip
           content={isBlankWorkspace(workspace)
             // A blank project's folder is Studio's own, so its drawn name means nothing to the designer (ONL-2744).
@@ -114,7 +115,7 @@ function ProjectTitle(): React.JSX.Element {
         >
           <Text type="supporting" color="secondary" style={BRANCH_LINE} data-testid="sidebar-project-branch">
             <BranchIcon style={BRANCH_GLYPH} aria-hidden="true" />
-            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{workspace.branchName}</span>
+            <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{branchName}</span>
           </Text>
         </Tooltip>
       ) : (
