@@ -1728,10 +1728,11 @@ export class AgentHost {
         markFrame(frameId);
         return evaluateInAgentFrame(cwd, frameId, script);
       },
-      onCaptureFrame: ({ frameId, mode, signal }) => {
+      onCaptureFrame: ({ frameId, mode, setupScript, signal }) => {
         markFrame(frameId);
         return captureAgentFrame(cwd, frameId, undefined, {
           ...(mode === undefined ? {} : { mode }),
+          ...(setupScript === undefined ? {} : { setupScript }),
           ...(signal === undefined ? {} : { signal }),
         });
       },
