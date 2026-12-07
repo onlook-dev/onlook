@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  fetchTextFromFrame,
   inlineMapOf,
   mapCommentOf,
   originalPositionOf,
@@ -16,6 +17,70 @@ const MAP = JSON.stringify({
   sources: ['src/Hero.jsx'],
   names: [],
   mappings: ';;;;UACI',
+});
+
+describe('fetching source text without following redirects', () => {
+  for (const status of [301, 302, 303, 307, 308]) {
+    it(`declines HTTP ${status} before requesting its destination`, async () => {
+      const requests: string[] = [];
+      const inline = `//# sourceMappingURL=data:application/json;base64,${Buffer.from(MAP, 'utf8').toString('base64')}`;
+      const destination = Bun.serve({
+        hostname: '127.0.0.1',
+        port: 0,
+        fetch(request) {
+          const path = new URL(request.url).pathname;
+          requests.push(`other-origin:${path}`);
+          return new Response(path.endsWith('.map') ? MAP : inline);
+        },
+      });
+      try {
+        const source = Bun.serve({
+          hostname: '127.0.0.1',
+          port: 0,
+          fetch(request) {
+            const url = new URL(request.url);
+            const path = url.pathname;
+            requests.push(path);
+            if (path === '/inline.jsx' || path === '/target.jsx') return new Response(inline);
+            if (path === '/Hero.jsx.map' || path === '/target.map') return new Response(MAP);
+            if (path === '/Hero.jsx' || (path.startsWith('/sidecar/') && path.endsWith('/Hero.jsx'))) {
+              return new Response('//# sourceMappingURL=Hero.jsx.map');
+            }
+            const target = path.endsWith('.map') ? '/target.map' : '/target.jsx';
+            const origin = path.includes('/same-origin/') ? url.origin : destination.url.origin;
+            return new Response(null, {
+              status,
+              headers: { location: new URL(target, origin).href },
+            });
+          },
+        });
+        try {
+          for (const path of ['/inline.jsx', '/Hero.jsx']) {
+            expect(await resolveThroughMap(
+              { fetchText: fetchTextFromFrame },
+              { url: new URL(path, source.url).href, line: 5, column: 11 },
+            )).toEqual({ path: 'src/Hero.jsx', line: 2, column: 5 });
+          }
+          expect(requests).toEqual(['/inline.jsx', '/Hero.jsx', '/Hero.jsx.map']);
+          for (const resource of ['module', 'sidecar']) {
+            for (const origin of ['same-origin', 'other-origin']) {
+              requests.length = 0;
+              const path = `/${resource}/${origin}/Hero.jsx`;
+              expect(await resolveThroughMap(
+                { fetchText: fetchTextFromFrame },
+                { url: new URL(path, source.url).href, line: 5, column: 11 },
+              )).toBeNull();
+              expect(requests).toEqual(resource === 'module' ? [path] : [path, `${path}.map`]);
+            }
+          }
+        } finally {
+          await source.stop(true);
+        }
+      } finally {
+        await destination.stop(true);
+      }
+    });
+  }
 });
 
 describe('finding the map a served module names (ONL-2563)', () => {
