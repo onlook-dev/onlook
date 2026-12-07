@@ -302,3 +302,28 @@ it('consumes the pending scroll frame before measuring a resize', () => {
   expect(frames.size).toBe(0);
   expect(rows[1]!.hasAttribute('data-stuck')).toBe(true);
 });
+
+it('ignores a canceled callback after a resize has scheduled a newer pass', () => {
+  const { scroller, reads } = withReply();
+  scroller.dispatchEvent(new Event('scroll'));
+  const stale = [...frames.values()][0]!;
+  resize([{ target: scroller, contentRect: { width: 300 } }] as unknown as ResizeObserverEntry[], {} as ResizeObserver);
+  scroller.dispatchEvent(new Event('scroll'));
+  const current = [...frames.keys()][0]!;
+  reads.fill(0);
+  stale(0);
+  expect(reads).toEqual([0, 0, 0]);
+  expect(frames.has(current)).toBe(true);
+});
+
+it('ignores a queued callback after its effect owner is disposed', () => {
+  const { scroller, rows, reads } = withReply();
+  scroller.dispatchEvent(new Event('scroll'));
+  const stale = [...frames.values()][0]!;
+  cleanup?.();
+  cleanup = undefined;
+  reads.fill(0);
+  stale(0);
+  expect(reads).toEqual([0, 0, 0]);
+  expect(rows.every(row => !row.hasAttribute('data-stuck'))).toBe(true);
+});

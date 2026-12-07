@@ -187,21 +187,27 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
     }
 
     // Many scroll events land in one frame; the rAF merges them and still runs before that frame paints (ONL-2553).
-    let frame: number | null = null;
+    let pass: { phase: 'idle' } | { phase: 'scheduled'; frame: number } | { phase: 'disposed' } = { phase: 'idle' };
     const schedule = (): void => {
-      if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
-        frame = null;
+      if (pass.phase !== 'idle') return;
+      const frame = requestAnimationFrame(() => {
+        if (pass.phase !== 'scheduled' || pass.frame !== frame) return;
+        pass = { phase: 'idle' };
         apply();
       });
+      pass = { phase: 'scheduled', frame };
     };
     // A resize callback already runs once per frame, after layout and before paint, so deferring it to a rAF would paint one frame on the old pin (ONL-2553).
     const applyNow = (): void => {
-      if (frame !== null) {
-        cancelAnimationFrame(frame);
-        frame = null;
-      }
+      if (pass.phase === 'disposed') return;
+      if (pass.phase === 'scheduled') cancelAnimationFrame(pass.frame);
+      pass = { phase: 'idle' };
       apply();
+    };
+
+    const dispose = (): void => {
+      if (pass.phase === 'scheduled') cancelAnimationFrame(pass.frame);
+      pass = { phase: 'disposed' };
     };
 
     // The scrim's containing block, and where the offsetParent walk every measurement depends on has to end.
@@ -241,10 +247,10 @@ export function useStickyUserMessage(scrollerRef: React.RefObject<HTMLDivElement
     scroller.addEventListener('scroll', schedule, { passive: true });
 
     return () => {
+      dispose();
       scroller.removeEventListener('scroll', schedule);
       observer.disconnect();
       mutations.disconnect();
-      if (frame !== null) cancelAnimationFrame(frame);
       for (const row of Array.from(
         scroller.querySelectorAll<HTMLElement>(PIN_ROWS),
       )) {
