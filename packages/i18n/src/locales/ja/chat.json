@@ -345,6 +345,8 @@
   "chat.tool.line.deleteFile.done": "{target} を削除しました",
   "chat.tool.line.deleteFiles.running": "{count} 個のファイルを削除中",
   "chat.tool.line.deleteFiles.done": "{count} 個のファイルを削除しました",
+  "chat.tool.line.deleteFilesIncomplete.running": "{count} 個のファイルをすべては削除できませんでした",
+  "chat.tool.line.deleteFilesIncomplete.done": "{count} 個のファイルをすべては削除できませんでした",
   "chat.tool.line.helper.running": "別のエージェントに {what} を依頼中",
   "chat.tool.line.helper.done": "別のエージェントに {what} を依頼しました",
   "chat.tool.line.helperBare.running": "別のエージェントに作業を引き継ぎ中",

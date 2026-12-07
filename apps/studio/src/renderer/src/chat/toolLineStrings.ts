@@ -8,6 +8,7 @@ export const toolLineStrings = (): ToolLineStrings => ({
   searchWeb: { running: t('chat.tool.line.searchWeb.running'), done: t('chat.tool.line.searchWeb.done') },
   deleteFile: { running: t('chat.tool.line.deleteFile.running'), done: t('chat.tool.line.deleteFile.done') },
   deleteFiles: { running: t('chat.tool.line.deleteFiles.running'), done: t('chat.tool.line.deleteFiles.done') },
+  deleteFilesIncomplete: { running: t('chat.tool.line.deleteFilesIncomplete.running'), done: t('chat.tool.line.deleteFilesIncomplete.done') },
   helper: { running: t('chat.tool.line.helper.running'), done: t('chat.tool.line.helper.done') },
   helperBare: { running: t('chat.tool.line.helperBare.running'), done: t('chat.tool.line.helperBare.done') },
   helperMessage: { running: t('chat.tool.line.helperMessage.running'), done: t('chat.tool.line.helperMessage.done') },

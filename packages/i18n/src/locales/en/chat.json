@@ -345,6 +345,8 @@
   "chat.tool.line.deleteFile.done": "Deleted {target}",
   "chat.tool.line.deleteFiles.running": "Deleting {count} files",
   "chat.tool.line.deleteFiles.done": "Deleted {count} files",
+  "chat.tool.line.deleteFilesIncomplete.running": "Couldn’t delete all {count} files",
+  "chat.tool.line.deleteFilesIncomplete.done": "Couldn’t delete all {count} files",
   "chat.tool.line.helper.running": "Asking another agent to {what}",
   "chat.tool.line.helper.done": "Asked another agent to {what}",
   "chat.tool.line.helperBare.running": "Handing work to another agent",

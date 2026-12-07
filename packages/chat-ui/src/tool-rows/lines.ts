@@ -15,6 +15,7 @@ export const TOOL_LINE_IDS = [
   'searchWeb',
   'deleteFile',
   'deleteFiles',
+  'deleteFilesIncomplete',
   'helper',
   'helperBare',
   'helperMessage',
@@ -206,7 +207,10 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
   save_attachment: (call) => line('attachmentSave', { file: fileName(field(call, 'path')) ?? '' }),
   delete_project_file: (call) => {
     const paths = (call.input as { paths?: unknown } | undefined)?.paths;
-    if (Array.isArray(paths)) return line('deleteFiles', { count: String(paths.length) });
+    if (Array.isArray(paths)) {
+      const incomplete = ['failed', 'denied', 'canceled'].includes(call.displayStatus);
+      return line(incomplete ? 'deleteFilesIncomplete' : 'deleteFiles', { count: String(paths.length) });
+    }
     const file = fileName(field(call, 'path'));
     return file === undefined ? line('deleteFile') : { kind: 'line', id: 'deleteFile', target: file };
   },

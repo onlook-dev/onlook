@@ -28,6 +28,13 @@ const row = (c: ToolCallView) => {
 const unfilled = (text: string) => text.replace(/\{\w+\}/g, '');
 
 describe('a tool line says what happened, never which tool did it (ONL-2960)', () => {
+  it('never describes an unsuccessful batch deletion as completed', () => {
+    const input = { paths: ['src/one.ts', 'src/two.ts'] };
+    expect(row(studio('delete_project_file', input))?.line).toBe('deleteFiles');
+    for (const displayStatus of ['failed', 'denied', 'canceled'] as const) {
+      expect(row(studio('delete_project_file', input, { displayStatus }))?.line).toBe('deleteFilesIncomplete');
+    }
+  });
   it('names the project a rename gave it, read from the tool’s own result', () => {
     const named = row(studio('rename_project', { name: 'Reusable component thing' }, { result: renamedProjectResult('Reusable Component') }));
     expect(named?.line).toBe('projectNamed');
