@@ -29,7 +29,8 @@ describe('canvas page creation (ONL-3092)', () => {
         const text = briefing(workspace, context);
         expect(text).toContain('Keep new work on the current canvas page by default');
         expect(text).toContain('call `list_pages` to identify the current canvas page, even when it is empty');
-        expect(text).toContain('explicitly pass that page’s id to the create tool, including when copying a frame');
+        expect(text).toContain('explicitly pass that page’s id to the create tool');
+        expect(text).toContain('move only the new copy to the requested page');
         expect(text).toContain('Use `beside` only for an object on the destination canvas page');
         expect(text).toContain('Use `create_page` only when the user explicitly asks for a new canvas page');
         expect(text).toContain('A new site route, design, or variant is not a request for a new canvas page');

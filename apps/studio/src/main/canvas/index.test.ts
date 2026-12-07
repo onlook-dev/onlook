@@ -3830,6 +3830,14 @@ describe('the agent reaches every page (ONL-2488)', () => {
     });
     if (!explicit.ok) throw new Error(explicit.reason);
     expect(explicit.node.pageId).toBe(first);
+    const copied = await applyAgentCreateFrame(worktree, { fromFrameId: anchor.node.id });
+    if (!copied.ok) throw new Error(copied.reason);
+    expect(copied.node.pageId).toBe(first);
+    const moved = await applyAgentMoveNodesToPage(worktree, { nodeIds: [copied.node.id], pageId: page.page.id });
+    if (!moved.ok) throw new Error(moved.reason);
+    const afterCopy = (await canvasSnapshotFor(worktree)).doc;
+    expect(afterCopy?.nodes[copied.node.id]?.pageId).toBe(page.page.id);
+    expect(afterCopy?.nodes[anchor.node.id]?.pageId).toBe(first);
     expect((await canvasPagedSnapshotFor(worktree)).currentPageId).toBe(page.page.id);
   });
 
