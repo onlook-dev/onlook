@@ -34,12 +34,12 @@ describe('connectors menu', () => {
     } finally { await act(async () => root.unmount()); }
   });
 
-  it('explains the ChatGPT project-tools limit without offering approval or hiding existing connectors', async () => {
+  it('explains an unsupported project configuration without offering approval or hiding existing connectors', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     try {
       await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'existing', name: 'Existing tools', state: 'connected' }, { id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'shown', definition: 'https://tools.example.test/mcp', supported: false, enabled: false } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
-      expect(container.textContent).toContain('Use Claude to turn on project tools.');
+      expect(container.textContent).toContain('This server configuration isn’t supported.');
       expect(container.textContent).toContain('Existing tools');
       expect(container.querySelector('.chat-project-connector-toggle')).toBeNull();
     } finally { await act(async () => root.unmount()); }

@@ -137,7 +137,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { interruptHangs?: boolean; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; setProjectServers?: () => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -213,9 +213,10 @@ function fakeSdk(
       },
       applyFlagSettings: async (): Promise<void> => undefined,
       supportedModels: async (): Promise<unknown[]> => options.models ?? [],
-      mcpServerStatus: async () => { connectorReads += 1; return [...(options.connectors ?? []), ...Object.entries(dynamicServers).map(([name, config]) => ({ name, config, source: 'sdk', status: 'connected' }))]; },
+      mcpServerStatus: async () => { connectorReads += 1; return [...(options.connectors ?? []), ...Object.entries(dynamicServers).map(([name, config]) => ({ name, config, source: config.type === 'sdk' ? 'sdk' : 'dynamic', status: 'connected' }))]; },
       setMcpServers: async (servers: Record<string, McpServerConfig>) => {
         projectServerUpdates.push(servers);
+        await options.setProjectServers?.();
         dynamicServers = servers;
         return { added: Object.keys(servers), removed: [], errors: {} };
       },
@@ -444,6 +445,25 @@ it('makes approved project tools available before the next turn and removes edit
   }
 });
 
+it('publishes pending project approval immediately and accepts turn off before the setter settles', async () => {
+  const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }) } });
+  const pending = Promise.withResolvers<void>();
+  const { session, sdk, emitted } = makeSession({ cwd, setProjectServers: () => pending.promise });
+  try {
+    session.open();
+    await drain();
+    const row = foldSessionState(emitted).connectors!.servers[0]!;
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(foldSessionState(emitted).connectors?.servers[0]).toMatchObject({ state: 'starting', project: { enabled: true } });
+    await drain();
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: false })).toBe(true);
+    expect(foldSessionState(emitted).connectors?.servers[0]).toMatchObject({ state: 'off', project: { enabled: false } });
+    pending.resolve();
+    await drain();
+    expect(Object.keys(sdk.projectServerUpdates.at(-1)!)).toEqual(['studio']);
+  } finally { pending.resolve(); await session.close(); sdk.end(); }
+});
+
 it('retires Claude connector monitors across query failures, retries and close', async () => {
   const polls = interceptConnectorPolls();
   const retired: (() => void)[] = [];
@@ -520,6 +540,7 @@ function makeSession(
     permissionMode?: PermissionMode;
     modeRefused?: boolean;
     modelRefused?: string;
+    setProjectServers?: () => Promise<void>;
     commands?: { name: string; description: string; builtin?: boolean }[];
     connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[];
     cwd?: string;

@@ -1,5 +1,5 @@
 import { describe, expect, it, jest } from 'bun:test';
-import { connectorRowAction, type ConnectorInventory } from '@studio/events';
+import { connectorRowAction, type AgentConnector, type ConnectorInventory } from '@studio/events';
 import { ConnectorSignIn, ConnectorFailure, configuredConnector, unusedConnectorName, connectorAuthorizationUrl, type ConnectorActivity, type ConnectorSignInAdapter } from './connector-sign-in.js';
 
 const tick = async (): Promise<void> => { await new Promise((resolve) => setTimeout(resolve, 0)); };
@@ -21,6 +21,52 @@ function fixture(timeout = 120_000) {
 }
 
 describe('connector sign-in lifecycle', () => {
+  it('preserves the approved project definition after a successful retry', async () => {
+    const project = { fingerprint: 'approved-definition', definition: '"node" "tools.js"', enabled: true, supported: true };
+    const published: ConnectorInventory[] = [];
+    const controller = new ConnectorSignIn({
+      prepare: async () => ({ name: 'unused', connected: false }),
+      authenticate: async () => {},
+      retry: async (id) => ({ id, name: id, state: 'connected' }),
+    }, (inventory) => published.push(inventory));
+    try {
+      controller.update({ servers: [{ id: 'project-palette', name: 'Palette', state: 'failed', project }] });
+      expect(controller.act('project-palette')).toBe(true);
+      await tick();
+      expect(published.at(-1)?.servers).toEqual([{ id: 'project-palette', name: 'Palette', state: 'connected', project }]);
+    } finally { controller.close(); }
+  });
+
+  for (const action of ['sign-in', 'retry'] as const) {
+    it.each(['changed', 'disabled', 'removed'])(`cancels project ${action} when its approval is %s and ignores late completion`, async (change) => {
+      const project = { fingerprint: 'approved-definition', definition: '"node" "tools.js"', enabled: true, supported: true };
+      const server: AgentConnector = { id: 'project-palette', name: 'Palette', state: action === 'retry' ? 'failed' : 'needs-sign-in', project };
+      const pending = Promise.withResolvers<void>();
+      const signals: AbortSignal[] = [];
+      const published: ConnectorInventory[] = [];
+      const activity: ConnectorActivity[] = [];
+      const controller = new ConnectorSignIn({
+        prepare: async () => ({ name: server.id, connected: false }),
+        authenticate: async (_name, signal) => { signals.push(signal); await pending.promise; },
+        retry: async (_name, signal) => { signals.push(signal); await pending.promise; return { ...server, state: 'connected' }; },
+      }, (inventory) => published.push(inventory), 120_000, (event) => activity.push(event));
+      try {
+        controller.update({ servers: [server] });
+        expect(controller.act(server.id)).toBe(true);
+        await tick();
+        const servers: AgentConnector[] = change === 'removed' ? [] : [{ ...server, state: 'off', project: { ...project, enabled: false, fingerprint: change === 'changed' ? 'new-definition' : project.fingerprint } }];
+        controller.update({ servers });
+        expect(signals[0]?.aborted).toBe(true);
+        expect(published.at(-1)?.servers).toEqual(servers);
+        const count = published.length;
+        pending.resolve();
+        await tick();
+        expect(published).toHaveLength(count);
+        expect(activity.filter((event) => event.phase === 'finished').map((event) => event.outcome)).toEqual(['cancelled']);
+      } finally { controller.close(); }
+    });
+  }
+
   it('settles timeout before synchronous abort cleanup can cancel it again', async () => {
     jest.useFakeTimers();
     const activity: ConnectorActivity[] = [];

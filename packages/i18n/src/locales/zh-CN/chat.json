@@ -3,7 +3,6 @@
   "chat.connectors.project.approval": "仅开启你信任的服务器。",
   "chat.connectors.project.turnOn": "开启",
   "chat.connectors.project.turnOff": "关闭",
-  "chat.connectors.project.claudeOnly": "请使用 Claude 开启项目工具。",
   "chat.connectors.project.unsupported": "不支持此服务器配置。",
   "chat.files.title": "已更改的文件",
   "chat.files.editedOne": "编辑了 1 个文件",

@@ -131,6 +131,15 @@ export class ConnectorSignIn {
 
   update(inventory: ConnectorInventory): void {
     if (!inventory.unavailable) {
+      for (const [key, attempt] of this.attempts) {
+        const approved = attempt.server?.project;
+        if (approved === undefined) continue;
+        const current = inventory.servers.find((server) => server.id === attempt.server!.id)?.project;
+        if (current?.enabled && current.fingerprint === approved.fingerprint) continue;
+        this.transition(attempt, { kind: 'cancelled', outcome: 'cancelled', failure: 'cancelled' });
+        this.retire(key, attempt);
+        this.authFailures.delete(attempt.server!.id);
+      }
       for (const id of this.authFailures) {
         const server = inventory.servers.find((candidate) => candidate.id === id);
         if (server === undefined || server.state === 'needs-sign-in' || server.state === 'sign-in-failed') this.authFailures.delete(id);
@@ -229,7 +238,8 @@ export class ConnectorSignIn {
         signal.throwIfAborted();
         if (server.id !== attempt.server!.id) throw new ConnectorFailure('integration');
         this.attempts.delete(key);
-        this.inventory = { ...this.inventory, servers: this.inventory.servers.map((candidate) => candidate.id === server.id ? server : candidate) };
+        const current = attempt.server!.project === undefined ? server : { ...server, name: attempt.server!.name, project: attempt.server!.project };
+        this.inventory = { ...this.inventory, servers: this.inventory.servers.map((candidate) => candidate.id === server.id ? current : candidate) };
         if (server.state === 'connected') this.authFailures.delete(server.id);
         this.transition(attempt, server.state === 'connected'
           ? { kind: 'succeeded', outcome: 'connected' }

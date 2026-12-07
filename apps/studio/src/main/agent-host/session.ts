@@ -489,19 +489,23 @@ export class AgentSession {
     if (!flagOn('connectors')) return;
     const connectorQuery = this.q;
     const studioMcp = this.studioMcp;
+    let runtime: import('@studio/events').AgentConnector[] = [];
+    let signIn: ConnectorSignIn | undefined;
+    const inventory = (): import('@studio/events').AgentConnector[] => projectConnectors.merge(runtime);
     const projectConnectors = new ProjectConnectors(this.cwd, async (servers) => {
       if (connectorQuery === undefined || studioMcp === undefined) throw new Error('Session not ready');
       await connectorQuery.setMcpServers({ ...servers, [STUDIO_MCP_SERVER]: studioMcp });
-    });
+    }, undefined, { changed: () => signIn?.update({ servers: inventory() }) });
     this.projectConnectors = projectConnectors;
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
+    signIn = this.connectorSignIn;
     this.connectors = new ConnectorMonitor(async () => {
       if (connectorQuery === undefined) throw new Error('Session not ready');
       await projectConnectors.synchronize();
       const statuses = await connectorQuery.mcpServerStatus();
-      const projects = projectConnectors.inventory(claudeConnectors(statuses.map((server) => ({ ...server, source: undefined }))));
-      return [...claudeConnectors(statuses).filter((server) => !projects.some((project) => project.id === server.id)), ...projects];
-    }, (connectors) => this.connectorSignIn?.update(connectors));
+      runtime = claudeConnectors(statuses.map((server) => ({ ...server, source: server.name.startsWith('project-') ? undefined : server.source })));
+      return inventory();
+    }, (connectors) => signIn?.update(connectors));
     void this.connectors.refresh();
   }
 

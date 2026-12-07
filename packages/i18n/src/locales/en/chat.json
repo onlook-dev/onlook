@@ -3,7 +3,6 @@
   "chat.connectors.project.approval": "Turn on only if you trust this server.",
   "chat.connectors.project.turnOn": "Turn on",
   "chat.connectors.project.turnOff": "Turn off",
-  "chat.connectors.project.claudeOnly": "Use Claude to turn on project tools.",
   "chat.connectors.project.unsupported": "This server configuration isn’t supported.",
   "chat.files.title": "Files changed",
   "chat.files.editedOne": "Edited 1 file",

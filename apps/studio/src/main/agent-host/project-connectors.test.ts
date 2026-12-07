@@ -22,6 +22,75 @@ function fixture(definition: unknown = original) {
 }
 
 describe('project connector approval', () => {
+  it.each(['http', 'sse'])('shows the actual %s endpoint even when a command field is also present', async (type) => {
+    const given = fixture({ type, url: 'https://tools.example.test/mcp', command: 'not-the-transport', args: ['not-run'] });
+    await given.controller.synchronize();
+    expect(given.row().project?.definition).toBe('https://tools.example.test/mcp');
+    given.controller.approve(given.row().id, { ...given.row().project!, enabled: true });
+    await given.controller.synchronize();
+    expect(given.calls.at(-1)).toEqual({ [given.row().id]: { type, url: 'https://tools.example.test/mcp' } });
+  });
+
+  it('publishes approval and revocation while the transport is still starting', async () => {
+    const given = fixture();
+    const pending = Promise.withResolvers<void>();
+    const published: import('@studio/events').AgentConnector[][] = [];
+    const owner = new ProjectConnectors(given.cwd, () => pending.promise, given.root, { changed: () => published.push(owner.inventory([])) });
+    await owner.synchronize();
+    const row = owner.inventory([])[0]!;
+    expect(owner.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(published.at(-1)?.[0]?.state).toBe('starting');
+    expect(published.at(-1)?.[0]?.project?.enabled).toBe(true);
+    const applying = owner.synchronize();
+    await Promise.resolve();
+    given.write({ command: 'changed-program' });
+    const refreshing = owner.synchronize();
+    expect(published.at(-1)?.[0]?.state).toBe('off');
+    pending.resolve();
+    await Promise.all([applying, refreshing]);
+    expect(owner.inventory([{ ...row, state: 'connected' }])[0]?.state).toBe('off');
+  });
+
+  it('lets the user turn off an approval before its transport finishes starting', async () => {
+    const given = fixture();
+    const pending = Promise.withResolvers<void>();
+    const calls: Record<string, McpServerConfig>[] = [];
+    const owner = new ProjectConnectors(given.cwd, async (servers) => { calls.push(servers); if (calls.length === 1) await pending.promise; }, given.root);
+    await owner.synchronize();
+    const row = owner.inventory([])[0]!;
+    owner.approve(row.id, { ...row.project!, enabled: true });
+    const applying = owner.synchronize();
+    await Promise.resolve();
+    expect(owner.approve(row.id, { ...row.project!, enabled: false })).toBe(true);
+    expect(owner.inventory([])[0]?.state).toBe('off');
+    pending.resolve();
+    await applying;
+    expect(calls.at(-1)).toEqual({});
+  });
+
+  it('does not reuse a connected runtime status for a newly approved command', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const originalRow = given.row();
+    given.controller.approve(originalRow.id, { ...originalRow.project!, enabled: true });
+    await given.controller.synchronize();
+    given.write({ command: 'changed-program' });
+    expect(given.controller.approve(originalRow.id, { ...originalRow.project!, enabled: true })).toBe(false);
+    const changed = given.row();
+    expect(given.controller.approve(changed.id, { ...changed.project!, enabled: true })).toBe(true);
+    expect(given.controller.inventory([{ ...originalRow, state: 'connected' }])[0]?.state).toBe('starting');
+  });
+
+  it('never republishes a removed project server as an ordinary cached connector', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const row = given.row();
+    const runtime = [{ id: row.id, name: row.id, state: 'connected' as const }, { id: 'existing', name: 'Existing tools', state: 'connected' as const }];
+    writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: {} }));
+    await given.controller.synchronize();
+    expect(given.controller.merge(runtime)).toEqual([runtime[1]!]);
+  });
+
   it('loads only MCP server definitions and starts nothing until the displayed definition is approved', async () => {
     const given = fixture();
     writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: original }, permissions: { allow: ['Bash'] }, hooks: { SessionStart: 'do-not-run' } }));

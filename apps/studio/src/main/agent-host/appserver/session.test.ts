@@ -358,7 +358,7 @@ describe('warm connector inventory', () => {
     expect(reads).toBe(2);
     expect(foldSessionState(emitted).connectors?.servers).toEqual([]);
   });
-  it('lists project servers as unsupported and off without writing them to Codex configuration', async () => {
+  it('lists project servers as off without writing them to Codex configuration', async () => {
     const cwd = mkdtempSync(join(scratch, 'project-connectors-cwd-'));
     writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }));
     const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: 'existing', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
@@ -370,9 +370,89 @@ describe('warm connector inventory', () => {
     const inventory = foldSessionState(emitted).connectors!;
     expect(inventory.servers[0]).toMatchObject({ name: 'existing', state: 'connected' });
     const project = inventory.servers[1]!;
-    expect(project).toMatchObject({ name: 'palette', state: 'off', project: { enabled: false, supported: false } });
-    expect(session.actOnConnector(project.id, { ...project.project!, enabled: true })).toBe(false);
+    expect(project).toMatchObject({ name: 'palette', state: 'off', project: { enabled: false, supported: true } });
+    expect(session.actOnConnector(project.id, { ...project.project!, enabled: true })).toBe(true);
+    expect(await session.needsConnectorRestart()).toBe(true);
     expect(wire.sent.some((item) => item.method === 'config/batchWrite' || item.method === 'config/value/write')).toBe(false);
+  });
+  it.each([
+    [{ command: 'node', args: ['palette.js'], env: { PALETTE: 'violet' } }, { command: 'node', args: ['palette.js'], env: { PALETTE: 'violet' } }],
+    [{ type: 'http', url: 'https://tools.example.test/mcp', headers: { 'X-Palette': 'violet' } }, { url: 'https://tools.example.test/mcp', http_headers: { 'X-Palette': 'violet' } }],
+  ])('cold resumes with only approved project transports and removes them after disable: %j', async (definition, expected) => {
+    const cwd = mkdtempSync(join(scratch, 'approved-connectors-cwd-'));
+    writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: definition }, permissions: { allow: ['all'] } }));
+    let approvedId: string | undefined;
+    const create = () => {
+      const wire = fakeWire((method) => method === 'thread/resume' ? { thread: { id: 'thread-1' } } : method === 'mcpServerStatus/list' ? { data: approvedId ? [{ name: approvedId, authStatus: 'unsupported', runtimeStatus: 'connected' }] : [] } : HANDSHAKE(method));
+      const emitted: StudioEvent[] = [];
+      const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'approved-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+      cleanups.push(() => session.close());
+      session.open();
+      return { session, wire, emitted };
+    };
+    const first = create();
+    await until(() => foldSessionState(first.emitted).connectors?.servers.length === 1);
+    const row = foldSessionState(first.emitted).connectors!.servers[0]!;
+    expect(first.wire.sent.find((sent) => sent.method === 'thread/start')?.params).not.toHaveProperty('config');
+    expect(first.session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(await first.session.needsConnectorRestart()).toBe(true);
+    await first.session.close();
+    approvedId = row.id;
+    const second = create();
+    await until(() => foldSessionState(second.emitted).connectors?.servers[0]?.state === 'connected');
+    expect(second.wire.sent.find((sent) => sent.method === 'thread/resume')?.params).toMatchObject({ config: { [`mcp_servers.${row.id}`]: expected }, approvalPolicy: 'on-request', approvalsReviewer: 'user' });
+    expect(await second.session.needsConnectorRestart()).toBe(false);
+    expect(second.session.actOnConnector(row.id, { ...row.project!, enabled: false })).toBe(true);
+    expect(await second.session.needsConnectorRestart()).toBe(true);
+    await second.session.close();
+    approvedId = undefined;
+    const third = create();
+    await until(() => foldSessionState(third.emitted).connectors?.servers.length === 1);
+    expect(third.wire.sent.find((sent) => sent.method === 'thread/resume')?.params).not.toHaveProperty('config');
+    expect(foldSessionState(third.emitted).connectors?.servers[0]?.state).toBe('off');
+    for (const wire of [first.wire, second.wire, third.wire]) expect(wire.sent.some((sent) => sent.method.startsWith('config/'))).toBe(false);
+  });
+
+  it('keeps legacy SSE project servers off without offering approval', async () => {
+    const cwd = mkdtempSync(join(scratch, 'sse-connectors-cwd-'));
+    writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: { type: 'sse', url: 'https://tools.example.test/sse' } } }));
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'sse-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => foldSessionState(emitted).connectors?.servers.length === 1);
+    const row = foldSessionState(emitted).connectors!.servers[0]!;
+    expect(row).toMatchObject({ state: 'off', project: { supported: false } });
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(false);
+    expect(await session.needsConnectorRestart()).toBe(false);
+  });
+
+  it.each([false, true])('rechecks project approval after a pending cold resume and ignores a closed owner: %s', async (cancel) => {
+    const cwd = mkdtempSync(join(scratch, 'pending-connectors-cwd-'));
+    const path = join(cwd, '.mcp.json');
+    writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
+    const initialWire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const initial = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'pending-initial-')), connect: initialWire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => initial.close());
+    initial.open();
+    await until(() => foldSessionState(emitted).connectors?.servers.length === 1);
+    const row = foldSessionState(emitted).connectors!.servers[0]!;
+    initial.actOnConnector(row.id, { ...row.project!, enabled: true });
+    await initial.close();
+    const pending = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method) => method === 'thread/resume' ? pending.promise : method === 'mcpServerStatus/list' ? { data: [] } : HANDSHAKE(method));
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'pending-resume-')), connect: wire.connect, onEvent: () => undefined, onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => wire.sent.some((sent) => sent.method === 'thread/resume'));
+    const admission = session.needsConnectorRestart();
+    writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'changed-node' } } }));
+    if (cancel) await session.close();
+    pending.resolve({ thread: { id: 'thread-1' } });
+    expect(await admission).toBe(!cancel);
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(false);
   });
   it('uses the active thread for every page and publishes before a prompt', async () => {
     const cwd = mkdtempSync(join(scratch, 'connectors-cwd-'));

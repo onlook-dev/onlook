@@ -61,7 +61,7 @@ export function readProjectConnectors(cwd: string): ProjectServer[] {
       const record = object(value);
       if (record === undefined || !name || name.length > 128 || /[\u0000-\u001f\u007f]/u.test(name)) return [];
       const config = serverConfig(record);
-      const definition = typeof record['command'] === 'string' ? [record['command'], ...(Array.isArray(record['args']) ? record['args'].filter((arg) => typeof arg === 'string') : [])].map((arg) => JSON.stringify(arg)).join(' ') : typeof record['url'] === 'string' ? record['url'] : '';
+      const definition = config === undefined ? '' : config.type === 'http' || config.type === 'sse' ? config.url : 'command' in config ? [config.command, ...(config.args ?? [])].map((arg) => JSON.stringify(arg)).join(' ') : '';
       return [{ id: `project-${digest(name).slice(0, 24)}`, name, fingerprint: digest(JSON.stringify(canonical(record))), definition, ...(config === undefined ? {} : { config }) }];
     });
   } catch { return []; }
@@ -72,15 +72,20 @@ type SyncState = { phase: 'idle' | 'failed'; version: number } | { phase: 'apply
 export class ProjectConnectors {
   private state: SyncState = { phase: 'idle', version: 0 };
   private servers: ProjectServer[] = [];
+  private readonly ids = new Set<string>();
   private approvals: Record<string, string> = {};
-  private applied = '{}';
+  private applied: Record<string, McpServerConfig> = {};
   private readonly approvalPath: string;
   private readonly cwd: string;
   private readonly apply?: (servers: Record<string, McpServerConfig>) => Promise<void>;
+  private readonly changed: () => void;
+  private readonly supports: (config: McpServerConfig) => boolean;
 
-  constructor(cwd: string, apply?: (servers: Record<string, McpServerConfig>) => Promise<void>, root = stateRoot()) {
+  constructor(cwd: string, apply?: (servers: Record<string, McpServerConfig>) => Promise<void>, root = stateRoot(), options: { changed?: () => void; supports?: (config: McpServerConfig) => boolean } = {}) {
     this.cwd = cwd;
     this.apply = apply;
+    this.changed = options.changed ?? (() => {});
+    this.supports = options.supports ?? (() => true);
     this.approvalPath = join(root, 'connector-approvals', `${digest(cwd)}.json`);
     try {
       const saved = readStateFile(this.approvalPath, 1);
@@ -89,12 +94,15 @@ export class ProjectConnectors {
   }
 
   private read(): void {
+    const previous = JSON.stringify([this.servers, this.approvals]);
     this.servers = readProjectConnectors(this.cwd);
+    for (const server of this.servers) this.ids.add(server.id);
     const approvals = Object.fromEntries(this.servers.filter((server) => server.config !== undefined && this.approvals[server.id] === server.fingerprint).map((server) => [server.id, server.fingerprint]));
     if (JSON.stringify(approvals) !== JSON.stringify(this.approvals)) {
       this.approvals = approvals;
       if (!writeStateFile(this.approvalPath, 1, approvals)) throw new Error('Connector approvals could not be saved');
     }
+    if (previous !== JSON.stringify([this.servers, this.approvals])) this.changed();
   }
 
   approve(id: string, approval: ProjectConnectorApproval): boolean {
@@ -102,48 +110,55 @@ export class ProjectConnectors {
     try {
       this.read();
       const server = this.servers.find((candidate) => candidate.id === id);
-      if (server?.config === undefined || server.fingerprint !== approval.fingerprint || typeof approval.enabled !== 'boolean') return false;
+      if (server?.config === undefined || !this.supports(server.config) || server.fingerprint !== approval.fingerprint || typeof approval.enabled !== 'boolean') return false;
       const approvals = { ...this.approvals };
       if (approval.enabled) approvals[id] = server.fingerprint;
       else delete approvals[id];
       if (!writeStateFile(this.approvalPath, 1, approvals)) return false;
       this.approvals = approvals;
+      this.changed();
       return true;
     } catch { return false; }
   }
 
   async synchronize(): Promise<void> {
     if (this.state.phase === 'closed') return;
+    this.read();
     if (this.state.phase === 'applying') {
       await this.state.done;
       return this.synchronize();
     }
-    this.read();
-    const configs = Object.fromEntries(this.servers.flatMap((server) => server.config !== undefined && this.approvals[server.id] === server.fingerprint ? [[server.id, server.config]] : []));
+    const configs = Object.fromEntries(this.servers.flatMap((server) => server.config !== undefined && this.supports(server.config) && this.approvals[server.id] === server.fingerprint ? [[server.id, server.config]] : []));
     const fingerprint = JSON.stringify(configs);
-    if (this.apply === undefined || fingerprint === this.applied) return;
+    if (this.apply === undefined || fingerprint === JSON.stringify(this.applied)) return;
     const version = this.state.version + 1;
     const done = Promise.resolve().then(() => this.apply!(configs));
     this.state = { phase: 'applying', version, done };
+    this.changed();
     try {
       await done;
       if (this.state.phase !== 'applying' || this.state.version !== version) return;
-      this.applied = fingerprint;
+      this.applied = configs;
     } catch (error) {
-      if (this.current(version)) this.state = { phase: 'failed', version };
+      if (this.current(version)) { this.state = { phase: 'failed', version }; this.changed(); }
       throw error;
     } finally {
-      if (this.current(version)) this.state = { phase: 'idle', version };
+      if (this.current(version)) { this.state = { phase: 'idle', version }; this.changed(); }
     }
     await this.synchronize();
   }
 
   inventory(runtime: readonly AgentConnector[]): AgentConnector[] {
     return this.servers.map((server) => {
-      const enabled = this.apply !== undefined && this.approvals[server.id] === server.fingerprint;
-      const current = runtime.find((candidate) => candidate.id === server.id);
-      return { id: server.id, name: server.name, state: enabled ? this.state.phase === 'failed' ? 'failed' : current?.state ?? 'starting' : 'off', project: { fingerprint: server.fingerprint, definition: server.definition, enabled, supported: this.apply !== undefined && server.config !== undefined } };
+      const supported = this.apply !== undefined && server.config !== undefined && this.supports(server.config);
+      const enabled = supported && this.approvals[server.id] === server.fingerprint;
+      const current = JSON.stringify(this.applied[server.id]) === JSON.stringify(server.config) ? runtime.find((candidate) => candidate.id === server.id) : undefined;
+      return { id: server.id, name: server.name, state: enabled ? this.state.phase === 'failed' ? 'failed' : current?.state ?? 'starting' : 'off', project: { fingerprint: server.fingerprint, definition: server.definition, enabled, supported } };
     });
+  }
+
+  merge(runtime: readonly AgentConnector[], projectRuntime: readonly AgentConnector[] = runtime): AgentConnector[] {
+    return [...runtime.filter((server) => !this.ids.has(server.id)), ...this.inventory(projectRuntime)];
   }
 
   close(): void { this.state = { phase: 'closed', version: this.state.version + 1 }; }

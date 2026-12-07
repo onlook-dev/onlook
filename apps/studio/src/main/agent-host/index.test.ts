@@ -1689,6 +1689,51 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
     return host;
   }
 
+  test('cold replaces changed project connector configuration before delivering concurrent prompts', async () => {
+    process.env['STUDIO_AGENT_PROBE'] = 'ok';
+    const cwd = registeredWorkspace();
+    const map = new SessionMap();
+    const shutdown = Promise.withResolvers<void>();
+    const before = fakeSession(cwd, 'appserver', { onClose: () => shutdown.promise });
+    before.session.needsConnectorRestart = async () => true;
+    map.set(before.session);
+    const host = new RestartHost(false, map);
+    await host.probe();
+    const after = fakeSession(cwd, 'appserver');
+    after.session.needsConnectorRestart = async () => false;
+    host.onStart = () => { map.set(after.session); };
+    const first = host.command({ type: 'prompt', text: 'one' }, cwd);
+    const second = host.command({ type: 'prompt', text: 'two' }, cwd);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.starts).toEqual([]);
+    expect(before.prompts).toEqual([]);
+    shutdown.resolve();
+    expect(await first).toEqual({ accepted: true });
+    expect(await second).toEqual({ accepted: true });
+    expect(host.starts).toEqual([cwd]);
+    expect([...after.prompts].sort()).toEqual(['one', 'two']);
+  });
+
+  test('a superseded connector configuration check cannot mark its replacement stale', async () => {
+    process.env['STUDIO_AGENT_PROBE'] = 'ok';
+    const cwd = registeredWorkspace();
+    const map = new SessionMap();
+    const pending = Promise.withResolvers<boolean>();
+    const before = fakeSession(cwd, 'appserver');
+    before.session.needsConnectorRestart = () => pending.promise;
+    map.set(before.session);
+    const host = new RestartHost(false, map);
+    await host.probe();
+    const prompt = host.command({ type: 'prompt', text: 'one' }, cwd);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const after = fakeSession(cwd, 'appserver');
+    map.set(after.session);
+    pending.resolve(true);
+    expect(await prompt).toEqual({ accepted: true });
+    expect(host.starts).toEqual([]);
+    expect(after.prompts).toEqual(['one']);
+  });
+
   // The prompt that carries the start intent revives a stale session first, so a setup waiting on
   // that turn must outlive the revival: the agent has not been asked yet (ONL-3343).
   test('a stale session revived under a pending setup leaves the setup waiting', async () => {

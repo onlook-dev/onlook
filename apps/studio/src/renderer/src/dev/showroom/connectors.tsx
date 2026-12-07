@@ -187,14 +187,15 @@ function ProjectTools({ state }: { state: string }): React.JSX.Element {
     if (state === 'focus') button?.focus();
     if (state === 'hover') button?.setAttribute('data-project-hover', 'true');
   }, [state]);
-  const enabled = ['connected', 'starting', 'failed', 'needs-sign-in'].includes(state);
-  const servers: AgentConnector[] = [{ id: 'project-palette', name: 'Palette tools', state: enabled ? state as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', definition: state === 'long' ? '"node" "tools/design-system/component-and-design-token-server.js" "--workspace=design-system"' : state === 'url' ? 'https://tools.example.test/mcp' : '"node" "tools/palette-server.js"', enabled, supported: state !== 'unsupported' && state !== 'codex' } }];
-  return <div ref={root}><ConnectorsMenu agent={state === 'codex' ? 'codex' : 'claude'} inventory={{ servers, ...(state === 'disabled' ? { unavailable: true } : {}) }} defaultExpanded onAdd={noop} onAct={noop} /></div>;
+  const status = state.replace('codex-', '');
+  const enabled = ['connected', 'starting', 'failed', 'needs-sign-in'].includes(status);
+  const servers: AgentConnector[] = [{ id: 'project-palette', name: 'Palette tools', state: enabled ? status as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', definition: state === 'long' ? '"node" "tools/design-system/component-and-design-token-server.js" "--workspace=design-system"' : state === 'url' || state === 'codex-unsupported' ? 'https://tools.example.test/mcp' : '"node" "tools/palette-server.js"', enabled, supported: status !== 'unsupported' } }];
+  return <div ref={root}><ConnectorsMenu agent={state.startsWith('codex') ? 'codex' : 'claude'} inventory={{ servers, ...(state === 'disabled' ? { unavailable: true } : {}) }} defaultExpanded onAdd={noop} onAct={noop} /></div>;
 }
 
 export const CONNECTORS_GALLERY: Gallery = {
   id: 'connectors', title: 'Connectors', categories: [
-    { id: 'project', title: 'Project tools', stories: ['off', 'hover', 'focus', 'connected', 'starting', 'failed', 'needs-sign-in', 'unsupported', 'codex', 'long', 'url', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
+    { id: 'project', title: 'Project tools', stories: ['off', 'hover', 'focus', 'connected', 'starting', 'failed', 'needs-sign-in', 'unsupported', 'codex', 'codex-starting', 'codex-connected', 'codex-unsupported', 'long', 'url', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
     { id: 'calls', title: 'Connector calls', stories: ['default', 'focus', 'expanded', 'auth', 'auth-expanded'].map((state) => ({ id: `connectors-calls-${state}`, title: state, render: () => <ConnectorCalls state={state} /> })) },
     { id: 'menu', title: 'Inventory', stories: ['default', 'expanded', 'loading', 'empty', 'unavailable', 'hover', 'focus', 'adding', 'awaiting-sign-in', 'sign-in-failed', 'needs-sign-in', 'failed', 'rows-hover', 'rows-focus', 'rows-sign-in', 'rows-sign-in-failed', 'rows-starting', 'rows-cloud', 'rows-cloud-handoff', 'rows-longest', 'rows-added', 'rows-settled'].map((state) => ({ id: `connectors-menu-${state}`, title: state, render: () => <Menu state={state} /> })).concat([{ id: 'connectors-menu-rows-cloud-return', title: 'rows-cloud-return', render: () => <CloudReturn /> }]) },
     { id: 'states', title: 'Approved design states', stories: DESIGN_STATES.map((state) => ({ id: `connectors-states-${state.id}`, title: state.id, render: () => <DesignState state={state} /> })) },

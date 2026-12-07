@@ -6,6 +6,7 @@ import { recordConnectorActivity } from '../connector-telemetry.js';
 import { CodexConnectorSignIn } from './connector-sign-in.js';
 import { flagOn } from '../../flags/index.js';
 import { ProjectConnectors } from '../project-connectors.js';
+import { codexProjectConfig } from './project-connectors.js';
 
 import type {
   AgentConnection,
@@ -214,6 +215,9 @@ export class AppServerSession implements AgentBackend {
   private starting?: Promise<void>;
   private connectors?: ConnectorMonitor;
   private projectConnectors?: ProjectConnectors;
+  private projectConfig: Record<string, unknown> = {};
+  private startedProjectConfig = '{}';
+  private projectRuntime: import('@studio/events').AgentConnector[] = [];
   private connectorSignIn?: ConnectorSignIn;
   private connectorAdapter?: CodexConnectorSignIn;
   private readonly internalMcpServers = new Set<string>();
@@ -865,8 +869,27 @@ export class AppServerSession implements AgentBackend {
   }
 
   actOnConnector(id: string, project?: import('@studio/events').ProjectConnectorApproval): boolean {
-    if (project !== undefined) return false;
+    if (project !== undefined) {
+      const accepted = flagOn('connectors') && !this.closed && (this.projectConnectors?.approve(id, project) ?? false);
+      if (accepted) void this.connectors?.revalidate();
+      return accepted;
+    }
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
+  }
+
+  async needsConnectorRestart(): Promise<boolean> {
+    if (this.closed || this.isTurnLive || this.projectConnectors === undefined) return false;
+    await this.projectConnectors.synchronize();
+    const desired = JSON.stringify(this.projectConfig);
+    if (desired === this.startedProjectConfig && (this.startup !== 'pending' || desired === '{}')) return false;
+    await this.ready;
+    if (this.closed || this.isTurnLive || this.threadId === undefined) return false;
+    await this.projectConnectors.synchronize();
+    return !this.closed && JSON.stringify(this.projectConfig) !== this.startedProjectConfig;
+  }
+
+  private projectInventory(): import('@studio/events').AgentConnector[] {
+    return this.projectConnectors?.merge(this.projectRuntime, JSON.stringify(this.projectConfig) === this.startedProjectConfig ? this.projectRuntime : []) ?? this.projectRuntime;
   }
 
   private publishSkillCatalog(skills: AgentSkill[], unavailable: boolean): void {
@@ -911,6 +934,14 @@ export class AppServerSession implements AgentBackend {
   }
 
   private async start(): Promise<void> {
+    if (flagOn('connectors')) {
+      this.projectConnectors = new ProjectConnectors(this.cwd, async (servers) => { this.projectConfig = codexProjectConfig(servers); }, undefined, {
+        supports: (server) => server.type === 'http' || 'command' in server,
+        changed: () => this.connectorSignIn?.update({ servers: this.projectInventory() }),
+      });
+      await this.projectConnectors.synchronize();
+      if (this.abandoned()) return;
+    }
     const preparation = await this.opts.prepare?.();
     if (this.closed) return;
     if (preparation === false) {
@@ -1093,6 +1124,9 @@ export class AppServerSession implements AgentBackend {
       ...(this.opts.starter === undefined ? {} : { starter: this.opts.starter }),
     });
 
+    await this.projectConnectors?.synchronize();
+    if (this.abandoned()) return;
+    this.startedProjectConfig = JSON.stringify(this.projectConfig);
     const params = {
       cwd: this.cwd,
       // Kebab-case here; the per-turn `sandboxPolicy` in `run()` is camel-case.
@@ -1101,6 +1135,7 @@ export class AppServerSession implements AgentBackend {
       approvalPolicy: 'on-request',
       // Unset, codex resolves `auto_review` and a subagent answers our approvals instead of the user (ONL-2190).
       approvalsReviewer: 'user',
+      ...(Object.keys(this.projectConfig).length === 0 ? {} : { config: this.projectConfig }),
       ...(briefingText === undefined ? {} : { developerInstructions: briefingText }),
       // Thread-level only; a resume cannot change the set.
       ...(toolSpecs.length === 0 ? {} : { dynamicTools: toolSpecs }),
@@ -1176,11 +1211,11 @@ export class AppServerSession implements AgentBackend {
       };
       this.connectorAdapter = new CodexConnectorSignIn(this.transport, threadId, this.cwd, readServers);
       this.connectorSignIn = new ConnectorSignIn(this.connectorAdapter, (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('appserver', activity));
-      const projectConnectors = new ProjectConnectors(this.cwd);
-      this.projectConnectors = projectConnectors;
+      const projectConnectors = this.projectConnectors!;
       this.connectors = new ConnectorMonitor(async () => {
         await projectConnectors.synchronize();
-        return [...codexConnectors(await readServers()), ...projectConnectors.inventory([])];
+        this.projectRuntime = codexConnectors(await readServers());
+        return this.projectInventory();
       }, (connectors) => this.connectorSignIn?.update(connectors));
       void this.connectors.refresh();
     }

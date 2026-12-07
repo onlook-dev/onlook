@@ -3,7 +3,6 @@
   "chat.connectors.project.approval": "信頼できるサーバーのみオンにしてください。",
   "chat.connectors.project.turnOn": "オンにする",
   "chat.connectors.project.turnOff": "オフにする",
-  "chat.connectors.project.claudeOnly": "プロジェクトのツールをオンにするには、Claude を使ってください。",
   "chat.connectors.project.unsupported": "このサーバー設定には対応していません。",
   "chat.files.title": "変更されたファイル",
   "chat.files.editedOne": "1 個のファイルを編集",

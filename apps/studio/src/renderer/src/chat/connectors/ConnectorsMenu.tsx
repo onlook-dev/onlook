@@ -141,7 +141,7 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
           <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.source')}</span>
           <code data-testid="chat-project-connector-definition" style={{ ...DETAIL_TEXT, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--color-on-dark)' }}>{server.project.definition}</code>
           {server.project.supported && !server.project.enabled && <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.approval')}</span>}
-          {server.project.supported ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: server.project!.fingerprint, enabled: !server.project!.enabled })}>{t(server.project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button> : <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t(agent === 'codex' ? 'chat.connectors.project.claudeOnly' : 'chat.connectors.project.unsupported')}</span>}
+          {server.project.supported ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: server.project!.fingerprint, enabled: !server.project!.enabled })}>{t(server.project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button> : <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.unsupported')}</span>}
         </div>}<Handoff server={server} /></Fragment>;
       })}</div>}
     </div>
