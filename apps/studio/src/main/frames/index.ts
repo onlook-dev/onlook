@@ -245,7 +245,7 @@ export function installFramePolicies(): void {
     // Read off the live guest, not the params object a renderer can write.
     if (contents.session === artifactsSession()) {
       watchArtifactGuest(contents, {
-        frameForGuest: (webContentsId) => frameMirror().frameForGuest(webContentsId),
+        frameForGuest: () => frameBindings.frameForGuest(contents),
         loaded: noteFrameGuestLoaded,
       });
       return;
@@ -254,7 +254,7 @@ export function installFramePolicies(): void {
     calmOutsidePages(contents);
     watchGuest(contents, {
       docIdForGuest: (webContentsId) => frameMirror().docIdForGuest(webContentsId),
-      frameForGuest: (webContentsId) => frameMirror().frameForGuest(webContentsId),
+      frameForGuest: () => frameBindings.frameForGuest(contents),
       markDirty: markProjectDirty,
       loaded: noteFrameGuestLoaded,
     });

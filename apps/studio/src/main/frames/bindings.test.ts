@@ -94,6 +94,50 @@ function guardedFixture() {
   return { ...test, foreign, blocked };
 }
 
+it('identifies a loaded frame before canvas facts arrive and after a reload', () => {
+  const test = fixture();
+  const guest = test.bind(browser());
+  expect(test.bindings.frameForGuest(guest)).toEqual({ docId: 'doc', frameId: 'frame-a' });
+  test.advance(60_000);
+  test.bindings.navigating(guest, browserUrl);
+  test.bindings.navigated(guest, browserUrl);
+  expect(test.bindings.frameForGuest(guest)).toEqual({ docId: 'doc', frameId: 'frame-a' });
+});
+
+it('does not identify a birth page or an unfinished destination as a loaded frame', () => {
+  const test = fixture();
+  const birthUrl = test.prepare(test.issue(browser())).params['src']!;
+  const guest = test.born(birthUrl);
+  expect(test.bindings.frameForGuest(guest)).toBeUndefined();
+  test.bindings.navigating(guest, birthUrl);
+  test.bindings.attached(test.owner, guest);
+  test.bindings.loaded(guest, birthUrl);
+  expect(test.bindings.frameForGuest(guest)).toBeUndefined();
+  test.bindings.activate(guest, browserUrl);
+  test.bindings.navigating(guest, browserUrl);
+  expect(test.bindings.frameForGuest(guest)).toBeUndefined();
+  test.bindings.navigated(guest, browserUrl);
+  expect(test.bindings.frameForGuest(guest)).toEqual({ docId: 'doc', frameId: 'frame-a' });
+});
+
+for (const retirement of ['superseded', 'removed', 'moved', 'failed', 'destroyed', 'foreign-owner', 'forgotten'] as const) {
+  it(`ignores a late load from a ${retirement} frame binding`, () => {
+    const test = fixture();
+    const node = browser();
+    const guest = retirement === 'failed' ? test.pending(node) : test.bind(node);
+    switch (retirement) {
+      case 'superseded': test.issue(node); break;
+      case 'removed': test.bindings.committed(docHolding(node), { ...docHolding(node), nodes: {} }, { type: 'remove', id: node.id }); break;
+      case 'moved': test.bindings.committed(docHolding(node), docHolding({ ...node, pageId: 'other-page' }), { type: 'remove', id: node.id }); break;
+      case 'failed': test.bindings.failed(guest); break;
+      case 'destroyed': guest.destroy(); break;
+      case 'foreign-owner': guest.hostWebContents = { id: 8 } as Electron.WebContents; break;
+      case 'forgotten': test.bindings.forget(test.owner); break;
+    }
+    expect(test.bindings.frameForGuest(guest)).toBeUndefined();
+  });
+}
+
 it('refuses a destination already held by another project before issuing a lease', () => {
   const test = guardedFixture();
   test.foreign.add(guardedUrl);

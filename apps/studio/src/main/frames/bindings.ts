@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FRAME_ATTACH_PREFIX as ATTACH_PREFIX, FRAME_BIRTH_PREFIX as BIRTH_PREFIX, IPC_EMIT, localPort, urlOrigin, type CanvasDoc, type CanvasNode, type CanvasOp, type CanvasOpAuthor, type FrameDestinationReadiness } from '@studio/events';
+import { FRAME_ATTACH_PREFIX as ATTACH_PREFIX, FRAME_BIRTH_PREFIX as BIRTH_PREFIX, IPC_EMIT, localPort, urlOrigin, type CanvasDoc, type CanvasDocId, type CanvasNode, type CanvasOp, type CanvasOpAuthor, type FrameDestinationReadiness } from '@studio/events';
 import { portHeldByOtherProject } from '../server/book.js';
 import { views, workspaceOf } from '../tabs/views.js';
 
@@ -179,6 +179,15 @@ export function createFrameBindings(now = Date.now, policy?: {
       const binding = bound.get(key);
       if (!binding) return 'retired';
       return binding.claim === claim && binding.guest === guest && binding.state === 'ready' ? 'ready' : 'pending';
+    },
+    frameForGuest(guest: Guest): { docId: CanvasDocId; frameId: string } | undefined {
+      if (guest.isDestroyed()) return undefined;
+      for (const [key, binding] of bound) {
+        if (binding.guest === guest && binding.state === 'ready' && latest.get(key) === binding.claim && guest.hostWebContents === binding.claim.owner) {
+          return { docId: binding.claim.docId, frameId: binding.claim.nodeId };
+        }
+      }
+      return undefined;
     },
     guest(owner: Owner, docId: string, node: CanvasNode, artifactUrl?: string): Guest | undefined {
       const binding = bound.get(keyFor(owner, docId, node.id));
