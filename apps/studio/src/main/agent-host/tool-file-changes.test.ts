@@ -62,6 +62,9 @@ describe('structured tool file changes', () => {
       .toEqual([{ path: 'new.ts', operation: 'create' }]);
   });
   it('recognizes only the owned deletion tool, not similarly named external tools', () => {
+    const paths = ['src/first.ts', 'src/second.ts'];
+    for (const name of [DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME]) expect(toolFileChanges(name, { paths }, '/work')).toEqual(paths.map((path) => ({ path, operation: 'delete' })));
+    expect(toolFileChanges('dynamicToolCall', { tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { paths } }, '/work')).toHaveLength(2);
     expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL, { path: 'src/old.ts' }, '/work')).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
     expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL_NAME, { path: 'src/old.ts' }, '/work')).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
     expect(toolFileChanges('dynamicToolCall', { tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/old.ts' } }, '/work')).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);

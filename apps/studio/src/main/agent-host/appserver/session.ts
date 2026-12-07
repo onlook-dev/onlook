@@ -20,11 +20,13 @@ import type {
   ToolStatus,
   WelcomeProject,
 } from '@studio/events';
-import { asksQuestion } from '@studio/events';
+import { asksQuestion, isRecord } from '@studio/events';
 import { QUESTION_TOOL } from '../reduce.js';
 import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
 import { withheldSetupTool } from '../../project-setup/approval.js';
+import { validateDeleteProjectFiles } from '../delete-project-file.js';
+import { DELETE_PROJECT_FILE_TOOL_NAME } from '../tool-names.js';
 
 import { briefing, type StarterBriefing } from '../../../instructions/context.js';
 import { sessionBriefingContext } from '../briefing-context.js';
@@ -1207,6 +1209,13 @@ export class AppServerSession implements AgentBackend {
     this.log.ensureToolStart(call.callId, call.tool, call.args, 'in_progress' as ToolStatus, {
       source: 'stream',
     });
+    const deletion = call.tool === DELETE_PROJECT_FILE_TOOL_NAME ? validateDeleteProjectFiles(this.cwd, call.args) : undefined;
+    if (deletion?.ok === false) {
+      this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: deletion.reason }] });
+      return;
+    }
+    if (deletion?.ok) call = { ...call, args: structuredClone(call.args) };
+    const deletePaths = deletion?.ok && isRecord(call.args) && Array.isArray(call.args.paths) ? deletion.paths : undefined;
     const withheld = withheldSetupTool(this.cwd, call.tool);
     if (withheld !== undefined) {
       recordSetupApprovalWithheld({ cwd: this.cwd, tool: withheld, harness: 'appserver' });
@@ -1223,8 +1232,9 @@ export class AppServerSession implements AgentBackend {
       requestId,
       toolCallId: call.callId,
       toolName: call.tool,
-      description: this.toolTitles[call.tool] ?? call.tool,
+      description: deletePaths === undefined ? this.toolTitles[call.tool] ?? call.tool : t('chat.permission.deleteFiles'),
       input: (call.args ?? {}) as Record<string, unknown>,
+      ...(deletePaths === undefined ? {} : { deletePaths }),
       options: [
         { optionId: 'allow_once', label: t('chat.permission.approve'), kind: 'allow_once' },
         { optionId: 'reject_once', label: t('chat.permission.deny'), kind: 'reject_once' },

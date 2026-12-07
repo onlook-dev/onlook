@@ -56,10 +56,13 @@ describe('structured project file removal', () => {
   for (const harness of ['claude', 'codex'] as const) {
     it(`requires ${harness} to use the owned deletion tool rather than shell removal`, () => {
       const text = briefing(workspace, { harness });
-      expect(text).toContain('For every project file removal, use `delete_project_file` with the file path, never Bash');
+      expect(text).toContain('For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash');
       expect(text).toContain('`rm`, or another shell command');
       expect(text).toContain('changed-files list');
-      expect(text).toContain('Normal destructive permission approval still applies.');
+      expect(text).toContain('Each call asks for one approval listing every path.');
+      expect(text).toContain('Use `path` for a single file.');
+      expect(text).toContain('A batch accepts at most 50 files; split larger batches.');
+      expect(text).toContain('Every call needs explicit approval, even for files you created. No approval is remembered.');
     });
   }
 });

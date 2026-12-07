@@ -76,7 +76,8 @@ import type { ArtifactToolReport } from './artifact-tools.js';
 import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { briefing, type StarterBriefing } from '../../instructions/context.js';
 import { sessionBriefingContext } from './briefing-context.js';
-import { STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL, STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
+import { validateDeleteProjectFiles } from './delete-project-file.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, settleWithin } from './close-limits.js';
 import {
   STUDIO_MCP_SERVER,
@@ -198,7 +199,7 @@ function askedEveryTime(
   matchedAskRule: MatchedAskRule | undefined,
 ): boolean {
   if (matchedAskRule !== undefined) return true;
-  if (requiresShellApproval(toolName) || toolName === 'mcp__studio__save_attachment') return true;
+  if (requiresShellApproval(toolName) || toolName === 'mcp__studio__save_attachment' || toolName === DELETE_PROJECT_FILE_TOOL) return true;
   if (destructive !== undefined) return true;
   const command = bashCommand(toolName, input);
   if (command === undefined) return false;
@@ -574,6 +575,9 @@ export class AgentSession {
     | { behavior: 'allow'; updatedInput: Record<string, unknown>; updatedPermissions?: unknown[] }
     | { behavior: 'deny'; message: string }
   > => {
+    const deletion = toolName === DELETE_PROJECT_FILE_TOOL ? validateDeleteProjectFiles(this.cwd, input) : undefined;
+    if (deletion?.ok === false) return { behavior: 'deny', message: deletion.reason };
+    if (deletion?.ok) input = structuredClone(input);
     const withheld =
       this.permissionMode === 'plan' ? undefined : withheldSetupTool(this.cwd, toolName);
     if (withheld !== undefined) {
@@ -633,6 +637,7 @@ export class AgentSession {
       decisionReason: opts.decisionReason,
       blockedPath: opts.blockedPath,
       input,
+      ...(deletion?.ok && Array.isArray(input.paths) ? { deletePaths: deletion.paths, description: t('chat.permission.deleteFiles') } : {}),
       options: permissionOptions(opts.displayName ?? presentation.title, always),
       // `AskUserQuestion` is a permission request on the wire; `questions` makes the row a picker.
       questions,
@@ -742,6 +747,17 @@ export class AgentSession {
         source: 'hook',
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
+    }
+    if (input.tool_name === DELETE_PROJECT_FILE_TOOL) {
+      const deletion = validateDeleteProjectFiles(this.cwd, input.tool_input);
+      return {
+        continue: true,
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: deletion.ok ? 'ask' : 'deny',
+          permissionDecisionReason: deletion.ok ? t('chat.permission.deleteFiles') : deletion.reason,
+        },
+      };
     }
     if (input.tool_name === 'Bash' && (input.tool_input as Record<string, unknown> | undefined)?.run_in_background === true) {
       return {

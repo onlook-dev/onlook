@@ -80,14 +80,37 @@ export function ApprovalRequest({
         </Text>
       )}
       {/* An empty `questions` array degrades to approve/deny, and that shape still needs its subject. */}
-      {!asksQuestion(permission.questions) && (
+      {permission.deletePaths !== undefined && (
+        <>
+          <Text type="body">{permission.description}</Text>
+          <ul
+            data-testid="permission-delete-paths"
+            style={{
+              margin: 0,
+              padding: 'var(--spacing-2)',
+              listStyle: 'none',
+              maxHeight: 192,
+              overflow: 'auto',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              fontFamily: 'var(--font-family-code)',
+              fontSize: 'var(--font-size-xs)',
+              background: 'var(--color-background-muted)',
+              borderRadius: 'var(--radius-element)',
+            }}
+          >
+            {permission.deletePaths.map((path) => <li key={path}>{path}</li>)}
+          </ul>
+        </>
+      )}
+      {permission.deletePaths === undefined && !asksQuestion(permission.questions) && (
         <ToolRow
           {...subjectRowFor(call, lines ?? { strings: strings.toolLines, nameOf: () => undefined }, strings.toolVerbs)}
           chevronIcon={chevronIcon}
           strings={strings.toolRows}
         />
       )}
-      {call.name.startsWith('mcp__') && permission.description && (
+      {permission.deletePaths === undefined && call.name.startsWith('mcp__') && permission.description && (
         <Text type="body" style={{ textWrap: 'pretty' }}>
           {permission.description}
         </Text>

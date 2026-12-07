@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
@@ -25,6 +25,7 @@ import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_T
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
 import { createSetupState, emptyRecord, versionDefinition } from '../../project-setup/state.js';
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
+import { deleteProjectFile, deleteProjectFiles } from '../delete-project-file.js';
 
 function interceptConnectorPolls() {
   const scheduled: (() => void)[] = [];
@@ -2292,15 +2293,97 @@ describe('AppServerSession — the setup card a project without a working setup 
 });
 
 describe('AppServerSession — destructive project file deletion approval', () => {
+  const batch = async () => {
+    const cwd = mkdtempSync(join(scratch, 'batch-delete-'));
+    mkdirSync(join(cwd, 'src'));
+    for (const name of ['first.ts', 'second.ts', 'later.ts']) writeFileSync(join(cwd, 'src', name), name);
+    const made = await openedSession(HANDSHAKE, { cwd, tools: {
+      ...inertToolSinks(),
+      onDeleteProjectFile: (path, signal) => Array.isArray(path) ? deleteProjectFiles(cwd, path, signal) : deleteProjectFile(cwd, path, signal),
+    } });
+    made.wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+    const ask = (id: number, args: unknown) => made.wire.ask('item/tool/call', id, {
+      threadId: 'thread-1', turnId: 'turn-1', callId: `delete_${id}`, tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: args,
+    });
+    return { ...made, cwd, ask };
+  };
+
+  test('one approval lists every path, deletes only that batch, and grants nothing to later calls', async () => {
+    const { cwd, ask, emitted, wire, session } = await batch();
+    const paths = ['src/first.ts', 'src/second.ts'];
+    ask(3550, { paths });
+    const request = permissionRequested(emitted);
+    expect(ofType(emitted, 'permission.requested')).toHaveLength(1);
+    expect(request.deletePaths).toEqual(paths);
+    expect(request.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+    expect(paths.every((path) => existsSync(join(cwd, path)))).toBe(true);
+    paths.push('src/later.ts');
+    expect(request.deletePaths).toEqual(['src/first.ts', 'src/second.ts']);
+    expect(session.respond(request.requestId, 'allow_once')).toBe(true);
+    await until(() => wire.answered.length === 1);
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(false);
+    expect(existsSync(join(cwd, 'src/second.ts'))).toBe(false);
+    expect(existsSync(join(cwd, 'src/later.ts'))).toBe(true);
+    expect(session.respond(request.requestId, 'allow_once')).toBe(false);
+    ask(3551, { path: 'src/later.ts' });
+    expect(ofType(emitted, 'permission.requested')).toHaveLength(2);
+    expect(existsSync(join(cwd, 'src/later.ts'))).toBe(true);
+  });
+
+  test('Deny and Stop delete nothing and a stale answer cannot revive a batch', async () => {
+    for (const action of ['deny', 'stop'] as const) {
+      const { cwd, ask, emitted, session, wire } = await batch();
+      ask(3552, { paths: ['src/first.ts', 'src/second.ts'] });
+      const request = permissionRequested(emitted);
+      if (action === 'deny') {
+        session.respond(request.requestId, 'reject_once');
+        await until(() => wire.answered.length === 1);
+      } else {
+        await session.interrupt();
+        expect(ofType(emitted, 'permission.resolved')).toContainEqual(expect.objectContaining({ requestId: request.requestId, outcome: 'canceled' }));
+      }
+      expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+      expect(existsSync(join(cwd, 'src/second.ts'))).toBe(true);
+      expect(session.respond(request.requestId, 'allow_once')).toBe(false);
+    }
+  });
+
+  test('an invalid or oversized batch returns a tool error before asking for consent', async () => {
+    const { cwd, ask, emitted, wire } = await batch();
+    ask(3553, { paths: ['src/first.ts', '../outside.ts'] });
+    ask(3554, { paths: Array.from({ length: 51 }, (_, index) => `src/${index}.ts`) });
+    await until(() => wire.answered.length === 2);
+    expect(ofType(emitted, 'permission.requested')).toEqual([]);
+    expect(wire.answered).toMatchObject([{ result: { success: false } }, { result: { success: false } }]);
+    expect(JSON.stringify(wire.answered[1])).toContain('Split larger batches');
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+  });
+
+  test('rechecks the complete batch after approval if a file disappeared while the card was open', async () => {
+    const { cwd, ask, emitted, wire, session } = await batch();
+    ask(3555, { paths: ['src/first.ts', 'src/second.ts'] });
+    const request = permissionRequested(emitted);
+    rmSync(join(cwd, 'src/second.ts'));
+    session.respond(request.requestId, 'allow_once');
+    await until(() => wire.answered.length === 1);
+    expect(wire.answered).toMatchObject([{ result: { success: false } }]);
+    expect(JSON.stringify(wire.answered)).toContain('notDeleted');
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+  });
+
   for (const decision of ['allow_once', 'reject_once'] as const) {
     test(`waits for ${decision} before reaching the deletion sink`, async () => {
-      const paths: string[] = [];
+      const cwd = mkdtempSync(join(scratch, 'deletion-'));
+      mkdirSync(join(cwd, 'src'));
+      writeFileSync(join(cwd, 'src/old.ts'), 'old');
+      const paths: (string | string[])[] = [];
       const { wire, emitted, session } = await openedSession(HANDSHAKE, {
+        cwd,
         tools: {
           ...inertToolSinks(),
           onDeleteProjectFile: (path) => {
             paths.push(path);
-            return { ok: true, path };
+            return Array.isArray(path) ? { ok: true, deleted: path, notDeleted: [] } : { ok: true, path };
           },
         },
       });

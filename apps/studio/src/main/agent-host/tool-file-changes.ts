@@ -65,10 +65,10 @@ export function toolFileChanges(name: string, input: unknown, cwd: string, exist
     if (path !== null) changes.push({ path, operation, ...counts });
   };
   if (name === DELETE_PROJECT_FILE_TOOL || name === DELETE_PROJECT_FILE_TOOL_NAME) {
-    add(fields?.['path'], 'delete');
+    for (const path of Array.isArray(fields?.['paths']) ? fields['paths'] : [fields?.['path']]) add(path, 'delete');
   } else if (name === 'dynamicToolCall' && fields?.['tool'] === DELETE_PROJECT_FILE_TOOL_NAME) {
     const argumentsBag = fields['arguments'] ?? fields['args'];
-    if (isRecord(argumentsBag)) add(argumentsBag['path'], 'delete');
+    if (isRecord(argumentsBag)) for (const path of Array.isArray(argumentsBag['paths']) ? argumentsBag['paths'] : [argumentsBag['path']]) add(path, 'delete');
   } else if (name === 'fileChange' && Array.isArray(fields?.['changes'])) {
     for (const raw of fields['changes'] as unknown[]) {
       const change = isRecord(raw) ? raw : undefined;
