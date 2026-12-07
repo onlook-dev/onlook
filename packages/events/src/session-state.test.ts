@@ -21,6 +21,14 @@ function foldSessionState(events: readonly StudioEvent[]): SessionState {
   return expected;
 }
 
+it('updates and clears the live conversation lookup status without removing transcript rows', () => {
+  const rows = log({ type: 'message.user', turnId: 't1', text: 'Keep the layout' });
+  const pending = foldSessionState([...rows, ...log({ type: 'session.settings', resume: 'Checking the saved conversation' })]);
+  expect(pending.resume).toBe('Checking the saved conversation');
+  expect(pending.items).toContainEqual(expect.objectContaining({ kind: 'user', text: 'Keep the layout' }));
+  expect(foldSessionState([...rows, ...log({ type: 'session.settings', resume: 'Checking' }, { type: 'session.settings', resume: null })]).resume).toBeUndefined();
+});
+
 /** Distributive on purpose: a plain `Omit<StudioEvent, …>` collapses the union and lets a fixture omit `toolCallId`. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type Input = DistributiveOmit<StudioEvent, 'sessionId' | 'eventId' | 'seq' | 'ts'>;

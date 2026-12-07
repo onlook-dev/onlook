@@ -955,6 +955,11 @@ export function ChatPanel({
             />
           </VStack>
         ) : null}
+        {state.resume === undefined ? null : (
+          <HStack role="status" data-testid="chat-resume-status" style={{ paddingInline: 'var(--spacing-3)', paddingBlock: 'var(--spacing-2)' }}>
+            <Text type="supporting" size="sm" color="secondary">{state.resume}</Text>
+          </HStack>
+        )}
         {composerSlots.aboveComposer ? (
           <HStack className="chat-above-composer" style={{ paddingInline: 'var(--spacing-3)', paddingBlockStart: 'var(--spacing-3)', paddingBlockEnd: 'var(--spacing-1)' }}>
             {typeof composerSlots.aboveComposer === 'function' ? composerSlots.aboveComposer({ isComposerHeld, isQuestionOpen }) : composerSlots.aboveComposer}

@@ -4,7 +4,7 @@ import { ClaudeTurnLifecycle, type ClaudeTurnEvent } from './turn-lifecycle.js';
 describe('Claude turn lifecycle', () => {
   const events: ClaudeTurnEvent[] = [
     { type: 'begin' }, { type: 'prompt-pushed' }, { type: 'boundary' }, { type: 'interrupt' },
-    { type: 'result' }, { type: 'turn-abandoned' }, { type: 'stream', value: true },
+    { type: 'result' }, { type: 'preparation-cancelled' }, { type: 'turn-abandoned' }, { type: 'stream', value: true },
     { type: 'stream', value: false }, { type: 'close' },
   ];
   const phases: { name: string; setup: ClaudeTurnEvent[] }[] = [
@@ -50,6 +50,9 @@ describe('Claude turn lifecycle', () => {
           case 'turn-abandoned':
             expect(lifecycle.turnOpen).toBe(false);
             expect(lifecycle.interrupting).toBe(before.kind === 'interrupting');
+            break;
+          case 'preparation-cancelled':
+            expect(after).toEqual(before.kind === 'interrupting' ? { kind: 'idle', streaming: before.streaming } : before);
             break;
           case 'stream':
             expect(lifecycle.streaming).toBe(event.value);

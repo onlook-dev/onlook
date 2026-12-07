@@ -191,6 +191,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.settings':
+        if (e.resume !== undefined) state.resume = e.resume ?? undefined;
         if (e.connectors !== undefined) state.connectors = e.connectors ?? undefined;
         if (e.skills !== undefined) state.skills = e.skills;
         if (e.skillsUnavailable !== undefined) state.skillsUnavailable = e.skillsUnavailable;

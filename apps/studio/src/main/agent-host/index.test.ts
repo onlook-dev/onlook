@@ -967,6 +967,23 @@ function row(
 
 const never = (): Promise<void> => new Promise<void>(() => undefined);
 
+test('a missing Claude session keeps the visible conversation before lookup starts', async () => {
+  const [cwd] = registerWorkspaces('missing-claude-session', ['project']) as [string];
+  const history = [row('message.user', cwd, 1, 'retained')];
+  writeTranscript(cwd, 'claude', history);
+  rememberSession(cwd, 'missing-conversation');
+  const opening = jest.spyOn(AgentSession.prototype, 'open').mockImplementation(() => undefined);
+  const host = new AgentHost(false);
+  try {
+    await host.command({ type: 'session.start', cwd }, cwd);
+    expect(host.snapshot({}, cwd).events).toContainEqual(expect.objectContaining({ type: 'message.user', text: 'x' }));
+    expect(readTranscript(cwd, 'claude')).toContainEqual(expect.objectContaining({ type: 'message.user', text: 'x' }));
+  } finally {
+    opening.mockRestore();
+    await host.dispose();
+  }
+});
+
 async function drain(): Promise<void> {
   for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0));
 }

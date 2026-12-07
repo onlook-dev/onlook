@@ -143,9 +143,14 @@ export function storedClaudeSession(cwd: string): string | undefined {
 }
 
 /** `resume` cannot be the probe: the SDK throws the same error for an unknown id and a wrong cwd, and a `ReferenceError` for a missing cwd. */
+export type ClaudeSessionPlan = { kind: 'resume'; sessionId: string } | { kind: 'fresh'; sessionId: string };
+
 export async function planSession(
   cwd: string,
-): Promise<{ kind: 'resume'; sessionId: string } | { kind: 'fresh'; sessionId: string }> {
+  options: { signal?: AbortSignal; lookup?: typeof getSessionInfo } = {},
+): Promise<ClaudeSessionPlan> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   const fresh = { kind: 'fresh', sessionId: randomUUID() } as const;
 
   const sdkSessionId = storedClaudeSession(cwd);
@@ -155,14 +160,24 @@ export async function planSession(
   // `getSessionInfo` reads the configuration directory from `process.env`, which the login-shell capture can still move.
   pinClaudeConfigDirForHost();
 
-  if (wslProject(cwd) !== undefined) return await wslClaudeSessionExists(cwd, sdkSessionId) ? { kind: 'resume', sessionId: sdkSessionId } : fresh;
-
+  let cancel = (): void => undefined;
+  const cancelled = new Promise<never>((_resolve, reject) => {
+    cancel = () => reject(signal?.reason);
+    signal?.addEventListener('abort', cancel, { once: true });
+  });
   try {
-    const info = await getSessionInfo(sdkSessionId, { dir: cwd });
+    const lookup = wslProject(cwd) !== undefined
+      ? wslClaudeSessionExists(cwd, sdkSessionId)
+      : (options.lookup ?? getSessionInfo)(sdkSessionId, { dir: cwd });
+    const info = await Promise.race([lookup, cancelled]);
+    signal?.throwIfAborted();
     if (!info) return fresh;
   } catch {
+    signal?.throwIfAborted();
     // The SDK could not read the stored session; a fresh one always starts.
     return fresh;
+  } finally {
+    signal?.removeEventListener('abort', cancel);
   }
 
   return { kind: 'resume', sessionId: sdkSessionId };
