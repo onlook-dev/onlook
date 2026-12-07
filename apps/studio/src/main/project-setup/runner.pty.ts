@@ -138,7 +138,8 @@ describe('saved setup shell lifetime', () => {
       let replacement: ReturnType<typeof spawn> | undefined;
       let replacementClosed: Promise<void> | undefined;
       try {
-        assert.equal((await item.service.run(item.project, { action: 'start', serverIds: ['web'] })).ok, true);
+        const started = await item.service.run(item.project, { action: 'start', serverIds: ['web'] });
+        assert.equal(started.ok, true, JSON.stringify(started));
         const ownedPid = Number(readFileSync(join(item.project, 'server.pid'), 'utf8'));
         replacement = spawn(process.execPath, ['-e', `
           const {createServer}=require('node:net');
