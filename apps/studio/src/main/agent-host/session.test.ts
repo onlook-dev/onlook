@@ -138,7 +138,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { interruptHangs?: boolean; promptBackpressure?: Promise<void>; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -184,7 +184,10 @@ function fakeSdk(
     studioServer = args.options.mcpServers?.[STUDIO_MCP_SERVER];
     allowedTools = args.options.allowedTools ?? [];
     void (async () => {
-      for await (const message of args.prompt) sent.push(message);
+      for await (const message of args.prompt) {
+        sent.push(message);
+        if (options.promptBackpressure !== undefined) await options.promptBackpressure;
+      }
     })();
     const q = {
       async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
@@ -470,6 +473,7 @@ it('security preserves project conventions and selected skill text while excludi
 function makeSession(
   options: {
     interruptHangs?: boolean;
+    promptBackpressure?: Promise<void>;
     models?: unknown[];
     permissionMode?: PermissionMode;
     modeRefused?: boolean;
@@ -624,6 +628,12 @@ function open(options: Parameters<typeof makeSession>[0] = {}) {
     await made.session.close();
     made.sdk.end();
   });
+  return made;
+}
+
+function openLiveTurn(options: Parameters<typeof makeSession>[0] = {}) {
+  const made = open(options);
+  expect(made.session.prompt('first')).toBe(true);
   return made;
 }
 
@@ -1312,7 +1322,7 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
   });
 
   it('escalates a destructive command the rules cannot spell, and stays quiet otherwise', async () => {
-    const { sdk } = open();
+    const { sdk } = openLiveTurn();
     expect(await sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'git -C /x push -f' } }))
       .toMatchObject({
         hookSpecificOutput: { permissionDecision: 'ask' },
@@ -1333,7 +1343,7 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
   });
 
   it('denies session-owned background Bash tasks before permission bypass can start a server', async () => {
-    const { sdk } = open();
+    const { sdk } = openLiveTurn();
     expect(await sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'bun run dev', run_in_background: true } }))
       .toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
     expect(await sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'bun test', run_in_background: false } }))
@@ -1342,7 +1352,7 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
 
   it('asks in every mode the backend offers, because the hook runs before the mode does', async () => {
     for (const mode of CLAUDE_PERMISSION_MODES) {
-      const { sdk } = open({ permissionMode: mode });
+      const { sdk } = openLiveTurn({ permissionMode: mode });
       expect(
         await sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'git push --force' } }),
       ).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
@@ -1363,8 +1373,8 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
       'git reset HEAD~1',
       'bash -lc "git checkout -- src"',
     ];
-    const inPlace = open({ placement: 'in-place' }).sdk;
-    const made = open().sdk;
+    const inPlace = openLiveTurn({ placement: 'in-place' }).sdk;
+    const made = openLiveTurn().sdk;
     for (const command of asks) {
       expect({ command, hook: await inPlace.preToolUse({ tool_name: 'Bash', tool_input: { command } }) }).toMatchObject({
         command,
@@ -1378,7 +1388,7 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
   });
 
   it('asks for a bundled short flag and a wrapper, which no rule reaches', async () => {
-    const { sdk } = open();
+    const { sdk } = openLiveTurn();
     for (const command of [
       'git push -fu origin topic',
       'git branch -dr origin/topic',
@@ -1438,7 +1448,7 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
 describe('Windows shell approval', () => {
   it('asks before every PowerShell script in every permission mode', async () => {
     for (const permissionMode of CLAUDE_PERMISSION_MODES) {
-      const { sdk } = open({ permissionMode });
+      const { sdk } = openLiveTurn({ permissionMode });
       for (const command of ['git push --force', 'git branch -D topic', 'git reset --hard', 'gh pr create', 'pwsh -EncodedCommand Z2l0', 'Get-ChildItem']) {
         expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command } })).toMatchObject({
           hookSpecificOutput: { permissionDecision: 'ask' },
@@ -1505,7 +1515,7 @@ describe('the setup card a project without a working setup never sees (ONL-2499)
   });
 
   it('keeps the transcript row the hook wrote for the call it allowed', async () => {
-    const { sdk, emitted } = open({ cwd: firstSetup });
+    const { sdk, emitted } = openLiveTurn({ cwd: firstSetup });
     await sdk.preToolUse({ tool_name: SAVE_TOOL, tool_input: INPUT, tool_use_id: 'toolu_setup' });
     const answer = sdk.canUseTool(SAVE_TOOL, INPUT, {
       signal: new AbortController().signal,
@@ -2107,6 +2117,38 @@ describe('a tapped next task (ONL-2899)', () => {
 });
 
 describe('the origin a CLI-opened turn reports (ONL-2463)', () => {
+  it('delivers an accepted queued prompt when the SDK reads it only after the preceding result', async () => {
+    let release!: () => void;
+    const promptBackpressure = new Promise<void>((resolve) => { release = resolve; });
+    const { sdk, session, turns, emitted } = open({ promptBackpressure });
+    try {
+      expect(session.prompt('first')).toBe(true);
+      sdk.push(MESSAGE_START());
+      await drain();
+      expect(sdk.sent.map((message) => message.message.content)).toEqual(['first']);
+
+      expect(session.prompt('update the header')).toBe(true);
+      sdk.push(RESULT_OK);
+      await drain();
+      expect(session.isTurnLive).toBe(false);
+      expect(sdk.sent).toHaveLength(1);
+
+      release();
+      await drain();
+      expect(sdk.sent.map((message) => message.message.content)).toEqual(['first', 'update the header']);
+      sdk.push(INIT, MESSAGE_START());
+      await drain();
+      sdk.push(RESULT_OK);
+      await drain();
+
+      expect(turns.map((turn) => turn.origin)).toEqual(['user', 'user']);
+      const queued = ofType(emitted, 'message.user').at(-1);
+      expect(ofType(emitted, 'message.delivery')).toContainEqual(expect.objectContaining({ messageId: idOf(queued), outcome: 'delivered' }));
+    } finally {
+      release();
+    }
+  });
+
   it('is the user’s when the CLI runs their steer as its own turn, not the Studio turn it joined', async () => {
     const { sdk, session, turns } = open();
     // Studio opens a turn of its own, the way a project's start intent does.

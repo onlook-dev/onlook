@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { StudioEvent, ToolFileChange, TouchedFileView } from './events.js';
+import type { StudioEvent, ToolFileChange, TouchedFileView, TurnFileObservation } from './events.js';
 import { createTouchedFilesProjection, touchedFilesOf } from './touched-files.js';
 
 const base = { sessionId: 's', eventId: 'e', seq: 1, ts: 1 };
@@ -9,6 +9,119 @@ const start = (toolCallId: string, fileChanges: ToolFileChange[]): StudioEvent =
 });
 const end = (toolCallId: string, status: 'completed' | 'canceled' | 'failed' | 'denied'): StudioEvent => ({ ...base, type: 'tool.end', toolCallId, status });
 const file = (path: string, operation: ToolFileChange['operation'] = 'edit'): ToolFileChange => ({ path, operation });
+const observe = (turnId: string, observation: TurnFileObservation): StudioEvent => ({ ...base, type: 'turn.files', turnId, observation });
+
+it('adds observed files after turn end and rejects stale results for an older turn', () => {
+  const result = observe('one', { phase: 'ready', files: [file('shell.txt', 'create')] });
+  const ended: StudioEvent = { ...base, type: 'turn.ended', turnId: 'one' };
+  expect(touchedFilesOf([turn('one'), ended, result])).toEqual([{ path: 'shell.txt', status: 'created', hasSuccessfulChange: true }]);
+  expect(touchedFilesOf([turn('one'), ended, turn('two'), result])).toEqual([]);
+});
+
+it.each([
+  { phase: 'ready', files: [] },
+  { phase: 'ready', files: [{ ...file('live.txt', 'delete'), additions: 99, deletions: 99 }] },
+] satisfies TurnFileObservation[])('leaves tool rows live and unchanged for %j', (observation) => {
+  const projection = createTouchedFilesProjection();
+  const live = projection.append([turn('one'), start('tool', [file('live.txt')])]);
+  expect(live).toEqual([{ path: 'live.txt', status: 'editing' }]);
+  expect(projection.append([observe('one', observation)])).toBe(live);
+  const completed = projection.append([end('tool', 'completed')]);
+  expect(completed).toEqual([{ path: 'live.txt', status: 'edited', hasSuccessfulChange: true }]);
+  expect(projection.append([{ ...base, type: 'turn.ended', turnId: 'one' }, observe('one', observation)])).toBe(completed);
+});
+
+it('adds only absent paths without changing tool row identity, status, counts or order', () => {
+  const projection = createTouchedFilesProjection();
+  const toolFiles = projection.append([
+    turn('one'),
+    start('edit', [{ ...file('src/edited.ts'), additions: 4, deletions: 2 }]), end('edit', 'completed'),
+    start('failed', [file('src/failed.ts')]), end('failed', 'failed'),
+    start('denied', [file('src/denied.ts')]), end('denied', 'denied'),
+    start('ignored', [file('ignored/output.txt', 'create')]), end('ignored', 'completed'),
+    start('submodule', [file('vendor/module/source.ts')]), end('submodule', 'completed'),
+    { ...base, type: 'turn.ended', turnId: 'one' },
+  ]);
+  expect(toolFiles).toEqual([
+    { path: 'src/edited.ts', status: 'edited', hasSuccessfulChange: true, additions: 4, deletions: 2 },
+    { path: 'src/failed.ts', status: 'failed' },
+    { path: 'src/denied.ts', status: 'denied' },
+    { path: 'ignored/output.txt', status: 'created', hasSuccessfulChange: true },
+    { path: 'vendor/module/source.ts', status: 'edited', hasSuccessfulChange: true },
+  ]);
+  const duplicate = observe('one', { phase: 'ready', files: [...toolFiles].reverse().map(({ path }) => ({ ...file(path, 'delete'), additions: 99, deletions: 99 })) });
+  expect(projection.append([duplicate])).toBe(toolFiles);
+  const result = observe('one', { phase: 'ready', files: [
+    { ...file('shell/new.txt', 'create'), additions: 3, deletions: 0 },
+    file('src/failed.ts', 'delete'),
+    file('shell/deleted.txt', 'delete'),
+    file('shell/new.txt', 'delete'),
+    file('shell/edited.txt'),
+  ] });
+  const merged = projection.append([result]);
+  expect(merged).toEqual([...toolFiles,
+    { path: 'shell/new.txt', status: 'created', hasSuccessfulChange: true, additions: 3, deletions: 0 },
+    { path: 'shell/deleted.txt', status: 'deleted', hasSuccessfulChange: true },
+    { path: 'shell/edited.txt', status: 'edited', hasSuccessfulChange: true },
+  ]);
+  for (const [index, view] of toolFiles.entries()) expect(merged[index]).toBe(view);
+  expect(projection.append([result, observe('one', { phase: 'ready', files: [] })])).toBe(merged);
+});
+
+it('keeps tool progress and turn-end settling after ready observations', () => {
+  const projection = createTouchedFilesProjection();
+  const live = projection.append([turn('one'), start('tool', [file('live.txt')])]);
+  expect(projection.append([observe('one', { phase: 'ready', files: [file('live.txt', 'delete')] })])).toBe(live);
+  expect(projection.append([end('tool', 'completed'), start('next', [file('next.txt')])])).toEqual([
+    { path: 'live.txt', status: 'edited', hasSuccessfulChange: true },
+    { path: 'next.txt', status: 'editing' },
+  ]);
+  expect(projection.append([{ ...base, type: 'turn.ended', turnId: 'one' }])).toEqual([
+    { path: 'live.txt', status: 'edited', hasSuccessfulChange: true },
+    { path: 'next.txt', status: 'stopped' },
+  ]);
+});
+
+it.each([
+  { phase: 'ready', files: [] },
+  { phase: 'ready', files: [file('stale.txt')] },
+] satisfies TurnFileObservation[])('ignores unowned and stale observations %j', (observation) => {
+  const projection = createTouchedFilesProjection();
+  expect(projection.append([observe('one', observation)])).toEqual([]);
+  projection.append([turn('one'), { ...base, type: 'turn.ended', turnId: 'one' }, turn('two')]);
+  const current = projection.append([start('current', [file('current.txt')])]);
+  expect(projection.append([observe('one', observation)])).toBe(current);
+  expect(projection.append([end('current', 'completed')])).toEqual([{ path: 'current.txt', status: 'edited', hasSuccessfulChange: true }]);
+});
+
+it('matches one-shot projection at every batch boundary across asynchronous observations', () => {
+  const events: StudioEvent[] = [
+    turn('one'), start('first', [file('first.txt')]),
+    observe('one', { phase: 'ready', files: [] }),
+    start('second', [file('second.txt')]), end('first', 'completed'), end('second', 'denied'),
+    { ...base, type: 'turn.ended', turnId: 'one' },
+    observe('one', { phase: 'ready', files: [file('second.txt', 'delete'), file('shell.txt', 'create')] }),
+    observe('one', { phase: 'ready', files: [] }),
+    turn('two'), start('third', [file('third.txt')]),
+    observe('one', { phase: 'ready', files: [file('stale.txt')] }),
+    { ...base, type: 'session.ended', reason: 'interrupted' },
+    observe('two', { phase: 'ready', files: [file('third.txt'), file('last.txt')] }),
+  ];
+  const expected: TouchedFileView[] = [
+    { path: 'third.txt', status: 'stopped' },
+    { path: 'last.txt', status: 'edited', hasSuccessfulChange: true },
+  ];
+  expect(touchedFilesOf(events)).toEqual(expected);
+  for (let split = 0; split <= events.length; split++) {
+    const projection = createTouchedFilesProjection();
+    expect(projection.append(events.slice(0, split))).toEqual(touchedFilesOf(events.slice(0, split)));
+    expect(projection.append(events.slice(split))).toEqual(expected);
+  }
+  const incremental = createTouchedFilesProjection();
+  for (const [index, event] of events.entries()) {
+    expect(incremental.append([event])).toEqual(touchedFilesOf(events.slice(0, index + 1)));
+  }
+});
 
 it('uses per-file outcomes for a partially failed deletion and freezes them after completion', () => {
   const paths = ['first.ts', 'second.ts', 'third.ts'];
