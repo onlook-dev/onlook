@@ -15,6 +15,21 @@ function render(files: readonly TouchedFileView[]): string {
 }
 
 describe('Files changed', () => {
+  it('shows preparation without presenting a partial file list as complete', () => {
+    const markup = renderToStaticMarkup(<TouchedFiles files={[{ path: 'partial.txt', status: 'edited' }]} observation={{ phase: 'preparing' }} strings={{ ...strings, checking: 'Checking changed files…' }} onOpen={() => {}} />);
+    expect(markup).toContain('Checking changed files…');
+    expect(markup).toContain('aria-busy="true"');
+    expect(markup).not.toContain('partial.txt');
+    expect(markup).not.toContain('Edited 1 file');
+  });
+
+  it('explains unavailable changes instead of showing a misleading partial list', () => {
+    const markup = renderToStaticMarkup(<TouchedFiles files={[{ path: 'partial.txt', status: 'edited' }]} observation={{ phase: 'unavailable', reason: 'ungated-tool' }} strings={{ ...strings, unavailable: 'Changed files unavailable', unavailableReason: 'The changes for this turn could not be checked.' }} onOpen={() => {}} />);
+    expect(markup).toContain('Changed files unavailable');
+    expect(markup).toContain('The changes for this turn could not be checked.');
+    expect(markup).not.toContain('partial.txt');
+  });
+
   it('keeps successful uncounted files in the header after later denied attempts without inventing a partial total', () => {
     const base = { sessionId: 's', eventId: 'e', seq: 1, ts: 1 };
     const events: StudioEvent[] = [

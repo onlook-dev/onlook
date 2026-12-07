@@ -4,6 +4,9 @@ import { t } from '@studio/i18n';
 export function touchedFileStrings(): TouchedFilesProps['strings'] {
   return {
     title: t('chat.files.title'),
+    checking: t('chat.files.checking'),
+    unavailable: t('chat.files.unavailable'),
+    unavailableReason: t('chat.files.unavailableReason'),
     editedOne: t('chat.files.editedOne'),
     editedMany: t('chat.files.editedMany'),
     showOneMore: t('chat.files.showOneMore'),

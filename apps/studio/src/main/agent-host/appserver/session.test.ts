@@ -6,7 +6,7 @@ import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { foldSessionState } from '@studio/events';
 import type { AgentConnection, ElementEvidence, PromptOrigin, StudioEvent } from '@studio/events';
 import type { BackendState } from '../backend.js';
-import type { SessionEndSummary, TurnSummary } from '../event-log.js';
+import { EventLog, type SessionEndSummary, type TurnSummary } from '../event-log.js';
 import { t } from '@studio/i18n';
 import { resetImagesStore } from '../../images/store.js';
 import { resetUserEnvForTests } from '../../env/shell-env.js';
@@ -145,8 +145,8 @@ function fakeWire(
     frame(frame: { method: string; params?: unknown }): void {
       handlers?.onFrame?.(JSON.stringify(frame), frame, 'notification');
     },
-    ask(method: string, id: string | number, params: unknown): void {
-      handlers?.onServerRequest?.(method, id, params);
+    async ask(method: string, id: string | number, params: unknown): Promise<void> {
+      await handlers?.onServerRequest?.(method, id, params);
     },
     exit(): void {
       bury('the ChatGPT agent exited (code=0, signal=null)');
@@ -1425,6 +1425,109 @@ async function openedSession(
   return { wire, emitted, states, session };
 }
 
+async function liveSession(extra: Partial<AppServerSessionOptions> = {}) {
+  let turnNumber = 0;
+  const made = await openedSession((method) => method === 'turn/start'
+    ? { turn: { id: `turn-${String(++turnNumber)}` } }
+    : HANDSHAKE(method), extra);
+  expect(made.session.prompt('first')).toBe(true);
+  await until(() => startsSent(made.wire) === 1);
+  made.wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
+  expect(made.session.isTurnLive).toBe(true);
+  return made;
+}
+
+describe('Codex tool requests outside their live turn', () => {
+  for (const method of ['item/commandExecution/requestApproval', 'item/tool/call']) {
+    for (const timing of ['after completion', 'during the gate', 'during a newer turn']) {
+      test(`refuses ${method} ${timing} without requesting approval or reaching the sink`, async () => {
+        const paths: string[] = [];
+        const { wire, session, emitted } = await liveSession({
+          tools: {
+            ...inertToolSinks(),
+            onDeleteProjectFile: (path) => {
+              paths.push(path);
+              return { ok: true, path };
+            },
+          },
+        });
+        const request = () => wire.ask(method, 'late-request', {
+          threadId: 'thread-1', turnId: 'turn-1', itemId: 'late-tool', callId: 'late-tool',
+          command: 'git push --force', tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/obsolete.ts' },
+        });
+        const pending = timing === 'during the gate' ? request() : undefined;
+        wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
+        expect(session.isTurnLive).toBe(false);
+        if (timing === 'during a newer turn') {
+          expect(session.prompt('next')).toBe(true);
+          await until(() => startsSent(wire) === 2);
+          wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-2' } } });
+        }
+        if (pending === undefined) await request();
+        else await pending;
+
+        expect(wire.refused).toEqual(['late-request']);
+        expect(wire.answered).toEqual([]);
+        expect(ofType(emitted, 'permission.requested')).toEqual([]);
+        expect(ofType(emitted, 'tool.start')).toEqual([]);
+        expect(paths).toEqual([]);
+        expect(session.isTurnLive).toBe(timing === 'during a newer turn');
+      });
+    }
+
+    test(`refuses ${method} when Stop overtakes its gate before provider completion`, async () => {
+      const paths: string[] = [];
+      const { wire, session, emitted } = await liveSession({
+        tools: {
+          ...inertToolSinks(),
+          onDeleteProjectFile: (path) => {
+            paths.push(path);
+            return { ok: true, path };
+          },
+        },
+      });
+      const gateEntered = deferred<void>();
+      const gate = deferred<boolean>();
+      const gateSpy = jest.spyOn(EventLog.prototype, 'gateFileChanges').mockImplementation(() => {
+        gateEntered.settle(undefined);
+        return gate.promise;
+      });
+      const request = (id: string) => wire.ask(method, id, {
+        threadId: 'thread-1', turnId: 'turn-1', itemId: id, callId: id,
+        command: 'git push --force', tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/obsolete.ts' },
+      });
+      const pending = request('waiting-request');
+      try {
+        await gateEntered.promise;
+        expect(ofType(emitted, 'tool.start')).toEqual([]);
+        expect(ofType(emitted, 'permission.requested')).toEqual([]);
+
+        await session.interrupt();
+        expect(session.isTurnLive).toBe(true);
+        expect(ofType(emitted, 'turn.ended')).toEqual([]);
+        await request('after-stop');
+        expect(gateSpy).toHaveBeenCalledTimes(1);
+        expect(wire.refused).toEqual(['after-stop']);
+
+        gate.settle(false);
+        await pending;
+
+        expect(wire.refused).toEqual(['after-stop', 'waiting-request']);
+        expect(wire.answered).toEqual([]);
+        expect(ofType(emitted, 'permission.requested')).toEqual([]);
+        expect(ofType(emitted, 'tool.start')).toEqual([]);
+        expect(paths).toEqual([]);
+        expect(session.isTurnLive).toBe(true);
+        expect(ofType(emitted, 'turn.ended')).toEqual([]);
+      } finally {
+        gate.settle(false);
+        await pending;
+        gateSpy.mockRestore();
+      }
+    });
+  }
+});
+
 const startsSent = (wire: { sent: Sent[] }): number =>
   wire.sent.filter((s) => s.method === 'turn/start').length;
 
@@ -1585,7 +1688,7 @@ describe('unanswered Codex turns and user resumes', () => {
     });
     session.prompt('first');
     await until(() => startsSent(wire) === 1);
-    wire.ask('item/commandExecution/requestApproval', 'approval-teardown', { itemId: 'tool-teardown', command: 'ls' });
+    await wire.ask('item/commandExecution/requestApproval', 'approval-teardown', { itemId: 'tool-teardown', command: 'ls' });
     const beforeTeardown = published.length;
     interruptOnTeardown = true;
     await session.interrupt();
@@ -2260,8 +2363,8 @@ describe('AppServerSession — the setup card a project without a working setup 
   });
 
   const callSetup = async (cwd: string, tool: string) => {
-    const made = await openedSession(HANDSHAKE, { tools: inertToolSinks(), cwd });
-    made.wire.ask('item/tool/call', 11, {
+    const made = await liveSession({ tools: inertToolSinks(), cwd });
+    await made.wire.ask('item/tool/call', 11, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_setup',
@@ -2295,7 +2398,7 @@ describe('AppServerSession — destructive project file deletion approval', () =
   for (const decision of ['allow_once', 'reject_once'] as const) {
     test(`waits for ${decision} before reaching the deletion sink`, async () => {
       const paths: string[] = [];
-      const { wire, emitted, session } = await openedSession(HANDSHAKE, {
+      const { wire, emitted, session } = await liveSession({
         tools: {
           ...inertToolSinks(),
           onDeleteProjectFile: (path) => {
@@ -2304,7 +2407,7 @@ describe('AppServerSession — destructive project file deletion approval', () =
           },
         },
       });
-      wire.ask('item/tool/call', 2606, {
+      await wire.ask('item/tool/call', 2606, {
         threadId: 'thread-1', turnId: 'turn-1', callId: 'delete_2606',
         tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/old.ts' },
       });
@@ -2324,7 +2427,7 @@ describe('AppServerSession — Stop reaches a tool that is still working (ONL-34
   test('a capture running when the user stops sees its signal aborted, and the next turn starts on a fresh one', async () => {
     const held: (() => void)[] = [];
     const seen: (AbortSignal | undefined)[] = [];
-    const { wire, session } = await openedSession(HANDSHAKE, {
+    const { wire, session } = await liveSession({
       tools: {
         ...inertToolSinks(),
         onCaptureFrame: async ({ signal }) => {
@@ -2334,19 +2437,23 @@ describe('AppServerSession — Stop reaches a tool that is still working (ONL-34
         },
       },
     });
-    const call = (id: number): void => wire.ask('item/tool/call', id, {
-      threadId: 'thread-1', turnId: 'turn-1', callId: `capture_${String(id)}`,
+    const call = (id: number, turnId: string): Promise<void> => wire.ask('item/tool/call', id, {
+      threadId: 'thread-1', turnId, callId: `capture_${String(id)}`,
       tool: CAPTURE_FRAME_TOOL_NAME, arguments: { frame_id: 'frame-1' },
     });
 
-    call(3400);
+    await call(3400, 'turn-1');
     await until(() => seen.length === 1);
     expect(seen[0]?.aborted).toBe(false);
 
     await session.interrupt();
 
     expect(seen[0]?.aborted).toBe(true);
-    call(3401);
+    wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'interrupted' } } });
+    expect(session.prompt('capture again')).toBe(true);
+    await until(() => startsSent(wire) === 2);
+    wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-2' } } });
+    await call(3401, 'turn-2');
     await until(() => seen.length === 2);
     expect(seen[1]?.aborted).toBe(false);
     expect(seen[1]).not.toBe(seen[0]);
@@ -2357,8 +2464,8 @@ describe('AppServerSession — Stop reaches a tool that is still working (ONL-34
 
 describe('AppServerSession — a declined host tool ends denied (ONL-2304)', () => {
   test('the deny branch ends the row denied, tells codex the call failed, and the item/completed that follows cannot turn it failed', async () => {
-    const { wire, emitted, session } = await openedSession(HANDSHAKE, { tools: inertToolSinks() });
-    wire.ask('item/tool/call', 7, {
+    const { wire, emitted, session } = await liveSession({ tools: inertToolSinks() });
+    await wire.ask('item/tool/call', 7, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_7',
@@ -2383,8 +2490,8 @@ describe('AppServerSession — a declined host tool ends denied (ONL-2304)', () 
 describe('the attention fact the codex session publishes (ONL-2455)', () => {
   const firstRequestId = (events: StudioEvent[]): string => permissionRequested(events).requestId;
 
-  const askApproval = (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): void => {
-    wire.ask('item/commandExecution/requestApproval', requestId, {
+  const askApproval = async (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): Promise<void> => {
+    await wire.ask('item/commandExecution/requestApproval', requestId, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       itemId,
@@ -2420,20 +2527,20 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('publishes it on its own, because streaming never moved', async () => {
-    const { wire, states } = await openedSession();
+    const { wire, states } = await liveSession();
     const before = states.length;
 
-    askApproval(wire, 3, 'call_3');
+    await askApproval(wire, 3, 'call_3');
 
     expect(states).toHaveLength(before + 1);
-    expect(states.at(-1)?.isStreaming).toBe(false);
+    expect(states.at(-1)?.isStreaming).toBe(true);
     expect(states.at(-1)?.needsAttention).toBe(true);
   });
 
   test('says it for a parked approval until the answer, declined included', async () => {
-    const { wire, session, emitted, states } = await openedSession();
+    const { wire, session, emitted, states } = await liveSession();
 
-    askApproval(wire, 4, 'call_4');
+    await askApproval(wire, 4, 'call_4');
     expect(session.needsAttention).toBe(true);
 
     session.respond(firstRequestId(emitted), 'reject_once');
@@ -2442,9 +2549,9 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('says it for a host tool held for approval', async () => {
-    const { wire, session, emitted } = await openedSession(HANDSHAKE, { tools: inertToolSinks() });
+    const { wire, session, emitted } = await liveSession({ tools: inertToolSinks() });
 
-    wire.ask('item/tool/call', 5, {
+    await wire.ask('item/tool/call', 5, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_5',
@@ -2458,10 +2565,10 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('is the count, not the last one: answering one of two keeps attention and re-says nothing', async () => {
-    const { wire, session, emitted, states } = await openedSession();
+    const { wire, session, emitted, states } = await liveSession();
 
-    askApproval(wire, 6, 'call_6');
-    askApproval(wire, 7, 'call_7');
+    await askApproval(wire, 6, 'call_6');
+    await askApproval(wire, 7, 'call_7');
     const afterBoth = states.length;
 
     session.respond(firstRequestId(emitted), 'allow_once');
@@ -2472,7 +2579,7 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   it('drops it at the turn boundary, which ends the row the card hangs on', async () => {
     const { wire, session, states } = await runningTurn(() => ({ turnId: 'turn-1' }));
 
-    askApproval(wire, 9, 'call_9');
+    await askApproval(wire, 9, 'call_9');
     expect(session.needsAttention).toBe(true);
     expect(states.at(-1)?.needsAttention).toBe(true);
 
@@ -2484,7 +2591,7 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   it('drops it on an interrupt, which is what Stop leaves behind', async () => {
     const { wire, session } = await runningTurn(() => ({ turnId: 'turn-1' }));
 
-    askApproval(wire, 10, 'call_10');
+    await askApproval(wire, 10, 'call_10');
     expect(session.needsAttention).toBe(true);
 
     await session.interrupt();
@@ -2492,9 +2599,9 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
   });
 
   test('drops it when close clears what was parked', async () => {
-    const { wire, session, states } = await openedSession();
+    const { wire, session, states } = await liveSession();
 
-    askApproval(wire, 8, 'call_8');
+    await askApproval(wire, 8, 'call_8');
     expect(session.needsAttention).toBe(true);
 
     await session.close();
@@ -2623,8 +2730,8 @@ describe('a turn codex fails on a refused credential (ONL-2114)', () => {
 
 describe('every abandoned codex request writes a terminal outcome (ONL-2190)', () => {
   test('a held host tool call is retired by close, and a later answer reports it was not accepted', async () => {
-    const { wire, emitted, session } = await openedSession(HANDSHAKE, { tools: inertToolSinks() });
-    wire.ask('item/tool/call', 7, {
+    const { wire, emitted, session } = await liveSession({ tools: inertToolSinks() });
+    await wire.ask('item/tool/call', 7, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       callId: 'call_7',
@@ -2959,8 +3066,8 @@ describe('a turn the teardown killed still reports (ONL-2463)', () => {
 describe('the pause the codex session publishes while it holds a question (ONL-2295)', () => {
   const firstRequestId = (events: StudioEvent[]): string => permissionRequested(events).requestId;
 
-  const askApproval = (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): void => {
-    wire.ask('item/commandExecution/requestApproval', requestId, {
+  const askApproval = async (wire: ReturnType<typeof fakeWire>, requestId: number, itemId: string): Promise<void> => {
+    await wire.ask('item/commandExecution/requestApproval', requestId, {
       threadId: 'thread-1',
       turnId: 'turn-1',
       itemId,
@@ -2981,9 +3088,9 @@ describe('the pause the codex session publishes while it holds a question (ONL-2
   });
 
   test('does not pause for a plain approval', async () => {
-    const { wire, states } = await openedSession();
+    const { wire, states } = await liveSession();
 
-    askApproval(wire, 7, 'call_7');
+    await askApproval(wire, 7, 'call_7');
 
     expect(states.at(-1)?.needsAttention).toBe(true);
     expect(states.at(-1)?.questionParkedSince).toBeUndefined();

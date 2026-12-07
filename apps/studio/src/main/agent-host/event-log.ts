@@ -159,6 +159,7 @@ function freshTally() {
 
 // A replayed `session.settings` catalog would re-announce a dead session's list over the live one (ONL-2115).
 function replayable(row: StudioEvent): StudioEvent {
+  if (row.type === 'turn.files' && row.observation.phase === 'preparing') return { ...row, observation: { phase: 'unavailable', reason: 'closed' } };
   // No turn is live during a restore, so a block held open until this one's end would stream forever (ONL-3441).
   if (row.type === 'text.end' && row.untilTurnEnd === true) {
     const { untilTurnEnd: _live, ...settled } = row;
@@ -231,7 +232,6 @@ export class EventLog {
   private changedTargets = new Set<string>();
   private readonly fileChanges = new Map<string, Map<string, ToolFileChange>>();
   private readonly turnDiskChanges?: TurnFileChanges;
-  private observedFileChanges: ToolFileChange[] = [];
   private executeTargets = new Set<string>();
   private readonly watchdog: TurnWatchdog;
   private readonly onTurnStarted?: TurnObservationOptions['onTurnStarted'];
@@ -242,6 +242,7 @@ export class EventLog {
     this.sessionId = options.sessionId;
     this.cwd = options.cwd;
     this.turnDiskChanges = existsSync(join(options.cwd, '.git')) ? new TurnFileChanges(options.cwd) : undefined;
+    this.turnDiskChanges?.onChange((turnId, observation) => this.push({ type: 'turn.files', turnId, observation }));
     this.emit = options.emit;
     this.keepRaw = options.keepRaw ?? false;
     this.presentation = options.presentation ?? CLAUDE_PRESENTATION;
@@ -359,9 +360,6 @@ export class EventLog {
 
   push(event: EventInput): StudioEvent {
     if (event.type === 'session.ended') this.turnDiskChanges?.cancel();
-    if (event.type === 'turn.ended' && event.turnId === this.currentTurnId && this.observedFileChanges.length > 0) {
-      event = { ...event, fileChanges: this.observedFileChanges, filesChanged: this.turnFilesChanged };
-    }
     if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();
     // A chunk whose block never opened would lose its whole message: the fold drops the rows the block is known by (ONL-3441).
     if ((event.type === 'text.delta' || event.type === 'thinking.delta') && !this.streamedBlocks.has(event.blockId)) {
@@ -412,6 +410,8 @@ export class EventLog {
     }
     // Every chunk publishes inside the push that produced it: nothing streamed is ever held (ONL-3441).
     this.emit(full);
+    if (full.type === 'turn.started') this.turnDiskChanges?.announce();
+    if (full.type === 'turn.ended' && full.turnId === this.currentTurnId) void this.finishFileChanges();
     return full;
   }
 
@@ -433,7 +433,6 @@ export class EventLog {
     this.tallyCounts.hadPlan = this.planMode;
     this.changedTargets = new Set();
     this.fileChanges.clear();
-    this.observedFileChanges = [];
     this.turnDiskChanges?.begin(this.currentTurnId);
     this.executeTargets = new Set();
     this.watchdog.start();
@@ -552,20 +551,27 @@ export class EventLog {
     return this.turnDiskChanges?.prepare(this.currentTurnId);
   }
 
-  dispatchFileChanges(): void {
-    this.turnDiskChanges?.dispatch(this.currentTurnId);
+  gateFileChanges(): Promise<boolean> {
+    return this.turnDiskChanges?.gate() ?? Promise.resolve(true);
   }
 
-  cancelFileChangesPreparation(): boolean {
-    return this.turnDiskChanges?.cancelPreparation() ?? false;
+  ungatedFileChange(): void {
+    this.turnDiskChanges?.ungatedWrite();
+  }
+
+  closeFileChanges(): void {
+    this.turnDiskChanges?.cancel();
+  }
+
+  interruptFileChanges(): void {
+    this.turnDiskChanges?.interrupt();
   }
 
   finishFileChanges(): Promise<void> | undefined {
     if (this.turnDiskChanges === undefined) return;
     const turnId = this.currentTurnId;
     return this.turnDiskChanges.finish(turnId).then((changes) => {
-      if (turnId !== this.currentTurnId || this.turnStartedAt === undefined) return;
-      this.observedFileChanges = changes;
+      if (turnId !== this.currentTurnId) return;
       for (const change of changes) this.changedTargets.add(change.path);
     });
   }

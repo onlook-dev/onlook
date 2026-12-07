@@ -433,11 +433,8 @@ export class AgentSession {
         });
         continue;
       }
-      const owner = this.log.turnId;
-      await this.log.prepareFileChanges();
+      void this.log.prepareFileChanges();
       if (this.closed) return;
-      if (owner !== this.log.turnId || !this.log.isTurnLive) continue;
-      this.log.dispatchFileChanges();
       this.cliTurnOrigin = queued.origin;
       // Split first: `resolveAttachments` drops every element id.
       const { images, files, skills, elements } = splitAttachments(queued.attachments);
@@ -741,6 +738,11 @@ export class AgentSession {
     toolUseID: string | undefined,
   ): Promise<HookAnswer> => {
     this.noteTranscript(input);
+    if (!['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'AskUserQuestion'].includes(input.tool_name ?? '')) {
+      const owner = this.log.turnId;
+      await this.log.gateFileChanges();
+      if (this.closed || owner !== this.log.turnId || !this.log.isTurnLive || this.interrupting) return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The turn has ended.' } };
+    }
     const id = input.tool_use_id ?? toolUseID;
     if (id && input.tool_name) {
       this.log.ensureToolStart(id, input.tool_name, input.tool_input, 'in_progress', {
@@ -934,22 +936,11 @@ export class AgentSession {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.log.interruptFileChanges();
     this.stopLatch = STOP_LATCH_BUDGET;
     this.settleAll();
     // Already in the CLI child; the latch is what stops it running.
     settleUndelivered(this.log, this.undelivered, 'discarded');
-    if (this.log.cancelFileChangesPreparation()) {
-      this.inbox = [];
-      const summary = this.log.turnTally();
-      if (summary !== undefined) {
-        this.log.push({ type: 'turn.ended', turnId: summary.turnId, stopReason: 'interrupted', filesChanged: summary.filesChanged });
-        this.opts.onTurnEnded?.({ ...summary, origin: this.turnOrigin, stopReason: 'interrupted' });
-      }
-      this.lifecycle.dispatch({ type: 'result' });
-      this.setStreaming(false);
-      this.emitState();
-      return;
-    }
     try {
       await this.q?.interrupt();
     } catch {
@@ -961,6 +952,7 @@ export class AgentSession {
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.log.closeFileChanges();
     this.connectors?.close();
     this.connectorSignIn?.close();
     // Read before teardown: a turn streaming here is the one this close kills.
@@ -1160,7 +1152,6 @@ export class AgentSession {
           );
         } else {
           if (msg.type === 'result') {
-            await this.log.finishFileChanges();
             if (this.closed) continue;
           }
           handleSdkMessage(
@@ -1186,7 +1177,6 @@ export class AgentSession {
       settleUndelivered(this.log, this.undelivered, 'discarded');
       this.log.cancelOpenToolCalls(this.interrupting ? 'Interrupted' : 'Session error');
       if (!this.closed) {
-        await this.log.finishFileChanges();
         if (this.closed) return;
         const ended = this.log.turnTally();
         if (ended !== undefined) {

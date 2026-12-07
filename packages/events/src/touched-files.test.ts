@@ -10,6 +10,26 @@ const start = (toolCallId: string, fileChanges: ToolFileChange[]): StudioEvent =
 const end = (toolCallId: string, status: 'completed' | 'canceled' | 'failed' | 'denied'): StudioEvent => ({ ...base, type: 'tool.end', toolCallId, status });
 const file = (path: string, operation: ToolFileChange['operation'] = 'edit'): ToolFileChange => ({ path, operation });
 
+it('accepts an authoritative file list after turn end and rejects stale results for an older turn', () => {
+  const result: StudioEvent = { ...base, type: 'turn.files', turnId: 'one', observation: { phase: 'ready', files: [file('shell.txt', 'create')] } };
+  const ended: StudioEvent = { ...base, type: 'turn.ended', turnId: 'one' };
+  expect(touchedFilesOf([turn('one'), ended, result])).toEqual([{ path: 'shell.txt', status: 'created', hasSuccessfulChange: true }]);
+  expect(touchedFilesOf([turn('one'), ended, turn('two'), result])).toEqual([]);
+});
+
+it('clears partial tool paths when observation becomes unavailable', () => {
+  const unavailable: StudioEvent = { ...base, type: 'turn.files', turnId: 'one', observation: { phase: 'unavailable', reason: 'ungated-tool' } };
+  expect(touchedFilesOf([turn('one'), start('tool', [file('partial.txt')]), unavailable, { ...base, type: 'turn.ended', turnId: 'one' }])).toEqual([]);
+});
+
+it('never lets later tool events replace an authoritative observation', () => {
+  const projection = createTouchedFilesProjection();
+  expect(projection.append([turn('one'), { ...base, type: 'turn.files', turnId: 'one', observation: { phase: 'preparing' } }])).toEqual([]);
+  expect(projection.append([start('tool', [file('partial.txt')]), end('tool', 'completed')])).toEqual([]);
+  expect(projection.append([{ ...base, type: 'turn.files', turnId: 'one', observation: { phase: 'unavailable', reason: 'ungated-tool' } }, start('late', [file('late.txt')])])).toEqual([]);
+  expect(projection.append([turn('two'), start('legacy', [file('legacy.txt')])])).toEqual([{ path: 'legacy.txt', status: 'editing' }]);
+});
+
 /** Dirtying an older path in a later batch must not move it: the rows are read in first-seen order, which a one-shot fold gets for free and a projection has to keep. */
 it('keeps first-seen path order when a later batch dirties an earlier path', () => {
   const events: StudioEvent[] = [

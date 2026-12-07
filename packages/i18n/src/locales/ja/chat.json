@@ -1,4 +1,7 @@
 {
+  "chat.files.checking": "変更したファイルを確認中…",
+  "chat.files.unavailable": "変更したファイルを表示できません",
+  "chat.files.unavailableReason": "この応答でのファイルの変更を確認できませんでした。",
   "chat.files.title": "変更されたファイル",
   "chat.files.editedOne": "1 個のファイルを編集",
   "chat.files.editedMany": "{count} 個のファイルを編集",

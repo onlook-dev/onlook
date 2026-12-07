@@ -277,7 +277,12 @@ export function createSessionProjection(): SessionProjection {
       case 'turn.status':
         break;
 
+      case 'turn.files':
+        if (e.turnId === state.latestTurnId) state.fileObservation = e.observation;
+        break;
+
       case 'turn.started':
+        state.fileObservation = undefined;
         state.interrupted = false;
         dismissedSinceUser = false;
         state.error = undefined;

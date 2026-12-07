@@ -11,7 +11,7 @@ import type { TransportHandlers } from './appserver/transport.js';
 import type { TurnSummary } from './event-log.js';
 import { resetSessionsCache } from './sessions.js';
 import { resetTranscriptCache } from './transcript.js';
-import { TurnFileChanges } from './turn-file-changes.js';
+import { TurnFileIndex } from './turn-file-index.js';
 
 type Outcome = 'completed' | 'failed' | 'interrupted';
 type Provider = 'claude' | 'appserver';
@@ -52,19 +52,20 @@ function holdSnapshots() {
   const prepared = deferred<void>();
   const finishing = deferred<void>();
   const finished = deferred<void>();
-  const prepare = TurnFileChanges.prototype.prepare;
-  const finish = TurnFileChanges.prototype.finish;
-  jest.spyOn(TurnFileChanges.prototype, 'prepare').mockImplementation(async function (this: TurnFileChanges, turnId) {
-    preparing.resolve();
-    await prepared.promise;
-    await prepare.call(this, turnId);
-    baselineReady = true;
-  });
-  jest.spyOn(TurnFileChanges.prototype, 'finish').mockImplementation(async function (this: TurnFileChanges, turnId) {
-    const changes = await finish.call(this, turnId);
+  const capture = TurnFileIndex.prototype.capture;
+  let captures = 0;
+  jest.spyOn(TurnFileIndex.prototype, 'capture').mockImplementation(async function (this: TurnFileIndex) {
+    if (captures++ === 0) {
+      preparing.resolve();
+      await prepared.promise;
+      const tree = await capture.call(this);
+      baselineReady = true;
+      return tree;
+    }
+    const tree = await capture.call(this);
     finishing.resolve();
     await finished.promise;
-    return changes;
+    return tree;
   });
   cleanups.push(() => { prepared.resolve(); finished.resolve(); });
   return { preparing, prepared, finishing, finished, get baselineReady() { return baselineReady; } };
@@ -74,7 +75,9 @@ function fakeSdk(onDispatch: (message: SDKUserMessage) => void) {
   const pending: { message: unknown; handled: ReturnType<typeof deferred<void>> }[] = [];
   let wake = deferred<void>();
   let stopped = false;
-  const queryFn = ((args: { prompt: AsyncIterable<SDKUserMessage> }) => {
+  let preToolUse!: (input: unknown, id: string) => Promise<unknown>;
+  const queryFn = ((args: { prompt: AsyncIterable<SDKUserMessage>; options: { hooks: { PreToolUse: { hooks: typeof preToolUse[] }[] } } }) => {
+    preToolUse = args.options.hooks.PreToolUse[0]!.hooks[0]!;
     void (async () => {
       for await (const message of args.prompt) onDispatch(message);
     })();
@@ -101,6 +104,7 @@ function fakeSdk(onDispatch: (message: SDKUserMessage) => void) {
   }) as unknown as typeof query;
   return {
     queryFn,
+    gate: () => preToolUse({ tool_name: 'Bash', tool_input: { command }, tool_use_id: 'shell-tool' }, 'shell-tool'),
     send(message: unknown): Promise<void> {
       const handled = deferred<void>();
       pending.push({ message, handled });
@@ -120,13 +124,14 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
   const summaries: TurnSummary[] = [];
   const dispatched = deferred<void>();
   const ended = deferred<void>();
+  const filesReady = deferred<void>();
   let dispatches = 0;
   const dispatchBaselines: boolean[] = [];
   const dispatchPayloads: unknown[] = [];
   const onDispatch = (payload?: unknown) => { dispatches += 1; dispatchBaselines.push(baselineReady()); dispatchPayloads.push(payload); dispatched.resolve(); };
   const options = {
     cwd: repo.path,
-    onEvent: (event: StudioEvent) => { events.push(event); if (event.type === 'turn.ended') ended.resolve(); },
+    onEvent: (event: StudioEvent) => { events.push(event); if (event.type === 'turn.ended') ended.resolve(); if (event.type === 'turn.files' && event.observation.phase === 'ready') filesReady.resolve(); },
     onState: () => {},
     onConnection: () => {},
     onTurnEnded: (summary: TurnSummary) => { summaries.push(summary); },
@@ -136,14 +141,15 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
   let endTool: (outcome: Outcome) => Promise<void>;
   let complete: (outcome: Outcome) => Promise<void>;
   let notify = async (_method: string, _params: unknown): Promise<void> => {};
+  let exit = async (): Promise<void> => {};
   let stop = () => {};
   if (provider === 'claude') {
     const sdk = fakeSdk(onDispatch);
     session = new AgentSession({ ...options, sessionId: 'disk-session', query: sdk.queryFn });
-    startTool = () => sdk.send({
+    startTool = async () => { await sdk.gate(); await sdk.send({
       type: 'assistant', parent_tool_use_id: null,
       message: { role: 'assistant', content: [{ type: 'tool_use', id: 'shell-tool', name: 'Bash', input: { command } }] },
-    });
+    }); };
     endTool = (outcome) => sdk.send({
       type: 'user', parent_tool_use_id: null,
       message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'shell-tool', content: 'Fixture command ended.', is_error: outcome === 'failed' }] },
@@ -159,6 +165,7 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
       await handlers.onFrame?.(JSON.stringify(value), value, 'notification');
     };
     notify = frame;
+    exit = async () => { await handlers.onExit?.(null, null); };
     const transport: SessionTransport = {
       request: async (method, params) => {
         if (method === 'thread/start') return { thread: { id: 'disk-thread' } };
@@ -180,12 +187,15 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
       captureRoot: makeDirWithFiles({ name: 'disk-capture' }),
       connect: (given) => { handlers = given; return transport; },
     });
-    startTool = () => frame('item/started', { item: { id: 'shell-tool', type: 'commandExecution', command, status: 'inProgress' } });
+    startTool = async () => {
+      await handlers.onServerRequest?.('item/commandExecution/requestApproval', 'approval', { itemId: 'shell-tool', command });
+      await frame('item/started', { item: { id: 'shell-tool', type: 'commandExecution', command, status: 'inProgress' } });
+    };
     endTool = (outcome) => frame('item/completed', { item: { id: 'shell-tool', type: 'commandExecution', command, status: outcome === 'failed' ? 'failed' : 'completed', exitCode: outcome === 'failed' ? 7 : 0 } });
     complete = (outcome) => frame('turn/completed', { turn: { id: 'disk-turn', status: outcome, ...(outcome === 'failed' ? { error: { message: 'Fixture command failed.' } } : {}) } });
   }
   cleanups.push(async () => { await session.close(); stop(); });
-  return { session, events, summaries, dispatched, ended, dispatchBaselines, dispatchPayloads, get dispatches() { return dispatches; }, cwd: repo.path, startTool, endTool, complete, notify };
+  return { session, events, summaries, dispatched, ended, filesReady, dispatchBaselines, dispatchPayloads, get dispatches() { return dispatches; }, cwd: repo.path, startTool, endTool, complete, notify, exit };
 }
 
 function writeFromShell(cwd: string, outcome: Outcome) {
@@ -198,24 +208,25 @@ function writeFromShell(cwd: string, outcome: Outcome) {
 
 for (const provider of ['claude', 'appserver'] as const) {
   describe(`${provider} turn disk observation`, () => {
-    it('cancels before dispatch while the baseline is pending and accepts a replacement prompt', async () => {
+    it('dispatches before the baseline settles and gates an early file-changing tool', async () => {
       const snapshots = holdSnapshots();
       const harness = makeSession(provider, () => snapshots.baselineReady);
       harness.session.open();
       expect(harness.session.prompt('Cancel this prompt.')).toBe(true);
       await snapshots.preparing.promise;
-      await harness.session.interrupt();
-      snapshots.prepared.resolve();
-      await harness.ended.promise;
-      expect(harness.dispatches).toBe(0);
-      if (provider === 'appserver') expect(harness.events).toContainEqual(expect.objectContaining({ type: 'message.delivery', outcome: 'discarded' }));
-      expect(harness.session.prompt('Replace the canceled prompt.')).toBe(true);
       await harness.dispatched.promise;
       expect(harness.dispatches).toBe(1);
-      expect(JSON.stringify(harness.dispatchPayloads[0])).toContain('Replace the canceled prompt.');
+      expect(harness.dispatchBaselines).toEqual([false]);
+      const gate = deferred<void>();
+      const tool = harness.startTool().then(() => gate.resolve());
+      expect(harness.events.some((event) => event.type === 'tool.start')).toBe(false);
+      snapshots.prepared.resolve();
+      await tool;
+      expect(snapshots.baselineReady).toBe(true);
+      expect(harness.events.some((event) => event.type === 'tool.start')).toBe(true);
     });
 
-    if (provider === 'appserver') it('keeps wire-ordered continuation turns separate while the previous snapshot finishes', async () => {
+    if (provider === 'appserver') it('does not hold a continuation behind the previous completion capture', async () => {
       const snapshots = holdSnapshots();
       const harness = makeSession(provider, () => snapshots.baselineReady);
       harness.session.open();
@@ -228,46 +239,92 @@ for (const provider of ['claude', 'appserver'] as const) {
       await harness.endTool('completed');
       const completion = harness.complete('completed');
       await snapshots.finishing.promise;
-      const continuation = harness.notify('turn/started', { turn: { id: 'next-provider-turn' } });
-      expect(harness.events.filter((event) => event.type === 'turn.started')).toHaveLength(1);
+      await harness.notify('turn/started', { turn: { id: 'next-provider-turn' } });
+      expect(harness.events.filter((event) => event.type === 'turn.started')).toHaveLength(2);
+      await harness.notify('item/started', { turnId: 'disk-turn', item: { id: 'stale-write', type: 'commandExecution' } });
+      await harness.notify('turn/completed', { turn: { id: 'disk-turn', status: 'completed' } });
+      expect(harness.events.filter((event) => event.type === 'turn.ended')).toHaveLength(1);
       snapshots.finished.resolve();
-      await Promise.all([completion, continuation]);
-      writeFileSync(join(harness.cwd, 'next.txt'), 'next turn\n');
+      await completion;
       await harness.notify('turn/completed', { turn: { id: 'next-provider-turn', status: 'completed' } });
       expect(harness.events.filter((event) => event.type === 'turn.started').map((event) => event.turnId)).toEqual(['t1', 't2']);
-      expect(harness.events.filter((event) => event.type === 'turn.ended').map((event) => [event.turnId, event.filesChanged])).toEqual([['t1', 2], ['t2', 1]]);
-      expect(harness.summaries.map((summary) => summary.filesChanged)).toEqual([2, 1]);
-      expect(foldSessionState(harness.events).touchedFiles.map((file) => file.path)).toEqual(['next.txt']);
+      expect(harness.events.filter((event) => event.type === 'turn.ended').map((event) => event.turnId)).toEqual(['t1', 't2']);
+      expect(harness.events.some((event) => event.type === 'turn.files' && event.turnId === 't1' && event.observation.phase === 'unavailable')).toBe(true);
+    });
+
+    if (provider === 'appserver') it('never attributes files from a command without a write gate', async () => {
+      const snapshots = holdSnapshots();
+      const harness = makeSession(provider, () => snapshots.baselineReady);
+      harness.session.open();
+      harness.session.prompt('Change a file.');
+      await harness.dispatched.promise;
+      await harness.notify('item/started', { item: { id: 'ungated', type: 'commandExecution', command, status: 'inProgress' } });
+      writeFromShell(harness.cwd, 'completed');
+      await harness.notify('item/completed', { item: { id: 'ungated', type: 'commandExecution', command, status: 'completed', exitCode: 0 } });
+      await harness.complete('completed');
+      snapshots.prepared.resolve();
+      expect(foldSessionState(harness.events).fileObservation).toEqual({ phase: 'unavailable', reason: 'ungated-tool' });
+      expect(foldSessionState(harness.events).touchedFiles).toEqual([]);
+    });
+
+    if (provider === 'appserver') for (const itemType of ['commandExecution', 'collabAgentToolCall', 'imageGeneration', 'futureWriter']) it(`rejects attribution after an ungated ${itemType} crashes`, async () => {
+      const snapshots = holdSnapshots();
+      const harness = makeSession(provider, () => snapshots.baselineReady);
+      harness.session.open();
+      harness.session.prompt('Change a file.');
+      await harness.dispatched.promise;
+      await harness.notify('item/started', { item: { id: 'ungated', type: itemType, status: 'inProgress' } });
+      writeFromShell(harness.cwd, 'completed');
+      await harness.exit();
+      snapshots.prepared.resolve();
+      expect(foldSessionState(harness.events).fileObservation).toEqual({ phase: 'unavailable', reason: 'ungated-tool' });
+      expect(foldSessionState(harness.events).touchedFiles).toEqual([]);
+    });
+
+    if (provider === 'appserver') it('rejects an ungated completed writer even without its start notification', async () => {
+      const snapshots = holdSnapshots();
+      const harness = makeSession(provider, () => snapshots.baselineReady);
+      harness.session.open();
+      harness.session.prompt('Change a file.');
+      await harness.dispatched.promise;
+      writeFromShell(harness.cwd, 'completed');
+      await harness.notify('item/completed', { item: { id: 'ungated', type: 'fileChange', status: 'completed', changes: [] } });
+      await harness.complete('completed');
+      snapshots.prepared.resolve();
+      expect(foldSessionState(harness.events).fileObservation).toEqual({ phase: 'unavailable', reason: 'ungated-tool' });
+      expect(foldSessionState(harness.events).touchedFiles).toEqual([]);
     });
 
     for (const outcome of ['completed', 'failed', 'interrupted'] as const) {
-      it(`awaits the baseline and final snapshot for a ${outcome} shell turn`, async () => {
+      it(`ends a ${outcome} shell turn before its final capture settles`, async () => {
         const snapshots = holdSnapshots();
         const harness = makeSession(provider, () => snapshots.baselineReady);
         harness.session.open();
         expect(harness.session.prompt('Update the fixture page and theme.')).toBe(true);
         await snapshots.preparing.promise;
-        expect(harness.dispatches).toBe(0);
+        await harness.dispatched.promise;
+        expect(harness.dispatches).toBe(1);
         snapshots.prepared.resolve();
         await harness.dispatched.promise;
-        expect(harness.dispatchBaselines).toEqual([true]);
+        expect(harness.dispatchBaselines).toEqual([false]);
         await harness.startTool();
         writeFromShell(harness.cwd, outcome);
         if (outcome === 'interrupted') await harness.session.interrupt();
         else await harness.endTool(outcome);
         const completing = harness.complete(outcome);
         await snapshots.finishing.promise;
-        expect(harness.events.filter((event) => event.type === 'turn.ended')).toEqual([]);
-        expect(harness.summaries).toEqual([]);
+        expect(harness.events.filter((event) => event.type === 'turn.ended')).toHaveLength(1);
+        expect(harness.summaries).toHaveLength(1);
+        expect(foldSessionState(harness.events).fileObservation?.phase).toBe('preparing');
         snapshots.finished.resolve();
         await completing;
-        expect(harness.events.filter((event) => event.type === 'turn.ended')).toEqual([
-          expect.objectContaining({ filesChanged: 2, fileChanges: [
+        await harness.filesReady.promise;
+        expect(harness.events.filter((event) => event.type === 'turn.files' && event.observation.phase === 'ready')).toEqual([
+          expect.objectContaining({ observation: { phase: 'ready', files: [
             { path: 'page.txt', operation: 'edit', additions: 1, deletions: 1 },
             { path: 'theme.css', operation: 'create', additions: 1, deletions: 0 },
-          ] }),
+          ] } }),
         ]);
-        expect(harness.summaries).toEqual([expect.objectContaining({ filesChanged: 2 })]);
         expect(foldSessionState(harness.events).touchedFiles).toEqual([
           { path: 'page.txt', status: 'edited', hasSuccessfulChange: true, additions: 1, deletions: 1 },
           { path: 'theme.css', status: 'created', hasSuccessfulChange: true, additions: 1, deletions: 0 },
@@ -296,7 +353,7 @@ for (const provider of ['claude', 'appserver'] as const) {
       await completing;
       expect(harness.events).toEqual(eventsAtClose);
       expect(harness.summaries).toEqual(summariesAtClose);
-      expect(harness.events.some((event) => event.type === 'turn.ended')).toBe(false);
+      expect(harness.events.some((event) => event.type === 'turn.ended')).toBe(true);
     });
   });
 }

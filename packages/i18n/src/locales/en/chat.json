@@ -1,5 +1,8 @@
 {
   "chat.files.title": "Files changed",
+  "chat.files.checking": "Checking changed files…",
+  "chat.files.unavailable": "Changed files unavailable",
+  "chat.files.unavailableReason": "The changes for this turn could not be checked.",
   "chat.files.editedOne": "Edited 1 file",
   "chat.files.editedMany": "Edited {count} files",
   "chat.files.showOneMore": "Show 1 more file",

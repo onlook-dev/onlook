@@ -49,10 +49,10 @@ it('merges mixed writes, deletions and failed commands without counting pre-exis
   expect(log.turnTally()?.filesChanged).toBe(5);
   log.push({ type: 'turn.ended', turnId, stopReason: 'failed', isError: true });
   expect(foldSessionState(log.events).touchedFiles).toEqual([
-    { path: 'page.html', status: 'edited', hasSuccessfulChange: true, additions: 2, deletions: 1 },
     { path: 'draft.txt', status: 'deleted', hasSuccessfulChange: true, additions: 0, deletions: 1 },
     { path: 'empty.txt', status: 'created', hasSuccessfulChange: true, additions: 0, deletions: 0 },
     { path: 'image.bin', status: 'created', hasSuccessfulChange: true },
+    { path: 'page.html', status: 'edited', hasSuccessfulChange: true, additions: 2, deletions: 1 },
     { path: 'renamed draft.txt', status: 'created', hasSuccessfulChange: true, additions: 1, deletions: 0 },
   ]);
   expect(readFileSync(join(repo.path, indexPath))).toEqual(originalIndex);
@@ -73,6 +73,30 @@ it('merges mixed writes, deletions and failed commands without counting pre-exis
 });
 
 describe('turn snapshot ownership', () => {
+  it('releases a canceled write gate before a stale baseline resolves', async () => {
+    const baseline = Promise.withResolvers<string>();
+    const changes = new TurnFileChanges('/project', () => baseline.promise);
+    changes.begin('first');
+    const preparing = changes.prepare('first');
+    const gate = changes.gate();
+    changes.cancel();
+    expect(await gate).toBe(false);
+    baseline.resolve('stale');
+    await preparing;
+    expect(await changes.finish('first')).toEqual([]);
+  });
+
+  it('releases a canceled continuation gate that started its own baseline', async () => {
+    const baseline = Promise.withResolvers<string>();
+    const changes = new TurnFileChanges('/project', () => baseline.promise);
+    changes.begin('continuation');
+    const gate = changes.gate();
+    changes.cancel();
+    expect(await gate).toBe(false);
+    baseline.resolve('stale');
+    expect(await changes.finish('continuation')).toEqual([]);
+  });
+
   it('shares preparation and finishing, and ignores a baseline superseded by another turn', async () => {
     const baseline = Promise.withResolvers<string>();
     let snapshots = 0;
@@ -137,7 +161,7 @@ describe('turn snapshot ownership', () => {
     expect(await completing.finish('turn')).toEqual([]);
   });
 
-  it('carries the last disk tree into provider continuations but refreshes a new prompt baseline', async () => {
+  it('refreshes every baseline so changes between turns are excluded', async () => {
     const compared: string[][] = [];
     let snapshot = 0;
     const observation = new TurnFileChanges('/project', async () => `tree-${++snapshot}`, async (_cwd, before, after) => {
@@ -148,10 +172,11 @@ describe('turn snapshot ownership', () => {
     await observation.prepare('first');
     await observation.finish('first');
     observation.begin('continuation');
+    await observation.prepare('continuation');
     await observation.finish('continuation');
     observation.begin('new-prompt');
     await observation.prepare('new-prompt');
     await observation.finish('new-prompt');
-    expect(compared).toEqual([['tree-1', 'tree-2'], ['tree-2', 'tree-3'], ['tree-4', 'tree-5']]);
+    expect(compared).toEqual([['tree-1', 'tree-2'], ['tree-3', 'tree-4'], ['tree-5', 'tree-6']]);
   });
 });

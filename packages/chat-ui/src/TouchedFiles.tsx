@@ -2,15 +2,19 @@ import { memo, useId, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Text } from '@astryxdesign/core/Text';
-import type { TouchedFileView } from '@studio/events';
+import type { TouchedFileView, TurnFileObservation } from '@studio/events';
 import { fill } from './fill.js';
 
 export interface TouchedFilesProps {
   files: readonly TouchedFileView[];
+  observation?: TurnFileObservation;
   isStreaming?: boolean;
   chevronIcon?: IconType;
   strings: {
     title: string;
+    checking?: string;
+    unavailable?: string;
+    unavailableReason?: string;
     editedOne: string;
     editedMany: string;
     showOneMore: string;
@@ -29,10 +33,16 @@ function LineCounts({ additions, deletions }: { additions: number; deletions: nu
   </span>;
 }
 
-export const TouchedFiles = memo(function TouchedFiles({ files, isStreaming = false, chevronIcon, strings, onOpen }: TouchedFilesProps): React.JSX.Element | null {
+export const TouchedFiles = memo(function TouchedFiles({ files, observation, isStreaming = false, chevronIcon, strings, onOpen }: TouchedFilesProps): React.JSX.Element | null {
   const titleId = useId();
   const listId = useId();
   const [expanded, setExpanded] = useState(false);
+  if (observation?.phase === 'preparing' || observation?.phase === 'unavailable') {
+    return <section aria-labelledby={titleId} data-testid="touched-files" data-state={observation.phase} aria-busy={observation.phase === 'preparing'} style={{ width: '100%', boxSizing: 'border-box', minWidth: 0, padding: 'var(--spacing-3)', border: 'var(--border-width) solid var(--color-border)', borderRadius: 'var(--radius-container)', background: 'var(--color-background-card)' }}>
+      <div role="status"><Text id={titleId} type="supporting" weight="medium">{observation.phase === 'preparing' ? strings.checking ?? strings.title : strings.unavailable ?? strings.title}</Text></div>
+      {observation.phase === 'unavailable' && <Text type="supporting" color="secondary" style={{ marginTop: 'var(--spacing-1)' }}>{strings.unavailableReason}</Text>}
+    </section>;
+  }
   if (files.length === 0) return null;
   const edited = files.filter((file) => file.hasSuccessfulChange === true || file.status === 'edited' || file.status === 'created' || file.status === 'deleted' || file.additions !== undefined);
   const hasTotals = edited.length > 0 && edited.every((file) => file.additions !== undefined && file.deletions !== undefined);

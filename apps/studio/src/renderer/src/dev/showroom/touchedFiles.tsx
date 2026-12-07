@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { TouchedFiles } from '@studio/chat-ui';
-import { CODE_REFUSAL_CODES, type CodeReadResult, type TouchedFileView } from '@studio/events';
+import { CODE_REFUSAL_CODES, type CodeReadResult, type TouchedFileView, type TurnFileObservation } from '@studio/events';
 import { TouchedFilePreview } from '../../chat/TouchedFilePreview.js';
 import { touchedFileStrings } from '../../chat/touchedFileStrings.js';
 import { ForwardIcon } from '../../icons/glyphs.js';
@@ -27,7 +27,7 @@ const IMAGE: CodeReadResult = {
   image: { dataUrl: `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="200" viewBox="0 0 360 200"><rect width="360" height="200" fill="#f5efe4"/><circle cx="120" cy="100" r="60" fill="#286052"/><circle cx="240" cy="100" r="60" fill="#ef9468"/></svg>')}` },
 };
 
-function FileList({ files, focus, hover = false, width = 307, expanded = false, control = 'row' }: { files: readonly TouchedFileView[]; focus?: boolean; hover?: boolean; width?: number; expanded?: boolean; control?: 'row' | 'toggle' }): React.JSX.Element {
+function FileList({ files, observation, focus, hover = false, width = 307, expanded = false, control = 'row' }: { files: readonly TouchedFileView[]; observation?: TurnFileObservation; focus?: boolean; hover?: boolean; width?: number; expanded?: boolean; control?: 'row' | 'toggle' }): React.JSX.Element {
   const [path, setPath] = useState<string | null>(null);
   const host = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -37,7 +37,7 @@ function FileList({ files, focus, hover = false, width = 307, expanded = false, 
     <Focused {...(focus || hover ? { selector: control === 'toggle' ? '[data-testid="touched-files-toggle"]' : '[data-testid="touched-file"]' } : {})} hover={hover}>
       <div ref={host} data-touched-files-hover={hover} style={{ width }}>
         <style>{'[data-touched-files-hover="true"] li:first-child > [data-testid="touched-file"] { background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover)); }'}</style>
-        <TouchedFiles files={files} isStreaming={files.some((file) => file.status === 'editing')} strings={touchedFileStrings()} onOpen={setPath} chevronIcon={ForwardIcon} />
+        <TouchedFiles files={files} observation={observation} isStreaming={files.some((file) => file.status === 'editing')} strings={touchedFileStrings()} onOpen={setPath} chevronIcon={ForwardIcon} />
       </div>
       <TouchedFilePreview path={path} result={path === null ? null : { ...TEXT, path }} onClose={() => setPath(null)} />
     </Focused>
@@ -61,6 +61,8 @@ export const TOUCHED_FILES_CATEGORY: Category = {
   id: 'touched-files',
   title: 'Files changed',
   stories: [
+    { id: 'touched-files-checking', title: 'Checking changed files', render: () => <FileList files={[]} observation={{ phase: 'preparing' }} /> },
+    { id: 'touched-files-unavailable', title: 'Changes unavailable', render: () => <FileList files={[]} observation={{ phase: 'unavailable', reason: 'ungated-tool' }} /> },
     { id: 'touched-files-empty', title: 'Empty', render: () => <FileList files={[]} /> },
     { id: 'touched-files-running', title: 'Running', render: () => <FileList files={RUNNING} /> },
     { id: 'touched-files-completed', title: 'Completed', render: () => <FileList files={[{ path: RUNNING[0]!.path, status: 'edited', additions: 12, deletions: 4 }, { path: 'src/theme.css', status: 'created', additions: 24, deletions: 0 }, { path: 'src/legacy.css', status: 'deleted', additions: 0, deletions: 8 }]} /> },

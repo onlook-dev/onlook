@@ -285,6 +285,7 @@ export type StudioEvent =
   | (EventBase & { type: 'session.retrying' } & ProviderRetry)
 
   | (EventBase & { type: 'turn.started'; turnId: string })
+  | (EventBase & { type: 'turn.files'; turnId: string; observation: TurnFileObservation })
   | (EventBase & { type: 'turn.status'; turnId: string; status: 'requesting' | 'compacting' | null })
   | (EventBase & {
       type: 'turn.ended';
@@ -658,6 +659,11 @@ export interface AgentWorkingFramesEvent {
   waitingOn?: string;
 }
 
+export type TurnFileObservation =
+  | { phase: 'preparing' }
+  | { phase: 'ready'; files: ToolFileChange[] }
+  | { phase: 'unavailable'; reason: 'baseline-failed' | 'capture-failed' | 'ungated-tool' | 'superseded' | 'interrupted' | 'closed' };
+
 export interface ToolFileChange {
   path: string;
   operation: 'create' | 'edit' | 'delete';
@@ -790,6 +796,7 @@ export interface SessionState {
   turnWaitedMs?: number;
   items: TranscriptItem[];
   touchedFiles: TouchedFileView[];
+  fileObservation?: TurnFileObservation;
   awaitingApproval: ToolCallView[];
   error?: { message: string; code?: string };
   failedTurn?: { turnId: string; code?: string };

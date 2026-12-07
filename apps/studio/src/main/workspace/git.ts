@@ -46,14 +46,6 @@ export interface DiskSnapshot {
 export async function captureDiskSnapshot(sourcePath: string): Promise<DiskSnapshot> {
   const head = await worktreeHead(sourcePath);
   if (head === undefined) throw new Error(t('projects.copy.error.noHead'));
-  const tree = await captureWorktreeTree(sourcePath);
-  const modes = await git(sourcePath, ['ls-tree', '-r', '--format=%(objectmode)', tree]);
-  if (!modes.ok) throw new Error(modes.err);
-  if (modes.out.split('\n').includes('160000')) throw new Error(t('projects.copy.error.submodules'));
-  return { head, tree };
-}
-
-export async function captureWorktreeTree(sourcePath: string): Promise<string> {
   const directory = mkdtempSync(join(wslProject(sourcePath) === undefined ? tmpdir() : dirname(sourcePath), 'studio-copy-index-'));
   const indexPath = join(directory, 'index');
   const env = { GIT_INDEX_FILE: indexPath };
@@ -62,8 +54,7 @@ export async function captureWorktreeTree(sourcePath: string): Promise<string> {
     if (!sourceIndex.ok) throw new Error(sourceIndex.err);
     if (existsSync(sourceIndex.out)) copyFileSync(sourceIndex.out, indexPath);
     else {
-      const head = await worktreeHead(sourcePath);
-      const seeded = await git(sourcePath, ['read-tree', head ?? '--empty'], { env });
+      const seeded = await git(sourcePath, ['read-tree', head], { env });
       if (!seeded.ok) throw new Error(seeded.err);
     }
     const added = await git(sourcePath, ['add', '-A', '--', '.', ':(exclude,glob)**/node_modules/**'], { env });
@@ -74,7 +65,10 @@ export async function captureWorktreeTree(sourcePath: string): Promise<string> {
     if (!dependencies.ok) throw new Error(dependencies.err);
     const tree = await git(sourcePath, ['write-tree'], { env });
     if (!tree.ok) throw new Error(tree.err);
-    return tree.out;
+    const modes = await git(sourcePath, ['ls-tree', '-r', '--format=%(objectmode)', tree.out]);
+    if (!modes.ok) throw new Error(modes.err);
+    if (modes.out.split('\n').includes('160000')) throw new Error(t('projects.copy.error.submodules'));
+    return { head, tree: tree.out };
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

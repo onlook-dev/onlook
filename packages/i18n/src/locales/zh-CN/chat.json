@@ -1,4 +1,7 @@
 {
+  "chat.files.checking": "正在检查更改的文件…",
+  "chat.files.unavailable": "无法显示更改的文件",
+  "chat.files.unavailableReason": "无法确认本轮对话中的文件更改。",
   "chat.files.title": "已更改的文件",
   "chat.files.editedOne": "编辑了 1 个文件",
   "chat.files.editedMany": "编辑了 {count} 个文件",

@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import { AppServerTurnLifecycle } from './turn-lifecycle.js';
-import { NotificationQueue } from './notification-queue.js';
 import { codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
 import { ConnectorSignIn } from '../connector-sign-in.js';
 import { recordConnectorActivity } from '../connector-telemetry.js';
@@ -164,7 +163,6 @@ function prepareTurnInput(
 }
 
 export class AppServerSession implements AgentBackend {
-  private readonly notifications = new NotificationQueue((error) => logger.warn('Provider notification failed', { error }));
   readonly id = `a${Date.now().toString(36)}`;
   readonly harness = 'appserver' as const;
   readonly cwd: string;
@@ -172,6 +170,7 @@ export class AppServerSession implements AgentBackend {
   private readonly log: EventLog;
   private readonly opts: AppServerSessionOptions;
   private readonly registry = new ChangeRegistry();
+  private readonly fileToolGates = new Map<string, 'ungated' | 'gated'>();
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly pendingToolCalls = new Map<string, HostToolCall>();
   private readonly pendingQuestions = new Map<
@@ -587,6 +586,7 @@ export class AppServerSession implements AgentBackend {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.log.interruptFileChanges();
     this.cancelRunningTools();
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
@@ -622,8 +622,8 @@ export class AppServerSession implements AgentBackend {
 
   async close(): Promise<void> {
     if (this.closed) return;
+    this.log.closeFileChanges();
     this.lifecycle.dispatch({ type: 'close' });
-    this.notifications.close();
     this.cancelRunningTools();
     // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
     this.toolCancels.abort();
@@ -944,6 +944,19 @@ export class AppServerSession implements AgentBackend {
         this.capture.write('in', frame);
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
+        const providerTurnId = frame.method === 'turn/completed' ? obj(obj(frame.params)?.['turn'])?.['id'] : obj(frame.params)?.['turnId'];
+        if (typeof providerTurnId === 'string' && this.turnId !== undefined && providerTurnId !== this.turnId && frame.method !== 'turn/started') return;
+        if (frame.method === 'turn/started') this.fileToolGates.clear();
+        if (frame.method === 'item/started' || frame.method === 'item/completed') {
+          const item = obj(obj(frame.params)?.['item']);
+          const itemId = item?.['id'];
+          const itemType = item?.['type'];
+          if (typeof itemId === 'string' && !['userMessage', 'agentMessage', 'reasoning', 'plan', 'webSearch', 'imageView', 'contextCompaction', 'enteredReviewMode', 'exitedReviewMode'].includes(String(itemType))) {
+            if (this.fileToolGates.get(itemId) !== 'gated') this.fileToolGates.set(itemId, 'ungated');
+            if (frame.method === 'item/completed' && this.fileToolGates.get(itemId) === 'ungated') this.log.ungatedFileChange();
+          }
+        }
+        if (frame.method === 'turn/completed' && [...this.fileToolGates.values()].includes('ungated')) this.log.ungatedFileChange();
         const retries = frame.method === 'turn/completed' ? retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts) : undefined;
         if (frame.method === 'thread/status/changed') {
           const params = frame.params as { threadId?: string; status?: { type?: string } } | undefined;
@@ -1034,9 +1047,8 @@ export class AppServerSession implements AgentBackend {
         this.steersInFlight.clear();
         settleUndelivered(this.log, this.undelivered, 'discarded');
         this.log.cancelOpenToolCalls('Session error');
-        const finishing = this.log.finishFileChanges();
-        if (finishing !== undefined) await finishing;
         if (this.closed) return;
+        if ([...this.fileToolGates.values()].includes('ungated')) this.log.ungatedFileChange();
         const ended = this.log.turnTally();
         if (ended !== undefined) {
           const retries = retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts);
@@ -1061,21 +1073,12 @@ export class AppServerSession implements AgentBackend {
     const onFrame = handlers.onFrame!;
     handlers.onFrame = (raw, frame, kind) => {
       if (kind !== 'notification') return onFrame(raw, frame, kind);
-      return this.notifications.enqueue(() => {
-        if (this.closed) return;
-        if (frame.method !== 'turn/completed') return onFrame(raw, frame, kind);
-        const providerTurn = obj(obj(frame.params)?.['turn'])?.['id'];
-        if (typeof providerTurn === 'string' && this.turnId !== undefined && providerTurn !== this.turnId) return;
-        const owner = this.log.turnId;
-        const finishing = this.log.finishFileChanges();
-        if (finishing === undefined) return onFrame(raw, frame, kind);
-        return finishing.then(() => {
-          if (!this.closed && this.log.turnId === owner) onFrame(raw, frame, kind);
-        });
-      });
+      if (this.closed) return;
+      if (frame.method !== 'turn/completed') return onFrame(raw, frame, kind);
+      const providerTurn = obj(obj(frame.params)?.['turn'])?.['id'];
+      if (typeof providerTurn === 'string' && this.turnId !== undefined && providerTurn !== this.turnId) return;
+      return onFrame(raw, frame, kind);
     };
-    const onExit = handlers.onExit!;
-    handlers.onExit = (code, signal) => this.notifications.enqueue(() => onExit(code, signal));
     // No `codexHome`: a scratch one strips the user's auth, config.toml, MCP servers and skills.
     const spawn = async (): Promise<SpawnOptions> => ({ bin: resolved.bin, cwd: this.cwd, config, env: await userEnv() });
     this.transport =
@@ -1211,8 +1214,23 @@ export class AppServerSession implements AgentBackend {
     }
   }
 
-  private onServerRequest(method: string, id: string | number, params: unknown): void {
+  private async onServerRequest(method: string, id: string | number, params: unknown): Promise<void> {
     if (this.closed) return;
+    if (['item/fileChange/requestApproval', 'item/commandExecution/requestApproval', 'item/permissions/requestApproval', 'item/tool/call', 'applyPatchApproval', 'execCommandApproval'].includes(method)) {
+      const providerTurnId = obj(params)?.['turnId'];
+      if (this.interruptPending || (typeof providerTurnId === 'string' && this.turnId !== undefined && providerTurnId !== this.turnId)) {
+        this.transport?.respondError(id, 'The turn has ended.');
+        return;
+      }
+      const owner = this.log.turnId;
+      const itemId = obj(params)?.['itemId'] ?? obj(params)?.['callId'];
+      if (typeof itemId === 'string') this.fileToolGates.set(itemId, 'gated');
+      await this.log.gateFileChanges();
+      if (this.closed || this.interruptPending || this.log.turnId !== owner || !this.log.isTurnLive) {
+        this.transport?.respondError(id, 'The turn has ended.');
+        return;
+      }
+    }
     const handled = dispatchServerRequest(method, id, params, this.registry, {
       onApproval: (pending) => this.pushApproval(pending),
       onQuestion: (ask) => this.onQuestion(ask),
@@ -1389,13 +1407,12 @@ export class AppServerSession implements AgentBackend {
         this.discardPrompt(queuedMessageId);
         return;
       }
-      await this.log.prepareFileChanges();
+      void this.log.prepareFileChanges();
       if (this.closed || seq !== this.runSeq || this.interruptPending) {
         ending = 'interrupted';
         this.discardPrompt(queuedMessageId);
         return;
       }
-      this.log.dispatchFileChanges();
       this.turn = createAppServerTurnState();
       const connectorContext = flagOn('connectors') ? this.connectorSignIn?.promptContext(text) : undefined;
       const { modelText, input } = prepareTurnInput(text, attachments, elements, [context, connectorContext].filter(Boolean).join('\n\n') || undefined, skills);
