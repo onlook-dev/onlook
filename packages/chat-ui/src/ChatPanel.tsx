@@ -632,6 +632,7 @@ export function ChatPanel({
   // attached payload a first-class send without forking the library.
   /* `paused` and `baseAt` do not move with the clock, so the row's own tick stays the only timer. */
   const turn = turnElapsed(state, Date.now());
+  const isCompacting = state.turnProgress?.phase === 'compacting';
   const isQuestionOpen = state.awaitingApproval.some((call) => asksQuestion(call.permission?.questions));
   const structure = transcriptStructureOf(state.items);
   const nextTasks = useMemo(() => placeNextTasks(structure, state.isStreaming), [structure, state.isStreaming]);
@@ -799,7 +800,7 @@ export function ChatPanel({
             {state.isStreaming && turn != null && !(turn.paused && sheet.call !== undefined) && !isRetryLine && (
               <ChatMessage sender="assistant" data-testid="chat-turn-timer" data-role="assistant">
                 {/* Paused, its own region: the list above is `aria-busy` all turn, and a busy log announces no insertion (ONL-2491, ONL-2295). */}
-                <ChatMessageBubble variant="ghost" {...(turn.paused ? { role: 'status' } : {})}>
+                <ChatMessageBubble variant="ghost" {...(turn.paused || isCompacting ? { role: 'status' } : {})}>
                   {turn.paused ? (
                     <Text type="supporting" size="sm" color="disabled">
                       {isQuestionOpen && onSkipQuestion ? (
@@ -808,6 +809,11 @@ export function ChatPanel({
                         strings.turnWaiting
                       )}
                     </Text>
+                  ) : isCompacting ? (
+                    <HStack gap={2}>
+                      <ResponseDuration startedAt={turn.baseAt} strings={strings} />
+                      <Text data-testid="chat-turn-status" type="supporting" size="sm" color="disabled" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{strings.turnCompacting}</Text>
+                    </HStack>
                   ) : (
                     <ResponseDuration startedAt={turn.baseAt} strings={strings} />
                   )}
@@ -965,8 +971,10 @@ export function ChatPanel({
         ) : null}
         <div data-testid="chat-composer-box" style={{ position: 'relative' }}>
         <ComposerSlot render={composerValueSlot} value={composerValue} synchronize={synchronizeRecall}>{(composerValue) => {
-          const isResume = state.interrupted === true && !state.isStreaming && !hasComposerPayload && composerValue.trim() === '' && onResume !== undefined;
-          const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || canSubmitComposer(isConnected, composerValue, hasComposerPayload));
+          const hasDraft = canSubmitComposer(true, composerValue, hasComposerPayload);
+          const isResume = state.interrupted === true && !state.isStreaming && !hasDraft && onResume !== undefined;
+          const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || hasDraft);
+          const action = state.isStreaming && !hasDraft ? 'stop' : isResume ? 'resume' : 'send';
           return (
         <ChatComposer
           {...(composerRootRef ? { ref: composerRootRef } : {})}
@@ -981,9 +989,7 @@ export function ChatPanel({
             return onSend(text);
           }}
           onStop={onInterrupt}
-          // Host-owned: main is the only party that knows it asked to stop, so
-          // this does not flicker around an interrupt and needs no debounce.
-          isStopShown={state.isStreaming}
+          isStopShown={action === 'stop'}
           isDisabled={!isConnected}
           placeholder={
             !isConnected
@@ -1093,18 +1099,20 @@ export function ChatPanel({
                 style={{ width: '100%', justifyContent: 'space-between' }}
               >
                 {composerSlots.actions}
+                <HStack gap={2} style={{ marginInlineStart: 'auto' }}>
+                {state.isStreaming && action === 'send' ? <Button data-testid="chat-stop" label={strings.composerStop} isIconOnly variant="secondary" size="md" icon={getIcon('stop')} onClick={onInterrupt} style={SEND_BUTTON_CIRCLE} /> : null}
                 {/* Only Resume needs saying: the play glyph alone does not tell what it continues (ONL-2744). */}
                 <Tooltip content={strings.composerResume} placement="start" isEnabled={isResume && !state.isStreaming}>
                   <Button
                     data-testid="chat-send"
-                    label={state.isStreaming ? strings.composerStop : isResume ? strings.composerResume : strings.composerSend}
+                    label={action === 'stop' ? strings.composerStop : action === 'resume' ? strings.composerResume : strings.composerSend}
                     isIconOnly
-                    variant={state.isStreaming ? 'secondary' : 'primary'}
+                    variant={action === 'stop' ? 'secondary' : 'primary'}
                     size="md"
-                    icon={<MorphGlyph id={state.isStreaming ? 'stop' : isResume ? 'resume' : 'send'} size={16}>{state.isStreaming ? getIcon('stop') : isResume ? (composerSlots.resumeIcon ?? getIcon('chevronRight')) : (composerSlots.sendIcon ?? getIcon('arrowUp'))}</MorphGlyph>}
-                    isDisabled={!state.isStreaming && !canSend}
+                    icon={<MorphGlyph id={action} size={16}>{action === 'stop' ? getIcon('stop') : action === 'resume' ? (composerSlots.resumeIcon ?? getIcon('chevronRight')) : (composerSlots.sendIcon ?? getIcon('arrowUp'))}</MorphGlyph>}
+                    isDisabled={action !== 'stop' && !canSend}
                     onClick={() => {
-                      if (state.isStreaming) {
+                      if (action === 'stop') {
                         onInterrupt();
                         return;
                       }
@@ -1118,6 +1126,7 @@ export function ChatPanel({
                     }
                   />
                 </Tooltip>
+                </HStack>
               </HStack>
               <HStack
                 vAlign="center"
@@ -1463,7 +1472,7 @@ const TranscriptRow = memo(function TranscriptRow({
               </div>
             </UserMessageClamp>
           </ChatMessageBubble>
-          {item.delivery === undefined || item.delivery === 'steering' ? null : (
+          {item.delivery === undefined ? null : (
             <HStack
               hAlign="end"
               style={{ width: '100%', paddingBlockStart: 'var(--spacing-1)' }}

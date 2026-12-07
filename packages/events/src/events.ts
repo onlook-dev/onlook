@@ -285,6 +285,7 @@ export type StudioEvent =
   | (EventBase & { type: 'session.retrying' } & ProviderRetry)
 
   | (EventBase & { type: 'turn.started'; turnId: string })
+  | (EventBase & { type: 'turn.status'; turnId: string; status: 'requesting' | 'compacting' | null })
   | (EventBase & {
       type: 'turn.ended';
       turnId: string;
@@ -782,6 +783,7 @@ export interface SessionState {
   /** Anchor for the whole-turn elapsed readout; per-block `startedAt` resets at every `text.start`. */
   turnStartedAt?: number;
   latestTurnId?: string;
+  turnProgress?: { turnId: string; phase: 'pending' | 'compacting' | 'responding' };
   /** Host-owned, like `isStreaming`: when the agent began holding a question, and the wait banked so far (ONL-2295). */
   questionParkedSince?: number;
   turnWaitedMs?: number;
