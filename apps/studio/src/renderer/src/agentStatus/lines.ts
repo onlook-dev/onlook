@@ -26,7 +26,7 @@ export const INITIAL_AGENT_STATUS: AgentStatusState = { ...INITIAL_WORKING_ROW_S
 export type AgentStatusAction =
   | Exclude<WorkingRowAction, { type: 'streaming' | 'frames' }>
   | { type: 'frames'; frameIds: string[]; changes?: readonly FrameChange[] }
-  | { type: 'streaming'; isStreaming: boolean; isSetupTurn: boolean }
+  | { type: 'streaming'; isStreaming: boolean; isSetupTurn: boolean; interrupted?: boolean }
   | { type: 'waitingOn'; what: string | undefined };
 
 /** The chat's working row reads the same state and ignores `isSetupTurn`, so it keeps today's behaviour where the list is not shown (ONL-2973). */
@@ -42,11 +42,11 @@ export function agentStatusReducer(state: AgentStatusState, action: AgentStatusA
   const changes =
     row === state ? state.changes
     : action.type === 'frames' ? (action.changes ?? [])
-    : action.type === 'streaming' && action.isStreaming ? []
+    : row.phase === 'stopped' || (action.type === 'streaming' && action.isStreaming) ? []
     : state.changes;
   if (row === state && isSetupTurn === state.isSetupTurn) return state;
   const isNewTurn = action.type === 'streaming' && action.isStreaming;
-  const waitingOn = isNewTurn ? undefined : state.waitingOn;
+  const waitingOn = isNewTurn || row.phase === 'stopped' ? undefined : state.waitingOn;
   return { phase: row.phase, frameIds: row.frameIds, isSetupTurn, changes, ...(waitingOn === undefined ? {} : { waitingOn }) };
 }
 
