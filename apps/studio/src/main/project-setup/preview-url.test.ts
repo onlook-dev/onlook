@@ -42,6 +42,26 @@ describe('Project Preview URL detection', () => {
     expect(projectPreviewUrl(root, server('portless web vite'), 'export PATH=\'/tools/bin\':"$PATH"')).toBe('https://web.localhost/');
   });
 
+  it('reads literal PATH components without interpreting shell expressions', () => {
+    const root = project();
+    for (const prepare of ['export PATH=/usr/bin:/tools/bin', 'export PATH="$PATH":\'/tools with spaces/bin\':/usr/bin', "export PATH='/tools:bin'", "export PATH=''"]) {
+      expect(projectPreviewUrl(root, server('portless web vite'), prepare), prepare).toBe('https://web.localhost/');
+    }
+    for (const prepare of ['export PATH=', 'export PATH=/usr/bin:', 'export PATH=:/usr/bin', 'export PATH=/usr/bin::/tools/bin', 'export PATH=\'/tools\'/bin', 'export PATH="/tools/bin"', 'export PATH=\'/tools\n/bin\'', 'export PATH=\'/tools/bin']) {
+      expect(projectPreviewUrl(root, server('portless web vite'), prepare), prepare).toBeUndefined();
+    }
+  });
+
+  it('bounds detection work for long preparation input', () => {
+    const root = project();
+    const started = performance.now();
+    expect(projectPreviewUrl(root, server('portless web vite'), `export PATH=${'+:'.repeat(30000)}!`)).toBeUndefined();
+    const boundary = `export PATH=${'a'.repeat(65536 - 'export PATH='.length)}`;
+    expect(projectPreviewUrl(root, server('portless web vite'), boundary)).toBe('https://web.localhost/');
+    expect(projectPreviewUrl(root, server('portless web vite'), `${boundary}a`)).toBeUndefined();
+    expect(performance.now() - started).toBeLessThan(250);
+  });
+
   it('requires an explicit name and disabled worktree naming for run mode', () => {
     const root = project();
     for (const start of ['portless run --name web --no-worktree vite dev', 'portless run --no-worktree --name web vite dev', 'portless run --no-worktree --name=web vite dev', 'portless run --name web --prefix "" vite dev', 'portless run --name web --prefix= vite dev']) {

@@ -57,9 +57,39 @@ function portlessUrl(words: string[]): string | null {
   return normalizePreviewUrl(`https://${name}.localhost`);
 }
 
+function pathOnlyPreparation(prepare: string): boolean {
+  if (prepare.length > 65536) return false;
+  const command = prepare.trim();
+  if (command === '') return true;
+  const prefix = 'export PATH=';
+  if (!command.startsWith(prefix)) return false;
+  let offset = prefix.length;
+  while (offset < command.length) {
+    if (command[offset] === "'") {
+      offset++;
+      while (offset < command.length && command[offset] !== "'") {
+        if (command[offset] === '\r' || command[offset] === '\n') return false;
+        offset++;
+      }
+      if (offset === command.length) return false;
+      offset++;
+    } else if (command.startsWith('"$PATH"', offset)) {
+      offset += '"$PATH"'.length;
+    } else {
+      const start = offset;
+      while (offset < command.length && /[a-zA-Z0-9_./+-]/.test(command[offset]!)) offset++;
+      if (offset === start) return false;
+    }
+    if (offset === command.length) return true;
+    if (command[offset] !== ':') return false;
+    offset++;
+  }
+  return false;
+}
+
 export function projectPreviewUrl(root: string, server: SetupServer, prepare = ''): string | undefined {
   if (server.previewUrl !== undefined) return normalizePreviewUrl(server.previewUrl) ?? undefined;
-  if (prepare.trim() !== '' && !/^export PATH=(?:'[^'\r\n]*'|"\$PATH"|[a-zA-Z0-9_./:+-]+)(?::(?:'[^'\r\n]*'|"\$PATH"|[a-zA-Z0-9_./:+-]+))*$/.test(prepare.trim())) return undefined;
+  if (!pathOnlyPreparation(prepare)) return undefined;
   if (Object.keys(process.env).some((key) => key === 'PORTLESS' || key.startsWith('PORTLESS_'))) return undefined;
   try {
     const folder = realpathSync(containedPath(root, server.cwd));
