@@ -15,6 +15,7 @@ export const toolLineStrings = (): ToolLineStrings => ({
   commandWatch: { running: t('chat.tool.line.commandWatch.running'), done: t('chat.tool.line.commandWatch.done') },
   skill: { running: t('chat.tool.line.skill.running'), done: t('chat.tool.line.skill.done') },
   connector: { running: t('chat.tool.line.connector.running'), done: t('chat.tool.line.connector.done') },
+  githubProject: { running: t('github.name'), done: t('github.name') },
   other: { running: t('chat.tool.line.other.running'), done: t('chat.tool.line.other.done') },
   canvasList: { running: t('chat.tool.line.canvasList.running'), done: t('chat.tool.line.canvasList.done') },
   pagesList: { running: t('chat.tool.line.pagesList.running'), done: t('chat.tool.line.pagesList.done') },

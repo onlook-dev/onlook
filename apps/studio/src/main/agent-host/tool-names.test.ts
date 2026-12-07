@@ -41,7 +41,7 @@ const RUNS_WITHOUT_A_CARD = [
   'waiting_on',
 ];
 
-const ASKS_FIRST = ['delete_page', 'delete_project_file', 'redo_canvas', 'save_attachment', 'undo_canvas'];
+const ASKS_FIRST = ['delete_page', 'delete_project_file', 'github_project', 'redo_canvas', 'save_attachment', 'undo_canvas'];
 
 const ASKS_ONCE_SETUP_IS_VERIFIED = ['run_project_setup', 'save_project_setup'];
 

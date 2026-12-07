@@ -13,6 +13,7 @@ export const INSTRUMENTS: Readonly<Record<string, Instrument>> = {
   refusals: { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'folder and import refusal reasons alongside the project-creation failure' },
   machine: { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'Onboarding machine checks (`machine:passed`, `machine:developer-tools-missing`)' },
   'github-import': { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'GitHub connection, repository picker and clone states' },
+  'github-project': { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'GitHub publishing outcomes, hover and focus states' },
   'app-run': { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'delayed and failed app controls in Project Chat' },
   'account-access': { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'getting-started browser sign-in and account settings, with pending, error and deletion states' },
   'cloud-update': { env: 'STUDIO_SHOWROOM', value: 'gallery', what: 'update-required screen: default, hover, focus and narrow layouts' },

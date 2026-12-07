@@ -172,6 +172,8 @@ export const CHANNELS = {
     githubStars: { name: 'app:github-stars', from: TAB, request: none, response: of<number | null>(), tab: 'githubStars' },
     appFlags: { name: 'app:flags', from: TAB, request: none, response: of<StudioFlags>(), tab: 'appFlags' },
     githubImport: { name: 'github:import', from: TAB, request: one<import('./github-import.js').GithubImportCommand>(), response: of<import('./github-import.js').GithubImportState>(), tab: 'githubImport' },
+    githubProject: { name: 'github:project', from: TAB, scope: 'project', request: one<{ id: string; command: import('./github-project.js').GithubProjectCommand }>(), response: of<import('./github-project.js').GithubProjectResult>(), tab: 'githubProject' },
+    cancelGithubProject: { name: 'github:project-cancel', from: TAB, scope: 'project', request: one<{ id: string }>(), response: of<void>(), tab: 'cancelGithubProject' },
     ptyEcho: { name: 'pty:echo', from: TAB, request: one<PtyEchoRequest>(), response: of<PtyEchoResult>(), tab: 'ptyEcho' },
     pickFolder: { name: 'folder:pick', from: TAB, request: one<PickFolderRequest>(), response: of<PickFolderResult>(), tab: 'pickFolder' },
     frameIdle: { name: 'frame:idle', from: TAB, request: one<FrameIdleRequest>(), response: of<FrameIdleResult>(), tab: 'frameIdle' },

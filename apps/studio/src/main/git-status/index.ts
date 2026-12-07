@@ -39,6 +39,7 @@ export interface GitStatusHostDeps {
   backstopMs?: number;
   refreshLanes?: number;
   backend?: () => GithubBackend | undefined;
+  fetchGithub?: (cwd: string, branch: string) => Promise<boolean | undefined>;
 }
 
 interface GitCheckOptions {
@@ -144,7 +145,7 @@ function guarded(what: string, act: () => void): void {
 }
 
 export function createGitStatusHost(deps: GitStatusHostDeps): GitStatusHost {
-  const measure = deps.measure ?? ((path, options) => realMeasure(path, options, { backend: deps.backend?.() }));
+  const measure = deps.measure ?? ((path, options) => realMeasure(path, options, { backend: deps.backend?.(), fetchGithub: deps.fetchGithub }));
   const now = deps.now ?? (() => new Date());
   const deadlineMs = deps.deadlineMs ?? MEASURE_DEADLINE_MS;
   const backstopMs = deps.backstopMs ?? SETTLE_BACKSTOP_MS;

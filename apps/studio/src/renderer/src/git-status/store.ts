@@ -75,7 +75,7 @@ export function takeBackFor(held: HeldEntry | undefined, pen: PenView | undefine
   return queuedActionFor(held, pen) === undefined ? undefined : held;
 }
 
-function sendTelemetry(event: RendererTelemetryEvent): void {
+export function sendTelemetry(event: RendererTelemetryEvent): void {
   try {
     studio().telemetryEvent(event);
   } catch {

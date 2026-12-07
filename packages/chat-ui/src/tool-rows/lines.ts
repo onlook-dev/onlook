@@ -22,6 +22,7 @@ export const TOOL_LINE_IDS = [
   'commandWatch',
   'skill',
   'connector',
+  'githubProject',
   'other',
   'canvasList',
   'pagesList',
@@ -144,6 +145,7 @@ const nameOfField = (call: ToolCallView, nameOf: CanvasNameOf, key: string): str
 };
 
 const STUDIO_LINES: Readonly<Record<string, Rule>> = {
+  github_project: () => line('githubProject'),
   // Each of these has its own surface: the status list, the server's state, the next-task card, the frame itself.
   frame_working: () => HIDDEN,
   waiting_on: () => HIDDEN,

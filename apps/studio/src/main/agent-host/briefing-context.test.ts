@@ -15,6 +15,23 @@ const workspace: WelcomeProject = {
   baseBranch: 'main',
 };
 
+it('gives both harnesses the connected publishing instructions only behind the GitHub flag', () => {
+  const saved = process.env['STUDIO_FLAGS'];
+  try {
+    for (const harness of ['claude', 'codex'] as const) {
+      process.env['STUDIO_FLAGS'] = 'github-import';
+      const connected = briefing(workspace, sessionBriefingContext(harness));
+      expect(connected).toContain('use only `github_project`');
+      expect(connected).toContain('report its message and stop');
+      process.env['STUDIO_FLAGS'] = '-github-import';
+      expect(briefing(workspace, sessionBriefingContext(harness))).not.toContain('use only `github_project`');
+    }
+  } finally {
+    if (saved === undefined) delete process.env['STUDIO_FLAGS'];
+    else process.env['STUDIO_FLAGS'] = saved;
+  }
+});
+
 describe('the interface language reaches the agent (ONL-3139)', () => {
   afterEach(() => setLocale(undefined));
 

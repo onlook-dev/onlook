@@ -11,6 +11,17 @@ import { MEASURE_DEADLINE_MS } from './index.js';
 import { GITHUB_READ_FAILURES, githubBackendFixture } from '../github-import/backend-fixtures.js';
 import type { GithubIdentity } from '../github-import/backend.js';
 
+it('uses the connected fetch for app-run updates without falling back after a refusal', async () => {
+  const fetched: string[] = [];
+  const { measurement, fetched: result } = await measure(shared.repo, { baseBranch: 'main', fetch: true }, {
+    backend: githubBackendFixture(),
+    fetchGithub: async (cwd, branch) => { fetched.push(`${cwd}:${branch}`); return false; },
+  });
+  expect(fetched).toEqual([`${shared.repo}:main`]);
+  expect(result).toBe(false);
+  expect(measurement.connectionMeasured).toBe(true);
+});
+
 for (const status of ['disconnected', 'reconnect'] as const) {
   for (const method of ['repositoryAccess', 'pullRequests'] as const) {
     it(`clears authenticated facts when ${method} reports ${status} after identity succeeded`, async () => {

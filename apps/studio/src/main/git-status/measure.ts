@@ -45,6 +45,7 @@ export interface MeasureDeps {
   reader?: GitHubReader;
   backend?: GithubBackend;
   providerReadMs?: number;
+  fetchGithub?: (cwd: string, branch: string) => Promise<boolean | undefined>;
 }
 
 export interface MeasureOutcome {
@@ -88,7 +89,7 @@ export async function measure(
   if (projectHasNoHistory(worktree)) {
     return { measurement: { ...emptyMeasurement(options.baseBranch, await gitAvailable()), history: 'none' }, fetched: undefined };
   }
-  const { measurement, fetched, remote } = await measureGit(worktree, options);
+  const { measurement, fetched, remote } = await measureGit(worktree, options, deps.fetchGithub);
   const selected = measurement.head === 'branch' && measurement.origin === 'github'
     ? await selectGithubReader(deps.backend, deps.reader ?? ghReader(worktree), deps.providerReadMs)
     : { reader: deps.reader ?? ghReader(worktree), connectViaBrowser: false, via: 'cli' as const, failure: undefined };
@@ -116,7 +117,7 @@ export async function measure(
   const base = m.pr?.baseRefName;
   if (base === undefined || base === m.baseBranch || remote === undefined) return { measurement: m, fetched, via: selected.via };
   // `behind` offers Download changes, so it counts against the branch the PR merges into, never the one the project was cut from (ONL-2411).
-  const refetched = options.fetch ? await fetchBase(worktree, remote, base) : fetched;
+  const refetched = options.fetch ? await fetchBase(worktree, remote, base, deps.fetchGithub) : fetched;
   const compared = await compareToBase(worktree, `${remote}/${base}`);
   // A base a fetch has never landed counts zero of everything, which is not the same as up to date (ONL-2411).
   return { measurement: { ...m, baseBranch: base, ...compared }, fetched: compared.baseExists ? refetched : false, via: selected.via };
@@ -128,12 +129,12 @@ interface GitPass {
   remote: string | undefined;
 }
 
-async function measureGit(worktree: string, options: MeasureOptions): Promise<GitPass> {
+async function measureGit(worktree: string, options: MeasureOptions, connectedFetch?: MeasureDeps['fetchGithub']): Promise<GitPass> {
   const m = emptyMeasurement(options.baseBranch, true);
 
   const remote = await defaultRemote(worktree);
   const [fetched, status] = await Promise.all([
-    remote !== undefined && options.fetch ? fetchBase(worktree, remote, options.baseBranch) : Promise.resolve(undefined),
+    remote !== undefined && options.fetch ? fetchBase(worktree, remote, options.baseBranch, connectedFetch) : Promise.resolve(undefined),
     git(worktree, ['status', '--porcelain=v2', '--branch'], { env: READ_ENV }),
   ]);
   if (!status.ok) {
@@ -165,7 +166,9 @@ async function measureGit(worktree: string, options: MeasureOptions): Promise<Gi
   return { measurement: m, fetched, remote };
 }
 
-async function fetchBase(worktree: string, remote: string, baseBranch: string): Promise<boolean> {
+async function fetchBase(worktree: string, remote: string, baseBranch: string, connectedFetch?: MeasureDeps['fetchGithub']): Promise<boolean> {
+  const connected = await connectedFetch?.(worktree, baseBranch);
+  if (connected !== undefined) return connected;
   const result = await git(worktree, ['fetch', '--quiet', '--prune', '--', remote, baseBranch], {
     timeoutMs: FETCH_TIMEOUT_MS,
     env: await fetchEnv(worktree),
