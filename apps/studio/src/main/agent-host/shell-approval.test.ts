@@ -1,0 +1,63 @@
+import { expect, test } from 'bun:test';
+import { requiresShellApproval } from './shell-approval.js';
+import { windowsShellCommand, windowsShellRules } from './shell-approval.js';
+import { classifyDestructiveGit, externallyVisibleGit } from './destructive-git.js';
+
+test('Windows shells leave routine commands to the selected permission mode', () => {
+  for (const tool of ['Bash', 'PowerShell', 'powershell']) {
+    for (const command of ['git status', 'bun run build']) {
+      expect({ tool, command, asks: requiresShellApproval(tool, 'win32', { command }) })
+        .toEqual({ tool, command, asks: false });
+    }
+  }
+});
+
+test('Windows shells ask when their command cannot be classified', () => {
+  for (const tool of ['Bash', 'PowerShell']) {
+    for (const command of ['', 'git "status', '$command', 'git $(echo push) --force', 'pwsh -EncodedCommand Z2l0', 'cmd /c git push --force', 'node -e "run()"', 'env git.exe push --force', 'bun -e "run()"', 'npm exec git -- push --force']) {
+      expect({ tool, command, asks: requiresShellApproval(tool, 'win32', { command }) })
+        .toEqual({ tool, command, asks: true });
+    }
+    expect(requiresShellApproval(tool, 'win32', {})).toBe(true);
+  }
+});
+
+test('other platforms retain their shell approval policy', () => {
+  expect(requiresShellApproval('Bash', 'darwin', { command: '$command' })).toBe(false);
+  expect(requiresShellApproval('PowerShell', 'darwin', { command: 'git status' })).toBe(true);
+  expect(requiresShellApproval('Read', 'win32', {})).toBe(false);
+});
+
+test('Windows destructive classification covers each shell and literal executable paths', () => {
+  for (const powershell of [false, true]) {
+    for (const command of ['git push --force', 'git.exe push -fu origin topic', 'git -C project push origin +HEAD:topic', 'git branch -D topic', 'git reset --hard', 'git status; git push --force', 'git status && git push --force', 'git status | git push --force']) {
+      const parsed = windowsShellCommand(command, powershell);
+      expect({ command, powershell, classified: parsed !== undefined && classifyDestructiveGit(parsed) !== undefined })
+        .toEqual({ command, powershell, classified: true });
+    }
+    for (const command of ['git push origin topic', 'gh pr create', 'gh.exe pr merge']) {
+      expect(externallyVisibleGit(windowsShellCommand(command, powershell)!)).toBe(true);
+    }
+    for (const command of ['git checkout main', 'git restore src/app.ts', 'git clean -fd']) {
+      expect(classifyDestructiveGit(windowsShellCommand(command, powershell)!, 'in-place')).toBe('discard_or_switch');
+    }
+  }
+  expect(classifyDestructiveGit(windowsShellCommand('& "C:\\Program Files\\Git\\git.exe" push --force', true)!)).toBe('force_push');
+  expect(classifyDestructiveGit(windowsShellCommand('GIT.EXE push --force', true)!)).toBe('force_push');
+  expect(classifyDestructiveGit(windowsShellCommand('git push `\n --force', true)!)).toBe('force_push');
+  expect(classifyDestructiveGit(windowsShellCommand('git push \\\n --force', false)!)).toBe('force_push');
+});
+
+test('Windows shell syntax outside literal commands always asks', () => {
+  for (const command of ['& $program status', 'git pu`sh --force', 'git --% push --force', 'iex "git push --force"', '. ./script.ps1', 'git @(\'push\', \'--force\')', 'git push > output.txt', 'git push # comment', "git 'push", 'git status &', 'git status ||', 'git status && && git push --force']) {
+    expect({ command, parsed: windowsShellCommand(command, true) }).toEqual({ command, parsed: undefined });
+  }
+});
+
+test('Windows ask and deny rules cover PowerShell without widening allow rules', () => {
+  const rules = ['Bash(git push:*)', 'Bash(git reset *--hard*)', 'Read(./.env)', 'Bash'];
+  expect(windowsShellRules(rules, 'win32')).toEqual([
+    'Bash(git push:*)', 'PowerShell(git push:*)', 'Bash(git reset *--hard*)', 'PowerShell(git reset *--hard*)', 'Read(./.env)', 'Bash', 'PowerShell',
+  ]);
+  expect(windowsShellRules(rules, 'darwin')).toEqual(rules);
+});

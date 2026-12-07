@@ -2,6 +2,7 @@
 
 import { randomUUID } from 'node:crypto';
 import { wslProject } from '../env/wsl.js';
+import { isWindows } from '../env/platform.js';
 import { startWslAgent } from './wsl.js';
 import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { t } from '@studio/i18n';
@@ -52,7 +53,8 @@ import { claudeExecutablePath } from './cli-path.js';
 import { classifySessionError, classifyError } from './connection.js';
 import { classifyDestructiveGit, destructiveReason, externallyVisibleGit } from './destructive-git.js';
 import { alwaysAllowGrant } from './permission-grant.js';
-import { requiresShellApproval } from './shell-approval.js';
+import { classifiedShellCommand, requiresShellApproval, windowsShellRules } from './shell-approval.js';
+import { windowsShellPermissions } from './shell-permissions.js';
 import { EventLog, SESSION_CLOSED, settleUndelivered } from './event-log.js';
 import { HARNESSES } from './harness.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from './session-telemetry.js';
@@ -169,10 +171,8 @@ export const EXTERNALLY_VISIBLE_GIT_RULES: readonly string[] = [
   'Bash(gh pr merge:*)',
 ];
 
-function bashCommand(toolName: string, input: Record<string, unknown>): string | undefined {
-  if (toolName !== 'Bash') return undefined;
-  const command = (input as { command?: unknown }).command;
-  return typeof command === 'string' ? command : undefined;
+function shellCommand(toolName: string, input: Record<string, unknown>): string | undefined {
+  return classifiedShellCommand(toolName, input);
 }
 
 /** Shared by the hook and the card so one command cannot be a class to one and not the other. */
@@ -181,7 +181,7 @@ function destructiveClassOf(
   input: Record<string, unknown>,
   placement: 'in-place' | undefined,
 ): DestructiveClass | undefined {
-  const command = bashCommand(toolName, input);
+  const command = shellCommand(toolName, input);
   if (command === undefined) return undefined;
   try {
     return classifyDestructiveGit(command, placement);
@@ -198,9 +198,9 @@ function askedEveryTime(
   matchedAskRule: MatchedAskRule | undefined,
 ): boolean {
   if (matchedAskRule !== undefined) return true;
-  if (requiresShellApproval(toolName) || toolName === 'mcp__studio__save_attachment') return true;
+  if (requiresShellApproval(toolName, undefined, input) || toolName === 'mcp__studio__save_attachment') return true;
   if (destructive !== undefined) return true;
-  const command = bashCommand(toolName, input);
+  const command = shellCommand(toolName, input);
   if (command === undefined) return false;
   try {
     return externallyVisibleGit(command);
@@ -621,7 +621,7 @@ export class AgentSession {
     const destructive = destructiveClassOf(toolName, input, this.opts.placement);
     const always = askedEveryTime(toolName, input, destructive, opts.matchedAskRule)
       ? undefined
-      : alwaysAllowGrant(suggestions, opts.suppressAlwaysAllowRule, bashCommand(toolName, input));
+      : alwaysAllowGrant(suggestions, opts.suppressAlwaysAllowRule, toolName === 'Bash' && typeof input['command'] === 'string' ? input['command'] : undefined);
     this.log.push({
       type: 'permission.requested',
       requestId,
@@ -743,7 +743,7 @@ export class AgentSession {
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
     }
-    if (input.tool_name === 'Bash' && (input.tool_input as Record<string, unknown> | undefined)?.run_in_background === true) {
+    if ((input.tool_name === 'Bash' || (isWindows() && input.tool_name?.toLowerCase() === 'powershell')) && (input.tool_input as Record<string, unknown> | undefined)?.run_in_background === true) {
       return {
         continue: true,
         hookSpecificOutput: {
@@ -759,7 +759,7 @@ export class AgentSession {
       (input.tool_input as Record<string, unknown> | undefined) ?? {},
       this.opts.placement,
     );
-    if (found === undefined && !requiresShellApproval(input.tool_name ?? '')) return { continue: true };
+    if (found === undefined && !requiresShellApproval(input.tool_name ?? '', undefined, (input.tool_input as Record<string, unknown> | undefined) ?? {})) return { continue: true };
 
     return {
       continue: true,
@@ -767,7 +767,7 @@ export class AgentSession {
         hookEventName: 'PreToolUse',
         permissionDecision: 'ask',
         permissionDecisionReason: found === undefined
-          ? 'Shell commands on Windows need your approval before they run.'
+          ? 'This shell command could not be classified, so it needs your approval before it runs.'
           : destructiveReason(found),
       },
     };
@@ -997,6 +997,8 @@ export class AgentSession {
       ...(this.opts.starter === undefined ? {} : { starter: this.opts.starter }),
     }), project.instructions].filter(Boolean).join('\n\n');
     const allowRules = [...this.allowRules];
+    const env = claudeChildSdkEnv();
+    const shellPermissions = windowsShellPermissions(env);
     // The CLI refuses a second spawn under a chosen id; a re-spawn resumes it (ONL-2196).
     const resume = this.opts.resume ?? this.spawnedSessionId;
     this.spawnedSessionId = resume ?? this.opts.sessionId;
@@ -1007,7 +1009,7 @@ export class AgentSession {
         pathToClaudeCodeExecutable: wsl === undefined ? claudeExecutablePath() : 'claude',
         ...(wsl === undefined ? {} : { spawnClaudeCodeProcess: (options: import('@anthropic-ai/claude-agent-sdk').SpawnOptions) => startWslAgent('claude', options.args, this.cwd, { env: options.env, signal: options.signal }) }),
         // REPLACES the child env, no merge with `process.env`; `pinClaudeConfigDir` keeps a driven run's store scratch, not its login.
-        env: claudeChildSdkEnv(),
+        env,
         model: this.model ?? DEFAULT_MODEL,
         ...(resume === undefined
           ? {
@@ -1057,8 +1059,8 @@ export class AgentSession {
         // A `Read` deny also blocks `cat`/`head`/`grep` on the path, and nothing more: `sh -c "cat .env"` still reads it; a boundary needs `sandbox.enabled` (ONL-1921).
         settings: {
           permissions: {
-            deny: ['Read(./.env)', 'Read(./.env.*)', 'Read(**/.env)', 'Read(**/.env.*)'],
-            ask: [...EXTERNALLY_VISIBLE_GIT_RULES, ...DESTRUCTIVE_GIT_RULES, 'mcp__studio__save_attachment'],
+            deny: ['Read(./.env)', 'Read(./.env.*)', 'Read(**/.env)', 'Read(**/.env.*)', ...shellPermissions.deny],
+            ask: [...windowsShellRules([...EXTERNALLY_VISIBLE_GIT_RULES, ...DESTRUCTIVE_GIT_RULES, 'mcp__studio__save_attachment']), ...shellPermissions.ask],
             // Studio's own, never the project's: `settingSources` leaves out the file the CLI writes a
             // grant to, so an always-allow would be forgotten at every spawn without this (ONL-2933).
             ...(allowRules.length === 0 ? {} : { allow: allowRules }),

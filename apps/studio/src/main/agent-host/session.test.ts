@@ -1344,6 +1344,39 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
 });
 
 describe('Windows shell approval', () => {
+  it('Windows shells defer routine commands to each mode and keep destructive commands gated', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+        const { sdk, session, emitted } = open({ permissionMode });
+        for (const tool_name of ['Bash', 'PowerShell', 'powershell']) {
+          for (const command of ['git status', 'bun run build']) {
+            expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toEqual({ continue: true });
+          }
+          for (const command of ['git.exe push --force', 'git branch -D topic', 'git reset --hard', 'pwsh -EncodedCommand Z2l0', '$command']) {
+            expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+          }
+          expect(await sdk.preToolUse({ tool_name, tool_input: { command: 'bun run dev', run_in_background: true } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        }
+        expect(sdk.permissions?.ask).toContain('PowerShell(git push:*)');
+        expect(sdk.permissions?.ask).toContain('PowerShell(git reset *--hard*)');
+        expect(sdk.permissions?.deny).toContain('Read(./.env)');
+        const answer = sdk.canUseTool('PowerShell', { command: 'git push --force' }, {
+          signal: new AbortController().signal, toolUseID: `toolu_ps_${permissionMode}`, requestId: `req_ps_${permissionMode}`,
+        });
+        await drain();
+        const card = ofType(emitted, 'permission.requested').at(-1);
+        expect(card?.destructiveClass).toBe('force_push');
+        expect(card?.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+        session.respond(`req_ps_${permissionMode}`, 'deny');
+        expect(await answer).toMatchObject({ behavior: 'deny' });
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+    }
+  });
+
   it('asks before every PowerShell script in every permission mode', async () => {
     for (const permissionMode of CLAUDE_PERMISSION_MODES) {
       const { sdk } = open({ permissionMode });
