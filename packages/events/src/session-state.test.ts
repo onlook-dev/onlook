@@ -63,6 +63,24 @@ it('keeps progress identity until its phase changes', () => {
   expect(projection.append(events.slice(4)).turnProgress).toBe(responding);
 });
 
+it.each([
+  { name: 'tool-first response', events: [{ type: 'tool.start', toolCallId: 'read', name: 'Read', title: 'Read the page', kind: 'read', status: 'in_progress' }], phase: 'responding' },
+  { name: 'permission-first response', events: [{ type: 'permission.requested', requestId: 'permission', toolCallId: 'read', toolName: 'Read', options: [] }], phase: 'responding' },
+  { name: 'completed text', events: [{ type: 'text.start', blockId: 'answer' }, { type: 'text.end', blockId: 'answer', text: 'Ready' }], phase: 'responding' },
+  { name: 'completed thinking', events: [{ type: 'thinking.start', blockId: 'thought' }, { type: 'thinking.end', blockId: 'thought', text: 'Checking the layout' }], phase: 'responding' },
+  { name: 'empty completed text', events: [{ type: 'text.start', blockId: 'answer' }, { type: 'text.end', blockId: 'answer', text: '' }], phase: 'compacting' },
+  { name: 'session failure', events: [{ type: 'session.error', message: 'The request failed' }], phase: undefined },
+  { name: 'session end', events: [{ type: 'session.ended', reason: 'completed' }], phase: undefined },
+  { name: 'another turn ending', events: [{ type: 'turn.ended', turnId: 'earlier' }], phase: 'compacting' },
+] satisfies { name: string; events: Input[]; phase: NonNullable<SessionState['turnProgress']>['phase'] | undefined }[])('tracks progress for $name', ({ events, phase }) => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    ...events,
+  ));
+  expect(state.turnProgress).toEqual(phase === undefined ? undefined : { turnId: 'current', phase });
+});
+
 /** Distributive on purpose: a plain `Omit<StudioEvent, …>` collapses the union and lets a fixture omit `toolCallId`. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type Input = DistributiveOmit<StudioEvent, 'sessionId' | 'eventId' | 'seq' | 'ts'>;

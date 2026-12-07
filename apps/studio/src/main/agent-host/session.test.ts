@@ -154,6 +154,7 @@ function fakeSdk(
   let allowedTools: string[] = [];
   const mcpPermissionModes: [string, string][] = [];
   const spawnModels: unknown[] = [];
+  const spawnSessions: { resume: string | undefined; sessionId: string | undefined }[] = [];
   let executionPolicy: { settingSources?: string[]; strictMcpConfig?: boolean } | undefined;
   let projectOptions: { systemPrompt?: unknown; agents?: unknown } | undefined;
 
@@ -164,6 +165,8 @@ function fakeSdk(
       settings?: { permissions?: { ask?: string[]; deny?: string[]; allow?: string[] } };
       hooks?: { PreToolUse?: { hooks: PreToolUse[] }[]; SessionStart?: { hooks: ((input: { transcript_path?: string }) => Promise<unknown>)[] }[] };
       model?: unknown;
+      resume?: string;
+      sessionId?: string;
       settingSources?: string[];
       strictMcpConfig?: boolean;
       systemPrompt?: unknown;
@@ -173,6 +176,7 @@ function fakeSdk(
     };
   }) => {
     spawnModels.push(args.options.model);
+    spawnSessions.push({ resume: args.options.resume, sessionId: args.options.sessionId });
     executionPolicy = { settingSources: args.options.settingSources, strictMcpConfig: args.options.strictMcpConfig };
     projectOptions = { systemPrompt: args.options.systemPrompt, agents: args.options.agents };
     canUseTool = args.options.canUseTool;
@@ -231,6 +235,7 @@ function fakeSdk(
   return {
     queryFn,
     spawnModels,
+    spawnSessions,
     authenticated,
     get connectorReads() { return connectorReads; },
     recover(): void { failure = undefined; },
@@ -592,6 +597,7 @@ describe('Claude resume preparation', () => {
     second.resolve({ kind: 'resume', sessionId: 'current-conversation' });
     await drain();
     expect(remembered).toEqual(['current-conversation']);
+    expect(given.sdk.spawnSessions).toEqual([{ resume: 'current-conversation', sessionId: undefined }]);
     expect(given.sdk.sent.map((message) => message.message.content)).toEqual(['Current message']);
     await given.session.close();
     given.sdk.end();
@@ -622,6 +628,7 @@ describe('Claude resume preparation', () => {
     lookup.resolve({ kind: 'resume', sessionId: 'saved-conversation' });
     await drain();
     expect(given.sdk.spawnModels).toHaveLength(1);
+    expect(given.sdk.spawnSessions).toEqual([{ resume: 'saved-conversation', sessionId: undefined }]);
     expect(foldSessionState(given.emitted).resume).toBeUndefined();
     await given.session.close();
     given.sdk.end();
@@ -639,6 +646,7 @@ describe('Claude resume preparation', () => {
     expect(state.items).toContainEqual(expect.objectContaining({ kind: 'user', text: 'Keep the page layout' }));
     expect(state.items).toContainEqual(expect.objectContaining({ kind: 'boundary', message: t('chat.claude.cannotContinue') }));
     expect(given.sdk.spawnModels).toHaveLength(1);
+    expect(given.sdk.spawnSessions).toEqual([{ resume: undefined, sessionId: 'replacement-conversation' }]);
     await given.session.close();
     given.sdk.end();
   });
