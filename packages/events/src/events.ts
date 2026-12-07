@@ -301,7 +301,6 @@ export type StudioEvent =
       tokens?: TurnTokens;
       /** A count, never paths: it feeds telemetry (ONL-2286). */
       filesChanged?: number;
-      fileChanges?: ToolFileChange[];
       /** Of `durationMs`, the part spent holding a question for the designer (ONL-2295). */
       waitedMs?: number;
     })
@@ -662,7 +661,7 @@ export interface AgentWorkingFramesEvent {
 export type TurnFileObservation =
   | { phase: 'preparing' }
   | { phase: 'ready'; files: ToolFileChange[] }
-  | { phase: 'unavailable'; reason: 'baseline-failed' | 'capture-failed' | 'ungated-tool' | 'superseded' | 'interrupted' | 'closed' };
+  | { phase: 'unavailable'; reason: 'baseline-failed' | 'capture-failed' | 'superseded' | 'interrupted' | 'closed' };
 
 export interface ToolFileChange {
   path: string;

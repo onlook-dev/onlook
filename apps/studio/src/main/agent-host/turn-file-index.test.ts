@@ -7,17 +7,20 @@ import { TurnFileIndex } from './turn-file-index.js';
 
 afterAll(cleanupTempFixtures);
 
-it('does not retry failed index initialization on a later capture', async () => {
+it('retries failed index initialization on the next capture', async () => {
   const repo = makeGitRepo({ name: 'unavailable-turn-index', seedFile: 'page.txt' });
   const commands: string[][] = [];
-  const index = new TurnFileIndex(repo.path, async (_cwd, args) => {
+  let fail = true;
+  const index = new TurnFileIndex(repo.path, async (cwd, args, options) => {
     commands.push(args);
+    if (!fail) return git(cwd, args, options);
+    fail = false;
     return { ok: false, out: '', err: 'unavailable', timedOut: false, missing: false, exitCode: 1 };
   });
   try {
-    await expect(index.capture()).rejects.toThrow('Cannot read turn files');
-    await expect(index.capture()).rejects.toThrow('Turn files unavailable');
-    expect(commands).toEqual([['rev-parse', '--path-format=absolute', '--git-path', 'objects']]);
+    await expect(index.capture()).rejects.toThrow('unavailable');
+    expect(await index.capture()).toMatch(/^[0-9a-f]{40}$/);
+    expect(commands.filter(args => args.includes('objects'))).toHaveLength(2);
   } finally {
     await index.close();
   }
@@ -88,7 +91,6 @@ it('retains a private stat-cached index and keeps the project index and object s
     };
     const boundary = commands.length;
     expect(await index.capture()).toBe(baseline);
-    expect(commands.filter(({ args }) => args.includes('rev-parse')).every(({ args }) => args[0] === 'rev-parse')).toBe(true);
     expect(commands.slice(boundary).map(({ args }) => args.slice(6, 8))).toEqual([['add', '-A'], ['write-tree']]);
     expect(commands.some(({ args }) => args.includes('--renormalize'))).toBe(false);
     const privatePaths = new Set(commands.flatMap(({ env }) => env?.['GIT_INDEX_FILE'] ?? []));

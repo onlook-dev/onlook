@@ -6,7 +6,7 @@ import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { foldSessionState } from '@studio/events';
 import type { AgentConnection, ElementEvidence, PromptOrigin, StudioEvent } from '@studio/events';
 import type { BackendState } from '../backend.js';
-import { EventLog, type SessionEndSummary, type TurnSummary } from '../event-log.js';
+import type { SessionEndSummary, TurnSummary } from '../event-log.js';
 import { t } from '@studio/i18n';
 import { resetImagesStore } from '../../images/store.js';
 import { resetUserEnvForTests } from '../../env/shell-env.js';
@@ -1439,7 +1439,7 @@ async function liveSession(extra: Partial<AppServerSessionOptions> = {}) {
 
 describe('Codex tool requests outside their live turn', () => {
   for (const method of ['item/commandExecution/requestApproval', 'item/tool/call']) {
-    for (const timing of ['after completion', 'during the gate', 'during a newer turn']) {
+    for (const timing of ['after completion', 'during a newer turn']) {
       test(`refuses ${method} ${timing} without requesting approval or reaching the sink`, async () => {
         const paths: string[] = [];
         const { wire, session, emitted } = await liveSession({
@@ -1455,7 +1455,6 @@ describe('Codex tool requests outside their live turn', () => {
           threadId: 'thread-1', turnId: 'turn-1', itemId: 'late-tool', callId: 'late-tool',
           command: 'git push --force', tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/obsolete.ts' },
         });
-        const pending = timing === 'during the gate' ? request() : undefined;
         wire.frame({ method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed' } } });
         expect(session.isTurnLive).toBe(false);
         if (timing === 'during a newer turn') {
@@ -1463,8 +1462,7 @@ describe('Codex tool requests outside their live turn', () => {
           await until(() => startsSent(wire) === 2);
           wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-2' } } });
         }
-        if (pending === undefined) await request();
-        else await pending;
+        await request();
 
         expect(wire.refused).toEqual(['late-request']);
         expect(wire.answered).toEqual([]);
@@ -1475,7 +1473,7 @@ describe('Codex tool requests outside their live turn', () => {
       });
     }
 
-    test(`refuses ${method} when Stop overtakes its gate before provider completion`, async () => {
+    test(`refuses ${method} after Stop without requesting approval or reaching the sink`, async () => {
       const paths: string[] = [];
       const { wire, session, emitted } = await liveSession({
         tools: {
@@ -1486,44 +1484,19 @@ describe('Codex tool requests outside their live turn', () => {
           },
         },
       });
-      const gateEntered = deferred<void>();
-      const gate = deferred<boolean>();
-      const gateSpy = jest.spyOn(EventLog.prototype, 'gateFileChanges').mockImplementation(() => {
-        gateEntered.settle(undefined);
-        return gate.promise;
-      });
       const request = (id: string) => wire.ask(method, id, {
         threadId: 'thread-1', turnId: 'turn-1', itemId: id, callId: id,
         command: 'git push --force', tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/obsolete.ts' },
       });
-      const pending = request('waiting-request');
-      try {
-        await gateEntered.promise;
-        expect(ofType(emitted, 'tool.start')).toEqual([]);
-        expect(ofType(emitted, 'permission.requested')).toEqual([]);
-
-        await session.interrupt();
-        expect(session.isTurnLive).toBe(true);
-        expect(ofType(emitted, 'turn.ended')).toEqual([]);
-        await request('after-stop');
-        expect(gateSpy).toHaveBeenCalledTimes(1);
-        expect(wire.refused).toEqual(['after-stop']);
-
-        gate.settle(false);
-        await pending;
-
-        expect(wire.refused).toEqual(['after-stop', 'waiting-request']);
-        expect(wire.answered).toEqual([]);
-        expect(ofType(emitted, 'permission.requested')).toEqual([]);
-        expect(ofType(emitted, 'tool.start')).toEqual([]);
-        expect(paths).toEqual([]);
-        expect(session.isTurnLive).toBe(true);
-        expect(ofType(emitted, 'turn.ended')).toEqual([]);
-      } finally {
-        gate.settle(false);
-        await pending;
-        gateSpy.mockRestore();
-      }
+      await session.interrupt();
+      expect(session.isTurnLive).toBe(true);
+      expect(ofType(emitted, 'turn.ended')).toEqual([]);
+      await request('after-stop');
+      expect(wire.refused).toEqual(['after-stop']);
+      expect(wire.answered).toEqual([]);
+      expect(ofType(emitted, 'permission.requested')).toEqual([]);
+      expect(ofType(emitted, 'tool.start')).toEqual([]);
+      expect(paths).toEqual([]);
     });
   }
 });

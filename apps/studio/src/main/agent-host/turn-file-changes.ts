@@ -12,11 +12,10 @@ type ObservationState = (
   | { phase: 'finishing'; pending: Promise<ToolFileChange[]> }
   | { phase: 'finished'; changes: ToolFileChange[] }
 );
-type Observation = { turnId: string; state: ObservationState; canceled: Promise<void>; cancel: () => void };
+type Observation = { turnId: string; state: ObservationState };
 
 function observation(turnId: string): Observation {
-  const canceled = Promise.withResolvers<void>();
-  return { turnId, state: { phase: 'idle' }, canceled: canceled.promise, cancel: () => canceled.resolve() };
+  return { turnId, state: { phase: 'idle' } };
 }
 
 function parseChanges(cwd: string, output: string): ToolFileChange[] {
@@ -44,7 +43,7 @@ function parseChanges(cwd: string, output: string): ToolFileChange[] {
 }
 
 export class TurnFileChanges {
-  private observation: Observation = observation('');
+  private observation: Observation | undefined;
   private readonly cwd: string;
   private readonly snapshot: (cwd: string) => Promise<string>;
   private readonly compare: (cwd: string, before: string, after: string) => Promise<ToolFileChange[]>;
@@ -64,49 +63,38 @@ export class TurnFileChanges {
 
   announce(): void {
     const owner = this.observation;
+    if (owner === undefined) return;
     const state = owner.state;
     if (state.phase === 'idle') return;
     this.publish(owner.turnId, state.phase === 'finished' ? { phase: 'ready', files: state.changes } : state.phase === 'unavailable' ? { phase: 'unavailable', reason: state.reason } : { phase: 'preparing' });
   }
 
   begin(turnId: string): void {
-    const state = this.observation.state;
-    if (this.observation.turnId !== '' && state.phase !== 'finished' && state.phase !== 'unavailable') this.unavailable('superseded');
-    this.observation.cancel();
+    const state = this.observation?.state;
+    if (state !== undefined && state.phase !== 'finished' && state.phase !== 'unavailable') this.unavailable('superseded');
     this.observation = observation(turnId);
   }
 
   cancel(): void {
-    if (this.observation.turnId !== '' && this.observation.state.phase !== 'finished') this.unavailable('closed');
+    if (this.observation !== undefined && this.observation.state.phase !== 'finished') this.unavailable('closed');
+    this.observation = undefined;
     void this.index.close().catch(() => {});
   }
 
   interrupt(): void {
-    if (this.observation.state.phase === 'preparing') this.unavailable('interrupted');
+    if (this.observation?.state.phase === 'preparing') this.unavailable('interrupted');
   }
 
   unavailable(reason: UnavailableReason): void {
     const owner = this.observation;
-    if (owner.state.phase === 'unavailable') return;
+    if (owner === undefined || owner.state.phase === 'unavailable') return;
     owner.state = { phase: 'unavailable', reason };
-    owner.cancel();
     this.publish(owner.turnId, { phase: 'unavailable', reason });
-  }
-
-  async gate(): Promise<boolean> {
-    const owner = this.observation;
-    if (owner.state.phase === 'idle') void this.prepare(owner.turnId);
-    if (owner.state.phase === 'preparing') await Promise.race([owner.state.pending, owner.canceled]);
-    return this.observation === owner && owner.state.phase === 'running';
-  }
-
-  ungatedWrite(): void {
-    this.unavailable('ungated-tool');
   }
 
   async prepare(turnId: string): Promise<void> {
     const owner = this.observation;
-    if (owner.turnId !== turnId) return;
+    if (owner?.turnId !== turnId) return;
     if (owner.state.phase === 'preparing') return owner.state.pending;
     if (owner.state.phase !== 'idle') return;
     const pending = this.snapshot(this.cwd).then((tree) => {
@@ -122,7 +110,7 @@ export class TurnFileChanges {
 
   async finish(turnId: string): Promise<ToolFileChange[]> {
     const owner = this.observation;
-    if (owner.turnId !== turnId) return [];
+    if (owner?.turnId !== turnId) return [];
     const state = owner.state;
     if (state.phase === 'preparing') {
       await state.pending;

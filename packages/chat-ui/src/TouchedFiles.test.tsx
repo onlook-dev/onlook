@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { foldSessionState, touchedFilesOf, type StudioEvent, type TouchedFileView } from '@studio/events';
+import { foldSessionState, touchedFilesOf, type StudioEvent, type TouchedFileView, type TurnFileObservation } from '@studio/events';
 import { TouchedFiles, type TouchedFilesProps } from './TouchedFiles.js';
 
 const strings: TouchedFilesProps['strings'] = {
@@ -15,19 +15,30 @@ function render(files: readonly TouchedFileView[]): string {
 }
 
 describe('Files changed', () => {
-  it('shows preparation without presenting a partial file list as complete', () => {
-    const markup = renderToStaticMarkup(<TouchedFiles files={[{ path: 'partial.txt', status: 'edited' }]} observation={{ phase: 'preparing' }} strings={{ ...strings, checking: 'Checking changed files…' }} onOpen={() => {}} />);
-    expect(markup).toContain('Checking changed files…');
-    expect(markup).toContain('aria-busy="true"');
-    expect(markup).not.toContain('partial.txt');
-    expect(markup).not.toContain('Edited 1 file');
-  });
-
-  it('explains unavailable changes instead of showing a misleading partial list', () => {
-    const markup = renderToStaticMarkup(<TouchedFiles files={[{ path: 'partial.txt', status: 'edited' }]} observation={{ phase: 'unavailable', reason: 'ungated-tool' }} strings={{ ...strings, unavailable: 'Changed files unavailable', unavailableReason: 'The changes for this turn could not be checked.' }} onOpen={() => {}} />);
-    expect(markup).toContain('Changed files unavailable');
-    expect(markup).toContain('The changes for this turn could not be checked.');
-    expect(markup).not.toContain('partial.txt');
+  it.each([
+    { phase: 'preparing' },
+    { phase: 'unavailable', reason: 'baseline-failed' },
+  ] satisfies TurnFileObservation[])('renders tool rows without placeholders or reasons for %j', (observation) => {
+    const base = { sessionId: 's', eventId: 'e', seq: 1, ts: 1 };
+    const events: StudioEvent[] = [
+      { ...base, type: 'turn.started', turnId: 'one' },
+      { ...base, type: 'turn.files', turnId: 'one', observation },
+    ];
+    expect(render(touchedFilesOf(events))).toBe('');
+    const tool: StudioEvent = { ...base, type: 'tool.start', toolCallId: 'edit', name: 'Edit', kind: 'edit', title: 'Edit', status: 'in_progress', fileChanges: [{ path: 'live.txt', operation: 'edit' }] };
+    const markup = render(touchedFilesOf([...events,
+      tool,
+      { ...base, type: 'turn.files', turnId: 'one', observation },
+    ]));
+    expect(markup).toBe(render(touchedFilesOf([{ ...base, type: 'turn.started', turnId: 'one' }, tool])));
+    expect(markup).toContain('data-path="live.txt"');
+    expect(markup).toContain('data-status="editing"');
+    expect(markup).not.toContain('touched-file-observation');
+    expect(markup).not.toContain('placeholder');
+    expect(markup).not.toContain('Checking changed files');
+    expect(markup).not.toContain('Changed files unavailable');
+    expect(markup).not.toContain('The changes for this turn could not be checked.');
+    expect(markup).not.toContain('baseline-failed');
   });
 
   it('keeps successful uncounted files in the header after later denied attempts without inventing a partial total', () => {

@@ -551,14 +551,6 @@ export class EventLog {
     return this.turnDiskChanges?.prepare(this.currentTurnId);
   }
 
-  gateFileChanges(): Promise<boolean> {
-    return this.turnDiskChanges?.gate() ?? Promise.resolve(true);
-  }
-
-  ungatedFileChange(): void {
-    this.turnDiskChanges?.ungatedWrite();
-  }
-
   closeFileChanges(): void {
     this.turnDiskChanges?.cancel();
   }
@@ -567,13 +559,8 @@ export class EventLog {
     this.turnDiskChanges?.interrupt();
   }
 
-  finishFileChanges(): Promise<void> | undefined {
-    if (this.turnDiskChanges === undefined) return;
-    const turnId = this.currentTurnId;
-    return this.turnDiskChanges.finish(turnId).then((changes) => {
-      if (turnId !== this.currentTurnId) return;
-      for (const change of changes) this.changedTargets.add(change.path);
-    });
+  finishFileChanges(): Promise<ToolFileChange[]> | undefined {
+    return this.turnDiskChanges?.finish(this.currentTurnId);
   }
 
   notePlan(): void {

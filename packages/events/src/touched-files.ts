@@ -47,7 +47,7 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
   const calls = new Map<string, FileCall>();
   const files = new Map<string, Set<FileCall>>();
   const views = new Map<string, TouchedFileView>();
-  let phase: 'idle' | 'live' | 'observed' = 'idle';
+  let phase: 'idle' | 'live' = 'idle';
   let turnId: string | undefined;
   let snapshot: TouchedFileView[] = [];
 
@@ -69,14 +69,9 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
         turnId = event.turnId;
         phase = 'live';
       } else if (event.type === 'turn.files' && event.turnId === turnId) {
-        phase = 'observed';
-        reset = true;
-        calls.clear();
-        views.clear();
-        files.clear();
-        dirty.clear();
         if (event.observation.phase === 'ready') {
           for (const change of event.observation.files) {
+            if (files.has(change.path)) continue;
             const observed: FileCall = { order: files.size, status: 'completed', changes: new Map([[change.path, change]]) };
             files.set(change.path, new Set([observed]));
             dirty.add(change.path);
@@ -84,13 +79,6 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
         }
       } else if (phase === 'live' && ((event.type === 'turn.ended' && event.turnId === turnId) || event.type === 'session.ended')) {
         for (const call of calls.values()) updateStatus(call, 'canceled');
-        if (event.type === 'turn.ended') {
-          for (const change of event.fileChanges ?? []) {
-            const observed: FileCall = { order: calls.size, status: 'completed', changes: new Map([[change.path, change]]) };
-            files.set(change.path, new Set([observed]));
-            dirty.add(change.path);
-          }
-        }
         phase = 'idle';
       } else if (phase === 'live' && (event.type === 'tool.start' || event.type === 'tool.update')) {
         let call = calls.get(event.toolCallId);

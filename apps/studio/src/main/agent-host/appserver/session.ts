@@ -170,7 +170,6 @@ export class AppServerSession implements AgentBackend {
   private readonly log: EventLog;
   private readonly opts: AppServerSessionOptions;
   private readonly registry = new ChangeRegistry();
-  private readonly fileToolGates = new Map<string, 'ungated' | 'gated'>();
   private readonly pendingApprovals = new Map<string, PendingApproval>();
   private readonly pendingToolCalls = new Map<string, HostToolCall>();
   private readonly pendingQuestions = new Map<
@@ -944,19 +943,6 @@ export class AppServerSession implements AgentBackend {
         this.capture.write('in', frame);
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
-        const providerTurnId = frame.method === 'turn/completed' ? obj(obj(frame.params)?.['turn'])?.['id'] : obj(frame.params)?.['turnId'];
-        if (typeof providerTurnId === 'string' && this.turnId !== undefined && providerTurnId !== this.turnId && frame.method !== 'turn/started') return;
-        if (frame.method === 'turn/started') this.fileToolGates.clear();
-        if (frame.method === 'item/started' || frame.method === 'item/completed') {
-          const item = obj(obj(frame.params)?.['item']);
-          const itemId = item?.['id'];
-          const itemType = item?.['type'];
-          if (typeof itemId === 'string' && !['userMessage', 'agentMessage', 'reasoning', 'plan', 'webSearch', 'imageView', 'contextCompaction', 'enteredReviewMode', 'exitedReviewMode'].includes(String(itemType))) {
-            if (this.fileToolGates.get(itemId) !== 'gated') this.fileToolGates.set(itemId, 'ungated');
-            if (frame.method === 'item/completed' && this.fileToolGates.get(itemId) === 'ungated') this.log.ungatedFileChange();
-          }
-        }
-        if (frame.method === 'turn/completed' && [...this.fileToolGates.values()].includes('ungated')) this.log.ungatedFileChange();
         const retries = frame.method === 'turn/completed' ? retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts) : undefined;
         if (frame.method === 'thread/status/changed') {
           const params = frame.params as { threadId?: string; status?: { type?: string } } | undefined;
@@ -1029,7 +1015,7 @@ export class AppServerSession implements AgentBackend {
         }
       },
       onServerRequest: (method, id, params) => this.onServerRequest(method, id, params),
-      onExit: async () => {
+      onExit: () => {
         this.connectors?.close();
         this.connectorSignIn?.close();
         const midTurn = this.streaming;
@@ -1047,8 +1033,6 @@ export class AppServerSession implements AgentBackend {
         this.steersInFlight.clear();
         settleUndelivered(this.log, this.undelivered, 'discarded');
         this.log.cancelOpenToolCalls('Session error');
-        if (this.closed) return;
-        if ([...this.fileToolGates.values()].includes('ungated')) this.log.ungatedFileChange();
         const ended = this.log.turnTally();
         if (ended !== undefined) {
           const retries = retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts);
@@ -1214,19 +1198,11 @@ export class AppServerSession implements AgentBackend {
     }
   }
 
-  private async onServerRequest(method: string, id: string | number, params: unknown): Promise<void> {
+  private onServerRequest(method: string, id: string | number, params: unknown): void {
     if (this.closed) return;
     if (['item/fileChange/requestApproval', 'item/commandExecution/requestApproval', 'item/permissions/requestApproval', 'item/tool/call', 'applyPatchApproval', 'execCommandApproval'].includes(method)) {
       const providerTurnId = obj(params)?.['turnId'];
-      if (this.interruptPending || (typeof providerTurnId === 'string' && this.turnId !== undefined && providerTurnId !== this.turnId)) {
-        this.transport?.respondError(id, 'The turn has ended.');
-        return;
-      }
-      const owner = this.log.turnId;
-      const itemId = obj(params)?.['itemId'] ?? obj(params)?.['callId'];
-      if (typeof itemId === 'string') this.fileToolGates.set(itemId, 'gated');
-      await this.log.gateFileChanges();
-      if (this.closed || this.interruptPending || this.log.turnId !== owner || !this.log.isTurnLive) {
+      if (this.interruptPending || !this.log.isTurnLive || (typeof providerTurnId === 'string' && this.turnId !== undefined && providerTurnId !== this.turnId)) {
         this.transport?.respondError(id, 'The turn has ended.');
         return;
       }

@@ -738,10 +738,9 @@ export class AgentSession {
     toolUseID: string | undefined,
   ): Promise<HookAnswer> => {
     this.noteTranscript(input);
-    if (!['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'AskUserQuestion'].includes(input.tool_name ?? '')) {
-      const owner = this.log.turnId;
-      await this.log.gateFileChanges();
-      if (this.closed || owner !== this.log.turnId || !this.log.isTurnLive || this.interrupting) return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The turn has ended.' } };
+    if (!['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'AskUserQuestion'].includes(input.tool_name ?? '') &&
+      (this.closed || !this.log.isTurnLive || this.interrupting)) {
+      return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The turn has ended.' } };
     }
     const id = input.tool_use_id ?? toolUseID;
     if (id && input.tool_name) {
@@ -1151,9 +1150,6 @@ export class AgentSession {
             this.handleOptions(),
           );
         } else {
-          if (msg.type === 'result') {
-            if (this.closed) continue;
-          }
           handleSdkMessage(
             this.log,
             msg as unknown as Record<string, unknown>,
@@ -1177,7 +1173,6 @@ export class AgentSession {
       settleUndelivered(this.log, this.undelivered, 'discarded');
       this.log.cancelOpenToolCalls(this.interrupting ? 'Interrupted' : 'Session error');
       if (!this.closed) {
-        if (this.closed) return;
         const ended = this.log.turnTally();
         if (ended !== undefined) {
           const stopReason = this.interrupting ? 'interrupted' : 'provider_error';

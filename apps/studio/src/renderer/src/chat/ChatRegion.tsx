@@ -916,7 +916,7 @@ export function ChatRegion(): React.JSX.Element {
   const shownComposerSlots = useMemo<ComposerSlots>(
     () => ({ ...composerSlots, aboveComposer: ({ isComposerHeld, isQuestionOpen }: ComposerFacts) => <div style={{ display: 'flex', width: '100%', flexDirection: 'column', alignItems: 'flex-start', gap: 'var(--spacing-2)' }}>
       <AppRunNotice />
-      <TouchedFilesCard key={`${workspacePath ?? ''}:${session.state.sessionId ?? ''}`} files={session.state.touchedFiles} observation={session.state.fileObservation} isStreaming={session.state.isStreaming} turnId={session.state.latestTurnId} scope={workspacePath === undefined ? undefined : `${workspacePath}:${session.state.sessionId ?? ''}`} />
+      <TouchedFilesCard key={`${workspacePath ?? ''}:${session.state.sessionId ?? ''}`} files={session.state.touchedFiles} isStreaming={session.state.isStreaming} turnId={session.state.latestTurnId} scope={workspacePath === undefined ? undefined : `${workspacePath}:${session.state.sessionId ?? ''}`} />
       {showsComposerTipsPill({ isDismissed: isTipsPillDismissed, isHidden: isFootOn, isComposerEmpty, hasStatus: hasComposerStatus, isSkillUnsettled, isComposerHeld, isQuestionOpen }) && <TipsPill />}
     </div>,
     ...(showsDesignToolsNotice ? { overChat: <ConnectorsNotice onOpen={() => openConnectors('notice')} onDismiss={() => { studio().telemetryEvent({ event: 'connector_action', properties: { action: 'dismiss-notice' } }); retireConnectorsNotice(); }} /> } : {}) }),
