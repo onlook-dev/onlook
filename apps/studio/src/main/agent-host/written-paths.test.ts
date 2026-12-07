@@ -4,6 +4,16 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { DELETE_PROJECT_FILE_TOOL } from './tool-names.js';
+
+it('reports every deletion path for a batch and the same one-element list for either spelling', () => {
+  const notices: (readonly string[])[] = [];
+  setWrittenPathsSink((_cwd, paths) => notices.push(paths));
+  for (const input of [{ paths: ['src/a.ts', 'src/b.ts'] }, { path: 'src/a.ts' }, { paths: ['src/a.ts'] }]) {
+    reportWrittenPaths(canonical, DELETE_PROJECT_FILE_TOOL, input);
+  }
+  expect(notices).toEqual([['src/a.ts', 'src/b.ts'], ['src/a.ts'], ['src/a.ts']]);
+  resetWrittenPathsSinkForTests();
+});
 import {
   reportWrittenPaths,
   resetWrittenPathsSinkForTests,

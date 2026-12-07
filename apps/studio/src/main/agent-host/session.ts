@@ -19,6 +19,7 @@ import {
 } from '@anthropic-ai/claude-agent-sdk';
 import {
   asksQuestion,
+  deleteProjectFilePaths,
   withoutSkillMention,
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -199,7 +200,7 @@ function askedEveryTime(
   matchedAskRule: MatchedAskRule | undefined,
 ): boolean {
   if (matchedAskRule !== undefined) return true;
-  if (requiresShellApproval(toolName) || toolName === 'mcp__studio__save_attachment' || toolName === DELETE_PROJECT_FILE_TOOL) return true;
+  if (requiresShellApproval(toolName) || toolName === 'mcp__studio__save_attachment' || (toolName === DELETE_PROJECT_FILE_TOOL && (deleteProjectFilePaths(input).paths?.length ?? 0) > 1)) return true;
   if (destructive !== undefined) return true;
   const command = bashCommand(toolName, input);
   if (command === undefined) return false;
@@ -577,7 +578,7 @@ export class AgentSession {
   > => {
     const deletion = toolName === DELETE_PROJECT_FILE_TOOL ? validateDeleteProjectFiles(this.cwd, input) : undefined;
     if (deletion?.ok === false) return { behavior: 'deny', message: deletion.reason };
-    if (deletion?.ok) input = structuredClone(input);
+    if (deletion?.ok) input = { paths: deletion.paths };
     const withheld =
       this.permissionMode === 'plan' ? undefined : withheldSetupTool(this.cwd, toolName);
     if (withheld !== undefined) {
@@ -637,7 +638,7 @@ export class AgentSession {
       decisionReason: opts.decisionReason,
       blockedPath: opts.blockedPath,
       input,
-      ...(deletion?.ok && Array.isArray(input.paths) ? { deletePaths: deletion.paths, description: t('chat.permission.deleteFiles') } : {}),
+      ...(deletion?.ok ? { deletePaths: deletion.paths, ...(deletion.paths.length > 1 ? { description: t('chat.permission.deleteFiles') } : {}) } : {}),
       options: permissionOptions(opts.displayName ?? presentation.title, always),
       // `AskUserQuestion` is a permission request on the wire; `questions` makes the row a picker.
       questions,
@@ -750,7 +751,7 @@ export class AgentSession {
     }
     if (input.tool_name === DELETE_PROJECT_FILE_TOOL) {
       const deletion = validateDeleteProjectFiles(this.cwd, input.tool_input);
-      return {
+      if (!deletion.ok || deletion.paths.length > 1) return {
         continue: true,
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',

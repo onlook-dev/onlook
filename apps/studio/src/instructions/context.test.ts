@@ -59,10 +59,10 @@ describe('structured project file removal', () => {
       expect(text).toContain('For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash');
       expect(text).toContain('`rm`, or another shell command');
       expect(text).toContain('changed-files list');
-      expect(text).toContain('Each call asks for one approval listing every path.');
+      expect(text).toContain('A multi-file call asks for one approval listing every path.');
       expect(text).toContain('Use `path` for a single file.');
       expect(text).toContain('A batch accepts at most 50 files; split larger batches.');
-      expect(text).toContain('Every call needs explicit approval, even for files you created. No approval is remembered.');
+      expect(text).toContain('Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.');
     });
   }
 });
@@ -149,7 +149,7 @@ describe('the tools the instructions name', () => {
   });
   it('names only tools Studio registers, or a harness question tool', () => {
     const registered = new Set([
-      ...studioToolDefinitions({ ...inertToolSinks(), onDeleteProjectFile: () => ({ ok: false, reason: 'inert' }) }).map((definition) => definition.name),
+      ...studioToolDefinitions({ ...inertToolSinks(), onDeleteProjectFile: (paths) => ({ ok: false, deleted: [], notDeleted: paths.map((path) => ({ path, reason: 'inert' })) }) }).map((definition) => definition.name),
       ...(['claude', 'codex'] as const).flatMap((harness) => askMethod(harness).tool ?? []),
     ]);
     const found: Omit<DetectionBriefing, 'harness'> = {

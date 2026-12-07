@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isRecord, type ToolFileChange } from '@studio/events';
+import { deleteProjectFilePaths, isRecord, type ToolFileChange } from '@studio/events';
 import { inWorktree, writtenPath } from './written-paths.js';
 import { DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME } from './tool-names.js';
 
@@ -65,10 +65,9 @@ export function toolFileChanges(name: string, input: unknown, cwd: string, exist
     if (path !== null) changes.push({ path, operation, ...counts });
   };
   if (name === DELETE_PROJECT_FILE_TOOL || name === DELETE_PROJECT_FILE_TOOL_NAME) {
-    for (const path of Array.isArray(fields?.['paths']) ? fields['paths'] : [fields?.['path']]) add(path, 'delete');
+    for (const path of deleteProjectFilePaths(input).paths ?? []) add(path, 'delete');
   } else if (name === 'dynamicToolCall' && fields?.['tool'] === DELETE_PROJECT_FILE_TOOL_NAME) {
-    const argumentsBag = fields['arguments'] ?? fields['args'];
-    if (isRecord(argumentsBag)) for (const path of Array.isArray(argumentsBag['paths']) ? argumentsBag['paths'] : [argumentsBag['path']]) add(path, 'delete');
+    for (const path of deleteProjectFilePaths(input).paths ?? []) add(path, 'delete');
   } else if (name === 'fileChange' && Array.isArray(fields?.['changes'])) {
     for (const raw of fields['changes'] as unknown[]) {
       const change = isRecord(raw) ? raw : undefined;

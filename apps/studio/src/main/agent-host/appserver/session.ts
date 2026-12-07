@@ -20,7 +20,7 @@ import type {
   ToolStatus,
   WelcomeProject,
 } from '@studio/events';
-import { asksQuestion, isRecord } from '@studio/events';
+import { asksQuestion } from '@studio/events';
 import { QUESTION_TOOL } from '../reduce.js';
 import { classifyDestructiveGit } from '../destructive-git.js';
 import { recordPermissionDecided, recordSetupApprovalWithheld } from '../session-telemetry.js';
@@ -1214,8 +1214,8 @@ export class AppServerSession implements AgentBackend {
       this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: deletion.reason }] });
       return;
     }
-    if (deletion?.ok) call = { ...call, args: structuredClone(call.args) };
-    const deletePaths = deletion?.ok && isRecord(call.args) && Array.isArray(call.args.paths) ? deletion.paths : undefined;
+    if (deletion?.ok) call = { ...call, args: { paths: deletion.paths } };
+    const deletePaths = deletion?.ok ? deletion.paths : undefined;
     const withheld = withheldSetupTool(this.cwd, call.tool);
     if (withheld !== undefined) {
       recordSetupApprovalWithheld({ cwd: this.cwd, tool: withheld, harness: 'appserver' });
@@ -1232,7 +1232,7 @@ export class AppServerSession implements AgentBackend {
       requestId,
       toolCallId: call.callId,
       toolName: call.tool,
-      description: deletePaths === undefined ? this.toolTitles[call.tool] ?? call.tool : t('chat.permission.deleteFiles'),
+      description: (deletePaths?.length ?? 0) > 1 ? t('chat.permission.deleteFiles') : this.toolTitles[call.tool] ?? call.tool,
       input: (call.args ?? {}) as Record<string, unknown>,
       ...(deletePaths === undefined ? {} : { deletePaths }),
       options: [

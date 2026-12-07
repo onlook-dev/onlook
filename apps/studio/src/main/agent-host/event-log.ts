@@ -6,7 +6,7 @@ import type {
   ToolStatus,
   ToolFileChange,
 } from '@studio/events';
-import { isRecord } from '@studio/events';
+import { deleteProjectFilesOutcome, isRecord } from '@studio/events';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
 import { reportWrittenPaths } from './written-paths.js';
@@ -512,12 +512,18 @@ export class EventLog {
           !NAVIGATION_TOOLS.has(presented.name);
         if (event.status === 'failed' && edits) this.tallyCounts.hadFailedEdit = true;
         this.settleCallOutcome(event.toolCallId, event.status);
+        const deletion = presented?.kind === 'delete' ? deleteProjectFilesOutcome(event.result) : undefined;
+        if (deletion !== undefined && event.status !== 'denied' && event.status !== 'canceled') {
+          if (deletion.deleted.length > 0) reportWrittenPaths(this.cwd, presented?.name ?? name ?? '', { paths: deletion.deleted });
+          for (const path of deletion.deleted) this.changedTargets.add(path);
+          return;
+        }
         // Completed only: a denied or canceled edit changed nothing (ONL-2286).
         if (event.status !== 'completed') return;
         // Only the correlated tool input names the completed write's files (ONL-2563).
         reportWrittenPaths(
           this.cwd,
-          name ?? '',
+          presented?.name ?? name ?? '',
           call?.phase === 'ended' ? undefined : call?.input,
         );
         if (presented?.target === undefined) return;

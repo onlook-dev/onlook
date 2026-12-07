@@ -79,10 +79,14 @@ export function ApprovalRequest({
           {strings.destructiveClasses[permission.destructiveClass]}
         </Text>
       )}
-      {/* An empty `questions` array degrades to approve/deny, and that shape still needs its subject. */}
-      {permission.deletePaths !== undefined && (
-        <>
-          <Text type="body">{permission.description}</Text>
+      {!asksQuestion(permission.questions) && (
+        <ToolRow
+          {...subjectRowFor(call, lines ?? { strings: strings.toolLines, nameOf: () => undefined }, strings.toolVerbs)}
+          chevronIcon={chevronIcon}
+          strings={strings.toolRows}
+        />
+      )}
+      {(permission.deletePaths?.length ?? 0) > 1 && (
           <ul
             data-testid="permission-delete-paths"
             style={{
@@ -99,18 +103,10 @@ export function ApprovalRequest({
               borderRadius: 'var(--radius-element)',
             }}
           >
-            {permission.deletePaths.map((path) => <li key={path}>{path}</li>)}
+            {(permission.deletePaths ?? []).map((path) => <li key={path}>{path}</li>)}
           </ul>
-        </>
       )}
-      {permission.deletePaths === undefined && !asksQuestion(permission.questions) && (
-        <ToolRow
-          {...subjectRowFor(call, lines ?? { strings: strings.toolLines, nameOf: () => undefined }, strings.toolVerbs)}
-          chevronIcon={chevronIcon}
-          strings={strings.toolRows}
-        />
-      )}
-      {permission.deletePaths === undefined && call.name.startsWith('mcp__') && permission.description && (
+      {(permission.deletePaths?.length ?? 0) <= 1 && call.name.startsWith('mcp__') && permission.description && (
         <Text type="body" style={{ textWrap: 'pretty' }}>
           {permission.description}
         </Text>
@@ -124,6 +120,8 @@ export type SubjectRow = Pick<ToolRowProps, 'verb' | 'target' | 'status' | 'deta
 
 /** Verb over basename, `completed` rather than `running`: the request is parked on the user, not underway. */
 export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs: ChatStrings['toolVerbs']): SubjectRow {
+  const paths = call.permission?.deletePaths;
+  if (paths !== undefined && paths.length > 1) return { verb: call.permission?.description ?? call.title, status: 'completed' };
   const shell = shellSubject(call);
   const said = spokenSubject(call, lines, verbs);
   if (shell) {
@@ -143,7 +141,7 @@ export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs:
       verb: said.verb,
       ...(said.target !== undefined ? { target: said.target } : {}),
       status: 'completed',
-      detail: { kind: 'raw', text: JSON.stringify(input?.arguments ?? call.input ?? {}, null, 2) },
+      detail: { kind: 'raw', text: JSON.stringify(paths === undefined ? input?.arguments ?? call.input ?? {} : { path: paths[0] }, null, 2) },
       defaultOpen: true,
     };
   }
