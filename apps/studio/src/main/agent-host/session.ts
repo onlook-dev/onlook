@@ -433,6 +433,11 @@ export class AgentSession {
         });
         continue;
       }
+      const owner = this.log.turnId;
+      await this.log.prepareFileChanges();
+      if (this.closed) return;
+      if (owner !== this.log.turnId || !this.log.isTurnLive) continue;
+      this.log.dispatchFileChanges();
       this.cliTurnOrigin = queued.origin;
       // Split first: `resolveAttachments` drops every element id.
       const { images, files, skills, elements } = splitAttachments(queued.attachments);
@@ -933,6 +938,18 @@ export class AgentSession {
     this.settleAll();
     // Already in the CLI child; the latch is what stops it running.
     settleUndelivered(this.log, this.undelivered, 'discarded');
+    if (this.log.cancelFileChangesPreparation()) {
+      this.inbox = [];
+      const summary = this.log.turnTally();
+      if (summary !== undefined) {
+        this.log.push({ type: 'turn.ended', turnId: summary.turnId, stopReason: 'interrupted', filesChanged: summary.filesChanged });
+        this.opts.onTurnEnded?.({ ...summary, origin: this.turnOrigin, stopReason: 'interrupted' });
+      }
+      this.lifecycle.dispatch({ type: 'result' });
+      this.setStreaming(false);
+      this.emitState();
+      return;
+    }
     try {
       await this.q?.interrupt();
     } catch {
@@ -1142,6 +1159,10 @@ export class AgentSession {
             this.handleOptions(),
           );
         } else {
+          if (msg.type === 'result') {
+            await this.log.finishFileChanges();
+            if (this.closed) continue;
+          }
           handleSdkMessage(
             this.log,
             msg as unknown as Record<string, unknown>,
@@ -1165,6 +1186,8 @@ export class AgentSession {
       settleUndelivered(this.log, this.undelivered, 'discarded');
       this.log.cancelOpenToolCalls(this.interrupting ? 'Interrupted' : 'Session error');
       if (!this.closed) {
+        await this.log.finishFileChanges();
+        if (this.closed) return;
         const ended = this.log.turnTally();
         if (ended !== undefined) {
           const stopReason = this.interrupting ? 'interrupted' : 'provider_error';

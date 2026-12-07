@@ -70,6 +70,13 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
         phase = 'live';
       } else if (phase === 'live' && ((event.type === 'turn.ended' && event.turnId === turnId) || event.type === 'session.ended')) {
         for (const call of calls.values()) updateStatus(call, 'canceled');
+        if (event.type === 'turn.ended') {
+          for (const change of event.fileChanges ?? []) {
+            const observed: FileCall = { order: calls.size, status: 'completed', changes: new Map([[change.path, change]]) };
+            files.set(change.path, new Set([observed]));
+            dirty.add(change.path);
+          }
+        }
         phase = 'idle';
       } else if (phase === 'live' && (event.type === 'tool.start' || event.type === 'tool.update')) {
         let call = calls.get(event.toolCallId);

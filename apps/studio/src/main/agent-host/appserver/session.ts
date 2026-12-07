@@ -934,7 +934,7 @@ export class AppServerSession implements AgentBackend {
     }
 
     const handlers: TransportHandlers = {
-      onFrame: (_raw, frame) => {
+      onFrame: async (_raw, frame) => {
         // Not the exited phase: `exit` can beat the last of stdout, and those rows are the
         // agent's last words before the crash (ONL-3104).
         if (this.closed) return;
@@ -972,6 +972,10 @@ export class AppServerSession implements AgentBackend {
           }
         }
         if (frame.method === 'turn/completed') {
+          const owner = this.log.turnId;
+          const finishing = this.log.finishFileChanges();
+          if (finishing !== undefined) await finishing;
+          if (this.closed || this.log.turnId !== owner) return;
           const turn = (frame.params as { turn?: { status?: string; error?: unknown } } | undefined)
             ?.turn;
           if (turn?.status !== 'completed') {
@@ -1013,7 +1017,7 @@ export class AppServerSession implements AgentBackend {
         }
       },
       onServerRequest: (method, id, params) => this.onServerRequest(method, id, params),
-      onExit: () => {
+      onExit: async () => {
         this.connectors?.close();
         this.connectorSignIn?.close();
         const midTurn = this.streaming;
@@ -1031,6 +1035,9 @@ export class AppServerSession implements AgentBackend {
         this.steersInFlight.clear();
         settleUndelivered(this.log, this.undelivered, 'discarded');
         this.log.cancelOpenToolCalls('Session error');
+        const finishing = this.log.finishFileChanges();
+        if (finishing !== undefined) await finishing;
+        if (this.closed) return;
         const ended = this.log.turnTally();
         if (ended !== undefined) {
           const retries = retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts);
@@ -1365,6 +1372,12 @@ export class AppServerSession implements AgentBackend {
         this.discardPrompt(queuedMessageId);
         return;
       }
+      await this.log.prepareFileChanges();
+      if (this.closed || seq !== this.runSeq || this.interruptPending) {
+        ending = 'interrupted';
+        return;
+      }
+      this.log.dispatchFileChanges();
       this.turn = createAppServerTurnState();
       const connectorContext = flagOn('connectors') ? this.connectorSignIn?.promptContext(text) : undefined;
       const { modelText, input } = prepareTurnInput(text, attachments, elements, [context, connectorContext].filter(Boolean).join('\n\n') || undefined, skills);

@@ -299,6 +299,7 @@ export type StudioEvent =
       tokens?: TurnTokens;
       /** A count, never paths: it feeds telemetry (ONL-2286). */
       filesChanged?: number;
+      fileChanges?: ToolFileChange[];
       /** Of `durationMs`, the part spent holding a question for the designer (ONL-2295). */
       waitedMs?: number;
     })
