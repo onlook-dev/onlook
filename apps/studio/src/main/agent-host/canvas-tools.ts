@@ -267,8 +267,9 @@ const landingPageArg = (anchors?: 'beside' | 'beside or copy_of') => z
       'on the page the user is currently looking at' +
       (anchors === undefined
         ? '. An id naming no page, or a divider, is refused rather than placed somewhere else.'
-        : `, or — with ${anchors} — on the page ` +
-          'that object lives on. An id naming no page, a divider, or a page other than the anchor’s ' +
+        : `${anchors === 'beside or copy_of' ? ', except copy_of without beside stays on its source page' : ''}. ` +
+          'A beside anchor must be on the destination page. To place on another page, name it explicitly. ' +
+          'An id naming no page, a divider, or a page other than the anchor’s ' +
           'is refused rather than placed somewhere else.'),
   );
 
@@ -679,8 +680,10 @@ export type CreateFrameTool = SdkMcpToolDefinition<typeof fullCreateFrameSchema>
 
 const CREATE_FRAME_DESCRIPTION =
   'Add a frame to the Onlook canvas, so the user can see another page beside the ' +
-  'ones already there. Give a url, or copy_of to duplicate an existing frame. Prefer ' +
-  'beside to place it next to a specific frame; give x/y only when the arrangement ' +
+  'ones already there. Give a url, or copy_of to duplicate an existing frame. Call list_pages ' +
+  'to find the current canvas page, including when it is empty. Keep new work there unless the user ' +
+  'asks for another canvas page. Use beside only with an anchor on the destination page; ' +
+  'omit beside on an empty page. Give x/y only when the arrangement ' +
   'itself is the point. The result reports whether the new frame overlaps another on the ' +
   'same page and, when Onlook can tell, whether it is currently visible';
 
