@@ -212,6 +212,7 @@
   "chat.usage.limit.weekly": "Weekly limit",
   "chat.usage.limit.opus": "Weekly · Opus",
   "chat.usage.limit.sonnet": "Weekly · Sonnet",
+  "chat.usage.limit.apps": "Weekly · apps",
   "chat.usage.limit.included": "Weekly · included overage",
   "chat.usage.limit.overage": "Extra usage",
   "chat.usage.limit.reset": "Resets {when}",

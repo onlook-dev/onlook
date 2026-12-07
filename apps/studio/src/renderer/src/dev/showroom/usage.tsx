@@ -15,6 +15,7 @@ const LIMITS: UsageLimit[] = planLimits([
   { kind: 'five_hour', usedPercent: 32, resetsAt: Date.parse('2030-01-02T12:00:00Z') / 1000 },
   { kind: 'seven_day', usedPercent: 30, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
   { kind: 'seven_day_opus', usedPercent: 7, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
+  { kind: 'seven_day_oauth_apps', usedPercent: 12, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
 ]);
 
 const WINDOW_K = 200;

@@ -45,6 +45,13 @@ describe('Claude plan usage', () => {
     } })).toEqual([]);
   });
 
+  it('includes a reported weekly apps allowance without including billing metadata', () => {
+    expect(claudePlanWindows({ rate_limits_available: true, rate_limits: {
+      seven_day_oauth_apps: { utilization: 12, resets_at: '2030-01-07T12:00:00Z' },
+      extra_usage: { is_enabled: true, monthly_limit: 50, used_credits: 10, utilization: 20 },
+    } })).toEqual([{ kind: 'seven_day_oauth_apps', usedPercent: 12, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 }]);
+  });
+
   it('uses the existing query and skips transcript scanning', async () => {
     const published: RateLimitWindow[][] = [];
     const requests: unknown[] = [];

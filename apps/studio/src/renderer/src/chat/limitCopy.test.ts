@@ -70,6 +70,11 @@ describe('limit copy uses provider seconds and the designer’s clock', () => {
     expect(rows[0]?.percent).toBe(30);
     expect(rows[0]?.resetLabel).toContain('4:10 PM');
   });
+  it('names the weekly apps allowance instead of showing the provider key', () => {
+    const rows = planLimits([{ kind: 'seven_day_oauth_apps', usedPercent: 12 }], now, 'en-US');
+    expect(rows[0]?.label).toBe('Weekly · apps');
+    expect(rows[0]?.percentLabel).toBe('12%');
+  });
   it('schedules only the next future reset, then advances without polling', () => {
     const windows = [{ kind: 'five_hour', resetsAt: reset / 1000 }, { kind: 'seven_day', resetsAt: reset / 1000 + 86400 }, { kind: 'overage' }];
     expect(nextLimitReset(windows, now)).toBe(reset);

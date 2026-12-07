@@ -212,6 +212,7 @@
   "chat.usage.limit.weekly": "週間上限",
   "chat.usage.limit.opus": "週間 · Opus",
   "chat.usage.limit.sonnet": "週間 · Sonnet",
+  "chat.usage.limit.apps": "週間 · アプリ",
   "chat.usage.limit.included": "週間 · 含まれる超過分",
   "chat.usage.limit.overage": "追加使用量",
   "chat.usage.limit.reset": "{when} にリセット",

@@ -15,6 +15,7 @@ const WINDOW_LABELS: Readonly<Record<string, StringKey>> = {
   seven_day: 'chat.usage.limit.weekly',
   seven_day_opus: 'chat.usage.limit.opus',
   seven_day_sonnet: 'chat.usage.limit.sonnet',
+  seven_day_oauth_apps: 'chat.usage.limit.apps',
   seven_day_overage_included: 'chat.usage.limit.included',
   overage: 'chat.usage.limit.overage',
 };
