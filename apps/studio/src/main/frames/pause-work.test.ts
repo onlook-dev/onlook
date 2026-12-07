@@ -41,7 +41,7 @@ function fixture() {
     debugger: debuggerPort,
   }) as unknown as WebContents;
   const activity = activityFor(guest, () => { surveys += 1; return [guest]; });
-  watchGuest(guest, { docIdForGuest: () => undefined, frameForGuest: () => undefined, markDirty: () => {}, loaded: () => {} });
+  watchGuest(guest, { docIdForGuest: () => undefined, markDirty: () => {}, loaded: () => {} });
   const picture = createFramePicture(() => guest, contents => { const snapshot = activity.snapshot(); return contents === guest && snapshot.paused ? snapshot.thumbnail : undefined; }, () => session);
   return { guest, owner, activity, picture, captures: () => captures, encodes: () => encodes, surveys: () => surveys };
 }
