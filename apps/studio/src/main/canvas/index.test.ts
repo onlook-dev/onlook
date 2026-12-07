@@ -3800,6 +3800,39 @@ describe('the agent reaches every page (ONL-2488)', () => {
     expect(nodeIds((await canvasSnapshotFor(worktree)).doc)).toEqual([]);
   });
 
+  it('never lets a beside anchor move new work off the current canvas page', async () => {
+    const { worktree, docId, first } = await project('current-page-beside');
+    const anchor = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000', name: 'Overview' });
+    if (!anchor.ok) throw new Error(anchor.reason);
+    const page = await applyAgentCreatePage(worktree, { name: 'Plans' });
+    if (!page.ok) throw new Error(page.reason);
+    await setCanvasCurrentPage(docId, page.page.id);
+    const before = nodeIds((await canvasSnapshotFor(worktree)).doc);
+
+    const misplaced = await applyAgentCreateFrame(worktree, {
+      url: 'http://localhost:3000/plans', beside: anchor.node.id,
+    });
+    expect(misplaced.ok).toBe(false);
+    expect(nodeIds((await canvasSnapshotFor(worktree)).doc)).toEqual(before);
+
+    const placed = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000/plans' });
+    if (!placed.ok) throw new Error(placed.reason);
+    expect(placed.node.pageId).toBe(page.page.id);
+
+    const samePage = await applyAgentCreateFrame(worktree, {
+      url: 'http://localhost:3000/details', beside: placed.node.id,
+    });
+    if (!samePage.ok) throw new Error(samePage.reason);
+    expect(samePage.node.pageId).toBe(page.page.id);
+
+    const explicit = await applyAgentCreateFrame(worktree, {
+      url: 'http://localhost:3000/overview', beside: anchor.node.id, pageId: first,
+    });
+    if (!explicit.ok) throw new Error(explicit.reason);
+    expect(explicit.node.pageId).toBe(first);
+    expect((await canvasPagedSnapshotFor(worktree)).currentPageId).toBe(page.page.id);
+  });
+
   it('reads every page, with a stack dense inside each and no overlap from another', async () => {
     const { worktree, first } = await project('agent-list-every-page');
     const settings = await applyAgentCreatePage(worktree, { name: 'Settings' });

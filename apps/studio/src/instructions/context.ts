@@ -280,6 +280,9 @@ export function briefing(
       '— their order, which one the user is on, and the empty ones no reading of objects can ' +
       'show. Every create verb takes an optional page; omit it and the object lands on the page ' +
       'the user is currently on. Keep new work on the current canvas page by default. ' +
+      'Before placing new work, call `list_pages` to identify the current canvas page, even when it is empty. ' +
+      'When the user says "here", explicitly pass that page’s id to the create tool, including when copying a frame. ' +
+      'Use `beside` only for an object on the destination canvas page; omit it on an empty page. ' +
       'Use `create_page` only when the user explicitly asks for a new canvas page. ' +
       'A new site route, design, or variant is not a request for a new canvas page. ' +
       'Use `move_nodes_to_page` to gather objects ' +
