@@ -1,3 +1,7 @@
+import { localPort } from '@studio/events';
+import { projectOwnsPage } from '../server/book.js';
+import { workspaceOf } from '../tabs/views.js';
+
 export function installFrameRequestGuard(
   session: Electron.Session,
   guestFor: (id: number) => Electron.WebContents | undefined,
@@ -9,6 +13,12 @@ export function installFrameRequestGuard(
       return;
     }
     const guest = request.webContentsId === undefined ? undefined : guestFor(request.webContentsId);
+    const owner = guest?.hostWebContents;
+    const cwd = owner == null ? undefined : workspaceOf(owner.id);
+    if (localPort(request.url) === null && (cwd === undefined || !projectOwnsPage(cwd, request.url))) {
+      callback({});
+      return;
+    }
     callback({ cancel: guest === undefined || !allows(guest, request.url) });
   });
 }

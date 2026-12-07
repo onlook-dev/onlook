@@ -44,8 +44,8 @@ describe('mounted canvas server-book subscription', () => {
   beforeEach(() => {
     serverState = useServerStore.getState();
     canvasState = useCanvasStore.getState();
-    useServerStore.setState({ entries: [], pending: false, starterSpawning: false, stopPressed: false });
-    useCanvasStore.setState({ serverEntries: [] });
+    useServerStore.setState({ entries: [], blockedPorts: undefined, pending: false, starterSpawning: false, stopPressed: false });
+    useCanvasStore.setState({ serverEntries: [], blockedServerPorts: undefined });
     followed = [];
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -72,6 +72,22 @@ describe('mounted canvas server-book subscription', () => {
   async function publish(entries: ServerEntryState[]): Promise<void> {
     await act(async () => { useServerStore.getState().apply({ entries, pending: false }); });
   }
+
+  it('carries foreign ownership without a local entry and clears an omitted projection', async () => {
+    useServerStore.getState().apply({ entries: [], pending: false, blockedPorts: [3000] });
+    await mount();
+    expect(useCanvasStore.getState().serverEntries).toEqual([]);
+    expect(useCanvasStore.getState().blockedServerPorts).toEqual([3000]);
+
+    await act(async () => {
+      useServerStore.getState().apply({ entries: [], pending: false, blockedPorts: [3000, 4000] });
+    });
+    expect(useCanvasStore.getState().blockedServerPorts).toEqual([3000, 4000]);
+
+    await publish([]);
+    expect(useCanvasStore.getState().blockedServerPorts).toBeUndefined();
+    expect(followed).toEqual([]);
+  });
 
   it('forwards only each newly live child port and its own named Preview URL', async () => {
     const webPreviewUrl = 'https://web.localhost:1355/design?mode=dark';

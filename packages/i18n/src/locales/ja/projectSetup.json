@@ -26,6 +26,7 @@
   "projectSetup.preview.saving": "プレビュー URL を保存中…",
   "projectSetup.preview.saved": "プレビュー URL を保存しました",
   "projectSetup.preview.invalid": "ユーザー名やパスワードを含まない、http:// または https:// で始まる完全な URL を入力してください。",
+  "projectSetup.preview.conflict": "そのプレビューアドレスはすでに使用されています。別の URL を選んでください。",
   "projectSetup.preview.changed": "セットアップが変更されました。プレビュー URL を確認して、もう一度保存してください。",
   "projectSetup.preview.unavailable": "プレビュー URL を保存できませんでした。もう一度お試しください。",
   "projectSetup.noCommand": "コマンド不要",

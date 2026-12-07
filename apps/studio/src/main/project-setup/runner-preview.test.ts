@@ -1,8 +1,9 @@
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import * as fs from 'node:fs';
 import { join } from 'node:path';
-import { realpathSync, writeFileSync } from 'node:fs';
 import { cleanupTempFixtures, makeDirWithFiles } from '@studio/fixtures';
 import type { PreviewClaim } from '@studio/events';
+import { t } from '@studio/i18n';
 import { createProjectSetupService } from './runner.js';
 import { createSetupState } from './state.js';
 
@@ -12,36 +13,57 @@ const definition = {
   prepare: '', install: { script: '', inputs: [], outputs: [] },
   servers: [{ id: 'web', cwd: '.', start: 'portless web vite', port: 49000 }],
 };
+const proxyFiles = { 'proxy.port': '443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': '[]' };
 
 describe('the setup service owns preview resolution', () => {
-  it('publishes no extra server-book change for projects without a preview URL', async () => {
-    const project = makeDirWithFiles({ files: { 'server.js': '' } });
+  it('does no preview reads or subscriptions for a plain multi-server project on load, save, start and ready', async () => {
+    const project = makeDirWithFiles({ files: {
+      'package.json': '{"scripts":{"dev":"vite"}}', 'web/package.json': '{}', 'api/package.json': '{}', 'docs/package.json': '{}',
+    } });
     const root = makeDirWithFiles({});
+    const state = createSetupState(() => root);
+    state.read(project);
     const changes: string[] = [];
+    const reports: number[] = [];
     const service = createProjectSetupService({
-      state: createSetupState(() => root), env: async () => ({}),
-      shell: () => undefined, report: async () => undefined,
-      previewChanged: (cwd) => changes.push(cwd),
+      state, env: async () => process.env, shell: () => '/bin/sh',
+      probe: async () => true, identify: async (_port, context) => ({ pid: process.pid, cwd: context?.workspacePath }),
+      report: async (_cwd, _folder, port) => { reports.push(port); }, previewChanged: (cwd) => changes.push(cwd),
     });
+    const reads = spyOn(fs, 'readFileSync');
+    const watches = spyOn(fs, 'watch');
+    const watchFiles = spyOn(fs, 'watchFile');
     try {
-      expect(service.save(project, { ...definition, servers: [{ ...definition.servers[0]!, start: 'node server.js' }] }, null).ok).toBe(true);
-      expect(service.read(project).previews).toBeUndefined();
-      await service.run(project, { action: 'start' });
       service.refreshPreviews(project);
-      expect(service.resolvePreview(project, 49000, project)).toEqual({ kind: 'port', port: 49000 });
+      const configured = { ...definition, servers: ['bun run dev', 'npm run dev', 'pnpm dev', 'yarn dev'].map((start, index) => ({
+        id: `server-${index}`, cwd: ['.', 'web', 'api', 'docs'][index]!, start, port: 49000 + index,
+      })) };
+      expect(service.save(project, configured, null).ok).toBe(true);
+      service.refreshPreviews(project);
+      expect(reads).toHaveBeenCalledTimes(0);
+      expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+      expect(reports).toEqual([49000, 49001, 49002, 49003]);
+      expect(service.read(project).previews).toBeUndefined();
+      const lookupReads = spyOn(state, 'read');
+      try {
+        expect(configured.servers.map((server) => service.resolvePreview(project, server.port, server.cwd))).toEqual(configured.servers.map((server) => ({ kind: 'port', port: server.port })));
+        expect(lookupReads).toHaveBeenCalledTimes(0);
+      } finally { lookupReads.mockRestore(); }
       expect(changes).toEqual([]);
-    } finally { await service.dispose(); }
+      expect(reads.mock.calls.map(([path]) => String(path))).toEqual(configured.servers.map((server) => join(state.key(project), server.cwd, 'package.json')));
+      expect(watches).toHaveBeenCalledTimes(0);
+      expect(watchFiles).toHaveBeenCalledTimes(0);
+    } finally {
+      reads.mockRestore(); watches.mockRestore(); watchFiles.mockRestore();
+      await service.dispose();
+    }
   });
 
-  it('keeps folder matching exact for saved manual claims without watching inputs', async () => {
+  it('keeps folder matching exact for saved manual claims and projects stale revisions to a port', async () => {
     const project = makeDirWithFiles({ files: { 'apps/web/package.json': '{}' } });
     const root = makeDirWithFiles({});
-    const subscriptions: (() => void)[] = [];
-    const service = createProjectSetupService({
-      state: createSetupState(() => root), env: async () => ({}),
-      report: async () => undefined,
-      watchPreviewInputs: (_cwd, changed) => { subscriptions.push(changed); return () => undefined; },
-    });
+    const state = createSetupState(() => root);
+    const service = createProjectSetupService({ state, report: async () => undefined });
     try {
       const configured = { ...definition, servers: [{ ...definition.servers[0]!, cwd: 'apps/web', start: 'npm run dev', previewUrl: 'https://app.example.test/design?mode=dark' }] };
       const saved = service.save(project, configured, null);
@@ -50,228 +72,135 @@ describe('the setup service owns preview resolution', () => {
       expect(service.resolvePreview(project, 49000, join(project, 'apps/web'))).toEqual(claim);
       expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual(claim);
       expect(service.resolvePreview(project, 49000, project)).toEqual({ kind: 'port', port: 49000 });
-      expect(service.read(project).previews?.['web']).toEqual(claim);
+      expect(service.read(project).previews).toEqual({ web: claim });
       const next = service.save(project, { ...configured, servers: [{ ...configured.servers[0]!, previewUrl: 'https://new.example.test/' }] }, saved.snapshot.saved!.revision);
       expect(next.ok).toBe(true);
       expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'manual', port: 49000, url: 'https://new.example.test/' });
-      expect(subscriptions).toEqual([]);
+      state.write(project, { ...state.read(project), saved: saved.snapshot.saved });
+      expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'port', port: 49000 });
+      expect(service.read(project).previews).toBeUndefined();
+      service.refreshPreviews(project);
+      expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual(claim);
       await service.forget(project);
       expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'port', port: 49000 });
-      expect(subscriptions).toEqual([]);
     } finally { await service.dispose(); }
   });
 
-  it('ignores detected preview input subscriptions after their saved definition is replaced or forgotten', async () => {
-    const project = makeDirWithFiles({ files: { 'apps/web/package.json': JSON.stringify({ scripts: { dev: 'portless web vite', serve: 'portless updated vite' } }) } });
+  it('uses the captured runner environment and refreshes only on load, save or the next Start, never ready', async () => {
+    const project = makeDirWithFiles({});
     const root = makeDirWithFiles({});
-    const proxy = makeDirWithFiles({ files: { 'proxy.port': '443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': '[]' } });
-    const subscriptions: (() => void)[] = [];
+    const proxy = makeDirWithFiles({ files: proxyFiles });
+    let environment: NodeJS.ProcessEnv = {};
+    const reports: PreviewClaim[] = [];
     const notifications: string[] = [];
     const service = createProjectSetupService({
-      state: createSetupState(() => root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
-      shell: () => undefined, report: async () => undefined,
-      changed: () => notifications.push('setup'), previewChanged: () => notifications.push('preview'),
-      watchPreviewInputs: (_cwd, changed) => { subscriptions.push(changed); return () => undefined; },
+      state: createSetupState(() => root), env: async () => environment, shell: () => '/bin/sh',
+      probe: async () => true, identify: async (_port, context) => {
+        fs.writeFileSync(join(proxy, 'proxy.port'), '2443');
+        return { pid: process.pid, cwd: context?.workspacePath };
+      },
+      report: async () => { reports.push(service.resolvePreview(project, 49000)); },
+      previewChanged: () => notifications.push('preview'),
     });
     try {
-      const configured = { ...definition, servers: [{ ...definition.servers[0]!, cwd: 'apps/web', start: 'npm run dev' }] };
-      service.save(project, configured, null);
-      await service.run(project, { action: 'start' });
-      expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'detected', port: 49000, url: 'https://web.localhost/' });
-      const retired = subscriptions.at(-1)!;
-      expect(retired).toBeDefined();
-      const next = service.save(project, { ...configured, servers: [{ ...configured.servers[0]!, start: 'npm run serve' }] }, service.read(project).saved!.revision);
-      expect(next.ok).toBe(true);
-      const active = subscriptions.at(-1)!;
-      expect(active).toBeDefined();
-      expect(active).not.toBe(retired);
-      writeFileSync(join(project, 'apps/web/package.json'), JSON.stringify({ scripts: { serve: 'portless final vite' } }));
-      const before = [...notifications];
-      retired();
-      expect(notifications).toEqual(before);
-      expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'detected', port: 49000, url: 'https://updated.localhost/' });
-      active();
-      expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'detected', port: 49000, url: 'https://final.localhost/' });
-      expect(notifications).toEqual([...before, 'preview', 'setup']);
-      await service.forget(project);
-      const forgotten = [...notifications];
-      active();
-      retired();
-      expect(notifications).toEqual(forgotten);
-      expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'port', port: 49000 });
-    } finally { await service.dispose(); }
-  });
-
-  it('uses the captured runner environment and refreshes it on the next run', async () => {
-    const project = makeDirWithFiles({});
-    const stateRoot = makeDirWithFiles({});
-    const proxy = makeDirWithFiles({ files: { 'proxy.port': '443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': JSON.stringify([{ hostname: 'web.localhost', port: 49000, pid: process.pid, cwd: realpathSync(project) }]) } });
-    let environment: NodeJS.ProcessEnv = { PORTLESS_HTTPS: '0', PORTLESS_PORT: '1888' };
-    const service = createProjectSetupService({
-      state: createSetupState(() => stateRoot), env: async () => environment,
-      shell: () => undefined, report: async () => undefined,
-    });
-    try {
-      service.save(project, definition, null);
+      expect(service.save(project, definition, null).ok).toBe(true);
+      expect((await service.run(project, { action: 'start' })).ok).toBe(true);
       expect(service.resolvePreview(project, 49000)).toEqual({ kind: 'port', port: 49000 });
-      expect((await service.run(project, { action: 'start' })).ok).toBe(false);
-      expect(service.resolvePreview(project, 49000)).toEqual({ kind: 'port', port: 49000 });
-      expect(service.read(project).previews).toBeUndefined();
-      environment = { PORTLESS_STATE_DIR: proxy };
-      await service.run(project, { action: 'start' });
-      expect(service.resolvePreview(project, 49000)).toEqual({ kind: 'detected', port: 49000, url: 'https://web.localhost/' });
-      expect(service.read(project).previews?.['web']).toEqual(service.resolvePreview(project, 49000));
+      environment = { ...process.env, PORTLESS_STATE_DIR: proxy };
+      fs.writeFileSync(join(proxy, 'proxy.port'), '1443');
+      expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+      const detected: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost:1443/' };
+      expect(service.resolvePreview(project, 49000)).toEqual(detected);
+      expect(service.read(project).previews).toEqual({ web: detected });
+      expect(reports).toEqual([{ kind: 'port', port: 49000 }, detected]);
+      expect(notifications).toEqual(['preview']);
+      expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+      const updated: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost:2443/' };
+      expect(service.read(project).previews).toEqual({ web: updated });
+      expect(reports).toEqual([{ kind: 'port', port: 49000 }, detected, updated]);
+      expect(notifications).toEqual(['preview', 'preview']);
       expect(service.resolvePreview(project, 49001)).toEqual({ kind: 'port', port: 49001 });
     } finally { await service.dispose(); }
   });
 
-  it('keeps broadcasts on the resolved snapshot until an input change replaces it', async () => {
-    const project = makeDirWithFiles({ files: { 'package.json': JSON.stringify({ scripts: { dev: 'portless web vite' } }) } });
-    const root = makeDirWithFiles({});
-    const proxy = makeDirWithFiles({ files: { 'proxy.port': '443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': '[]' } });
-    let inputsChanged: (() => void) | undefined;
-    const previews: string[] = [];
-    const setups: string[] = [];
-    const service = createProjectSetupService({
-      state: createSetupState(() => root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
-      shell: () => undefined, report: async () => undefined,
-      watchPreviewInputs: (_cwd, changed) => { inputsChanged = changed; return () => undefined; },
-      previewChanged: () => previews.push(service.resolvePreview(project, 49000, project).kind),
-      changed: () => setups.push('setup'),
-    });
-    try {
-      service.save(project, { ...definition, servers: [{ ...definition.servers[0]!, start: 'npm run dev' }] }, null);
-      await service.run(project, { action: 'start' });
-      const before = service.resolvePreview(project, 49000, project);
-      expect(before).toEqual({ kind: 'detected', port: 49000, url: 'https://web.localhost/' });
-      expect(inputsChanged).toBeDefined();
-      const unchangedPreviews = [...previews];
-      const unchangedSetups = [...setups];
-      inputsChanged!();
-      expect(previews).toEqual(unchangedPreviews);
-      expect(setups).toEqual(unchangedSetups);
-      writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { dev: 'portless updated vite' } }));
-      expect(service.read(project).previews?.['web']).toEqual(before);
-      expect(service.resolvePreview(project, 49000, project)).toEqual(before);
-      const published = [...previews];
-      inputsChanged!();
-      expect(service.resolvePreview(project, 49000, project)).toEqual({ kind: 'detected', port: 49000, url: 'https://updated.localhost/' });
-      expect(previews).toEqual([...published, 'detected']);
-      expect(setups).toEqual([...unchangedSetups, 'setup']);
-      inputsChanged!();
-      expect(previews).toEqual([...published, 'detected']);
-      expect(setups).toEqual([...unchangedSetups, 'setup']);
-    } finally { await service.dispose(); }
-  });
-
-  it('watches quoted portless commands and refreshes their exposed preview', async () => {
+  it('refuses a conflicting manual preview at save with a distinct message, without replacing the saved revision', async () => {
     const project = makeDirWithFiles({});
     const root = makeDirWithFiles({});
-    const proxy = makeDirWithFiles({ files: { 'proxy.port': '443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': '[]' } });
-    let inputsChanged: (() => void) | undefined;
-    const notifications: string[] = [];
-    const service = createProjectSetupService({
-      state: createSetupState(() => root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
-      shell: () => undefined, report: async () => undefined,
-      changed: () => notifications.push('setup'), previewChanged: () => notifications.push('preview'),
-      watchPreviewInputs: (_cwd, changed) => { inputsChanged = changed; return () => undefined; },
-    });
+    const service = createProjectSetupService({ state: createSetupState(() => root), previewBlocked: () => true, report: async () => undefined });
     try {
-      expect(service.save(project, { ...definition, servers: [{ ...definition.servers[0]!, start: "'portless' web vite" }] }, null).ok).toBe(true);
-      await service.run(project, { action: 'start' });
-      expect(service.resolvePreview(project, 49000, project)).toEqual({ kind: 'detected', port: 49000, url: 'https://web.localhost/' });
-      expect(inputsChanged).toBeDefined();
-      const before = [...notifications];
-      inputsChanged!();
-      expect(notifications).toEqual(before);
-      writeFileSync(join(proxy, 'proxy.port'), '1443');
-      inputsChanged!();
-      const claim: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost:1443/' };
-      expect(service.resolvePreview(project, 49000, project)).toEqual(claim);
-      expect(service.read(project).previews?.['web']).toEqual(claim);
-      expect(notifications).toEqual([...before, 'preview', 'setup']);
-      inputsChanged!();
-      expect(notifications).toEqual([...before, 'preview', 'setup']);
-      expect(service.refreshPreviews(project)).toBe(false);
-      expect(notifications).toEqual([...before, 'preview', 'setup']);
+      const first = service.save(project, definition, null);
+      expect(first.ok).toBe(true);
+      const saved = service.save(project, { ...definition, servers: [{ ...definition.servers[0]!, previewUrl: 'https://held.test/' }] }, first.snapshot.saved!.revision);
+      expect(saved).toMatchObject({ ok: false, reason: t('projectSetup.preview.conflict') });
+      expect(saved.snapshot.saved).toEqual(first.snapshot.saved);
+      if (!saved.ok) expect(saved.reason).not.toBe(t('projectSetup.preview.invalid'));
     } finally { await service.dispose(); }
   });
 
-  it('keeps a plain npm script on its port without input-change notifications', async () => {
-    const project = makeDirWithFiles({ files: { 'package.json': JSON.stringify({ scripts: { dev: 'vite' } }) } });
-    const root = makeDirWithFiles({});
-    const proxy = makeDirWithFiles({ files: { 'proxy.port': '443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': '[]' } });
-    let inputsChanged: (() => void) | undefined;
-    const notifications: string[] = [];
-    const service = createProjectSetupService({
-      state: createSetupState(() => root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
-      shell: () => undefined, report: async () => undefined,
-      changed: () => notifications.push('setup'), previewChanged: () => notifications.push('preview'),
-      watchPreviewInputs: (_cwd, changed) => { inputsChanged = changed; return () => undefined; },
-    });
-    try {
-      expect(service.save(project, { ...definition, servers: [{ ...definition.servers[0]!, start: 'npm run dev' }] }, null).ok).toBe(true);
-      await service.run(project, { action: 'start' });
-      expect(inputsChanged).toBeDefined();
-      const before = [...notifications];
-      inputsChanged!();
-      expect(notifications).toEqual(before);
-      writeFileSync(join(project, 'package.json'), JSON.stringify({ scripts: { dev: 'vite --host' } }));
-      writeFileSync(join(proxy, 'routes.json'), JSON.stringify([{ hostname: 'other.localhost', port: 49001, pid: process.pid, cwd: realpathSync(project) }]));
-      inputsChanged!();
-      inputsChanged!();
-      expect(service.refreshPreviews(project)).toBe(false);
-      expect(service.resolvePreview(project, 49000, project)).toEqual({ kind: 'port', port: 49000 });
-      expect(service.read(project).previews).toBeUndefined();
-      expect(notifications).toEqual(before);
-    } finally { await service.dispose(); }
-  });
-
-  it.each(['canceled', 'superseded'] as const)('does not apply a captured environment after its run is %s', async (ending) => {
+  it('drops a conflicting detected address and still prepares, starts and reports its port', async () => {
     const project = makeDirWithFiles({});
-    const stateRoot = makeDirWithFiles({});
-    const proxy = makeDirWithFiles({ files: { 'proxy.port': '443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': JSON.stringify([{ hostname: 'web.localhost', port: 49000, pid: process.pid, cwd: realpathSync(project) }]) } });
-    const capture = Promise.withResolvers<NodeJS.ProcessEnv>();
-    const entered = Promise.withResolvers<void>();
-    const capturedEnvironment = { PORTLESS_STATE_DIR: proxy };
-    let environment = capture.promise;
-    const notifications: string[] = [];
+    const root = makeDirWithFiles({});
+    const proxy = makeDirWithFiles({ files: proxyFiles });
+    const reports: PreviewClaim[] = [];
     const service = createProjectSetupService({
-      state: createSetupState(() => stateRoot), env: () => { entered.resolve(); return environment; },
-      shell: () => undefined, report: async () => undefined,
-      changed: () => notifications.push('setup'), previewChanged: () => notifications.push('preview'),
-      watchPreviewInputs: () => () => undefined,
+      state: createSetupState(() => root), env: async () => ({ ...process.env, PORTLESS_STATE_DIR: proxy }), shell: () => '/bin/sh',
+      probe: async () => true, identify: async (_port, context) => ({ pid: process.pid, cwd: context?.workspacePath }),
+      previewBlocked: () => true,
+      report: async () => { reports.push(service.resolvePreview(project, 49000)); },
     });
     try {
       expect(service.save(project, definition, null).ok).toBe(true);
-      const running = service.run(project, { action: 'start' });
-      await entered.promise;
-      expect((await service.run(project, { action: 'stop' })).ok).toBe(true);
-      await running;
-      let currentClaim: PreviewClaim = { kind: 'port', port: 49000 };
-      if (ending === 'superseded') {
-        const currentProxy = makeDirWithFiles({ files: { 'proxy.port': '1443', 'proxy.pid': String(process.pid), 'proxy.tls': '1', 'routes.json': '[]' } });
-        environment = Promise.resolve({ PORTLESS_STATE_DIR: currentProxy });
-        await service.run(project, { action: 'start' });
-        currentClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost:1443/' };
-      }
-      expect(service.resolvePreview(project, 49000)).toEqual(currentClaim);
-      const previews = service.read(project).previews;
-      expect(previews).toEqual(ending === 'superseded' ? { web: currentClaim } : undefined);
-      const before = [...notifications];
-      capture.resolve(capturedEnvironment);
-      await capture.promise;
-      await running;
-      expect(notifications).toEqual(before);
-      expect(service.resolvePreview(project, 49000)).toEqual(currentClaim);
-      expect(service.read(project).previews).toEqual(previews);
-      expect(notifications).toEqual(before);
-
-      environment = capture.promise;
-      await service.run(project, { action: 'start' });
-      const detectedClaim: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost/' };
-      expect(service.resolvePreview(project, 49000)).toEqual(detectedClaim);
-      expect(service.read(project).previews).toEqual({ web: detectedClaim });
-    } finally { capture.resolve(capturedEnvironment); await service.dispose(); }
+      expect((await service.run(project, { action: 'start' })).ok).toBe(true);
+      expect(reports).toEqual([{ kind: 'port', port: 49000 }]);
+      expect(service.read(project).previews).toBeUndefined();
+      expect(() => service.admitPreview(project, 49000, project)).not.toThrow();
+    } finally { await service.dispose(); }
   });
+
+  for (const ending of ['canceled', 'superseded']) {
+    it(`does not apply a captured environment after its run is ${ending}`, async () => {
+      const project = makeDirWithFiles({});
+      const root = makeDirWithFiles({});
+      const proxy = makeDirWithFiles({ files: proxyFiles });
+      const capture = Promise.withResolvers<NodeJS.ProcessEnv>();
+      const entered = Promise.withResolvers<void>();
+      const capturedEnvironment = { PORTLESS_STATE_DIR: proxy };
+      let environment = capture.promise;
+      const notifications: string[] = [];
+      const service = createProjectSetupService({
+        state: createSetupState(() => root), env: () => { entered.resolve(); return environment; },
+        shell: () => undefined, report: async () => undefined,
+        changed: () => notifications.push('setup'), previewChanged: () => notifications.push('preview'),
+      });
+      try {
+        expect(service.save(project, definition, null).ok).toBe(true);
+        const running = service.run(project, { action: 'start' });
+        await entered.promise;
+        expect((await service.run(project, { action: 'stop' })).ok).toBe(true);
+        await running;
+        let currentClaim: PreviewClaim = { kind: 'port', port: 49000 };
+        if (ending === 'superseded') {
+          const currentProxy = makeDirWithFiles({ files: { ...proxyFiles, 'proxy.port': '1443' } });
+          environment = Promise.resolve({ PORTLESS_STATE_DIR: currentProxy });
+          await service.run(project, { action: 'start' });
+          currentClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost:1443/' };
+        }
+        expect(service.resolvePreview(project, 49000)).toEqual(currentClaim);
+        const previews = service.read(project).previews;
+        expect(previews).toEqual(ending === 'superseded' ? { web: currentClaim } : undefined);
+        const before = [...notifications];
+        capture.resolve(capturedEnvironment);
+        await capture.promise;
+        await running;
+        expect(notifications).toEqual(before);
+        expect(service.resolvePreview(project, 49000)).toEqual(currentClaim);
+        expect(service.read(project).previews).toEqual(previews);
+        environment = capture.promise;
+        await service.run(project, { action: 'start' });
+        const detected: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost/' };
+        expect(service.resolvePreview(project, 49000)).toEqual(detected);
+        expect(service.read(project).previews).toEqual({ web: detected });
+      } finally { capture.resolve(capturedEnvironment); await service.dispose(); }
+    });
+  }
 });

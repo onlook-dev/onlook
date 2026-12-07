@@ -2,6 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PreviewClaim, ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
+import { localPort, urlOrigin } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { userEnv, userEnvSync } from '../env/shell-env.js';
@@ -22,9 +23,8 @@ import { signalWslListener } from '../env/wsl-processes.js';
 import { ensureWslEnvironment } from '../env/wsl-env.js';
 import { restoreRetiredStarterServerFile } from '../starter/retire.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
-import { createPreviewResolver, previewDetectionCandidate, previewStateDirectory } from './preview-url.js';
+import { createPreviewResolver, previewDetectionCandidate } from './preview-url.js';
 import { substitutePort } from './command.js';
-import { previewWatchPlan, watchPreviewPlan } from './preview-watch.js';
 
 type Server = VersionedProjectSetup['definition']['servers'][number];
 interface RuntimeEndpoint {
@@ -79,7 +79,6 @@ export interface ProjectSetupDeps {
   changed?: (cwd: string, snapshot: ProjectSetupSnapshot) => void;
   previewChanged?: (cwd: string) => void;
   previewBlocked?: (cwd: string, url: string) => boolean;
-  watchPreviewInputs?: (cwd: string, changed: () => void, unavailable: () => void) => () => void;
   runCompleted?: (cwd: string, measurement: Omit<TelemetryProperties<'project_setup_run_completed'>, 'project_id'>) => void;
   installationChecked?: (cwd: string, reused: boolean) => void;
   diagnostics?: (cwd: string, measurement: Partial<PreviewDiagnostics>, reset?: boolean) => void;
@@ -121,91 +120,48 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   const previewResolver = createPreviewResolver();
   const environments = new Map<string, NodeJS.ProcessEnv>();
   const previewEnvironment = (cwd: string): NodeJS.ProcessEnv | undefined => environments.get(cwd) ?? (deps.env === undefined ? userEnvSync() : undefined);
-  type PreviewResolution = { phase: 'ready' | 'conflicted'; revision: string | null; claims: { id: string; folder: string; preview: PreviewClaim }[] };
-  const resolutions = new Map<string, PreviewResolution>();
-  type PreviewWatchOwner = { revision: string };
-  type PreviewWatch = { phase: 'watching'; owner: PreviewWatchOwner; key: string; close: () => void } | { phase: 'installing' | 'unavailable'; owner: PreviewWatchOwner; key: string };
-  const previewWatches = new Map<string, PreviewWatch>();
-  const stopPreviewWatch = (cwd: string): void => {
-    const current = previewWatches.get(cwd);
-    previewWatches.delete(cwd);
-    if (current?.phase === 'watching') current.close();
+  type PreviewResolution = { kind: 'port' } | { kind: 'manual'; url: string } | { kind: 'detected'; url: string } | { kind: 'conflict'; url: string; heldBy: string };
+  type ResolvedServer = { id: string; port: number; folder: string; preview: PreviewResolution };
+  type ResolvedPreviews = { revision: string | null; servers: ResolvedServer[] };
+  const resolutions = new Map<string, ResolvedPreviews>();
+  const claimOf = (resolution: ResolvedPreviews | undefined, server: ResolvedServer | undefined, revision: string | null, port: number): PreviewClaim => {
+    const preview = resolution?.revision === revision ? server?.preview : undefined;
+    return preview?.kind === 'manual' || preview?.kind === 'detected' ? { ...preview, port } : { kind: 'port', port };
   };
-  const refreshPreviews = (cwd: string, notify = true): boolean => {
+  const exposedPreviews = (resolution: ResolvedPreviews | undefined): string => JSON.stringify((resolution?.servers ?? []).flatMap((server) => {
+    const claim = claimOf(resolution, server, resolution?.revision ?? null, server.port);
+    return claim.kind === 'port' ? [] : [{ id: server.id, folder: server.folder, claim }];
+  }));
+  const notifyPreviews = (cwd: string, previous: string): void => {
+    if (previous !== exposedPreviews(resolutions.get(cwd))) deps.previewChanged?.(cwd);
+  };
+  const refreshPreviews = (cwd: string): void => {
     cwd = store.key(cwd);
     const saved = store.read(cwd).saved;
-    const previous = resolutions.get(cwd);
-    const candidates = (saved?.definition.servers ?? []).map((server) => ({
-      id: server.id,
-      folder: canonicalPath(resolve(cwd, server.cwd)),
-      preview: previewResolver.resolve(cwd, saved, server.port, previewEnvironment(cwd), resolve(cwd, server.cwd)),
-    }));
-    let phase: PreviewResolution['phase'] = 'ready';
-    const claims = candidates.map((claim) => {
-      if (claim.preview.kind !== 'port' && deps.previewBlocked?.(cwd, claim.preview.url)) {
-        phase = 'conflicted';
-        return { ...claim, preview: { kind: 'port' as const, port: claim.preview.port } };
-      }
-      return claim;
+    const servers = (saved?.definition.servers ?? []).map((server): ResolvedServer => {
+      const claim: PreviewClaim = server.previewUrl === undefined && !previewDetectionCandidate(server) ? { kind: 'port', port: server.port }
+        : previewResolver.resolve(cwd, saved, server.port, server.previewUrl === undefined ? previewEnvironment(cwd) : undefined, resolve(cwd, server.cwd));
+      return { id: server.id, port: server.port, folder: claim.kind === 'port' ? resolve(cwd, server.cwd) : canonicalPath(resolve(cwd, server.cwd)), preview: claim.kind === 'port' ? { kind: 'port' } : { kind: claim.kind, url: claim.url } };
     });
-    resolutions.set(cwd, { phase, revision: saved?.revision ?? null, claims });
-    const previewClaims = (claims: PreviewResolution['claims']): PreviewResolution['claims'] => claims.filter(({ preview }) => preview.kind !== 'port');
-    const detected = saved?.definition.servers.filter(previewDetectionCandidate) ?? [];
-    if (!saved || detected.length === 0) stopPreviewWatch(cwd);
-    else {
-      const owner = { revision: saved.revision };
-      let watchKey = saved.revision;
-      const unavailable = (): void => {
-        const current = previewWatches.get(cwd);
-        if (current?.owner !== owner) return;
-        stopPreviewWatch(cwd);
-        previewWatches.set(cwd, { phase: 'unavailable', owner, key: watchKey });
-        const resolution = resolutions.get(cwd);
-        if (!resolution || resolution.revision !== owner.revision) return;
-        const changed = resolution.claims.some(({ preview }) => preview.kind === 'detected');
-        resolution.claims = resolution.claims.map((claim) => claim.preview.kind === 'detected' ? { ...claim, preview: { kind: 'port', port: claim.preview.port } } : claim);
-        if (current.phase === 'watching' && changed) {
-          deps.previewChanged?.(cwd);
-          deps.changed?.(cwd, snapshot(cwd));
-        }
-      };
-      try {
-        const plan = previewWatchPlan(cwd, detected, previewStateDirectory(previewEnvironment(cwd)));
-        watchKey = JSON.stringify([saved.revision, plan.key]);
-        const watching = previewWatches.get(cwd);
-        if (watching?.phase !== 'watching' || watching.key !== watchKey) {
-          stopPreviewWatch(cwd);
-          previewWatches.set(cwd, { phase: 'installing', owner, key: watchKey });
-          const changed = (): void => {
-            if (previewWatches.get(cwd)?.owner !== owner || resolutions.get(cwd)?.revision !== owner.revision) return;
-            if (refreshPreviews(cwd)) deps.changed?.(cwd, snapshot(cwd));
-          };
-          const close = deps.watchPreviewInputs ? deps.watchPreviewInputs(cwd, changed, unavailable) : watchPreviewPlan(plan, changed, unavailable);
-          if (previewWatches.get(cwd)?.phase === 'installing' && previewWatches.get(cwd)?.owner === owner) previewWatches.set(cwd, { phase: 'watching', owner, key: watchKey, close });
-          else close();
-        }
-      } catch {
-        stopPreviewWatch(cwd);
-        previewWatches.set(cwd, { phase: 'installing', owner, key: watchKey });
-        unavailable();
-      }
-    }
-    const claimsChanged = JSON.stringify(previewClaims(previous?.claims ?? [])) !== JSON.stringify(previewClaims(resolutions.get(cwd)?.claims ?? []));
-    if (notify && claimsChanged) deps.previewChanged?.(cwd);
-    return claimsChanged;
+    const resolved = servers.map((server, index): ResolvedServer => {
+      if (server.preview.kind === 'port') return server;
+      const url = server.preview.url;
+      const port = localPort(url);
+      const heldBy = deps.previewBlocked?.(cwd, url) ? 'another-project' : servers.find((other, otherIndex) => other.id !== server.id && (
+        other.port === port || (other.preview.kind !== 'port' && (other.preview.kind === 'manual' || (server.preview.kind === 'detected' && otherIndex < index)) && urlOrigin(other.preview.url) === urlOrigin(url))
+      ))?.id;
+      return heldBy === undefined ? server : { ...server, preview: { kind: 'conflict', url, heldBy } };
+    });
+    resolutions.set(cwd, { revision: saved?.revision ?? null, servers: resolved });
   };
   const resolvePreview = (cwd: string, port: number, folder = cwd): PreviewClaim => {
     cwd = resolutions.has(cwd) ? cwd : store.key(cwd);
-    let resolution = resolutions.get(cwd);
-    if (!resolution) {
-      const saved = store.read(cwd).saved;
-      resolution = { phase: 'ready', revision: saved?.revision ?? null, claims: (saved?.definition.servers ?? []).map((server) => ({ id: server.id, folder: canonicalPath(resolve(cwd, server.cwd)), preview: server.previewUrl === undefined ? { kind: 'port', port: server.port } : { kind: 'manual', port: server.port, url: server.previewUrl } })) };
-      resolutions.set(cwd, resolution);
-    }
+    const resolution = resolutions.get(cwd);
     const absolute = resolve(cwd, folder);
-    const matchingPort = resolution.claims.filter(({ preview }) => preview.port === port);
+    const matchingPort = resolution?.servers.filter((server) => server.port === port) ?? [];
     const claim = matchingPort.find((claim) => claim.folder === absolute) ?? (matchingPort.length === 0 ? undefined : matchingPort.find((claim) => claim.folder === canonicalPath(absolute)));
-    return claim?.preview ?? { kind: 'port', port };
+    const revision = claim?.preview.kind === 'manual' || claim?.preview.kind === 'detected' ? store.read(cwd).saved?.revision ?? null : null;
+    return claimOf(resolution, claim, revision, port);
   };
   const admitPreview = (cwd: string, port: number, folder: string): void => {
     const preview = resolvePreview(cwd, port, folder);
@@ -213,16 +169,12 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     cwd = resolutions.has(cwd) ? cwd : store.key(cwd);
     const resolution = resolutions.get(cwd);
     if (resolution) {
-      resolution.phase = 'conflicted';
-      resolution.claims = resolution.claims.map((claim) => claim.preview === preview ? { ...claim, preview: { kind: 'port', port } } : claim);
-      deps.previewChanged?.(cwd);
+      const previous = exposedPreviews(resolution);
+      resolutions.set(cwd, { ...resolution, servers: resolution.servers.map((server) => server.port === port ? { ...server, preview: { kind: 'conflict', url: preview.url, heldBy: 'another-project' } } : server) });
+      notifyPreviews(cwd, previous);
       deps.changed?.(cwd, snapshot(cwd));
     }
-    throw new Error(t('projectSetup.preview.invalid'));
-  };
-  const reportReady: ProjectSetupDeps['report'] = (cwd, folder, port, signal) => {
-    refreshPreviews(cwd);
-    return deps.report(cwd, folder, port, signal);
+    if (preview.kind === 'manual') throw new Error(t('projectSetup.preview.conflict'));
   };
   const probe = deps.probe ?? probePort;
   const identify = deps.identify ?? identifyListener;
@@ -261,9 +213,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const failure = phase?.state === 'failed' ? phase.failure : retainedFailures.get(cwd) ?? record.failure;
     const resolution = resolutions.get(cwd);
     const previews = Object.fromEntries((record.saved?.definition.servers ?? []).map((server) => {
-      const claim: PreviewClaim = resolution?.revision === record.saved?.revision
-        ? resolution?.claims.find((claim) => claim.id === server.id)?.preview ?? { kind: 'port', port: server.port }
-        : server.previewUrl === undefined ? { kind: 'port', port: server.port } : { kind: 'manual', port: server.port, url: server.previewUrl };
+      const claim = claimOf(resolution, resolution?.servers.find((claim) => claim.id === server.id), record.saved?.revision ?? null, server.port);
       return [server.id, claim] as const;
     }).filter(([, claim]) => claim.kind !== 'port'));
     return structuredClone({ ...snapshotOf({ ...record, failure }, phase?.state), ...(portMoves.has(cwd) ? { portMoves: portMoves.get(cwd) } : {}), ...(Object.keys(previews).length === 0 ? {} : { previews }) });
@@ -426,9 +376,11 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       const project = wslProject(cwd);
       if (project !== undefined) env = wslEnvironment(project, env);
       check();
-      environments.set(cwd, { ...env });
+      if (version.definition.servers.some(previewDetectionCandidate)) environments.set(cwd, { ...env });
+      else environments.delete(cwd);
+      const previous = exposedPreviews(resolutions.get(cwd));
       refreshPreviews(cwd);
-      if (resolutions.get(cwd)?.phase === 'conflicted') throw new Error(t('projectSetup.preview.invalid'));
+      notifyPreviews(cwd, previous);
       validatePaths(cwd, version.definition);
       const commands = [version.definition.prepare, version.definition.install.script, ...version.definition.servers.map((server) => server.start)];
       if (commands.some((command) => command.includes(STARTER_SERVER_FILE))) {
@@ -513,7 +465,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (ownership === 'unknown') { failureReason = 'listener_unseen'; throw new Error(t('projectSetup.failure.listenerUnseen', { port: server.port })); }
           if (ownership !== 'ours') { failureReason = 'listener_foreign'; throw new Error(t('projectSetup.failure.unverifiedListener')); }
           check();
-          if (moves.length === 0) await untilAborted(reportReady(cwd, folder, server.port, controller.signal), controller.signal);
+          if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
           check();
           if (existing.exit || existing.error) fail('start', command, existing.error ?? t('projectSetup.failure.earlyExit'), existing);
           requestedHandles.set(server.id, existing);
@@ -546,7 +498,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (remembered) endpoints.delete(remembered);
           endpoints.add(endpoint);
           requestedEndpoints.set(server.id, endpoint);
-          if (moves.length === 0) await untilAborted(reportReady(cwd, folder, server.port, controller.signal), controller.signal);
+          if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
           check();
           continue;
         }
@@ -577,7 +529,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         }
         if (!ready) fail('ready', command, t('projectSetup.failure.readinessTimeout'), handle, 'readiness_timeout');
         check();
-        if (moves.length === 0) await untilAborted(reportReady(cwd, folder, server.port, controller.signal), controller.signal);
+        if (moves.length === 0) await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
         check();
         if (handle.exit || handle.error) fail('start', command, handle.error ?? t('projectSetup.failure.earlyExit'), handle);
         requestedHandles.set(server.id, handle);
@@ -618,6 +570,15 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         const failure = previousFailure?.revision === originalVersion.revision ? { ...previousFailure, revision: version.revision } : previousFailure;
         store.write(cwd, { ...record, saved: version, failure });
         committed = true;
+        const previousPreviews = exposedPreviews(resolutions.get(cwd));
+        const resolution = resolutions.get(cwd);
+        if (resolution?.revision === originalVersion.revision) {
+          resolutions.set(cwd, { revision: version.revision, servers: resolution.servers.map((resolved) => {
+            const server = version.definition.servers.find((candidate) => candidate.id === resolved.id);
+            return server ? { ...resolved, port: server.port } : resolved;
+          }) });
+          notifyPreviews(cwd, previousPreviews);
+        }
         failureVersion = version;
         if (failure && retainedFailures.has(cwd)) retainedFailures.set(cwd, failure);
         for (const endpoint of [...live, ...endpoints]) {
@@ -630,7 +591,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           command = substitutePort(server.start, server.port);
           stage = 'ready';
           const folder = containedPath(cwd, server.cwd);
-          await untilAborted(reportReady(cwd, folder, server.port, controller.signal), controller.signal);
+          await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
           check();
           const endpoint = requestedEndpoints.get(server.id);
           const identity = await identityOf(server.port, folder, controller.signal);
@@ -849,9 +810,11 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       try {
         const saved = versionDefinition(definition);
         validatePaths(cwd, saved.definition);
-        if (saved.definition.servers.some((server) => server.previewUrl !== undefined && deps.previewBlocked?.(cwd, server.previewUrl))) throw new Error(t('projectSetup.preview.invalid'));
+        if (saved.definition.servers.some((server) => server.previewUrl !== undefined && deps.previewBlocked?.(cwd, server.previewUrl))) throw new Error(t('projectSetup.preview.conflict'));
+        const previous = exposedPreviews(resolutions.get(cwd));
         store.write(cwd, { ...record, saved });
         refreshPreviews(cwd);
+        notifyPreviews(cwd, previous);
         deps.changed?.(cwd, read(cwd));
         return result(cwd);
       } catch (error) { return result(cwd, error instanceof Error ? error.message : String(error)); }
@@ -936,7 +899,6 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       reconnected.delete(cwd);
       environments.delete(cwd);
       resolutions.delete(cwd);
-      stopPreviewWatch(cwd);
     },
     async dispose() {
       exitListeners.clear();
@@ -946,13 +908,11 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       }));
       environments.clear();
       resolutions.clear();
-      for (const cwd of previewWatches.keys()) stopPreviewWatch(cwd);
     },
     disposeNow() {
       exitListeners.clear();
       environments.clear();
       resolutions.clear();
-      for (const cwd of previewWatches.keys()) stopPreviewWatch(cwd);
       for (const cwd of new Set([...handles.keys(), ...reconnected.keys(), ...phases.keys()])) cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
       for (const phase of phases.values()) pendingRun(phase)?.controller.abort();
       reconnected.clear();

@@ -1,7 +1,7 @@
 import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
-import type { PreviewClaim, ProjectSetupSnapshot, ServerPortMeasurement } from '@studio/events';
+import type { PreviewClaim, ServerPortMeasurement } from '@studio/events';
 import { t } from '@studio/i18n';
 import { createSetupState } from '../project-setup/state.js';
 import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
@@ -41,9 +41,11 @@ function useOwnWorkspaceRoot(name: string): { root: string; worktree: string; fo
 }
 
 describe('the server book — recording, proven first', () => {
-  for (const admission of ['create', 'extend', 'move'] as const) {
-    it(`refuses to ${admission} a pre-resolved preview origin claimed by another project`, async () => {
-      const { root, worktree } = useOwnWorkspaceRoot(`cached-origin-admission-${admission}`);
+  for (const [admission, conflict] of [
+    ['create', true], ['create', false], ['extend', true], ['extend', false], ['move', true], ['move', false],
+  ] as const) {
+    it(`${admission} admits a pre-saved manual preview only when its origin is available, conflict ${conflict}`, async () => {
+      const { root, worktree } = useOwnWorkspaceRoot(`manual-origin-admission-${admission}-${conflict}`);
       const owner = join(root, 'repo', 'owner');
       mkdirSync(owner, { recursive: true });
       resetProjectSetupForTesting();
@@ -53,17 +55,16 @@ describe('the server book — recording, proven first', () => {
         previewBlocked: portHeldByOtherProject,
       });
       const service = projectSetupService();
-      const previewUrl = 'https://shared.example.test/';
-      const page = `${previewUrl}design?mode=dark`;
-      const definition = (port: number) => ({
-        prepare: '', install: { script: '', inputs: [], outputs: [] },
-        servers: [{ id: 'web', cwd: '.', start: 'node server.js', port, previewUrl }],
-      });
+      const previewUrl = `https://${conflict ? 'shared' : 'available'}.localhost/design`;
+      const page = new URL('/next?mode=dark', previewUrl).href;
+      const preview: PreviewClaim = { kind: 'manual', port: 49000, url: previewUrl };
+      const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 49000, previewUrl }] };
       try {
-        expect(service.save(owner, definition(49001), null).ok).toBe(true);
-        expect(service.save(worktree, definition(49000), null).ok).toBe(true);
-        expect(service.resolvePreview(owner, 49001, owner)).toEqual({ kind: 'manual', port: 49001, url: previewUrl });
-        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual({ kind: 'manual', port: 49000, url: previewUrl });
+        expect(service.save(owner, { ...definition, servers: [{ id: 'owner', cwd: '.', start: 'node server.js', port: 49001, previewUrl: 'https://shared.localhost/' }] }, null).ok).toBe(true);
+        const saved = service.save(worktree, definition, null);
+        expect(saved.ok).toBe(true);
+        expect(saved.snapshot.previews).toEqual({ web: preview });
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(preview);
         expect(serverBookEntries(owner)).toEqual([]);
         expect(serverBookEntries(worktree)).toEqual([]);
         expect(projectOwnsPage(owner, page)).toBe(false);
@@ -71,11 +72,12 @@ describe('the server book — recording, proven first', () => {
 
         createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
         const ownerBefore = serverBookEntries(owner);
+        expect(ownerBefore).toHaveLength(1);
+        expect(ownerBefore[0]!.ports[0]!.preview).toEqual({ kind: 'manual', port: 49001, url: 'https://shared.localhost/' });
+        expect(projectOwnsPage(owner, 'https://shared.localhost/next')).toBe(true);
         const existing = admission === 'create' ? undefined : createServerEntry(worktree, { folder: worktree, port: 49002, ownership: 'agent-started' });
         const before = serverBookEntries(worktree);
-        expect(projectOwnsPage(owner, page)).toBe(true);
-        expect(projectOwnsPage(worktree, page)).toBe(false);
-        expect(() => {
+        const admit = () => {
           if (admission === 'create') {
             createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
           } else if (admission === 'extend') {
@@ -83,31 +85,37 @@ describe('the server book — recording, proven first', () => {
           } else {
             moveServerEntryPort(worktree, existing!.id, { from: 49002, to: 49000 });
           }
-        }).toThrow(t('projectSetup.preview.invalid'));
+        };
 
-        const fallback: PreviewClaim = { kind: 'port', port: 49000 };
-        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(fallback);
-        expect(service.read(worktree).previews).toBeUndefined();
-        expect(serverBookEntries(worktree)).toEqual(before);
-        expect(projectOwnsPage(worktree, page)).toBe(false);
-        const refused = await service.run(worktree, { action: 'start' });
-        expect(refused).toMatchObject({ ok: false, reason: t('projectSetup.preview.invalid') });
-        expect(refused.snapshot.previews).toBeUndefined();
-        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(fallback);
-        expect(serverBookEntries(worktree)).toEqual(before);
-        expect(projectOwnsPage(worktree, page)).toBe(false);
-        expect(projectOwnsPage(owner, page)).toBe(true);
+        if (conflict) {
+          expect(admit).toThrow(t('projectSetup.preview.conflict'));
+          expect(serverBookEntries(worktree)).toEqual(before);
+          expect(service.read(worktree).previews).toBeUndefined();
+          expect(service.resolvePreview(worktree, 49000, worktree)).toEqual({ kind: 'port', port: 49000 });
+        } else {
+          expect(admit).not.toThrow();
+          const entries = serverBookEntries(worktree);
+          expect(entries).toHaveLength(1);
+          if (existing) expect(entries[0]!.id).toBe(existing.id);
+          expect(entries[0]!.ports).toEqual((admission === 'extend' ? [49002, 49000] : [49000]).map((port) => ({
+            port, measured: 'unverified', everLive: false,
+            preview: port === 49000 ? preview : { kind: 'port', port },
+          })));
+          expect(service.read(worktree).previews).toEqual({ web: preview });
+          expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(preview);
+        }
+        expect(service.read(worktree).saved).toEqual(saved.snapshot.saved);
+        expect(projectOwnsPage(worktree, page)).toBe(!conflict);
         expect(serverBookEntries(owner)).toEqual(ownerBefore);
+        expect(projectOwnsPage(owner, 'https://shared.localhost/next')).toBe(true);
       } finally {
         await service.dispose();
         resetProjectSetupForTesting();
       }
     });
-  }
 
-  for (const conflictAt of ['environment capture', 'input change'] as const) {
-    it(`never publishes another project's detected origin after ${conflictAt}`, async () => {
-      const { root, worktree } = useOwnWorkspaceRoot(`detected-conflict-${conflictAt.replaceAll(' ', '-')}`);
+    it(`${admission} keeps a book entry for a pre-resolved detected preview with conflict ${conflict}`, async () => {
+      const { root, worktree } = useOwnWorkspaceRoot(`cached-origin-admission-${admission}`);
       const owner = join(root, 'repo', 'owner');
       const proxy = join(root, 'proxy');
       mkdirSync(owner, { recursive: true });
@@ -116,75 +124,114 @@ describe('the server book — recording, proven first', () => {
       writeFileSync(join(proxy, 'proxy.pid'), String(process.pid));
       writeFileSync(join(proxy, 'proxy.tls'), '1');
       writeFileSync(join(proxy, 'routes.json'), '[]');
-      const packagePath = join(worktree, 'package.json');
-      writeFileSync(packagePath, JSON.stringify({ scripts: { dev: `portless ${conflictAt === 'environment capture' ? 'held' : 'available'} vite` } }));
-      createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
-      createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
-      const published: { previews: PreviewClaim[]; book: PreviewClaim[]; owns: boolean }[] = [];
-      const inputsChanged: (() => void)[] = [];
-      const heldPage = 'https://held.localhost/design?mode=dark';
-      const capture = (cwd: string, snapshot: ProjectSetupSnapshot): void => {
-        if (cwd !== realpathSync(worktree)) return;
-        published.push({
-          previews: Object.values(snapshot.previews ?? {}),
-          book: serverBookEntries(worktree).flatMap((entry) => entry.ports.map((port) => port.preview)),
-          owns: projectOwnsPage(worktree, heldPage),
-        });
-      };
       resetProjectSetupForTesting();
       initializeProjectSetup({
         state: createSetupState(() => root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
-        shell: () => undefined, report: async () => undefined,
+        shell: () => '/bin/sh', probe: async () => true,
+        identify: async () => ({ pid: 12345, cwd: worktree }),
+        report: async () => undefined,
         previewBlocked: portHeldByOtherProject,
-        changed: capture,
-        previewChanged: (cwd) => capture(cwd, projectSetupService().read(cwd)),
-        watchPreviewInputs: (cwd, changed) => {
-          if (cwd === realpathSync(worktree)) inputsChanged.push(changed);
-          return () => undefined;
-        },
       });
       const service = projectSetupService();
-      const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 49000 }] };
+      const previewUrl = `https://${conflict ? 'shared' : 'available'}.localhost/`;
+      const page = `${previewUrl}design?mode=dark`;
+      const definition = {
+        prepare: '', install: { script: '', inputs: [], outputs: [] },
+        servers: [{ id: 'web', cwd: '.', start: `portless ${conflict ? 'shared' : 'available'} vite`, port: 49000 }],
+      };
       try {
-        expect(service.save(owner, { ...definition, servers: [{ id: 'owner', cwd: '.', start: 'vite', port: 49001, previewUrl: 'https://held.localhost/' }] }, null).ok).toBe(true);
-        const ownerBefore = serverBookEntries(owner);
+        expect(service.save(owner, { ...definition, servers: [{ id: 'owner', cwd: '.', start: 'node server.js', port: 49001, previewUrl: 'https://shared.localhost/' }] }, null).ok).toBe(true);
         expect(service.save(worktree, definition, null).ok).toBe(true);
-        expect(projectOwnsPage(owner, heldPage)).toBe(true);
-        expect(projectOwnsPage(worktree, heldPage)).toBe(false);
-        const first = await service.run(worktree, { action: 'start' });
-        expect(first.ok).toBe(false);
-        if (conflictAt === 'input change') {
-          expect(first).toMatchObject({ ok: false, reason: t('projectSetup.failure.shellMissing') });
-          expect(service.resolvePreview(worktree, 49000, worktree)).toEqual({ kind: 'detected', port: 49000, url: 'https://available.localhost/' });
-          expect(inputsChanged.length).toBeGreaterThan(0);
-          writeFileSync(packagePath, JSON.stringify({ scripts: { dev: 'portless held vite' } }));
-          inputsChanged.at(-1)!();
+        const started = await service.run(worktree, { action: 'start' });
+        expect(started.ok).toBe(true);
+        expect(started.snapshot.state).toBe('running');
+        const detected: PreviewClaim = { kind: 'detected', port: 49000, url: previewUrl };
+        expect(started.snapshot.previews).toEqual({ web: detected });
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(detected);
+        expect(serverBookEntries(owner)).toEqual([]);
+        expect(serverBookEntries(worktree)).toEqual([]);
+        expect(projectOwnsPage(owner, page)).toBe(false);
+        expect(projectOwnsPage(worktree, page)).toBe(false);
+
+        createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+        const ownerBefore = serverBookEntries(owner);
+        const existing = admission === 'create' ? undefined : createServerEntry(worktree, { folder: worktree, port: 49002, ownership: 'agent-started' });
+        expect(projectOwnsPage(owner, page)).toBe(conflict);
+        expect(projectOwnsPage(worktree, page)).toBe(false);
+        if (admission === 'create') {
+          createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
+        } else if (admission === 'extend') {
+          extendServerEntry(worktree, existing!.id, 49000);
         } else {
-          expect(first).toMatchObject({ ok: false, reason: t('projectSetup.preview.invalid') });
+          moveServerEntryPort(worktree, existing!.id, { from: 49002, to: 49000 });
         }
-        const fallback: PreviewClaim = { kind: 'port', port: 49000 };
-        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(fallback);
-        expect(service.read(worktree).previews).toBeUndefined();
-        expect(serverBookEntries(worktree)[0]!.ports[0]!.preview).toEqual(fallback);
-        expect(projectOwnsPage(worktree, heldPage)).toBe(false);
-        const refused = await service.run(worktree, { action: 'start' });
-        expect(refused).toMatchObject({ ok: false, reason: t('projectSetup.preview.invalid') });
-        expect(refused.snapshot.previews).toBeUndefined();
-        expect(serverBookEntries(worktree)[0]!.ports[0]!.preview).toEqual(fallback);
+
+        const expected: PreviewClaim = conflict ? { kind: 'port', port: 49000 } : detected;
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(expected);
+        expect(service.read(worktree).previews).toEqual(conflict ? undefined : { web: detected });
+        const entries = serverBookEntries(worktree);
+        expect(entries).toHaveLength(1);
+        if (existing) expect(entries[0]!.id).toBe(existing.id);
+        expect(entries[0]!.ports).toEqual((admission === 'extend' ? [49002, 49000] : [49000]).map((port) => ({
+          port, measured: 'unverified', everLive: false,
+          preview: port === 49000 ? expected : { kind: 'port', port },
+        })));
+        expect(projectOwnsPage(worktree, page)).toBe(!conflict);
+        service.refreshPreviews(worktree);
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(expected);
+        expect(serverBookEntries(worktree)).toEqual(entries);
+        expect(projectOwnsPage(owner, 'https://shared.localhost/design')).toBe(true);
         expect(serverBookEntries(owner)).toEqual(ownerBefore);
-        expect(published.length).toBeGreaterThan(0);
-        for (const emission of published) {
-          expect(emission.owns).toBe(false);
-          for (const claim of [...emission.previews, ...emission.book]) {
-            if (claim.kind !== 'port') expect(new URL(claim.url).origin).not.toBe('https://held.localhost');
-          }
-        }
       } finally {
         await service.dispose();
         resetProjectSetupForTesting();
       }
     });
   }
+
+  it('rejects a manual preview conflict at save without changing either project and accepts an available origin', async () => {
+    const { root, worktree } = useOwnWorkspaceRoot('manual-preview-save-conflict');
+    const owner = join(root, 'repo', 'owner');
+    mkdirSync(owner, { recursive: true });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({
+      state: createSetupState(() => root), env: async () => ({}),
+      shell: () => undefined, report: async () => undefined,
+      previewBlocked: portHeldByOtherProject,
+    });
+    const service = projectSetupService();
+    const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 49000 }] };
+    try {
+      expect(service.save(owner, { ...definition, servers: [{ id: 'owner', cwd: '.', start: 'node server.js', port: 49001, previewUrl: 'https://held.localhost/' }] }, null).ok).toBe(true);
+      createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+      const ownerBefore = serverBookEntries(owner);
+      const saved = service.save(worktree, definition, null);
+      expect(saved.ok).toBe(true);
+      createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
+      const before = serverBookEntries(worktree);
+      const revision = saved.snapshot.saved!.revision;
+      const withPreview = (previewUrl: string) => ({ ...definition, servers: [{ ...definition.servers[0]!, previewUrl }] });
+      const refused = service.save(worktree, withPreview('https://held.localhost/design'), revision);
+      expect(refused).toMatchObject({ ok: false, reason: t('projectSetup.preview.conflict') });
+      expect(refused.snapshot.saved).toEqual(saved.snapshot.saved);
+      expect(refused.snapshot.previews).toBeUndefined();
+      expect(service.resolvePreview(worktree, 49000, worktree)).toEqual({ kind: 'port', port: 49000 });
+      expect(serverBookEntries(worktree)).toEqual(before);
+      expect(projectOwnsPage(worktree, 'https://held.localhost/design')).toBe(false);
+      const accepted = service.save(worktree, withPreview('https://available.localhost/design'), revision);
+      expect(accepted.ok).toBe(true);
+      const preview: PreviewClaim = { kind: 'manual', port: 49000, url: 'https://available.localhost/design' };
+      expect(accepted.snapshot.previews).toEqual({ web: preview });
+      expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(preview);
+      expect(serverBookEntries(worktree)).toEqual([{ ...before[0]!, ports: [{ ...before[0]!.ports[0]!, preview }] }]);
+      expect(projectOwnsPage(worktree, 'https://available.localhost/next')).toBe(true);
+      expect(projectOwnsPage(owner, 'https://held.localhost/design')).toBe(true);
+      expect(serverBookEntries(owner)).toEqual(ownerBefore);
+    } finally {
+      await service.dispose();
+      resetProjectSetupForTesting();
+    }
+  });
 
   it('resolves other projects one port at a time and stops at the first matching origin', async () => {
     const { root, worktree } = useOwnWorkspaceRoot('lazy-preview-ownership');

@@ -76,7 +76,7 @@ function validateDefinition(value: unknown): ProjectSetupDefinition {
     if (server.previewUrl === undefined) continue;
     const origin = new URL(server.previewUrl).origin;
     const port = localPort(server.previewUrl);
-    if (origins.has(origin) || (port !== null && port !== server.port && ports.has(port))) throw new Error(t('projectSetup.failure.invalidServer'));
+    if (origins.has(origin) || (port !== null && port !== server.port && ports.has(port))) throw new Error(t('projectSetup.preview.conflict'));
     origins.add(origin);
   }
   return {

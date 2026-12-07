@@ -40,9 +40,10 @@ export function newlyLiveServerClaims(
 export function useCanvasServerBook(followServerPort: (preview: PreviewClaim) => void): void {
   useEffect(() => {
     const applyServerBook = useCanvasStore.getState().applyServerBook;
-    applyServerBook(useServerStore.getState().entries);
+    const initial = useServerStore.getState();
+    applyServerBook(initial.entries, initial.blockedPorts);
     return useServerStore.subscribe((state, previous) => {
-      applyServerBook(state.entries);
+      applyServerBook(state.entries, state.blockedPorts);
       for (const claim of newlyLiveServerClaims(previous.entries, state.entries)) {
         followServerPort(claim);
       }

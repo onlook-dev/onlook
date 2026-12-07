@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'bun:test';
 import { cleanupTempFixtures, makeDirWithFiles } from '@studio/fixtures';
+import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { createSetupState, emptyRecord, INVALID_RECORD_REVISION, validatePaths, versionDefinition } from './state.js';
 
@@ -41,8 +42,8 @@ describe('project setup state', () => {
   it('refuses another saved server loopback port and duplicate preview origins', () => {
     const web = { id: 'web', cwd: '.', start: 'node web.js', port: 4310, previewUrl: 'http://localhost:4311/design' };
     const api = { id: 'api', cwd: 'api', start: 'node api.js', port: 4311 };
-    expect(() => versionDefinition({ ...definition(), servers: [web, api] })).toThrow();
-    expect(() => versionDefinition({ ...definition(), servers: [{ ...web, previewUrl: 'https://app.example.test/a' }, { ...api, previewUrl: 'https://app.example.test/b' }] })).toThrow();
+    expect(() => versionDefinition({ ...definition(), servers: [web, api] })).toThrow(t('projectSetup.preview.conflict'));
+    expect(() => versionDefinition({ ...definition(), servers: [{ ...web, previewUrl: 'https://app.example.test/a' }, { ...api, previewUrl: 'https://app.example.test/b' }] })).toThrow(t('projectSetup.preview.conflict'));
     expect(versionDefinition({ ...definition(), servers: [{ ...web, previewUrl: 'https://app.example.test/design' }, api] }).definition.servers[0]!.previewUrl).toBe('https://app.example.test/design');
   });
 
@@ -52,7 +53,7 @@ describe('project setup state', () => {
     for (const previewUrl of ['http://localhost:4310/design', 'http://127.0.0.1:4310/design', 'http://localhost:4999/design', 'https://app.example.test:4311/design']) {
       expect(versionDefinition({ ...definition(), servers: [{ ...web, previewUrl }, api] }).definition.servers[0]!.previewUrl).toBe(previewUrl);
     }
-    expect(() => versionDefinition({ ...definition(), servers: [api, { ...web, previewUrl: 'http://127.0.0.1:4311/design' }] })).toThrow();
+    expect(() => versionDefinition({ ...definition(), servers: [api, { ...web, previewUrl: 'http://127.0.0.1:4311/design' }] })).toThrow(t('projectSetup.preview.conflict'));
   });
 
   it('does not persist an absent project when forgetting it', () => {

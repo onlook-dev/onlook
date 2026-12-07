@@ -17,7 +17,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { t, type StringKey } from '@studio/i18n';
 import { GlyphLoadingCircle, WindowGlyph } from '../../icons/glyphs.js';
 import { REGION } from '../../layout.js';
-import { DEFAULT_FRAME_SIZE, displayUrl, frameServerCover, frameUnderQuote, isStartableCover, matchServerPort, shownOverFrame, type FrameServerCover } from '@studio/events';
+import { DEFAULT_FRAME_SIZE, displayUrl, frameServerCover, frameUnderQuote, isStartableCover, localPort, matchServerPort, shownOverFrame, type FrameServerCover, type ServerEntryState } from '@studio/events';
 import {
   frameRecoveryUrl,
   frameShownFacts,
@@ -36,7 +36,7 @@ import { NodeResizeHandles } from '../NodeResizeHandles.jsx';
 import { FrameQuote } from './FrameQuote.js';
 import { frameCover, isAskableCover, olderCover, recoveryAction, type CoverAction } from './coverState.js';
 import { coverAsk } from './coverAsk.js';
-import { FrameCover } from './FrameCover.js';
+import { FrameCover, hostOf } from './FrameCover.js';
 import { useHeldCover } from './useHeldCover.js';
 import { useFlag } from '../../flags/store.js';
 import { canSubmitPrompt, useAgentStore } from '../../agent/store.js';
@@ -87,6 +87,11 @@ function shownInlineChat(
   const record = shownRecord(state);
   if (record?.anchor === 'node') return record.anchorId === id ? record : null;
   return focusedFrameId(state) === id ? record : null;
+}
+
+function attachmentClaim(entries: readonly ServerEntryState[], url: string): string | undefined {
+  const match = matchServerPort(entries, url);
+  return match === undefined ? undefined : JSON.stringify([match.entry.entryId, match.entry.ownership, match.entry.status, match.port]);
 }
 
 // The node box is the page's viewport box: the chrome hangs outside the flow, counter-scaled, since an in-flow bar resizes the page on every zoom step (ONL-1862).
@@ -193,19 +198,29 @@ export function FrameNode({
   // What the guest keeps across an idle release: both its picture and its recovery attempt survive one (ONL-3414).
   const acrossRelease = `${mountNonce}:${guestEpoch}`;
   const attachmentKey = JSON.stringify([mountUrl, attempt]);
-  const [blockedAttachment, setBlockedAttachment] = useState<{ key: string; entries: ReturnType<typeof useCanvasStore.getState>['serverEntries'] } | null>(null);
-  const serverEntries = useCanvasStore((state) => state.serverEntries);
+  const [blockedAttachment, setBlockedAttachment] = useState<{ key: string; claim: string | undefined; held: boolean } | null>(null);
+  const serverClaim = useCanvasStore((state) => blockedAttachment === null ? undefined : attachmentClaim(state.serverEntries, mountUrl));
+  const blockedPort = blockedAttachment === null ? null : localPort(mountUrl);
+  const serverPortHeld = useCanvasStore((state) => blockedPort !== null && state.blockedServerPorts?.includes(blockedPort) === true);
   const onAttachRefused = useCallback((reason: 'blocked' | 'unavailable') => {
-    if (reason === 'blocked') setBlockedAttachment({ key: attachmentKey, entries: useCanvasStore.getState().serverEntries });
+    if (reason === 'blocked') {
+      const state = useCanvasStore.getState();
+      const port = localPort(mountUrl);
+      setBlockedAttachment({ key: attachmentKey, claim: attachmentClaim(state.serverEntries, mountUrl), held: port !== null && state.blockedServerPorts?.includes(port) === true });
+    }
     useCanvasStore.getState().noteFrameLoad(id, { kind: 'attachment-refused' });
-  }, [attachmentKey, id]);
+  }, [attachmentKey, mountUrl, id]);
   useEffect(() => {
-    if (blockedAttachment === null || (blockedAttachment.key === attachmentKey && blockedAttachment.entries === serverEntries)) return;
+    if (blockedAttachment === null) return;
+    if (blockedAttachment.key === attachmentKey && blockedAttachment.claim === serverClaim && !(blockedAttachment.held && !serverPortHeld)) {
+      if (serverPortHeld && !blockedAttachment.held) setBlockedAttachment({ ...blockedAttachment, held: true });
+      return;
+    }
     setBlockedAttachment(null);
     useCanvasStore.getState().noteFrameLoad(id, { kind: 'restart' });
-  }, [blockedAttachment, attachmentKey, serverEntries, id]);
-  const serverCover = blockedAttachment?.key === attachmentKey && blockedAttachment.entries === serverEntries ? 'occupied' : data.serverCover;
-  const recoveryUrl = frameRecoveryUrl(data, serverEntries);
+  }, [blockedAttachment, attachmentKey, serverClaim, serverPortHeld, id]);
+  const serverCover = blockedAttachment?.key === attachmentKey && blockedAttachment.claim === serverClaim ? 'occupied' : data.serverCover;
+  const recoveryUrl = useCanvasStore((state) => frameRecoveryUrl(data, state.serverEntries));
   const effectiveHealth = serverCover !== undefined ? 'unreachable' : data.health;
   const startUnderWay = useStartUnderWay();
   const shownFacts = { ...frameShownFacts(data), cover: serverCover, serverStarting: data.serverStarting === true || startUnderWay !== null };
@@ -216,7 +231,10 @@ export function FrameNode({
   const isInPlace = useIsInPlace();
   const canAsk = useAgentStore(canSubmitPrompt) && !isInPlace;
   const pageCrashed = under.kind === 'crashed';
-  const recoveryTitle = t(pageCrashed ? 'frame.covers.pageCrashed.title' : serverCover === undefined ? 'frame.covers.nothing.title' : SERVER_COVER_TITLE[serverCover], { port: urlPort(recoveryUrl) });
+  const recoveryPort = localPort(recoveryUrl);
+  const recoveryTitle = !pageCrashed && serverCover === 'occupied' && recoveryPort === null
+    ? t('canvas.frameCover.hostTaken.title', { host: hostOf(recoveryUrl) })
+    : t(pageCrashed ? 'frame.covers.pageCrashed.title' : serverCover === undefined ? 'frame.covers.nothing.title' : SERVER_COVER_TITLE[serverCover], { port: String(recoveryPort ?? '') });
   const recoveryDetail = t(pageCrashed ? 'frame.covers.pageCrashed.body' : serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
   const recoveryAsk = useRecoveryAsk(id);
 
@@ -482,9 +500,11 @@ export function FrameNode({
           {serverCover !== undefined ? (
             /* No guest mounts under a cover: a `<webview>` keeps its last paint when its server dies, and aimed elsewhere it paints an error page or a stranger's app. */
             <Center style={{ position: 'absolute', inset: 0, overflow: 'hidden' }} data-testid="frame-server-cover">
-              {!coversOn && !older.recoverable && !older.isStarting && <Text justify="center" style={coverTextStyle(scale, 'var(--color-border)')}>
-                {t(SERVER_COVER_COPY[serverCover], { url: displayUrl(data.currentUrl) })}
-              </Text>}
+              {!coversOn && !older.recoverable && !older.isStarting && (
+                <Text justify="center" style={coverTextStyle(scale, 'var(--color-border)')}>
+                  {t(SERVER_COVER_COPY[serverCover], { url: displayUrl(data.currentUrl) })}
+                </Text>
+              )}
             </Center>
           ) : hasGuest && attachUrl !== undefined && (
             /* `src` changes only with the `key`, so a re-render never reloads the user's app; navigation goes through the element's API. */
@@ -764,12 +784,4 @@ export function FrameLoadingLabel({ scale = 1 }: { scale?: number }): React.JSX.
       </div>
     </Center>
   );
-}
-
-function urlPort(url: string): string {
-  try {
-    return new URL(url).port;
-  } catch {
-    return '';
-  }
 }

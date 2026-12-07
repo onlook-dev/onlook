@@ -26,6 +26,7 @@
   "projectSetup.preview.saving": "正在保存预览 URL…",
   "projectSetup.preview.saved": "预览 URL 已保存",
   "projectSetup.preview.invalid": "输入以 http:// 或 https:// 开头的完整 URL，且不含用户名或密码。",
+  "projectSetup.preview.conflict": "该预览地址已被占用。请选择其他 URL。",
   "projectSetup.preview.changed": "配置已更改。检查预览 URL 后重新保存。",
   "projectSetup.preview.unavailable": "无法保存预览 URL。再试一次。",
   "projectSetup.noCommand": "无需命令",

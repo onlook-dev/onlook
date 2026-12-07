@@ -7,7 +7,7 @@ import { FrameToolbar } from '../../canvas/frame/FrameToolbar.js';
 import type { FrameNodeData } from '../../canvas/model.js';
 import { SetupFailureCardView } from '../../canvas/SetupFailureCard.js';
 import type { SetupFailureCard } from '../../canvas/failureCentre.js';
-import { FrameCover, type CoverBand } from '../../canvas/frame/FrameCover.js';
+import { FrameCover, hostOf, type CoverBand } from '../../canvas/frame/FrameCover.js';
 import { FrameRecoverySurface } from '../../canvas/frame/FrameRecovery.js';
 import { t } from '@studio/i18n';
 import { shownOverFrame, type FrameShownFacts } from '@studio/events';
@@ -194,18 +194,20 @@ const RECOVERY_SIZES = [
   { id: 'tiny-short', title: 'Short, toolbar fallback', width: 98, height: 40 },
 ] as const;
 
-type RecoverySurface = 'cover-crash' | 'cover-nothing' | 'legacy';
+type RecoverySurface = 'cover-crash' | 'cover-nothing' | 'legacy' | 'legacy-named-host';
 type RecoveryStill = 'default' | 'hover' | 'focus' | 'disabled' | 'error' | 'unavailable' | 'failed' | 'pending';
 
 function RecoverySample({ surface, still, width, height }: { surface: RecoverySurface; still: RecoveryStill; width: number; height: number }): React.JSX.Element {
   const action = surface === 'cover-nothing' ? 'try-again' : 'restart';
-  const selector = surface === 'legacy' ? '.frame-failure-action button:last-child' : `[data-action="${action}"]`;
+  const legacy = surface === 'legacy' || surface === 'legacy-named-host';
+  const namedHost = surface === 'legacy-named-host';
+  const selector = legacy ? '.frame-failure-action button:last-child' : `[data-action="${action}"]`;
   const interaction = still === 'hover' || still === 'focus';
   return (
     <Focused selector={interaction ? selector : undefined} hover={still === 'hover'}>
       <div role="group" aria-label={`${surface}, ${still}`} data-recovery-still={still} style={{ position: 'relative', width, height, overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
-        {surface === 'legacy' ? (
-          <FrameRecoverySurface title={t('frame.covers.pageCrashed.title')} note={t('frame.covers.pageCrashed.body')} canAsk={still !== 'unavailable'} restarting={still === 'pending'} failed={still === 'failed'} onAsk={noop} onRestart={noop} />
+        {legacy ? (
+          <FrameRecoverySurface title={namedHost ? t('canvas.frameCover.hostTaken.title', { host: hostOf('https://app.example.test/design') }) : t('frame.covers.pageCrashed.title')} note={namedHost ? t('frame.cover.occupied', { url: 'app.example.test/design' }) : t('frame.covers.pageCrashed.body')} canAsk={still !== 'unavailable'} restarting={still === 'pending'} failed={still === 'failed'} onAsk={noop} onRestart={noop} />
         ) : (
           <FrameCover cover={surface === 'cover-crash' ? 'page-crashed' : 'nothing'} actions={surface === 'cover-crash' ? ['restart'] : ['try-again', 'ask-agent']} width={width} height={height} url={HOME} homeUrl={HOME} isAsking={still === 'disabled'} askFailed={still === 'error'} onAction={noop} />
         )}
@@ -214,11 +216,11 @@ function RecoverySample({ surface, still, width, height }: { surface: RecoverySu
   );
 }
 
-const recoveryStories = (['cover-crash', 'cover-nothing', 'legacy'] as const).flatMap((surface) => RECOVERY_SIZES.map(({ id, title, width, height }) => {
+const recoveryStories = (['cover-crash', 'cover-nothing', 'legacy', 'legacy-named-host'] as const).flatMap((surface) => RECOVERY_SIZES.map(({ id, title, width, height }) => {
   const storyId = `canvas-frame-recovery-${surface}-${id}`;
   const tiny = width < COMPACT_ACTION_MIN.width || height < COMPACT_ACTION_MIN.height;
   const stills: RecoveryStill[] = tiny ? ['default'] : ['default', 'hover', 'focus'];
-  if (surface === 'legacy') stills.push('unavailable', 'failed', 'pending');
+  if (surface === 'legacy' || surface === 'legacy-named-host') stills.push('unavailable', 'failed', 'pending');
   if (surface === 'cover-nothing' && width >= 360) stills.push('disabled', 'error');
   return {
     id: storyId,

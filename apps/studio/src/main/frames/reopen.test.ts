@@ -340,7 +340,7 @@ for (const lifecycle of [
             expect(listeners.get(port)?.cwd).toBe(sibling);
             expect(serverBookEntries(sibling)).toEqual(savedSibling);
             expect(projectEmissions()).toEqual([]);
-            expect(host.snapshotFor(project)).toEqual(unchangedProject);
+            expect(host.snapshotFor(project)).toEqual({ ...unchangedProject, blockedPorts: [port] });
             return;
           }
           finishStop();
@@ -398,7 +398,7 @@ for (const lifecycle of [
           expect(blocked).toEqual([homeUrl]);
           expect(serverBookEntries(sibling)).toEqual(refreshedSibling);
           expect(projectEmissions()).toEqual([]);
-          expect(host.snapshotFor(project)).toEqual(unchangedProject);
+          expect(host.snapshotFor(project)).toEqual({ ...unchangedProject, blockedPorts: [port] });
           return;
         }
         case 'dispose':

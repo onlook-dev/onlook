@@ -40,7 +40,7 @@ const domain = defineDomain<ServerBookFile>({
 });
 
 const removedProjects = new Set<string>();
-const livePortOwners = new Map<number, { projectKey: string; entryId: string; identity?: ListenerIdentity }>();
+const livePortOwners = new Map<number, { projectKey: string; entryId: string; identity?: ListenerIdentity; listenerFolder?: string }>();
 const measurementVersions = new Map<number, number>();
 
 export function capturePortMeasurement(port: number): () => boolean {
@@ -118,12 +118,32 @@ export function portHeldByOtherProject(worktreePath: string, url: string): boole
     const listenerFolder = canonicalPath(owner.identity.cwd);
     const related = (folder: string): boolean => {
       const projectFolder = canonicalPath(folder);
-      return isContainedIn(listenerFolder, projectFolder) || isContainedIn(projectFolder, listenerFolder);
+      return relatedFolders(listenerFolder, projectFolder);
     };
     if (related(worktreePath) || storedEntries(worktreePath).some((entry) => related(entry.folder))) return false;
   }
   const entry = domain.read().projects[owner.projectKey]?.[owner.entryId];
   return entry?.ports.some((claim) => claim.port === port && claim.measured === 'live') === true;
+}
+
+function relatedFolders(listenerFolder: string, projectFolder: string): boolean {
+  return isContainedIn(listenerFolder, projectFolder) || isContainedIn(projectFolder, listenerFolder);
+}
+
+export function blockedServerPorts(projectKey: string, entries: readonly ServerBookEntry[]): number[] | undefined {
+  let blocked: number[] | undefined;
+  for (const [port, owner] of livePortOwners) {
+    if (owner.projectKey === projectKey) continue;
+    const listenerFolder = owner.listenerFolder;
+    if (listenerFolder !== undefined && (
+      relatedFolders(listenerFolder, projectKey) || entries.some((entry) => relatedFolders(listenerFolder, entry.folder))
+    )) continue;
+    const entry = domain.read().projects[owner.projectKey]?.[owner.entryId];
+    if (entry?.ports.some((claim) => claim.port === port && claim.measured === 'live')) {
+      (blocked ??= []).push(port);
+    }
+  }
+  return blocked?.sort((left, right) => left - right);
 }
 
 export function entryForFolder(worktreePath: string, folder: string): ServerBookEntry | undefined {
@@ -205,7 +225,7 @@ export function recordPortMeasurement(
   port: number,
   measured: ServerPortMeasurement,
   listener?: PortListener,
-  observation?: { verified: boolean; current(): boolean; identity?: ListenerIdentity },
+  observation?: { verified: boolean; current(): boolean; identity?: ListenerIdentity; listenerFolder?: string },
 ): boolean {
   if (observation !== undefined && !observation.current()) return false;
   const projectKey = normalizePath(worktreePath);
@@ -227,9 +247,14 @@ export function recordPortMeasurement(
   }));
   if (measured === 'live') {
     if (observation?.verified === false) return false;
-    livePortOwners.set(port, { projectKey, entryId, ...(observation?.identity === undefined ? {} : { identity: observation.identity }) });
+    livePortOwners.set(port, {
+      projectKey,
+      entryId,
+      ...(observation?.identity === undefined ? {} : { identity: observation.identity }),
+      ...(observation?.listenerFolder === undefined ? {} : { listenerFolder: observation.listenerFolder }),
+    });
     advanceMeasurement(port);
-    return prior?.projectKey !== projectKey || prior.entryId !== entryId || prior.identity?.cwd !== observation?.identity?.cwd;
+    return prior?.projectKey !== projectKey || prior.entryId !== entryId || prior.identity?.cwd !== observation?.identity?.cwd || prior.listenerFolder !== observation?.listenerFolder;
   }
   if (prior?.projectKey === projectKey && prior.entryId === entryId) {
     advanceMeasurement(port);

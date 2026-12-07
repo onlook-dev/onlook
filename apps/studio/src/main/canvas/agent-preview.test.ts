@@ -3,8 +3,8 @@ import { mkdirSync } from 'node:fs';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { ServerAttribution } from '@studio/events';
 import { cleanupTempFixtures, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
-import { initializeProjectSetup, resetProjectSetupForTesting } from '../project-setup/service.js';
-import { emptyRecord, setupState, versionDefinition } from '../project-setup/state.js';
+import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
+import { setupState } from '../project-setup/state.js';
 import { createServerEntry, recordPortMeasurement, resetServerBookCache } from '../server/book.js';
 import { applyAgentCreateFrame, flushCanvas, frameShownOver, frameShowsPage, listAgentFrames, openCanvasForProject } from './index.js';
 import { noteFramesForTesting, resetFrameMirrorForTesting } from './mirror.js';
@@ -40,10 +40,10 @@ async function previewFrames(ownership: ServerAttribution) {
   const cwd = join(process.env['STUDIO_WORKSPACE_ROOT']!, 'project');
   mkdirSync(cwd, { recursive: true });
   await openCanvasForProject(cwd);
-  setupState.write(cwd, { ...emptyRecord(), saved: versionDefinition({
+  expect(projectSetupService().save(cwd, {
     prepare: '', install: { script: '', inputs: [], outputs: [] },
     servers: [{ id: 'web', cwd: '.', start: 'bun dev', port: 4317, previewUrl: 'https://web.localhost/design?theme=dark#canvas' }],
-  }) });
+  }, null).ok).toBe(true);
   const entry = createServerEntry(cwd, { folder: cwd, port: 4317, ownership });
   const urls = [
     'https://web.localhost/products?sort=new#details',
@@ -83,11 +83,11 @@ describe('main and the agent consume resolved preview ownership', () => {
   it('keeps another server’s live preview separate from a dead preview', async () => {
     const { cwd, entry, frames } = await previewFrames('agent-started');
     mkdirSync(join(cwd, 'other'));
-    const saved = setupState.read(cwd).saved!;
-    setupState.write(cwd, { ...emptyRecord(), saved: versionDefinition({
+    const saved = projectSetupService().read(cwd).saved!;
+    expect(projectSetupService().save(cwd, {
       ...saved.definition,
       servers: [...saved.definition.servers, { id: 'other', cwd: 'other', start: 'bun dev', port: 4318, previewUrl: 'https://other.localhost/' }],
-    }) });
+    }, saved.revision).ok).toBe(true);
     recordPortMeasurement(cwd, entry.id, 4317, 'live');
     recordPortMeasurement(cwd, entry.id, 4317, 'dead');
     const live = createServerEntry(cwd, { folder: join(cwd, 'other'), port: 4318, ownership: 'agent-started' });

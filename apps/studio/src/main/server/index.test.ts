@@ -119,29 +119,32 @@ describe('saved setup direct controls', () => {
     const world = makeWorld('resolved-preview-broadcasts');
     const proxy = join(world.root, 'proxy');
     mkdirSync(proxy);
-    writeFileSync(join(world.worktree, 'package.json'), JSON.stringify({ scripts: { dev: 'portless web vite' } }));
+    writeFileSync(join(world.worktree, 'package.json'), '{}');
     writeFileSync(join(proxy, 'proxy.port'), '443');
     writeFileSync(join(proxy, 'proxy.pid'), String(process.pid));
     writeFileSync(join(proxy, 'proxy.tls'), '1');
     writeFileSync(join(proxy, 'routes.json'), '[]');
-    const subscriptions: (() => void)[] = [];
+    const previewChanges: string[] = [];
     const service = createProjectSetupService({
       state: createSetupState(() => world.root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
       shell: () => undefined, report: async () => undefined,
-      previewChanged: (cwd) => item.host.refreshPreview(cwd),
-      watchPreviewInputs: (_cwd, changed) => { subscriptions.push(changed); return () => undefined; },
+      previewChanged: (cwd) => { previewChanges.push(cwd); item.host.refreshPreview(cwd); },
     });
     const machine: Machine = { listeners: new Map() };
     const item = makeHost(world, machine, { setup: service, delay: () => new Promise<void>(() => undefined) });
     try {
-      expect(service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 49000 }] }, null).ok).toBe(true);
+      expect(service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'portless web vite', port: 49000 }] }, null).ok).toBe(true);
       const captured = await service.run(world.worktree, { action: 'start' });
       expect(captured).toMatchObject({ ok: false, reason: t('projectSetup.failure.shellMissing') });
       const preview: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost/' };
       expect(service.read(world.worktree).previews?.['web']).toEqual(preview);
-      expect(subscriptions.length).toBeGreaterThan(0);
-      createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
+      expect(previewChanges).toEqual([realpathSync(world.worktree)]);
+      const entry = createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
+      recordPortMeasurement(world.worktree, entry.id, 49000, 'dead');
+      const beforeOpen = item.emitted.length;
       await item.host.openProject(world.worktree);
+      expect(item.emitted).toHaveLength(beforeOpen + 1);
+      expect(previewChanges).toEqual([realpathSync(world.worktree)]);
       const forbiddenAttempts: string[] = [];
       const projectPackage = join(realpathSync(world.worktree), 'package.json');
       const proxyRoot = `${realpathSync(proxy)}/`;
@@ -154,64 +157,114 @@ describe('saved setup direct controls', () => {
       try {
         const before = item.emitted.length;
         for (const live of [true, false, true]) {
+          const beforeRefresh = item.emitted.length;
           item.host.refreshPreview(world.worktree);
+          expect(item.emitted).toHaveLength(beforeRefresh + 1);
           expect(lastEntry(item.emitted)?.ports[0]?.preview).toEqual(preview);
           if (live) machine.listeners.set(49000, { pid: 30211, cwd: world.worktree });
           else machine.listeners.delete(49000);
-          const beforeMeasurement = item.emitted.length;
           await item.host.report(world.worktree, world.worktree, 49000);
-          expect(item.emitted.length).toBeGreaterThan(beforeMeasurement + 1);
           expect(serverBookEntries(world.worktree, service.resolvePreview)[0]!.ports[0]).toMatchObject({ measured: live ? 'live' : 'dead', preview });
           if (live) await waitFor(() => item.host.snapshotFor(world.worktree).entries[0]?.status === 'running', 'resolved preview measurement');
         }
         for (const state of item.emitted.slice(before)) expect(state.entries[0]?.ports[0]?.preview).toEqual(preview);
         expect(forbiddenAttempts).toEqual([]);
+        expect(previewChanges).toEqual([realpathSync(world.worktree)]);
       } finally { reader.mockRestore(); }
     } finally { item.host.dispose(); await service.dispose(); }
   });
 
-  it('does not emit extra preview book changes for phase-only updates in a plain multi-server npm project', async () => {
+  it('opens, saves and readies a plain multi-server npm project without preview reads, watchers or extra broadcasts', async () => {
     const world = makeWorld('plain-multi-server-phases');
     const api = join(world.worktree, 'api');
+    const proxy = join(world.root, 'proxy');
     mkdirSync(api);
+    mkdirSync(proxy);
     writeFileSync(join(world.worktree, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
     writeFileSync(join(api, 'package.json'), JSON.stringify({ scripts: { dev: 'vite --host' } }));
     const phases: ProjectSetupSnapshot['state'][] = [];
     const previewChanges: string[] = [];
-    const subscriptions: (() => void)[] = [];
+    const readyPorts: number[] = [];
+    const machine: Machine = { listeners: new Map() };
     const service = createProjectSetupService({
-      state: createSetupState(() => world.root), env: async () => ({}),
-      shell: () => undefined, report: async () => undefined,
+      state: createSetupState(() => world.root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
+      shell: () => '/bin/sh', report: async (_cwd, _folder, port) => { readyPorts.push(port); },
+      probe: async (port) => machine.listeners.has(port), identify: async (port) => machine.listeners.get(port),
       changed: (_cwd, snapshot) => phases.push(snapshot.state),
       previewChanged: (cwd) => { previewChanges.push(cwd); item.host.refreshPreview(cwd); },
-      watchPreviewInputs: (_cwd, changed) => { subscriptions.push(changed); return () => undefined; },
     });
-    const item = makeHost(world, { listeners: new Map() }, { setup: service });
+    const item = makeHost(world, machine, { setup: service, delay: () => new Promise<void>(() => undefined) });
+    const configurationPaths = new Set([world.worktree, api].flatMap((folder) => [
+      join(realpathSync(folder), 'package.json'), join(realpathSync(folder), 'portless.json'), join(realpathSync(folder), '.config', 'portless.json'),
+    ]));
+    const proxyRoot = `${realpathSync(proxy)}/`;
+    const previewReads: string[] = [];
+    const previewStats: string[] = [];
+    const originalRead = fs.readFileSync;
+    const reader = spyOn(fs, 'readFileSync').mockImplementation(((path, options) => {
+      if (configurationPaths.has(String(path)) || String(path).startsWith(proxyRoot)) previewReads.push(String(path));
+      return originalRead(path, options);
+    }) as typeof fs.readFileSync);
+    const originalStat = fs.statSync;
+    const stat = spyOn(fs, 'statSync').mockImplementation(((path, options) => {
+      if (configurationPaths.has(String(path)) || String(path).startsWith(proxyRoot)) previewStats.push(String(path));
+      return originalStat(path, options);
+    }) as typeof fs.statSync);
+    const watch = spyOn(fs, 'watch').mockImplementation(() => { throw new Error('Unexpected preview watcher'); });
+    const watchFile = spyOn(fs, 'watchFile').mockImplementation(() => { throw new Error('Unexpected preview file watcher'); });
+    const refresh = spyOn(service, 'refreshPreviews');
+    const expectNoPreviewWork = (baselineReads: string[] = []) => {
+      expect(previewReads).toEqual(baselineReads);
+      expect(previewStats).toEqual([]);
+      expect(watch).toHaveBeenCalledTimes(0);
+      expect(watchFile).toHaveBeenCalledTimes(0);
+      expect(previewChanges).toEqual([]);
+    };
     try {
-      createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
-      createServerEntry(world.worktree, { folder: api, port: 49001, ownership: 'agent-started' });
-      expect(service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [
+      for (const [folder, port] of [[world.worktree, 49000], [api, 49001]] as const) {
+        const entry = createServerEntry(world.worktree, { folder, port, ownership: 'agent-started' });
+        recordPortMeasurement(world.worktree, entry.id, port, 'dead');
+      }
+      const saved = service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [
         { id: 'web', cwd: '.', start: 'npm run dev', port: 49000 },
         { id: 'api', cwd: 'api', start: 'npm run dev', port: 49001 },
-      ] }, null).ok).toBe(true);
-      item.host.refreshPreview(world.worktree);
-      const before = [...item.emitted];
+      ] }, null);
+      expect(saved.ok).toBe(true);
+      expect(item.emitted).toHaveLength(0);
+      expectNoPreviewWork();
+      await item.host.openProject(world.worktree);
+      expect(refresh.mock.calls).toEqual([[world.worktree]]);
+      expect(item.emitted).toHaveLength(1);
+      expectNoPreviewWork();
+      const edited = service.save(world.worktree, saved.snapshot.saved!.definition, saved.snapshot.saved!.revision);
+      expect(edited.ok).toBe(true);
+      expect(item.emitted).toHaveLength(1);
+      expectNoPreviewWork();
+      machine.listeners.set(49000, { pid: 30231, cwd: world.worktree });
+      machine.listeners.set(49001, { pid: 30232, cwd: api });
       const started = await service.run(world.worktree, { action: 'start' });
-      expect(started).toMatchObject({ ok: false, reason: t('projectSetup.failure.shellMissing') });
-      expect((await service.run(world.worktree, { action: 'stop' })).ok).toBe(true);
+      expect(started).toMatchObject({ ok: true, snapshot: { state: 'running' } });
+      expect(started.snapshot.verified).toEqual(edited.snapshot.saved);
+      expect(readyPorts).toEqual([49000, 49001]);
       expect(phases).toContain('preparing');
-      expect(phases).toContain('failed');
-      expect(phases).toContain('stopping');
-      expect(phases).toContain('idle');
-      expect(subscriptions.length).toBeGreaterThan(0);
-      for (const changed of subscriptions) changed();
+      expect(phases).toContain('starting');
+      expect(phases).toContain('running');
       expect(service.read(world.worktree).previews).toBeUndefined();
       expect(item.host.snapshotFor(world.worktree).entries.flatMap((entry) => entry.ports.map((port) => port.preview))).toEqual([
         { kind: 'port', port: 49000 }, { kind: 'port', port: 49001 },
       ]);
-      expect(previewChanges).toEqual([]);
-      expect(item.emitted).toEqual(before);
-    } finally { item.host.dispose(); await service.dispose(); }
+      expect(item.emitted).toHaveLength(1);
+      expectNoPreviewWork([join(realpathSync(world.worktree), 'package.json'), join(realpathSync(api), 'package.json')]);
+    } finally {
+      reader.mockRestore();
+      stat.mockRestore();
+      watch.mockRestore();
+      watchFile.mockRestore();
+      refresh.mockRestore();
+      machine.listeners.clear();
+      item.host.dispose();
+      await service.dispose();
+    }
   });
 
   it('uses the same exact nested folder claim for the book and server following', async () => {
@@ -229,7 +282,7 @@ describe('saved setup direct controls', () => {
     try {
       await item.host.openProject(world.worktree);
       await item.host.report(world.worktree, folder, 49000);
-      await waitFor(() => followed.length > 0, 'nested preview following');
+      await waitFor(() => followed.length === 1, 'nested preview following');
       const preview = serverBookEntries(world.worktree, service.resolvePreview)[0]!.ports[0]!.preview;
       expect(preview).toEqual({ kind: 'manual', port: 49000, url: 'https://app.example.test/design?mode=dark' });
       expect(followed).toEqual([preview]);
@@ -605,7 +658,7 @@ describe('saved setup direct controls', () => {
         expect(runs).toEqual(selection === 'all' ? [{ cwd: world.worktree, action: 'stop' }]
           : selection === 'runtime' || selection === 'mixed' ? [{ cwd: world.worktree, action: 'stop', serverIds: ['web'] }] : []);
         const legacySelected = selection === 'all' || selection === 'mixed' || selection === 'legacy';
-        expect(signals.length > 0).toBe(legacySelected);
+        expect(signals).toEqual(legacySelected ? [30102, 30102] : []);
         expect(signals.every((pid) => pid === 30102)).toBe(true);
         expect(starters).toEqual(selection === 'all' || selection === 'mixed' || selection === 'starter' ? [world.worktree] : []);
       } finally { host.dispose(); }

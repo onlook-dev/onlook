@@ -73,7 +73,7 @@ function isStarting(cover: CoverState): boolean {
   return cover === 'agent-starting' || cover === 'studio-starting';
 }
 
-function hostOf(url: string): string {
+export function hostOf(url: string): string {
   try {
     return new URL(url).host;
   } catch {

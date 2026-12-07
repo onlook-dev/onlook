@@ -32,6 +32,7 @@ import {
   workspaceRoot,
 } from '../workspace/store.js';
 import {
+  blockedServerPorts,
   capturePortMeasurement,
   createServerEntry,
   discriminatePortReport,
@@ -87,10 +88,21 @@ interface PortReading {
   measured: Measured;
   verified: boolean;
   identity?: ListenerIdentity;
+  listenerFolder?: string;
   current(): boolean;
   listener?: PortListener;
   studioOwned?: boolean;
 }
+
+type MonitorReading = { current(): boolean } & (
+  | { phase: 'unmeasured' }
+  | {
+    phase: 'identified';
+    answer: ServerOwnership;
+    identity: ListenerIdentity | undefined;
+    listenerFolder: string | undefined;
+  }
+);
 
 export interface StarterControl {
   onExit?(listener: (cwd: string, port: number) => void): () => void;
@@ -159,7 +171,6 @@ export interface ServerHost {
 
 interface Seat {
   monitor: ServerMonitor;
-  /** Never `monitor.watch` directly: a stale `lastAnswer` labels a later silent port `stranger`. */
   watch: (port: number, workspaceTelemetry?: WorkspaceTelemetryProperties) => void;
   observers: Set<(state: ServerState) => void>;
 }
@@ -251,10 +262,13 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   function snapshotFor(worktreePath: string): ServerBookState {
     const seats = seatsFor(worktreePath);
     const entries = serverBookEntries(worktreePath, deps.setup?.resolvePreview);
+    const key = normalizePath(worktreePath);
+    const blockedPorts = blockedServerPorts(key, entries);
     return {
       entries: entries.map((entry) => toWire(entry, seats)),
       pending: pendingIfAny(worktreePath)?.current().status === 'starting',
-      ...(starterSpawns.has(normalizePath(worktreePath)) ? { starterSpawning: true } : {}),
+      ...(starterSpawns.has(key) ? { starterSpawning: true } : {}),
+      ...(blockedPorts === undefined ? {} : { blockedPorts }),
     };
   }
 
@@ -340,8 +354,13 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const answered = await probe(port);
     if (!answered) return { measured: 'dead', verified: false, current };
     const identity = await identify(port, { workspacePath: worktreePath }).catch((): undefined => undefined);
-    const ownership = verifiesFor(identity, folder);
-    if (ownership !== 'foreign') return { measured: 'live', verified: ownership === 'ours', current, ...(identity === undefined ? {} : { identity }) };
+    let listenerFolder: string | undefined;
+    const ownership = verifiesFor(identity, folder, (canonical) => { listenerFolder = canonical; });
+    if (ownership !== 'foreign') return {
+      measured: 'live', verified: ownership === 'ours', current,
+      ...(identity === undefined ? {} : { identity }),
+      ...(listenerFolder === undefined ? {} : { listenerFolder }),
+    };
     if (isContainerRuntime(identity?.command)) return { measured: 'stranger', listener: 'container', verified: false, current };
     return {
       measured: 'stranger',
@@ -360,25 +379,21 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const isStarterEntry = starterEntryTest(worktreePath);
     let watchedPort: number | undefined;
     let wasLive = false;
-    let lastAnswer: ServerOwnership | undefined;
-    let lastIdentity: ListenerIdentity | undefined;
-    let currentMeasurement = () => false;
+    let reading: MonitorReading = { phase: 'unmeasured', current: () => false };
     const monitor = new ServerMonitor({
       owned: () => (deps.starter?.onExit !== undefined && deps.starter.portFor(worktreePath) === watchedPort) ||
         (watchedPort !== undefined && deps.setup?.watchesPort?.(worktreePath, watchedPort) === true),
       ...(deps.timing === undefined ? {} : { timing: deps.timing }),
       ...(deps.delay === undefined ? {} : { delay: deps.delay }),
       probe: (port) => {
-        currentMeasurement = capturePortMeasurement(port);
-        lastAnswer = undefined;
-        lastIdentity = undefined;
+        reading = { phase: 'unmeasured', current: capturePortMeasurement(port) };
         return probe(port);
       },
       identify,
       adjudicate: (identity: ListenerIdentity | undefined) => {
-        const answer = verifiesFor(identity, entry.folder);
-        lastAnswer = answer;
-        lastIdentity = identity;
+        let listenerFolder: string | undefined;
+        const answer = verifiesFor(identity, entry.folder, (canonical) => { listenerFolder = canonical; });
+        reading = { phase: 'identified', answer, identity, listenerFolder, current: reading.current };
         if (answer === 'ours' && isStarterEntry(entry.folder)) {
           setServerEntryOwnership(worktreePath, entry.id, 'studio-started');
         } else if (answer === 'ours' && identity?.cwd !== undefined) {
@@ -390,18 +405,23 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         return answer;
       },
       emit: (state) => {
+        const identified = reading.phase === 'identified' ? reading : undefined;
         if (state.port !== undefined) watchedPort = state.port;
         if (state.status === 'running' && state.port !== undefined) {
-          recordMeasurement(worktreePath, entry.id, state.port, 'live', undefined, { verified: lastAnswer === 'ours', current: currentMeasurement, ...(lastIdentity === undefined ? {} : { identity: lastIdentity }) });
+          recordMeasurement(worktreePath, entry.id, state.port, 'live', undefined, {
+            verified: identified?.answer === 'ours', current: reading.current,
+            ...(identified?.identity === undefined ? {} : { identity: identified.identity }),
+            ...(identified?.listenerFolder === undefined ? {} : { listenerFolder: identified.listenerFolder }),
+          });
         } else if (state.status === 'stopped' && watchedPort !== undefined) {
-          const stranger = lastAnswer === 'foreign';
+          const stranger = identified?.answer === 'foreign';
           recordMeasurement(
             worktreePath,
             entry.id,
             watchedPort,
             stranger ? 'stranger' : 'dead',
-            stranger && isContainerRuntime(lastIdentity?.command) ? 'container' : undefined,
-            { verified: false, current: currentMeasurement },
+            stranger && isContainerRuntime(identified?.identity?.command) ? 'container' : undefined,
+            { verified: false, current: reading.current },
           );
         }
         portFollow.observed(state);
@@ -416,8 +436,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const seat: Seat = {
       monitor,
       watch: (port, workspaceTelemetry) => {
-        lastAnswer = undefined;
-        lastIdentity = undefined;
+        reading = { phase: 'unmeasured', current: () => false };
         watchedPort = port;
         wasLive = false;
         monitor.watch(port, workspaceTelemetry);
@@ -532,7 +551,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
     openProject: (worktreePath) =>
       chain(worktreePath, async () => {
-        deps.setup?.refreshPreviews?.(worktreePath, false);
+        deps.setup?.refreshPreviews?.(worktreePath);
         const existing = seatsFor(worktreePath);
         if (existing !== undefined) {
           activate(deps.selectedProject === undefined ? worktreePath : deps.selectedProject());
@@ -863,7 +882,7 @@ export function registerServerBook(options: { starter?: StarterControl } = {}): 
       ownsPort: (cwd, port) => projectSetupService().ownsPort(cwd, port),
       serverIdsForPorts: (cwd, ports) => projectSetupService().serverIdsForPorts(cwd, ports),
       resolvePreview: (cwd, port, folder) => projectSetupService().resolvePreview(cwd, port, folder),
-      refreshPreviews: (cwd, notify) => projectSetupService().refreshPreviews(cwd, notify),
+      refreshPreviews: (cwd) => projectSetupService().refreshPreviews(cwd),
     },
     emit: (worktreePath, state) => views.routeTo(worktreePath, IPC_EMIT.serverState, state),
     ...(options.starter === undefined ? {} : { starter: options.starter }),

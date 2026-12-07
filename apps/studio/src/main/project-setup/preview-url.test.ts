@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import { cleanupTempFixtures, makeDirWithFiles } from '@studio/fixtures';
 import type { PreviewClaim, ProjectSetupDefinition, VersionedProjectSetup } from '@studio/events';
-import { createPreviewResolver, previewStateDirectory } from './preview-url.js';
+import { createPreviewResolver, previewDetectionCandidate, previewStateDirectory } from './preview-url.js';
 
 afterAll(cleanupTempFixtures);
 
@@ -47,7 +47,11 @@ describe('Project Preview URL detection', () => {
       'portless web --no-worktree vite dev', 'portless web --app-port {{port}} vite dev', 'portless web --app-port=3000 vite dev',
       'portless run --name web --no-worktree vite dev', 'portless run --no-worktree --name=web vite dev',
       'portless run --name web --prefix "" vite dev', 'portless run --name web --prefix= vite dev',
-    ]) expect(resolver.resolve(root, savedSetup(server(start)), 3000, env, '.'), start).toEqual(detected());
+    ]) {
+      const saved = savedSetup(server(start));
+      expect(previewDetectionCandidate(saved.definition.servers[0]!), start).toBe(true);
+      expect(resolver.resolve(root, saved, 3000, env, '.'), start).toEqual(detected());
+    }
     const dotted = proxyEnv(root, { 'routes.json': routeJson(root, 'api.web.localhost') });
     expect(resolver.resolve(root, savedSetup(server('portless api.web vite')), 3000, dotted, '.')).toEqual(detected('http://api.web.localhost:8080/'));
   });
@@ -144,12 +148,12 @@ describe('Project Preview URL detection', () => {
     expect(resolver.resolve(root, saved, 3000, proxyEnv(outside), root)).toEqual(fallback());
   });
 
-  it('recaptures changed scripts, project configuration, proxy state and route records without a cache', () => {
-    const root = project({ dev: 'portless web vite' });
+  it('recaptures changed commands, project configuration, proxy state and route records without a cache', () => {
+    const root = project();
     const env = proxyEnv(root);
     const state = env.PORTLESS_STATE_DIR!;
     const resolver = createPreviewResolver();
-    const saved = savedSetup(server('npm run dev'));
+    const saved = savedSetup(server('portless web vite'));
     expect(resolver.resolve(root, saved, 3000, env, root)).toEqual(detected());
     writeFileSync(join(state, 'proxy.port'), '9090');
     expect(resolver.resolve(root, saved, 3000, env, root)).toEqual(detected('http://web.localhost:9090/'));
@@ -157,7 +161,7 @@ describe('Project Preview URL detection', () => {
     expect(resolver.resolve(root, saved, 3000, env, root)).toEqual(detected('https://web.localhost:9090/'));
     writeFileSync(join(state, 'proxy.tlds'), 'example.test\n');
     expect(resolver.resolve(root, saved, 3000, env, root)).toEqual(detected('https://web.example.test:9090/'));
-    writeFileSync(join(root, 'package.json'), JSON.stringify({ scripts: { dev: 'portless api vite' } }));
+    saved.definition.servers[0]!.start = 'portless api vite';
     writeFileSync(join(state, 'routes.json'), routeJson(root, 'api.example.test'));
     expect(resolver.resolve(root, saved, 3000, env, root)).toEqual(detected('https://api.example.test:9090/'));
     writeFileSync(join(root, 'portless.json'), '{}');
@@ -189,17 +193,6 @@ describe('Project Preview URL detection', () => {
     }
   });
 
-  it('resolves package script chains from the matched server folder', () => {
-    const root = project({ dev: 'portless other vite' }, {
-      'apps/web/package.json': JSON.stringify({ scripts: { dev: 'pnpm run preview', preview: 'yarn run local', local: 'bun run serve', serve: 'portless web vite dev' } }),
-    });
-    const env = proxyEnv(join(root, 'apps/web'));
-    const resolver = createPreviewResolver();
-    for (const start of ['npm run dev', 'pnpm run dev', 'yarn run dev', 'bun run dev', 'pnpm dev', 'yarn dev', 'bun dev']) {
-      expect(resolver.resolve(root, savedSetup({ cwd: 'apps/web', start }), 3000, env, 'apps/web'), start).toEqual(detected());
-    }
-  });
-
   it('does not infer the active proxy scheme, port or domain from a named command', () => {
     const root = project();
     const resolver = createPreviewResolver();
@@ -210,16 +203,6 @@ describe('Project Preview URL detection', () => {
       'portless run --name web --no-worktree vite dev', 'portless run --no-worktree --name=web vite dev',
       'portless run --name web --prefix "" vite dev', 'portless run --name web --prefix= vite dev',
     ]) expect(resolver.resolve(root, savedSetup(server(start)), 3000, {}, '.')).toEqual(fallback());
-  });
-
-  it('declines script chains without authoritative runtime proxy configuration', () => {
-    const root = project({ dev: 'portless other vite' }, {
-      'apps/web/package.json': JSON.stringify({ scripts: { dev: 'pnpm run preview', preview: 'yarn run local', local: 'bun run serve', serve: 'portless web vite dev' } }),
-    });
-    const resolver = createPreviewResolver();
-    for (const start of ['npm run dev', 'pnpm run dev', 'yarn run dev', 'bun run dev', 'pnpm dev', 'yarn dev', 'bun dev']) {
-      expect(resolver.resolve(root, savedSetup({ cwd: 'apps/web', start }), 3000, {}, 'apps/web'), start).toEqual(fallback());
-    }
   });
 
   it('declines project configuration rather than guessing the running daemon configuration', () => {
@@ -250,12 +233,12 @@ describe('Project Preview URL detection', () => {
     ]) expect(resolver.resolve(root, saved, 3000, env, '.')).toEqual(fallback());
   });
 
-  it('does not execute preparation, follow cycles, infer names or interpret shell expressions', () => {
-    const root = project({ cycle: 'npm run cycle', first: 'pnpm run second', second: 'bun run first' });
+  it('does not execute preparation, infer names or interpret shell expressions', () => {
+    const root = project();
     const resolver = createPreviewResolver();
     const env = proxyEnv(root);
     for (const start of [
-      'npm run cycle', 'npm run first', 'npm run absent', 'npm dev', 'npx portless web vite',
+      'npx portless web vite',
       'portless', 'portless web', 'portless run vite dev', 'portless run --name web vite dev',
       'PORTLESS_HTTPS=0 portless web vite', 'env PORTLESS_PORT=8080 portless web vite',
       'portless web vite && echo ok', 'portless web vite | cat', 'portless web vite &',
@@ -272,25 +255,49 @@ describe('Project Preview URL detection', () => {
   });
 
   it('returns plain port claims without reading files or inspecting the environment', () => {
+    const root = project({ dev: 'portless web vite', start: 'portless web vite' });
     const resolver = createPreviewResolver();
     const accessed: string[] = [];
     const env = new Proxy({}, { ownKeys() { accessed.push('keys'); throw new Error('Environment enumeration'); }, get() { accessed.push('value'); throw new Error('Environment read'); } });
     const reader = spyOn(fs, 'readFileSync').mockImplementation(() => { throw new Error('Unexpected file read'); });
     const realpath = spyOn(fs as { realpathSync(path: fs.PathLike): string }, 'realpathSync').mockImplementation(() => { throw new Error('Unexpected path read'); });
     const stat = spyOn(fs, 'statSync').mockImplementation(() => { throw new Error('Unexpected stat'); });
+    const watch = spyOn(fs, 'watch').mockImplementation(() => { throw new Error('Unexpected watch'); });
+    const watchFile = spyOn(fs, 'watchFile').mockImplementation(() => { throw new Error('Unexpected file watch'); });
+    const liveness = spyOn(process, 'kill').mockImplementation(() => { throw new Error('Unexpected liveness check'); });
     try {
-      for (const start of ['vite dev', 'node server.js', 'python server.py']) {
-        expect(resolver.resolve('/does-not-exist', savedSetup(server(start)), 3000, env, '.')).toEqual(fallback());
+      for (const start of [
+        'vite dev', 'node server.js', 'python server.py',
+        'npm run dev', 'npm run start', 'npm start', 'pnpm run dev', 'pnpm run start', 'pnpm dev', 'pnpm start',
+        'yarn run dev', 'yarn run start', 'yarn dev', 'yarn start', 'bun run dev', 'bun run start', 'bun dev', 'bun start',
+        'npm exec portless web vite', 'pnpm exec portless web vite', 'yarn portless web vite', 'bun x portless web vite',
+        'portless', 'portless web', 'portless run vite dev', 'portless proxy start',
+      ]) {
+        const saved = savedSetup(server(start));
+        expect(previewDetectionCandidate(saved.definition.servers[0]!), start).toBe(false);
+        expect(resolver.resolve(root, saved, 3000, env, '.'), start).toEqual(fallback());
+        expect(reader, start).toHaveBeenCalledTimes(0);
+        expect(realpath, start).toHaveBeenCalledTimes(0);
+        expect(stat, start).toHaveBeenCalledTimes(0);
+        expect(watch, start).toHaveBeenCalledTimes(0);
+        expect(watchFile, start).toHaveBeenCalledTimes(0);
+        expect(liveness, start).toHaveBeenCalledTimes(0);
       }
       expect(resolver.resolve('/does-not-exist', null, 3000, env, '.')).toEqual(fallback());
-      expect(reader).not.toHaveBeenCalled();
-      expect(realpath).not.toHaveBeenCalled();
-      expect(stat).not.toHaveBeenCalled();
+      expect(reader).toHaveBeenCalledTimes(0);
+      expect(realpath).toHaveBeenCalledTimes(0);
+      expect(stat).toHaveBeenCalledTimes(0);
+      expect(watch).toHaveBeenCalledTimes(0);
+      expect(watchFile).toHaveBeenCalledTimes(0);
+      expect(liveness).toHaveBeenCalledTimes(0);
       expect(accessed).toEqual([]);
     } finally {
       reader.mockRestore();
       realpath.mockRestore();
       stat.mockRestore();
+      watch.mockRestore();
+      watchFile.mockRestore();
+      liveness.mockRestore();
     }
   });
 });
@@ -331,10 +338,12 @@ describe('Project Preview URL identity and manual claims', () => {
   it('does not read package or proxy configuration to honor an explicit URL', () => {
     const root = project();
     const resolver = createPreviewResolver();
-    const saved = savedSetup({ ...server('unknown'), previewUrl: 'http://web.test:8080/route' });
+    const saved = savedSetup({ ...server('portless web vite'), previewUrl: 'http://web.test:8080/route' });
     const reader = spyOn(fs, 'readFileSync').mockImplementation(() => { throw new Error('Unexpected file read'); });
     try {
+      expect(previewDetectionCandidate(saved.definition.servers[0]!)).toBe(false);
       expect(resolver.resolve(root, saved, 3000, undefined, '.')).toEqual(manual('http://web.test:8080/route'));
+      expect(reader).toHaveBeenCalledTimes(0);
     } finally {
       reader.mockRestore();
     }

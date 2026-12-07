@@ -1,5 +1,7 @@
-import { expect, it } from 'bun:test';
-import { normalizeDevUrl, type ArtifactNode, type BrowserNode, type CanvasDoc, type CanvasNode } from '@studio/events';
+import { expect, it, spyOn } from 'bun:test';
+import { localPort, normalizeDevUrl, urlOrigin, type ArtifactNode, type BrowserNode, type CanvasDoc, type CanvasNode } from '@studio/events';
+import * as serverBook from '../server/book.js';
+import { views } from '../tabs/views.js';
 import { createFrameBindings, frameBindings } from './bindings.js';
 import { createFrameAttachHandler } from '../canvas/frame-attach.js';
 import { createImageTargetResolver } from '../canvas/image-target.js';
@@ -244,6 +246,43 @@ it('uses the current host without attributing an old binding to its new owner', 
   test.foreign.add(guardedUrl);
   expect(test.bindings.allowsNavigation(guest, guardedUrl)).toBe(false);
   expect(test.blocked).toEqual([{ ownerId: 8, nodeId: undefined, url: guardedUrl }]);
+});
+
+it.each(['https://preview.example.test/design', 'https://app.localhost/design'])('skips cross-project scans for unclaimed bindings but guards %s and loopback', (claimedUrl) => {
+  const cwd = '/frame-bindings-project';
+  const owner = { id: 70_027 } as Electron.WebContents;
+  const guest = nativeGuest(owner, 70_028, {} as Electron.Session);
+  const node = browser('project-frame');
+  const workspace = spyOn(views, 'workspaceOf').mockReturnValue(cwd);
+  const ownsPage = spyOn(serverBook, 'projectOwnsPage').mockImplementation((_cwd, url) => localPort(url) !== null || urlOrigin(url) === urlOrigin(claimedUrl));
+  const crossProject = spyOn(serverBook, 'portHeldByOtherProject').mockReturnValue(true);
+  try {
+    for (const url of [browserUrl, 'https://unclaimed.example.test/design', 'https://web.localhost:4700/menu', artifactUrl('pages/index.html')]) {
+      expect(frameBindings.issue(owner, 'doc', node, url)).toStartWith('about:blank#studio-frame-attach=');
+      expect(frameBindings.prepare(owner, {}, { src: url })).toBe(true);
+      expect(frameBindings.allowsNavigation(guest, url)).toBe(true);
+    }
+    expect(crossProject).toHaveBeenCalledTimes(0);
+    for (const url of [claimedUrl, guardedUrl, 'https://127.0.0.1/', 'http://[::1]:5173/', 'http://0.0.0.0:5173/']) {
+      expect(frameBindings.issue(owner, 'doc', node, url)).toBeUndefined();
+      expect(frameBindings.prepare(owner, {}, { src: url })).toBe(false);
+      expect(frameBindings.allowsNavigation(guest, url)).toBe(false);
+      expect(crossProject).toHaveBeenLastCalledWith(cwd, url);
+    }
+    expect(crossProject).toHaveBeenCalledTimes(15);
+    crossProject.mockReturnValue(false);
+    for (const url of [claimedUrl, guardedUrl]) {
+      expect(frameBindings.issue(owner, 'doc', node, url)).toStartWith('about:blank#studio-frame-attach=');
+      expect(frameBindings.prepare(owner, {}, { src: url })).toBe(true);
+      expect(frameBindings.allowsNavigation(guest, url)).toBe(true);
+    }
+    expect(crossProject).toHaveBeenCalledTimes(21);
+  } finally {
+    frameBindings.forget(owner);
+    crossProject.mockRestore();
+    ownsPage.mockRestore();
+    workspace.mockRestore();
+  }
 });
 
 it('denies loopback for an unknown workspace without affecting remote or artifact loads', () => {
