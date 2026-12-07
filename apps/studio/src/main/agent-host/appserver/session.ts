@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { AppServerTurnLifecycle } from './turn-lifecycle.js';
+import { NotificationQueue } from './notification-queue.js';
 import { codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
 import { ConnectorSignIn } from '../connector-sign-in.js';
 import { recordConnectorActivity } from '../connector-telemetry.js';
@@ -163,6 +164,7 @@ function prepareTurnInput(
 }
 
 export class AppServerSession implements AgentBackend {
+  private readonly notifications = new NotificationQueue((error) => logger.warn('Provider notification failed', { error }));
   readonly id = `a${Date.now().toString(36)}`;
   readonly harness = 'appserver' as const;
   readonly cwd: string;
@@ -621,6 +623,7 @@ export class AppServerSession implements AgentBackend {
   async close(): Promise<void> {
     if (this.closed) return;
     this.lifecycle.dispatch({ type: 'close' });
+    this.notifications.close();
     this.cancelRunningTools();
     // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
     this.toolCancels.abort();
@@ -934,7 +937,7 @@ export class AppServerSession implements AgentBackend {
     }
 
     const handlers: TransportHandlers = {
-      onFrame: async (_raw, frame) => {
+      onFrame: (_raw, frame) => {
         // Not the exited phase: `exit` can beat the last of stdout, and those rows are the
         // agent's last words before the crash (ONL-3104).
         if (this.closed) return;
@@ -972,10 +975,6 @@ export class AppServerSession implements AgentBackend {
           }
         }
         if (frame.method === 'turn/completed') {
-          const owner = this.log.turnId;
-          const finishing = this.log.finishFileChanges();
-          if (finishing !== undefined) await finishing;
-          if (this.closed || this.log.turnId !== owner) return;
           const turn = (frame.params as { turn?: { status?: string; error?: unknown } } | undefined)
             ?.turn;
           if (turn?.status !== 'completed') {
@@ -1059,6 +1058,24 @@ export class AppServerSession implements AgentBackend {
         this.opts.onExited?.();
       },
     };
+    const onFrame = handlers.onFrame!;
+    handlers.onFrame = (raw, frame, kind) => {
+      if (kind !== 'notification') return onFrame(raw, frame, kind);
+      return this.notifications.enqueue(() => {
+        if (this.closed) return;
+        if (frame.method !== 'turn/completed') return onFrame(raw, frame, kind);
+        const providerTurn = obj(obj(frame.params)?.['turn'])?.['id'];
+        if (typeof providerTurn === 'string' && this.turnId !== undefined && providerTurn !== this.turnId) return;
+        const owner = this.log.turnId;
+        const finishing = this.log.finishFileChanges();
+        if (finishing === undefined) return onFrame(raw, frame, kind);
+        return finishing.then(() => {
+          if (!this.closed && this.log.turnId === owner) onFrame(raw, frame, kind);
+        });
+      });
+    };
+    const onExit = handlers.onExit!;
+    handlers.onExit = (code, signal) => this.notifications.enqueue(() => onExit(code, signal));
     // No `codexHome`: a scratch one strips the user's auth, config.toml, MCP servers and skills.
     const spawn = async (): Promise<SpawnOptions> => ({ bin: resolved.bin, cwd: this.cwd, config, env: await userEnv() });
     this.transport =
@@ -1375,6 +1392,7 @@ export class AppServerSession implements AgentBackend {
       await this.log.prepareFileChanges();
       if (this.closed || seq !== this.runSeq || this.interruptPending) {
         ending = 'interrupted';
+        this.discardPrompt(queuedMessageId);
         return;
       }
       this.log.dispatchFileChanges();

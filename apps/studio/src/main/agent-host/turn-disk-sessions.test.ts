@@ -135,6 +135,7 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
   let startTool: () => Promise<void>;
   let endTool: (outcome: Outcome) => Promise<void>;
   let complete: (outcome: Outcome) => Promise<void>;
+  let notify = async (_method: string, _params: unknown): Promise<void> => {};
   let stop = () => {};
   if (provider === 'claude') {
     const sdk = fakeSdk(onDispatch);
@@ -157,6 +158,7 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
       const value = { method, params };
       await handlers.onFrame?.(JSON.stringify(value), value, 'notification');
     };
+    notify = frame;
     const transport: SessionTransport = {
       request: async (method, params) => {
         if (method === 'thread/start') return { thread: { id: 'disk-thread' } };
@@ -183,7 +185,7 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
     complete = (outcome) => frame('turn/completed', { turn: { id: 'disk-turn', status: outcome, ...(outcome === 'failed' ? { error: { message: 'Fixture command failed.' } } : {}) } });
   }
   cleanups.push(async () => { await session.close(); stop(); });
-  return { session, events, summaries, dispatched, ended, dispatchBaselines, dispatchPayloads, get dispatches() { return dispatches; }, cwd: repo.path, startTool, endTool, complete };
+  return { session, events, summaries, dispatched, ended, dispatchBaselines, dispatchPayloads, get dispatches() { return dispatches; }, cwd: repo.path, startTool, endTool, complete, notify };
 }
 
 function writeFromShell(cwd: string, outcome: Outcome) {
@@ -206,10 +208,36 @@ for (const provider of ['claude', 'appserver'] as const) {
       snapshots.prepared.resolve();
       await harness.ended.promise;
       expect(harness.dispatches).toBe(0);
+      if (provider === 'appserver') expect(harness.events).toContainEqual(expect.objectContaining({ type: 'message.delivery', outcome: 'discarded' }));
       expect(harness.session.prompt('Replace the canceled prompt.')).toBe(true);
       await harness.dispatched.promise;
       expect(harness.dispatches).toBe(1);
       expect(JSON.stringify(harness.dispatchPayloads[0])).toContain('Replace the canceled prompt.');
+    });
+
+    if (provider === 'appserver') it('keeps wire-ordered continuation turns separate while the previous snapshot finishes', async () => {
+      const snapshots = holdSnapshots();
+      const harness = makeSession(provider, () => snapshots.baselineReady);
+      harness.session.open();
+      harness.session.prompt('Update the fixture page and theme.');
+      await snapshots.preparing.promise;
+      snapshots.prepared.resolve();
+      await harness.dispatched.promise;
+      await harness.startTool();
+      writeFromShell(harness.cwd, 'completed');
+      await harness.endTool('completed');
+      const completion = harness.complete('completed');
+      await snapshots.finishing.promise;
+      const continuation = harness.notify('turn/started', { turn: { id: 'next-provider-turn' } });
+      expect(harness.events.filter((event) => event.type === 'turn.started')).toHaveLength(1);
+      snapshots.finished.resolve();
+      await Promise.all([completion, continuation]);
+      writeFileSync(join(harness.cwd, 'next.txt'), 'next turn\n');
+      await harness.notify('turn/completed', { turn: { id: 'next-provider-turn', status: 'completed' } });
+      expect(harness.events.filter((event) => event.type === 'turn.started').map((event) => event.turnId)).toEqual(['t1', 't2']);
+      expect(harness.events.filter((event) => event.type === 'turn.ended').map((event) => [event.turnId, event.filesChanged])).toEqual([['t1', 2], ['t2', 1]]);
+      expect(harness.summaries.map((summary) => summary.filesChanged)).toEqual([2, 1]);
+      expect(foldSessionState(harness.events).touchedFiles.map((file) => file.path)).toEqual(['next.txt']);
     });
 
     for (const outcome of ['completed', 'failed', 'interrupted'] as const) {
