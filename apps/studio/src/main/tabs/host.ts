@@ -137,6 +137,7 @@ export class TabHost {
   }
 
   activeContents(): WebContents | undefined {
+    if (this.pieces.previews.activeId !== undefined) return undefined;
     return this.pieces.book.activeContents();
   }
 
@@ -153,6 +154,7 @@ export class TabHost {
   }
 
   reload(id: string): void {
+    if (this.pieces.previews.reload(id)) return;
     this.pieces.views.reload(id);
   }
 
@@ -163,6 +165,7 @@ export class TabHost {
   }
 
   beginQuit(): void {
+    this.pieces.previews.dispose();
     this.pieces.presentation.cancelRestoration();
     this.pieces.window.beginQuit();
     this.pieces.presentation.clearPresentDeadline();
@@ -170,6 +173,8 @@ export class TabHost {
   }
 
   activate(id: string, method: TabSelectMethod = 'click', tookSpare = false): void {
+    if (this.pieces.previews.select(id)) return;
+    this.pieces.previews.hide();
     this.pieces.activation.activate(id, method, tookSpare);
   }
 
@@ -248,10 +253,13 @@ export class TabHost {
   }
 
   closeActive(): void {
+    const preview = this.pieces.previews.activeId;
+    if (preview !== undefined) { this.pieces.previews.close(preview); return; }
     this.pieces.closer.closeActive();
   }
 
   requestClose(id: string, method: TabCloseMethod = 'close_button'): Promise<boolean> {
+    if (this.pieces.previews.close(id)) return Promise.resolve(true);
     return this.pieces.closer.requestClose(id, method);
   }
 
@@ -331,7 +339,7 @@ export class TabHost {
     if (!this.window.isFocused()) return false;
     if ('windowId' in source) {
       if (source.windowId !== this.window.id) return false;
-    } else if (source.viewId !== this.chromeContents.id && source.viewId !== this.activeContents()?.id) {
+    } else if (source.viewId !== this.chromeContents.id && source.viewId !== this.activeContents()?.id && !this.pieces.previews.owns(source.viewId)) {
       return false;
     }
     if (command.kind === 'new') {
@@ -340,8 +348,9 @@ export class TabHost {
     } else if (command.kind === 'reopen') {
       this.reopenClosed();
     } else {
-      const id = tabTarget(this.state().tabs, this.pieces.book.selectedId, command);
-      if (id === undefined || id === this.pieces.book.selectedId) return true;
+      const activeId = this.state().activeId;
+      const id = tabTarget(this.state().tabs, activeId, command);
+      if (id === undefined || id === activeId) return true;
       this.activate(id, command.kind === 'jump' ? 'hotkey_jump' : 'hotkey_cycle');
       this.pieces.chordHint.noteSwap();
     }

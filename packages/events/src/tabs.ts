@@ -12,7 +12,7 @@ export interface TabSummary {
   /** `done` is cleared by the host on activation; `waiting` is a condition and outlives being looked at (ONL-2364). */
   status?: TabStatus;
   workspacePath?: string;
-  purpose: 'projects' | 'project';
+  purpose: 'projects' | 'project' | 'preview';
   health?: 'gone' | 'failed';
   recovery?: 'retrying' | 'failed';
 }

@@ -1116,6 +1116,8 @@ export interface TelemetryEventMap {
   app_resources_sampled: AppResourcesSample;
 
   /** Window → Task Manager opened its window, or brought it forward (ONL-3112). */
+  preview_opened: Record<string, never>;
+  preview_window_changed: { placement: 'tab' | 'window' };
   task_manager_opened: { open_tabs: number; was_open: boolean };
 
   /** The Task Manager window closed: how long it was open, what the person did in it, and which group held the most CPU and memory at its last reading (ONL-3112). */

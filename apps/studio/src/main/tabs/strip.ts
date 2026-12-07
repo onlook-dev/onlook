@@ -28,6 +28,7 @@ import { visibleWorktree } from './visible.js';
 
 /** The facts about the strip that live with other pieces. */
 export interface TabStripFacts {
+  previewState?(state: TabsState): TabsState;
   chrome(): ChromeSlotsPush | undefined;
   isCreatingDraft(): boolean;
   reservedOpenCount(): number;
@@ -79,7 +80,8 @@ export class TabStrip {
       ...(this.facts.canGoBack() ? { canGoBack: true as const } : {}),
       ...(this.facts.canGoForward() ? { canGoForward: true as const } : {}),
     };
-    return selectedId === undefined ? base : { ...base, activeId: selectedId };
+    const state = selectedId === undefined ? base : { ...base, activeId: selectedId };
+    return this.facts.previewState?.(state) ?? state;
   }
 
   previewOf(tabId: string): TabPreview {

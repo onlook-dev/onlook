@@ -10,6 +10,9 @@ import { Divider } from '@astryxdesign/core/Divider';
 import { ShimmerText } from '@studio/chat-ui';
 import { Submenu } from '../../menu/Submenu.jsx';
 import { t } from '@studio/i18n';
+import { useFlag } from '../../flags/store.js';
+import { studio } from '../../bridge.js';
+import { ignoreRefusal } from '../../refusal.js';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
 import { shortcutGlyph } from '../../shortcuts/glyphs.js';
 import { displayUrl, normalizeDevUrl } from '@studio/events';
@@ -24,6 +27,7 @@ import {
   OpenExternalIcon,
   PlusIcon,
   ReloadIcon,
+  PlayGlyph,
 } from '../../icons/glyphs.js';
 import '../canvas.css';
 
@@ -95,6 +99,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   const duplicateFrame = useCanvasStore((state) => state.duplicateFrame);
   const openInNewFrame = useCanvasStore((state) => state.openInNewFrame);
   const beginRename = useCanvasStore((state) => state.beginRename);
+  const previewEnabled = useFlag('preview-window');
 
   const [edit, setEdit] = useState<AddressEdit>(RESTING);
   const [isPointerOver, setIsPointerOver] = useState(false);
@@ -151,6 +156,13 @@ export const FrameToolbar = memo(function FrameToolbar({
 
   function openExternal(): void {
     window.open(data.currentUrl, '_blank');
+  }
+
+  function openPreview(): void {
+    withWebview(view => {
+      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: restingText || data.title || displayUrl(data.currentUrl) })
+        .catch(ignoreRefusal('frame', 'openPreview'));
+    });
   }
 
   return (
@@ -342,6 +354,9 @@ export const FrameToolbar = memo(function FrameToolbar({
 
       {!compact && (
         <HStack className="nodrag" justify="end" style={{ flex: '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
+          {previewEnabled && <IconButton label={t('frame.preview.title')} tooltip={t('frame.preview.title')} variant="ghost" size="sm"
+            className="frame-nav-control" style={NAV_CONTROL} data-testid="frame-preview"
+            icon={<Icon icon={PlayGlyph} size="sm" />} onClick={openPreview} />}
           <DropdownMenu
             hasChevron={false}
             style={MENU_SURFACE}
@@ -383,6 +398,7 @@ export const FrameToolbar = memo(function FrameToolbar({
             />
             <Divider isFullBleed />
             <DropdownMenuItem label={t('frame.menu.openExternal')} onClick={openExternal} />
+            {previewEnabled && <DropdownMenuItem label={t('frame.preview.title')} onClick={openPreview} />}
             <Submenu
               label={t('frame.menu.devtools.group')}
               isParentOpen={isMenuOpen}

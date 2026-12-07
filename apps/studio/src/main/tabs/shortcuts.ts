@@ -22,7 +22,7 @@ export function tabTarget(
   activeId: string | undefined,
   command: Extract<TabCommand, { kind: 'jump' | 'cycle' }>,
 ): string | undefined {
-  const projects = tabs.filter((tab) => tab.purpose === 'project');
+  const projects = tabs.filter((tab) => tab.purpose !== 'projects');
   const index = command.kind === 'jump'
     ? command.number - 1
     : (projects.findIndex((tab) => tab.id === activeId) + 1) % projects.length;

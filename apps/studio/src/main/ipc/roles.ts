@@ -1,4 +1,13 @@
 const chromeSenders = new WeakSet<object>();
+const previewSenders = new WeakSet<object>();
+
+export function registerPreviewSender(sender: object): void {
+  previewSenders.add(sender);
+}
+
+export function isPreviewSender(sender: object): boolean {
+  return previewSenders.has(sender);
+}
 
 export function registerStudioChromeSender(sender: object): void {
   chromeSenders.add(sender);

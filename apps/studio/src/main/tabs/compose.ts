@@ -9,6 +9,8 @@ import { TabCloser } from './closer.js';
 import { TabOpener } from './opener.js';
 import { TabNavigation } from './navigation.js';
 import { TabPresence } from './presence.js';
+import { composePreviews } from './preview.js';
+import type { PreviewTabs } from './preview-state.js';
 import { TabPresentation } from './presentation.js';
 import { ProjectOpens } from './project-opens.js';
 import { send } from './send.js';
@@ -19,6 +21,7 @@ import { TabViewPool } from './view-pool.js';
 import type { TabWindow, TabWindowEvents } from './window.js';
 
 export interface TabPieces {
+  readonly previews: PreviewTabs;
   readonly book: TabBook;
   readonly window: TabWindow;
   readonly views: TabViewPool;
@@ -51,11 +54,16 @@ export interface TabSeams {
 export function composeTabs(seams: TabSeams): TabPieces {
   const navigation = new TabNavigation();
   const tabsChanged = (): void => {
+    pieces.previews.reconcile(pieces.book.tabIds);
     navigation.tabShown(pieces.book.selectedId, pieces.book.tabIds);
     pieces.views.presentRecovery();
     pieces.strip.broadcast();
   };
-  const activate = (id: string, method: TabSelectMethod, tookSpare?: boolean): void => pieces.activation.activate(id, method, tookSpare);
+  const activate = (id: string, method: TabSelectMethod, tookSpare?: boolean): void => {
+    if (pieces.previews.select(id)) return;
+    pieces.previews.hide();
+    pieces.activation.activate(id, method, tookSpare);
+  };
 
   const book = new TabBook(seams.saved);
   const window = seams.window({
@@ -70,9 +78,11 @@ export function composeTabs(seams: TabSeams): TabPieces {
     laidOut: (body) => {
       pieces.views.resize(body);
       pieces.presentation.viewsResized();
+      pieces.previews.layout();
     },
     flushDrafts: () => flushComposerDrafts(),
     closed: () => {
+      pieces.previews.dispose();
       pieces.presentation.clearPresentDeadline();
       // A closed window has no screen to uncover onto, and `uncover` would reach a destroyed view.
       pieces.presentation.dropCover();
@@ -90,7 +100,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     tabsChanged,
   });
   const presentation = new TabPresentation(book, window, views, tabsChanged);
-  const presence = new TabPresence(book, window, () => serverHost()?.refreshVisibility());
+  const presence = new TabPresence(book, window, () => serverHost()?.refreshVisibility(), () => pieces.previews.activeId !== undefined);
   const activation = new TabActivation(book, window, views, presentation, presence, {
     followSettingsRequest: (leavingId) => pieces.settingsRequest.follow(leavingId),
     tabsChanged,
@@ -116,6 +126,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
     tabsChanged,
   });
   const strip = new TabStrip(book, views, {
+    previewState: (state) => pieces.previews.decorate(state),
     chrome: () => pieces.presentation.chromeForSelection(),
     isCreatingDraft: () => pieces.opens.draftCreating,
     reservedOpenCount: () => pieces.opens.reservedOpenCount,
@@ -129,6 +140,7 @@ export function composeTabs(seams: TabSeams): TabPieces {
   });
   const chordHint = new ChordHint((isHeld) => send(window.chromeContents, IPC_EMIT.chromeChordHint, { isHeld }));
 
-  const pieces: TabPieces = { book, window, views, presentation, presence, activation, opens, closer, opener, strip, settingsRequest, chordHint, navigation };
+  const previews = composePreviews(window, book, () => activation.cancelWake(), () => { presence.pushOnScreen(); strip.broadcast(); });
+  const pieces: TabPieces = { book, window, views, presentation, presence, activation, opens, closer, opener, strip, settingsRequest, chordHint, navigation, previews };
   return pieces;
 }

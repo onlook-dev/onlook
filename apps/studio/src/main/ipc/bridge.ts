@@ -16,7 +16,7 @@ import {
 } from '@studio/events';
 import { everyRenderer } from '../window/host.js';
 import { requireStudioTabSender } from '../tabs/sender.js';
-import { isStudioChromeSender, isTaskManagerSender } from './roles.js';
+import { isStudioChromeSender, isTaskManagerSender, isPreviewSender } from './roles.js';
 import { claimsOwnProject, senderProject, type SenderProject } from './project-scope.js';
 
 const invokes: Record<string, InvokeRow> = CHANNELS.invoke;
@@ -26,6 +26,10 @@ const rows = new Map<string, InvokeRow | SendRow>(
 );
 
 function senderRole(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): ViewRole {
+  if (isPreviewSender(event.sender)) {
+    if (event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame) throw new Error('Onlook IPC is not available to this view');
+    return 'preview';
+  }
   if (!isTaskManagerSender(event.sender)) {
     requireStudioTabSender(event, everyRenderer());
     return isStudioChromeSender(event.sender) ? 'chrome' : 'tab';

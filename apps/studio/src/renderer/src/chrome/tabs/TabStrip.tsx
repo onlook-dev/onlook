@@ -44,6 +44,7 @@ export interface TabStripProps {
   onReopen?: () => void;
   onRename: (id: string, name: string) => void;
   onReload?: (id: string) => void;
+  onPreviewMenu?: (id: string) => void;
   /** Still-life overrides: a gallery cannot hover or double-click. */
   hoveredTabId?: string;
   editingTabId?: string;
@@ -176,6 +177,7 @@ export function TabStrip({
   onDragActive,
   onTabTooltipOpenChange,
   onPreview,
+  onPreviewMenu,
   testId = 'tab-strip',
   isWindowFocused = true,
 }: TabStripProps): React.JSX.Element {
@@ -188,7 +190,7 @@ export function TabStrip({
   /** The tab last pressed keeps its card down until the pointer leaves it. */
   const [pressedId, setPressedId] = useState<string | undefined>(undefined);
   const [ownEditingId, setOwnEditingId] = useState<string | undefined>(undefined);
-  const isAtLimit = tabs.length >= MAX_PROJECT_TABS;
+  const isAtLimit = tabs.filter(tab => tab.purpose !== 'preview').length >= MAX_PROJECT_TABS;
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const rowRef = useRef<HTMLDivElement>(null);
 
@@ -367,7 +369,7 @@ export function TabStrip({
             isEditing={tab.id === editingId}
             dragOffset={drag.draggingId === tab.id ? drag.offset : 0}
             isDragging={drag.draggingId === tab.id}
-            onDragBegin={(event) => {
+            onDragBegin={tab.purpose === 'preview' ? undefined : (event) => {
               setPressedId(tab.id);
               begin(tab.id, event);
             }}
@@ -378,7 +380,8 @@ export function TabStrip({
             }}
             onClose={() => onClose(tab.id)}
             onReload={() => onReload?.(tab.id)}
-            onBeginRename={() => setOwnEditingId(tab.id)}
+            onBeginRename={() => { if (tab.purpose !== 'preview') setOwnEditingId(tab.id); }}
+            {...(tab.purpose === 'preview' && onPreviewMenu !== undefined ? { onContextMenu: () => onPreviewMenu(tab.id) } : {})}
             onCommitRename={(name) => {
               setOwnEditingId(undefined);
               onRename(tab.id, name);

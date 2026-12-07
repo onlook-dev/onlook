@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { FrameToolbar } from './FrameToolbar.js';
 import { useCanvasStore } from '../store.js';
 import type { FrameNodeData } from '../model.js';
+import { seedFlags } from '../../flags/store.js';
 
 const URL = 'http://localhost:3000/';
 let root: Root | undefined;
@@ -26,6 +27,7 @@ afterEach(async () => {
   container?.remove();
   root = undefined;
   phases.length = 0;
+  seedFlags();
   expect(takeComplaints()).toEqual([]);
 });
 
@@ -62,6 +64,16 @@ async function mount({ compact = false, hasControls = true, needsRecovery = fals
 }
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
+
+it('keeps Preview absent by default and shows it only when enabled', async () => {
+  seedFlags();
+  await mount();
+  expect(container!.querySelector('[data-testid="frame-preview"]')).toBeNull();
+  await act(async () => seedFlags({ 'preview-window': true }));
+  expect(container!.querySelector('[data-testid="frame-preview"]')).not.toBeNull();
+  await act(async () => seedFlags());
+  expect(container!.querySelector('[data-testid="frame-preview"]')).toBeNull();
+});
 
 it('keeps Reload reachable in a selected compact Frame that needs recovery (ONL-3415)', async () => {
   let reloads = 0;

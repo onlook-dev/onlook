@@ -2,7 +2,7 @@ import { afterAll, expect, spyOn, test } from 'bun:test';
 import { ipcMain as electronIpc } from 'electron';
 import { IPC_INVOKE, IPC_SEND } from '@studio/events';
 import { setViewSource } from '../window/host.js';
-import { registerStudioChromeSender } from './roles.js';
+import { registerPreviewSender, registerStudioChromeSender } from './roles.js';
 import { handle, on } from './bridge.js';
 
 const invokes = new Map<string, Parameters<typeof electronIpc.handle>[1]>();
@@ -13,6 +13,8 @@ const tab = { id: 1, mainFrame: {}, isDestroyed: () => false } as unknown as Ele
 const chrome = { id: 2, mainFrame: {}, isDestroyed: () => false } as unknown as Electron.WebContents;
 const guest = { id: 3, mainFrame: {}, isDestroyed: () => false } as unknown as Electron.WebContents;
 registerStudioChromeSender(chrome);
+const preview = { id: 4, mainFrame: {}, isDestroyed: () => false } as unknown as Electron.WebContents;
+registerPreviewSender(preview);
 setViewSource({ active: () => tab, all: () => [tab, chrome] });
 const invokeEvent = (sender: Electron.WebContents, senderFrame = sender.mainFrame) => ({ sender, senderFrame }) as Electron.IpcMainInvokeEvent;
 const sendEvent = (sender: Electron.WebContents, senderFrame = sender.mainFrame) => ({ sender, senderFrame }) as Electron.IpcMainEvent;
@@ -20,6 +22,16 @@ const sendEvent = (sender: Electron.WebContents, senderFrame = sender.mainFrame)
 const handleAny = handle as unknown as (channel: string, handler: () => unknown, declined?: () => unknown) => void;
 const onAny = on as unknown as (channel: string, listener: () => void) => void;
 afterAll(() => { invokeRegistration.mockRestore(); sendRegistration.mockRestore(); setViewSource(undefined); });
+
+test('Preview controls have only their own bridge, never Project or chrome access', async () => {
+  handleAny(IPC_INVOKE.previewState, () => 'preview');
+  handleAny(IPC_INVOKE.agentCommand, () => 'started');
+  handleAny(IPC_INVOKE.chromeExpand, () => 'expanded');
+  expect(await invokes.get(IPC_INVOKE.previewState)!(invokeEvent(preview))).toBe('preview');
+  await expect(invokes.get(IPC_INVOKE.previewState)!(invokeEvent(preview, {} as Electron.WebFrameMain))).rejects.toThrow();
+  await expect(invokes.get(IPC_INVOKE.agentCommand)!(invokeEvent(preview))).rejects.toThrow();
+  await expect(invokes.get(IPC_INVOKE.chromeExpand)!(invokeEvent(preview))).rejects.toThrow();
+});
 
 test('publication IPC guards every invoke channel against guests and subframes', async () => {
   for (const channel of Object.values(IPC_INVOKE)) {

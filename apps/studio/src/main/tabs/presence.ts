@@ -15,14 +15,14 @@ export class TabPresence {
   private readonly window: TabWindow;
   private readonly refreshServerVisibility: () => void;
 
-  constructor(book: TabBook, window: TabWindow, refreshServerVisibility: () => void = () => undefined) {
+  constructor(book: TabBook, window: TabWindow, refreshServerVisibility: () => void = () => undefined, private readonly isPreviewSelected: () => boolean = () => false) {
     this.book = book;
     this.window = window;
     this.refreshServerVisibility = refreshServerVisibility;
   }
 
   onScreenFrom(sender: WebContents): TabPresenceFacts {
-    const facts = { isActive: sender.id === this.book.activeContents()?.id, isWindowFocused: this.window.window.isFocused(), isPinned: tabsOnScreenPinned() };
+    const facts = { isActive: !this.isPreviewSelected() && sender.id === this.book.activeContents()?.id, isWindowFocused: this.window.window.isFocused(), isPinned: tabsOnScreenPinned() };
     return { isOnScreen: tabOnScreen(facts), isShown: tabShown(facts) };
   }
 
@@ -35,6 +35,7 @@ export class TabPresence {
   }
 
   noteActiveProjectShown(by: TurnSeenShownBy): void {
+    if (this.isPreviewSelected()) return;
     if (!this.window.window.isFocused()) return;
     const path = this.book.activeWorkspacePath();
     if (path !== undefined) noteProjectShown(path, by);
@@ -42,6 +43,6 @@ export class TabPresence {
 
   presenceFor(cwd: string): ProjectPresence {
     const active = this.book.activeWorkspacePath();
-    return { windowFocused: this.window.window.isFocused(), projectTabActive: active !== undefined && canonicalPath(active) === canonicalPath(cwd) };
+    return { windowFocused: this.window.window.isFocused(), projectTabActive: !this.isPreviewSelected() && active !== undefined && canonicalPath(active) === canonicalPath(cwd) };
   }
 }

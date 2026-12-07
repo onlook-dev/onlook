@@ -56,6 +56,8 @@ export class TabActivation {
     return ++this.activation;
   }
 
+  cancelWake(): void { this.supersedeWake(); }
+
   private finishWake(run: number, tabId: string): boolean {
     if (this.wake.phase !== 'waking' || this.wake.run !== run) return false;
     this.wake = { phase: 'idle' };

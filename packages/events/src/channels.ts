@@ -1,4 +1,5 @@
-import { ANY, CHROME, TAB, TASK_MANAGER, fields, ignored, none, of, one, optional, optionalOrNull, type ChannelTable } from './channel.js';
+import { ANY, CHROME, TAB, TASK_MANAGER, PREVIEW, fields, ignored, none, of, one, optional, optionalOrNull, type ChannelTable } from './channel.js';
+import type { PreviewAction, PreviewOpenRequest, PreviewState } from './preview.js';
 import type { StudioFlags } from './flags.js';
 import type { NotificationSoundPreference } from './notification-sounds.js';
 import type { OnlookActionResult, OnlookSignInMethod, OnlookState, TeamCommand, TeamResult } from './onlook.js';
@@ -160,6 +161,8 @@ import type {
  */
 export const CHANNELS = {
   invoke: {
+    previewOpen: { name: 'preview:open', from: TAB, scope: 'project', request: one<PreviewOpenRequest>(), response: of<boolean>(), tab: 'openPreview' },
+    previewState: { name: 'preview:state', from: PREVIEW, request: none, response: of<PreviewState | null>(), preview: 'state' },
     projectSetupRead: { name: 'projectSetup:read', from: TAB, scope: 'project', request: none, response: of<ProjectSetupSnapshot>(), tab: 'projectSetupRead' },
     projectSetupAsk: { name: 'projectSetup:ask', from: TAB, scope: 'project', request: none, response: of<ProjectSetupAskResult>(), tab: 'projectSetupAsk' },
     onlookState: { name: 'onlook:state', from: TAB, request: none, response: of<OnlookState>(), tab: 'onlookState' },
@@ -336,6 +339,8 @@ export const CHANNELS = {
     taskManagerSnapshot: { name: 'taskManager:snapshot', from: TASK_MANAGER, request: none, response: of<TaskManagerSnapshot | null>(), taskManager: 'snapshot' },
   },
   send: {
+    previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },
+    previewMenu: { name: 'preview:menu', from: CHROME, request: fields<{ tabId: string }>()('tabId'), chrome: 'previewMenu' },
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
     uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
@@ -405,6 +410,7 @@ export const CHANNELS = {
     chromeAction: { name: 'chrome:action', from: CHROME, request: one<ChromeSlotAction>(), chrome: 'action' },
   },
   emit: {
+    previewChanged: { name: 'preview:changed', payload: of<PreviewState>(), preview: 'onState' },
     frameIdleChanged: { name: 'frame:idle-changed', payload: of<FrameIdleChanged>(), tab: 'onFrameIdleChanged' },
     draftFlushRequested: { name: 'drafts:flushRequested', payload: of<{ requestId: number }>(), tab: 'onDraftFlushRequested' },
     projectSetupChanged: { name: 'projectSetup:changed', payload: of<ProjectSetupSnapshot>(), tab: 'onProjectSetupChanged' },

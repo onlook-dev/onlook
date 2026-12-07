@@ -46,7 +46,7 @@ function tabIdentities(): TabIdentity[] {
   return (tabHost()?.state().tabs ?? []).map((tab) => ({
     tabId: tab.id,
     name: tab.name,
-    purpose: tab.purpose,
+    purpose: tab.purpose === 'projects' ? 'projects' : 'project',
     ...(tab.workspacePath === undefined ? {} : { workspacePath: canonicalPath(tab.workspacePath) }),
   }));
 }

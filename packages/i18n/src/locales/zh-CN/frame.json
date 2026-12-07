@@ -1,4 +1,12 @@
 {
+  "frame.preview.title": "预览",
+  "frame.preview.detach": "移到新窗口",
+  "frame.preview.attach": "返回标签页",
+  "frame.preview.close": "关闭预览",
+  "frame.preview.loading": "正在加载页面…",
+  "frame.preview.failed": "无法加载此页面",
+  "frame.preview.failedDetail": "检查地址并确认应用正在运行，然后重新加载。",
+  "frame.preview.invalidAddress": "输入 http 或 https 地址。",
   "frame.label": "画框 — {url}",
   "frame.scrollbar.label": "滚动页面",
   "frame.nav.back": "后退",

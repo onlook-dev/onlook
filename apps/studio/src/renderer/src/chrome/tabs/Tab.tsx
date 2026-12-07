@@ -3,7 +3,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { ShimmerText } from '@studio/chat-ui';
 import type { TabStatus } from '@studio/events';
 
-import { CloseSmallIcon, GlyphLoadingCircle, ReloadIcon } from '../../icons/glyphs.js';
+import { CloseSmallIcon, GlyphLoadingCircle, ReloadIcon, PlayGlyph } from '../../icons/glyphs.js';
 import { CHORD_HEIGHT, CHORD_WIDTH, ChordCap } from '../ChordCap.js';
 import { StatusDot } from '../StatusDot.js';
 import { t } from '@studio/i18n';
@@ -51,6 +51,7 @@ export interface StudioTab {
   isWorking?: boolean;
   status?: TabStatus;
   health?: 'gone' | 'failed';
+  purpose?: 'project' | 'preview';
 }
 
 export interface TabProps {
@@ -74,6 +75,7 @@ export interface TabProps {
   onCommitRename: (name: string) => void;
   onCancelRename: () => void;
   onHover: (isHovered: boolean) => void;
+  onContextMenu?: () => void;
 }
 
 // On the box, not only the text inside it: without them the strut is the browser's 16px and the glyphs ride 1.25px low.
@@ -143,6 +145,7 @@ export function Tab({
   onCommitRename,
   onCancelRename,
   onHover,
+  onContextMenu,
 }: TabProps): React.JSX.Element {
   const isDead = tab.health !== undefined;
   const isWorking = isTabWorking(tab);
@@ -197,10 +200,12 @@ export function Tab({
       data-health={tab.health}
       // Mouse-DOWN, not click: a press on a control is instant and never a drag.
       onMouseDown={isEditing ? undefined : (event) => {
+        if (event.button !== 0) return;
         onSelect();
         onDragBegin?.(event);
       }}
       onDoubleClick={onBeginRename}
+      onContextMenu={onContextMenu === undefined ? undefined : event => { event.preventDefault(); onContextMenu(); }}
       onMouseEnter={() => onHover(true)}
       onMouseMove={() => onHover(true)}
       onMouseLeave={() => onHover(false)}
@@ -236,7 +241,9 @@ export function Tab({
         userSelect: 'none',
       }}
     >
-      <StatusDot testId="tab-status" phase={phase} {...(shownStatus === undefined ? {} : { status: shownStatus })} />
+      {tab.purpose === 'preview'
+        ? <Icon icon={PlayGlyph} size="sm" data-testid="tab-preview-play" style={{ color: 'var(--color-border-blue)', marginInlineEnd: 'var(--spacing-2)', flexShrink: 0 }} />
+        : <StatusDot testId="tab-status" phase={phase} {...(shownStatus === undefined ? {} : { status: shownStatus })} />}
 
       {isEditing ? (
         <RenameField

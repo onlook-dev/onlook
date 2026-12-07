@@ -22,6 +22,7 @@ import { createArtifactSnapshotter } from '../artifacts/canvas-snapshot.js';
 import { frameBindings } from './bindings.js';
 import { installFrameRequestGuard } from './requests.js';
 import { frameCaptureAllows } from './capture.js';
+import { previewPageAllows } from './preview-access.js';
 import { log } from '../log/index.js';
 import { createFramePicture, forgetFramePicture } from './picture.js';
 import { beginCreation, creationStarted } from '../github-import/telemetry.js';
@@ -221,7 +222,7 @@ export function installFramePolicies(): void {
     });
   };
   installFrameSessionPolicies(framesSession());
-  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url) || frameCaptureAllows(guest, url));
+  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url) || frameCaptureAllows(guest, url) || previewPageAllows(guest, url));
   electron.app.on('web-contents-created', (_event, contents) => {
     invalidateRendererSharing();
     contents.on('frame-created', invalidateRendererSharing);

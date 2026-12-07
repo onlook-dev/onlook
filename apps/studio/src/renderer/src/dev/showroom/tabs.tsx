@@ -10,6 +10,8 @@ import { TAB_HEIGHT } from '../../chrome/tabs/geometry.js';
 import { TabStrip, type TabStripProps } from '../../chrome/tabs/TabStrip.js';
 import { TabPreviewCard } from '../../chrome/tabs/TabPreviewCard.js';
 import type { StudioTab } from '../../chrome/tabs/Tab.js';
+import { Preview } from '../../chrome/preview/Preview.js';
+import type { PreviewState } from '@studio/events';
 import { Focused, noop, type Category, type Gallery } from './Showroom.js';
 
 const ACTIVE_NAME = 'Website refresh 2026 – making';
@@ -113,6 +115,16 @@ function MenuSwapStrip(): React.JSX.Element {
 }
 
 const CATEGORIES: Category[] = [
+  {
+    id: 'preview', title: 'Preview', stories: [
+      ...(['ready', 'loading', 'failed'] as const).flatMap(phase => (['attached', 'detached'] as const).map(placement => ({
+        id: `preview-${placement}-${phase}`, title: `${placement} · ${phase}`, wide: true,
+        render: () => <div style={{ width: 1000, height: 500, overflow: 'hidden' }}><Preview state={{ id: 'preview-1', name: 'Home', url: 'http://localhost:3000/', phase, placement, revision: 1, canGoBack: phase === 'ready', canGoForward: false } satisfies PreviewState} onAction={noop} /></div>,
+      }))),
+      { id: 'preview-focus', title: 'Address · keyboard focus', wide: true, render: () => <Focused selector="input"><div style={{ width: 1000, height: 160, overflow: 'hidden' }}><Preview state={{ id: 'preview-1', name: 'Home', url: 'http://localhost:3000/', phase: 'ready', placement: 'attached', revision: 1, canGoBack: false, canGoForward: false }} onAction={noop} /></div></Focused> },
+      { id: 'preview-chip', title: 'Preview tab · selected and hover', wide: true, render: () => <TabStrip tabs={[{ id: 'project', name: 'Website' }, { id: 'preview', name: 'Home', purpose: 'preview' }]} activeTabId="preview" hoveredTabId="preview" canCreate onSelect={noop} onClose={noop} onNew={noop} onRename={noop} /> },
+    ],
+  },
   {
     id: 'recovery',
     title: 'A tab that could not start',

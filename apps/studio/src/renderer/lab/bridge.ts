@@ -150,7 +150,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
     platform: 'darwin',
     isPackaged: false,
   }),
-  appFlags: async () => ({ sections: false, connectors: false, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false }),
+  appFlags: async () => ({ sections: false, connectors: false, 'invite-tip': true, 'prompt-tip': true, 'frame-covers': true, 'blank-first-moment': true, 'rail-foot': true, 'start-control': true, 'machine-check': true, 'in-place-chat': false, 'preview-window': false }),
   ptyEcho: async () => ({ output: '', error: 'no pty in the lab harness' }),
 
   agentCommand: async (command) => {
@@ -189,6 +189,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   pickFolder: async () => ({ canceled: true }),
   frameIdle: async () => ({ paused: false }),
   framePicture: async () => null,
+  openPreview: async () => false,
   artifactSnapshot: async () => null,
   pickImages: async () => ({ canceled: true as const }),
   pickAttachments: async () => ({ canceled: true as const }),
