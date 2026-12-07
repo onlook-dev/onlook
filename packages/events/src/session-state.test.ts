@@ -224,8 +224,19 @@ describe('stopped-turn resume state', () => {
     expect(foldSessionState(log({ type: 'session.ended', reason: 'interrupted' }, { type: 'message.user', turnId: 'next', text: 'continue', origin: 'studio' })).interrupted).toBe(false);
   });
 
+  it.each(['interrupted', 'aborted'])('clears a prior %s ending when the next turn starts', (stopReason) => {
+    const state = foldSessionState(log(
+      { type: 'turn.ended', turnId: 'previous', stopReason },
+      { type: 'message.user', turnId: 'current', text: 'Describe the layout', origin: 'user' },
+      { type: 'turn.started', turnId: 'current' },
+    ));
+    expect(state.interrupted).toBe(false);
+    expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'pending' });
+  });
+
   it('recognizes interrupted turn results on both Harnesses and does not lose them on orderly shutdown', () => {
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'interrupted' }, { type: 'session.ended', reason: 'completed' })).interrupted).toBe(true);
+    expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'aborted' }, { type: 'session.ended', reason: 'completed' })).interrupted).toBe(true);
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'completed' })).interrupted).toBe(false);
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'failed' })).interrupted).toBe(false);
   });
@@ -264,11 +275,11 @@ describe('dismissed question transcript (ONL-2901)', () => {
     expect(questionCall(state)?.permission).toBeUndefined();
   });
 
-  it('leaves the turn a dismissal interrupted with nothing to resume', () => {
+  it.each(['interrupted', 'aborted'])('leaves a dismissed %s turn with nothing to resume', (stopReason) => {
     const events = log(
       ...asked,
       { type: 'permission.resolved', requestId: 'r1', toolCallId: 'q1', outcome: 'canceled', dismissed: true },
-      { type: 'turn.ended', turnId: 't1', stopReason: 'interrupted' },
+      { type: 'turn.ended', turnId: 't1', stopReason },
       { type: 'session.ended', reason: 'interrupted' },
     );
     expect(foldSessionState(events).interrupted).toBe(false);

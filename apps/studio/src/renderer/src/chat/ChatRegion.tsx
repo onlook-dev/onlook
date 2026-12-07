@@ -410,16 +410,18 @@ export function ChatRegion(): React.JSX.Element {
     if (isStreaming === chimeWatch.current.wasStreaming) return;
     const settled = settleStreaming(chimeWatch.current, isStreaming, session.state.pen);
     chimeWatch.current = settled.watch;
-    dispatchAgentStatus({ type: 'streaming', isStreaming, isSetupTurn: isStreaming && isSetupTurnStart(transcript.current) });
+    dispatchAgentStatus({ type: 'streaming', isStreaming, isSetupTurn: isStreaming && isSetupTurnStart(transcript.current), interrupted: session.state.interrupted });
     if (settled.chimes) playChime(useSettingsStore.getState().notificationSound);
-  }, [session.state.isStreaming, session.state.pen]);
+  }, [session.state.isStreaming, session.state.pen, session.state.interrupted]);
   const { interrupt } = session;
   const stopTurn = useCallback(() => {
+    dispatchAgentStatus({ type: 'stop' });
     chimeWatch.current = requestStop(chimeWatch.current);
     runFeedback.cancelAgentStart();
     interrupt();
   }, [interrupt]);
   const skipQuestion = useCallback(() => {
+    dispatchAgentStatus({ type: 'stop' });
     chimeWatch.current = requestStop(chimeWatch.current);
     runFeedback.cancelAgentStart();
     interrupt('question.skip');
