@@ -22,6 +22,7 @@ export function normalizeDevUrl(input: string): string | null {
 }
 
 export function normalizePreviewUrl(input: string): string | null {
+  // Any host is intentional: a local proxy may use a name mapped in the hosts file.
   if (input.length > 8192 || /[\u0000-\u001f\u007f-\u009f]|%(?:0[0-9a-f]|1[0-9a-f]|7f)|%c2%[89][0-9a-f]/i.test(input)) return null;
   const raw = input.trim();
   if (!/^https?:\/\/[^/\\\s?#]+(?:[/?#]|$)/i.test(raw) || raw.includes('\\')) return null;

@@ -15,6 +15,7 @@ import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index
 import { recordProjectPreviewDiagnostics } from '../workspace/preview-diagnostics.js';
 import { log } from '../log/index.js';
 import { savePreviewUrl } from './preview-settings.js';
+import { portHeldByOtherProject } from '../server/book.js';
 
 const logger = log('project-setup');
 
@@ -23,8 +24,9 @@ function initialize(): void {
     allowed: (cwd) => registeredProject(cwd) !== undefined,
     changed: (cwd, snapshot) => {
       views.routeTo(cwd, IPC_EMIT.projectSetupChanged, snapshot);
-      serverHost()?.refreshPreview(cwd);
     },
+    previewChanged: (cwd) => serverHost()?.refreshPreview(cwd),
+    previewBlocked: portHeldByOtherProject,
     runCompleted: (cwd, measurement) => capture('project_setup_run_completed', { ...resolveWorkspaceTelemetryProperties(cwd), ...measurement }, cwd),
     installationChecked: (cwd, reused) => capture('project_setup_installation_checked', { ...resolveWorkspaceTelemetryProperties(cwd), reused }),
     diagnostics: recordProjectPreviewDiagnostics,

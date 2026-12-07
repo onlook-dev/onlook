@@ -1,24 +1,33 @@
-import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve } from 'node:path';
-import { normalizePreviewUrl, type PreviewClaim, type ProjectSetupDefinition, type VersionedProjectSetup } from '@studio/events';
+import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { normalizePreviewUrl, type PreviewClaim, type VersionedProjectSetup } from '@studio/events';
 import { MANAGERS } from '../install/detect.js';
 import { isEnvAssignment, tokenize } from '../lib/shell-command.js';
 import { substitutePort } from './command.js';
 import { containedPath } from './state.js';
 
-type SetupServer = Pick<ProjectSetupDefinition['servers'][number], 'cwd' | 'start' | 'previewUrl'>;
 type Package = { scripts?: Record<string, unknown>; portless?: unknown };
 
 function commandWords(command: string, port: number): string[] | null {
   command = substitutePort(command, port);
   if (command.length > 65536 || /[^\w\s@%+=:,./'"-]|[\u0000-\u001f\u007f]/.test(command)) return null;
-  const words = command.match(/'[^']*'|"[^"]*"|[^\s'"]+/g);
-  if (!words || words.join(' ') !== command.trim().replace(/ +/g, ' ')) return null;
-  const tokens = tokenize(command);
-  return tokens[0] !== undefined && !isEnvAssignment(tokens[0]) ? tokens : null;
+  let quote: string | undefined;
+  for (const character of command) {
+    if (character === quote) quote = undefined;
+    else if (quote === undefined && (character === "'" || character === '"')) quote = character;
+  }
+  if (quote !== undefined) return null;
+  const words = tokenize(command);
+  return words[0] !== undefined && !isEnvAssignment(words[0]) ? words : null;
 }
 
-function portlessUrl(words: string[]): string | null {
+export function previewDetectionCandidate(server: VersionedProjectSetup['definition']['servers'][number]): boolean {
+  if (server.previewUrl !== undefined) return false;
+  const words = commandWords(server.start, server.port);
+  return words !== null && (words[0] === 'portless' || MANAGERS.has(words[0]!));
+}
+
+function portlessName(words: string[], port: number): string | undefined {
   let name: string | undefined = words[1];
   let offset = 2;
   if (name === 'run') {
@@ -32,24 +41,24 @@ function portlessUrl(words: string[]): string | null {
       else if (option?.startsWith('--name=') && name === undefined) name = option.slice('--name='.length);
       else if (option === '--prefix' && !emptyPrefix && words[offset] === '') { emptyPrefix = true; offset++; }
       else if (option === '--prefix=' && !emptyPrefix) emptyPrefix = true;
-      else return null;
+      else return undefined;
     }
-    if (!noWorktree && !emptyPrefix) return null;
+    if (!noWorktree && !emptyPrefix) return undefined;
   } else {
     while (words[offset]?.startsWith('--')) {
       const option = words[offset++];
       if (option === '--no-worktree' || option === '--no-stdin' || option === '--quiet') continue;
-      if (option === '--app-port' && /^\d{1,5}$/.test(words[offset] ?? '') && Number(words[offset]) > 0 && Number(words[offset]) <= 65535) { offset++; continue; }
-      if (option?.startsWith('--app-port=') && /^\d{1,5}$/.test(option.slice(11)) && Number(option.slice(11)) > 0 && Number(option.slice(11)) <= 65535) continue;
-      return null;
+      const appPort = option === '--app-port' ? words[offset++] : option?.startsWith('--app-port=') ? option.slice(11) : undefined;
+      if (appPort !== undefined && /^\d{1,5}$/.test(appPort) && Number(appPort) === port) continue;
+      return undefined;
     }
   }
-  if (!name || ['proxy', 'get', 'list', 'alias', 'remove', 'trust', 'env', 'help', 'version', 'localhost'].includes(name) || name.endsWith('.localhost') || name.length > 243 ||
-    !name.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return null;
+  if (!name || ['proxy', 'get', 'list', 'alias', 'remove', 'trust', 'env', 'help', 'version', 'localhost', 'clean', 'prune', 'doctor', 'hosts', 'service', 'mcp', 'compose', 'completion'].includes(name) || name.endsWith('.localhost') || name.length > 243 ||
+    !name.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label))) return undefined;
   const child = words[offset];
-  if (!child || !/^[a-zA-Z0-9_./-]+$/.test(child) || child.startsWith('-') || child === 'env') return null;
-  if (words.slice(offset + 1).some((word) => /^(?:PORTLESS(?:_|=)|--(?:name|prefix|tld|https|http|proxy|config|no-worktree)(?:[=-]|$))/.test(word))) return null;
-  return normalizePreviewUrl(`https://${name}.localhost`);
+  if (!child || !/^[a-zA-Z0-9_./-]+$/.test(child) || child.startsWith('-') || child === 'env') return undefined;
+  if (words.slice(offset + 1).some((word) => /^(?:PORTLESS(?:_|=)|--(?:name|prefix|tld|https|http|proxy|config|no-worktree)(?:[=-]|$))/.test(word))) return undefined;
+  return name;
 }
 
 function pathOnlyPreparation(prepare: string): boolean {
@@ -82,152 +91,117 @@ function pathOnlyPreparation(prepare: string): boolean {
   return false;
 }
 
-type CapturedFile = {
-  path: string;
-  realpath: string;
-  kind: 'missing' | 'file' | 'other' | 'oversized';
-  content?: string;
-};
-
-type CapturedFolder = {
-  path: string;
-  package: CapturedFile;
-  configs: CapturedFile[];
-};
-
-type CapturedProject = {
-  base: string;
-  folder: string;
-  serverPath: string;
-  ancestry: CapturedFolder[];
-};
-
-function captureFile(root: string, path: string, content: boolean): CapturedFile {
+function fileText(root: string, path: string, limit = 65536): string | undefined {
   const target = containedPath(root, path);
-  let existing = target;
-  while (true) {
-    try {
-      lstatSync(existing);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-      const parent = dirname(existing);
-      if (parent === existing) throw error;
-      existing = parent;
-    }
+  let info;
+  try {
+    info = statSync(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
   }
-  const realpath = realpathSync(existing);
-  if (existing !== target) return { path: target, realpath, kind: 'missing' };
-  const stats = statSync(target);
-  if (!stats.isFile()) return { path: target, realpath, kind: 'other' };
-  if (content && stats.size > 1048576) return { path: target, realpath, kind: 'oversized' };
-  return { path: target, realpath, kind: 'file', ...(content ? { content: readFileSync(target, 'utf8') } : {}) };
+  if (!info.isFile() || info.size > limit) throw new Error('Invalid preview configuration');
+  return readFileSync(target, 'utf8');
 }
 
-function captureProject(root: string, server: SetupServer): CapturedProject {
-  const serverPath = containedPath(root, server.cwd);
-  const folder = realpathSync(serverPath);
-  if (!statSync(folder).isDirectory()) throw new Error('Invalid server folder');
-  const base = containedPath(root, '.');
-  const ancestry: CapturedFolder[] = [];
+function projectPackage(root: string, folder: string): Package | undefined {
+  const base = realpathSync(root);
+  let pkg: Package | undefined;
   let current = folder;
   while (true) {
     const path = relative(base, current);
-    ancestry.push({
-      path: current,
-      package: captureFile(root, join(path, 'package.json'), true),
-      configs: ['portless.json', '.config/portless.json'].map((config) => captureFile(root, join(path, config), false)),
-    });
-    if (current === base) break;
+    const text = fileText(root, join(path, 'package.json'), 1048576);
+    const value: unknown = text === undefined ? {} : JSON.parse(text);
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+    const candidate = value as Package;
+    if (candidate.portless !== undefined || fileText(root, join(path, 'portless.json')) !== undefined || fileText(root, join(path, '.config/portless.json')) !== undefined) return undefined;
+    if (current === folder) pkg = candidate;
+    if (current === base) return pkg;
     const parent = dirname(current);
-    if (parent === current) throw new Error('Invalid project ancestry');
+    if (parent === current) return undefined;
     current = parent;
   }
-  return { base, folder, serverPath, ancestry };
 }
 
-function capturedPackage(file: CapturedFile): Package | null {
-  if (file.kind === 'missing') return {};
-  if (file.kind !== 'file' || file.content === undefined) return null;
-  const value: unknown = JSON.parse(file.content);
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
-
-function detectedUrl(project: CapturedProject, server: SetupServer, port: number): string | undefined {
-  let pkg: Package | null = null;
-  for (const [index, folder] of project.ancestry.entries()) {
-    const candidate = capturedPackage(folder.package);
-    if (candidate === null || candidate.portless !== undefined || folder.configs.some((config) => config.kind !== 'missing')) return undefined;
-    if (index === 0) pkg = candidate;
-  }
-  let command = server.start;
+function detectedName(words: string[], pkg: Package, port: number): string | undefined {
   const visited = new Set<string>();
   for (let depth = 0; depth < 8; depth++) {
-    const words = commandWords(command, port);
-    if (!words) return undefined;
-    if (words[0] === 'portless') return portlessUrl(words) ?? undefined;
+    if (words[0] === 'portless') return portlessName(words, port);
     if (!MANAGERS.has(words[0]!)) return undefined;
     const script = words[1] === 'run' ? words[2] : words[0] === 'npm' ? undefined : words[1];
     if (!script || script.startsWith('-') || words.length !== (words[1] === 'run' ? 3 : 2) || visited.has(script)) return undefined;
     if (words[1] !== 'run' && ['add', 'build', 'create', 'dlx', 'exec', 'help', 'init', 'install', 'link', 'publish', 'remove', 'test', 'update', 'version', 'x'].includes(script)) return undefined;
     visited.add(script);
-    const next = Object.hasOwn(pkg?.scripts ?? {}, script) ? pkg?.scripts?.[script] : undefined;
+    const next = Object.hasOwn(pkg.scripts ?? {}, script) ? pkg.scripts?.[script] : undefined;
     if (typeof next !== 'string') return undefined;
-    command = next;
+    const parsed = commandWords(next, port);
+    if (!parsed) return undefined;
+    words = parsed;
   }
   return undefined;
 }
 
-function serverFor(root: string, saved: VersionedProjectSetup | null, port: number, folder?: string): { server?: SetupServer; reportedFolder?: string } {
-  const servers = saved?.definition.servers ?? [];
-  if (folder === undefined) return { server: servers.find((server) => server.port === port) };
-  const target = realpathSync(resolve(root, folder));
-  return {
-    server: servers.find((server) => server.port === port && realpathSync(containedPath(root, server.cwd)) === target),
-    reportedFolder: target,
-  };
+export function previewStateDirectory(env: NodeJS.ProcessEnv | undefined): string | undefined {
+  if (env === undefined) return undefined;
+  const state = env.PORTLESS_STATE_DIR || (env.HOME && env.SUDO_USER === undefined ? join(env.HOME, '.portless') : undefined);
+  return state && isAbsolute(state) ? resolve(state) : undefined;
+}
+
+function proxyUrl(name: string, env: NodeJS.ProcessEnv, folder: string, appPort: number): string | undefined {
+  const state = previewStateDirectory(env);
+  if (state === undefined) return undefined;
+  const port = fileText(state, 'proxy.port')?.trim();
+  if (!port || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return undefined;
+  const pid = fileText(state, 'proxy.pid')?.trim();
+  if (!pid || !/^\d+$/.test(pid) || !Number.isSafeInteger(Number(pid)) || Number(pid) < 1) return undefined;
+  process.kill(Number(pid), 0);
+  const tls = fileText(state, 'proxy.tls') !== undefined;
+  const multiple = fileText(state, 'proxy.tlds');
+  const legacy = multiple === undefined ? fileText(state, 'proxy.tld') : undefined;
+  const suffixes: unknown = multiple === undefined ? [legacy === undefined ? 'localhost' : legacy.trim()] : multiple.trim().startsWith('[') ? JSON.parse(multiple) : multiple.trim().split(/[\n,]/).map((value) => value.trim()).filter(Boolean);
+  if (!Array.isArray(suffixes) || suffixes.length === 0 || !suffixes.every((value) => typeof value === 'string' && value.length <= 253 && value.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)))) return undefined;
+  const hostname = `${name}.${suffixes[0]}`;
+  const text = fileText(state, 'routes.json', 1048576);
+  const routes: unknown = text === undefined ? [] : JSON.parse(text);
+  if (!Array.isArray(routes)) return undefined;
+  const matches = routes.filter((route: unknown): route is Record<string, unknown> => route !== null && typeof route === 'object' && 'hostname' in route && route.hostname === hostname);
+  if (matches.length > 1) return undefined;
+  const route = matches[0];
+  if (route !== undefined) {
+    if (route.port !== appPort || typeof route.cwd !== 'string' || !isAbsolute(route.cwd) || realpathSync(route.cwd) !== folder ||
+      route.retired !== undefined || route.upstream !== undefined || typeof route.pid !== 'number' || !Number.isSafeInteger(route.pid) || route.pid < 1) return undefined;
+    process.kill(route.pid, 0);
+  }
+  return normalizePreviewUrl(`${tls ? 'https' : 'http'}://${hostname}:${port}`) ?? undefined;
 }
 
 export function createPreviewResolver() {
-  let cached: { root: string; key: string; claim: PreviewClaim } | undefined;
   return {
-    resolve(root: string, saved: VersionedProjectSetup | null, port: number, env: NodeJS.ProcessEnv | undefined, folder?: string): PreviewClaim {
+    resolve(root: string, saved: VersionedProjectSetup | null, port: number, env: NodeJS.ProcessEnv | undefined, folder = '.'): PreviewClaim {
       const fallback: PreviewClaim = { kind: 'port', port };
+      const server = saved?.definition.servers.find((candidate) => candidate.port === port);
+      if (!server) return fallback;
       try {
-        const { server, reportedFolder } = serverFor(root, saved, port, folder);
-        if (!server) {
-          cached = undefined;
-          return fallback;
-        }
+        const words = server.previewUrl === undefined ? commandWords(server.start, port) : null;
+        if (server.previewUrl === undefined && (!words || (words[0] !== 'portless' && !MANAGERS.has(words[0]!)) || env === undefined ||
+          env.PORTLESS !== undefined || env.PORTLESS_PREFIX !== undefined || env.PORTLESS_TLD !== undefined || env.PORTLESS_HTTPS !== undefined || env.PORTLESS_PORT !== undefined ||
+          env.PORTLESS_LAN !== undefined || env.PORTLESS_LAN_IP !== undefined || env.PORTLESS_UNPRIVILEGED !== undefined || env.PORTLESS_BIND_ALL !== undefined || env.PORTLESS_APP_PORT !== undefined ||
+          !pathOnlyPreparation(saved?.definition.prepare ?? ''))) return fallback;
+        const base = realpathSync(root);
+        const target = realpathSync(resolve(base, folder));
+        const step = relative(base, target);
+        if (step === '..' || step.startsWith('../') || isAbsolute(step) || !statSync(target).isDirectory() || realpathSync(containedPath(root, server.cwd)) !== target) return fallback;
         if (server.previewUrl !== undefined) {
-          cached = undefined;
           const url = normalizePreviewUrl(server.previewUrl);
-          return url ? { kind: 'manual', port, url } : fallback;
+          return url === null ? fallback : { kind: 'manual', port, url };
         }
-        const proxy = env === undefined ? null : Object.keys(env)
-          .filter((name) => name === 'PORTLESS' || name.startsWith('PORTLESS_'))
-          .sort().map((name) => [name, env[name] ?? null]);
-        if (proxy?.length !== 0 || !pathOnlyPreparation(saved?.definition.prepare ?? '')) {
-          cached = undefined;
-          return fallback;
-        }
-        const project = captureProject(root, server);
-        const key = JSON.stringify({ root, saved, port, folder, reportedFolder, proxy, project });
-        if (cached?.key === key) return { ...cached.claim };
-        const url = detectedUrl(project, server, port);
-        const claim: PreviewClaim = url ? { kind: 'detected', port, url } : fallback;
-        cached = { root, key, claim };
-        return { ...claim };
+        const pkg = projectPackage(root, target);
+        const name = pkg && words ? detectedName(words, pkg, port) : undefined;
+        const url = name && env ? proxyUrl(name, env, target, port) : undefined;
+        return url ? { kind: 'detected', port, url } : fallback;
       } catch {
-        cached = undefined;
         return fallback;
       }
-    },
-    forget(root: string): void {
-      if (cached?.root === root) cached = undefined;
-    },
-    clear(): void {
-      cached = undefined;
     },
   };
 }

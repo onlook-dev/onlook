@@ -474,7 +474,7 @@ export function useInlineElementChat({ entry }: { entry: InlineChatEntry }): () 
       if (opensNodeChatOnKey(key, target) && !isInPlaceNow()) {
         event.preventDefault();
         const frame = state.overlay[target];
-        const recoveryUrl = frame === undefined ? '' : frameRecoveryUrl(frame);
+        const recoveryUrl = frame === undefined ? '' : frameRecoveryUrl(frame, state.serverEntries);
         // A Frame whose server is down is started from its cover, as `recover()` does; Enter answers a crashed page alone (ONL-3415).
         if (frame?.load.phase === 'gone' && frameServerCover(state.serverEntries, recoveryUrl) === undefined) {
           studio().telemetryEvent({ event: 'preview_recovery_pressed', properties: { action: 'restart' } });

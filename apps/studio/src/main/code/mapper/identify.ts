@@ -5,7 +5,7 @@ import type {
   CodeIdentifyRequest,
   CodeIdentifyResult,
 } from '@studio/events';
-import { evaluateInGuest, type GuestSource } from '../../canvas/cdp.js';
+import { evaluateInGuest, type GuestCommandDeps, type GuestSource } from '../../canvas/cdp.js';
 import { forgetFrameReadings, onFrameLane } from './lane.js';
 import { FrameLoads } from './loads.js';
 import { boundariesOf, componentMapSource } from './component-map.js';
@@ -16,6 +16,7 @@ export interface IdentifyDeps {
   /** The guest's web-contents id: the lane's key and the evaluation's target. */
   webContentsId: number | undefined;
   guests?: GuestSource;
+  projectOwnsPage?: GuestCommandDeps['projectOwnsPage'];
 }
 
 
@@ -42,6 +43,7 @@ export async function identifyComponent(
         webContentsId: deps.webContentsId,
         localOnly: true,
         ...(deps.guests === undefined ? {} : { guests: deps.guests }),
+        ...(deps.projectOwnsPage === undefined ? {} : { projectOwnsPage: deps.projectOwnsPage }),
       },
       readerSource(request.domPath),
     );
@@ -80,6 +82,7 @@ export async function readComponentMap(
         webContentsId: deps.webContentsId,
         localOnly: true,
         ...(deps.guests === undefined ? {} : { guests: deps.guests }),
+        ...(deps.projectOwnsPage === undefined ? {} : { projectOwnsPage: deps.projectOwnsPage }),
       },
       componentMapSource(),
     );

@@ -38,6 +38,23 @@ describe('project setup state', () => {
     expect(() => versionDefinition({ ...definition(), servers: [{ ...definition().servers[0], unexpected: true }] })).toThrow();
   });
 
+  it('refuses another saved server loopback port and duplicate preview origins', () => {
+    const web = { id: 'web', cwd: '.', start: 'node web.js', port: 4310, previewUrl: 'http://localhost:4311/design' };
+    const api = { id: 'api', cwd: 'api', start: 'node api.js', port: 4311 };
+    expect(() => versionDefinition({ ...definition(), servers: [web, api] })).toThrow();
+    expect(() => versionDefinition({ ...definition(), servers: [{ ...web, previewUrl: 'https://app.example.test/a' }, { ...api, previewUrl: 'https://app.example.test/b' }] })).toThrow();
+    expect(versionDefinition({ ...definition(), servers: [{ ...web, previewUrl: 'https://app.example.test/design' }, api] }).definition.servers[0]!.previewUrl).toBe('https://app.example.test/design');
+  });
+
+  it('allows self and unclaimed loopback ports without conflating named hosts with server ports', () => {
+    const web = { id: 'web', cwd: '.', start: 'node web.js', port: 4310 };
+    const api = { id: 'api', cwd: 'api', start: 'node api.js', port: 4311 };
+    for (const previewUrl of ['http://localhost:4310/design', 'http://127.0.0.1:4310/design', 'http://localhost:4999/design', 'https://app.example.test:4311/design']) {
+      expect(versionDefinition({ ...definition(), servers: [{ ...web, previewUrl }, api] }).definition.servers[0]!.previewUrl).toBe(previewUrl);
+    }
+    expect(() => versionDefinition({ ...definition(), servers: [api, { ...web, previewUrl: 'http://127.0.0.1:4311/design' }] })).toThrow();
+  });
+
   it('does not persist an absent project when forgetting it', () => {
     const root = makeDirWithFiles({});
     const project = makeDirWithFiles({});

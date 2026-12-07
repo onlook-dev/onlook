@@ -44,7 +44,6 @@ import {
   recordPortMeasurement,
   removeServerEntry,
   serverBookEntries,
-  serverBookMetadata,
   setServerEntryOwnership,
   type PortListener,
   type ServerBookEntry,
@@ -107,12 +106,12 @@ export type AwaitRunningOutcome = 'running' | 'timed-out';
 
 export interface ServerHostDeps {
   selectedProject?: () => string | undefined;
-  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'> & Partial<Pick<ProjectSetupService, 'onExit' | 'watchesPort' | 'resolvePreview'>>;
+  setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'> & Partial<Pick<ProjectSetupService, 'onExit' | 'watchesPort' | 'resolvePreview' | 'refreshPreviews'>>;
   emit(worktreePath: string, state: ServerBookState): void;
   starter?: StarterControl;
   isBlankProject?: (worktreePath: string) => boolean;
   /** `worktreePath` must reach the author's own `apply()`: an unbound apply writes into the forward document (ONL-2226). */
-  createPortFollow(worktreePath: string): { observed(state: ServerState): void };
+  createPortFollow(worktreePath: string, folder: string): { observed(state: ServerState): void };
   /** Only `refused` says the frames stayed where they were; anything else reads as moved. */
   authorPortMove(
     fromPort: number,
@@ -356,7 +355,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const existing = seats.get(entry.id);
     if (existing) return existing;
 
-    const portFollow = deps.createPortFollow(worktreePath);
+    const portFollow = deps.createPortFollow(worktreePath, entry.folder);
     const roots = deps.attributionRoots(worktreePath);
     const isStarterEntry = starterEntryTest(worktreePath);
     let watchedPort: number | undefined;
@@ -533,6 +532,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
     openProject: (worktreePath) =>
       chain(worktreePath, async () => {
+        deps.setup?.refreshPreviews?.(worktreePath, false);
         const existing = seatsFor(worktreePath);
         if (existing !== undefined) {
           activate(deps.selectedProject === undefined ? worktreePath : deps.selectedProject());
@@ -551,7 +551,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         pendingIfAny(worktreePath)?.reset(false);
 
         await Promise.all(
-          serverBookMetadata(worktreePath).map(async (entry) => {
+          serverBookEntries(worktreePath).map(async (entry) => {
             try {
               let livePort: number | undefined;
               for (const claimed of entry.ports) {
@@ -633,7 +633,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       const worktree = askingWorktree ?? activeWorktree;
       if (worktree === undefined) return;
       const requested = intent.entryIds ?? (intent.entryId === undefined ? undefined : [intent.entryId]);
-      const selectedEntries = serverBookMetadata(worktree).filter((entry) => requested === undefined || requested.includes(entry.id));
+      const selectedEntries = serverBookEntries(worktree).filter((entry) => requested === undefined || requested.includes(entry.id));
       const runtimePorts = new Set(selectedEntries.flatMap((entry) => entry.ports.filter((port) => deps.setup?.ownsPort(worktree, port.port)).map((port) => port.port)));
       const setup = deps.setup;
       const saved = setup?.read(worktree).saved;
@@ -674,7 +674,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         pendingFor(worktree).pressedStart();
         broadcastFor(worktree);
         const named = new Set(intent.entryIds ?? []);
-        const folders = selectedEntries
+        const folders = serverBookEntries(worktree)
           .filter((entry) => named.has(entry.id))
           .map((entry) => basename(entry.folder));
         noteStartIntent(worktree, folders);
@@ -704,7 +704,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         }
       }
       const studioOwned = (entryId: string): boolean =>
-        selectedEntries.some(
+        serverBookEntries(worktree).some(
           (entry) => entry.id === entryId && entry.ownership === 'studio-started',
         );
       const stopSeat = (entryId: string, seat: Seat): void => {
@@ -725,7 +725,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
 
     awaitRunning(worktreePath, port, boundMs) {
       const seats = seatsFor(worktreePath);
-      const entry = serverBookMetadata(worktreePath).find((candidate) =>
+      const entry = serverBookEntries(worktreePath).find((candidate) =>
         candidate.ports.some((p) => p.port === port),
       );
       const seat = entry === undefined || seats === undefined ? undefined : seats.get(entry.id);
@@ -863,10 +863,11 @@ export function registerServerBook(options: { starter?: StarterControl } = {}): 
       ownsPort: (cwd, port) => projectSetupService().ownsPort(cwd, port),
       serverIdsForPorts: (cwd, ports) => projectSetupService().serverIdsForPorts(cwd, ports),
       resolvePreview: (cwd, port, folder) => projectSetupService().resolvePreview(cwd, port, folder),
+      refreshPreviews: (cwd, notify) => projectSetupService().refreshPreviews(cwd, notify),
     },
     emit: (worktreePath, state) => views.routeTo(worktreePath, IPC_EMIT.serverState, state),
     ...(options.starter === undefined ? {} : { starter: options.starter }),
-    createPortFollow: (worktreePath) => createServerPortFollow(applyCanvasOps, worktreePath, (port) => projectSetupService().resolvePreview(worktreePath, port)),
+    createPortFollow: (worktreePath, folder) => createServerPortFollow(applyCanvasOps, worktreePath, (port) => projectSetupService().resolvePreview(worktreePath, port, folder)),
     authorPortMove: createReverifyMoveAuthor(applyCanvasOps),
     attributionRoots: (worktreePath) => ({
       workspaceRoot: workspaceRoot(),

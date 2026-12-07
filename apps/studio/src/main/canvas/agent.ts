@@ -29,7 +29,7 @@ import {
   frameLinkMarkdown,
 } from '@studio/events';
 import { registerImage, settlePending } from '../images/store.js';
-import { serverBookEntries } from '../server/book.js';
+import { projectOwnsPage, serverBookEntries } from '../server/book.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import type { RevealFacts } from './capture-view.js';
 import { captureOffPageFrame } from './off-page.js';
@@ -607,6 +607,7 @@ export async function listAgentFrames(
     mirrored,
     options.readPage ??
       ((frame) => readGuestPageError({ frameId: frame.id, webContentsId: frame.webContentsId })),
+    { ownsPage: (url) => projectOwnsPage(worktreePath, url) },
   );
   const servers = serverBookEntries(worktreePath);
 

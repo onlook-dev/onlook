@@ -21,6 +21,15 @@ it('blocks main-frame requests for sibling ports even when no navigation event f
   for (const resource of ['subFrame', 'script', 'xhr', 'image']) {
     expect(request('http://localhost:4700/resource', resource)).toEqual({});
   }
-  expect(request('https://example.com/', 'mainFrame')).toEqual({});
-  expect(denied).toEqual(['http://localhost:4700/menu', 'http://localhost:4701/menu']);
+  expect(request('https://example.com/', 'mainFrame')).toEqual({ cancel: false });
+  expect(request('https://example.com/', 'mainFrame', 99)).toEqual({ cancel: true });
+  expect(request('https://preview.example.test:4700/menu', 'mainFrame')).toEqual({ cancel: true });
+  expect(request('https://web.localhost:4700/menu', 'mainFrame')).toEqual({ cancel: true });
+  expect(denied).toEqual([
+    'http://localhost:4700/menu',
+    'http://localhost:4701/menu',
+    'https://example.com/',
+    'https://preview.example.test:4700/menu',
+    'https://web.localhost:4700/menu',
+  ]);
 });

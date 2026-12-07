@@ -4,7 +4,7 @@ import { session, webContents, type NativeImage, type WebContents } from 'electr
 import {
   ARTIFACT_SCHEME,
   ARTIFACTS_PARTITION,
-  isLocalHost,
+  localPort,
   PERF_SPAN,
   type EvaluateResult,
   type FrameCaptureResult,
@@ -16,6 +16,8 @@ import { withFrameAwake } from '../frames/activity.js';
 import { everyWebContents } from '../frames/guests.js';
 import { rendererSharing } from '../frames/sharing.js';
 import { measureSpan } from '../perf/probe.js';
+import { projectOwnsPage } from '../server/book.js';
+import { workspaceOf } from '../tabs/views.js';
 import { transitionPageLifecycle } from './lifecycle.js';
 import {
   captureViewPort,
@@ -104,13 +106,18 @@ function resolveGuest(
   lookup: GuestSource,
   artifactId?: string,
   localOnly = false,
+  ownsPage = projectOwnsPage,
 ): GuestLookup {
   const live = resolveLiveGuest(webContentsId, frameId, lookup, artifactId);
   if (!live.ok || artifactId !== undefined) return live;
   const url = live.guest.getURL();
   // The mirrored url is a debounce stale; re-judge the live one at attach time.
   if (!isWebPage(url)) return { ok: false, reason: webOnlyRefusal(url) };
-  if (localOnly && !isLocalHost(url)) return { ok: false, reason: localOnlyRefusal(url) };
+  if (localOnly && localPort(url) === null) {
+    const owner = live.guest.hostWebContents;
+    const cwd = owner === undefined || owner === null ? undefined : workspaceOf(owner.id);
+    if (cwd === undefined || !ownsPage(cwd, url)) return { ok: false, reason: localOnlyRefusal(url) };
+  }
   return live;
 }
 
@@ -200,6 +207,7 @@ export async function setPageLifecycleState(contents: WebContents, state: 'froze
 export interface GuestCommandDeps {
   frameId: string;
   localOnly?: boolean;
+  projectOwnsPage?: typeof projectOwnsPage;
   artifactId?: string;
   webContentsId: number | undefined;
   guests?: GuestSource;
@@ -213,7 +221,7 @@ export async function evaluateInGuest(
   deps: GuestCommandDeps,
   script: string,
 ): Promise<EvaluateResult> {
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly, deps.projectOwnsPage);
   if (!found.ok) return { ok: false, reason: found.reason };
   try {
     return await withFrameAwake(found.guest, () => evaluateAwakeGuest(deps, script));
@@ -223,7 +231,7 @@ export async function evaluateInGuest(
 }
 
 async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promise<EvaluateResult> {
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly, deps.projectOwnsPage);
   if (!found.ok) return { ok: false, reason: found.reason };
 
   try {
@@ -427,7 +435,7 @@ const PAGE_READ_WORLD_ID = 2297;
 
 /** No `debugger.attach`: this runs on every `list_frames`, and an open DevTools refuses a second attachment (ONL-2297). */
 export async function readGuestPageError(deps: GuestCommandDeps): Promise<GuestReadOutcome> {
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, true, deps.projectOwnsPage);
   if (!found.ok) return { read: false, why: 'unaddressable' };
   try {
     return await withFrameAwake(found.guest, () => readAwakeGuestPageError(deps));
@@ -438,7 +446,7 @@ export async function readGuestPageError(deps: GuestCommandDeps): Promise<GuestR
 
 async function readAwakeGuestPageError(deps: GuestCommandDeps): Promise<GuestReadOutcome> {
   // `resolveGuest`, as the sibling commands take it: the mirrored url is a debounce stale, so the origin is re-judged live.
-  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, true, deps.projectOwnsPage);
   if (!found.ok) return { read: false, why: 'unaddressable' };
 
   // Chromium does not dispatch an isolated world's own error out, so a failed script answers `undefined` rather than throwing.

@@ -1,5 +1,5 @@
 import type { Node } from '@xyflow/react';
-import { isLocalHost, localPort, originForPort, type CanvasTextSize, type FrameHealth } from '@studio/events';
+import { localPort, matchServerPort, originForPort, type CanvasTextSize, type FrameHealth, type ServerEntryState } from '@studio/events';
 import type { FrameServerCover, FrameShownFacts } from '@studio/events';
 import type { FrameLoadFailure } from './frame/loadFailure.js';
 import type { FrameLoadPhase } from './frame/frameLoad.js';
@@ -206,9 +206,9 @@ export function frameRecoveryUrl(data: {
   target?: { url: string };
   loadFailure?: { url: string };
   currentUrl: string;
-}): string {
+}, entries: readonly ServerEntryState[] = []): string {
   const failed = data.loadFailure?.url;
-  return data.target?.url ?? (failed !== undefined && isLocalHost(failed) ? failed : data.currentUrl);
+  return data.target?.url ?? (failed !== undefined && (localPort(failed) !== null || matchServerPort(entries, failed) !== undefined) ? failed : data.currentUrl);
 }
 
 export function framePointedUrls(nodes: readonly CanvasFlowNode[]): string[] {

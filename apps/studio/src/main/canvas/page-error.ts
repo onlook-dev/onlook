@@ -1,6 +1,6 @@
 /** A frame's health comes from load events, and a dev server's error screen is a successful load: what the page is SHOWING is a separate reading (ONL-2297). */
 
-import { isLocalHost, type MirroredFrame } from '@studio/events';
+import { localPort, type MirroredFrame } from '@studio/events';
 
 /** `tsconfig.node.json` carries no DOM lib on purpose, and `readGuestPage` is shipped into the guest rather than run here: it names the shapes it touches. */
 interface PageNodeLike {
@@ -176,6 +176,7 @@ export function derivePageError(outcome: GuestReadOutcome): FramePageError | und
 
 export interface PageErrorsOptions {
   settle?: (ms: number) => Promise<void>;
+  ownsPage?: (url: string) => boolean;
   /**
    * Frames a previous call already confirmed blank. The page is still read every
    * call; only the confirm wait is skipped, since a page blank across two calls
@@ -204,8 +205,8 @@ export async function readPageErrors(
   await Promise.all(
     frames.map(async (frame) => {
       if (frame.health !== 'live' || frame.webContentsId === undefined) return;
-      // The same origin judgement the agent's other page reads take (`gate.ts`): a wandered-off page is not ours to describe.
-      if (!isLocalHost(frame.currentUrl)) return;
+      // A page outside this project's loopback addresses and preview claims is not ours to describe.
+      if (!(options.ownsPage?.(frame.currentUrl) ?? (localPort(frame.currentUrl) !== null))) return;
       readable.add(frame.id);
       let outcome = await read(frame);
       if (outcome.read && outcome.reading.blank === true && !confirmedBlank.has(frame.id)) {

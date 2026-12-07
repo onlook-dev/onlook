@@ -1,7 +1,10 @@
-import { mkdirSync, symlinkSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, describe, expect, it } from 'bun:test';
-import type { ServerPortMeasurement } from '@studio/events';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import type { PreviewClaim, ProjectSetupSnapshot, ServerPortMeasurement } from '@studio/events';
+import { t } from '@studio/i18n';
+import { createSetupState } from '../project-setup/state.js';
+import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import {
   createServerEntry,
@@ -12,6 +15,8 @@ import {
   invalidatePortMeasurements,
   moveServerEntryPort,
   portHeldByOtherProject,
+  previewHeldByOtherProject,
+  projectOwnsPage,
   portMeasurementInvalidator,
   recordPortMeasurement,
   removeServerEntry,
@@ -36,6 +41,160 @@ function useOwnWorkspaceRoot(name: string): { root: string; worktree: string; fo
 }
 
 describe('the server book — recording, proven first', () => {
+  for (const conflictAt of ['environment capture', 'input change'] as const) {
+    it(`never publishes another project's detected origin after ${conflictAt}`, async () => {
+      const { root, worktree } = useOwnWorkspaceRoot(`detected-conflict-${conflictAt.replaceAll(' ', '-')}`);
+      const owner = join(root, 'repo', 'owner');
+      const proxy = join(root, 'proxy');
+      mkdirSync(owner, { recursive: true });
+      mkdirSync(proxy);
+      writeFileSync(join(proxy, 'proxy.port'), '443');
+      writeFileSync(join(proxy, 'proxy.pid'), String(process.pid));
+      writeFileSync(join(proxy, 'proxy.tls'), '1');
+      writeFileSync(join(proxy, 'routes.json'), '[]');
+      const packagePath = join(worktree, 'package.json');
+      writeFileSync(packagePath, JSON.stringify({ scripts: { dev: `portless ${conflictAt === 'environment capture' ? 'held' : 'available'} vite` } }));
+      createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+      createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
+      const published: { previews: PreviewClaim[]; book: PreviewClaim[]; owns: boolean }[] = [];
+      const inputsChanged: (() => void)[] = [];
+      const heldPage = 'https://held.localhost/design?mode=dark';
+      const capture = (cwd: string, snapshot: ProjectSetupSnapshot): void => {
+        if (cwd !== realpathSync(worktree)) return;
+        published.push({
+          previews: Object.values(snapshot.previews ?? {}),
+          book: serverBookEntries(worktree).flatMap((entry) => entry.ports.map((port) => port.preview)),
+          owns: projectOwnsPage(worktree, heldPage),
+        });
+      };
+      resetProjectSetupForTesting();
+      initializeProjectSetup({
+        state: createSetupState(() => root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
+        shell: () => undefined, report: async () => undefined,
+        previewBlocked: portHeldByOtherProject,
+        changed: capture,
+        previewChanged: (cwd) => capture(cwd, projectSetupService().read(cwd)),
+        watchPreviewInputs: (cwd, changed) => {
+          if (cwd === realpathSync(worktree)) inputsChanged.push(changed);
+          return () => undefined;
+        },
+      });
+      const service = projectSetupService();
+      const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 49000 }] };
+      try {
+        expect(service.save(owner, { ...definition, servers: [{ id: 'owner', cwd: '.', start: 'vite', port: 49001, previewUrl: 'https://held.localhost/' }] }, null).ok).toBe(true);
+        const ownerBefore = serverBookEntries(owner);
+        expect(service.save(worktree, definition, null).ok).toBe(true);
+        expect(projectOwnsPage(owner, heldPage)).toBe(true);
+        expect(projectOwnsPage(worktree, heldPage)).toBe(false);
+        const first = await service.run(worktree, { action: 'start' });
+        expect(first.ok).toBe(false);
+        if (conflictAt === 'input change') {
+          expect(first).toMatchObject({ ok: false, reason: t('projectSetup.failure.shellMissing') });
+          expect(service.resolvePreview(worktree, 49000, worktree)).toEqual({ kind: 'detected', port: 49000, url: 'https://available.localhost/' });
+          expect(inputsChanged.length).toBeGreaterThan(0);
+          writeFileSync(packagePath, JSON.stringify({ scripts: { dev: 'portless held vite' } }));
+          inputsChanged.at(-1)!();
+        } else {
+          expect(first).toMatchObject({ ok: false, reason: t('projectSetup.preview.invalid') });
+        }
+        const fallback: PreviewClaim = { kind: 'port', port: 49000 };
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(fallback);
+        expect(service.read(worktree).previews).toBeUndefined();
+        expect(serverBookEntries(worktree)[0]!.ports[0]!.preview).toEqual(fallback);
+        expect(projectOwnsPage(worktree, heldPage)).toBe(false);
+        const refused = await service.run(worktree, { action: 'start' });
+        expect(refused).toMatchObject({ ok: false, reason: t('projectSetup.preview.invalid') });
+        expect(refused.snapshot.previews).toBeUndefined();
+        expect(serverBookEntries(worktree)[0]!.ports[0]!.preview).toEqual(fallback);
+        expect(serverBookEntries(owner)).toEqual(ownerBefore);
+        expect(published.length).toBeGreaterThan(0);
+        for (const emission of published) {
+          expect(emission.owns).toBe(false);
+          for (const claim of [...emission.previews, ...emission.book]) {
+            if (claim.kind !== 'port') expect(new URL(claim.url).origin).not.toBe('https://held.localhost');
+          }
+        }
+      } finally {
+        await service.dispose();
+        resetProjectSetupForTesting();
+      }
+    });
+  }
+
+  it('resolves other projects one port at a time and stops at the first matching origin', async () => {
+    const { root, worktree } = useOwnWorkspaceRoot('lazy-preview-ownership');
+    const other = join(root, 'repo', 'other');
+    const later = join(root, 'repo', 'later');
+    mkdirSync(other, { recursive: true });
+    mkdirSync(later, { recursive: true });
+    createServerEntry(worktree, { folder: worktree, port: 3000, ownership: 'agent-started' });
+    const entry = createServerEntry(other, { folder: other, port: 4310, ownership: 'agent-started' });
+    extendServerEntry(other, entry.id, 4311);
+    createServerEntry(other, { folder: join(other, 'api'), port: 4312, ownership: 'agent-started' });
+    createServerEntry(later, { folder: later, port: 5173, ownership: 'agent-started' });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined });
+    const service = projectSetupService();
+    const resolvePreview = spyOn(service, 'resolvePreview').mockImplementation((_cwd, port) => ({ kind: 'manual', port, url: 'https://app.example.test/design' }));
+    try {
+      expect(previewHeldByOtherProject(worktree, 'https://app.example.test/other?mode=dark')).toBe(true);
+      expect(resolvePreview.mock.calls).toEqual([[realpathSync(other), 4310, realpathSync(other)]]);
+      resolvePreview.mockClear();
+      resolvePreview.mockImplementation((_cwd, port) => port === 4311 ? { kind: 'detected', port, url: 'https://app.example.test/design' } : { kind: 'port', port });
+      expect(previewHeldByOtherProject(worktree, 'https://app.example.test/other')).toBe(true);
+      expect(resolvePreview.mock.calls).toEqual([[realpathSync(other), 4310, realpathSync(other)], [realpathSync(other), 4311, realpathSync(other)]]);
+    } finally { resolvePreview.mockRestore(); await service.dispose(); resetProjectSetupForTesting(); }
+  });
+
+  it('ignores self claims, invalid origins and plain ports when guarding preview origins', async () => {
+    const { root, worktree } = useOwnWorkspaceRoot('preview-origin-guards');
+    const other = join(root, 'repo', 'other');
+    mkdirSync(other, { recursive: true });
+    createServerEntry(worktree, { folder: worktree, port: 3000, ownership: 'agent-started' });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined });
+    const service = projectSetupService();
+    const resolvePreview = spyOn(service, 'resolvePreview').mockImplementation((_cwd, port) => ({ kind: 'port', port }));
+    try {
+      expect(previewHeldByOtherProject(worktree, 'https://app.example.test/')).toBe(false);
+      expect(resolvePreview).not.toHaveBeenCalled();
+      createServerEntry(other, { folder: other, port: 4310, ownership: 'agent-started' });
+      expect(previewHeldByOtherProject(worktree, 'not a URL')).toBe(false);
+      expect(resolvePreview).not.toHaveBeenCalled();
+      expect(previewHeldByOtherProject(worktree, 'http://localhost:4310/')).toBe(false);
+      expect(resolvePreview.mock.calls).toEqual([[realpathSync(other), 4310, realpathSync(other)]]);
+      resolvePreview.mockClear();
+      expect(projectOwnsPage(worktree, 'http://localhost:9999/')).toBe(true);
+      expect(resolvePreview).not.toHaveBeenCalled();
+    } finally { resolvePreview.mockRestore(); await service.dispose(); resetProjectSetupForTesting(); }
+  });
+
+  it('guards claimed preview origins across projects without treating an unclaimed name as a numeric port', async () => {
+    const { root, worktree } = useOwnWorkspaceRoot('preview-origin-ownership');
+    const other = join(root, 'repo', 'other');
+    mkdirSync(other, { recursive: true });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined, previewBlocked: portHeldByOtherProject });
+    const service = projectSetupService();
+    const definition = (previewUrl: string) => ({ prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 4310, previewUrl }] });
+    try {
+      expect(service.save(other, definition('https://app.example.test/design'), null).ok).toBe(true);
+      const entry = createServerEntry(other, { folder: other, port: 4310, ownership: 'agent-started' });
+      recordPortMeasurement(other, entry.id, 4310, 'live');
+      expect(previewHeldByOtherProject(worktree, 'https://app.example.test/other?mode=dark')).toBe(true);
+      expect(portHeldByOtherProject(worktree, 'https://app.example.test/other')).toBe(true);
+      expect(service.save(worktree, definition('https://app.example.test/different'), null).ok).toBe(false);
+      expect(projectOwnsPage(other, 'https://app.example.test/other')).toBe(true);
+      expect(projectOwnsPage(worktree, 'https://app.example.test/other')).toBe(false);
+      expect(projectOwnsPage(other, 'https://unclaimed.localhost/')).toBe(false);
+      expect(projectOwnsPage(other, 'http://localhost:9999/')).toBe(true);
+      expect(portHeldByOtherProject(worktree, 'https://unclaimed.localhost:4310/')).toBe(false);
+      expect(portHeldByOtherProject(worktree, 'http://app.example.test/')).toBe(false);
+      removeServerEntry(other, entry.id);
+      expect(previewHeldByOtherProject(worktree, 'https://app.example.test/')).toBe(false);
+    } finally { await service.dispose(); resetProjectSetupForTesting(); }
+  });
   it('a claim reads back, folder-keyed, with its port unverified', () => {
     const { worktree, folder } = useOwnWorkspaceRoot('claim-reads-back');
     const entry = createServerEntry(worktree, { folder, port: 5173, ownership: 'agent-started' });

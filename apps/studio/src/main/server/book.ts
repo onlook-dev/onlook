@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { PreviewClaim, ServerAttribution, ServerPortMeasurement, ServerPortState } from '@studio/events';
-import { localPort } from '@studio/events';
+import { localPort, matchServerPort, urlOrigin } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
 import { normalizePath, workspaceRoot } from '../workspace/store.js';
@@ -79,7 +79,7 @@ export function reopenServerBookProject(worktreePath: string): void {
   removedProjects.delete(normalizePath(worktreePath));
 }
 
-export function serverBookMetadata(worktreePath: string): ServerBookEntry[] {
+function storedEntries(worktreePath: string): ServerBookEntry[] {
   return Object.values(domain.read().projects[normalizePath(worktreePath)] ?? {});
 }
 
@@ -87,13 +87,28 @@ export function serverBookEntries(
   worktreePath: string,
   preview: (cwd: string, port: number, folder?: string) => PreviewClaim = resolveProjectPreview,
 ): ResolvedServerBookEntry[] {
-  return serverBookMetadata(worktreePath).map((entry) => ({
+  return storedEntries(worktreePath).map((entry) => ({
     ...entry,
     ports: entry.ports.map((port) => ({ ...port, preview: preview(worktreePath, port.port, entry.folder) })),
   }));
 }
 
+export function projectOwnsPage(worktreePath: string, url: string): boolean {
+  return localPort(url) !== null || matchServerPort(serverBookEntries(worktreePath), url) !== undefined;
+}
+
+export function previewHeldByOtherProject(worktreePath: string, url: string): boolean {
+  const origin = urlOrigin(url);
+  if (origin === null) return false;
+  const projectKey = normalizePath(worktreePath);
+  return Object.keys(domain.read().projects).some((other) => other !== projectKey && storedEntries(other).some((entry) => entry.ports.some(({ port }) => {
+    const preview = resolveProjectPreview(other, port, entry.folder);
+    return preview.kind !== 'port' && urlOrigin(preview.url) === origin;
+  })));
+}
+
 export function portHeldByOtherProject(worktreePath: string, url: string): boolean {
+  if (previewHeldByOtherProject(worktreePath, url)) return true;
   const port = localPort(url);
   if (port === null) return false;
   const projectKey = normalizePath(worktreePath);
@@ -105,7 +120,7 @@ export function portHeldByOtherProject(worktreePath: string, url: string): boole
       const projectFolder = canonicalPath(folder);
       return isContainedIn(listenerFolder, projectFolder) || isContainedIn(projectFolder, listenerFolder);
     };
-    if (related(worktreePath) || serverBookMetadata(worktreePath).some((entry) => related(entry.folder))) return false;
+    if (related(worktreePath) || storedEntries(worktreePath).some((entry) => related(entry.folder))) return false;
   }
   const entry = domain.read().projects[owner.projectKey]?.[owner.entryId];
   return entry?.ports.some((claim) => claim.port === port && claim.measured === 'live') === true;
@@ -113,7 +128,7 @@ export function portHeldByOtherProject(worktreePath: string, url: string): boole
 
 export function entryForFolder(worktreePath: string, folder: string): ServerBookEntry | undefined {
   const key = normalizePath(folder);
-  return serverBookMetadata(worktreePath).find((entry) => entry.folder === key);
+  return storedEntries(worktreePath).find((entry) => entry.folder === key);
 }
 
 function mutate(

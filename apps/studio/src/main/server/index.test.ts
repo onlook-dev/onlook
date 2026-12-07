@@ -1,9 +1,11 @@
 import { EventEmitter } from 'node:events';
+import * as fs from 'node:fs';
 import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import { t } from '@studio/i18n';
 import type { WebContents, WebContentsView } from 'electron';
-import { frameServerCover, type ProjectSetupSnapshot, type ServerBookState, type ServerEntryState } from '@studio/events';
+import { frameServerCover, type PreviewClaim, type ProjectSetupSnapshot, type ServerBookState, type ServerEntryState } from '@studio/events';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import { createReverifyMoveAuthor } from '../canvas/authors.js';
 import { TabActivation } from '../tabs/activation.js';
@@ -33,6 +35,8 @@ import { noteServerStart, noteServerStop, observeServerStop, serverWasStopped } 
 import { observeStartIntent } from './start-intent.js';
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import { createPreviewResolver } from '../project-setup/preview-url.js';
+import { createProjectSetupService } from '../project-setup/runner.js';
+import { createSetupState } from '../project-setup/state.js';
 
 afterAll(() => {
   restoreWorkspaceRoot();
@@ -111,8 +115,135 @@ function lastFor(addressed: Addressed[], worktree: string): ServerBookState | un
 }
 
 describe('saved setup direct controls', () => {
+  it('broadcasts ready setup claims without attempting package or proxy reads on refresh or measurement', async () => {
+    const world = makeWorld('resolved-preview-broadcasts');
+    const proxy = join(world.root, 'proxy');
+    mkdirSync(proxy);
+    writeFileSync(join(world.worktree, 'package.json'), JSON.stringify({ scripts: { dev: 'portless web vite' } }));
+    writeFileSync(join(proxy, 'proxy.port'), '443');
+    writeFileSync(join(proxy, 'proxy.pid'), String(process.pid));
+    writeFileSync(join(proxy, 'proxy.tls'), '1');
+    writeFileSync(join(proxy, 'routes.json'), '[]');
+    const subscriptions: (() => void)[] = [];
+    const service = createProjectSetupService({
+      state: createSetupState(() => world.root), env: async () => ({ PORTLESS_STATE_DIR: proxy }),
+      shell: () => undefined, report: async () => undefined,
+      previewChanged: (cwd) => item.host.refreshPreview(cwd),
+      watchPreviewInputs: (_cwd, changed) => { subscriptions.push(changed); return () => undefined; },
+    });
+    const machine: Machine = { listeners: new Map() };
+    const item = makeHost(world, machine, { setup: service, delay: () => new Promise<void>(() => undefined) });
+    try {
+      expect(service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 49000 }] }, null).ok).toBe(true);
+      const captured = await service.run(world.worktree, { action: 'start' });
+      expect(captured).toMatchObject({ ok: false, reason: t('projectSetup.failure.shellMissing') });
+      const preview: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost/' };
+      expect(service.read(world.worktree).previews?.['web']).toEqual(preview);
+      expect(subscriptions.length).toBeGreaterThan(0);
+      createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
+      await item.host.openProject(world.worktree);
+      const forbiddenAttempts: string[] = [];
+      const projectPackage = join(realpathSync(world.worktree), 'package.json');
+      const proxyRoot = `${realpathSync(proxy)}/`;
+      const originalRead = fs.readFileSync;
+      const reader = spyOn(fs, 'readFileSync').mockImplementation(((path, options) => {
+        const name = String(path);
+        if (name === projectPackage || name.startsWith(proxyRoot)) forbiddenAttempts.push(name);
+        return originalRead(path, options);
+      }) as typeof fs.readFileSync);
+      try {
+        const before = item.emitted.length;
+        for (const live of [true, false, true]) {
+          item.host.refreshPreview(world.worktree);
+          expect(lastEntry(item.emitted)?.ports[0]?.preview).toEqual(preview);
+          if (live) machine.listeners.set(49000, { pid: 30211, cwd: world.worktree });
+          else machine.listeners.delete(49000);
+          const beforeMeasurement = item.emitted.length;
+          await item.host.report(world.worktree, world.worktree, 49000);
+          expect(item.emitted.length).toBeGreaterThan(beforeMeasurement + 1);
+          expect(serverBookEntries(world.worktree, service.resolvePreview)[0]!.ports[0]).toMatchObject({ measured: live ? 'live' : 'dead', preview });
+          if (live) await waitFor(() => item.host.snapshotFor(world.worktree).entries[0]?.status === 'running', 'resolved preview measurement');
+        }
+        for (const state of item.emitted.slice(before)) expect(state.entries[0]?.ports[0]?.preview).toEqual(preview);
+        expect(forbiddenAttempts).toEqual([]);
+      } finally { reader.mockRestore(); }
+    } finally { item.host.dispose(); await service.dispose(); }
+  });
+
+  it('does not emit extra preview book changes for phase-only updates in a plain multi-server npm project', async () => {
+    const world = makeWorld('plain-multi-server-phases');
+    const api = join(world.worktree, 'api');
+    mkdirSync(api);
+    writeFileSync(join(world.worktree, 'package.json'), JSON.stringify({ scripts: { dev: 'vite' } }));
+    writeFileSync(join(api, 'package.json'), JSON.stringify({ scripts: { dev: 'vite --host' } }));
+    const phases: ProjectSetupSnapshot['state'][] = [];
+    const previewChanges: string[] = [];
+    const subscriptions: (() => void)[] = [];
+    const service = createProjectSetupService({
+      state: createSetupState(() => world.root), env: async () => ({}),
+      shell: () => undefined, report: async () => undefined,
+      changed: (_cwd, snapshot) => phases.push(snapshot.state),
+      previewChanged: (cwd) => { previewChanges.push(cwd); item.host.refreshPreview(cwd); },
+      watchPreviewInputs: (_cwd, changed) => { subscriptions.push(changed); return () => undefined; },
+    });
+    const item = makeHost(world, { listeners: new Map() }, { setup: service });
+    try {
+      createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
+      createServerEntry(world.worktree, { folder: api, port: 49001, ownership: 'agent-started' });
+      expect(service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [
+        { id: 'web', cwd: '.', start: 'npm run dev', port: 49000 },
+        { id: 'api', cwd: 'api', start: 'npm run dev', port: 49001 },
+      ] }, null).ok).toBe(true);
+      item.host.refreshPreview(world.worktree);
+      const before = [...item.emitted];
+      const started = await service.run(world.worktree, { action: 'start' });
+      expect(started).toMatchObject({ ok: false, reason: t('projectSetup.failure.shellMissing') });
+      expect((await service.run(world.worktree, { action: 'stop' })).ok).toBe(true);
+      expect(phases).toContain('preparing');
+      expect(phases).toContain('failed');
+      expect(phases).toContain('stopping');
+      expect(phases).toContain('idle');
+      expect(subscriptions.length).toBeGreaterThan(0);
+      for (const changed of subscriptions) changed();
+      expect(service.read(world.worktree).previews).toBeUndefined();
+      expect(item.host.snapshotFor(world.worktree).entries.flatMap((entry) => entry.ports.map((port) => port.preview))).toEqual([
+        { kind: 'port', port: 49000 }, { kind: 'port', port: 49001 },
+      ]);
+      expect(previewChanges).toEqual([]);
+      expect(item.emitted).toEqual(before);
+    } finally { item.host.dispose(); await service.dispose(); }
+  });
+
+  it('uses the same exact nested folder claim for the book and server following', async () => {
+    const world = makeWorld('nested-preview-follow');
+    const folder = join(world.worktree, 'apps', 'web');
+    mkdirSync(folder, { recursive: true });
+    const service = createProjectSetupService({ state: createSetupState(() => world.root), env: async () => ({}), report: async () => undefined });
+    const saved = service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: 'apps/web', start: 'node server.js', port: 49000, previewUrl: 'https://app.example.test/design?mode=dark' }] }, null);
+    expect(saved.ok).toBe(true);
+    const followed: PreviewClaim[] = [];
+    const item = makeHost(world, { listeners: new Map([[49000, { pid: 30202, cwd: folder }]]) }, {
+      setup: service,
+      createPortFollow: (cwd, reportedFolder) => ({ observed: (state) => { if (state.status === 'running' && state.port !== undefined) followed.push(service.resolvePreview(cwd, state.port, reportedFolder)); } }),
+    });
+    try {
+      await item.host.openProject(world.worktree);
+      await item.host.report(world.worktree, folder, 49000);
+      await waitFor(() => followed.length > 0, 'nested preview following');
+      const preview = serverBookEntries(world.worktree, service.resolvePreview)[0]!.ports[0]!.preview;
+      expect(preview).toEqual({ kind: 'manual', port: 49000, url: 'https://app.example.test/design?mode=dark' });
+      expect(followed).toEqual([preview]);
+      expect(service.resolvePreview(world.worktree, 49000, world.worktree)).toEqual({ kind: 'port', port: 49000 });
+    } finally { item.host.dispose(); await service.dispose(); }
+  });
   it('declines detected preview URLs when preparation can override the proxy', () => {
     const world = makeWorld('prepared-preview');
+    const proxy = join(world.root, 'proxy');
+    mkdirSync(proxy);
+    writeFileSync(join(proxy, 'proxy.port'), '443');
+    writeFileSync(join(proxy, 'proxy.pid'), String(process.pid));
+    writeFileSync(join(proxy, 'proxy.tls'), '1');
+    writeFileSync(join(proxy, 'routes.json'), JSON.stringify([{ hostname: 'web.localhost', port: 49000, pid: process.pid, cwd: realpathSync(world.worktree) }]));
     const snapshot: ProjectSetupSnapshot = {
       saved: { revision: 'prepared', definition: { prepare: 'export PORTLESS_HTTPS=0', install: { script: '', inputs: [], outputs: [] }, servers: [
         { id: 'web', cwd: '.', start: 'portless web vite', port: 49000 },
@@ -120,7 +251,7 @@ describe('saved setup direct controls', () => {
     };
     const resolver = createPreviewResolver();
     const item = makeHost(world, { listeners: new Map() }, { setup: {
-      resolvePreview: (cwd, port, folder) => resolver.resolve(cwd, snapshot.saved, port, {}, folder),
+      resolvePreview: (cwd, port, folder) => resolver.resolve(cwd, snapshot.saved, port, { PORTLESS_STATE_DIR: proxy }, folder),
       read: () => snapshot, ownsPort: () => false, serverIdsForPorts: () => [], run: async () => ({ ok: true, snapshot }),
     } });
     try {

@@ -80,19 +80,20 @@ describe('main and the agent consume resolved preview ownership', () => {
     }
   });
 
-  it('lets a live resolved claim beat a dead claim for the same preview origin', async () => {
+  it('keeps another server’s live preview separate from a dead preview', async () => {
     const { cwd, entry, frames } = await previewFrames('agent-started');
     mkdirSync(join(cwd, 'other'));
     const saved = setupState.read(cwd).saved!;
     setupState.write(cwd, { ...emptyRecord(), saved: versionDefinition({
       ...saved.definition,
-      servers: [...saved.definition.servers, { id: 'other', cwd: 'other', start: 'bun dev', port: 4318, previewUrl: 'https://web.localhost/' }],
+      servers: [...saved.definition.servers, { id: 'other', cwd: 'other', start: 'bun dev', port: 4318, previewUrl: 'https://other.localhost/' }],
     }) });
+    recordPortMeasurement(cwd, entry.id, 4317, 'live');
     recordPortMeasurement(cwd, entry.id, 4317, 'dead');
     const live = createServerEntry(cwd, { folder: join(cwd, 'other'), port: 4318, ownership: 'agent-started' });
     recordPortMeasurement(cwd, live.id, 4318, 'live');
     const listed = await listAgentFrames(cwd, undefined, { readPage: async () => ({ read: true, reading: {} }) });
-    expect(listed[0]?.server).toBe('live');
-    expect(frameShownOver(cwd, frames[0]!.id)).toEqual({ kind: 'page' });
+    expect(listed[0]?.server).toBe('dead');
+    expect(frameShownOver(cwd, frames[0]!.id)).toEqual({ kind: 'cover', cover: 'dead' });
   });
 });

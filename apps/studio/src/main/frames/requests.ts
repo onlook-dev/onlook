@@ -1,12 +1,10 @@
-import { localPort } from '@studio/events';
-
 export function installFrameRequestGuard(
   session: Electron.Session,
   guestFor: (id: number) => Electron.WebContents | undefined,
   allows: (guest: Electron.WebContents, url: string) => boolean,
 ): void {
   session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*'] }, (request, callback) => {
-    if (request.resourceType !== 'mainFrame' || localPort(request.url) === null) {
+    if (request.resourceType !== 'mainFrame') {
       callback({});
       return;
     }

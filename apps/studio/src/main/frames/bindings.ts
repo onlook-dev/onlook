@@ -249,9 +249,8 @@ export function createFrameBindings(now = Date.now, policy?: {
 
 export const frameBindings = createFrameBindings(Date.now, {
   allows(owner, url) {
-    if (localPort(url) === null) return true;
     const cwd = workspaceOf(owner.id);
-    return cwd !== undefined && !portHeldByOtherProject(cwd, url);
+    return cwd === undefined ? localPort(url) === null : !portHeldByOtherProject(cwd, url);
   },
   blocked(owner, nodeId, url) {
     const cwd = workspaceOf(owner.id);

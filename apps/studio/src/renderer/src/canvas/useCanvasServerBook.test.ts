@@ -6,7 +6,7 @@ import { originForPort, type PreviewClaim, type ServerEntryState, type ServerPor
 import { useServerStore } from '../server/store.js';
 import { takeComplaints } from '../testing/dom.js';
 import { useCanvasStore } from './store.js';
-import { newlyLiveServerPorts, useCanvasServerBook } from './useCanvasServerBook.js';
+import { newlyLiveServerClaims, useCanvasServerBook } from './useCanvasServerBook.js';
 
 function entry(
   entryId: string,
@@ -26,11 +26,11 @@ describe('canvas server-book bridge decisions', () => {
   it('reports only ports that transitioned into live', () => {
     const before = [entry('a', [{ port: 3000, measured: 'unverified' }, { port: 3001, measured: 'live' }])];
     const after = [entry('a', [{ port: 3000, measured: 'live' }, { port: 3001, measured: 'live' }])];
-    expect(newlyLiveServerPorts(before, after)).toEqual([3000]);
+    expect(newlyLiveServerClaims(before, after)).toEqual([{ kind: 'port', port: 3000 }]);
   });
 
   it('treats a newly observed live entry as a transition', () => {
-    expect(newlyLiveServerPorts([], [entry('b', [{ port: 4400, measured: 'live' }])])).toEqual([4400]);
+    expect(newlyLiveServerClaims([], [entry('b', [{ port: 4400, measured: 'live' }])])).toEqual([{ kind: 'port', port: 4400 }]);
   });
 });
 
@@ -112,6 +112,55 @@ describe('mounted canvas server-book subscription', () => {
       expect(followed).toEqual([]);
     },
   );
+
+  it.each(['manual', 'detected'] as const)('follows a live fallback replaced by a live %s claim exactly once', async (kind) => {
+    const fallback: PreviewClaim = { kind: 'port', port: 3000 };
+    const preview: PreviewClaim = { kind, port: 3000, url: 'https://preview.example.test/design?mode=dark' };
+    const web = (measured: ServerPortState['measured'], claim: PreviewClaim) => entry('web', [{ port: 3000, measured, preview: { ...claim } }]);
+
+    await publish([web('dead', fallback)]);
+    await mount();
+    await publish([web('live', fallback)]);
+    expect(followed).toEqual([fallback]);
+
+    await publish([web('live', preview)]);
+    expect(followed).toEqual([fallback, preview]);
+    expect(useCanvasStore.getState().serverEntries).toEqual([web('live', preview)]);
+
+    await publish([web('live', preview)]);
+    await publish([web('live', preview)]);
+    expect(followed).toEqual([fallback, preview]);
+
+    const changed: PreviewClaim = { kind, port: 3000, url: 'https://preview.example.test/next?mode=light' };
+    await publish([web('live', changed)]);
+    await publish([web('live', changed)]);
+    expect(followed).toEqual([fallback, preview, changed]);
+
+    await publish([web('dead', changed)]);
+    await publish([web('dead', preview)]);
+    expect(followed).toEqual([fallback, preview, changed]);
+    await publish([web('live', preview)]);
+    expect(followed).toEqual([fallback, preview, changed, preview]);
+  });
+
+  it('reports the transitioning entry claim without following other entries sharing its child port', async () => {
+    const webPreview: PreviewClaim = { kind: 'manual', port: 3000, url: 'https://web.example.test/' };
+    const apiPreview: PreviewClaim = { kind: 'detected', port: 3000, url: 'https://api.example.test/' };
+    const web = (measured: ServerPortState['measured']) => entry('web', [{ port: 3000, measured, preview: webPreview }]);
+    const api = entry('api', [{ port: 3000, measured: 'live', preview: apiPreview }]);
+    await publish([api, web('dead')]);
+    await mount();
+
+    await publish([api, web('live')]);
+    expect(followed).toEqual([webPreview]);
+    expect(followed[0]).toBe(webPreview);
+    await publish([web('live'), api]);
+    expect(followed).toEqual([webPreview]);
+
+    const replacement = entry('replacement', [{ port: 3000, measured: 'live', preview: apiPreview }]);
+    await publish([replacement, web('live')]);
+    expect(followed).toEqual([webPreview, apiPreview]);
+  });
 
   it('continues forwarding legacy child-port transitions without a Preview URL', async () => {
     await publish([entry('legacy', [{ port: 4400, measured: 'dead' }])]);

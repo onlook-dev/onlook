@@ -55,13 +55,13 @@ const BAND_SIZE: Record<CoverBand, { width: number; height: number }> = {
   art: { width: 100, height: 70 },
 };
 
-function Cover({ state, width, height, canAsk = true }: { state: CoverState; width: number; height: number; canAsk?: boolean }): React.JSX.Element {
+function Cover({ state, width, height, canAsk = true, url = HOME }: { state: CoverState; width: number; height: number; canAsk?: boolean; url?: string }): React.JSX.Element {
   const shows = frameCover(shownOverFrame({ ...HEALTHY, ...FACTS[state] }), { hasLoaded: true, canAsk, startedBy: state === 'studio-starting' ? 'studio' : 'agent' });
   return (
     <VStack gap={1}>
       <Text size="sm" color="secondary">{state}</Text>
       <div style={{ position: 'relative', width, height, flex: '0 0 auto', overflow: 'hidden', border: 'var(--border-width) solid var(--color-border)' }}>
-        {shows.kind === 'cover' && <FrameCover cover={shows.cover} actions={shows.actions} width={width} height={height} url={HOME} homeUrl={HOME} failure={FAILURE} onAction={noop} />}
+        {shows.kind === 'cover' && <FrameCover cover={shows.cover} actions={shows.actions} width={width} height={height} url={url} homeUrl={url} failure={FAILURE} onAction={noop} />}
       </div>
     </VStack>
   );
@@ -79,6 +79,20 @@ function bandStory(band: CoverBand) {
     ),
   };
 }
+
+const namedHostOccupiedStories = (['full', 'plain', 'short', 'title', 'art'] as const).map((band) => {
+  const id = `canvas-frame-cover-named-host-occupied-${band}-default`;
+  return {
+    id,
+    title: `Named-host occupied cover, ${band} band, default`,
+    note: 'Occupied covers are noninteractive: hover and focus do not apply. Full and plain bands show the host and explanation; short shows the host; title and art show the Frame mark.',
+    render: () => (
+      <div data-testid={`${id}-sample`} style={{ width: 'fit-content', padding: 24, background: 'var(--studio-ground)' }}>
+        <Cover state="port-taken" url="https://app.example.test/design" {...BAND_SIZE[band]} />
+      </div>
+    ),
+  };
+});
 
 function CoversOn({ children }: { children: ReactNode }): React.JSX.Element | null {
   const [ready, setReady] = useState(false);
@@ -360,6 +374,7 @@ export const FRAME_COVERS: Category = {
       ),
     })),
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
+    ...namedHostOccupiedStories,
     smallBandsStory,
     ...recoveryStories,
     ...compactToolbarStories,

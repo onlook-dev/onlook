@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { session } from 'electron';
 import { ARTIFACTS_PARTITION } from '@studio/events';
 import { framesSession } from '../frames/partition.js';
+import { views } from '../tabs/views.js';
 import {
   captureGuest,
   captureGuestForThumbnail,
@@ -548,11 +549,57 @@ describe('capture', () => {
     }
   });
 
-  it('keeps code mapping available on named localhost pages', async () => {
-    for (const url of ['https://web.localhost/design?theme=dark', 'http://api.web.localhost:1355/design']) {
+  it('maps claimed previews using the guest’s host project, not its own contents id', async () => {
+    const ownerId = 71_001;
+    views.register(ownerId, '/project-a', { send: () => undefined });
+    views.register(7, '/project-b', { send: () => undefined });
+    try {
+      for (const url of ['https://preview.example.test/design', 'https://web.localhost/design?theme=dark', 'http://api.web.localhost:1355/design']) {
+        const checked: [string, string][] = [];
+        const guest = fakeGuest({ url, respond: async () => ({ result: { value: 1 } }) });
+        guest.hostWebContents = { id: ownerId };
+        const projectOwnsPage = (cwd: string, candidate: string): boolean => {
+          checked.push([cwd, candidate]);
+          return cwd === '/project-a' && new URL(candidate).origin === new URL(url).origin;
+        };
+        expect(await evaluateInGuest({ ...addressable(guest), localOnly: true, projectOwnsPage }, '1')).toEqual({ ok: true, value: '1' });
+        expect(checked).toEqual([['/project-a', url], ['/project-a', url]]);
+        expect(guest.attachCount).toBe(1);
+      }
+    } finally {
+      views.unregister(ownerId);
+      views.unregister(7);
+    }
+  });
+
+  it('does not map unclaimed named hosts, including localhost subdomains', async () => {
+    const ownerId = 71_002;
+    views.register(ownerId, '/project-a', { send: () => undefined });
+    try {
+      for (const url of ['https://preview.example.test/', 'https://web.localhost/', 'http://api.web.localhost:1355/']) {
+        const guest = fakeGuest({ url });
+        guest.hostWebContents = { id: ownerId };
+        const result = await evaluateInGuest({ ...addressable(guest), localOnly: true, projectOwnsPage: () => false }, '1');
+        expect(!result.ok && result.reason).toContain('not a local address');
+        expect(guest.attachCount).toBe(0);
+      }
+    } finally { views.unregister(ownerId); }
+  });
+
+  it('does not borrow another registered project when the guest has no owner', async () => {
+    views.register(7, '/project-b', { send: () => undefined });
+    try {
+      const guest = fakeGuest({ url: 'https://preview.example.test/' });
+      const result = await evaluateInGuest({ ...addressable(guest), localOnly: true, projectOwnsPage: () => true }, '1');
+      expect(result.ok).toBe(false);
+      expect(guest.attachCount).toBe(0);
+    } finally { views.unregister(7); }
+  });
+
+  it('retains code mapping on HTTP and HTTPS loopback without a preview claim', async () => {
+    for (const url of ['http://localhost:3000/', 'https://127.0.0.1/', 'http://[::1]:3000/', 'http://0.0.0.0:3000/']) {
       const guest = fakeGuest({ url, respond: async () => ({ result: { value: 1 } }) });
-      expect(await evaluateInGuest({ ...addressable(guest), localOnly: true }, '1')).toEqual({ ok: true, value: '1' });
-      expect(guest.attachCount).toBe(1);
+      expect(await evaluateInGuest({ ...addressable(guest), localOnly: true, projectOwnsPage: () => false }, '1')).toEqual({ ok: true, value: '1' });
     }
   });
 
@@ -885,6 +932,29 @@ describe("reading what a page is showing", () => {
 
   it('stays silent about a frame with no page to address', async () => {
     expect(await readGuestPageError(deps(fakeGuest()))).toEqual({ read: false, why: 'unaddressable' });
+  });
+
+  it('reads only previews claimed by the guest’s host project', async () => {
+    const ownerId = 71_003;
+    views.register(ownerId, '/project-a', { send: () => undefined });
+    try {
+      const url = 'https://preview.example.test/design';
+      const guest = fakeGuest({ url, isolated: async () => ({ overlay: { source: 'vite', message: 'Build failed' } }) });
+      guest.hostWebContents = { id: ownerId };
+      const checked: [string, string][] = [];
+      const projectOwnsPage = (cwd: string, candidate: string): boolean => {
+        checked.push([cwd, candidate]);
+        return cwd === '/project-a' && candidate === url;
+      };
+      expect(await readGuestPageError({ ...forPageRead(guest), projectOwnsPage })).toEqual({ read: true, reading: { overlay: { source: 'vite', message: 'Build failed' } } });
+      expect(checked).toEqual([['/project-a', url], ['/project-a', url]]);
+      for (const unclaimed of ['https://unclaimed.example.test/', 'https://unclaimed.localhost/']) {
+        const stranger = fakeGuest({ url: unclaimed });
+        stranger.hostWebContents = { id: ownerId };
+        expect(await readGuestPageError({ ...forPageRead(stranger), projectOwnsPage })).toEqual({ read: false, why: 'unaddressable' });
+        expect(stranger.isolatedReads).toBe(0);
+      }
+    } finally { views.unregister(ownerId); }
   });
 
   it('answers the page’s own reading', async () => {

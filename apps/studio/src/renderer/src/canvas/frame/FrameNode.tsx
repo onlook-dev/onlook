@@ -194,7 +194,7 @@ export function FrameNode({
   const acrossRelease = `${mountNonce}:${guestEpoch}`;
   const attachmentKey = JSON.stringify([mountUrl, attempt]);
   const [blockedAttachment, setBlockedAttachment] = useState<{ key: string; entries: ReturnType<typeof useCanvasStore.getState>['serverEntries'] } | null>(null);
-  const serverEntries = useCanvasStore((state) => blockedAttachment === null ? null : state.serverEntries);
+  const serverEntries = useCanvasStore((state) => state.serverEntries);
   const onAttachRefused = useCallback((reason: 'blocked' | 'unavailable') => {
     if (reason === 'blocked') setBlockedAttachment({ key: attachmentKey, entries: useCanvasStore.getState().serverEntries });
     useCanvasStore.getState().noteFrameLoad(id, { kind: 'attachment-refused' });
@@ -205,7 +205,7 @@ export function FrameNode({
     useCanvasStore.getState().noteFrameLoad(id, { kind: 'restart' });
   }, [blockedAttachment, attachmentKey, serverEntries, id]);
   const serverCover = blockedAttachment?.key === attachmentKey && blockedAttachment.entries === serverEntries ? 'occupied' : data.serverCover;
-  const recoveryUrl = frameRecoveryUrl(data);
+  const recoveryUrl = frameRecoveryUrl(data, serverEntries);
   const effectiveHealth = serverCover !== undefined ? 'unreachable' : data.health;
   const startUnderWay = useStartUnderWay();
   const shownFacts = { ...frameShownFacts(data), cover: serverCover, serverStarting: data.serverStarting === true || startUnderWay !== null };
