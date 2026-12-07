@@ -120,7 +120,7 @@ it('does not identify a birth page or an unfinished destination as a loaded fram
   expect(test.bindings.frameForGuest(guest)).toEqual({ docId: 'doc', frameId: 'frame-a' });
 });
 
-for (const retirement of ['superseded', 'removed', 'moved', 'failed', 'destroyed', 'foreign-owner', 'forgotten'] as const) {
+for (const retirement of ['superseded', 'removed', 'moved', 'retargeted', 'changed-kind', 'failed', 'destroyed', 'foreign-owner', 'forgotten'] as const) {
   it(`ignores a late load from a ${retirement} frame binding`, () => {
     const test = fixture();
     const node = browser();
@@ -128,7 +128,9 @@ for (const retirement of ['superseded', 'removed', 'moved', 'failed', 'destroyed
     switch (retirement) {
       case 'superseded': test.issue(node); break;
       case 'removed': test.bindings.committed(docHolding(node), { ...docHolding(node), nodes: {} }, { type: 'remove', id: node.id }); break;
-      case 'moved': test.bindings.committed(docHolding(node), docHolding({ ...node, pageId: 'other-page' }), { type: 'remove', id: node.id }); break;
+      case 'moved': test.bindings.committed(docHolding(node), docHolding({ ...node, pageId: 'other-page' }), { type: 'set-node-page', id: node.id, pageId: 'other-page' }); break;
+      case 'retargeted': test.bindings.committed(docHolding(node), docHolding({ ...node, content: { homeUrl: 'https://example.test/other' } }), { type: 'set-home-url', id: node.id, homeUrl: 'https://example.test/other' }, 'system'); break;
+      case 'changed-kind': test.bindings.committed(docHolding(node), { ...docHolding(node), nodes: { [node.id]: artifact(node.id, 'plans.html') } }, { type: 'remove', id: node.id }); break;
       case 'failed': test.bindings.failed(guest); break;
       case 'destroyed': guest.destroy(); break;
       case 'foreign-owner': guest.hostWebContents = { id: 8 } as Electron.WebContents; break;
@@ -137,6 +139,14 @@ for (const retirement of ['superseded', 'removed', 'moved', 'failed', 'destroyed
     expect(test.bindings.frameForGuest(guest)).toBeUndefined();
   });
 }
+
+it('reports only the replacement guest after it becomes ready', () => {
+  const test = fixture();
+  const previous = test.bind(browser());
+  const replacement = test.bind(browser());
+  expect(test.bindings.frameForGuest(previous)).toBeUndefined();
+  expect(test.bindings.frameForGuest(replacement)).toEqual({ docId: 'doc', frameId: 'frame-a' });
+});
 
 it('refuses a destination already held by another project before issuing a lease', () => {
   const test = guardedFixture();

@@ -119,7 +119,6 @@ export function applyGuestPolicies(
 
 export interface GuestWatchDeps {
   docIdForGuest(webContentsId: number): CanvasDocId | undefined;
-  frameForGuest(webContentsId: number): { docId: CanvasDocId; frameId: string } | undefined;
   markDirty(docId: CanvasDocId): void;
   loaded(docId: CanvasDocId, frameId: string): void;
 }
@@ -143,7 +142,7 @@ export function watchGuest(contents: Electron.WebContents, deps: GuestWatchDeps)
   contents.on('did-navigate', redrawn);
   contents.on('did-navigate-in-page', redrawn);
   contents.on('did-finish-load', () => {
-    const frame = deps.frameForGuest(contents.id);
+    const frame = frameBindings.frameForGuest(contents);
     if (frame !== undefined) deps.loaded(frame.docId, frame.frameId);
   });
 
@@ -182,7 +181,7 @@ function confineNavigation(
 /** Forked from `watchGuest`, which hands an http(s) URL to `shell.openExternal` before denying (ONL-2568). */
 export function watchArtifactGuest(
   contents: Electron.WebContents,
-  loads?: Pick<GuestWatchDeps, 'frameForGuest' | 'loaded'>,
+  loads?: Pick<GuestWatchDeps, 'loaded'>,
 ): void {
   const pin = (): void => {
     if (!contents.isDestroyed()) contents.setZoomFactor(1);
@@ -192,7 +191,7 @@ export function watchArtifactGuest(
   contents.on('zoom-changed', pin);
   if (loads !== undefined) {
     contents.on('did-finish-load', () => {
-      const frame = loads.frameForGuest(contents.id);
+      const frame = frameBindings.frameForGuest(contents);
       if (frame !== undefined) loads.loaded(frame.docId, frame.frameId);
     });
   }
@@ -245,7 +244,6 @@ export function installFramePolicies(): void {
     // Read off the live guest, not the params object a renderer can write.
     if (contents.session === artifactsSession()) {
       watchArtifactGuest(contents, {
-        frameForGuest: () => frameBindings.frameForGuest(contents),
         loaded: noteFrameGuestLoaded,
       });
       return;
@@ -254,7 +252,6 @@ export function installFramePolicies(): void {
     calmOutsidePages(contents);
     watchGuest(contents, {
       docIdForGuest: (webContentsId) => frameMirror().docIdForGuest(webContentsId),
-      frameForGuest: () => frameBindings.frameForGuest(contents),
       markDirty: markProjectDirty,
       loaded: noteFrameGuestLoaded,
     });
