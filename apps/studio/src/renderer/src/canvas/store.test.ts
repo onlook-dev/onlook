@@ -2910,7 +2910,7 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
 
     useCanvasStore.getState().applyServerBook([serverEntry(3000, { measured: 'live', everLive: true, status: 'running' })]);
     expect(covers()).toEqual([undefined, undefined, undefined]);
-    useCanvasStore.getState().followServerPort(3000);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
 
     expect(targets()).toEqual([destination, undefined, undefined]);
     expect(frameNodes().find((frame) => frame.id === 'legacy')?.data.target?.seq).toBe(1);
@@ -2927,7 +2927,7 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
     failFrameLoad('named');
     failFrameLoad('other');
     settleFrameLoad('healthy');
-    useCanvasStore.getState().followServerPort(3000, 'https://web.localhost/');
+    useCanvasStore.getState().followServerPort({ kind: 'detected', port: 3000, url: 'https://web.localhost/' });
     expect(frameNodes().find((frame) => frame.id === 'named')?.data.target?.url).toBe('https://web.localhost/design?theme=dark');
     expect(frameNodes().find((frame) => frame.id === 'other')?.data.target).toBeUndefined();
     expect(frameNodes().find((frame) => frame.id === 'healthy')?.data.target).toBeUndefined();
@@ -2936,14 +2936,14 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
   it('never moves a frame off its port â€” the port change is the system authorâ€™s op, not this measurementâ€™s', async () => {
     const wire = await connect(docOf([browserNode('a')], 1));
 
-    useCanvasStore.getState().followServerPort(5173);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 5173 });
     expect(targets()).toEqual([undefined]);
     expect(wire.sent).toEqual([]);
   });
 
   it('never adds a frame for a measurement, where an agent request would', async () => {
     const wire = await connect(docOf([], 1));
-    useCanvasStore.getState().followServerPort(5173);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 5173 });
     expect(canvasNodes()).toEqual([]);
     expect(wire.sent).toEqual([]);
   });
@@ -2952,7 +2952,7 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
     await connect(docOf([browserNode('a')], 1));
     failFrameLoad('a');
 
-    useCanvasStore.getState().followServerPort(3000);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
 
     expect(targets()).toEqual(['http://localhost:3000/a']);
     expect(frameNodes()[0]?.data.target?.seq).toBe(1);
@@ -2961,7 +2961,7 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
   it('leaves a frame that is LIVE on that port alone', async () => {
     await connect(docOf([browserNode('a')], 1));
     settleFrameLoad('a');
-    useCanvasStore.getState().followServerPort(3000);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
     expect(targets()).toEqual([undefined]);
   });
 
@@ -2983,7 +2983,7 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
     failFrameLoad('mobile');
     failFrameLoad('elsewhere');
 
-    useCanvasStore.getState().followServerPort(3000);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
 
     expect(targets()).toEqual([
       'http://localhost:3000/desktop',
@@ -2998,13 +2998,13 @@ describe('following the measured port (momentary â€” the durable follow is mainâ
     for (const phase of ['failed', 'gone'] as const) {
       useCanvasStore.getState().patchFrame('a', { load: { phase, navigation: frameLoadOf('a').navigation } });
       const before = frameNodes()[0]?.data.target?.seq ?? 0;
-      useCanvasStore.getState().followServerPort(3000);
+      useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
       expect(frameNodes()[0]?.data.target?.seq).toBe(before + 1);
     }
     for (const phase of ['starting', 'loading', 'ready'] as const) {
       useCanvasStore.getState().patchFrame('a', { load: { phase, navigation: frameLoadOf('a').navigation } });
       const before = frameNodes()[0]?.data.target?.seq;
-      useCanvasStore.getState().followServerPort(3000);
+      useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
       expect(frameNodes()[0]?.data.target?.seq).toBe(before);
     }
   });
@@ -3092,7 +3092,7 @@ function serverEntry(
     folderName: 'shop',
     ownership: 'agent-started',
     status: 'stopped',
-    ports: [{ port, origin: originForPort(port), measured, everLive }],
+    ports: [{ port, origin: originForPort(port), preview: { kind: 'port', port }, measured, everLive }],
     everMeasuredLive: everLive,
     ...rest,
   };

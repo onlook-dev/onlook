@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import type { ServerEntryState } from '@studio/events';
+import type { PreviewClaim, ServerEntryState } from '@studio/events';
 import { useServerStore } from '../server/store.js';
 import { useCanvasStore } from './store.js';
 
@@ -28,7 +28,7 @@ export function newlyLiveServerPorts(
   return live;
 }
 
-export function useCanvasServerBook(followServerPort: (port: number, previewUrl?: string) => void): void {
+export function useCanvasServerBook(followServerPort: (preview: PreviewClaim) => void): void {
   useEffect(() => {
     const applyServerBook = useCanvasStore.getState().applyServerBook;
     applyServerBook(useServerStore.getState().entries);
@@ -37,7 +37,7 @@ export function useCanvasServerBook(followServerPort: (port: number, previewUrl?
       for (const port of newlyLiveServerPorts(previous.entries, state.entries)) {
         for (const entry of state.entries) {
           const live = entry.ports.find((claim) => claim.port === port && claim.measured === 'live');
-          if (live !== undefined) followServerPort(port, live.previewUrl);
+          if (live !== undefined) followServerPort(live.preview);
         }
       }
     });

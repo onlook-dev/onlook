@@ -2,7 +2,7 @@ import '../testing/dom.js';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { originForPort, type ServerEntryState, type ServerPortState } from '@studio/events';
+import { originForPort, type PreviewClaim, type ServerEntryState, type ServerPortState } from '@studio/events';
 import { useServerStore } from '../server/store.js';
 import { takeComplaints } from '../testing/dom.js';
 import { useCanvasStore } from './store.js';
@@ -17,7 +17,7 @@ function entry(
     folderName: entryId,
     ownership: 'agent-started',
     status: ports.some((port) => port.measured === 'live') ? 'running' : 'stopped',
-    ports: ports.map((port) => ({ origin: originForPort(port.port), everLive: true, ...port })),
+    ports: ports.map((port) => ({ origin: originForPort(port.port), preview: { kind: 'port', port: port.port }, everLive: true, ...port })),
     everMeasuredLive: true,
   };
 }
@@ -39,7 +39,7 @@ describe('mounted canvas server-book subscription', () => {
   let container: HTMLDivElement;
   let serverState: ReturnType<typeof useServerStore.getState>;
   let canvasState: ReturnType<typeof useCanvasStore.getState>;
-  let followed: Array<[number, string | undefined]>;
+  let followed: PreviewClaim[];
 
   beforeEach(() => {
     serverState = useServerStore.getState();
@@ -61,7 +61,7 @@ describe('mounted canvas server-book subscription', () => {
   });
 
   function ServerBookSubscriber() {
-    useCanvasServerBook((port, previewUrl) => { followed.push([port, previewUrl]); });
+    useCanvasServerBook((preview) => { followed.push(preview); });
     return null;
   }
 
@@ -76,38 +76,39 @@ describe('mounted canvas server-book subscription', () => {
   it('forwards only each newly live child port and its own named Preview URL', async () => {
     const webPreviewUrl = 'https://web.localhost:1355/design?mode=dark';
     const apiPreviewUrl = 'https://api.localhost:1355/status?format=json';
-    const web = (measured: ServerPortState['measured']) => entry('web', [{ port: 3000, measured, previewUrl: webPreviewUrl }]);
-    const api = (measured: ServerPortState['measured']) => entry('api', [{ port: 3001, measured, previewUrl: apiPreviewUrl }]);
+    const web = (measured: ServerPortState['measured']) => entry('web', [{ port: 3000, measured, preview: { kind: 'detected', port: 3000, url: webPreviewUrl } }]);
+    const api = (measured: ServerPortState['measured']) => entry('api', [{ port: 3001, measured, preview: { kind: 'manual', port: 3001, url: apiPreviewUrl } }]);
 
     await publish([api('dead'), web('dead')]);
     await mount();
     expect(followed).toEqual([]);
 
     await publish([api('dead'), web('live')]);
-    expect(followed).toEqual([[3000, webPreviewUrl]]);
+    expect(followed).toEqual([web('live').ports[0]!.preview]);
     expect(useCanvasStore.getState().serverEntries).toEqual([api('dead'), web('live')]);
 
     await publish([api('dead'), web('live')]);
-    expect(followed).toEqual([[3000, webPreviewUrl]]);
+    expect(followed).toEqual([web('live').ports[0]!.preview]);
 
     await publish([web('live'), api('live')]);
-    expect(followed).toEqual([[3000, webPreviewUrl], [3001, apiPreviewUrl]]);
+    expect(followed).toEqual([web('live').ports[0]!.preview, api('live').ports[0]!.preview]);
 
     await publish([web('live'), api('live')]);
-    expect(followed).toEqual([[3000, webPreviewUrl], [3001, apiPreviewUrl]]);
+    expect(followed).toEqual([web('live').ports[0]!.preview, api('live').ports[0]!.preview]);
   });
 
   it.each([undefined, 'https://web.localhost:1355/design?mode=dark'])(
     'applies an initially live server without retrying it (Preview URL: %s)',
     async (previewUrl) => {
-      const live = entry('web', [{ port: 3000, measured: 'live', previewUrl }]);
+      const preview: PreviewClaim = previewUrl === undefined ? { kind: 'port', port: 3000 } : { kind: 'manual', port: 3000, url: previewUrl };
+      const live = entry('web', [{ port: 3000, measured: 'live', preview }]);
       await publish([live]);
       await mount();
 
       expect(useCanvasStore.getState().serverEntries).toEqual([live]);
       expect(followed).toEqual([]);
 
-      await publish([entry('web', [{ port: 3000, measured: 'live', previewUrl }])]);
+      await publish([entry('web', [{ port: 3000, measured: 'live', preview }])]);
       expect(followed).toEqual([]);
     },
   );
@@ -117,9 +118,9 @@ describe('mounted canvas server-book subscription', () => {
     await mount();
 
     await publish([entry('legacy', [{ port: 4400, measured: 'live' }])]);
-    expect(followed).toEqual([[4400, undefined]]);
+    expect(followed).toEqual([{ kind: 'port', port: 4400 }]);
 
     await publish([entry('legacy', [{ port: 4400, measured: 'live' }])]);
-    expect(followed).toEqual([[4400, undefined]]);
+    expect(followed).toEqual([{ kind: 'port', port: 4400 }]);
   });
 });

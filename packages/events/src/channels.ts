@@ -118,7 +118,7 @@ import type {
 } from './report.js';
 import type { RunIntent, ServerBookState } from './server.js';
 import type { AgentEmoteEvent, AgentEmoteShown } from './agent-emote.js';
-import type { ProjectSetupAskResult, ProjectSetupResult, ProjectSetupSnapshot } from './project-setup.js';
+import type { PreviewSetting, ProjectSetupAskResult, ProjectSetupResult, ProjectSetupSnapshot } from './project-setup.js';
 import type { DevThrowRequest, RendererExceptionReport, RendererTelemetryEvent, ReplaySessionReport, TelemetryConfig } from './telemetry.js';
 import type { RendererLogLine } from './log.js';
 import type { TaskManagerAction, TaskManagerSnapshot } from './task-manager.js';
@@ -162,7 +162,7 @@ export const CHANNELS = {
   invoke: {
     projectSetupRead: { name: 'projectSetup:read', from: TAB, scope: 'project', request: none, response: of<ProjectSetupSnapshot>(), tab: 'projectSetupRead' },
     projectSetupAsk: { name: 'projectSetup:ask', from: TAB, scope: 'project', request: none, response: of<ProjectSetupAskResult>(), tab: 'projectSetupAsk' },
-    projectSetupPreviewUrl: { name: 'projectSetup:preview-url', from: TAB, scope: 'project', request: one<{ serverId: string; expectedRevision: string; previewUrl: string }>(), response: of<ProjectSetupResult>(), tab: 'projectSetupPreviewUrl' },
+    projectSetupPreviewUrl: { name: 'projectSetup:preview-url', from: TAB, scope: 'project', request: one<{ serverId: string; expectedRevision: string; preview: PreviewSetting }>(), response: of<ProjectSetupResult>(), tab: 'projectSetupPreviewUrl' },
     onlookState: { name: 'onlook:state', from: TAB, request: none, response: of<OnlookState>(), tab: 'onlookState' },
     onlookSignOut: { name: 'onlook:sign-out', from: TAB, request: none, response: of<OnlookActionResult>(), tab: 'onlookSignOut' },
     onlookSignIn: { name: 'onlook:sign-in', from: TAB, request: one<OnlookSignInMethod>(), response: of<OnlookActionResult>(), tab: 'onlookSignIn' },

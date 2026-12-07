@@ -731,7 +731,7 @@ describe('a text node and an image node in the document', () => {
   it('a document mixing all three kinds answers port-follow and duplicate placement exactly as one of frames alone', () => {
     const frames = deepFreeze(fixtureDoc());
     const mixed = deepFreeze(mixedDoc());
-    expect(portFollowOps(mixed, 3000, 5173)).toEqual(portFollowOps(frames, 3000, 5173));
+    expect(portFollowOps(mixed, { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 })).toEqual(portFollowOps(frames, { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 }));
 
     // The text and image nodes sit clear of both frames, so only their presence is under test.
     const request = (): { frameIds: string[]; mintId: () => string; at: string } => {
@@ -1241,7 +1241,7 @@ describe('the system author: port-follow', () => {
     const both = accept(
       applyOp(doc, { type: 'set-home-url', id: 'fr_a1', homeUrl: 'http://localhost:3000/checkout' }, context),
     ).doc;
-    expect(portFollowOps(both, 3000, 5173)).toEqual([
+    expect(portFollowOps(both, { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 })).toEqual([
       { type: 'set-home-url', id: 'fr_a1', homeUrl: 'http://localhost:5173/checkout' },
       { type: 'set-home-url', id: 'fr_b2', homeUrl: 'http://localhost:5173/design-system' },
     ]);
@@ -1249,7 +1249,7 @@ describe('the system author: port-follow', () => {
     const remote = accept(
       applyOp(doc, { type: 'set-home-url', id: 'fr_b2', homeUrl: 'https://example.com:3000/' }, context),
     ).doc;
-    expect(portFollowOps(remote, 3000, 5173)).toEqual([]);
+    expect(portFollowOps(remote, { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 })).toEqual([]);
   });
 
   it('binds every apply call to ITS OWN project (ONL-2226 phase 3) — an unbound call would author into whatever is forward', () => {

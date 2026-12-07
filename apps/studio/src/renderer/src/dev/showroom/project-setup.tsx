@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { ProjectSetupResult, ProjectSetupSnapshot } from '@studio/events';
+import { replacePreviewUrl, type ProjectSetupResult, type ProjectSetupSnapshot } from '@studio/events';
 import { t } from '@studio/i18n';
 import { PANEL_HREF, PANEL_RULES } from '../../panel/panelStyles.js';
 import { ProjectSetupBody } from '../../project-setup/ProjectSetupPanel.js';
@@ -83,6 +83,7 @@ const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskStat
   { id: 'verified', snapshot: PROJECT_SETUP_VERIFIED },
   { id: 'verified-focus', snapshot: PROJECT_SETUP_VERIFIED },
   { id: 'preview-empty-focus', snapshot: PROJECT_SETUP_SHOWROOM_SNAPSHOT, note: 'No manual override, with field focus. Saving an empty field leaves detection or the local port in charge; no detected value is fabricated here.' },
+  { id: 'preview-detected', snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, previews: { web: { kind: 'detected' as const, port: 3000, url: 'https://web.localhost/design?theme=dark' } } } },
   { id: 'preview-configured-hover', snapshot: PREVIEW_CONFIGURED },
   { id: 'preview-error', snapshot: PREVIEW_CONFIGURED },
   { id: 'preview-saving', snapshot: PREVIEW_CONFIGURED },
@@ -138,11 +139,7 @@ function SectionStill({ id, snapshot: initialSnapshot, ask, readFailed }: (typeo
     if (snapshot?.saved == null) throw new Error('Showroom has no saved setup');
     const next: ProjectSetupSnapshot = { ...snapshot, saved: {
       revision: `${request.expectedRevision}-preview`,
-      definition: { ...snapshot.saved.definition, servers: snapshot.saved.definition.servers.map((server) => {
-        if (server.id !== request.serverId) return server;
-        const { previewUrl: _previous, ...rest } = server;
-        return { ...rest, ...(request.previewUrl === '' ? {} : { previewUrl: request.previewUrl }) };
-      }) },
+      definition: replacePreviewUrl(snapshot.saved.definition, request.serverId, request.preview.kind === 'port' ? null : request.preview.url),
     } };
     setSnapshot(next);
     return { ok: true, snapshot: next };

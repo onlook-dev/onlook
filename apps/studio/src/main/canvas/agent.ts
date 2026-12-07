@@ -25,7 +25,7 @@ import {
   type RegisterImageResult,
   type ServerPortMeasurement,
   intersects,
-  localPort,
+  matchServerPort,
   frameLinkMarkdown,
 } from '@studio/events';
 import { registerImage, settlePending } from '../images/store.js';
@@ -608,20 +608,12 @@ export async function listAgentFrames(
     options.readPage ??
       ((frame) => readGuestPageError({ frameId: frame.id, webContentsId: frame.webContentsId })),
   );
-  const claims = new Map<number, ServerPortMeasurement>();
-  for (const entry of serverBookEntries(worktreePath)) {
-    for (const claimed of entry.ports) {
-      // Live wins over a dead claim on the same port, as the renderer's `matchServerPort` does.
-      if (claims.get(claimed.port) === 'live') continue;
-      claims.set(claimed.port, claimed.measured);
-    }
-  }
+  const servers = serverBookEntries(worktreePath);
 
   return objects.map((node) => {
     const facts = live.get(node.id);
     const pageError = pageErrors.get(node.id);
-    const port = isBrowserNode(node) ? localPort(node.content.homeUrl) : null;
-    const claim = port === null ? undefined : claims.get(port);
+    const claim = isBrowserNode(node) ? matchServerPort(servers, node.content.homeUrl)?.port.measured : undefined;
     const rect = { x: node.x, y: node.y, width: node.width, height: node.height };
     const page = pageOf.get(node.id) as { id: CanvasPageId; name: string; stack: number };
     const overlaps = (neighbours.get(node.id) ?? [])

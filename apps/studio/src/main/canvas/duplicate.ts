@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { CanvasDoc, CanvasOp } from '@studio/events';
-import { localPort, MAX_CANVAS_OPS_PER_REQUEST, originForPort, serverUrlMatches } from '@studio/events';
+import type { CanvasDoc, CanvasOp, PreviewClaim } from '@studio/events';
+import { localPort, MAX_CANVAS_OPS_PER_REQUEST, originForPort, previewClaimUrl, serverUrlMatches } from '@studio/events';
 import { readImage, registerImage } from '../images/store.js';
 import { t } from '@studio/i18n';
 
@@ -8,8 +8,7 @@ export async function cloneCanvasDocument(
   source: CanvasDoc,
   docId: string,
   destinationCwd: string,
-  sourcePort: number | undefined,
-  sourcePreviewUrl?: string,
+  sourcePreview: PreviewClaim | undefined,
 ): Promise<{ doc: CanvasDoc; pageIds: Record<string, string> }> {
   const doc = structuredClone(source);
   doc.docId = docId;
@@ -43,13 +42,13 @@ export async function cloneCanvasDocument(
       node.content.imageId = imageId;
     } else if (node.kind === 'browser') {
       const original = node.content.pendingHomeUrl ?? node.content.homeUrl;
-      const parked = sourcePort === undefined
+      const parked = sourcePreview === undefined
         ? node.content.pendingHomeUrl !== undefined
-        : serverUrlMatches(original, sourcePort, sourcePreviewUrl);
+        : serverUrlMatches(original, sourcePreview);
       if (parked) {
-        if (sourcePort !== undefined && !serverUrlMatches(original, sourcePort)) {
+        if (sourcePreview !== undefined && localPort(original) === null) {
           const pending = new URL(original);
-          const sourceOrigin = new URL(originForPort(sourcePort));
+          const sourceOrigin = new URL(originForPort(sourcePreview.port));
           pending.protocol = sourceOrigin.protocol;
           pending.host = sourceOrigin.host;
           pending.port = sourceOrigin.port;
@@ -68,17 +67,16 @@ export async function cloneCanvasDocument(
   return { doc, pageIds };
 }
 
-export function duplicateFrameRebindOps(doc: CanvasDoc, port: number, previewUrl?: string): CanvasOp[] {
+export function duplicateFrameRebindOps(doc: CanvasDoc, preview: PreviewClaim): CanvasOp[] {
   const ops: CanvasOp[] = [];
   for (const node of Object.values(doc.nodes)) {
     if (node.kind !== 'browser' || node.content.pendingHomeUrl === undefined) continue;
     const original = node.content.pendingHomeUrl;
-    const originalPort = localPort(original);
-    if (originalPort !== null && serverUrlMatches(original, originalPort)) {
+    if (localPort(original) !== null) {
       const home = new URL(original);
-      const destination = new URL(previewUrl ?? originForPort(port));
+      const destination = new URL(previewClaimUrl(preview));
       let homeUrl: string;
-      if (previewUrl !== undefined && home.pathname === '/' && home.search === '' && home.hash === '') {
+      if (preview.kind !== 'port' && home.pathname === '/' && home.search === '' && home.hash === '') {
         homeUrl = destination.toString();
       } else {
         home.protocol = destination.protocol;
@@ -115,13 +113,12 @@ export async function drainCanvasOps<Result>(
 
 export async function drainCopiedFrameRebinds<Result>(
   apply: (resolve: (doc: CanvasDoc) => CanvasOp[] | { reason: string }) => Promise<Result>,
-  port: number,
+  preview: PreviewClaim,
   resolveInitial: (doc: CanvasDoc, pending: CanvasOp[]) => CanvasOp[] | { reason: string } = (_doc, pending) => pending,
-  previewUrl?: string,
 ): Promise<Result> {
   let phase: 'initial' | 'draining' = 'initial';
   return drainCanvasOps(apply, (doc) => {
-    const pending = duplicateFrameRebindOps(doc, port, previewUrl);
+    const pending = duplicateFrameRebindOps(doc, preview);
     const ops = phase === 'initial' ? resolveInitial(doc, pending) : pending;
     phase = 'draining';
     return ops;

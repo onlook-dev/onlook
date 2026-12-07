@@ -1,26 +1,21 @@
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
-import { normalizePreviewUrl, type ProjectSetupDefinition } from '@studio/events';
+import { lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { normalizePreviewUrl, type PreviewClaim, type ProjectSetupDefinition, type VersionedProjectSetup } from '@studio/events';
+import { MANAGERS } from '../install/detect.js';
+import { isEnvAssignment, tokenize } from '../lib/shell-command.js';
+import { substitutePort } from './command.js';
 import { containedPath } from './state.js';
 
 type SetupServer = Pick<ProjectSetupDefinition['servers'][number], 'cwd' | 'start' | 'previewUrl'>;
 type Package = { scripts?: Record<string, unknown>; portless?: unknown };
 
-function readPackage(root: string, folder: string): Package | null {
-  const path = containedPath(root, join(relative(containedPath(root, '.'), folder), 'package.json'));
-  if (!existsSync(path)) return {};
-  const stats = statSync(path);
-  if (!stats.isFile() || stats.size > 1048576) return null;
-  const value: unknown = JSON.parse(readFileSync(path, 'utf8'));
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
-}
-
-function commandWords(command: string): string[] | null {
-  command = command.replaceAll('{{port}}', '3000');
+function commandWords(command: string, port: number): string[] | null {
+  command = substitutePort(command, port);
   if (command.length > 65536 || /[^\w\s@%+=:,./'"-]|[\u0000-\u001f\u007f]/.test(command)) return null;
   const words = command.match(/'[^']*'|"[^"]*"|[^\s'"]+/g);
   if (!words || words.join(' ') !== command.trim().replace(/ +/g, ' ')) return null;
-  return words.map((word) => word.startsWith("'") || word.startsWith('"') ? word.slice(1, -1) : word);
+  const tokens = tokenize(command);
+  return tokens[0] !== undefined && !isEnvAssignment(tokens[0]) ? tokens : null;
 }
 
 function portlessUrl(words: string[]): string | null {
@@ -87,41 +82,152 @@ function pathOnlyPreparation(prepare: string): boolean {
   return false;
 }
 
-export function projectPreviewUrl(root: string, server: SetupServer, prepare = ''): string | undefined {
-  if (server.previewUrl !== undefined) return normalizePreviewUrl(server.previewUrl) ?? undefined;
-  if (!pathOnlyPreparation(prepare)) return undefined;
-  if (Object.keys(process.env).some((key) => key === 'PORTLESS' || key.startsWith('PORTLESS_'))) return undefined;
-  try {
-    const folder = realpathSync(containedPath(root, server.cwd));
-    const base = containedPath(root, '.');
-    let current = folder;
-    let pkg: Package | null = null;
-    while (true) {
-      const candidate = readPackage(root, current);
-      if (candidate === null || candidate.portless !== undefined || existsSync(join(current, 'portless.json')) || existsSync(join(current, '.config/portless.json'))) return undefined;
-      if (current === folder) pkg = candidate;
-      if (current === base) break;
-      const parent = dirname(current);
-      if (parent === current) return undefined;
-      current = parent;
+type CapturedFile = {
+  path: string;
+  realpath: string;
+  kind: 'missing' | 'file' | 'other' | 'oversized';
+  content?: string;
+};
+
+type CapturedFolder = {
+  path: string;
+  package: CapturedFile;
+  configs: CapturedFile[];
+};
+
+type CapturedProject = {
+  base: string;
+  folder: string;
+  serverPath: string;
+  ancestry: CapturedFolder[];
+};
+
+function captureFile(root: string, path: string, content: boolean): CapturedFile {
+  const target = containedPath(root, path);
+  let existing = target;
+  while (true) {
+    try {
+      lstatSync(existing);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const parent = dirname(existing);
+      if (parent === existing) throw error;
+      existing = parent;
     }
-    let command = server.start;
-    const visited = new Set<string>();
-    for (let depth = 0; depth < 8; depth++) {
-      const words = commandWords(command);
-      if (!words) return undefined;
-      if (words[0] === 'portless') return portlessUrl(words) ?? undefined;
-      if (!['npm', 'pnpm', 'yarn', 'bun'].includes(words[0]!)) return undefined;
-      const script = words[1] === 'run' ? words[2] : words[0] === 'npm' ? undefined : words[1];
-      if (!script || script.startsWith('-') || words.length !== (words[1] === 'run' ? 3 : 2) || visited.has(script)) return undefined;
-      if (words[1] !== 'run' && ['add', 'build', 'create', 'dlx', 'exec', 'help', 'init', 'install', 'link', 'publish', 'remove', 'test', 'update', 'version', 'x'].includes(script)) return undefined;
-      visited.add(script);
-      const next = Object.hasOwn(pkg?.scripts ?? {}, script) ? pkg?.scripts?.[script] : undefined;
-      if (typeof next !== 'string') return undefined;
-      command = next;
-    }
-  } catch {
-    return undefined;
+  }
+  const realpath = realpathSync(existing);
+  if (existing !== target) return { path: target, realpath, kind: 'missing' };
+  const stats = statSync(target);
+  if (!stats.isFile()) return { path: target, realpath, kind: 'other' };
+  if (content && stats.size > 1048576) return { path: target, realpath, kind: 'oversized' };
+  return { path: target, realpath, kind: 'file', ...(content ? { content: readFileSync(target, 'utf8') } : {}) };
+}
+
+function captureProject(root: string, server: SetupServer): CapturedProject {
+  const serverPath = containedPath(root, server.cwd);
+  const folder = realpathSync(serverPath);
+  if (!statSync(folder).isDirectory()) throw new Error('Invalid server folder');
+  const base = containedPath(root, '.');
+  const ancestry: CapturedFolder[] = [];
+  let current = folder;
+  while (true) {
+    const path = relative(base, current);
+    ancestry.push({
+      path: current,
+      package: captureFile(root, join(path, 'package.json'), true),
+      configs: ['portless.json', '.config/portless.json'].map((config) => captureFile(root, join(path, config), false)),
+    });
+    if (current === base) break;
+    const parent = dirname(current);
+    if (parent === current) throw new Error('Invalid project ancestry');
+    current = parent;
+  }
+  return { base, folder, serverPath, ancestry };
+}
+
+function capturedPackage(file: CapturedFile): Package | null {
+  if (file.kind === 'missing') return {};
+  if (file.kind !== 'file' || file.content === undefined) return null;
+  const value: unknown = JSON.parse(file.content);
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : null;
+}
+
+function detectedUrl(project: CapturedProject, server: SetupServer, port: number): string | undefined {
+  let pkg: Package | null = null;
+  for (const [index, folder] of project.ancestry.entries()) {
+    const candidate = capturedPackage(folder.package);
+    if (candidate === null || candidate.portless !== undefined || folder.configs.some((config) => config.kind !== 'missing')) return undefined;
+    if (index === 0) pkg = candidate;
+  }
+  let command = server.start;
+  const visited = new Set<string>();
+  for (let depth = 0; depth < 8; depth++) {
+    const words = commandWords(command, port);
+    if (!words) return undefined;
+    if (words[0] === 'portless') return portlessUrl(words) ?? undefined;
+    if (!MANAGERS.has(words[0]!)) return undefined;
+    const script = words[1] === 'run' ? words[2] : words[0] === 'npm' ? undefined : words[1];
+    if (!script || script.startsWith('-') || words.length !== (words[1] === 'run' ? 3 : 2) || visited.has(script)) return undefined;
+    if (words[1] !== 'run' && ['add', 'build', 'create', 'dlx', 'exec', 'help', 'init', 'install', 'link', 'publish', 'remove', 'test', 'update', 'version', 'x'].includes(script)) return undefined;
+    visited.add(script);
+    const next = Object.hasOwn(pkg?.scripts ?? {}, script) ? pkg?.scripts?.[script] : undefined;
+    if (typeof next !== 'string') return undefined;
+    command = next;
   }
   return undefined;
+}
+
+function serverFor(root: string, saved: VersionedProjectSetup | null, port: number, folder?: string): { server?: SetupServer; reportedFolder?: string } {
+  const servers = saved?.definition.servers ?? [];
+  if (folder === undefined) return { server: servers.find((server) => server.port === port) };
+  const target = realpathSync(resolve(root, folder));
+  return {
+    server: servers.find((server) => server.port === port && realpathSync(containedPath(root, server.cwd)) === target),
+    reportedFolder: target,
+  };
+}
+
+export function createPreviewResolver() {
+  let cached: { root: string; key: string; claim: PreviewClaim } | undefined;
+  return {
+    resolve(root: string, saved: VersionedProjectSetup | null, port: number, env: NodeJS.ProcessEnv | undefined, folder?: string): PreviewClaim {
+      const fallback: PreviewClaim = { kind: 'port', port };
+      try {
+        const { server, reportedFolder } = serverFor(root, saved, port, folder);
+        if (!server) {
+          cached = undefined;
+          return fallback;
+        }
+        if (server.previewUrl !== undefined) {
+          cached = undefined;
+          const url = normalizePreviewUrl(server.previewUrl);
+          return url ? { kind: 'manual', port, url } : fallback;
+        }
+        const proxy = env === undefined ? null : Object.keys(env)
+          .filter((name) => name === 'PORTLESS' || name.startsWith('PORTLESS_'))
+          .sort().map((name) => [name, env[name] ?? null]);
+        if (proxy?.length !== 0 || !pathOnlyPreparation(saved?.definition.prepare ?? '')) {
+          cached = undefined;
+          return fallback;
+        }
+        const project = captureProject(root, server);
+        const key = JSON.stringify({ root, saved, port, folder, reportedFolder, proxy, project });
+        if (cached?.key === key) return { ...cached.claim };
+        const url = detectedUrl(project, server, port);
+        const claim: PreviewClaim = url ? { kind: 'detected', port, url } : fallback;
+        cached = { root, key, claim };
+        return { ...claim };
+      } catch {
+        cached = undefined;
+        return fallback;
+      }
+    },
+    forget(root: string): void {
+      if (cached?.root === root) cached = undefined;
+    },
+    clear(): void {
+      cached = undefined;
+    },
+  };
 }

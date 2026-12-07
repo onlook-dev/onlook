@@ -4,7 +4,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { isWindows } from '../env/platform.js';
 import { electronProcesses, readPs } from '../perf/sampler.js';
 import type { PsRow } from '../perf/resources.js';
-import { serverBookEntries } from '../server/book.js';
+import { serverBookMetadata } from '../server/book.js';
 import { identifyListener } from '../server/owner.js';
 import { starterHost } from '../starter/index.js';
 import { tabHost } from '../tabs/host.js';
@@ -77,7 +77,7 @@ function servedPorts(tabs: readonly TabIdentity[], views: readonly ViewIdentity[
   const workspaceOf = new Map(tabs.flatMap((tab) => tab.workspacePath === undefined ? [] : [[tab.tabId, tab.workspacePath] as const]));
   for (const tab of tabs) {
     if (tab.workspacePath === undefined) continue;
-    for (const entry of serverBookEntries(tab.workspacePath)) {
+    for (const entry of serverBookMetadata(tab.workspacePath)) {
       for (const booked of entry.ports) if (booked.measured === 'live' && !ports.has(booked.port)) ports.set(booked.port, tab.workspacePath);
     }
   }

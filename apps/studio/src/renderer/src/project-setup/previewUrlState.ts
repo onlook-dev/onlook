@@ -1,4 +1,5 @@
-import { normalizePreviewUrl, type IpcRequest, type ProjectSetupDefinition, type ProjectSetupResult, type VersionedProjectSetup } from '@studio/events';
+import { normalizePreviewUrl, type IpcRequest, type ProjectSetupResult, type VersionedProjectSetup } from '@studio/events';
+import { createStore } from 'zustand/vanilla';
 
 export type PreviewUrlRequest = IpcRequest<'projectSetup:preview-url'>;
 
@@ -13,7 +14,7 @@ interface PreviewUrlBase {
 
 export type PreviewUrlState = PreviewUrlBase & (
   | { phase: 'editing'; error: 'invalid' | 'changed' | null }
-  | { phase: 'saving'; request: PreviewUrlRequest; expected: ProjectSetupDefinition }
+  | { phase: 'saving'; request: PreviewUrlRequest }
   | { phase: 'saved' }
   | { phase: 'failed'; reason: string | null }
 );
@@ -28,13 +29,6 @@ export type PreviewUrlEvent =
 
 function savedValue(saved: VersionedProjectSetup, serverId: string): string {
   return saved.definition.servers.find((server) => server.id === serverId)?.previewUrl ?? '';
-}
-
-function definitionKey(definition: ProjectSetupDefinition): string {
-  return JSON.stringify([
-    definition.prepare, definition.install.script, definition.install.inputs, definition.install.outputs,
-    definition.servers.map((server) => [server.id, server.cwd, server.start, server.port, server.previewUrl ?? null]),
-  ]);
 }
 
 export function previewUrlInitialState(saved: VersionedProjectSetup, serverId: string): PreviewUrlState {
@@ -53,27 +47,20 @@ export function previewUrlReducer(state: PreviewUrlState, event: PreviewUrlEvent
       return { ...base(state), phase: 'editing', error: null, owner: state.owner + 1 };
     case 'submitted': {
       if (state.phase === 'saving') return state;
-      const previewUrl = state.value.trim() === '' ? '' : normalizePreviewUrl(state.value);
-      if (previewUrl === null) return { ...base(state), phase: 'editing', error: 'invalid' };
-      const expected = {
-        ...state.saved.definition,
-        servers: state.saved.definition.servers.map((server) => {
-          if (server.id !== state.serverId) return server;
-          const { previewUrl: _previous, ...rest } = server;
-          return { ...rest, ...(previewUrl === '' ? {} : { previewUrl }) };
-        }),
-      };
+      const clear = state.value.trim() === '';
+      const previewUrl = clear ? null : normalizePreviewUrl(state.value);
+      if (!clear && previewUrl === null) return { ...base(state), phase: 'editing', error: 'invalid' };
       return {
-        ...base(state), phase: 'saving', owner: state.owner + 1, expected,
-        request: { serverId: state.serverId, expectedRevision: state.saved.revision, previewUrl },
+        ...base(state), phase: 'saving', owner: state.owner + 1,
+        request: { serverId: state.serverId, expectedRevision: state.saved.revision, preview: previewUrl === null ? { kind: 'port' } : { kind: 'manual', url: previewUrl } },
       };
     }
     case 'observed': {
       if (event.saved.revision === state.saved.revision) return state;
-      if (state.phase === 'saving' && definitionKey(event.saved.definition) === definitionKey(state.expected)) {
+      if (state.phase === 'saving') {
         return { ...state, saved: event.saved };
       }
-      const untouched = state.phase !== 'saving' && state.value === savedValue(state.saved, state.serverId);
+      const untouched = state.value === savedValue(state.saved, state.serverId);
       return {
         ...base(state), phase: 'editing', error: untouched ? null : 'changed', owner: state.owner + 1, saved: event.saved,
         value: untouched ? savedValue(event.saved, state.serverId) : state.value,
@@ -81,12 +68,13 @@ export function previewUrlReducer(state: PreviewUrlState, event: PreviewUrlEvent
     }
     case 'resolved': {
       if (state.phase !== 'saving' || event.owner !== state.owner) return state;
-      const saved = event.result.snapshot.saved ?? state.saved;
+      const acknowledged = event.result.snapshot.saved;
+      const saved = state.saved.revision === state.request.expectedRevision ? acknowledged ?? state.saved : state.saved;
       if (!event.result.ok) return { ...base(state), phase: 'failed', saved, reason: event.result.reason };
-      if (definitionKey(saved.definition) !== definitionKey(state.expected)) {
-        return { ...base(state), phase: 'editing', error: 'changed', owner: state.owner + 1, saved };
+      if (acknowledged === null || (state.saved.revision !== state.request.expectedRevision && state.saved.revision !== acknowledged.revision)) {
+        return { ...base(state), phase: 'editing', error: 'changed', owner: state.owner + 1 };
       }
-      return { ...base(state), phase: 'saved', saved, value: savedValue(saved, state.serverId) };
+      return { ...base(state), phase: 'saved', saved: acknowledged, value: savedValue(acknowledged, state.serverId) };
     }
     case 'rejected':
       if (state.phase !== 'saving' || event.owner !== state.owner) return state;
@@ -95,24 +83,19 @@ export function previewUrlReducer(state: PreviewUrlState, event: PreviewUrlEvent
 }
 
 export function createPreviewUrlController(initial: PreviewUrlState) {
-  let state = initial;
-  const getSnapshot = (): PreviewUrlState => state;
-  const listeners = new Set<() => void>();
+  const store = createStore<PreviewUrlState>()(() => initial);
+  const getSnapshot = store.getState;
   const dispatch = (event: PreviewUrlEvent): void => {
-    const next = previewUrlReducer(state, event);
-    if (next === state) return;
-    state = next;
-    for (const listener of listeners) listener();
+    store.setState((state) => previewUrlReducer(state, event), true);
   };
   return {
     getSnapshot,
     subscribe(listener: () => void) {
-      listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return store.subscribe(listener);
     },
     dispatch,
     async submit(save: SavePreviewUrl): Promise<void> {
-      if (state.phase === 'saving') return;
+      if (getSnapshot().phase === 'saving') return;
       dispatch({ type: 'submitted' });
       const pending = getSnapshot();
       if (pending.phase !== 'saving') return;

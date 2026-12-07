@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import type { ServerAttribution, ServerPortMeasurement, ServerPortState } from '@studio/events';
+import type { PreviewClaim, ServerAttribution, ServerPortMeasurement, ServerPortState } from '@studio/events';
 import { localPort } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
 import { normalizePath, workspaceRoot } from '../workspace/store.js';
 import { isContainedIn, type ListenerIdentity } from './owner.js';
+import { resolveProjectPreview } from '../project-setup/service.js';
 
 export type PortListener = NonNullable<ServerPortState['listener']>;
 
@@ -27,6 +28,8 @@ export interface ServerBookEntry {
 interface ServerBookFile {
   projects: Record<string, Record<string, ServerBookEntry>>;
 }
+
+export type ResolvedServerBookEntry = Omit<ServerBookEntry, 'ports'> & { ports: (BookPort & { preview: PreviewClaim })[] };
 
 const domain = defineDomain<ServerBookFile>({
   name: 'server-book',
@@ -76,8 +79,18 @@ export function reopenServerBookProject(worktreePath: string): void {
   removedProjects.delete(normalizePath(worktreePath));
 }
 
-export function serverBookEntries(worktreePath: string): ServerBookEntry[] {
+export function serverBookMetadata(worktreePath: string): ServerBookEntry[] {
   return Object.values(domain.read().projects[normalizePath(worktreePath)] ?? {});
+}
+
+export function serverBookEntries(
+  worktreePath: string,
+  preview: (cwd: string, port: number, folder?: string) => PreviewClaim = resolveProjectPreview,
+): ResolvedServerBookEntry[] {
+  return serverBookMetadata(worktreePath).map((entry) => ({
+    ...entry,
+    ports: entry.ports.map((port) => ({ ...port, preview: preview(worktreePath, port.port, entry.folder) })),
+  }));
 }
 
 export function portHeldByOtherProject(worktreePath: string, url: string): boolean {
@@ -92,7 +105,7 @@ export function portHeldByOtherProject(worktreePath: string, url: string): boole
       const projectFolder = canonicalPath(folder);
       return isContainedIn(listenerFolder, projectFolder) || isContainedIn(projectFolder, listenerFolder);
     };
-    if (related(worktreePath) || serverBookEntries(worktreePath).some((entry) => related(entry.folder))) return false;
+    if (related(worktreePath) || serverBookMetadata(worktreePath).some((entry) => related(entry.folder))) return false;
   }
   const entry = domain.read().projects[owner.projectKey]?.[owner.entryId];
   return entry?.ports.some((claim) => claim.port === port && claim.measured === 'live') === true;
@@ -100,7 +113,7 @@ export function portHeldByOtherProject(worktreePath: string, url: string): boole
 
 export function entryForFolder(worktreePath: string, folder: string): ServerBookEntry | undefined {
   const key = normalizePath(folder);
-  return serverBookEntries(worktreePath).find((entry) => entry.folder === key);
+  return serverBookMetadata(worktreePath).find((entry) => entry.folder === key);
 }
 
 function mutate(

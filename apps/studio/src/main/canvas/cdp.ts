@@ -4,7 +4,7 @@ import { session, webContents, type NativeImage, type WebContents } from 'electr
 import {
   ARTIFACT_SCHEME,
   ARTIFACTS_PARTITION,
-  localPort,
+  isLocalHost,
   PERF_SPAN,
   type EvaluateResult,
   type FrameCaptureResult,
@@ -110,7 +110,7 @@ function resolveGuest(
   const url = live.guest.getURL();
   // The mirrored url is a debounce stale; re-judge the live one at attach time.
   if (!isWebPage(url)) return { ok: false, reason: webOnlyRefusal(url) };
-  if (localOnly && localPort(url) === null) return { ok: false, reason: localOnlyRefusal(url) };
+  if (localOnly && !isLocalHost(url)) return { ok: false, reason: localOnlyRefusal(url) };
   return live;
 }
 

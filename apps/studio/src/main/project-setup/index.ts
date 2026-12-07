@@ -15,7 +15,6 @@ import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index
 import { recordProjectPreviewDiagnostics } from '../workspace/preview-diagnostics.js';
 import { log } from '../log/index.js';
 import { savePreviewUrl } from './preview-settings.js';
-import { projectPreviewUrl } from './preview-url.js';
 
 const logger = log('project-setup');
 
@@ -35,12 +34,8 @@ function initialize(): void {
       host: serverHost,
       telemetryProperties: resolveWorkspaceTelemetryProperties,
       noteReport: noteSetupReport,
-      placeFrame: (cwd, port, signal, previewUrl) => placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), port, previewUrl),
-      previewUrl: (cwd, port) => {
-        const definition = projectSetupService().read(cwd).saved?.definition;
-        const server = definition?.servers.find((server) => server.port === port);
-        return server === undefined ? undefined : projectPreviewUrl(cwd, server, definition?.prepare);
-      },
+      placeFrame: (cwd, claim, signal) => placeFirstFrame((resolve) => applyCanvasOps('system', (doc) => signal.aborted ? { reason: t('projectSetup.failure.canceled') } : resolve(doc), cwd), claim),
+      preview: (cwd, port, folder) => projectSetupService().resolvePreview(cwd, port, folder),
       failure: (kind, reason) => {
         switch (kind) {
           case 'hostUnavailable': return t('projectSetup.failure.hostUnavailable');
@@ -125,7 +120,7 @@ export function registerProjectSetup(): void {
     const service = projectSetupService();
     const result = savePreviewUrl(service, project.root, request);
     if (result.ok) {
-      capture('project_preview_url_saved', { ...resolveWorkspaceTelemetryProperties(project.root), configured: request.previewUrl.trim() !== '' });
+      capture('project_preview_url_saved', { ...resolveWorkspaceTelemetryProperties(project.root), configured: request.preview.kind === 'manual' });
     }
     return result;
   }, () => { throw new Error(noProject()); });

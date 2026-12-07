@@ -6,7 +6,7 @@ import { projectRunIntent, projectRunUrls, reportProjectRunIntent, reportRunInte
 
 function entry(entryId: string, ownership: ServerEntryState['ownership'], port: number): ServerEntryState {
   return { entryId, ownership, folderName: entryId, status: 'running', everMeasuredLive: true,
-    ports: [{ port, origin: `http://localhost:${String(port)}`, measured: 'live', everLive: true }] };
+    ports: [{ port, origin: `http://localhost:${String(port)}`, preview: { kind: 'port', port }, measured: 'live', everLive: true }] };
 }
 
 afterEach(() => { runFeedback.reset(); jest.useRealTimers(); });
@@ -27,7 +27,7 @@ describe('direct Canvas project control', () => {
 
   it('restarts the same stopped project servers even from an empty canvas page', () => {
     const server = { ...entry('web', 'agent-started', 3000), status: 'stopped' as const,
-      ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'dead' as const, everLive: true }] };
+      ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port' as const, port: 3000 }, measured: 'dead' as const, everLive: true }] };
     const intents: RunIntent[] = [];
     reportProjectRunIntent(false, false, [server], projectRunUrls([server]), {
       serverIntent: (intent) => { intents.push(intent); },
@@ -51,7 +51,7 @@ describe('direct Canvas project control', () => {
   it('clears an agent-free starter restart without changing the main intent', () => {
     jest.useFakeTimers();
     const starter = { ...entry('starter', 'studio-started', 3000), status: 'stopped' as const,
-      ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'dead' as const, everLive: true }] };
+      ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port' as const, port: 3000 }, measured: 'dead' as const, everLive: true }] };
     const intents: RunIntent[] = [];
     reportProjectRunIntent(false, false, [starter], ['http://localhost:3000'], { serverIntent: (intent) => {
       intents.push(intent);
@@ -91,7 +91,7 @@ describe('direct Canvas project control', () => {
 
   it('keeps the legacy frame-scoped start selection', () => {
     const web = { ...entry('web', 'agent-started', 3000), status: 'stopped' as const,
-      ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'dead' as const, everLive: true }] };
+      ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port' as const, port: 3000 }, measured: 'dead' as const, everLive: true }] };
     expect(projectRunIntent(false, false, [web, entry('api', 'agent-started', 4000)], ['http://localhost:3000'])).toEqual({ press: 'start', entryIds: ['web'] });
   });
 
@@ -119,7 +119,7 @@ describe('direct Canvas project control', () => {
     };
     reportProjectRunIntent(false, false, [], [], bridge);
     const unknown = { ...entry('unattributed', 'unknown', 7000), status: 'stopped' as const,
-      ports: [{ port: 7000, origin: 'http://localhost:7000', measured: 'dead' as const, everLive: true }] };
+      ports: [{ port: 7000, origin: 'http://localhost:7000', preview: { kind: 'port' as const, port: 7000 }, measured: 'dead' as const, everLive: true }] };
     reportProjectRunIntent(false, false, [unknown], ['http://localhost:7000'], bridge);
     expect(intents).toEqual([{ press: 'start' }, { press: 'start', entryIds: ['unattributed'] }]);
     expect(providerTurns).toBe(0);

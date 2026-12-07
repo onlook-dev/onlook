@@ -53,7 +53,7 @@ describe('a frame’s server facts (ONL-2960)', () => {
     folderName: 'shop',
     ownership: 'agent-started',
     status: 'running',
-    ports: [{ port: 3000, origin: originForPort(3000), measured, everLive: true }],
+    ports: [{ port: 3000, origin: originForPort(3000), preview: { kind: 'port', port: 3000 }, measured, everLive: true }],
     everMeasuredLive: true,
   });
 
@@ -72,7 +72,7 @@ describe('a frame’s server facts (ONL-2960)', () => {
   });
 
   it('does not associate a file URL with a port-only server', () => {
-    const server = { ...entry('live'), ports: [{ port: 80, origin: originForPort(80), measured: 'live', everLive: true } as const] };
+    const server = { ...entry('live'), ports: [{ port: 80, origin: originForPort(80), preview: { kind: 'port', port: 80 }, measured: 'live', everLive: true } as const] };
     expect(frameServerFacts([server], { pointedUrl: 'file://localhost/etc/passwd', pendingHome: false })).toEqual({ cover: undefined, serverLive: false, serverStarting: false });
   });
 

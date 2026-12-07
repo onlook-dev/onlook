@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { cleanupTempFixtures, gitOutput as sh, makeGitRepo, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import type { CanvasDoc, HeldOrigin, ProjectCreateState, WorkspaceCreated } from '@studio/events';
 import { workspaceHash } from '../lib/canonical-path.js';
@@ -15,6 +15,7 @@ import { knownCanvasDocId, rebindCanvasDoc, resetCanvasRegistryCache } from '../
 import { readImage, registerImage, resetImagesStore } from '../images/store.js';
 import { createServerEntry, entryForFolder, moveServerEntryPort, removeServerEntry, serverBookEntries } from '../server/book.js';
 import { emptyRecord, setupState, versionDefinition } from '../project-setup/state.js';
+import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { createCancelToken } from './cancel.js';
 import { createProject, placeFirstFrame, type ProjectCreateDeps, type ProjectCreateResume } from './create-project.js';
 import { completeDuplicateRegistration, fabricateDuplicate, planDuplicate, rollbackDuplicate } from './duplicate.js';
@@ -31,7 +32,13 @@ import { removeConfirmFor, workspaceRemoveConfirmFor } from './remove-confirm.js
 setDefaultTimeout(30_000);
 const previousStateRoot = process.env['STUDIO_STATE_ROOT'];
 
+beforeEach(() => {
+  resetProjectSetupForTesting();
+  initializeProjectSetup({ env: async () => ({}), report: async () => undefined });
+});
+
 afterEach(() => {
+  resetProjectSetupForTesting();
   resetWorkspaceCache();
   resetCanvasRegistryCache();
   resetCanvasCameraCache();
@@ -198,8 +205,8 @@ function creationRecorder() {
     detect: async () => ({ asks: [] }),
     awaitOpen: async () => 'open',
     awaitStart: awaitStartOutcome,
-    sendStartIntent: async (cwd) => { calls.push(`start:${cwd}`); await noteSetupReport(cwd, 5182); return true; },
-    authorFrame: (cwd, port) => placeFirstFrame((resolve) => canvas.apply('system', resolve, cwd), port),
+    sendStartIntent: async (cwd) => { calls.push(`start:${cwd}`); await noteSetupReport(cwd, { kind: 'port', port: 5182 }); return true; },
+    authorFrame: (cwd, preview) => placeFirstFrame((resolve) => canvas.apply('system', resolve, cwd), preview),
     awaitRunning: async () => 'running',
     emit: (state) => { if (state !== null) states.push(state); },
   };
@@ -212,6 +219,33 @@ function createdWorkspace(state: ProjectCreateState): WorkspaceCreated {
 }
 
 describe('Make a copy creation lifecycle (ONL-2515)', () => {
+  it('captures detected source ownership from the setup service with the project root and server folder', async () => {
+    const source = await sourceProject('resolved-source', 'design');
+    const sourceDoc = readExistingCanvasDoc('source-doc');
+    const home = sourceDoc.nodes.home;
+    if (home?.kind !== 'browser') throw new Error('expected a source Frame');
+    home.content.homeUrl = 'https://source.localhost/products?sort=new#details';
+    await createFsDocumentStore().persist(sourceDoc);
+    const server = entryForFolder(source.workspacePath, source.workspacePath)!;
+    const resolve = spyOn(projectSetupService(), 'resolvePreview').mockReturnValue({
+      kind: 'detected', port: 4317, url: 'https://source.localhost/design?theme=dark#canvas',
+    });
+    try {
+      const plan = await planDuplicate(source.workspacePath);
+      expect(resolve).toHaveBeenCalledWith(source.workspacePath, 4317, server.folder);
+      if (plan.kind !== 'ready') throw new Error('expected a duplicate plan');
+      resolve.mockReturnValue({ kind: 'port', port: 4999 });
+      try {
+        const copied = await fabricateDuplicate(plan);
+        expect(copied.ok).toBe(true);
+        const doc = readExistingCanvasDoc(knownCanvasDocId(plan.workspacePath)!);
+        expect(Object.values(doc.nodes).find((node) => node.name === home.name)?.content).toEqual({
+          homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/products?sort=new#details',
+        });
+      } finally { await rollbackDuplicate(plan); }
+    } finally { resolve.mockRestore(); }
+  });
+
   it.each([
     ['https://source.localhost:8443/', 'https://copy.preview.test:9443/design?theme=dark#canvas'],
     ['https://source.preview.test:8443/', 'https://copy.localhost/design?theme=dark#canvas'],
@@ -255,7 +289,7 @@ describe('Make a copy creation lifecycle (ONL-2515)', () => {
       expect(parked.filter((node) => node.kind === 'browser' && node.content.homeUrl === 'about:blank')).toHaveLength(3);
       expect(parked.find((node) => node.name === 'Reference')?.content).toEqual(sourceDoc.nodes.reference.content);
       await canvas.open(plan.workspacePath);
-      const placed = await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), 5182, destinationPreviewUrl);
+      const placed = await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), { kind: 'manual', port: 5182, url: destinationPreviewUrl });
       expect(placed.kind).toBe('placed');
       const snapshot = await canvas.snapshotFor(plan.workspacePath);
       if (snapshot.doc === null) throw new Error('expected rebound Canvas');
@@ -265,7 +299,7 @@ describe('Make a copy creation lifecycle (ONL-2515)', () => {
         { homeUrl: new URL('/pricing', destinationPreviewUrl).toString() },
         { homeUrl: 'https://reference.preview.test/guide' },
       ]);
-      expect((await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), 5182, destinationPreviewUrl)).kind).toBe('already-shown');
+      expect((await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), { kind: 'manual', port: 5182, url: destinationPreviewUrl })).kind).toBe('already-shown');
       expect(readExistingCanvasDoc('source-doc')).toEqual(sourceDoc);
     } finally {
       await canvas.flushAll();

@@ -221,8 +221,9 @@ function makeRecorder(overrides: Partial<ProjectCreateDeps> = {}, script: Script
         sentOnce.then(async (): Promise<StartOutcome> => {
           const start = script.start ?? { kind: 'reported', port: 3000 };
           if (start.kind !== 'reported') return start;
-          placement ??= place(start.port);
-          return { ...start, frame: await placement };
+          const preview = { kind: 'port' as const, port: start.port };
+          placement ??= place(preview);
+          return { kind: 'reported', preview, frame: await placement };
         }),
         token.whenCanceled.then(() => ({ kind: 'canceled' }) as const),
       ]);
@@ -233,9 +234,9 @@ function makeRecorder(overrides: Partial<ProjectCreateDeps> = {}, script: Script
       markSent();
       return script.sent ?? true;
     },
-    authorFrame: async (cwd, port) => {
+    authorFrame: async (cwd, preview) => {
       calls.push('authorFrame');
-      framed.push({ cwd, port });
+      framed.push({ cwd, port: preview.port });
       return { kind: 'not-placed', reason: 'the recorder places nothing' };
     },
     awaitRunning: async () => {

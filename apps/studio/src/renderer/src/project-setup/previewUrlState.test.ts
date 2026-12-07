@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { ProjectSetupResult } from '@studio/events';
+import { replacePreviewUrl, type ProjectSetupResult } from '@studio/events';
 import { deferred } from '../testing/bridge.js';
 import { setupSnapshot, twoServerSetup } from './fixtures.test-support.js';
 import { createPreviewUrlController, previewUrlInitialState, previewUrlReducer, type PreviewUrlState } from './previewUrlState.js';
@@ -11,7 +11,10 @@ function pending(value = 'https://web.localhost/designs?theme=dark'): PreviewUrl
 
 function success(state: PreviewUrlState): ProjectSetupResult {
   if (state.phase !== 'saving') throw new Error('Expected a pending save');
-  return { ok: true, snapshot: { ...setupSnapshot(), saved: { revision: 'saved-preview', definition: state.expected } } };
+  const preview = state.request.preview;
+  return { ok: true, snapshot: { ...setupSnapshot(), saved: {
+    revision: 'saved-preview', definition: replacePreviewUrl(state.saved.definition, state.serverId, preview.kind === 'port' ? null : preview.url),
+  } } };
 }
 
 describe('Preview URL save ownership', () => {
@@ -40,9 +43,9 @@ describe('Preview URL save ownership', () => {
     const state = pending('  HTTPS://WEB.localhost/designs?theme=dark  ');
     expect(state.phase).toBe('saving');
     if (state.phase !== 'saving') throw new Error('Expected a pending save');
-    expect(state.request).toEqual({ serverId: 'web', expectedRevision: 'saved-1', previewUrl: 'https://web.localhost/designs?theme=dark' });
-    expect(state.expected.servers[1]).toEqual(twoServerSetup().saved!.definition.servers[1]);
-    expect(state.expected.install).toEqual(state.saved.definition.install);
+    expect(state.request).toEqual({ serverId: 'web', expectedRevision: 'saved-1', preview: { kind: 'manual', url: 'https://web.localhost/designs?theme=dark' } });
+    expect(success(state).snapshot.saved!.definition.servers[1]).toEqual(twoServerSetup().saved!.definition.servers[1]);
+    expect(success(state).snapshot.saved!.definition.install).toEqual(state.saved.definition.install);
     expect(previewUrlReducer(state, { type: 'submitted' })).toBe(state);
     expect(previewUrlReducer(state, { type: 'resolved', owner: state.owner, result: success(state) }).phase).toBe('saved');
   });
@@ -53,8 +56,8 @@ describe('Preview URL save ownership', () => {
     const initial = previewUrlInitialState(saved, 'web');
     const state = previewUrlReducer(previewUrlReducer(initial, { type: 'edited', value: '  ' }), { type: 'submitted' });
     if (state.phase !== 'saving') throw new Error('Expected a pending clear');
-    expect(state.request.previewUrl).toBe('');
-    expect(state.expected.servers[0]).not.toHaveProperty('previewUrl');
+    expect(state.request.preview).toEqual({ kind: 'port' });
+    expect(success(state).snapshot.saved!.definition.servers[0]).not.toHaveProperty('previewUrl');
     const result = previewUrlReducer(state, { type: 'resolved', owner: state.owner, result: success(state) });
     expect(result.phase).toBe('saved');
     expect(result.value).toBe('');
@@ -84,18 +87,40 @@ describe('Preview URL save ownership', () => {
     expect(previewUrlReducer(failed, { type: 'observed', saved: state.saved })).toBe(failed);
   });
 
-  it('supersedes the owner when another server or a command changes, even with the desired URL present', () => {
+  it('retains a competing revision before the acknowledgement without overwriting it', () => {
     const state = pending();
     const result = success(state);
     const competing = structuredClone(result.snapshot.saved!);
     competing.revision = 'competing';
     competing.definition.servers[1]!.start = 'bun run api';
-    const changed = previewUrlReducer(state, { type: 'observed', saved: competing });
-    expect(changed).toMatchObject({ phase: 'editing', error: 'changed', value: state.value });
+    const observed = previewUrlReducer(state, { type: 'observed', saved: competing });
+    expect(observed).toMatchObject({ phase: 'saving', owner: state.owner, saved: competing });
+    const changed = previewUrlReducer(observed, { type: 'resolved', owner: state.owner, result });
+    expect(changed).toMatchObject({ phase: 'editing', error: 'changed', value: state.value, saved: competing });
     expect(changed.owner).toBeGreaterThan(state.owner);
-    expect(previewUrlReducer(changed, { type: 'resolved', owner: state.owner, result })).toBe(changed);
     const retried = previewUrlReducer(changed, { type: 'submitted' });
     expect(retried).toMatchObject({ phase: 'saving', request: { expectedRevision: 'competing' } });
+  });
+
+  it('retains a competing revision after its own broadcast but before its acknowledgement', () => {
+    const state = pending();
+    const result = success(state);
+    const own = previewUrlReducer(state, { type: 'observed', saved: result.snapshot.saved! });
+    const competing = { ...result.snapshot.saved!, revision: 'competing-after-own' };
+    const latest = previewUrlReducer(own, { type: 'observed', saved: competing });
+    const changed = previewUrlReducer(latest, { type: 'resolved', owner: state.owner, result });
+    expect(changed).toMatchObject({ phase: 'editing', error: 'changed', saved: competing, value: state.value });
+    expect(changed.owner).toBeGreaterThan(state.owner);
+  });
+
+  it('does not overwrite a newer observed setup with a failed acknowledgement', () => {
+    const state = pending();
+    const competing = { ...state.saved, revision: 'competing' };
+    const observed = previewUrlReducer(state, { type: 'observed', saved: competing });
+    const failed = previewUrlReducer(observed, { type: 'resolved', owner: state.owner, result: {
+      ok: false, snapshot: { ...setupSnapshot(), saved: state.saved }, reason: 'Revision changed',
+    } });
+    expect(failed).toMatchObject({ phase: 'failed', saved: competing, value: state.value });
   });
 
   it.each(['edited', 'canceled'] as const)('ignores successful and rejected replies after %s', (type) => {

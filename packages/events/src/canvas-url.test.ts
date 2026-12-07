@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { localPort, normalizeDevUrl, normalizePreviewUrl, serverUrlMatches } from './canvas-url.js';
+import { isLocalHost, localPort, normalizeDevUrl, normalizePreviewUrl, serverUrlMatches } from './canvas-url.js';
 
 it('serializes port-only destinations exactly like native HTTP URLs', () => {
   for (const [input, expected] of [
@@ -34,13 +34,22 @@ it('requires a full HTTP Preview URL and preserves its path, query and fragment'
   }
 });
 
-it('recognizes named localhost only at an HTTP(S) hostname boundary', () => {
+it('reserves numeric local ports for loopback hosts, not named localhost', () => {
   for (const [url, expected] of [
-    ['https://web.localhost/path?q=1', 443], ['http://api.web.localhost:1355', 1355],
+    ['https://web.localhost/path?q=1', null], ['http://api.web.localhost:1355', null],
     ['http://localhost:3000', 3000], ['http://127.0.0.1:3000', 3000], ['http://[::1]:3000', 3000], ['http://0.0.0.0:3000', 3000],
     ['https://notlocalhost', null], ['https://web.localhost.evil.test', null], ['https://.localhost', null],
     ['ftp://web.localhost:3000', null], ['file://localhost/etc/passwd', null], ['invalid', null],
   ] as const) expect(localPort(url), url).toBe(expected);
+});
+
+it('recognizes local HTTP hosts without treating named hosts as numeric ports', () => {
+  for (const url of ['http://localhost', 'https://127.0.0.1', 'http://[::1]:3000', 'http://0.0.0.0', 'https://web.localhost/path', 'http://api.web.localhost:1355']) {
+    expect(isLocalHost(url), url).toBe(true);
+  }
+  for (const url of ['https://notlocalhost', 'https://web.localhost.evil.test', 'https://.localhost', 'ftp://web.localhost:3000', 'file://localhost/etc/passwd', 'invalid']) {
+    expect(isLocalHost(url), url).toBe(false);
+  }
 });
 
 it.each([
@@ -51,30 +60,30 @@ it.each([
     const url = `http://${host}:3000/search?q=${query}`;
     expect(normalizeDevUrl(url)).toBe(url);
     expect(normalizePreviewUrl(url)).toBeNull();
-    expect(serverUrlMatches(url, 3000)).toBe(true);
-    expect(serverUrlMatches(url, 3001)).toBe(false);
+    expect(serverUrlMatches(url, { kind: 'port', port: 3000 })).toBe(true);
+    expect(serverUrlMatches(url, { kind: 'port', port: 3001 })).toBe(false);
   }
   const namedUrl = `https://web.localhost/search?q=${query}`;
-  expect(serverUrlMatches(namedUrl, 3000, 'https://web.localhost/')).toBe(true);
-  expect(serverUrlMatches(namedUrl, 3000, namedUrl)).toBe(false);
+  expect(serverUrlMatches(namedUrl, { kind: 'manual', port: 3000, url: 'https://web.localhost/' })).toBe(true);
+  expect(serverUrlMatches(namedUrl, { kind: 'detected', port: 3000, url: namedUrl })).toBe(false);
 });
 
 it('matches alias origins across routes without confusing named hosts on a shared proxy port', () => {
-  expect(serverUrlMatches('https://web.localhost/other?new=1', 3000, 'https://web.localhost/initial?old=1')).toBe(true);
-  expect(serverUrlMatches('https://web.localhost:443/other', 3000, 'https://web.localhost/')).toBe(true);
+  expect(serverUrlMatches('https://web.localhost/other?new=1', { kind: 'manual', port: 3000, url: 'https://web.localhost/initial?old=1' })).toBe(true);
+  expect(serverUrlMatches('https://web.localhost:443/other', { kind: 'detected', port: 3000, url: 'https://web.localhost/' })).toBe(true);
   for (const url of ['https://api.localhost/other', 'http://web.localhost/other', 'https://web.localhost:444/other', 'https://web.localhost.evil.test/other']) {
-    expect(serverUrlMatches(url, 443, 'https://web.localhost/'), url).toBe(false);
+    expect(serverUrlMatches(url, { kind: 'detected', port: 443, url: 'https://web.localhost/' }), url).toBe(false);
   }
-  expect(serverUrlMatches('https://web.localhost', 443)).toBe(false);
-  expect(serverUrlMatches('http://web.localhost:1355', 1355)).toBe(false);
-  expect(serverUrlMatches('http://localhost:3000/route', 3000, 'https://web.localhost')).toBe(true);
-  expect(serverUrlMatches('http://127.0.0.1:3000/route', 3000)).toBe(true);
-  expect(serverUrlMatches('http://[::1]:3000/route', 3000)).toBe(true);
-  expect(serverUrlMatches('http://0.0.0.0:3000/route', 3000)).toBe(true);
-  expect(serverUrlMatches('http://localhost:3001/route', 3000)).toBe(false);
-  expect(serverUrlMatches('ftp://localhost:3000', 3000)).toBe(false);
-  expect(serverUrlMatches('file://localhost/etc/passwd', 80)).toBe(false);
-  expect(serverUrlMatches('file://localhost/etc/passwd', 80, 'http://localhost/')).toBe(false);
-  expect(serverUrlMatches('invalid', 3000)).toBe(false);
-  expect(serverUrlMatches('https://user:secret@web.localhost', 3000, 'https://web.localhost')).toBe(false);
+  expect(serverUrlMatches('https://web.localhost', { kind: 'port', port: 443 })).toBe(false);
+  expect(serverUrlMatches('http://web.localhost:1355', { kind: 'port', port: 1355 })).toBe(false);
+  expect(serverUrlMatches('http://localhost:3000/route', { kind: 'manual', port: 3000, url: 'https://web.localhost' })).toBe(true);
+  expect(serverUrlMatches('http://127.0.0.1:3000/route', { kind: 'port', port: 3000 })).toBe(true);
+  expect(serverUrlMatches('http://[::1]:3000/route', { kind: 'port', port: 3000 })).toBe(true);
+  expect(serverUrlMatches('http://0.0.0.0:3000/route', { kind: 'port', port: 3000 })).toBe(true);
+  expect(serverUrlMatches('http://localhost:3001/route', { kind: 'port', port: 3000 })).toBe(false);
+  expect(serverUrlMatches('ftp://localhost:3000', { kind: 'port', port: 3000 })).toBe(false);
+  expect(serverUrlMatches('file://localhost/etc/passwd', { kind: 'port', port: 80 })).toBe(false);
+  expect(serverUrlMatches('file://localhost/etc/passwd', { kind: 'manual', port: 80, url: 'http://localhost/' })).toBe(false);
+  expect(serverUrlMatches('invalid', { kind: 'port', port: 3000 })).toBe(false);
+  expect(serverUrlMatches('https://user:secret@web.localhost', { kind: 'manual', port: 3000, url: 'https://web.localhost' })).toBe(false);
 });

@@ -75,11 +75,12 @@ test('saves only on an explicit press, disables repeat saves, and acknowledges i
   await edit('https://web.localhost/designs?theme=dark');
   expect(calls).toEqual([]);
   await save();
-  expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', previewUrl: 'https://web.localhost/designs?theme=dark' }]);
+  expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', preview: { kind: 'manual', url: 'https://web.localhost/designs?theme=dark' } }]);
   expect(button().disabled).toBe(true);
   expect(field().disabled).toBe(false);
   expect(container!.textContent).toContain(t('projectSetup.preview.saving'));
-  const reply = result(calls[0]!.previewUrl);
+  const setting = calls[0]!.preview;
+  const reply = result(setting.kind === 'manual' ? setting.url : '');
   await render(reply.snapshot.saved!, onSave);
   expect(button().disabled).toBe(true);
   await act(async () => { answer.settle(reply); });
@@ -90,11 +91,11 @@ test('saves only on an explicit press, disables repeat saves, and acknowledges i
 test('empty plus Save clears a configured URL and never fills the field with an invented detection', async () => {
   const calls: PreviewUrlRequest[] = [];
   const saved = result('https://web.localhost/').snapshot.saved!;
-  await render(saved, async (request) => { calls.push(request); return result(request.previewUrl); });
+  await render(saved, async (request) => { calls.push(request); return result(request.preview.kind === 'manual' ? request.preview.url : ''); });
   await edit('');
   expect(calls).toHaveLength(0);
   await save();
-  expect(calls[0]).toEqual({ serverId: 'web', expectedRevision: 'saved-preview', previewUrl: '' });
+  expect(calls[0]).toEqual({ serverId: 'web', expectedRevision: 'saved-preview', preview: { kind: 'port' } });
   expect(field().value).toBe('');
   expect(container!.textContent).toContain(t('projectSetup.preview.saved'));
 });
@@ -170,12 +171,46 @@ test('unmount retires a save before its promise resolves', async () => {
 
 test('Project settings injects only the Preview URL bridge operation and leaves Ask unchanged', async () => {
   const calls: PreviewUrlRequest[] = [];
-  installBridge({ projectSetupPreviewUrl: async (request) => { calls.push(request); return result(request.previewUrl); } });
+  installBridge({ projectSetupPreviewUrl: async (request) => { calls.push(request); return result(request.preview.kind === 'manual' ? request.preview.url : ''); } });
   useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: setupSnapshot() }, ask: 'sent' });
   await mount(<ProjectSetupSection />);
   await edit('https://web.localhost/start?mode=design');
   await save();
-  expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', previewUrl: 'https://web.localhost/start?mode=design' }]);
+  expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', preview: { kind: 'manual', url: 'https://web.localhost/start?mode=design' } }]);
   expect(useProjectSetupStore.getState().ask).toBe('sent');
   expect(container!.textContent).toContain(t('projectSetup.preview.saved'));
+});
+
+test('shows a resolved detected URL with its label, outside the manual field, without saving it', async () => {
+  const calls: PreviewUrlRequest[] = [];
+  installBridge({ projectSetupPreviewUrl: async (request) => { calls.push(request); return result(''); } });
+  const snapshot = setupSnapshot();
+  snapshot.previews = { web: { kind: 'detected', port: 3000, url: 'https://web.localhost/design?mode=dark' } };
+  useProjectSetupStore.setState({ read: { kind: 'ready', snapshot }, ask: 'idle' });
+  await mount(<ProjectSetupSection />);
+  const detected = container!.querySelector('[data-testid="project-setup-preview-detected-web"]');
+  expect(detected?.textContent).toContain(t('projectSetup.preview.detected'));
+  expect(detected?.textContent).toContain('https://web.localhost/design?mode=dark');
+  expect(field().value).toBe('');
+  expect(calls).toEqual([]);
+  await edit('https://manual.localhost/draft');
+  await act(async () => {
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: {
+      ...snapshot, previews: { web: { kind: 'detected', port: 3000, url: 'https://web.localhost/updated' } },
+    } } });
+  });
+  expect(field().value).toBe('https://manual.localhost/draft');
+  expect(container!.querySelector('[data-testid="project-setup-preview-detected-web"]')?.textContent).toContain('https://web.localhost/updated');
+  expect(calls).toEqual([]);
+  await edit('');
+  await save();
+  expect(calls).toEqual([{ serverId: 'web', expectedRevision: 'saved-1', preview: { kind: 'port' } }]);
+  expect(field().value).toBe('');
+});
+
+test('does not tag a manual or numeric-port claim as detected', async () => {
+  for (const preview of [{ kind: 'manual', port: 3000, url: 'https://web.localhost/' }, { kind: 'port', port: 3000 }] as const) {
+    await mount(<PreviewUrlEditor saved={setupSnapshot().saved!} serverId="web" preview={preview} onSave={async () => result('')} />);
+    expect(container!.querySelector('[data-testid="project-setup-preview-detected-web"]')).toBeNull();
+  }
 });

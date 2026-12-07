@@ -25,7 +25,7 @@ describe('canvas activation state', () => {
     expect(canvasSurface({ ...base, frames: [{ health: 'unreachable', loadFailure: {} }, { health: 'unreachable', loadFailure: {} }] })).toEqual({ surface: 'error_state', dead_end: { state: 'preview_failed', cover: 'nothing', error_class: 'load_failed' } });
   });
   it('identifies one server across covered frames without attributing mixed or unclaimed endpoints', () => {
-    const server = (entryId: string, port: number): ServerEntryState => ({ entryId, folderName: 'app', ownership: 'agent-started', status: 'stopped', everMeasuredLive: true, ports: [{ port, origin: `http://localhost:${String(port)}`, measured: 'dead', everLive: true }] });
+    const server = (entryId: string, port: number): ServerEntryState => ({ entryId, folderName: 'app', ownership: 'agent-started', status: 'stopped', everMeasuredLive: true, ports: [{ port, origin: `http://localhost:${String(port)}`, preview: { kind: 'port', port }, measured: 'dead', everLive: true }] });
     const frames = [{ health: 'unreachable' as const, serverCover: 'dead' as const, pointedUrl: 'http://localhost:4100/' }, { health: 'unreachable' as const, serverCover: 'dead' as const, pointedUrl: 'http://localhost:4101/other' }];
     const first = server('first', 4100);
     const second = server('second', 4101);

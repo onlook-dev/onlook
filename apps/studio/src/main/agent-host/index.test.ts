@@ -1345,11 +1345,11 @@ describe("the session's server_running report reaches the setup machine (ONL-217
     const declined = { kind: 'not-placed', reason: 'no canvas in this test' } as const;
     const named = awaitStartOutcome(cwd, createCancelToken(), async () => declined);
     expect(await sinks.onServerRunning!(4321, undefined)).toEqual({ frame: declined });
-    expect(await named).toEqual({ kind: 'reported', port: 4321, frame: declined });
+    expect(await named).toEqual({ kind: 'reported', preview: { kind: 'port', port: 4321 }, frame: declined });
 
     const unnamed = awaitStartOutcome(cwd, createCancelToken(), async () => declined);
     await sinks.onServerRunning!(undefined, undefined);
-    expect(await unnamed).toEqual({ kind: 'reported', port: DEFAULT_DEV_PORT, frame: declined });
+    expect(await unnamed).toEqual({ kind: 'reported', preview: { kind: 'port', port: DEFAULT_DEV_PORT }, frame: declined });
   });
 
   test('the report waits for the setup to place its first frame, and a report with no setup waiting says so (ONL-2424)', async () => {

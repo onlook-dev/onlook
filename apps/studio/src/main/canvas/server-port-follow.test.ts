@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { MAX_CANVAS_OPS_PER_REQUEST, type BrowserNode, type CanvasDoc, type CanvasOpEntry } from '@studio/events';
+import { MAX_CANVAS_OPS_PER_REQUEST, type BrowserNode, type CanvasDoc, type CanvasOpEntry, type PreviewClaim } from '@studio/events';
 import { placeFirstFrame } from '../workspace/create-project.js';
 import { createSetupPortMove } from '../project-setup/frames.js';
 import { createServerPortFollow, type ApplyCanvasOps } from './authors.js';
@@ -24,7 +24,7 @@ function pendingDoc(count = 2): CanvasDoc {
   return doc;
 }
 
-function followHarness(initial: CanvasDoc, previewUrlForPort?: (port: number) => string | undefined) {
+function followHarness(initial: CanvasDoc, previewForPort?: (port: number) => PreviewClaim) {
   let doc = initial;
   let refuse = false;
   const queue: (() => void)[] = [];
@@ -57,7 +57,7 @@ function followHarness(initial: CanvasDoc, previewUrlForPort?: (port: number) =>
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   };
   return {
-    follow: createServerPortFollow(apply, worktreePath, previewUrlForPort),
+    follow: createServerPortFollow(apply, worktreePath, previewForPort),
     doc: () => doc,
     entries,
     batches,
@@ -75,6 +75,32 @@ function homeOf(doc: CanvasDoc, id: string): BrowserNode['content'] {
 }
 
 describe('the production pending-Frame follower with a Preview URL', () => {
+  it('follows an already placed named preview to a newer claim without losing its route', async () => {
+    const harness = followHarness(pendingDoc(), (port) => ({ kind: 'detected', port, url: port === 5182
+      ? 'https://previous.localhost/'
+      : 'https://current.localhost/design?theme=dark#canvas' }));
+    harness.follow.observed({ status: 'running', port: 5182 });
+    await harness.drain();
+    harness.follow.observed({ status: 'running', port: 6193 });
+    await harness.drain();
+    expect(homeOf(harness.doc(), 'frame-0')).toEqual({ homeUrl: 'https://current.localhost/design?theme=dark#canvas' });
+    expect(homeOf(harness.doc(), 'frame-1')).toEqual({ homeUrl: 'https://current.localhost/products/1?sort=new#details' });
+    expect(harness.entries).toHaveLength(4);
+  });
+
+  it('does not keep draining identical homes when only the preview navigation route changes', async () => {
+    let url = 'https://preview.localhost/design?theme=dark#canvas';
+    const harness = followHarness(pendingDoc(), (port) => ({ kind: 'manual', port, url }));
+    harness.follow.observed({ status: 'running', port: 5182 });
+    await harness.drain();
+    url = 'https://preview.localhost/settings?theme=light#other';
+    harness.follow.observed({ status: 'running', port: 5182 });
+    await harness.drain();
+    expect(homeOf(harness.doc(), 'frame-0')).toEqual({ homeUrl: 'https://preview.localhost/design?theme=dark#canvas' });
+    expect(homeOf(harness.doc(), 'frame-1')).toEqual({ homeUrl: 'https://preview.localhost/products/1?sort=new#details' });
+    expect(harness.entries).toHaveLength(2);
+  });
+
   it('preserves an unrelated named proxy sharing an occupied child port during recovery and undo', async () => {
     let doc = emptyCanvasDoc('occupied-child-port');
     doc.pages.page = { id: 'page', name: 'Page', order: 0 };
@@ -115,7 +141,7 @@ describe('the production pending-Frame follower with a Preview URL', () => {
     'http://preview.localhost:8080/design?theme=dark#canvas',
     'https://preview.localhost:8443/design?theme=dark#canvas',
   ])('keeps the full root preview and existing routes before setup placement: %s', async (previewUrl) => {
-    const harness = followHarness(pendingDoc(), () => previewUrl);
+    const harness = followHarness(pendingDoc(), (port) => ({ kind: 'manual', port, url: previewUrl }));
     harness.follow.observed({ status: 'running', port: 5182 });
     await harness.drain();
 
@@ -128,27 +154,26 @@ describe('the production pending-Frame follower with a Preview URL', () => {
     const placed = await placeFirstFrame(async (resolve) => {
       expect(resolve(harness.doc())).toEqual({ reason: 'already framed' });
       return { ok: false, reason: 'already framed' };
-    }, 5182, previewUrl);
+    }, { kind: 'manual', port: 5182, url: previewUrl });
     expect(placed.kind).toBe('already-shown');
     expect(homeOf(harness.doc(), 'frame-0')).toEqual({ homeUrl: previewUrl });
     expect(homeOf(harness.doc(), 'frame-1')).toEqual({ homeUrl: `${new URL(previewUrl).origin}/products/1?sort=new#details` });
   });
 
-  it('resolves the latest superseding port inside the queued write, not its stale observation', async () => {
+  it('uses the latest resolved claim inside the queued write, not its stale observation', async () => {
     const resolvedPorts: number[] = [];
     const harness = followHarness(pendingDoc(), (port) => {
       resolvedPorts.push(port);
-      return port === 5182
+      return { kind: 'manual', port, url: port === 5182
         ? 'https://previous.localhost/old?theme=light#old'
-        : 'https://preview.localhost:8443/design?theme=dark#canvas';
+        : 'https://preview.localhost:8443/design?theme=dark#canvas' };
     });
     harness.follow.observed({ status: 'running', port: 5182 });
     harness.follow.observed({ status: 'running', port: 6193 });
-    expect(resolvedPorts).toEqual([]);
+    expect(resolvedPorts).toEqual([5182, 6193]);
     await harness.drain();
 
-    expect(resolvedPorts.length).toBeGreaterThan(0);
-    expect(resolvedPorts.every((port) => port === 6193)).toBe(true);
+    expect(resolvedPorts).toEqual([5182, 6193]);
     expect(homeOf(harness.doc(), 'frame-0')).toEqual({ homeUrl: 'https://preview.localhost:8443/design?theme=dark#canvas' });
     expect(homeOf(harness.doc(), 'frame-1')).toEqual({ homeUrl: 'https://preview.localhost:8443/products/1?sort=new#details' });
     expect(harness.entries).toHaveLength(2);
@@ -159,7 +184,7 @@ describe('the production pending-Frame follower with a Preview URL', () => {
     const resolvedPorts: number[] = [];
     const harness = followHarness(pendingDoc(1001), (port) => {
       resolvedPorts.push(port);
-      return previewUrl;
+      return { kind: 'detected', port, url: previewUrl };
     });
     harness.follow.observed({ status: 'running', port: 5182 });
     await harness.releaseNext();
@@ -179,7 +204,7 @@ describe('the production pending-Frame follower with a Preview URL', () => {
 
   it('retains pending homes after a refused write and uses the current preview on retry', async () => {
     let previewUrl = 'https://previous.localhost/old';
-    const harness = followHarness(pendingDoc(), () => previewUrl);
+    const harness = followHarness(pendingDoc(), (port) => ({ kind: 'manual', port, url: previewUrl }));
     harness.refuseNext();
     harness.follow.observed({ status: 'running', port: 5182 });
     await harness.drain();
@@ -195,7 +220,7 @@ describe('the production pending-Frame follower with a Preview URL', () => {
   });
 
   it('leaves port-only following unchanged when the observed server has no Preview URL', async () => {
-    const harness = followHarness(pendingDoc(), () => undefined);
+    const harness = followHarness(pendingDoc());
     harness.follow.observed({ status: 'starting', port: 5182 });
     harness.follow.observed({ status: 'running' });
     expect(harness.paths).toEqual([]);

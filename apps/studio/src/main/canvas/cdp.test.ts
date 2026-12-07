@@ -548,6 +548,14 @@ describe('capture', () => {
     }
   });
 
+  it('keeps code mapping available on named localhost pages', async () => {
+    for (const url of ['https://web.localhost/design?theme=dark', 'http://api.web.localhost:1355/design']) {
+      const guest = fakeGuest({ url, respond: async () => ({ result: { value: 1 } }) });
+      expect(await evaluateInGuest({ ...addressable(guest), localOnly: true }, '1')).toEqual({ ok: true, value: '1' });
+      expect(guest.attachCount).toBe(1);
+    }
+  });
+
   it('refuses a script in a page that is not a web page', async () => {
     const guest = fakeGuest({ url: 'file:///etc/hosts' });
     expect((await evaluateInGuest(addressable(guest), '1')).ok).toBe(false);

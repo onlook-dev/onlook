@@ -3,12 +3,13 @@ import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import type { VersionedProjectSetup } from '@studio/events';
+import type { PreviewClaim, VersionedProjectSetup } from '@studio/events';
 import { t } from '@studio/i18n';
 import { createPreviewUrlController, previewUrlInitialState, type PreviewUrlState, type SavePreviewUrl } from './previewUrlState.js';
 
-function PreviewUrlField({ state, onEdit, onSave }: {
+function PreviewUrlField({ state, preview, onEdit, onSave }: {
   state: PreviewUrlState;
+  preview: PreviewClaim | undefined;
   onEdit: (value: string) => void;
   onSave: () => void;
 }): React.JSX.Element {
@@ -18,6 +19,10 @@ function PreviewUrlField({ state, onEdit, onSave }: {
   const status = state.phase === 'saving' ? t('projectSetup.preview.saving')
     : state.phase === 'saved' ? t('projectSetup.preview.saved') : null;
   return <VStack gap={1} style={{ minWidth: 0 }} data-testid={`project-setup-preview-${state.serverId}`} data-phase={state.phase}>
+    {preview?.kind === 'detected' ? <HStack gap={2} wrap="wrap" data-testid={`project-setup-preview-detected-${state.serverId}`} style={{ minWidth: 0 }}>
+      <Text type="supporting" color="secondary">{t('projectSetup.preview.detected')}</Text>
+      <Text type="supporting" style={{ overflowWrap: 'anywhere', minWidth: 0, userSelect: 'text' }}>{preview.url}</Text>
+    </HStack> : null}
     <HStack gap={2} vAlign="end" style={{ minWidth: 0 }}>
       <TextInput label={t('projectSetup.preview.label')} value={state.value} onChange={onEdit}
         description={t('projectSetup.preview.description')} width="100%"
@@ -33,15 +38,16 @@ function PreviewUrlField({ state, onEdit, onSave }: {
   </VStack>;
 }
 
-export function PreviewUrlEditor({ saved, serverId, onSave }: {
+export function PreviewUrlEditor({ saved, serverId, preview, onSave }: {
   saved: VersionedProjectSetup;
   serverId: string;
+  preview?: PreviewClaim;
   onSave: SavePreviewUrl;
 }): React.JSX.Element {
   const [controller] = useState(() => createPreviewUrlController(previewUrlInitialState(saved, serverId)));
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getSnapshot);
   useLayoutEffect(() => { controller.dispatch({ type: 'observed', saved }); }, [controller, saved]);
   useLayoutEffect(() => () => { controller.dispatch({ type: 'canceled' }); }, [controller]);
-  return <PreviewUrlField state={state} onEdit={(value) => { controller.dispatch({ type: 'edited', value }); }}
+  return <PreviewUrlField state={state} preview={preview} onEdit={(value) => { controller.dispatch({ type: 'edited', value }); }}
     onSave={() => { void controller.submit(onSave); }} />;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { displayUrl, normalizeDevUrl } from '@studio/events';
-import { FRAME_NODE_TYPE, frameRecoveryUrl, isAtLocalPort, liveFramePorts, newFrameUrl, type CanvasFlowNode, type FrameNodeData } from './model.js';
+import { displayUrl, normalizeDevUrl, serverUrlMatches } from '@studio/events';
+import { FRAME_NODE_TYPE, frameRecoveryUrl, liveFramePorts, newFrameUrl, type CanvasFlowNode, type FrameNodeData } from './model.js';
 
 function frame(id: string, data: Partial<FrameNodeData>): CanvasFlowNode {
   return {
@@ -23,6 +23,12 @@ describe('liveFramePorts', () => {
 
   it('reads a pending Frame as not live, since its page has not loaded', () => {
     expect(liveFramePorts([frame('pending', { currentUrl: 'http://localhost:5180/', serverCover: 'non-started' })])).toEqual([]);
+  });
+  it('does not report a named preview host as a numeric local port', () => {
+    expect(liveFramePorts([
+      frame('named', { currentUrl: 'https://web.localhost:1355/design', health: 'live' }),
+      frame('numeric', { currentUrl: 'http://localhost:3000/', health: 'live' }),
+    ])).toEqual([3000]);
   });
 });
 
@@ -87,33 +93,33 @@ describe('displayUrl', () => {
   });
 });
 
-describe('isAtLocalPort', () => {
+describe('serverUrlMatches', () => {
   it('separates on-this-port from not-this-machine', () => {
-    expect(isAtLocalPort('http://localhost:3000/', 3000)).toBe(true);
-    expect(isAtLocalPort('https://staging.example.com/', 3000)).toBe(false);
-    expect(isAtLocalPort('https://example.com:3000/', 3000)).toBe(false);
+    expect(serverUrlMatches('http://localhost:3000/', { kind: 'port', port: 3000 })).toBe(true);
+    expect(serverUrlMatches('https://staging.example.com/', { kind: 'port', port: 3000 })).toBe(false);
+    expect(serverUrlMatches('https://example.com:3000/', { kind: 'port', port: 3000 })).toBe(false);
   });
 
   it('recognises every spelling of this machine', () => {
-    expect(isAtLocalPort('http://127.0.0.1:5173/', 5173)).toBe(true);
-    expect(isAtLocalPort('http://0.0.0.0:5173/', 5173)).toBe(true);
-    expect(isAtLocalPort('http://[::1]:5173/', 5173)).toBe(true);
-    expect(isAtLocalPort('http://localhost:5173/', 5173)).toBe(true);
+    expect(serverUrlMatches('http://127.0.0.1:5173/', { kind: 'port', port: 5173 })).toBe(true);
+    expect(serverUrlMatches('http://0.0.0.0:5173/', { kind: 'port', port: 5173 })).toBe(true);
+    expect(serverUrlMatches('http://[::1]:5173/', { kind: 'port', port: 5173 })).toBe(true);
+    expect(serverUrlMatches('http://localhost:5173/', { kind: 'port', port: 5173 })).toBe(true);
   });
 
   it('is about ONE port, not about localhost', () => {
-    expect(isAtLocalPort('http://localhost:5173/', 3000)).toBe(false);
+    expect(serverUrlMatches('http://localhost:5173/', { kind: 'port', port: 3000 })).toBe(false);
   });
 
   it('reads a default port the way WHATWG leaves it', () => {
-    expect(isAtLocalPort('http://localhost/', 80)).toBe(true);
-    expect(isAtLocalPort('https://localhost/', 443)).toBe(true);
-    expect(isAtLocalPort('http://localhost/', 443)).toBe(false);
-    expect(isAtLocalPort('https://localhost/', 80)).toBe(false);
+    expect(serverUrlMatches('http://localhost/', { kind: 'port', port: 80 })).toBe(true);
+    expect(serverUrlMatches('https://localhost/', { kind: 'port', port: 443 })).toBe(true);
+    expect(serverUrlMatches('http://localhost/', { kind: 'port', port: 443 })).toBe(false);
+    expect(serverUrlMatches('https://localhost/', { kind: 'port', port: 80 })).toBe(false);
   });
 
   it('says no to something that is not a URL', () => {
-    expect(isAtLocalPort('not a url', 3000)).toBe(false);
+    expect(serverUrlMatches('not a url', { kind: 'port', port: 3000 })).toBe(false);
   });
 });
 

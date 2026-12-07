@@ -1,3 +1,5 @@
+import type { PreviewClaim } from './server.js';
+
 export function normalizeDevUrl(input: string): string | null {
   const raw = input.trim();
   if (raw === '') return null;
@@ -67,12 +69,22 @@ export function localPort(url: string): number | null {
   }
   // Without the scheme check, `file://localhost/etc/passwd` reads as local.
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-  if (!LOCAL_HOSTS.has(parsed.hostname) && !(parsed.hostname.length > '.localhost'.length && parsed.hostname.endsWith('.localhost'))) return null;
+  if (!LOCAL_HOSTS.has(parsed.hostname)) return null;
   // An empty `port` is the scheme default, not "no port".
   return parsed.port === '' ? (parsed.protocol === 'https:' ? 443 : 80) : Number(parsed.port);
 }
 
-export function serverUrlMatches(url: string, port: number, previewUrl?: string): boolean {
+export function isLocalHost(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      (LOCAL_HOSTS.has(parsed.hostname) || (parsed.hostname.length > '.localhost'.length && parsed.hostname.endsWith('.localhost')));
+  } catch {
+    return false;
+  }
+}
+
+export function serverUrlMatches(url: string, claim: PreviewClaim): boolean {
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -80,9 +92,9 @@ export function serverUrlMatches(url: string, port: number, previewUrl?: string)
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  const preview = previewUrl === undefined ? null : normalizePreviewUrl(previewUrl);
+  const preview = claim.kind === 'port' ? null : normalizePreviewUrl(claim.url);
   if (preview !== null && !parsed.username && !parsed.password && parsed.origin === new URL(preview).origin) return true;
-  return LOCAL_HOSTS.has(parsed.hostname) && localPort(url) === port;
+  return localPort(url) === claim.port;
 }
 
 /** Viewport size, chrome excluded (ONL-1862). */

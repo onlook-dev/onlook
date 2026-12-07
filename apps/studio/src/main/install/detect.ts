@@ -23,7 +23,7 @@ const LOCKFILES: ReadonlyArray<readonly [string, PackageManager]> = [
   ['npm-shrinkwrap.json', 'npm'],
 ];
 
-const MANAGERS = new Set<string>(['bun', 'npm', 'pnpm', 'yarn']);
+export const MANAGERS: ReadonlySet<string> = new Set(['bun', 'npm', 'pnpm', 'yarn']);
 
 export function detectInstall(snapshot: DirSnapshot): InstallPlan | undefined {
   const entries = new Set(snapshot.entries);

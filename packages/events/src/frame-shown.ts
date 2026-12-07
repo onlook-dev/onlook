@@ -10,7 +10,7 @@ export interface ServerClaims {
   ownership: ServerAttribution;
   /** Main's book holds no run status; only the broadcast entries carry it. */
   status?: ServerStatus;
-  ports: readonly Pick<ServerPortState, 'port' | 'measured' | 'everLive' | 'listener' | 'previewUrl'>[];
+  ports: readonly Pick<ServerPortState, 'port' | 'measured' | 'everLive' | 'listener' | 'preview'>[];
 }
 
 export interface PortMatch<E extends ServerClaims> {
@@ -21,7 +21,7 @@ export interface PortMatch<E extends ServerClaims> {
 export function matchServerPort<E extends ServerClaims>(entries: readonly E[], url: string): PortMatch<E> | undefined {
   let first: PortMatch<E> | undefined;
   for (const entry of entries) {
-    const claimed = entry.ports.find((port) => serverUrlMatches(url, port.port, port.previewUrl));
+    const claimed = entry.ports.find((port) => serverUrlMatches(url, port.preview));
     if (claimed === undefined) continue;
     if (claimed.measured === 'live') return { entry, port: claimed };
     first ??= { entry, port: claimed };

@@ -1,10 +1,10 @@
 import type { ChildProcess } from 'node:child_process';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
+import type { PreviewClaim, ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { userEnv } from '../env/shell-env.js';
+import { userEnv, userEnvSync } from '../env/shell-env.js';
 import { log } from '../log/index.js';
 import { identifyListener, isAlive, verifiesFor, type IdentifyListener, type ListenerIdentity } from '../server/owner.js';
 import { probePort } from '../server/probe.js';
@@ -22,6 +22,8 @@ import { signalWslListener } from '../env/wsl-processes.js';
 import { ensureWslEnvironment } from '../env/wsl-env.js';
 import { restoreRetiredStarterServerFile } from '../starter/retire.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
+import { createPreviewResolver } from './preview-url.js';
+import { substitutePort } from './command.js';
 
 type Server = VersionedProjectSetup['definition']['servers'][number];
 interface RuntimeEndpoint {
@@ -112,6 +114,13 @@ function groupAlive(handle: ProcessHandle): boolean {
 
 export function createProjectSetupService(deps: ProjectSetupDeps) {
   const store = deps.state ?? setupState;
+  const previewResolver = createPreviewResolver();
+  const environments = new Map<string, NodeJS.ProcessEnv>();
+  const previewEnvironment = (cwd: string): NodeJS.ProcessEnv | undefined => environments.get(cwd) ?? (deps.env === undefined ? userEnvSync() : undefined);
+  const resolvePreview = (cwd: string, port: number, folder?: string): PreviewClaim => {
+    cwd = store.key(cwd);
+    return previewResolver.resolve(cwd, store.read(cwd).saved, port, previewEnvironment(cwd), folder);
+  };
   const probe = deps.probe ?? probePort;
   const identify = deps.identify ?? identifyListener;
   const identityOf = async (port: number, folder: string, signal: AbortSignal): Promise<ListenerIdentity | undefined> => {
@@ -147,7 +156,9 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const record = store.read(cwd);
     const phase = phases.get(cwd);
     const failure = phase?.state === 'failed' ? phase.failure : retainedFailures.get(cwd) ?? record.failure;
-    return structuredClone({ ...snapshotOf({ ...record, failure }, phase?.state), ...(portMoves.has(cwd) ? { portMoves: portMoves.get(cwd) } : {}) });
+    const env = previewEnvironment(cwd);
+    const previews = Object.fromEntries((record.saved?.definition.servers ?? []).map((server) => [server.id, previewResolver.resolve(cwd, record.saved, server.port, env)] as const).filter(([, claim]) => claim.kind !== 'port'));
+    return structuredClone({ ...snapshotOf({ ...record, failure }, phase?.state), ...(portMoves.has(cwd) ? { portMoves: portMoves.get(cwd) } : {}), ...(Object.keys(previews).length === 0 ? {} : { previews }) });
   };
   const read = (cwd: string): ProjectSetupSnapshot => {
     allowed(cwd);
@@ -307,6 +318,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       const project = wslProject(cwd);
       if (project !== undefined) env = wslEnvironment(project, env);
       check();
+      environments.set(cwd, { ...env });
       validatePaths(cwd, version.definition);
       const commands = [version.definition.prepare, version.definition.install.script, ...version.definition.servers.map((server) => server.start)];
       if (commands.some((command) => command.includes(STARTER_SERVER_FILE))) {
@@ -376,7 +388,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         check();
         const folder = containedPath(cwd, server.cwd);
         measure({ ...previewProjectTools(folder), expected_port: server.port, actual_port: null, reported_port: null, port_occupied: null, port_owner: null });
-        command = `${version.definition.prepare}\ncd ${quote(wslProject(folder)?.linuxPath ?? folder)}\n${server.start.replaceAll('{{port}}', String(server.port))}`;
+        command = `${version.definition.prepare}\ncd ${quote(wslProject(folder)?.linuxPath ?? folder)}\n${substitutePort(server.start, server.port)}`;
         const owned = ownedForServer([...live, ...endpoints], cwd, server, version.definition.servers);
         if (owned.length > 1) throw new Error(t('projectSetup.failure.ambiguousServer'));
         const existing = owned.find((handle): handle is ProcessHandle => 'child' in handle && !handle.exit && !handle.error);
@@ -505,7 +517,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           check();
           currentServer = server;
           currentHandle = requestedHandles.get(server.id);
-          command = server.start.replaceAll('{{port}}', String(server.port));
+          command = substitutePort(server.start, server.port);
           stage = 'ready';
           const folder = containedPath(cwd, server.cwd);
           await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
@@ -694,6 +706,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   };
   return {
     read,
+    resolvePreview,
     onExit(listener: (cwd: string, port: number) => void): () => void { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
     watchesPort(cwd: string, port: number): boolean {
       return [...handles.get(store.key(cwd)) ?? []].some(handle => handle.server?.port === port && handle.exit === undefined && handle.error === undefined);
@@ -807,6 +820,8 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       portMoves.delete(cwd);
       handles.delete(cwd);
       reconnected.delete(cwd);
+      environments.delete(cwd);
+      previewResolver.forget(cwd);
     },
     async dispose() {
       exitListeners.clear();
@@ -814,9 +829,13 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
         return stop(cwd, undefined, false).then(() => { reconnected.delete(cwd); });
       }));
+      environments.clear();
+      previewResolver.clear();
     },
     disposeNow() {
       exitListeners.clear();
+      environments.clear();
+      previewResolver.clear();
       for (const cwd of new Set([...handles.keys(), ...reconnected.keys(), ...phases.keys()])) cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
       for (const phase of phases.values()) pendingRun(phase)?.controller.abort();
       reconnected.clear();

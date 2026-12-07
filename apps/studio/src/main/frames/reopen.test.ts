@@ -90,12 +90,12 @@ it('refuses a reopened project’s saved port before its own reverification when
     expect(reloadedOlder).toEqual([{
       ...oldEntry,
       everMeasuredLive: true,
-      ports: [{ port: 4700, measured: 'dead', everLive: true }],
+      ports: [{ port: 4700, preview: { kind: 'port', port: 4700 }, measured: 'dead', everLive: true }],
     }]);
 
     const newEntry = createServerEntry(newer, { folder: newer, port: 4700, ownership: 'agent-started' });
     recordPortMeasurement(newer, newEntry.id, 4700, 'live');
-    expect(serverBookEntries(newer)[0]?.ports).toEqual([{ port: 4700, measured: 'live', everLive: true }]);
+    expect(serverBookEntries(newer)[0]?.ports).toEqual([{ port: 4700, preview: { kind: 'port', port: 4700 }, measured: 'live', everLive: true }]);
 
     await applyLocationTransition({ kind: 'projects' }, deps);
     expect(await canvas.snapshot()).toEqual({ doc: null });
@@ -271,7 +271,7 @@ for (const lifecycle of [
       expect(savedSibling).toEqual([{
         ...siblingEntry,
         everMeasuredLive: true,
-        ports: [{ port, measured: 'live', everLive: true }],
+        ports: [{ port, preview: { kind: 'port', port }, measured: 'live', everLive: true }],
       }]);
       expect(portHeldByOtherProject(project, homeUrl)).toBe(true);
       expect(await attachSavedFrame()).toBeNull();
@@ -366,7 +366,7 @@ for (const lifecycle of [
             ...siblingEntry,
             ownership: 'agent-started',
             everMeasuredLive: true,
-            ports: [{ port, measured: 'live', everLive: true }],
+            ports: [{ port, preview: { kind: 'port', port }, measured: 'live', everLive: true }],
           }]);
           expect(projectEmissions()).toEqual([]);
           const ownershipState = () => structuredClone({
@@ -422,7 +422,7 @@ for (const lifecycle of [
           createServerEntry(project, { folder: project, port, ownership: 'agent-started' });
           await host.report(project, project, port);
           expect(serverBookEntries(project)[0]?.ports).toEqual([
-            { port, measured: 'live', everLive: true },
+            { port, preview: { kind: 'port', port }, measured: 'live', everLive: true },
           ]);
           expect(portHeldByOtherProject(sibling, homeUrl)).toBe(true);
           break;

@@ -177,7 +177,7 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', o
         {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
       </Text>}
       {step.server === undefined || snapshot?.saved == null ? null
-        : <PreviewUrlEditor saved={snapshot.saved} serverId={step.id} onSave={onSavePreviewUrl} />}
+        : <PreviewUrlEditor saved={snapshot.saved} serverId={step.id} preview={snapshot.previews?.[step.id]} onSave={onSavePreviewUrl} />}
     </VStack>);
   }
   if (failure !== null) rows.push(<div key="failure" style={ROW}><FailureBlock failure={failure} /></div>);

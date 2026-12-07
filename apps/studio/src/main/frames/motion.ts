@@ -1,4 +1,4 @@
-import { localPort } from '@studio/events';
+import { isLocalHost } from '@studio/events';
 
 export const REDUCED_MOTION_CSS =
   '*, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; ' +
@@ -15,9 +15,9 @@ export function isOutsidePage(url: string): boolean {
     return false;
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-  if (localPort(url) !== null) return false;
+  if (isLocalHost(url)) return false;
   const host = parsed.hostname;
-  return !(host.endsWith('.local') || host.endsWith('.localhost') || PRIVATE_IPV4.test(host));
+  return !(host.endsWith('.local') || PRIVATE_IPV4.test(host));
 }
 
 export interface CalmedGuest {

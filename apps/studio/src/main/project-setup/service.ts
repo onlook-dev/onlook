@@ -1,6 +1,7 @@
 import { createProjectSetupService, type ProjectSetupDeps, type ProjectSetupService } from './runner.js';
 import { setupState } from './state.js';
 import { t } from '@studio/i18n';
+import type { PreviewClaim } from '@studio/events';
 
 let service: ProjectSetupService | undefined;
 
@@ -12,6 +13,10 @@ export function initializeProjectSetup(deps: ProjectSetupDeps): void {
 export function projectSetupService(): ProjectSetupService {
   if (!service) throw new Error(t('projectSetup.failure.notInitialized'));
   return service;
+}
+
+export function resolveProjectPreview(cwd: string, port: number, folder?: string): PreviewClaim {
+  return service?.resolvePreview(cwd, port, folder) ?? { kind: 'port', port };
 }
 
 /** Tests only: the singleton has no way back, so a second file initializing it in one process throws (ONL-2499). */

@@ -20,6 +20,7 @@
   "projectSetup.server": "启动 {name}",
   "projectSetup.serverDetails": "文件夹：{cwd} · 端口：{port}",
   "projectSetup.preview.label": "预览 URL",
+  "projectSetup.preview.detected": "检测到",
   "projectSetup.preview.description": "留空则使用检测到的 URL 或本地端口。点击“保存”以应用。",
   "projectSetup.preview.save": "保存",
   "projectSetup.preview.saving": "正在保存预览 URL…",

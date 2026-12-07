@@ -4,6 +4,7 @@ import { isCreationRunningFor } from './creation-probe.js';
 import { noteSetupReport } from './setup-signals.js';
 import { knownProject } from './store.js';
 import { resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
+import { resolveProjectPreview } from '../project-setup/service.js';
 
 export interface SetupProofHook {
   intents(): readonly CapturedIntent[];
@@ -56,7 +57,7 @@ export function installSetupProofHook(): void {
       reportForProof(input, {
         host: serverHost(),
         isRegistered: (workspacePath) => knownProject(workspacePath) !== undefined,
-        noteSetupReport,
+        noteSetupReport: (cwd, port) => { void noteSetupReport(cwd, resolveProjectPreview(cwd, port, cwd)); },
       }),
   };
 }

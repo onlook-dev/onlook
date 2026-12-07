@@ -127,7 +127,7 @@ beforeEach(() => {
   installTabFrames();
   const frame: BrowserNode = { id: FRAME_ID, pageId: 'pg_main', kind: 'browser', name: 'Frame', x: 0, y: 0, width: 640, height: 480, order: 0, content: { homeUrl: URL_A } };
   const doc: CanvasDoc = { schemaVersion: 1, docId: 'doc-idle', revision: 1, pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 }, pg_other: { id: 'pg_other', name: 'Other', order: 1 } }, nodes: { [FRAME_ID]: frame } };
-  useCanvasStore.setState({ doc, overlay: { [FRAME_ID]: defaultOverlay(frame) }, serverEntries: [{ entryId: 'server', folderName: 'app', ownership: 'studio-started', status: 'running', port: 3000, ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'live', everLive: true }], everMeasuredLive: true }] });
+  useCanvasStore.setState({ doc, overlay: { [FRAME_ID]: defaultOverlay(frame) }, serverEntries: [{ entryId: 'server', folderName: 'app', ownership: 'studio-started', status: 'running', port: 3000, ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port', port: 3000 }, measured: 'live', everLive: true }], everMeasuredLive: true }] });
   startFrameLoad();
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -1975,7 +1975,7 @@ it('recovers the page the guest reached, not a target it already finished loadin
     ownership: 'studio-started' as const,
     status: measured === 'live' ? ('running' as const) : ('stopped' as const),
     port,
-    ports: [{ port, origin: `http://localhost:${String(port)}`, measured, everLive: true }],
+    ports: [{ port, origin: `http://localhost:${String(port)}`, preview: { kind: 'port' as const, port }, measured, everLive: true }],
     everMeasuredLive: true,
   });
   const intents: unknown[] = [];
@@ -2056,7 +2056,7 @@ it('retries the page whose navigation failed, not the one the guest is still sho
 
 it('starts the server that owns the page that failed rather than remounting a guest at a dead port', async () => {
   hoverFrame();
-  const entries = [{ entryId: 'other-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
+  const entries = [{ entryId: 'other-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', preview: { kind: 'port' as const, port: 3001 }, measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
   const intents: unknown[] = [];
   window.studio = { ...window.studio, serverIntent: (intent) => { intents.push(intent); } };
   useCanvasStore.setState({ serverEntries: entries });
@@ -2083,7 +2083,7 @@ it('starts the server that owns the page that failed rather than remounting a gu
 it('targets the server at the pending navigation address rather than the previous page', async () => {
   hoverFrame();
   const targetUrl = 'http://localhost:3001/next';
-  const entries = [{ entryId: 'target-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
+  const entries = [{ entryId: 'target-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', preview: { kind: 'port' as const, port: 3001 }, measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
   const intents: unknown[] = [];
   useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: {
     saved: { revision: 'r1', definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 3001 }] } },

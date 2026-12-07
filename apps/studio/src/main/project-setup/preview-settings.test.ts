@@ -23,7 +23,7 @@ function fixture() {
 describe('saving only a server preview address', () => {
   it('preserves commands and peers and writes the full normalized URL to the bound project', () => {
     const item = fixture();
-    expect(savePreviewUrl(item.deps, '/project-one', { serverId: 'web', expectedRevision: 'original', previewUrl: 'https://web.localhost/design?theme=dark' }).ok).toBe(true);
+    expect(savePreviewUrl(item.deps, '/project-one', { serverId: 'web', expectedRevision: 'original', preview: { kind: 'manual', url: 'https://web.localhost/design?theme=dark' } }).ok).toBe(true);
     expect(item.writes).toEqual([{ cwd: '/project-one', revision: 'original', definition: {
       ...item.snapshot.saved!.definition,
       servers: [{ ...item.snapshot.saved!.definition.servers[0]!, previewUrl: 'https://web.localhost/design?theme=dark' }, item.snapshot.saved!.definition.servers[1]!],
@@ -33,16 +33,16 @@ describe('saving only a server preview address', () => {
   it('clears the override without saving an empty field', () => {
     const item = fixture();
     item.snapshot.saved!.definition.servers[0]!.previewUrl = 'https://web.localhost/';
-    expect(savePreviewUrl(item.deps, '/project', { serverId: 'web', expectedRevision: 'original', previewUrl: ' ' }).ok).toBe(true);
+    expect(savePreviewUrl(item.deps, '/project', { serverId: 'web', expectedRevision: 'original', preview: { kind: 'port' } }).ok).toBe(true);
     expect(Object.hasOwn(item.writes[0]!.definition.servers[0]!, 'previewUrl')).toBe(false);
   });
 
   it('rejects stale revisions, unknown servers and unsafe URLs without writing', () => {
     const item = fixture();
     for (const request of [
-      { serverId: 'web', expectedRevision: 'stale', previewUrl: 'https://web.localhost/' },
-      { serverId: 'missing', expectedRevision: 'original', previewUrl: 'https://web.localhost/' },
-      ...['file://localhost/a', 'https://user:password@web.localhost/', 'not a url'].map((previewUrl) => ({ serverId: 'web', expectedRevision: 'original', previewUrl })),
+      { serverId: 'web', expectedRevision: 'stale', preview: { kind: 'manual' as const, url: 'https://web.localhost/' } },
+      { serverId: 'missing', expectedRevision: 'original', preview: { kind: 'manual' as const, url: 'https://web.localhost/' } },
+      ...['', ' ', 'file://localhost/a', 'https://user:password@web.localhost/', 'not a url'].map((url) => ({ serverId: 'web', expectedRevision: 'original', preview: { kind: 'manual' as const, url } })),
     ]) expect(savePreviewUrl(item.deps, '/project', request).ok).toBe(false);
     expect(item.writes).toEqual([]);
   });

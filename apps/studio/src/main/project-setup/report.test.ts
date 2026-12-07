@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'bun:test';
 import { cleanupTempFixtures, makeDirWithFiles, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
-import { isBrowserNode, type CanvasOpEntry } from '@studio/events';
+import { isBrowserNode, type CanvasOpEntry, type PreviewClaim } from '@studio/events';
 import { applyOp, emptyCanvasDoc } from '../canvas/document.js';
 import { createServerHost } from '../server/index.js';
 import type { FrameStateChange } from '../server/machine.js';
@@ -39,7 +39,7 @@ function fixture(name: string, measuredLive = true, frameFails = false, previewU
     timing: { waitingAttempts: 1, runningFailures: 1 },
     onFrameState: (change) => frameStates.push(change),
   });
-  const place = async (port: number, _signal?: AbortSignal, destination?: string) => {
+  const place = async (preview: PreviewClaim, _signal?: AbortSignal) => {
     calls.push('frame');
     return placeFirstFrame(async (resolve) => {
       if (frameFails) return { ok: false, reason: 'canvas refused the write' };
@@ -53,20 +53,52 @@ function fixture(name: string, measuredLive = true, frameFails = false, previewU
         entries.push(applied.entry);
       }
       return { ok: true, doc, entries };
-    }, port, destination);
+    }, preview);
   };
   const report = createProjectSetupReport({
     host: () => host,
     telemetryProperties: (project) => project === cwd ? { project_id: 'workspace-hash', workspace_instance_id: 'workspace-instance-hash' } : undefined,
-    noteReport: async (project, port, signal, destination) => { calls.push('setup-report'); return noteSetupReport(project, port, signal, destination); },
-    placeFrame: (_project, port, signal, destination) => place(port, signal, destination),
-    previewUrl: () => previewUrl,
+    noteReport: async (project, preview, signal) => { calls.push('setup-report'); return noteSetupReport(project, preview, signal); },
+    placeFrame: (_project, preview, signal) => place(preview, signal),
+    preview: (_project, port) => previewUrl === undefined ? { kind: 'port', port } : { kind: 'manual', port, url: previewUrl },
     failure: (kind, reason) => `localized:${kind}${reason ? `:${reason}` : ''}`,
   });
   return { cwd, host, report, place, calls, frameStates, doc: () => doc };
 }
 
 describe('main setup reporting composition', () => {
+  it('resolves the report folder once and never places a stale report after cancellation', async () => {
+    const staleController = new AbortController();
+    const preview: PreviewClaim = { kind: 'detected', port: 49000, url: 'https://web.localhost/design?theme=dark#canvas' };
+    const resolved: unknown[] = [];
+    const placed: PreviewClaim[] = [];
+    let finishStale!: (frame: { kind: 'no-setup' }) => void;
+    let entered!: () => void;
+    const reporting = new Promise<void>((resolve) => { entered = resolve; });
+    const report = createProjectSetupReport({
+      host: () => ({ report: async () => undefined, awaitRunning: async () => 'running' }),
+      telemetryProperties: () => undefined,
+      preview: (cwd, port, folder) => { resolved.push([cwd, port, folder]); return preview; },
+      noteReport: async (_cwd, claim, signal) => {
+        expect(claim).toBe(preview);
+        if (signal !== staleController.signal) return { kind: 'no-setup' };
+        entered();
+        return new Promise((resolve) => { finishStale = resolve; });
+      },
+      placeFrame: async (_cwd, claim) => { placed.push(claim); return { kind: 'not-placed', reason: 'fixture refusal' }; },
+      failure: (kind) => kind,
+    });
+    const stale = report('/project', '/project/web', 49000, staleController.signal);
+    await reporting;
+    staleController.abort();
+    await expect(stale).rejects.toThrow();
+    await expect(report('/project', '/project/web', 49000, new AbortController().signal)).rejects.toThrow('frameNotPlaced');
+    finishStale({ kind: 'no-setup' });
+    await Promise.resolve();
+    expect(resolved).toEqual([['/project', 49000, '/project/web'], ['/project', 49000, '/project/web']]);
+    expect(placed).toEqual([preview]);
+  });
+
   it('places the complete preview URL through both the setup waiter and fallback', async () => {
     for (const waiting of [true, false]) {
       const destination = 'https://web.localhost/design?theme=dark';
@@ -176,6 +208,7 @@ describe('main setup reporting composition', () => {
       telemetryProperties: () => undefined,
       noteReport: async () => { throw new Error('not reached'); },
       placeFrame: async () => { throw new Error('not reached'); },
+      preview: (_cwd, port) => ({ kind: 'port', port }),
       failure: (kind) => `localized:${kind}`,
     });
     await expect(report('/project', '/project', 49000, new AbortController().signal)).rejects.toThrow('localized:hostUnavailable');

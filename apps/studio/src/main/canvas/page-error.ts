@@ -1,6 +1,6 @@
 /** A frame's health comes from load events, and a dev server's error screen is a successful load: what the page is SHOWING is a separate reading (ONL-2297). */
 
-import { localPort, type MirroredFrame } from '@studio/events';
+import { isLocalHost, type MirroredFrame } from '@studio/events';
 
 /** `tsconfig.node.json` carries no DOM lib on purpose, and `readGuestPage` is shipped into the guest rather than run here: it names the shapes it touches. */
 interface PageNodeLike {
@@ -205,7 +205,7 @@ export async function readPageErrors(
     frames.map(async (frame) => {
       if (frame.health !== 'live' || frame.webContentsId === undefined) return;
       // The same origin judgement the agent's other page reads take (`gate.ts`): a wandered-off page is not ours to describe.
-      if (localPort(frame.currentUrl) === null) return;
+      if (!isLocalHost(frame.currentUrl)) return;
       readable.add(frame.id);
       let outcome = await read(frame);
       if (outcome.read && outcome.reading.blank === true && !confirmedBlank.has(frame.id)) {

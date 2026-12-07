@@ -20,6 +20,7 @@
   "projectSetup.server": "{name} を起動",
   "projectSetup.serverDetails": "フォルダー: {cwd} · ポート: {port}",
   "projectSetup.preview.label": "プレビュー URL",
+  "projectSetup.preview.detected": "検出",
   "projectSetup.preview.description": "空欄にすると、検出された URL またはローカルポートを使います。「保存」で適用します。",
   "projectSetup.preview.save": "保存",
   "projectSetup.preview.saving": "プレビュー URL を保存中…",

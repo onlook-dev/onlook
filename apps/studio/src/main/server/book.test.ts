@@ -233,6 +233,31 @@ describe('portHeldByOtherProject', () => {
     expect(portHeldByOtherProject(worktree, url)).toBe(true);
   });
 
+  it('never treats a named localhost address as holding another project’s port', () => {
+    const { root, worktree } = useOwnWorkspaceRoot('named-host-port');
+    const other = join(root, 'repo', 'preview');
+    mkdirSync(other, { recursive: true });
+    const entry = createServerEntry(other, { folder: other, port: 443, ownership: 'agent-started' });
+    extendServerEntry(other, entry.id, 80);
+    extendServerEntry(other, entry.id, 5173);
+    for (const port of [443, 80, 5173]) recordPortMeasurement(other, entry.id, port, 'live');
+    for (const url of ['https://web.localhost/', 'http://web.localhost/', 'https://web.localhost:5173/design']) {
+      expect(portHeldByOtherProject(worktree, url)).toBe(false);
+    }
+    expect(portHeldByOtherProject(worktree, 'https://localhost/')).toBe(true);
+    expect(portHeldByOtherProject(worktree, 'http://localhost/')).toBe(true);
+    expect(portHeldByOtherProject(worktree, 'http://localhost:5173/')).toBe(true);
+  });
+
+  it('resolves preview claims for readers without persisting derived claims', () => {
+    const { worktree, folder } = useOwnWorkspaceRoot('resolved-preview');
+    const entry = createServerEntry(worktree, { folder, port: 3000, ownership: 'agent-started' });
+    const preview = { kind: 'detected' as const, port: 3000, url: 'https://web.localhost/design?mode=dark' };
+    expect(serverBookEntries(worktree, () => preview)[0]!.ports[0]!.preview).toEqual(preview);
+    expect(entryForFolder(worktree, folder)?.ports).toEqual(entry.ports);
+    expect(serverBookEntries(worktree, () => ({ kind: 'port', port: 3000 }))[0]!.ports[0]!.preview).toEqual({ kind: 'port', port: 3000 });
+  });
+
   it('ignores absent, invalid, non-HTTP and non-loopback URLs', () => {
     const { root, worktree } = useOwnWorkspaceRoot('ignored-url-port');
     const other = join(root, 'repo', 'preview');

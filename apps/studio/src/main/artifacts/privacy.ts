@@ -1,4 +1,5 @@
 import { extname } from 'node:path';
+import { isLocalHost } from '@studio/events';
 import type { ArtifactFileBundle } from './adapter.js';
 import { boundedFont, boundedRaster } from './assets.js';
 
@@ -11,7 +12,7 @@ const SECRET = /(?:\b(?:sk-|ghp_|github_pat_|AKIA)[a-z\d_-]{16,}|-----BEGIN (?:R
 function localAddress(url: string): boolean {
   let host: string;
   try { host = new URL(url).hostname.toLowerCase(); } catch { return false; }
-  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local')) return true;
+  if (isLocalHost(url.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:')) || host.endsWith('.local')) return true;
   if (/^(?:127\.|10\.|192\.168\.|169\.254\.|0\.0\.0\.0$|172\.(?:1[6-9]|2\d|3[01])\.)/.test(host)) return true;
   if (/^\[(?:::1|f[cd][a-f\d:]*|fe[89ab][a-f\d:]*)\]$/.test(host)) return true;
   const mapped = /^\[::ffff:([a-f\d]{1,4}):([a-f\d]{1,4})\]$/.exec(host);

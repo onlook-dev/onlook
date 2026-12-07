@@ -178,7 +178,7 @@ describe('a moved dev-server port re-homes every page (ONL-2488)', () => {
     const away = frame('away', SETTINGS, 0, 0, 'http://localhost:3000/cart');
     const other = frame('other', SETTINGS, 0, 1, 'http://localhost:4000/');
 
-    expect(portFollowOps(docOf([here, away, other]), 3000, 5173).map((op) => ('id' in op ? op.id : ''))).toEqual([
+    expect(portFollowOps(docOf([here, away, other]), { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 }).map((op) => ('id' in op ? op.id : ''))).toEqual([
       'here',
       'away',
     ]);

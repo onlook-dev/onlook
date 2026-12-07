@@ -32,6 +32,7 @@ import type { ListenerIdentity } from './owner.js';
 import { noteServerStart, noteServerStop, observeServerStop, serverWasStopped } from './user-stop.js';
 import { observeStartIntent } from './start-intent.js';
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
+import { createPreviewResolver } from '../project-setup/preview-url.js';
 
 afterAll(() => {
   restoreWorkspaceRoot();
@@ -117,15 +118,17 @@ describe('saved setup direct controls', () => {
         { id: 'web', cwd: '.', start: 'portless web vite', port: 49000 },
       ] } }, verified: null, state: 'idle', failure: null,
     };
+    const resolver = createPreviewResolver();
     const item = makeHost(world, { listeners: new Map() }, { setup: {
+      resolvePreview: (cwd, port, folder) => resolver.resolve(cwd, snapshot.saved, port, {}, folder),
       read: () => snapshot, ownsPort: () => false, serverIdsForPorts: () => [], run: async () => ({ ok: true, snapshot }),
     } });
     try {
       createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
-      expect(item.host.snapshotFor(world.worktree).entries[0]?.ports[0]?.previewUrl).toBeUndefined();
+      expect(item.host.snapshotFor(world.worktree).entries[0]?.ports[0]?.preview).toEqual({ kind: 'port', port: 49000 });
       snapshot.saved = { ...snapshot.saved!, revision: 'empty-prepare', definition: { ...snapshot.saved!.definition, prepare: '' } };
       item.host.refreshPreview(world.worktree);
-      expect(lastEntry(item.emitted)?.ports[0]?.previewUrl).toBe('https://web.localhost/');
+      expect(lastEntry(item.emitted)?.ports[0]?.preview).toEqual({ kind: 'detected', port: 49000, url: 'https://web.localhost/' });
     } finally { item.host.dispose(); }
   });
 
@@ -136,15 +139,20 @@ describe('saved setup direct controls', () => {
         { id: 'web', cwd: '.', start: 'npm run dev', port: 49000, previewUrl: 'https://web.localhost/design?theme=dark' },
       ] } }, verified: null, state: 'idle', failure: null,
     };
+    const resolver = createPreviewResolver();
+    const resolvePreview = (cwd: string, port: number, folder?: string) => resolver.resolve(cwd, snapshot.saved, port, {}, folder);
     const item = makeHost(world, { listeners: new Map() }, { setup: {
+      resolvePreview,
       read: () => snapshot, ownsPort: () => false, serverIdsForPorts: () => [], run: async () => ({ ok: true, snapshot }),
     } });
     try {
       createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
-      expect(item.host.snapshotFor(world.worktree).entries[0]?.ports[0]).toMatchObject({ port: 49000, previewUrl: 'https://web.localhost/design?theme=dark' });
+      expect(item.host.snapshotFor(world.worktree).entries[0]?.ports[0]).toMatchObject({ port: 49000, preview: { kind: 'manual', port: 49000, url: 'https://web.localhost/design?theme=dark' } });
+      expect(serverBookEntries(world.worktree, resolvePreview)[0]?.ports[0]?.preview).toEqual(item.host.snapshotFor(world.worktree).entries[0]?.ports[0]?.preview);
       snapshot.saved = { ...snapshot.saved!, revision: 'second', definition: { ...snapshot.saved!.definition, servers: [{ ...snapshot.saved!.definition.servers[0]!, previewUrl: 'https://new.localhost/path?view=all' }] } };
       item.host.refreshPreview(world.worktree);
-      expect(lastEntry(item.emitted)?.ports[0]?.previewUrl).toBe('https://new.localhost/path?view=all');
+      expect(lastEntry(item.emitted)?.ports[0]?.preview).toEqual({ kind: 'manual', port: 49000, url: 'https://new.localhost/path?view=all' });
+      expect(serverBookEntries(world.worktree, resolvePreview)[0]?.ports[0]?.preview).toEqual(lastEntry(item.emitted)!.ports[0]!.preview);
     } finally { item.host.dispose(); }
   });
 
@@ -539,7 +547,7 @@ describe('claim → verify → live — the control, first', () => {
     expect(entry?.ownership).toBe('agent-started');
     expect(entry?.everMeasuredLive).toBe(true);
     expect(entry?.ports).toEqual([
-      { port: 5173, origin: 'http://localhost:5173', measured: 'live', everLive: true },
+      { port: 5173, preview: { kind: 'port', port: 5173 }, origin: 'http://localhost:5173', measured: 'live', everLive: true },
     ]);
     host.dispose();
   });
@@ -605,7 +613,7 @@ describe('the re-verify seat — persisted claims on project open', () => {
     const entry = lastEntry(second.emitted);
     expect(entry?.status).toBe('stopped');
     expect(entry?.ports).toEqual([
-      { port: 3000, origin: 'http://localhost:3000', measured: 'dead', everLive: true },
+      { port: 3000, preview: { kind: 'port', port: 3000 }, origin: 'http://localhost:3000', measured: 'dead', everLive: true },
     ]);
     expect(entry?.everMeasuredLive).toBe(true);
     expect(serverBookEntries(world.worktree)).toHaveLength(1);

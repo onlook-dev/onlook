@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
-import type { CanvasNode } from '@studio/events';
+import type { CanvasNode, PreviewClaim } from '@studio/events';
 import { createCancelToken } from './cancel.js';
 import { EventLog } from '../agent-host/event-log.js';
 import { handleSdkMessage } from '../agent-host/reduce.js';
@@ -16,6 +16,7 @@ import {
   noteSetupTurnStopped,
   resetSetupSignals,
   type FirstFrameAnswer,
+  type FirstFramePlacer,
 } from './setup-signals.js';
 
 const A = '/ws/a';
@@ -44,8 +45,8 @@ describe('awaitStartOutcome', () => {
   it('answers the first report with its port, and only for the reported worktree', async () => {
     const a = awaitStartOutcome(A, createCancelToken(), place);
     const b = awaitStartOutcome(B, createCancelToken(), place);
-    noteSetupReport(A, 5173);
-    expect(await settled(a)).toEqual({ done: true, value: { kind: 'reported', port: 5173, frame: NOT_PLACED } });
+    noteSetupReport(A, { kind: 'port', port: 5173 });
+    expect(await settled(a)).toEqual({ done: true, value: { kind: 'reported', preview: { kind: 'port', port: 5173 }, frame: NOT_PLACED } });
     expect(await settled(b)).toEqual({ done: false });
   });
 
@@ -75,8 +76,8 @@ describe('awaitStartOutcome', () => {
     noteSetupEvent({ type: 'session.error', cwd: A, message: 'Service unavailable', code: 'api_error', sessionId: 'session-1', eventId: 'error', seq: 1, ts: 0 });
     expect(await settled(outcome)).toEqual({ done: false });
     expect(await settled(other)).toEqual({ done: false });
-    await noteSetupReport(A, 5173);
-    expect(await outcome).toEqual({ kind: 'reported', port: 5173, frame: NOT_PLACED });
+    await noteSetupReport(A, { kind: 'port', port: 5173 });
+    expect(await outcome).toEqual({ kind: 'reported', preview: { kind: 'port', port: 5173 }, frame: NOT_PLACED });
     const retry = awaitStartOutcome(A, createCancelToken(), place);
     endTurn();
     expect(await retry).toEqual({ kind: 'turn-ended' });
@@ -91,10 +92,10 @@ describe('awaitStartOutcome', () => {
 
   it('a report already being placed wins over a later turn failure', async () => {
     const outcome = awaitStartOutcome(A, createCancelToken(), place);
-    const reporting = noteSetupReport(A, 5173);
+    const reporting = noteSetupReport(A, { kind: 'port', port: 5173 });
     endTurn('failed', A, true);
     await reporting;
-    expect(await outcome).toEqual({ kind: 'reported', port: 5173, frame: NOT_PLACED });
+    expect(await outcome).toEqual({ kind: 'reported', preview: { kind: 'port', port: 5173 }, frame: NOT_PLACED });
   });
 
   it.each(['blocking_limit', 'budget_exhausted'])(
@@ -124,8 +125,8 @@ describe('awaitStartOutcome', () => {
     expect(await settled(a)).toEqual({ done: false });
     noteSetupParked(A, -1);
     noteSetupStreaming(A, true);
-    noteSetupReport(A, 3000);
-    expect(await settled(a)).toEqual({ done: true, value: { kind: 'reported', port: 3000, frame: NOT_PLACED } });
+    noteSetupReport(A, { kind: 'port', port: 3000 });
+    expect(await settled(a)).toEqual({ done: true, value: { kind: 'reported', preview: { kind: 'port', port: 3000 }, frame: NOT_PLACED } });
   });
 
   it('settles once the turn is over and no verdict follows it, so the setup is never left pending (ONL-3343)', async () => {
@@ -151,8 +152,8 @@ describe('awaitStartOutcome', () => {
     noteSetupStreaming(A, true);
     await pastGrace();
     expect(await settled(a)).toEqual({ done: false });
-    noteSetupReport(A, 5173);
-    expect(await a).toEqual({ kind: 'reported', port: 5173, frame: NOT_PLACED });
+    noteSetupReport(A, { kind: 'port', port: 5173 });
+    expect(await a).toEqual({ kind: 'reported', preview: { kind: 'port', port: 5173 }, frame: NOT_PLACED });
   });
 
   it('a parked question outlives the grace: the agent may still report once it is answered', async () => {
@@ -201,8 +202,8 @@ describe('awaitStartOutcome', () => {
     const first = awaitStartOutcome(A, createCancelToken(), place, GRACE_MS);
     noteSetupStreaming(A, true);
     noteSetupStreaming(A, false);
-    await noteSetupReport(A, 5173);
-    expect(await first).toEqual({ kind: 'reported', port: 5173, frame: NOT_PLACED });
+    await noteSetupReport(A, { kind: 'port', port: 5173 });
+    expect(await first).toEqual({ kind: 'reported', preview: { kind: 'port', port: 5173 }, frame: NOT_PLACED });
     const retry = awaitStartOutcome(A, createCancelToken(), place, GRACE_MS);
     await pastGrace();
     expect(await settled(retry)).toEqual({ done: false });
@@ -226,8 +227,8 @@ describe('awaitStartOutcome', () => {
 
   it('reaches one record through both spellings of a worktree', async () => {
     const a = awaitStartOutcome('/ws/a/', createCancelToken(), place);
-    noteSetupReport(A, 4000);
-    expect(await settled(a)).toEqual({ done: true, value: { kind: 'reported', port: 4000, frame: NOT_PLACED } });
+    noteSetupReport(A, { kind: 'port', port: 4000 });
+    expect(await settled(a)).toEqual({ done: true, value: { kind: 'reported', preview: { kind: 'port', port: 4000 }, frame: NOT_PLACED } });
   });
 });
 
@@ -302,24 +303,46 @@ describe('a report answers with the first frame the setup placed (ONL-2424)', ()
 
   it('places once for every waiting start, and the report and the waiters hear the same frame', async () => {
     const ports: number[] = [];
-    const placing = async (port: number): Promise<FirstFrameAnswer> => {
-      ports.push(port);
+    const placing: FirstFramePlacer = async (preview) => {
+      ports.push(preview.port);
       return { kind: 'placed', node };
     };
     const first = awaitStartOutcome(A, createCancelToken(), placing);
     const retry = awaitStartOutcome(A, createCancelToken(), placing);
-    expect(await noteSetupReport(A, 5173)).toEqual({ kind: 'placed', node });
+    expect(await noteSetupReport(A, { kind: 'port', port: 5173 })).toEqual({ kind: 'placed', node });
     expect(ports).toEqual([5173]);
     for (const waiter of [first, retry]) {
-      expect(await waiter).toEqual({ kind: 'reported', port: 5173, frame: { kind: 'placed', node } });
+      expect(await waiter).toEqual({ kind: 'reported', preview: { kind: 'port', port: 5173 }, frame: { kind: 'placed', node } });
     }
+  });
+
+  it('carries the same resolved claim and abort ownership into the waiting placer', async () => {
+    const preview: PreviewClaim = { kind: 'detected', port: 5173, url: 'https://web.localhost/design?theme=dark#canvas' };
+    const controller = new AbortController();
+    let calls = 0;
+    const start = awaitStartOutcome(A, createCancelToken(), async (claim, signal) => {
+      expect(claim).toBe(preview);
+      expect(signal).toBe(controller.signal);
+      calls += 1;
+      return { kind: 'placed', node };
+    });
+    const canceled = new AbortController();
+    canceled.abort();
+    expect((await noteSetupReport(A, preview, canceled.signal)).kind).toBe('not-placed');
+    expect(calls).toBe(0);
+    expect(await settled(start)).toEqual({ done: false });
+    expect(await noteSetupReport(A, preview, controller.signal)).toEqual({ kind: 'placed', node });
+    const outcome = await start;
+    expect(outcome.kind).toBe('reported');
+    if (outcome.kind === 'reported') expect(outcome.preview).toBe(preview);
+    expect(calls).toBe(1);
   });
 
   it('a placement that throws still answers, as not placed, and still wakes the setup', async () => {
     const start = awaitStartOutcome(A, createCancelToken(), () => Promise.reject(new Error('canvas gone')));
-    const answer = await noteSetupReport(A, 3000);
+    const answer = await noteSetupReport(A, { kind: 'port', port: 3000 });
     expect(answer.kind).toBe('not-placed');
-    expect(await settled(start)).toEqual({ done: true, value: { kind: 'reported', port: 3000, frame: answer } });
+    expect(await settled(start)).toEqual({ done: true, value: { kind: 'reported', preview: { kind: 'port', port: 3000 }, frame: answer } });
   });
 
   it('a canceled setup answers no-setup at once and places nothing', async () => {
@@ -331,7 +354,7 @@ describe('a report answers with the first frame the setup placed (ONL-2424)', ()
     });
     token.cancel();
     await token.whenCanceled;
-    expect(await settled(noteSetupReport(A, 3000))).toEqual({ done: true, value: { kind: 'no-setup' } });
+    expect(await settled(noteSetupReport(A, { kind: 'port', port: 3000 }))).toEqual({ done: true, value: { kind: 'no-setup' } });
     expect(placed).toBe(false);
   });
 });

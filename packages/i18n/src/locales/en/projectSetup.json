@@ -18,6 +18,7 @@
   "projectSetup.server": "Start {name}",
   "projectSetup.serverDetails": "Folder: {cwd} · Port: {port}",
   "projectSetup.preview.label": "Preview URL",
+  "projectSetup.preview.detected": "Detected",
   "projectSetup.preview.description": "Leave empty to use the detected URL or local port. Save to apply.",
   "projectSetup.preview.save": "Save",
   "projectSetup.preview.saving": "Saving Preview URL…",

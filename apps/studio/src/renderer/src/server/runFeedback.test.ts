@@ -250,7 +250,7 @@ describe('app control feedback', () => {
     test.feedback.begin({ press: 'stop' });
     test.expire();
     test.feedback.observe({ entries: [{ ...entry('web', 'stopped'), ports: [
-      { port: 3000, origin: 'http://localhost:3000', measured: 'live', everLive: true },
+      { port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port', port: 3000 }, measured: 'live', everLive: true },
     ] }], pending: false });
     expect(test.notice()).toBe('stop-waiting');
     test.feedback.observe({ entries: [entry('web', 'stopped')], pending: false });

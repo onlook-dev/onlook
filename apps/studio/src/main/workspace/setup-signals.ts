@@ -1,6 +1,6 @@
 // Declared apart from the agent host so the setup machine's import graph never reaches the SDK module (ONL-2179).
 
-import type { BrowserNode, StudioEvent } from '@studio/events';
+import type { BrowserNode, PreviewClaim, StudioEvent } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
 import { t } from '@studio/i18n';
@@ -15,7 +15,7 @@ export type FirstFrameAnswer =
 const logger = log('workspace');
 
 export type StartOutcome =
-  | { kind: 'reported'; port: number; frame: FirstFrameAnswer }
+  | { kind: 'reported'; preview: PreviewClaim; frame: FirstFrameAnswer }
   | { kind: 'turn-ended' }
   | { kind: 'turn-failed' }
   | { kind: 'turn-stopped' }
@@ -24,7 +24,7 @@ export type StartOutcome =
 // The turn going quiet is the Start wait's deadline; the grace is the window the verdict that names why has to land in, because both backends drop streaming before pushing it (ONL-2294).
 const START_VERDICT_GRACE_MS = 2_000;
 
-export type FirstFramePlacer = (port: number, signal?: AbortSignal, previewUrl?: string) => Promise<FirstFrameAnswer>;
+export type FirstFramePlacer = (preview: PreviewClaim, signal?: AbortSignal) => Promise<FirstFrameAnswer>;
 
 interface StartWaiter {
   resolve(outcome: StartOutcome): void;
@@ -81,7 +81,7 @@ function armGrace(record: SetupRecord): void {
 }
 
 // Placed here, not by the machine after it wakes: the agent's tool result waits on this, and the machine may be waiting on that turn to end (ONL-2424).
-export async function noteSetupReport(cwd: string, port: number, signal?: AbortSignal, previewUrl?: string): Promise<FirstFrameAnswer> {
+export async function noteSetupReport(cwd: string, preview: PreviewClaim, signal?: AbortSignal): Promise<FirstFrameAnswer> {
   if (signal?.aborted) return { kind: 'not-placed', reason: t('projectSetup.failure.canceled') };
   const record = recordFor(cwd);
   const waiters = [...record.waiters];
@@ -91,12 +91,12 @@ export async function noteSetupReport(cwd: string, port: number, signal?: AbortS
   record.waiters.clear();
   let frame: FirstFrameAnswer;
   try {
-    frame = await first.place(port, signal, previewUrl);
+    frame = await first.place(preview, signal);
   } catch (err) {
     logger.warn('first frame not authored', { error: err });
     frame = { kind: 'not-placed', reason: 'Onlook hit an error placing it' };
   }
-  for (const waiter of waiters) waiter.resolve({ kind: 'reported', port, frame });
+  for (const waiter of waiters) waiter.resolve({ kind: 'reported', preview, frame });
   return frame;
 }
 
