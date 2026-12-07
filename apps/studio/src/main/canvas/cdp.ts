@@ -151,9 +151,11 @@ function withDeadline<T>(
   work: Promise<T>,
   ms: number,
   reason = 'the page did not respond in time — it may be stuck in a loop or blocked by a dialog',
+  onTimeout?: () => void,
 ): Promise<T> {
   return new Promise<T>((resolvePromise, rejectPromise) => {
     const timer = setTimeout(() => {
+      onTimeout?.();
       rejectPromise(
         new Error(reason),
       );
@@ -175,16 +177,15 @@ function withDeadline<T>(
 async function withGuest<T>(
   guest: WebContents,
   run: (send: (method: string, params?: object) => Promise<never>) => Promise<T>,
+  deadlineMs: number | null = GUEST_COMMAND_DEADLINE_MS,
 ): Promise<T> {
   if (guest.debugger.isAttached()) {
     throw new Error('that page is already being debugged — close its DevTools and try again');
   }
   guest.debugger.attach('1.3');
   try {
-    return await withDeadline(
-      run((method, params) => guest.debugger.sendCommand(method, params) as Promise<never>),
-      GUEST_COMMAND_DEADLINE_MS,
-    );
+    const running = run((method, params) => guest.debugger.sendCommand(method, params) as Promise<never>);
+    return await (deadlineMs === null ? running : withDeadline(running, deadlineMs));
   } finally {
     try {
       if (guest.debugger.isAttached()) guest.debugger.detach();
@@ -209,6 +210,7 @@ export interface GuestCommandDeps {
   revealed?: RevealFacts;
   setupScript?: string;
   signal?: AbortSignal;
+  setupDeadlineMs?: number;
 }
 
 /** Runs only behind the origin gate in `gate.ts` (ONL-1995). */
@@ -225,7 +227,7 @@ export async function evaluateInGuest(
   }
 }
 
-async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promise<EvaluateResult> {
+async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string, deadlineMs?: number | null): Promise<EvaluateResult> {
   const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
   if (!found.ok) return { ok: false, reason: found.reason };
 
@@ -247,7 +249,7 @@ async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promi
         return { ok: false, reason: `the script threw in the page: ${detail}` };
       }
       return serialize(result.result?.value);
-    });
+    }, deadlineMs);
   } catch (error) {
     if (!isNavigationLoss(error) || found.guest.isDestroyed()) return { ok: false, reason: messageOf(error) };
     if (!(await untilLoaded(found.guest, deps.navigationLoadMs ?? NAVIGATION_LOAD_MS))) {
@@ -293,13 +295,19 @@ export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCapture
   if (captureOwners.has(found.guest)) return { ok: false, reason: 'a capture is already running in that frame' };
   if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
   try {
-    return await withFrameAwake(found.guest, () => captureWithSetup(found.guest, deps));
+    if (deps.setupScript === undefined) return await withFrameAwake(found.guest, () => captureWithSetup(found.guest, deps));
+    const deadline = new AbortController();
+    const signal = deps.signal === undefined ? deadline.signal : AbortSignal.any([deps.signal, deadline.signal]);
+    const running = withFrameAwake(found.guest, () => captureWithSetup(found.guest, { ...deps, signal }));
+    return await withDeadline(running, deps.setupDeadlineMs ?? GUEST_COMMAND_DEADLINE_MS,
+      'the capture setup did not finish in time; that frame is busy until setup settles or the page reloads',
+      () => deadline.abort());
   } catch (error) {
     return { ok: false, reason: messageOf(error) };
   }
 }
 
-type CapturePhase = 'saving' | 'setting-up' | 'capturing' | 'restoring' | 'finished';
+type CapturePhase = 'saving' | 'setting-up' | 'capturing' | 'cancelling' | 'restoring' | 'finished';
 const captureOwners = new WeakMap<WebContents, { id: string; phase: CapturePhase }>();
 
 async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps): Promise<FrameCaptureResult> {
@@ -313,19 +321,22 @@ async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps): Pro
     id: crypto.randomUUID(), phase: deps.setupScript === undefined ? 'capturing' : 'saving',
   };
   captureOwners.set(guest, operation);
+  const cancelCapture = (): void => { operation.phase = 'cancelling'; };
+  deps.signal?.addEventListener('abort', cancelCapture, { once: true });
   try {
     if (deps.setupScript === undefined) return await captureRevealedGuest(deps);
     const saved = await withDeadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: saveCaptureScroll(operation.id) }]), GUEST_COMMAND_DEADLINE_MS);
     if (saved !== true) return { ok: false, reason: 'the frame could not save its scroll position' };
     if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
     operation.phase = 'setting-up';
-    const setup = await evaluateAwakeGuest(deps, deps.setupScript);
-    if (!setup.ok) return { ok: false, reason: `the setup script could not run: ${setup.reason}`, setup };
+    const setup = await evaluateAwakeGuest(deps, deps.setupScript, null);
+    if (!setup.ok) return { ok: false, reason: 'the setup script could not run', setup };
     if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled', setup };
     operation.phase = 'capturing';
     const result = await captureRevealedGuest(deps);
     return deps.signal?.aborted ? { ok: false, reason: 'the capture was cancelled', setup } : { ...result, setup };
   } finally {
+    deps.signal?.removeEventListener('abort', cancelCapture);
     operation.phase = 'restoring';
     try {
       if (deps.setupScript !== undefined && !guest.isDestroyed()) {

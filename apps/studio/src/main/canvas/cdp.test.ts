@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { runInNewContext } from 'node:vm';
 import { session } from 'electron';
 import { ARTIFACTS_PARTITION } from '@studio/events';
 import { framesSession } from '../frames/partition.js';
@@ -228,6 +229,96 @@ it('does not start setup on a cancelled turn or when saving scroll failed', asyn
     expect(guest.attachCount).toBe(0);
     expect(guest.captureRects).toEqual([]);
   }
+});
+
+it('refuses a snapshot without confirmation and releases ownership after restore rejection', async () => {
+  for (const restoreFails of [false, true]) {
+    const guest = fakeGuest();
+    const isolated = guest.executeJavaScriptInIsolatedWorld;
+    guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+      if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+      if (scripts[0].code.includes('delete')) {
+        if (restoreFails) throw new Error('restoration failed');
+        return undefined;
+      }
+      return undefined;
+    };
+    expect(await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)' })).toMatchObject({
+      ok: false, reason: restoreFails ? 'restoration failed' : 'the frame could not save its scroll position',
+    });
+    expect(guest.attachCount).toBe(0);
+    expect(guest.captureRects).toEqual([]);
+    expect((await captureGuest(deps(guest, 1))).ok).toBe(true);
+  }
+});
+
+it('keeps setup exception contents out of the capture failure reason', async () => {
+  const detail = 'synthetic page-only exception';
+  const guest = fakeGuest({ respond: async () => ({ exceptionDetails: { text: detail } }) });
+  guest.executeJavaScriptInIsolatedWorld = async () => true;
+  const result = await captureGuest({ ...deps(guest, 1), setupScript: 'throw new Error()' });
+  expect(result).toMatchObject({ ok: false, reason: 'the setup script could not run', setup: { ok: false, reason: `the script threw in the page: ${detail}` } });
+});
+
+it('retains setup ownership past the caller deadline until late scrolling is restored', async () => {
+  for (const cancel of [false, true]) {
+    const turn = new AbortController();
+    const evaluation = Promise.withResolvers<unknown>();
+    const started = Promise.withResolvers<void>();
+    const restored = Promise.withResolvers<void>();
+    let top = 140;
+    let saved = 0;
+    const guest = fakeGuest({ respond: () => {
+      top = 800;
+      started.resolve();
+      return evaluation.promise;
+    } });
+    const isolated = guest.executeJavaScriptInIsolatedWorld;
+    guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+      if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+      if (scripts[0].code.includes('delete')) { top = saved; restored.resolve(); }
+      else saved = top;
+      return true;
+    };
+    const result = captureGuest({ ...deps(guest, 1), setupScript: 'delayedScroll()', signal: turn.signal, setupDeadlineMs: 15 });
+    await started.promise;
+    if (cancel) turn.abort();
+    expect(await result).toMatchObject({ ok: false, reason: expect.stringContaining('did not finish in time') });
+    expect(guest.attached).toBe(true);
+    expect((await captureGuest(deps(guest, 1))).ok).toBe(false);
+    top = 1200;
+    evaluation.resolve({ result: { value: 'late setup settled' } });
+    await restored.promise;
+    await Bun.sleep(0);
+    expect(top).toBe(140);
+    expect(guest.captureRects).toEqual([]);
+    expect(guest.attached).toBe(false);
+    expect((await captureGuest(deps(guest, 1))).ok).toBe(true);
+  }
+});
+
+it('does not restore the previous document after setup navigates', async () => {
+  const makePage = (top: number) => {
+    const page = { scrollX: 0, scrollY: top, document: { querySelectorAll: () => [] }, window: { scrollTo: ({ top }: { top: number }) => { page.scrollY = top; } } };
+    return page;
+  };
+  let page = makePage(120);
+  const previous = page;
+  const guest = fakeGuest({ respond: async () => {
+    page.scrollY = 900;
+    page = makePage(250);
+    throw new Error('Execution context was destroyed');
+  } });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    const code = scripts[0]?.code;
+    return code?.includes('onlookCaptureScroll') ? runInNewContext(code, page) : isolated(world, scripts);
+  };
+  const result = await captureGuest({ ...deps(guest, 1), setupScript: 'location.reload()' });
+  expect(result.ok).toBe(true);
+  expect(result.setup).toMatchObject({ ok: true, navigatedTo: 'http://localhost:3000/' });
+  expect(previous.scrollY).toBe(900);
+  expect(page.scrollY).toBe(250);
 });
 
 it('discards a capture cancelled mid-flight, restores scroll, and releases its owner', async () => {
