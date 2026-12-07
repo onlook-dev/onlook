@@ -2699,7 +2699,8 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(emitted).toHaveLength(count);
   });
 
-  test.each([true, false])('follows a new catalog default when the previous default remains=%s', async (keepOld) => {
+  test.each(['present', 'removed'])('follows a new catalog default with the previous default %s', async (previous) => {
+    const keepOld = previous === 'present';
     const first = await openedSession((method, params) => {
       if (method === 'model/list') return { data: [{ id: 'gpt-6.1-sol', isDefault: true }] };
       if (method === 'thread/start') return { thread: { id: 'previous-thread' }, model: (params as { model: string }).model };

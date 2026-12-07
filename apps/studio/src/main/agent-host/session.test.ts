@@ -1922,7 +1922,8 @@ describe('the live-turn fact the session publishes (ONL-2294)', () => {
 });
 
 describe('the model catalog the session publishes (ONL-2075)', () => {
-  it.each([true, false])('follows a new provider default when the old row remains=%s', async (keepOld) => {
+  it.each(['present', 'removed'])('follows a new provider default with the old row %s', async (previous) => {
+    const keepOld = previous === 'present';
     const models = [
       { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
       { value: 'claude-sonnet-5', displayName: 'Sonnet 5' },
