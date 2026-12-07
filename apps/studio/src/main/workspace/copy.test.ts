@@ -526,6 +526,34 @@ describe('the tab machine — the copied plan through createProject', () => {
     expect(recorder.registered).toEqual([]);
     expect(listWorkspaces()).toEqual([]);
   });
+
+  it('a silent successful cut fails the copy before registration and leaves the source ready to retry', async () => {
+    const root = useOwnWorkspaceRoot('machine-silent-cut');
+    const folder = makeCopySourceDir({ name: 'machine-silent-cut' });
+    const before = hashTree(folder.path);
+    const recorder = makeRecorder();
+    const add = spyOn(workspaceGit, 'addWorktree').mockResolvedValue({ ok: true, out: '', err: '', timedOut: false, missing: false, exitCode: 0 });
+    try {
+      const state = await createProject({ sourcePath: folder.path, entryPoint: 'projects' }, recorder.deps);
+
+      expect(state).toMatchObject({ kind: 'failed', phase: 'copying', copyFailure: { step: 'worktree_cut', cause: 'git_failed' } });
+      if (state.kind !== 'failed') throw new Error('a missing project folder was accepted');
+      expect(state.detail).toContain('try again');
+      expect(recorder.calls).toEqual(['emit:planning', 'emit:copying', 'fabricate', 'emit:failed']);
+      expect(recorder.registered).toEqual([]);
+      expect(recorder.captured).not.toContain('project_created');
+      expect(bucketsIn(root)).toEqual([]);
+      expect(listWorkspaces()).toEqual([]);
+      expect(hashTree(folder.path)).toBe(before);
+    } finally {
+      add.mockRestore();
+    }
+
+    const retried = await createProject({ sourcePath: folder.path, comfort: 'ship', entryPoint: 'projects' }, recorder.deps);
+    expect(retried.kind).toBe('live');
+    expect(recorder.registered).toHaveLength(1);
+    expect(hashTree(folder.path)).toBe(before);
+  });
 });
 
 describe('rollback and the boot sweep', () => {
