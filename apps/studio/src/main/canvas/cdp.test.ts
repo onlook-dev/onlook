@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { runInNewContext } from 'node:vm';
 import { session } from 'electron';
 import { ARTIFACTS_PARTITION } from '@studio/events';
 import { framesSession } from '../frames/partition.js';
@@ -49,6 +50,7 @@ const fakeImage = (base64: string, empty = false, size = { width: 800, height: 6
 };
 
 interface FakeGuest {
+  id: number;
   hostWebContents?: unknown;
   attached: boolean;
   attachCount: number;
@@ -94,6 +96,7 @@ interface FakeOptions {
 function fakeGuest(options: FakeOptions = {}): FakeGuest {
   const listeners = new Map<string, (() => void)[]>();
   const guest: FakeGuest = {
+    id: 1,
     attached: options.alreadyAttached ?? false,
     attachCount: 0,
     detachCount: 0,
@@ -148,6 +151,376 @@ function fakeGuest(options: FakeOptions = {}): FakeGuest {
 
 const sourceFor = (guest: FakeGuest | undefined): GuestSource =>
   (() => guest) as unknown as GuestSource;
+
+const passDeadline = <Value>(work: Promise<Value>): Promise<Value> => work;
+
+it('restores live scroll after capturing a setup script, including a failed capture', async () => {
+  for (const fails of [false, true]) {
+    const steps: string[] = [];
+    let captures = 0;
+    const guest = fakeGuest({
+      respond: async (method) => {
+        if (method === 'Runtime.evaluate') steps.push('setup');
+        return { result: { value: 'ready' } };
+      },
+      capture: async () => {
+        captures += 1;
+        steps.push('capture');
+        if (fails && captures === 1) throw new Error('capture failed');
+        return fakeImage('QUJD');
+      },
+    });
+    const isolated = guest.executeJavaScriptInIsolatedWorld;
+    guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+      if (scripts[0]?.code.includes('onlookCaptureScroll')) {
+        steps.push(scripts[0].code.includes('delete') ? 'restore' : 'save');
+        return true;
+      }
+      return isolated(world, scripts);
+    };
+    const result = await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', withDeadline: passDeadline });
+    expect(result.ok).toBe(!fails);
+    if (!fails) expect(result).toMatchObject({ pngBase64: 'QUJD' });
+    expect(steps).toEqual(['save', 'setup', 'capture', 'restore']);
+    expect(guest.attached).toBe(false);
+    expect(guest.detachCount).toBe(1);
+    expect((await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).ok).toBe(true);
+    expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+  }
+});
+
+it('restores after setup failure or cancellation without taking a picture', async () => {
+  for (const cancelled of [false, true]) {
+    const turn = new AbortController();
+    const steps: string[] = [];
+    let evaluations = 0;
+    const guest = fakeGuest({ respond: async (method) => {
+      if (method !== 'Runtime.evaluate') return {};
+      evaluations += 1;
+      if (evaluations !== 1) return { result: { value: 'ready' } };
+      if (cancelled) turn.abort();
+      return cancelled ? { result: { value: 'ready' } } : { exceptionDetails: { text: 'setup failed' } };
+    } });
+    const isolated = guest.executeJavaScriptInIsolatedWorld;
+    guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+      if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+      steps.push(scripts[0]?.code.includes('delete') ? 'restore' : 'save');
+      return true;
+    };
+    const result = await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', signal: turn.signal, withDeadline: passDeadline });
+    expect(result.ok).toBe(false);
+    expect(guest.captureRects).toEqual([]);
+    expect(steps).toEqual(['save', 'restore']);
+    expect(guest.attached).toBe(false);
+    expect(guest.detachCount).toBe(1);
+    expect((await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).ok).toBe(true);
+    expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+  }
+});
+
+it.each([false, true])('queues overlapping setup captures first-in first-out and returns both screenshots (hosted: %s)', async (hosted) => {
+  const pending = Promise.withResolvers<unknown>();
+  const started = Promise.withResolvers<void>();
+  const steps: string[] = [];
+  let setups = 0;
+  let captures = 0;
+  const guest = fakeGuest({
+    respond: async (method) => {
+      if (method !== 'Runtime.evaluate') return {};
+      setups += 1;
+      steps.push(`setup ${setups}`);
+      if (setups === 1) {
+        started.resolve();
+        return pending.promise;
+      }
+      return { result: { value: 'ready' } };
+    },
+    capture: async () => {
+      captures += 1;
+      steps.push(`capture ${captures}`);
+      return fakeImage(captures === 1 ? 'QUJD' : 'REVG');
+    },
+  });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    steps.push(scripts[0].code.includes('delete') ? 'restore' : 'save');
+    return true;
+  };
+  const unseat = hosted ? hostedBy(guest, []) : () => {};
+  try {
+    const first = captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', withDeadline: passDeadline });
+    await started.promise;
+    const second = captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 100)', withDeadline: passDeadline });
+    pending.resolve({ result: { value: 'ready' } });
+    const results = await Promise.all([first, second]);
+    expect(results[0]).toMatchObject({ ok: true, pngBase64: 'QUJD' });
+    expect(results[1]).toMatchObject({ ok: true, pngBase64: 'REVG' });
+    expect(steps).toEqual(['save', 'setup 1', 'capture 1', 'restore', 'save', 'setup 2', 'capture 2', 'restore']);
+    expect(guest.attached).toBe(false);
+    expect(guest.attachCount).toBe(2);
+    expect(guest.detachCount).toBe(2);
+  } finally {
+    unseat();
+  }
+});
+
+it('does not start setup on a cancelled turn or when saving scroll failed', async () => {
+  for (const cancelled of [false, true]) {
+    const turn = new AbortController();
+    if (cancelled) turn.abort();
+    const guest = fakeGuest({ isolatedThrows: 'page gone' });
+    const result = await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', signal: turn.signal, withDeadline: passDeadline });
+    expect(result.ok).toBe(false);
+    expect(guest.attachCount).toBe(0);
+    expect(guest.captureRects).toEqual([]);
+  }
+});
+
+it('refuses a snapshot without confirmation that scroll was saved', async () => {
+  const guest = fakeGuest();
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) =>
+    scripts[0]?.code.includes('onlookCaptureScroll') ? undefined : isolated(world, scripts);
+  expect(await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', withDeadline: passDeadline })).toMatchObject({
+    ok: false, reason: 'the frame could not save its scroll position',
+  });
+  expect(guest.attachCount).toBe(0);
+  expect(guest.captureRects).toEqual([]);
+  expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+});
+
+it('returns a good screenshot even when restoring scroll fails', async () => {
+  const steps: string[] = [];
+  const guest = fakeGuest({ capture: async () => {
+    steps.push('capture');
+    return fakeImage('QUJD');
+  } });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    if (scripts[0].code.includes('delete')) {
+      steps.push('restore');
+      throw new Error('restoration failed');
+    }
+    steps.push('save');
+    return true;
+  };
+  expect(await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', withDeadline: passDeadline })).toMatchObject({
+    ok: true, pngBase64: 'QUJD',
+  });
+  expect(steps).toEqual(['save', 'capture', 'restore']);
+  expect(guest.attached).toBe(false);
+  expect((await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).ok).toBe(true);
+  expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+});
+
+it('keeps setup exception contents out of the capture failure reason', async () => {
+  const detail = 'synthetic page-only exception';
+  const guest = fakeGuest({ respond: async () => ({ exceptionDetails: { text: detail } }) });
+  guest.executeJavaScriptInIsolatedWorld = async () => true;
+  const result = await captureGuest({ ...deps(guest, 1), setupScript: 'throw new Error()', withDeadline: passDeadline });
+  expect(result).toMatchObject({ ok: false, reason: 'the setup script could not run', setup: { ok: false, reason: `the script threw in the page: ${detail}` } });
+});
+
+it('restores after the setup deadline and immediately allows evaluate and capture without waiting for late setup', async () => {
+  const evaluation = Promise.withResolvers<unknown>();
+  const deadlines: number[] = [];
+  const steps: string[] = [];
+  const timeoutReason = 'the page did not respond in time — it may be stuck in a loop or blocked by a dialog';
+  let evaluations = 0;
+  let top = 140;
+  let saved = 0;
+  const guest = fakeGuest({ respond: async (method) => {
+    if (method !== 'Runtime.evaluate') return {};
+    evaluations += 1;
+    if (evaluations !== 1) return { result: { value: 2 } };
+    steps.push('setup');
+    top = 800;
+    return evaluation.promise;
+  } });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    if (scripts[0].code.includes('delete')) {
+      steps.push('restore');
+      top = saved;
+    } else {
+      steps.push('save');
+      saved = top;
+    }
+    return true;
+  };
+  const withDeadline = <Value>(work: Promise<Value>, ms: number, reason?: string): Promise<Value> => {
+    deadlines.push(ms);
+    return deadlines.length === 2 ? Promise.reject(new Error(reason ?? timeoutReason)) : work;
+  };
+  const result = await captureGuest({ ...deps(guest, 1), setupScript: 'delayedScroll()', withDeadline });
+  expect(result).toMatchObject({
+    ok: false,
+    reason: 'the setup script could not run',
+    setup: { ok: false, reason: timeoutReason },
+  });
+  expect(deadlines).toEqual([20_000, 20_000, 20_000]);
+  expect(steps).toEqual(['save', 'setup', 'restore']);
+  expect(top).toBe(140);
+  expect(guest.captureRects).toEqual([]);
+  expect(guest.attached).toBe(false);
+  expect(guest.attachCount).toBe(1);
+  expect(guest.detachCount).toBe(1);
+  expect(await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).toEqual({ ok: true, value: '2' });
+  expect(await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).toEqual({ ok: true, pngBase64: 'iVBORw0KGgo=' });
+  expect(guest.attached).toBe(false);
+  expect(guest.detachCount).toBe(2);
+});
+
+it('answers a save deadline without starting setup and immediately allows the next command', async () => {
+  const saving = Promise.withResolvers<unknown>();
+  const deadlines: number[] = [];
+  const guest = fakeGuest();
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    return scripts[0].code.includes('delete') ? true : saving.promise;
+  };
+  const withDeadline = <Value>(work: Promise<Value>, ms: number): Promise<Value> => {
+    deadlines.push(ms);
+    return deadlines.length === 1 ? Promise.reject(new Error('saving scroll timed out')) : work;
+  };
+  expect((await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', withDeadline })).ok).toBe(false);
+  expect(deadlines[0]).toBe(20_000);
+  expect(guest.attachCount).toBe(0);
+  expect(guest.captureRects).toEqual([]);
+  expect((await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).ok).toBe(true);
+  expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+});
+
+it('returns a good screenshot at the restore deadline without waiting for late restoration', async () => {
+  const restoring = Promise.withResolvers<unknown>();
+  const deadlines: number[] = [];
+  const steps: string[] = [];
+  let restoreStarted = false;
+  const guest = fakeGuest({ capture: async () => {
+    steps.push('capture');
+    return fakeImage('QUJD');
+  } });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    if (scripts[0].code.includes('delete')) {
+      steps.push('restore');
+      restoreStarted = true;
+      return restoring.promise;
+    }
+    steps.push('save');
+    return true;
+  };
+  const withDeadline = <Value>(work: Promise<Value>, ms: number): Promise<Value> => {
+    deadlines.push(ms);
+    return restoreStarted ? Promise.reject(new Error('restoring scroll timed out')) : work;
+  };
+  expect(await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', withDeadline })).toMatchObject({
+    ok: true, pngBase64: 'QUJD',
+  });
+  expect(deadlines.at(-1)).toBe(20_000);
+  expect(steps).toEqual(['save', 'capture', 'restore']);
+  expect(guest.attached).toBe(false);
+  expect((await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).ok).toBe(true);
+  expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+});
+
+it('reports a capture deadline as a capture failure after setup finished and still restores scroll', async () => {
+  const image = Promise.withResolvers<FakeImage>();
+  const steps: string[] = [];
+  let captureStarted = false;
+  let timedOut = false;
+  const guest = fakeGuest({
+    respond: async () => {
+      steps.push('setup');
+      return { result: { value: 'ready' } };
+    },
+    capture: async () => {
+      steps.push('capture');
+      captureStarted = true;
+      return timedOut ? fakeImage('QUJD') : image.promise;
+    },
+  });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    steps.push(scripts[0].code.includes('delete') ? 'restore' : 'save');
+    return true;
+  };
+  const withDeadline = <Value>(work: Promise<Value>, ms: number, reason?: string): Promise<Value> => {
+    if (captureStarted && !timedOut) {
+      timedOut = true;
+      expect(ms).toBe(4_000);
+      return Promise.reject(new Error(reason ?? 'missing capture timeout reason'));
+    }
+    return work;
+  };
+  const revealed: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null };
+  const result = await captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', withDeadline, revealed });
+  expect(result).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining('FRAME_CAPTURE_TIMEOUT:'),
+    setup: { ok: true, value: '"ready"' },
+  });
+  expect(revealed.stalledStep).toBe('capture');
+  expect(steps).toEqual(['save', 'setup', 'capture', 'restore']);
+  expect(guest.attached).toBe(false);
+  expect((await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).ok).toBe(true);
+  expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+});
+
+it('does not restore the previous document after setup navigates', async () => {
+  const makePage = (top: number) => {
+    const page = { scrollX: 0, scrollY: top, document: { querySelectorAll: () => [] }, window: { scrollTo: ({ top }: { top: number }) => { page.scrollY = top; } } };
+    return page;
+  };
+  let page = makePage(120);
+  const previous = page;
+  const guest = fakeGuest({ respond: async () => {
+    page.scrollY = 900;
+    page = makePage(250);
+    throw new Error('Execution context was destroyed');
+  } });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    const code = scripts[0]?.code;
+    return code?.includes('onlookCaptureScroll') ? runInNewContext(code, page) : isolated(world, scripts);
+  };
+  const result = await captureGuest({ ...deps(guest, 1), setupScript: 'location.reload()', withDeadline: passDeadline });
+  expect(result.ok).toBe(true);
+  expect(result.setup).toMatchObject({ ok: true, navigatedTo: 'http://localhost:3000/' });
+  expect(previous.scrollY).toBe(900);
+  expect(page.scrollY).toBe(250);
+});
+
+it('discards a capture cancelled mid-flight, restores scroll, and allows the next command', async () => {
+  const turn = new AbortController();
+  const capturing = Promise.withResolvers<void>();
+  const image = Promise.withResolvers<FakeImage>();
+  const guest = fakeGuest({
+    capture: () => { capturing.resolve(); return image.promise; },
+  });
+  const isolated = guest.executeJavaScriptInIsolatedWorld;
+  let restored = false;
+  guest.executeJavaScriptInIsolatedWorld = async (world, scripts) => {
+    if (!scripts[0]?.code.includes('onlookCaptureScroll')) return isolated(world, scripts);
+    if (scripts[0].code.includes('delete')) restored = true;
+    return true;
+  };
+  const result = captureGuest({ ...deps(guest, 1), setupScript: 'scrollTo(0, 900)', signal: turn.signal, withDeadline: passDeadline });
+  await capturing.promise;
+  turn.abort();
+  image.resolve(fakeImage('QUJD'));
+  expect(await result).toMatchObject({ ok: false, reason: 'the capture was cancelled' });
+  expect(restored).toBe(true);
+  expect(guest.attached).toBe(false);
+  expect((await evaluateInGuest({ ...deps(guest, 1), withDeadline: passDeadline }, '1 + 1')).ok).toBe(true);
+  expect((await captureGuest({ ...deps(guest, 1), withDeadline: passDeadline })).ok).toBe(true);
+});
 
 // No default for `webContentsId`: a default fires on an explicit `undefined` and hollows the unaddressable case.
 const deps = (guest: FakeGuest | undefined, webContentsId?: number) => ({

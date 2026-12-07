@@ -706,6 +706,7 @@ export async function evaluateInAgentFrame(
 /** `signal` is the agent turn's: a cancelled turn cancels the fresh capture it started (ONL-3400). */
 export interface AgentCaptureOptions {
   mode?: 'live-only';
+  setupScript?: string;
   signal?: AbortSignal;
 }
 
@@ -726,7 +727,7 @@ async function captureAgentFrameResult(
 ): Promise<FrameCaptureResult> {
   const { doc, currentPageId } = await host.paged(worktreePath);
   const offPage = doc === null ? undefined : offPageOf(doc, currentPageId, frameId);
-  if (doc && offPage && options?.mode !== 'live-only') {
+  if (doc && offPage && options?.mode !== 'live-only' && options?.setupScript === undefined) {
     return withOffPageCapture({ doc, currentPageId }, frameId,
       listener => host.observe(worktreePath, listener),
       signal => captureOffPageFrame(doc.nodes[frameId]!, worktreePath, signal),
@@ -740,12 +741,14 @@ async function captureAgentFrameResult(
         ...(doc.nodes[frameId]?.kind === 'artifact' ? { artifactId: doc.nodes[frameId].content.artifactId } : {}),
         ...(offPage === undefined ? {} : { offPage }),
         revealed,
+        ...(options?.setupScript === undefined ? {} : { setupScript: options.setupScript }),
+        ...(options?.signal === undefined ? {} : { signal: options.signal }),
       })
     : { ok: false as const, reason: "this session's project is no longer open" };
   const notDrawing = result.ok ? undefined : notDrawingFactIn(result.reason);
   const node = doc?.nodes[frameId];
   if (!result.ok && notDrawing !== undefined && doc && node) {
-    if (options?.mode === 'live-only') return { ok: false, reason: liveOnlyNotDrawingReason(result.reason) };
+    if (options?.mode === 'live-only' || options?.setupScript !== undefined) return { ok: false, reason: liveOnlyNotDrawingReason(result.reason) };
     const fresh = await withOffPageCapture({ doc, currentPageId }, frameId,
       listener => host.observe(worktreePath, listener),
       signal => captureOffPageFrame(node, worktreePath, signal),
