@@ -1,21 +1,48 @@
 import { hostPlatform, isWindows } from '../env/platform.js';
 
-const INTERPRETERS = new Set([
-  'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'cmd', 'powershell', 'pwsh',
-  'node', 'nodejs', 'python', 'python3', 'pythonw', 'ruby', 'perl', 'php',
-  'eval', 'source', 'invoke-expression', 'iex', 'invoke-command', 'icm',
-  'start-process', 'saps', 'start', 'invoke-item', 'ii', 'wscript', 'cscript',
-  'env', 'command', 'builtin', 'exec', 'sudo', 'doas', 'timeout', 'time',
-  'nice', 'nohup', 'stdbuf', 'noglob', 'mise', 'npx', 'bunx', 'direnv',
-  'devbox', 'docker', 'xargs',
+const STATIC_PROGRAMS = new Set([
+  'git', 'gh', 'bun', 'npm', 'pnpm', 'yarn', 'ls', 'pwd', 'cat', 'head', 'tail',
+  'echo', 'printf', 'mkdir', 'cp', 'mv', 'rm', 'touch', 'wc',
+  'get-childitem', 'get-content', 'get-location', 'set-location', 'test-path',
+  'write-output', 'new-item', 'copy-item', 'move-item', 'remove-item',
 ]);
+
+const GIT_COMMANDS = new Set([
+  'status', 'diff', 'log', 'show', 'branch', 'push', 'reset', 'checkout', 'switch',
+  'restore', 'clean', 'stash', 'pull', 'rebase', 'commit', 'rm', 'checkout-index',
+  'read-tree', 'symbolic-ref', 'worktree', 'add', 'fetch', 'merge', 'init', 'clone',
+  'remote', 'tag', 'rev-parse', 'rev-list', 'ls-files', 'ls-tree', 'show-ref',
+  'describe', 'blame', 'grep', 'config', 'help', 'version', 'reflog', 'shortlog',
+  'cat-file', 'for-each-ref', 'merge-base', 'check-ignore', 'check-attr', 'diff-index',
+  'diff-files', 'diff-tree', 'format-patch', 'apply', 'am', 'cherry-pick', 'revert',
+]);
+
+const GIT_FLAGS = new Set(['--no-pager', '--paginate', '--bare', '--no-optional-locks', '--no-replace-objects', '--literal-pathspecs', '--glob-pathspecs', '--noglob-pathspecs', '--icase-pathspecs']);
+const GIT_PATH_OPTIONS = new Set(['-C', '--git-dir', '--work-tree', '--namespace']);
+
+function knownGitCommand(tokens: readonly string[]): boolean {
+  let index = 1;
+  while (tokens[index]?.startsWith('-')) {
+    const option = tokens[index]!;
+    if (GIT_PATH_OPTIONS.has(option)) {
+      if (tokens[index + 1] === undefined) return false;
+      index += 2;
+    } else if (GIT_FLAGS.has(option) || /^-C.+|^--(?:git-dir|work-tree|namespace)=/u.test(option)) {
+      index++;
+    } else {
+      return (option === '--version' || option === '--help') && index === tokens.length - 1;
+    }
+  }
+  return GIT_COMMANDS.has(tokens[index] ?? '');
+}
 
 function isShell(tool: string): boolean {
   return tool === 'Bash' || tool.toLowerCase() === 'powershell';
 }
 
 export function windowsShellCommand(command: string, powershell: boolean): string | undefined {
-  const source = command.replace(powershell ? /`\r?\n/gu : /\\\r?\n/gu, ' ');
+  const source = command;
+  if (/\\\r?\n/u.test(source) || /[^\S \t\n]/u.test(source)) return undefined;
   if (source.length > 10_000 || /[$`{}()[\]<>*?!#\u0000\u2018\u2019\u201c\u201d]/u.test(source) || /''|""/u.test(source)) return undefined;
   if (!powershell && source.includes('\\')) return undefined;
   const commands: string[] = [];
@@ -32,9 +59,10 @@ export function windowsShellCommand(command: string, powershell: boolean): strin
     const head = tokens[0];
     if (head === undefined) return false;
     const program = head.replaceAll('\\', '/').split('/').at(-1)?.replace(/\.exe$/iu, '').toLowerCase();
-    if (program === undefined || !/^[a-z][a-z0-9_.-]*$/u.test(program) || INTERPRETERS.has(program) || /\.(?:ps1|bat|cmd|sh)$/iu.test(program)) return false;
+    if (program === undefined || !STATIC_PROGRAMS.has(program)) return false;
     if (tokens.some((value) => value.includes("'") || value.includes('"') || value === '--%' || value.startsWith('@'))) return false;
     if (['bun', 'npm', 'pnpm', 'yarn'].includes(program) && tokens.some((value) => ['-e', '--eval', '-p', '--print', 'exec', 'x'].includes(value))) return false;
+    if (program === 'git' && !knownGitCommand(tokens)) return false;
     if (program === 'git' || program === 'gh') tokens[0] = program;
     commands.push(tokens.map((value) => `'${value}'`).join(' '));
     tokens = [];

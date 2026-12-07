@@ -18,6 +18,8 @@ import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { APPSERVER_APPROVAL_TOOLS } from './appserver/tools.js';
 import { PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
 import { t } from '@studio/i18n';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
@@ -1344,6 +1346,40 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
 });
 
 describe('Windows shell approval', () => {
+  it('denies PowerShell under changed user restrictions until a fresh SDK spawn', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+    const dir = makeDirWithFiles({ name: 'live-shell-rules', files: { 'settings.json': '{}' } });
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      process.env['CLAUDE_CONFIG_DIR'] = dir;
+      const cases = CLAUDE_PERMISSION_MODES.flatMap((permissionMode) =>
+        (['ask', 'deny'] as const).map((behavior) => ({ permissionMode, behavior })));
+      for (const { permissionMode, behavior } of cases) {
+        writeFileSync(join(dir, 'settings.json'), '{}');
+        const { sdk } = open({ permissionMode });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
+        writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { [behavior]: ['Bash(bun run build:*)'] } }));
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        const refreshed = open({ permissionMode }).sdk;
+        expect(refreshed.permissions?.[behavior]).toContain('PowerShell(bun run build:*)');
+        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        expect(refreshed.permissions?.allow).toBeUndefined();
+        writeFileSync(join(dir, 'settings.json'), '{');
+        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+      }
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash'] } }));
+      const broadAsk = open({ permissionMode: 'auto' }).sdk;
+      writeFileSync(join(dir, 'settings.json'), '{');
+      expect(await broadAsk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+      else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+    }
+  });
+
   it('Windows shells defer routine commands to each mode and keep destructive commands gated', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
     try {
@@ -1354,7 +1390,8 @@ describe('Windows shell approval', () => {
           for (const command of ['git status', 'bun run build']) {
             expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toEqual({ continue: true });
           }
-          for (const command of ['git.exe push --force', 'git branch -D topic', 'git reset --hard', 'pwsh -EncodedCommand Z2l0', '$command']) {
+          for (const commandText of ['git.exe push --force', 'git branch -D topic', 'git reset --hard', 'git.exe push origin topic', '"C:/Program Files/Git/git.exe" push origin topic', 'gh.exe pr create', 'pwsh -EncodedCommand Z2l0', '$command', 'for item in git; do git.exe push --force; done', "trap 'git.exe push --force' EXIT", 'git publish', 'git --config-env core.editor=COMSPEC reset --hard']) {
+            const command = tool_name !== 'Bash' && commandText.startsWith('"') ? `& ${commandText}` : commandText;
             expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
           }
           expect(await sdk.preToolUse({ tool_name, tool_input: { command: 'bun run dev', run_in_background: true } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });

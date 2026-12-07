@@ -5,7 +5,7 @@ import { classifyDestructiveGit, externallyVisibleGit } from './destructive-git.
 
 test('Windows shells leave routine commands to the selected permission mode', () => {
   for (const tool of ['Bash', 'PowerShell', 'powershell']) {
-    for (const command of ['git status', 'bun run build']) {
+    for (const command of ['git status', 'bun run build', 'git -C project status', 'git -Cproject -C next status']) {
       expect({ tool, command, asks: requiresShellApproval(tool, 'win32', { command }) })
         .toEqual({ tool, command, asks: false });
     }
@@ -44,8 +44,24 @@ test('Windows destructive classification covers each shell and literal executabl
   }
   expect(classifyDestructiveGit(windowsShellCommand('& "C:\\Program Files\\Git\\git.exe" push --force', true)!)).toBe('force_push');
   expect(classifyDestructiveGit(windowsShellCommand('GIT.EXE push --force', true)!)).toBe('force_push');
-  expect(classifyDestructiveGit(windowsShellCommand('git push `\n --force', true)!)).toBe('force_push');
-  expect(classifyDestructiveGit(windowsShellCommand('git push \\\n --force', false)!)).toBe('force_push');
+});
+
+test('Windows shells ask for continuations, control flow and opaque Git invocations', () => {
+  for (const tool of ['Bash', 'PowerShell']) {
+    for (const command of [
+      'gi\\\nt push --force', 'git pu\\\nsh --force', 'git reset --ha\\\nrd',
+      'gi`\nt push --force', 'git pu`\nsh --force', 'git reset --ha`\nrd',
+      'for item in git; do git.exe push --force; done', 'if true; then git.exe reset --hard; fi',
+      'while true; do git.exe push --force; done', 'coproc git.exe push --force',
+      "trap 'git.exe push --force' EXIT", 'deno eval script', 'unknown-runner git.exe push --force',
+      'git\rstatus', 'git\u00a0status',
+      "git -c alias.publish='push --force' publish", 'git -calias.publish=push publish',
+      'git publish', 'git --config-env core.editor=COMSPEC reset --hard',
+      'git --config-env=core.editor=COMSPEC push --force', 'git --unknown-option value push --force',
+    ]) {
+      expect({ tool, command, asks: requiresShellApproval(tool, 'win32', { command }) }).toEqual({ tool, command, asks: true });
+    }
+  }
 });
 
 test('Windows shell syntax outside literal commands always asks', () => {

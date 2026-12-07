@@ -175,6 +175,16 @@ function shellCommand(toolName: string, input: Record<string, unknown>): string 
   return classifiedShellCommand(toolName, input);
 }
 
+function publishesWork(toolName: string, input: Record<string, unknown>): boolean {
+  const command = shellCommand(toolName, input);
+  if (command === undefined) return false;
+  try {
+    return externallyVisibleGit(command);
+  } catch {
+    return true;
+  }
+}
+
 /** Shared by the hook and the card so one command cannot be a class to one and not the other. */
 function destructiveClassOf(
   toolName: string,
@@ -200,14 +210,7 @@ function askedEveryTime(
   if (matchedAskRule !== undefined) return true;
   if (requiresShellApproval(toolName, undefined, input) || toolName === 'mcp__studio__save_attachment') return true;
   if (destructive !== undefined) return true;
-  const command = shellCommand(toolName, input);
-  if (command === undefined) return false;
-  try {
-    return externallyVisibleGit(command);
-  } catch {
-    // Withholding on a classifier fault is the safe side: the row is the thing that would lie.
-    return true;
-  }
+  return publishesWork(toolName, input);
 }
 
 /**
@@ -734,6 +737,7 @@ export class AgentSession {
   private preToolUse = async (
     input: { tool_name?: string; tool_input?: unknown; tool_use_id?: string; transcript_path?: string; agent_id?: string },
     toolUseID: string | undefined,
+    shellPolicy?: { env: Env; permissions: ReturnType<typeof windowsShellPermissions> },
   ): Promise<HookAnswer> => {
     this.noteTranscript(input);
     const id = input.tool_use_id ?? toolUseID;
@@ -742,6 +746,19 @@ export class AgentSession {
         source: 'hook',
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
+    }
+    const currentShellPolicy = isWindows() && input.tool_name?.toLowerCase() === 'powershell' && shellPolicy !== undefined
+      ? windowsShellPermissions(shellPolicy.env) : undefined;
+    if (currentShellPolicy !== undefined && (currentShellPolicy.phase === 'unreadable' ||
+      JSON.stringify(currentShellPolicy) !== JSON.stringify(shellPolicy?.permissions))) {
+      return {
+        continue: true,
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules changed after this session started. This command is denied until a new agent session loads them.',
+        },
+      };
     }
     if ((input.tool_name === 'Bash' || (isWindows() && input.tool_name?.toLowerCase() === 'powershell')) && (input.tool_input as Record<string, unknown> | undefined)?.run_in_background === true) {
       return {
@@ -759,16 +776,18 @@ export class AgentSession {
       (input.tool_input as Record<string, unknown> | undefined) ?? {},
       this.opts.placement,
     );
-    if (found === undefined && !requiresShellApproval(input.tool_name ?? '', undefined, (input.tool_input as Record<string, unknown> | undefined) ?? {})) return { continue: true };
+    const toolInput = (input.tool_input as Record<string, unknown> | undefined) ?? {};
+    const publishing = isWindows() && publishesWork(input.tool_name ?? '', toolInput);
+    if (found === undefined && !publishing && !requiresShellApproval(input.tool_name ?? '', undefined, toolInput)) return { continue: true };
 
     return {
       continue: true,
       hookSpecificOutput: {
         hookEventName: 'PreToolUse',
         permissionDecision: 'ask',
-        permissionDecisionReason: found === undefined
-          ? 'This shell command could not be classified, so it needs your approval before it runs.'
-          : destructiveReason(found),
+        permissionDecisionReason: found !== undefined ? destructiveReason(found)
+          : publishing ? 'This command publishes work, so it needs your approval before it runs.'
+            : 'This shell command could not be classified, so it needs your approval before it runs.',
       },
     };
   };
@@ -999,6 +1018,7 @@ export class AgentSession {
     const allowRules = [...this.allowRules];
     const env = claudeChildSdkEnv();
     const shellPermissions = windowsShellPermissions(env);
+    const preToolUse: typeof this.preToolUse = (input, toolUseID) => this.preToolUse(input, toolUseID, { env, permissions: shellPermissions });
     // The CLI refuses a second spawn under a chosen id; a re-spawn resumes it (ONL-2196).
     const resume = this.opts.resume ?? this.spawnedSessionId;
     this.spawnedSessionId = resume ?? this.opts.sessionId;
@@ -1022,7 +1042,7 @@ export class AgentSession {
         permissionMode: this.permissionMode,
         canUseTool: this.canUseTool as never,
         hooks: {
-          PreToolUse: [{ hooks: [this.preToolUse as never] }],
+          PreToolUse: [{ hooks: [preToolUse as never] }],
           SessionStart: [{ hooks: [this.sessionStart as never] }],
         },
         mcpServers: {
