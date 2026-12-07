@@ -11,6 +11,7 @@ import {
   type FrameCaptureStep,
 } from '@studio/events';
 import { messageOf } from '../errors/message.js';
+import { log } from '../log/index.js';
 import { restoreCaptureScroll, saveCaptureScroll } from './capture-scroll.js';
 import { framesSession } from '../frames/partition.js';
 import { withFrameAwake } from '../frames/activity.js';
@@ -20,7 +21,9 @@ import { measureSpan } from '../perf/probe.js';
 import { transitionPageLifecycle } from './lifecycle.js';
 import {
   captureViewPort,
+  captureQueuedView,
   imageRepeatsRows,
+  withCaptureQueue,
   withCaptureView,
   type CaptureViewDeps,
   type CaptureViewOutcome,
@@ -146,16 +149,15 @@ const REAL_GUESTS: GuestSource = (id) => webContents.fromId(id) ?? undefined;
 
 /** `awaitPromise` never settles against a stuck page; without a deadline the frame's debugger wedges. */
 const GUEST_COMMAND_DEADLINE_MS = 20_000;
+const logger = log('canvas');
 
 function withDeadline<T>(
   work: Promise<T>,
   ms: number,
   reason = 'the page did not respond in time — it may be stuck in a loop or blocked by a dialog',
-  onTimeout?: () => void,
 ): Promise<T> {
   return new Promise<T>((resolvePromise, rejectPromise) => {
     const timer = setTimeout(() => {
-      onTimeout?.();
       rejectPromise(
         new Error(reason),
       );
@@ -177,15 +179,17 @@ function withDeadline<T>(
 async function withGuest<T>(
   guest: WebContents,
   run: (send: (method: string, params?: object) => Promise<never>) => Promise<T>,
-  deadlineMs: number | null = GUEST_COMMAND_DEADLINE_MS,
+  deadline = withDeadline,
 ): Promise<T> {
   if (guest.debugger.isAttached()) {
     throw new Error('that page is already being debugged — close its DevTools and try again');
   }
   guest.debugger.attach('1.3');
   try {
-    const running = run((method, params) => guest.debugger.sendCommand(method, params) as Promise<never>);
-    return await (deadlineMs === null ? running : withDeadline(running, deadlineMs));
+    return await deadline(
+      run((method, params) => guest.debugger.sendCommand(method, params) as Promise<never>),
+      GUEST_COMMAND_DEADLINE_MS,
+    );
   } finally {
     try {
       if (guest.debugger.isAttached()) guest.debugger.detach();
@@ -210,7 +214,7 @@ export interface GuestCommandDeps {
   revealed?: RevealFacts;
   setupScript?: string;
   signal?: AbortSignal;
-  setupDeadlineMs?: number;
+  withDeadline?: typeof withDeadline;
 }
 
 /** Runs only behind the origin gate in `gate.ts` (ONL-1995). */
@@ -227,7 +231,7 @@ export async function evaluateInGuest(
   }
 }
 
-async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string, deadlineMs?: number | null): Promise<EvaluateResult> {
+async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string): Promise<EvaluateResult> {
   const found = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId, deps.localOnly);
   if (!found.ok) return { ok: false, reason: found.reason };
 
@@ -249,7 +253,7 @@ async function evaluateAwakeGuest(deps: GuestCommandDeps, script: string, deadli
         return { ok: false, reason: `the script threw in the page: ${detail}` };
       }
       return serialize(result.result?.value);
-    }, deadlineMs);
+    }, deps.withDeadline);
   } catch (error) {
     if (!isNavigationLoss(error) || found.guest.isDestroyed()) return { ok: false, reason: messageOf(error) };
     if (!(await untilLoaded(found.guest, deps.navigationLoadMs ?? NAVIGATION_LOAD_MS))) {
@@ -292,59 +296,38 @@ function untilLoaded(guest: WebContents, ms: number): Promise<boolean> {
 export async function captureGuest(deps: GuestCommandDeps): Promise<FrameCaptureResult> {
   const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
   if (!found.ok) return { ok: false, reason: found.reason };
-  if (captureOwners.has(found.guest)) return { ok: false, reason: 'a capture is already running in that frame' };
-  if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
   try {
-    if (deps.setupScript === undefined) return await withFrameAwake(found.guest, () => captureWithSetup(found.guest, deps));
-    const deadline = new AbortController();
-    const signal = deps.signal === undefined ? deadline.signal : AbortSignal.any([deps.signal, deadline.signal]);
-    const running = withFrameAwake(found.guest, () => captureWithSetup(found.guest, { ...deps, signal }));
-    return await withDeadline(running, deps.setupDeadlineMs ?? GUEST_COMMAND_DEADLINE_MS,
-      'the capture setup did not finish in time; that frame is busy until setup settles or the page reloads',
-      () => deadline.abort());
+    const setupScript = deps.setupScript;
+    if (setupScript === undefined) return await withFrameAwake(found.guest, () => captureRevealedGuest(deps));
+    return await withCaptureQueue(hostViewPort(found.guest)?.id ?? found.guest.id,
+      () => withFrameAwake(found.guest, () => captureWithSetup(found.guest, deps, setupScript)));
   } catch (error) {
     return { ok: false, reason: messageOf(error) };
   }
 }
 
-type CapturePhase = 'saving' | 'setting-up' | 'capturing' | 'cancelling' | 'restoring' | 'finished';
-const captureOwners = new WeakMap<WebContents, { id: string; phase: CapturePhase }>();
-
-async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps): Promise<FrameCaptureResult> {
-  if (captureOwners.has(guest)) return { ok: false, reason: 'a capture is already running in that frame' };
+async function captureWithSetup(guest: WebContents, deps: GuestCommandDeps, setupScript: string): Promise<FrameCaptureResult> {
   if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
-  if (deps.setupScript !== undefined) {
-    const admitted = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
-    if (!admitted.ok) return admitted;
-  }
-  const operation: { id: string; phase: CapturePhase } = {
-    id: crypto.randomUUID(), phase: deps.setupScript === undefined ? 'capturing' : 'saving',
-  };
-  captureOwners.set(guest, operation);
-  const cancelCapture = (): void => { operation.phase = 'cancelling'; };
-  deps.signal?.addEventListener('abort', cancelCapture, { once: true });
+  const admitted = resolveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
+  if (!admitted.ok) return admitted;
+  const owner = crypto.randomUUID();
+  const deadline = deps.withDeadline ?? withDeadline;
   try {
-    if (deps.setupScript === undefined) return await captureRevealedGuest(deps);
-    const saved = await withDeadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: saveCaptureScroll(operation.id) }]), GUEST_COMMAND_DEADLINE_MS);
+    const saved = await deadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: saveCaptureScroll(owner) }]), GUEST_COMMAND_DEADLINE_MS);
     if (saved !== true) return { ok: false, reason: 'the frame could not save its scroll position' };
     if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled' };
-    operation.phase = 'setting-up';
-    const setup = await evaluateAwakeGuest(deps, deps.setupScript, null);
+    const setup = await evaluateAwakeGuest(deps, setupScript);
     if (!setup.ok) return { ok: false, reason: 'the setup script could not run', setup };
     if (deps.signal?.aborted) return { ok: false, reason: 'the capture was cancelled', setup };
-    operation.phase = 'capturing';
-    const result = await captureRevealedGuest(deps);
+    const result = await captureRevealedGuest(deps, true, captureQueuedView);
     return deps.signal?.aborted ? { ok: false, reason: 'the capture was cancelled', setup } : { ...result, setup };
   } finally {
-    deps.signal?.removeEventListener('abort', cancelCapture);
-    operation.phase = 'restoring';
     try {
-      if (deps.setupScript !== undefined && !guest.isDestroyed()) {
-        await withDeadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: restoreCaptureScroll(operation.id) }]), GUEST_COMMAND_DEADLINE_MS);
+      if (!guest.isDestroyed()) {
+        await deadline(guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: restoreCaptureScroll(owner) }]), GUEST_COMMAND_DEADLINE_MS);
       }
-    } finally {
-      operation.phase = 'finished';
-      if (captureOwners.get(guest) === operation) captureOwners.delete(guest);
+    } catch {
+      logger.warn('capture scroll restore failed', { frame_id: deps.frameId });
     }
   }
 }
@@ -409,7 +392,7 @@ async function readGuestViewport(guest: WebContents): Promise<Viewport> {
   return { width: value.width, height: value.height, ratio: value.ratio, zoom };
 }
 
-async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true): Promise<FrameCaptureResult> {
+async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true, captureView = withCaptureView): Promise<FrameCaptureResult> {
   const found = resolveLiveGuest(deps.webContentsId, deps.frameId, deps.guests ?? REAL_GUESTS, deps.artifactId);
   if (!found.ok) return { ok: false, reason: found.reason };
   const guest = found.guest;
@@ -419,7 +402,7 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true):
   const deadlineMs = deps.deadlineMs ?? 4_000;
   const bounded = async <R>(step: FrameCaptureStep, work: () => Promise<R>): Promise<R> => {
     try {
-      return await withDeadline(work(), deadlineMs, timeoutReason);
+      return await (deps.withDeadline ?? withDeadline)(work(), deadlineMs, timeoutReason);
     } catch (error) {
       if (messageOf(error) === timeoutReason) facts.stalledStep = step;
       throw error;
@@ -438,7 +421,7 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true):
     viewport = await bounded('viewport-read', () => readGuestViewport(guest));
     const rect = { x: 0, y: 0, width: Math.round(viewport.width * viewport.zoom), height: Math.round(viewport.height * viewport.zoom) };
     const expected = { width: Math.round(viewport.width * viewport.ratio), height: Math.round(viewport.height * viewport.ratio) };
-    outcome = await withCaptureView(hostViewPort(guest), deps.frameId, () => bounded('capture', () => guest.capturePage(rect)), (image) => judgeImage(image, expected), view, facts);
+    outcome = await captureView(hostViewPort(guest), deps.frameId, () => bounded('capture', () => guest.capturePage(rect)), (image) => judgeImage(image, expected), view, facts);
     if (outcome.refusal?.kind === 'busy') return { ok: false, reason: VIEW_BUSY_REASON };
     if (outcome.refusal?.kind === 'late') return { ok: false, reason: VIEW_LATE_REASON };
     if (outcome.refusal?.kind === 'stalled') return { ok: false, reason: MOVED_STALL_REASON };
@@ -459,7 +442,7 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true):
   }
   if (current.width !== viewport.width || current.height !== viewport.height ||
     current.ratio !== viewport.ratio || current.zoom !== viewport.zoom) {
-    if (retryResize) return captureRevealedGuest(deps, false);
+    if (retryResize) return captureRevealedGuest(deps, false, captureView);
     return { ok: false, reason: 'FRAME_VIEWPORT_CHANGED: the frame size or display scale changed during capture. Wait for it to settle, then retry capture_frame.' };
   }
   const image = outcome.value;
