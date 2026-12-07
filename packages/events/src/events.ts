@@ -280,7 +280,7 @@ export type StudioEvent =
       threadId: string;
     })
   /** Account-scoped: either provider can send it outside a turn, so it is not a `turn.*` shape (ONL-2197). */
-  | (EventBase & { type: 'usage.limits'; windows: RateLimitWindow[] })
+  | (EventBase & { type: 'usage.limits'; windows: RateLimitWindow[]; replace?: boolean })
   /** One per failed attempt, and non-terminal: the turn is still live, so it is not a `session.error` (ONL-2491). */
   | (EventBase & { type: 'session.retrying' } & ProviderRetry)
 

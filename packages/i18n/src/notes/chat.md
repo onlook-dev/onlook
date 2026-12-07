@@ -6,7 +6,7 @@
 - From `chat.composer.effort.ultra`: A reasoning level only some ChatGPT models offer. A level with no label here shows its raw value.
 - From `chat.composer.menu.heading`: The two menus' visible headings. They are separate from the `*.menu.label` pair above, which are read by screen readers only.
 - From `chat.composer.mode.menu.heading`: The heading a sighted user reads and the name a screen reader hears, as with the model menu's pair above.
-- From `chat.usage.label`: The chat box's context and plan usage meter. The ring shows how full the context window is. The plan's usage limits are not reported yet, so those rows don't appear in the app.
+- From `chat.usage.label`: The chat box's context and plan usage meter. The neutral ring shows how full the context window is. Plan rows appear when the agent reports them.
 - From `chat.usage.consequence.warn`: One instruction for both states, framed as what the user gets. Starting a new chat is the only way to give the model more room; never promise the history is kept.
 - From `chat.attach.pickerTitle`: Image attachments. Each failure sentence names the file: when several files are picked, each one that fails is named while the others still attach.
 - From `chat.skills.noMatch`: The popover says which of four things is true instead of looking empty.

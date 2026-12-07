@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
-import type { McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
+import type { McpSdkServerConfigWithInstance, Query, SDKControlGetUsageResponse, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
 import { foldSessionState } from '@studio/events';
 import type { AgentConnection, PermissionMode, StudioEvent } from '@studio/events';
 import type { BackendState } from './backend.js';
@@ -135,7 +135,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { usage?: () => Promise<SDKControlGetUsageResponse>; interruptHangs?: boolean; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -209,6 +209,7 @@ function fakeSdk(
       },
       applyFlagSettings: async (): Promise<void> => undefined,
       supportedModels: async (): Promise<unknown[]> => options.models ?? [],
+      ...(options.usage === undefined ? {} : { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: options.usage }),
       mcpServerStatus: async () => { connectorReads += 1; return options.connectors ?? []; },
       mcpAuthenticate: async (name: string) => {
         authenticated.push(name);
@@ -466,6 +467,7 @@ it('security preserves project conventions and selected skill text while excludi
 
 function makeSession(
   options: {
+    usage?: () => Promise<SDKControlGetUsageResponse>;
     interruptHangs?: boolean;
     models?: unknown[];
     permissionMode?: PermissionMode;
@@ -520,6 +522,74 @@ function makeSession(
   });
   return { sdk, session, emitted, states, turns, starts, stalls, endings, order, granted };
 }
+
+it('refreshes Claude plan usage on initialization and settled turns', async () => {
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: async () => {
+    reads += 1;
+    return { rate_limits_available: true, rate_limits: { five_hour: { utilization: reads * 10, resets_at: '2030-01-02T12:00:00Z' } } } as SDKControlGetUsageResponse;
+  } });
+  session.open();
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(10);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(20);
+  await session.close();
+  sdk.end();
+});
+
+it('discards a Claude usage snapshot when a newer live limit event arrives', async () => {
+  let resolve!: (response: SDKControlGetUsageResponse) => void;
+  const reading = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+  const { session, sdk, emitted } = makeSession({ usage: () => reading });
+  session.open();
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+  await drain();
+  sdk.push({ type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', utilization: 0.9, status: 'allowed_warning' } });
+  await drain();
+  resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: null } } } as SDKControlGetUsageResponse);
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(90);
+  await session.close();
+  sdk.end();
+});
+
+for (const ending of ['close', 'stream-end'] as const) {
+  it(`discards a Claude usage snapshot after ${ending}`, async () => {
+    let resolve!: (response: SDKControlGetUsageResponse) => void;
+    const reading = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+    const { session, sdk, emitted } = makeSession({ usage: () => reading });
+    session.open();
+    sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+    await drain();
+    if (ending === 'close') await session.close();
+    else { sdk.end(); await drain(); }
+    resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: null } } } as SDKControlGetUsageResponse);
+    await drain();
+    expect(emitted.filter((event) => event.type === 'usage.limits')).toEqual([]);
+    await session.close();
+    sdk.end();
+  });
+}
+
+it('clears prior Claude plan readings when the account no longer provides limits', async () => {
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: async () => {
+    reads += 1;
+    return { rate_limits_available: reads === 1, rate_limits: reads === 1 ? { five_hour: { utilization: 32, resets_at: null } } : null } as SDKControlGetUsageResponse;
+  } });
+  session.open();
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(32);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(foldSessionState(emitted).limits).toEqual([]);
+  await session.close();
+  sdk.end();
+});
 
 describe('explicit Claude turn coordination', () => {
   it('an interrupt during teardown cannot resume the turn or release a held prompt', async () => {

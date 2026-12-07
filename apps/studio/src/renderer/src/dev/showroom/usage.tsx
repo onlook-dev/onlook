@@ -9,12 +9,13 @@ import {
 } from '@studio/chat-ui';
 
 import type { Category, Gallery } from './Showroom.js';
+import { planLimits } from '../../chat/limitCopy.js';
 
-const LIMITS = [
-  { id: 'five-hour', label: '5-hour limit', resetLabel: 'Resets in 4 hr 20 min', percentLabel: '32%', percent: 32 },
-  { id: 'weekly', label: 'Weekly · all models', resetLabel: 'Resets in 20 hr 20 min', percentLabel: '30%', percent: 30 },
-  { id: 'weekly-opus', label: 'Weekly · Opus', resetLabel: 'Resets in 20 hr 20 min', percentLabel: '7%', percent: 7 },
-] satisfies UsageLimit[];
+const LIMITS: UsageLimit[] = planLimits([
+  { kind: 'five_hour', usedPercent: 32, resetsAt: Date.parse('2030-01-02T12:00:00Z') / 1000 },
+  { kind: 'seven_day', usedPercent: 30, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
+  { kind: 'seven_day_opus', usedPercent: 7, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 },
+]);
 
 const WINDOW_K = 200;
 
@@ -159,7 +160,7 @@ const CATEGORIES: Category[] = [
       {
         id: 'usage-tooltip-critical',
         title: 'Almost full — 90% and up',
-        note: 'Red before the wall, not at it, and the line is now an instruction rather than a description.',
+        note: 'The context reading stays neutral, even near capacity.',
         render: () => <TooltipStory percent={95} />,
       },
     ],
@@ -171,7 +172,7 @@ const CATEGORIES: Category[] = [
       {
         id: 'usage-panel-context-only',
         title: 'Context only',
-        note: 'What ships today. No backend reports a plan limit, so the section is absent — a lone heading over a gap reads as a panel that failed to load. Press the ring.',
+        note: 'When no plan limits are reported, the panel shows only context. Press the ring.',
         render: () => (
           <Ground>
             <UsageMeter {...meter(40)} />
@@ -181,7 +182,7 @@ const CATEGORIES: Category[] = [
       {
         id: 'usage-panel-with-limits',
         title: 'With plan limits',
-        note: 'The designed target. The rows are fixtures — the Agent SDK reports these windows on `SDKRateLimitEvent`, and nothing is wired to it yet.',
+        note: 'Claude plan windows use the same projection and rows as Project Chat. Press the ring.',
         render: () => (
           <Ground>
             <UsageMeter {...meter(40, { limits: LIMITS })} />
@@ -196,10 +197,12 @@ const CATEGORIES: Category[] = [
           <Ground>
             <UsageMeter
               {...meter(92, {
-                limits: LIMITS.map((l) => ({
-                  ...l,
-                  percent: Math.min(100, l.percent + 60),
-                  percentLabel: `${Math.min(100, l.percent + 60)}%`,
+                limits: LIMITS.map((limit) => ({
+                  ...limit,
+                  ...(limit.percent === undefined ? {} : {
+                    percent: Math.min(100, limit.percent + 60),
+                    percentLabel: `${Math.min(100, limit.percent + 60)}%`,
+                  }),
                 })),
               })}
             />

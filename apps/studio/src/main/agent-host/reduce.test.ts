@@ -834,7 +834,7 @@ describe('the rate limit the reducer used to drop (ONL-2197)', () => {
       rate_limit_info: {
         status: 'allowed_warning',
         rateLimitType: 'seven_day_opus',
-        utilization: 82,
+        utilization: 0.82,
         resetsAt: 1_790_000_000,
       },
     });
@@ -962,7 +962,7 @@ describe('a failed turn reports the reason the SDK declared (ONL-2463)', () => {
   it('folds a Claude rate-limit event into the ended turn’s local-clock snapshot', () => {
     const { log, emitted } = makeLog();
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
-    handleSdkMessage(log, { type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', status: 'rejected', resetsAt, utilization: 100 } });
+    handleSdkMessage(log, { type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', status: 'rejected', resetsAt, utilization: 1 } });
     handleSdkMessage(log, { type: 'result', subtype: 'success', is_error: true, terminal_reason: 'blocking_limit' });
     const state = foldSessionState(emitted);
     const row = state.items.find((item) => item.kind === 'error');

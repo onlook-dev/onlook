@@ -1054,6 +1054,15 @@ describe('an event type this fold does not know (ONL-2353)', () => {
 });
 
 describe('a usage.limits event is known, not drift (ONL-2197)', () => {
+  it('replaces subscription snapshots, including an unavailable account, but merges live window updates', () => {
+    const first: Input = { type: 'usage.limits', replace: true, windows: [{ kind: 'five_hour', usedPercent: 32 }, { kind: 'seven_day', usedPercent: 7 }] };
+    expect(foldSessionState(log(first, { type: 'usage.limits', windows: [{ kind: 'five_hour', usedPercent: 40 }] })).limits).toEqual([
+      { kind: 'five_hour', usedPercent: 40 }, { kind: 'seven_day', usedPercent: 7 },
+    ]);
+    expect(foldSessionState(log(first, { type: 'usage.limits', replace: true, windows: [{ kind: 'five_hour', usedPercent: 50 }] })).limits).toEqual([{ kind: 'five_hour', usedPercent: 50 }]);
+    expect(foldSessionState(log(first, { type: 'usage.limits', replace: true, windows: [] })).limits).toEqual([]);
+  });
+
   it('folds without landing in the unknown-type counter that reports SDK drift', () => {
     const state = foldSessionState([
       {

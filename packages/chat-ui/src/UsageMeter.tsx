@@ -18,7 +18,6 @@ export interface UsageLimit {
 export interface UsageMeterProps {
   percent: number;
   label: string;
-  // Resolved by the app from `usageSeverity(percent)`, so the words and the arc agree.
   tooltipTitle: string;
   tooltipDetail: string;
   tooltipConsequence?: string;
@@ -30,7 +29,6 @@ export interface UsageMeterProps {
 
 export type UsageSeverity = 'calm' | 'warn' | 'critical';
 
-// 70 is where summarisation starts dropping early turns; 90 warns before the wall.
 export const USAGE_WARN_AT = 70;
 export const USAGE_CRITICAL_AT = 90;
 
@@ -40,14 +38,6 @@ export function usageSeverity(percent: number): UsageSeverity {
   return 'calm';
 }
 
-// No accent ink: teal reads as healthy at 95%.
-const ARC_INK: Record<UsageSeverity, string> = {
-  calm: 'var(--color-icon-secondary)',
-  // Raw `--color-warning` shouts louder than `--color-error`; mixed toward error it sits between.
-  warn: 'color-mix(in srgb, var(--color-warning) 45%, var(--color-error))',
-  critical: 'var(--color-error)',
-};
-
 const RING_SIZE = 18;
 const RING_RADIUS = 6.5;
 const RING_STROKE = 2.5;
@@ -55,8 +45,7 @@ const CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 function Ring({ percent, isLit = false }: { percent: number; isLit?: boolean }): React.JSX.Element {
   const filled = (Math.min(100, Math.max(0, percent)) / 100) * CIRCUMFERENCE;
-  const severity = usageSeverity(percent);
-  const ink = isLit && severity === 'calm' ? 'var(--color-text-primary)' : ARC_INK[severity];
+  const ink = isLit ? 'var(--color-text-primary)' : 'var(--color-icon-secondary)';
   return (
     <svg
       width={RING_SIZE}
@@ -88,17 +77,16 @@ function Ring({ percent, isLit = false }: { percent: number; isLit?: boolean }):
   );
 }
 
-function StateDot({ percent }: { percent: number }): React.JSX.Element {
+function StateDot(): React.JSX.Element {
   return (
     <svg width={8} height={8} viewBox="0 0 8 8" aria-hidden="true" focusable="false">
-      <circle cx={4} cy={4} r={3} fill={ARC_INK[usageSeverity(percent)]} />
+      <circle cx={4} cy={4} r={3} fill="var(--color-icon-secondary)" />
     </svg>
   );
 }
 
 // Exported for the showroom's still life.
 export function UsageTooltipBody({
-  percent,
   title,
   detail,
   consequence,
@@ -111,7 +99,7 @@ export function UsageTooltipBody({
   return (
     <VStack gap={0} style={{ alignItems: 'flex-start', textAlign: 'left' }}>
       <HStack vAlign="center" style={{ gap: 'var(--spacing-1-5)' }}>
-        <StateDot percent={percent} />
+        <StateDot />
         <Text type="body" color="inherit" style={{ lineHeight: 1.35 }}>
           {title}
         </Text>

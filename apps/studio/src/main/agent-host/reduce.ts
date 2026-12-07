@@ -461,7 +461,8 @@ export function rateLimitWindow(info: Record<string, unknown>): RateLimitWindow 
   const kind = str(info['rateLimitType']);
   if (kind === undefined) return undefined;
   const status = str(info['status']);
-  const usedPercent = num(info['utilization']);
+  const utilization = num(info['utilization']);
+  const usedPercent = utilization === undefined ? undefined : Math.min(100, Math.max(0, utilization * 100));
   const resetsAt = resetInstant(info['resetsAt']);
   return {
     kind,
