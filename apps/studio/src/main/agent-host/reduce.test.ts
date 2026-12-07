@@ -34,18 +34,20 @@ it('publishes Claude preparation and request status for the turn that owns it', 
   expect(emitted.filter(event => event.type === 'turn.status')).toEqual([
     expect.objectContaining({ turnId, status: 'compacting' }),
     expect.objectContaining({ turnId, status: 'requesting' }),
+    expect.objectContaining({ turnId, status: null }),
   ]);
 });
 
 it('a cleared Claude status never starts or restarts progress', () => {
   const { log, emitted } = makeLog();
   handleSdkMessage(log, { type: 'system', subtype: 'status', status: null });
+  expect(foldSessionState(emitted).turnProgress).toBeUndefined();
   const turnId = log.beginTurn();
   log.push({ type: 'turn.started', turnId });
   log.push({ type: 'text.start', blockId: 'answer' });
   log.push({ type: 'text.delta', blockId: 'answer', delta: 'Ready' });
   handleSdkMessage(log, { type: 'system', subtype: 'status', status: null });
-  expect(emitted.filter(event => event.type === 'turn.status')).toEqual([]);
+  expect(emitted.filter(event => event.type === 'turn.status').map(event => event.status)).toEqual([null, null]);
   expect(foldSessionState(emitted).turnProgress).toEqual({ turnId, phase: 'responding' });
 });
 

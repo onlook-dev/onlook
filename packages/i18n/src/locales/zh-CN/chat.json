@@ -473,7 +473,6 @@
   "chat.response.duration": "{seconds} 秒",
   "chat.response.durationLong": "{minutes} 分 {seconds} 秒",
   "chat.turn.waiting": "等待你的回复",
-  "chat.turn.requesting": "正在等待 {agent} 回复…",
   "chat.turn.compacting": "{agent} 正在准备这段对话…",
   "chat.turn.waitingSkip": "等待你的回复（{skip}）",
   "chat.turn.skip": "跳过",

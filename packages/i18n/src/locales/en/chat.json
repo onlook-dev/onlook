@@ -473,7 +473,6 @@
   "chat.response.duration": "{seconds}s",
   "chat.response.durationLong": "{minutes}m {seconds}s",
   "chat.turn.waiting": "Waiting on you",
-  "chat.turn.requesting": "Waiting for {agent}…",
   "chat.turn.compacting": "{agent} is preparing this conversation…",
   "chat.turn.waitingSkip": "Waiting on you ({skip})",
   "chat.turn.skip": "skip",

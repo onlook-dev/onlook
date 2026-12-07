@@ -273,6 +273,7 @@ describe('turn observability', () => {
     log.push({ type: 'turn.status', turnId, status: 'compacting' });
     jest.advanceTimersByTime(59_999);
     log.push({ type: 'turn.status', turnId, status: 'requesting' });
+    log.push({ type: 'turn.status', turnId, status: null });
     expect(stalls).toEqual([]);
     jest.advanceTimersByTime(1);
     expect(stalls).toEqual([turnId]);

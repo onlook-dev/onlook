@@ -1153,9 +1153,9 @@ const claudeTurnProgress: Category = {
   id: 'claude-resume',
   title: 'Claude turn progress',
   stories: [
-    ...(['waiting', 'compacting'] as const).map((phase) => ({
+    ...(['pending', 'compacting'] as const).map((phase) => ({
       id: `chat-claude-resume-${phase}`,
-      title: phase === 'waiting' ? 'Waiting for Claude' : 'Claude is preparing the conversation',
+      title: phase === 'pending' ? 'Claude is working without another status line' : 'Claude is preparing the conversation',
       render: () => <LivePanel state={{ ...panelState([
         { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
         { kind: 'assistant-text', id: 'saved-answer', text: 'The layout is ready.', isStreaming: false },
@@ -1166,7 +1166,7 @@ const claudeTurnProgress: Category = {
       title: 'Send a message while Claude waits',
       render: () => <LivePanel composerValue="Please change the heading" state={{ ...panelState([
         { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
-      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'waiting' } }} />,
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'pending' } }} />,
     },
     {
       id: 'chat-claude-resume-queued',
@@ -1174,7 +1174,7 @@ const claudeTurnProgress: Category = {
       render: () => <LivePanel state={{ ...panelState([
         { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
         { kind: 'user', id: 'queued-user', text: 'Please change the heading', delivery: 'steering' },
-      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'waiting' } }} />,
+      ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'pending' } }} />,
     },
   ],
 };

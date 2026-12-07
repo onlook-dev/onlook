@@ -602,7 +602,7 @@ export function handleSdkMessage(
           raw: msg,
         });
       } else if (msg.subtype === 'status') {
-        if (opts.interrupted !== true && (msg.status === 'compacting' || msg.status === 'requesting')) {
+        if (opts.interrupted !== true && (msg.status === 'compacting' || msg.status === 'requesting' || msg.status === null)) {
           log.push({ type: 'turn.status', turnId: log.turnId, status: msg.status });
         }
       } else if (msg.subtype === 'permission_denied') {

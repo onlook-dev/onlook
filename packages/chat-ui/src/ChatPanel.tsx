@@ -632,7 +632,7 @@ export function ChatPanel({
   // attached payload a first-class send without forking the library.
   /* `paused` and `baseAt` do not move with the clock, so the row's own tick stays the only timer. */
   const turn = turnElapsed(state, Date.now());
-  const isTurnPending = state.turnProgress?.phase === 'waiting' || state.turnProgress?.phase === 'compacting';
+  const isCompacting = state.turnProgress?.phase === 'compacting';
   const isQuestionOpen = state.awaitingApproval.some((call) => asksQuestion(call.permission?.questions));
   const structure = transcriptStructureOf(state.items);
   const nextTasks = useMemo(() => placeNextTasks(structure, state.isStreaming), [structure, state.isStreaming]);
@@ -800,7 +800,7 @@ export function ChatPanel({
             {state.isStreaming && turn != null && !(turn.paused && sheet.call !== undefined) && !isRetryLine && (
               <ChatMessage sender="assistant" data-testid="chat-turn-timer" data-role="assistant">
                 {/* Paused, its own region: the list above is `aria-busy` all turn, and a busy log announces no insertion (ONL-2491, ONL-2295). */}
-                <ChatMessageBubble variant="ghost" {...(turn.paused || isTurnPending ? { role: 'status' } : {})}>
+                <ChatMessageBubble variant="ghost" {...(turn.paused || isCompacting ? { role: 'status' } : {})}>
                   {turn.paused ? (
                     <Text type="supporting" size="sm" color="disabled">
                       {isQuestionOpen && onSkipQuestion ? (
@@ -809,11 +809,13 @@ export function ChatPanel({
                         strings.turnWaiting
                       )}
                     </Text>
-                  ) : (
+                  ) : isCompacting ? (
                     <HStack gap={2}>
                       <ResponseDuration startedAt={turn.baseAt} strings={strings} />
-                      {isTurnPending ? <Text data-testid="chat-turn-status" type="supporting" size="sm" color="disabled" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{state.turnProgress?.phase === 'compacting' ? strings.turnCompacting : strings.turnRequesting}</Text> : null}
+                      <Text data-testid="chat-turn-status" type="supporting" size="sm" color="disabled" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{strings.turnCompacting}</Text>
                     </HStack>
+                  ) : (
+                    <ResponseDuration startedAt={turn.baseAt} strings={strings} />
                   )}
                 </ChatMessageBubble>
               </ChatMessage>

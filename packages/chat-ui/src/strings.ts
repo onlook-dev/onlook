@@ -238,7 +238,6 @@ export interface ChatStrings {
   responseDurationLong: string;
   /** Replaces the elapsed readout while the agent holds a question (ONL-2295). */
   turnWaiting: string;
-  turnRequesting: string;
   turnCompacting: string;
   /** `turnWaiting` with the skip control inside it, at `{skip}` (ONL-2583). */
   turnWaitingSkip: string;

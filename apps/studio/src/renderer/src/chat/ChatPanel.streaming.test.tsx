@@ -31,7 +31,13 @@ it.each([
     expect(container.querySelector('[data-testid="chat-send"]')?.getAttribute('aria-label')).toBe('Stop');
     expect(container.querySelector('[data-testid="chat-stop"]')).toBeNull();
     await render(state, 'Change the heading');
-    expect(container.querySelector('[data-testid="chat-turn-status"]')?.textContent).toBe(`Waiting for ${agent}…`);
+    expect(container.querySelector('[data-testid="chat-turn-status"]')).toBeNull();
+    const compacting = projection.append([{ ...stamp(4), type: 'turn.status', turnId: 'setup', status: 'compacting' }]);
+    await render(compacting, 'Change the heading');
+    expect(container.querySelector('[data-testid="chat-turn-status"]')?.textContent).toBe(`${agent} is preparing this conversation…`);
+    const cleared = projection.append([{ ...stamp(5), type: 'turn.status', turnId: 'setup', status: null }]);
+    await render(cleared, 'Change the heading');
+    expect(container.querySelector('[data-testid="chat-turn-status"]')).toBeNull();
     expect(container.querySelector('[data-testid="chat-delivery"]')?.textContent).toBe('Queued');
     await act(async () => container.querySelector('[contenteditable="true"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     expect(sent).toEqual(['Change the heading']);

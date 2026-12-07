@@ -160,7 +160,6 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
   responseDuration: '{seconds}s',
   responseDurationLong: '{minutes}m {seconds}s',
   turnWaiting: 'Waiting on you',
-  turnRequesting: 'Waiting for Claude…',
   turnCompacting: 'Claude is preparing this conversation…',
   turnWaitingSkip: 'Waiting on you ({skip})',
   turnSkip: 'skip',

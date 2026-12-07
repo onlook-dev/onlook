@@ -473,7 +473,6 @@
   "chat.response.duration": "{seconds} 秒",
   "chat.response.durationLong": "{minutes} 分 {seconds} 秒",
   "chat.turn.waiting": "回答待ち",
-  "chat.turn.requesting": "{agent} の応答を待っています…",
   "chat.turn.compacting": "{agent} がチャットを準備しています…",
   "chat.turn.waitingSkip": "回答待ち（{skip}）",
   "chat.turn.skip": "スキップ",

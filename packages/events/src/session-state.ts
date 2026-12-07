@@ -41,12 +41,12 @@ export const emptyState: SessionState = {
 type UserRow = Extract<TranscriptItem, { kind: 'user' }>;
 
 function advanceTurnProgress(progress: SessionState['turnProgress'], event: StudioEvent): SessionState['turnProgress'] {
-  if (event.type === 'turn.started') return { turnId: event.turnId, phase: 'waiting' };
+  if (event.type === 'turn.started') return { turnId: event.turnId, phase: 'pending' };
   if (progress === undefined) return undefined;
   switch (event.type) {
     case 'turn.status': {
       if (event.turnId !== progress.turnId || progress.phase === 'responding') return progress;
-      const phase = event.status === 'compacting' ? 'compacting' : 'waiting';
+      const phase = event.status === 'compacting' ? 'compacting' : 'pending';
       return phase === progress.phase ? progress : { turnId: progress.turnId, phase };
     }
     case 'turn.ended':
