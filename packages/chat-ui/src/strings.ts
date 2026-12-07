@@ -211,7 +211,7 @@ export interface ChatStrings {
    * The user row's delivery chip (ONL-2180), one label per state a row can
    * still be in — `delivered` has no label because it clears the chip.
    */
-  delivery: Record<Exclude<UserMessageDelivery, 'steering'>, string>;
+  delivery: Record<UserMessageDelivery, string>;
 
   /** The waiting prompt's row (ONL-2294). */
   pen: ChatPenStrings;
@@ -238,6 +238,7 @@ export interface ChatStrings {
   responseDurationLong: string;
   /** Replaces the elapsed readout while the agent holds a question (ONL-2295). */
   turnWaiting: string;
+  turnCompacting: string;
   /** `turnWaiting` with the skip control inside it, at `{skip}` (ONL-2583). */
   turnWaitingSkip: string;
   /** The skip control's own word, translated apart from the sentence it sits in. */
