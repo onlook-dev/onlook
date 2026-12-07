@@ -6,11 +6,14 @@ import type {
   ToolStatus,
   ToolFileChange,
 } from '@studio/events';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { isRecord } from '@studio/events';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
 import { reportWrittenPaths } from './written-paths.js';
 import { toolFileChanges } from './tool-file-changes.js';
+import { TurnFileChanges } from './turn-file-changes.js';
 import { TurnWatchdog } from './turn-watchdog.js';
 import { compactCompletedBlocks } from './transcript-journal.js';
 import { emptyToolKindCounts, emptyUnfinishedByKind, turnToolKind, type TurnToolKind, type TurnToolKindCounts, type UnfinishedByKind, type UnfinishedOutcome } from './turn-tool-kinds.js';
@@ -233,6 +236,7 @@ export class EventLog {
   private planMode = false;
   private changedTargets = new Set<string>();
   private readonly fileChanges = new Map<string, Map<string, ToolFileChange>>();
+  private readonly turnDiskChanges?: TurnFileChanges;
   private executeTargets = new Set<string>();
   private readonly watchdog: TurnWatchdog;
   private readonly onTurnStarted?: TurnObservationOptions['onTurnStarted'];
@@ -242,6 +246,8 @@ export class EventLog {
   constructor(options: EventLogOptions) {
     this.sessionId = options.sessionId;
     this.cwd = options.cwd;
+    this.turnDiskChanges = existsSync(join(options.cwd, '.git')) ? new TurnFileChanges(options.cwd) : undefined;
+    this.turnDiskChanges?.onChange((turnId, observation) => this.push({ type: 'turn.files', turnId, observation }));
     this.emit = options.emit;
     this.keepRaw = options.keepRaw ?? false;
     this.presentation = options.presentation ?? CLAUDE_PRESENTATION;
@@ -358,6 +364,7 @@ export class EventLog {
   }
 
   push(event: EventInput): StudioEvent {
+    if (event.type === 'session.ended') this.turnDiskChanges?.cancel();
     if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();
     // A chunk whose block never opened would lose its whole message: the fold drops the rows the block is known by (ONL-3441).
     if ((event.type === 'text.delta' || event.type === 'thinking.delta') && !this.streamedBlocks.has(event.blockId)) {
@@ -408,6 +415,7 @@ export class EventLog {
     }
     // Every chunk publishes inside the push that produced it: nothing streamed is ever held (ONL-3441).
     this.emit(full);
+    if (full.type === 'turn.ended' && full.turnId === this.currentTurnId) void this.finishFileChanges();
     return full;
   }
 
@@ -429,6 +437,8 @@ export class EventLog {
     this.tallyCounts.hadPlan = this.planMode;
     this.changedTargets = new Set();
     this.fileChanges.clear();
+    this.turnDiskChanges?.begin(this.currentTurnId);
+    void this.prepareFileChanges();
     this.executeTargets = new Set();
     this.watchdog.start();
     this.onTurnStarted?.(this.currentTurnId, origin);
@@ -541,6 +551,22 @@ export class EventLog {
 
   get turnFilesChanged(): number {
     return this.changedTargets.size;
+  }
+
+  closeFileChanges(): void {
+    this.turnDiskChanges?.cancel();
+  }
+
+  prepareFileChanges(): Promise<void> | undefined {
+    return this.turnDiskChanges?.prepare(this.currentTurnId);
+  }
+
+  interruptFileChanges(): void {
+    this.turnDiskChanges?.interrupt();
+  }
+
+  finishFileChanges(): Promise<ToolFileChange[]> | undefined {
+    return this.turnDiskChanges?.finish(this.currentTurnId);
   }
 
   notePlan(): void {

@@ -285,6 +285,7 @@ export type StudioEvent =
   | (EventBase & { type: 'session.retrying' } & ProviderRetry)
 
   | (EventBase & { type: 'turn.started'; turnId: string })
+  | (EventBase & { type: 'turn.files'; turnId: string; observation: TurnFileObservation })
   | (EventBase & { type: 'turn.status'; turnId: string; status: 'requesting' | 'compacting' | null })
   | (EventBase & {
       type: 'turn.ended';
@@ -656,6 +657,8 @@ export interface AgentWorkingFramesEvent {
   /** What the agent said it waits on before its latest question this turn. */
   waitingOn?: string;
 }
+
+export type TurnFileObservation = { phase: 'ready'; files: ToolFileChange[] };
 
 export interface ToolFileChange {
   path: string;

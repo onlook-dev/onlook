@@ -68,6 +68,13 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
         dirty.clear();
         turnId = event.turnId;
         phase = 'live';
+      } else if (event.type === 'turn.files' && event.turnId === turnId) {
+        for (const change of event.observation.files) {
+          if (files.has(change.path)) continue;
+          const observed: FileCall = { order: files.size, status: 'completed', changes: new Map([[change.path, change]]) };
+          files.set(change.path, new Set([observed]));
+          dirty.add(change.path);
+        }
       } else if (phase === 'live' && ((event.type === 'turn.ended' && event.turnId === turnId) || event.type === 'session.ended')) {
         for (const call of calls.values()) updateStatus(call, 'canceled');
         phase = 'idle';

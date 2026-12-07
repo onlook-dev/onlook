@@ -276,6 +276,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'turn.status':
+      case 'turn.files':
         break;
 
       case 'turn.started':

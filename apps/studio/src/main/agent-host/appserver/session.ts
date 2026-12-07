@@ -588,6 +588,7 @@ export class AppServerSession implements AgentBackend {
 
   async interrupt(): Promise<void> {
     this.lifecycle.dispatch({ type: 'interrupt' });
+    this.log.interruptFileChanges();
     this.cancelRunningTools();
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
@@ -623,6 +624,7 @@ export class AppServerSession implements AgentBackend {
 
   async close(): Promise<void> {
     if (this.closed) return;
+    this.log.closeFileChanges();
     this.lifecycle.dispatch({ type: 'close' });
     this.cancelRunningTools();
     // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
