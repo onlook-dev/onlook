@@ -207,6 +207,19 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const claim = matchingPort.find((claim) => claim.folder === absolute) ?? (matchingPort.length === 0 ? undefined : matchingPort.find((claim) => claim.folder === canonicalPath(absolute)));
     return claim?.preview ?? { kind: 'port', port };
   };
+  const admitPreview = (cwd: string, port: number, folder: string): void => {
+    const preview = resolvePreview(cwd, port, folder);
+    if (preview.kind === 'port' || !deps.previewBlocked?.(cwd, preview.url)) return;
+    cwd = resolutions.has(cwd) ? cwd : store.key(cwd);
+    const resolution = resolutions.get(cwd);
+    if (resolution) {
+      resolution.phase = 'conflicted';
+      resolution.claims = resolution.claims.map((claim) => claim.preview === preview ? { ...claim, preview: { kind: 'port', port } } : claim);
+      deps.previewChanged?.(cwd);
+      deps.changed?.(cwd, snapshot(cwd));
+    }
+    throw new Error(t('projectSetup.preview.invalid'));
+  };
   const reportReady: ProjectSetupDeps['report'] = (cwd, folder, port, signal) => {
     refreshPreviews(cwd);
     return deps.report(cwd, folder, port, signal);
@@ -804,6 +817,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   return {
     read,
     resolvePreview,
+    admitPreview,
     refreshPreviews,
     onExit(listener: (cwd: string, port: number) => void): () => void { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
     watchesPort(cwd: string, port: number): boolean {

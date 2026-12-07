@@ -14,7 +14,7 @@ import { createCanvasHost } from '../canvas/index.js';
 import { knownCanvasDocId, rebindCanvasDoc, resetCanvasRegistryCache } from '../canvas/registry.js';
 import { readImage, registerImage, resetImagesStore } from '../images/store.js';
 import { createServerEntry, entryForFolder, moveServerEntryPort, removeServerEntry, serverBookEntries } from '../server/book.js';
-import { emptyRecord, setupState, versionDefinition } from '../project-setup/state.js';
+import { setupState } from '../project-setup/state.js';
 import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { createCancelToken } from './cancel.js';
 import { createProject, placeFirstFrame, type ProjectCreateDeps, type ProjectCreateResume } from './create-project.js';
@@ -269,12 +269,13 @@ describe('Make a copy creation lifecycle (ONL-2515)', () => {
       prepare: '', install: { script: '', inputs: [], outputs: [] },
       servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 4317, previewUrl: sourcePreviewUrl }],
     };
-    setupState.write(source.workspacePath, { ...emptyRecord(), saved: versionDefinition(definition) });
+    const service = projectSetupService();
+    expect(service.save(source.workspacePath, definition, service.read(source.workspacePath).saved?.revision ?? null).ok).toBe(true);
     const plan = await planDuplicate(source.workspacePath);
     if (plan.kind !== 'ready') throw new Error('expected preview copy plan');
-    setupState.write(source.workspacePath, { ...emptyRecord(), saved: versionDefinition({
+    expect(service.save(source.workspacePath, {
       ...definition, servers: [{ ...definition.servers[0]!, port: 4999, previewUrl: 'https://changed.localhost/' }],
-    }) });
+    }, service.read(source.workspacePath).saved!.revision).ok).toBe(true);
     const claim = entryForFolder(source.workspacePath, source.workspacePath);
     if (claim === undefined) throw new Error('expected source claim');
     moveServerEntryPort(source.workspacePath, claim.id, { from: 4317, to: 4999 });

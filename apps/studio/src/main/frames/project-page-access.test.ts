@@ -6,8 +6,8 @@ import { cleanupTempFixtures, makeStateRoot, makeWorkspaceRoot, restoreWorkspace
 import { evaluateInGuest, readGuestPageError } from '../canvas/cdp.js';
 import { readPageErrors } from '../canvas/page-error.js';
 import { resolveThroughMap, sidecarUrlOf } from '../code/mapper/sources.js';
-import { initializeProjectSetup, resetProjectSetupForTesting } from '../project-setup/service.js';
-import { emptyRecord, setupState, versionDefinition } from '../project-setup/state.js';
+import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
+import { setupState } from '../project-setup/state.js';
 import { createServerEntry, projectOwnsPage, resetServerBookCache } from '../server/book.js';
 import { views } from '../tabs/views.js';
 import { frameBindings } from './bindings.js';
@@ -45,10 +45,10 @@ afterAll(cleanupTempFixtures);
 function project(name: string, previewUrl: string, port: number, view: Electron.WebContents): string {
   const cwd = join(process.env['STUDIO_WORKSPACE_ROOT']!, name);
   mkdirSync(cwd, { recursive: true });
-  setupState.write(cwd, { ...emptyRecord(), saved: versionDefinition({
+  expect(projectSetupService().save(cwd, {
     prepare: '', install: { script: '', inputs: [], outputs: [] },
     servers: [{ id: 'web', cwd: '.', start: 'bun dev', port, previewUrl }],
-  }) });
+  }, null).ok).toBe(true);
   createServerEntry(cwd, { folder: cwd, port, ownership: 'users-own' });
   views.register(view.id, cwd, { send: () => undefined });
   return cwd;
@@ -130,10 +130,10 @@ it('keeps source-map sidecars on the module origin even when both origins belong
   const nested = join(cwd, 'other');
   mkdirSync(nested);
   const saved = setupState.read(cwd).saved!;
-  setupState.write(cwd, { ...emptyRecord(), saved: versionDefinition({
+  expect(projectSetupService().save(cwd, {
     ...saved.definition,
     servers: [...saved.definition.servers, { id: 'other', cwd: 'other', start: 'bun dev', port: 4318, previewUrl: 'https://other.example.test/' }],
-  }) });
+  }, saved.revision).ok).toBe(true);
   createServerEntry(cwd, { folder: nested, port: 4318, ownership: 'users-own' });
   const ownsPage = (url: string): boolean => projectOwnsPage(cwd, url);
   expect(ownsPage('https://other.example.test/Hero.map')).toBe(true);

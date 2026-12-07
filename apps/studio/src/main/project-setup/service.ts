@@ -19,6 +19,10 @@ export function resolveProjectPreview(cwd: string, port: number, folder?: string
   return service?.resolvePreview(cwd, port, folder) ?? { kind: 'port', port };
 }
 
+export function admitProjectPreview(cwd: string, port: number, folder: string): void {
+  service?.admitPreview(cwd, port, folder);
+}
+
 /** Tests only: the singleton has no way back, so a second file initializing it in one process throws (ONL-2499). */
 export function resetProjectSetupForTesting(): void { service = undefined; }
 

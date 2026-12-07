@@ -5,7 +5,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
 import { normalizePath, workspaceRoot } from '../workspace/store.js';
 import { isContainedIn, type ListenerIdentity } from './owner.js';
-import { resolveProjectPreview } from '../project-setup/service.js';
+import { admitProjectPreview, resolveProjectPreview } from '../project-setup/service.js';
 
 export type PortListener = NonNullable<ServerPortState['listener']>;
 
@@ -164,6 +164,7 @@ export function createServerEntry(
     everMeasuredLive: false,
   };
   if (removedProjects.has(projectKey)) return entry;
+  admitProjectPreview(projectKey, input.port, entry.folder);
   domain.update((state) => ({
     projects: {
       ...state.projects,
@@ -174,6 +175,8 @@ export function createServerEntry(
 }
 
 export function extendServerEntry(worktreePath: string, entryId: string, port: number): void {
+  const entry = storedEntries(worktreePath).find((entry) => entry.id === entryId);
+  if (entry && !entry.ports.some((claim) => claim.port === port)) admitProjectPreview(worktreePath, port, entry.folder);
   mutate(worktreePath, entryId, (entry) =>
     entry.ports.some((p) => p.port === port)
       ? entry
@@ -186,6 +189,8 @@ export function moveServerEntryPort(
   entryId: string,
   move: { from: number; to: number },
 ): void {
+  const entry = storedEntries(worktreePath).find((entry) => entry.id === entryId);
+  if (entry?.ports.some((claim) => claim.port === move.from)) admitProjectPreview(worktreePath, move.to, entry.folder);
   mutate(worktreePath, entryId, (entry) => ({
     ...entry,
     ports: entry.ports.map((p) =>

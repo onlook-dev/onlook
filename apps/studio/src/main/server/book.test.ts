@@ -41,6 +41,70 @@ function useOwnWorkspaceRoot(name: string): { root: string; worktree: string; fo
 }
 
 describe('the server book — recording, proven first', () => {
+  for (const admission of ['create', 'extend', 'move'] as const) {
+    it(`refuses to ${admission} a pre-resolved preview origin claimed by another project`, async () => {
+      const { root, worktree } = useOwnWorkspaceRoot(`cached-origin-admission-${admission}`);
+      const owner = join(root, 'repo', 'owner');
+      mkdirSync(owner, { recursive: true });
+      resetProjectSetupForTesting();
+      initializeProjectSetup({
+        state: createSetupState(() => root), env: async () => ({}),
+        shell: () => undefined, report: async () => undefined,
+        previewBlocked: portHeldByOtherProject,
+      });
+      const service = projectSetupService();
+      const previewUrl = 'https://shared.example.test/';
+      const page = `${previewUrl}design?mode=dark`;
+      const definition = (port: number) => ({
+        prepare: '', install: { script: '', inputs: [], outputs: [] },
+        servers: [{ id: 'web', cwd: '.', start: 'node server.js', port, previewUrl }],
+      });
+      try {
+        expect(service.save(owner, definition(49001), null).ok).toBe(true);
+        expect(service.save(worktree, definition(49000), null).ok).toBe(true);
+        expect(service.resolvePreview(owner, 49001, owner)).toEqual({ kind: 'manual', port: 49001, url: previewUrl });
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual({ kind: 'manual', port: 49000, url: previewUrl });
+        expect(serverBookEntries(owner)).toEqual([]);
+        expect(serverBookEntries(worktree)).toEqual([]);
+        expect(projectOwnsPage(owner, page)).toBe(false);
+        expect(projectOwnsPage(worktree, page)).toBe(false);
+
+        createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+        const ownerBefore = serverBookEntries(owner);
+        const existing = admission === 'create' ? undefined : createServerEntry(worktree, { folder: worktree, port: 49002, ownership: 'agent-started' });
+        const before = serverBookEntries(worktree);
+        expect(projectOwnsPage(owner, page)).toBe(true);
+        expect(projectOwnsPage(worktree, page)).toBe(false);
+        expect(() => {
+          if (admission === 'create') {
+            createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
+          } else if (admission === 'extend') {
+            extendServerEntry(worktree, existing!.id, 49000);
+          } else {
+            moveServerEntryPort(worktree, existing!.id, { from: 49002, to: 49000 });
+          }
+        }).toThrow(t('projectSetup.preview.invalid'));
+
+        const fallback: PreviewClaim = { kind: 'port', port: 49000 };
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(fallback);
+        expect(service.read(worktree).previews).toBeUndefined();
+        expect(serverBookEntries(worktree)).toEqual(before);
+        expect(projectOwnsPage(worktree, page)).toBe(false);
+        const refused = await service.run(worktree, { action: 'start' });
+        expect(refused).toMatchObject({ ok: false, reason: t('projectSetup.preview.invalid') });
+        expect(refused.snapshot.previews).toBeUndefined();
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(fallback);
+        expect(serverBookEntries(worktree)).toEqual(before);
+        expect(projectOwnsPage(worktree, page)).toBe(false);
+        expect(projectOwnsPage(owner, page)).toBe(true);
+        expect(serverBookEntries(owner)).toEqual(ownerBefore);
+      } finally {
+        await service.dispose();
+        resetProjectSetupForTesting();
+      }
+    });
+  }
+
   for (const conflictAt of ['environment capture', 'input change'] as const) {
     it(`never publishes another project's detected origin after ${conflictAt}`, async () => {
       const { root, worktree } = useOwnWorkspaceRoot(`detected-conflict-${conflictAt.replaceAll(' ', '-')}`);
