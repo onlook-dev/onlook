@@ -34,14 +34,20 @@ for (const phase of ['ready', 'failed', 'loading', 'closed'] as const) {
       expect(navigation.state).toBe(loading);
       navigation.redirected('https://example.com/redirect');
       expect(navigation.finish(first, 'failed')).toBe(false);
-      expect(navigation.finish(loading.phase === 'loading' ? loading.run : undefined, 'ready')).toBe(true);
+      expect(navigation.loaded('https://example.com/first')).toBe(false);
+      expect(navigation.loaded('https://example.com/redirect')).toBe(true);
       expect(navigation.state).toEqual({ phase: 'ready', url: 'https://example.com/redirect' });
+      const ready = navigation.state;
+      expect(navigation.loaded('https://example.com/redirect')).toBe(false);
+      expect(navigation.state).toBe(ready);
       navigation.failed();
       expect(navigation.state.phase).toBe('failed');
+      expect(navigation.loaded('https://example.com/redirect')).toBe(false);
       const cancelled = navigation.begin('https://example.com/cancel');
       navigation.close();
       expect(navigation.finish(cancelled, 'ready')).toBe(false);
     }
     expect(navigation.finish(first, 'ready')).toBe(false);
+    expect(navigation.loaded('https://example.com/cancel')).toBe(false);
   });
 }

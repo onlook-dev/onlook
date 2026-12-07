@@ -66,6 +66,11 @@ export class PreviewNavigation {
     return true;
   }
 
+  loaded(url: string): boolean {
+    const current = this.current;
+    return current.phase === 'loading' && current.url === url && this.finish(current.run, 'ready');
+  }
+
   failed(): void { if (this.state.phase !== 'closed') this.current = { phase: 'failed', url: this.state.url }; }
   close(): void { this.current = { phase: 'closed' }; }
 }

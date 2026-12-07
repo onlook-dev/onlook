@@ -52,9 +52,7 @@ export class PreviewViews implements PreviewSurface {
       if (mainFrame) { this.navigation.redirected(target); this.refresh(); }
     });
     this.page.webContents.on('did-finish-load', () => {
-      const current = this.navigation.state;
-      if (current.phase === 'loading' && current.url === this.page.webContents.getURL() && !this.page.webContents.isLoadingMainFrame()) this.navigation.finish(current.run, 'ready');
-      this.refresh();
+      if (this.navigation.loaded(this.page.webContents.getURL())) this.refresh();
     });
     this.page.webContents.on('did-fail-load', (_event, code, _description, target, mainFrame) => {
       const current = this.navigation.state;
