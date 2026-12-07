@@ -2303,6 +2303,27 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
     }
   });
 
+  it('keeps setup exception contents in the tool response and out of capture logs', async () => {
+    const root = useOwnWorkspaceRoot('capture-setup-log');
+    const worktree = join(root, 'repo', 'a');
+    const detail = 'synthetic page-only exception';
+    const capture = spyOn(captureGate, 'captureFrame').mockResolvedValue({
+      ok: false, reason: 'the setup script could not run', setup: { ok: false, reason: detail },
+    });
+    try {
+      await openCanvasForProject(worktree);
+      const made = await applyAgentCreateFrame(worktree, { url: 'http://localhost:3000' });
+      if (!made.ok) throw new Error(made.reason);
+      const result = await captureAgentFrame(worktree, made.node.id, undefined, { setupScript: 'throw new Error()' });
+      expect(result.setup).toEqual({ ok: false, reason: detail });
+      expect(JSON.stringify(peekLinesForTesting())).not.toContain(detail);
+      expect(peekLinesForTesting().some((line) => line.msg === 'capture_frame failed')).toBe(true);
+    } finally {
+      capture.mockRestore();
+      await flushCanvas();
+    }
+  });
+
   it('records a fresh off-page screenshot without logging the Frame or its contents', async () => {
     const root = useOwnWorkspaceRoot('capture-log-off-page');
     const worktree = join(root, 'repo', 'a');
