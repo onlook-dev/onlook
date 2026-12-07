@@ -1,4 +1,5 @@
 {
+  "workspace.create.missingFolder": "The project folder wasn’t created.\nCheck that Git can run, then try again.\nOn Windows, check PowerShell too.",
   "workspace.refused.alreadyCopied.title": "This folder is already in Onlook as {projectName}",
   "workspace.refused.alreadyCopied.body": "Open {projectName}, or choose a different folder.",
   "workspace.refused.noBaseRef.title": "Onlook could not tell which branch is your main one",

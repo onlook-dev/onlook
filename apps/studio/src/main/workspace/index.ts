@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { basename } from 'node:path';
+import { t } from '@studio/i18n';
 import { handle } from '../ipc/bridge.js';
 import { checkWslTools } from '../env/wsl-tools.js';
 import { wslProject } from '../env/wsl.js';
@@ -209,10 +210,14 @@ export async function createWorkspaceFromPlan(
     startPoint: plan.baseRef,
   });
 
-  if (!added.ok) {
+  const cut: GitResult = added.ok && !existsSync(plan.workspacePath)
+    ? { ...added, ok: false, err: t('workspace.create.missingFolder') }
+    : added;
+
+  if (!cut.ok) {
     // `worktree add` propagates a failing `post-checkout` hook's code, so a non-zero exit can sit on a complete worktree (ONL-1871); a timed-out hook leaves contents nobody can vouch for.
     const healthy =
-      !added.timedOut &&
+      !cut.timedOut &&
       expectedCommit.kind === 'read' &&
       existsSync(plan.workspacePath) &&
       (await worktreeHead(plan.workspacePath)) === expectedCommit.commit;
@@ -220,17 +225,17 @@ export async function createWorkspaceFromPlan(
     if (!healthy) {
       await removeWorktree(plan.sourceRepoRoot, plan.workspacePath);
       await deleteBranch(plan.sourceRepoRoot, plan.branchName);
-      onCutFailed?.(added);
+      onCutFailed?.(cut);
       return {
         ok: false,
         reason: 'create-failed',
-        detail: added.timedOut ? timedOutDetail(added.err) : added.err,
+        detail: cut.timedOut ? timedOutDetail(cut.err) : cut.err,
         // Only a copy is narrated as one: the same cut runs for a folder Onlook never copied (ONL-3285).
-        ...(plan.origin === 'copied' ? { copyFailure: copyGitFailure('worktree_cut', added) } : {}),
+        ...(plan.origin === 'copied' ? { copyFailure: copyGitFailure('worktree_cut', cut) } : {}),
       };
     }
 
-    logger.warn('advisory hook failure, proceeding', { stderr: added.err || '(no output)' });
+    logger.warn('advisory hook failure, proceeding', { stderr: cut.err || '(no output)' });
   }
 
   // Runs on the success path too; a mismatch is recorded as ours and the user's flow continues (ONL-2351).

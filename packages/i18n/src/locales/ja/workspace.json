@@ -1,4 +1,5 @@
 {
+  "workspace.create.missingFolder": "プロジェクトのフォルダーが作成されませんでした。\nGit が実行できることを確認してから、もう一度お試しください。\nWindows では PowerShell も確認してください。",
   "workspace.refused.alreadyCopied.title": "このフォルダーは {projectName} として Onlook に追加済みです",
   "workspace.refused.alreadyCopied.body": "{projectName} を開くか、別のフォルダーを選んでください。",
   "workspace.refused.noBaseRef.title": "Onlook はどのブランチがメインかを判別できませんでした",
