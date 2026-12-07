@@ -24,6 +24,7 @@ test('Windows classification consumes the tokenizer output without reprinting co
       'git branch –D topic', 'git branch —D topic', 'git branch ―D topic',
       'git branch −D topic', 'git branch ⁻D topic',
       'bun --eval=1', 'bun --print=1', 'bun -e1', 'bun -p1',
+      'git.cmd reset --ha%EMPTY%rd', 'pnpm.cmd git reset --ha^rd',
     ]) {
       expect({ command, powershell, parsed: windowsShellCommand(command, powershell) }).toEqual({ command, powershell, parsed: undefined });
     }

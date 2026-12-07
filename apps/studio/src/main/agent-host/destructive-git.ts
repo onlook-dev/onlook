@@ -113,7 +113,7 @@ function segments(command: string): string[] {
 function tokenize(segment: string, shell?: WindowsShellCommand['shell']): string[][] | undefined {
   if (shell !== undefined) {
     if (segment.length > 10_000 || /\\\r?\n|[^\S \t\n]/u.test(segment)) return undefined;
-    if (/[$`{}()[\]<>*?!#\u0000\u2018\u2019\u201c\u201d]/u.test(segment) || /''|""/u.test(segment)) return undefined;
+    if (/[$`{}()[\]<>*?!#%^\u0000\u2018\u2019\u201c\u201d]/u.test(segment) || /''|""/u.test(segment)) return undefined;
     if (/\p{Dash}/u.test(segment.replaceAll('-', ''))) return undefined;
     if (shell === 'bash' && segment.includes('\\')) return undefined;
   }

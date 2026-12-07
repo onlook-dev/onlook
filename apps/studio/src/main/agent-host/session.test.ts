@@ -1448,6 +1448,8 @@ describe('Windows shell approval', () => {
       'git branch ―D topic',
       'git branch topic,-D',
       'bun --eval=1',
+      'git.cmd reset --ha%EMPTY%rd',
+      'pnpm.cmd git reset --ha^rd',
     ]) {
       it(`asks both Windows shells in ${permissionMode} for ${command}`, async () => {
         const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
