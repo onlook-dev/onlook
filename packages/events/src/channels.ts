@@ -359,9 +359,9 @@ export const CHANNELS = {
     telemetryEvent: { name: 'telemetry:event', from: ANY, request: one<RendererTelemetryEvent>(), tab: 'telemetryEvent', chrome: 'telemetryEvent' },
     telemetrySession: { name: 'telemetry:session', from: TAB, request: one<ReplaySessionReport>(), tab: 'telemetrySession' },
     /** `renderer/src/log.ts` is the caller; it scrubs first. */
-    logLine: { name: 'log:line', from: [...ANY, ...TASK_MANAGER], request: one<RendererLogLine>(), tab: 'log', chrome: 'log', taskManager: 'log' },
+    logLine: { name: 'log:line', from: [...ANY, ...TASK_MANAGER, ...PREVIEW], request: one<RendererLogLine>(), tab: 'log', chrome: 'log', taskManager: 'log', preview: 'log' },
     /** `renderer/src/errors.ts` is the caller; it scrubs first. */
-    telemetryException: { name: 'telemetry:exception', from: [...ANY, ...TASK_MANAGER], request: one<RendererExceptionReport>(), tab: 'telemetryException', chrome: 'telemetryException', taskManager: 'telemetryException' },
+    telemetryException: { name: 'telemetry:exception', from: [...ANY, ...TASK_MANAGER, ...PREVIEW], request: one<RendererExceptionReport>(), tab: 'telemetryException', chrome: 'telemetryException', taskManager: 'telemetryException', preview: 'telemetryException' },
     taskManagerRefresh: { name: 'taskManager:refresh', from: TASK_MANAGER, request: none, taskManager: 'refresh' },
     taskManagerShowTab: { name: 'taskManager:showTab', from: TASK_MANAGER, request: fields<{ tabId: string }>()('tabId'), taskManager: 'showTab' },
     taskManagerNoted: { name: 'taskManager:noted', from: TASK_MANAGER, request: one<TaskManagerAction>(), taskManager: 'noted' },

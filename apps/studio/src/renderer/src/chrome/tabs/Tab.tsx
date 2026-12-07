@@ -51,7 +51,7 @@ export interface StudioTab {
   isWorking?: boolean;
   status?: TabStatus;
   health?: 'gone' | 'failed';
-  purpose?: 'project' | 'preview';
+  isPreview?: true;
 }
 
 export interface TabProps {
@@ -241,7 +241,7 @@ export function Tab({
         userSelect: 'none',
       }}
     >
-      {tab.purpose === 'preview'
+      {tab.isPreview === true
         ? <Icon icon={PlayGlyph} size="sm" data-testid="tab-preview-play" style={{ color: 'var(--color-border-blue)', marginInlineEnd: 'var(--spacing-2)', flexShrink: 0 }} />
         : <StatusDot testId="tab-status" phase={phase} {...(shownStatus === undefined ? {} : { status: shownStatus })} />}
 

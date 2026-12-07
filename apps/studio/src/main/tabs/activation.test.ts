@@ -8,11 +8,34 @@ import type { TabPresentation } from './presentation.js';
 import type { Owned, Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
 import type { TabWindow } from './window.js';
+import type { PreviewSurface } from './preview-state.js';
+import { SettingsRequest } from './settings-request.js';
 
 function rig() {
   const log: string[] = [];
   const requested: string[] = [];
-  const book = new TabBook(undefined);
+  const surfaces: PreviewSurface[] = [];
+  const activation = new TabActivation({
+    get book() { return book; }, get window() { return window; }, get views() { return views; },
+    get presentation() { return presentation; }, get presence() { return presence; },
+    createPreview: (id, name, url) => {
+      let placement: 'attached' | 'detached' = 'attached';
+      const surface: PreviewSurface = {
+        senderId: surfaces.length + 10, pageId: surfaces.length + 20,
+        get placement() { return placement; },
+        state: () => ({ id, name, url, placement, phase: 'ready', revision: 0, canGoBack: false, canGoForward: false }),
+        show: () => { log.push(`show:${id}`); }, hide: () => { log.push(`hide:${id}`); },
+        detach: () => { placement = 'detached'; }, attach: () => { placement = 'attached'; },
+        focus: () => { log.push(`focus:${id}`); }, layout: () => undefined,
+        act: action => { log.push(action.kind); }, dispose: () => { log.push(`dispose:${id}`); },
+      };
+      surfaces.push(surface);
+      return surface;
+    },
+    followSettingsRequest: leavingId => { log.push(`follow-settings:${String(leavingId)}`); },
+    tabsChanged: () => { log.push('tabs-changed'); },
+  });
+  const book = new TabBook(undefined, activation);
   book.finishBoot();
   Object.assign(book, { persist: () => { log.push('persist'); } });
   let resumed: { resolve: () => void; reject: (error: unknown) => void } | undefined;
@@ -41,16 +64,66 @@ function rig() {
     noteActiveProjectShown: (by: string) => { log.push(`shown:${by}`); },
   } as unknown as TabPresence;
   const window = { expand: (extent: { kind: string }) => { log.push(`expand:${extent.kind}`); return { height: 0 }; } } as unknown as TabWindow;
-  const activation = new TabActivation(book, window, views, presentation, presence, {
-    followSettingsRequest: (leavingId) => { log.push(`follow-settings:${String(leavingId)}`); },
-    tabsChanged: () => { log.push('tabs-changed'); },
-  });
   const view = (id: number): WebContentsView => ({ webContents: { id, isDestroyed: () => false } }) as unknown as WebContentsView;
   const enter = (tab: Tab): Tab => { book.enter(tab); return tab; };
-  return { book, activation, log, requested, enter, view, resumed: () => resumed! };
+  return { book, activation, log, requested, enter, view, surfaces, resumed: () => resumed! };
 }
 
 describe('a press on a Tab', () => {
+  it('owns one selection across previews and windows without recreating or reloading a page', () => {
+    const { activation, book, enter, view, surfaces, log } = rig();
+    enter({ id: 'source', workspacePath: '/project', isWorking: false, view: view(1) });
+    activation.activate('source');
+    activation.openPreview('source', 10, 'Home', 'https://example.com/', '/project');
+    const first = activation.selection!.id;
+    activation.openPreview('source', 11, 'About', 'https://example.com/about', '/project');
+    const second = activation.selection!.id;
+    expect(activation.selection).toEqual({ kind: 'preview', id: second });
+    expect(book.selectedId).toBeUndefined(); expect(book.activeContents()).toBeUndefined(); expect(book.sourceForActive()).toBeUndefined();
+    const settings = new SettingsRequest({ selectedId: () => book.selectedId, contentsFor: id => book.contentsFor(id) });
+    settings.reveal(); expect(settings.take(1)).toBe(false);
+    activation.openPreview('source', 10, 'Home', 'https://example.com/', '/project');
+    expect(activation.selection).toEqual({ kind: 'preview', id: first });
+    activation.actOnPreview(first, { kind: 'detach' });
+    expect(activation.selection).toEqual({ kind: 'tab', id: 'source' });
+    activation.activate(first);
+    expect(activation.selection).toEqual({ kind: 'tab', id: 'source' });
+    activation.actOnPreview(first, { kind: 'attach' });
+    expect(activation.selection).toEqual({ kind: 'preview', id: first });
+    expect(surfaces).toHaveLength(2); expect(log.filter(event => event === 'reload' || event === 'navigate')).toHaveLength(0);
+    activation.closePreview(first);
+    expect(activation.selection).toEqual({ kind: 'tab', id: 'source' });
+    book.remove('source'); activation.reconcilePreviews();
+    expect(book.previews.size).toBe(0); expect(log.filter(event => event.startsWith('dispose:'))).toHaveLength(2);
+  });
+
+  it('a preview supersedes a waking tab and closing mid-flight cannot reselect it', async () => {
+    const { activation, book, enter, view, resumed } = rig();
+    enter({ id: 'source', workspacePath: '/project', isWorking: false, view: view(1) });
+    enter({ id: 'cold', workspacePath: '/other', isWorking: false, idle: { kind: 'asleep' } } as unknown as Tab);
+    activation.activate('source'); activation.activate('cold');
+    activation.openPreview('source', 10, 'Home', 'https://example.com/', '/project');
+    const selected = activation.selection;
+    resumed().resolve(); await Promise.resolve(); await Promise.resolve();
+    expect(activation.selection).toEqual(selected);
+    activation.disposePreviews();
+    expect(activation.selection).toBeUndefined(); expect(book.previews.size).toBe(0);
+  });
+
+  it('closes previews when the source returns to Projects and selects a live fallback when it is removed', () => {
+    const { activation, book, enter, view } = rig();
+    const source = enter({ id: 'source', workspacePath: '/project', isWorking: false, view: view(1) });
+    enter({ id: 'other', workspacePath: '/other', isWorking: false, view: view(2) });
+    activation.openPreview('source', 10, 'Home', 'https://example.com/', '/project');
+    book.setWorkspace(source, undefined); activation.reconcilePreviews();
+    expect(activation.selection).toEqual({ kind: 'tab', id: 'source' }); expect(book.previews.size).toBe(0);
+    book.setWorkspace(source, '/project'); activation.openPreview('source', 10, 'Home', 'https://example.com/', '/project');
+    book.rekey(source, 'renamed');
+    expect([...book.previews.values()][0]?.sourceId).toBe('renamed');
+    book.remove('renamed'); activation.reconcilePreviews();
+    expect(activation.selection).toEqual({ kind: 'tab', id: 'other' });
+  });
+
   it('runs in one order: cover dropped, warmed, selected, presented, the warm ended, Settings followed, the band rested, then everyone told', () => {
     const { book, activation, log, enter, view } = rig();
     enter({ id: 'home', isWorking: false, view: view(1) });

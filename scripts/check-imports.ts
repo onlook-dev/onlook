@@ -133,6 +133,7 @@ const RENDERER_SRC = 'apps/studio/src/renderer/src';
 
 /** Keyed by a folder or a file under `renderer/src`; a file's own row beats its folder's. */
 export const RENDERER_LAYERS: Readonly<Record<string, Layer>> = {
+  'address.ts': 'kit',
   'AstryxLanguage.tsx': 'kit',
   'FailureDialogBody.tsx': 'kit',
   'RegionErrorBoundary.tsx': 'kit',

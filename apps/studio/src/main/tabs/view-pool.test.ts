@@ -5,6 +5,7 @@ import { IPC_EMIT, IPC_SEND } from '@studio/events';
 import * as pageLifecycle from '../canvas/cdp.js';
 import * as errors from '../errors/index.js';
 import { TabBook } from './book.js';
+import { testSelection } from './selection.test-support.js';
 import { SPARE_IDLE_MS } from './spare.js';
 import { TAB_FIRST_PAINT_TIMEOUT_MS } from './paint.js';
 import { SlotBook } from './slot-book.js';
@@ -36,7 +37,7 @@ function rig(onPhase?: ViewPoolPort['viewPhase']) {
   const children: WebContentsView[] = [];
   let shownId: string | undefined;
   let wakingId: string | undefined;
-  const book = new TabBook(undefined);
+  const book = new TabBook(undefined, testSelection());
   const window = {
     window: { isDestroyed: () => false },
     body: { x: 0, y: 40, width: 800, height: 560 },

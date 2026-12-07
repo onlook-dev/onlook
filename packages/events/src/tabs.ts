@@ -12,7 +12,7 @@ export interface TabSummary {
   /** `done` is cleared by the host on activation; `waiting` is a condition and outlives being looked at (ONL-2364). */
   status?: TabStatus;
   workspacePath?: string;
-  purpose: 'projects' | 'project' | 'preview';
+  purpose: 'projects' | 'project';
   health?: 'gone' | 'failed';
   recovery?: 'retrying' | 'failed';
 }
@@ -22,6 +22,7 @@ export const MAX_PROJECT_TABS = 9;
 
 export interface TabsState {
   tabs: TabSummary[];
+  previews?: { id: string; name: string; sourceId: string }[];
   chrome?: ChromeSlotsPush;
   activeId?: string;
   canCreate: boolean;

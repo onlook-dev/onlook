@@ -17,12 +17,26 @@ import { handle, on } from '../ipc/bridge.js';
 import type { ProjectCreateRequest } from '../workspace/create-project.js';
 import type { TabHost } from './host.js';
 import { noteSettingsShown } from './settings-shown.js';
+import electron from 'electron';
+import { t } from '@studio/i18n';
 
 /** Every channel the band and the Tabs reach the tab host on. */
 const MAX_PAGE_ID = 256;
 const MAX_GONE_PAGES = 1000;
 
 export function registerTabIpc(host: TabHost): void {
+  handle(IPC_INVOKE.previewOpen, (_project, request, event) => host.openPreview(event.sender, request), () => false);
+  handle(IPC_INVOKE.previewState, event => host.previewState(event.sender.id));
+  on(IPC_SEND.previewAction, (event, action) => host.previewAction(event.sender.id, action));
+  on(IPC_SEND.previewMenu, (event, request) => {
+    if (event.sender !== host.chromeContents || !host.isAttachedPreview(request?.tabId)) return;
+    electron.Menu.buildFromTemplate([
+      { label: t('frame.preview.detach'), click: () => host.actOnPreview(request.tabId, { kind: 'detach' }) },
+      { label: t('frame.menu.reload'), click: () => host.actOnPreview(request.tabId, { kind: 'reload' }) },
+      { type: 'separator' },
+      { label: t('frame.preview.close'), click: () => host.actOnPreview(request.tabId, { kind: 'close' }) },
+    ]).popup({ window: host.window });
+  });
   handle(IPC_INVOKE.tabsPreview, (event, req: { tabId: string }): TabPreview =>
     event.sender.id !== host.chromeContents.id ? {} : host.previewOf(req.tabId),
   );

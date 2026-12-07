@@ -12,8 +12,23 @@ import { tabSelected, type TabSelectMethod } from './telemetry.js';
 import type { TabViewPool } from './view-pool.js';
 import type { TabWindow } from './window.js';
 import { noteAgentBroughtTab, notePersonSwitchedTab } from './signals.js';
+import type { PreviewAction } from '@studio/events';
+import type { PreviewRecord, PreviewSurface } from './preview-state.js';
+
+export type Selection = { kind: 'tab'; id: string } | { kind: 'preview'; id: string };
+export interface SelectionOwner {
+  readonly selection: Selection | undefined;
+  selectTab(id: string | undefined): void;
+  rekeySelection(from: string, to: string): void;
+}
 
 export interface TabActivationPort {
+  readonly book: TabBook;
+  readonly window: TabWindow;
+  readonly views: TabViewPool;
+  readonly presentation: TabPresentation;
+  readonly presence: TabPresence;
+  createPreview(id: string, name: string, url: string, worktreePath: string): PreviewSurface;
   /** The selection left this Tab; a Settings request it had not taken goes with the person. */
   followSettingsRequest(leavingId: string | undefined): void;
   tabsChanged(): void;
@@ -21,24 +36,80 @@ export interface TabActivationPort {
 
 /** A press on a Tab: wakes it, warms it, selects it, puts it on screen and tells everyone who shows the selection. */
 export class TabActivation {
-  private readonly book: TabBook;
-  private readonly window: TabWindow;
-  private readonly views: TabViewPool;
-  private readonly presentation: TabPresentation;
-  private readonly presence: TabPresence;
-  private readonly port: TabActivationPort;
+  private selected: Selection | undefined;
+  get selection(): Selection | undefined { return this.selected; }
+  private get book(): TabBook { return this.port.book; }
+  private get window(): TabWindow { return this.port.window; }
+  private get views(): TabViewPool { return this.port.views; }
+  private get presentation(): TabPresentation { return this.port.presentation; }
+  private get presence(): TabPresence { return this.port.presence; }
 
   /** Counts presses, so a wake that finishes after a later press does not select its Tab. */
   private activation = 0;
   private wake: { phase: 'idle' } | { phase: 'waking'; run: number; tabId: string; forPerson: boolean } = { phase: 'idle' };
 
-  constructor(book: TabBook, window: TabWindow, views: TabViewPool, presentation: TabPresentation, presence: TabPresence, port: TabActivationPort) {
-    this.book = book;
-    this.window = window;
-    this.views = views;
-    this.presentation = presentation;
-    this.presence = presence;
-    this.port = port;
+  constructor(private readonly port: TabActivationPort) {}
+
+  selectTab(id: string | undefined): void {
+    this.selected = id === undefined ? undefined : { kind: 'tab', id };
+  }
+
+  rekeySelection(from: string, to: string): void {
+    if (this.selected?.kind === 'tab' && this.selected.id === from) this.selectTab(to);
+  }
+
+  openPreview(sourceId: string, key: number, name: string, url: string, worktreePath: string): void {
+    const existing = [...this.book.previews.values()].find(record => record.sourceId === sourceId && record.key === key);
+    if (existing !== undefined) { this.activate(existing.id); return; }
+    const id = `preview-${this.book.nextTabId()}`;
+    const surface = this.port.createPreview(id, name, url, worktreePath);
+    this.book.previews.set(id, { id, sourceId, key, surface });
+    this.activate(id);
+  }
+
+  closePreview(id: string): boolean {
+    const record = this.book.previews.get(id);
+    if (record === undefined) return false;
+    this.book.previews.delete(id);
+    record.surface.dispose();
+    this.leavePreview(record);
+    this.port.tabsChanged();
+    return true;
+  }
+
+  disposePreviews(): void {
+    if (this.selected?.kind === 'preview') this.selected = undefined;
+    const records = [...this.book.previews.values()];
+    this.book.previews.clear();
+    for (const record of records) record.surface.dispose();
+  }
+
+  private leavePreview(record: PreviewRecord): void {
+    if (this.selected?.kind !== 'preview' || this.selected.id !== record.id) return;
+    this.selected = undefined;
+    const next = this.book.hasTab(record.sourceId) ? record.sourceId : this.book.tabIds.findLast(id => this.book.hasTab(id));
+    if (next !== undefined) this.activate(next);
+    this.presence.pushOnScreen();
+  }
+
+  reconcilePreviews(): void {
+    for (const record of this.book.previews.values()) if (this.book.tabById(record.sourceId)?.workspacePath === undefined) this.closePreview(record.id);
+  }
+
+  actOnPreview(id: string, action: PreviewAction): void {
+    const record = this.book.previews.get(id);
+    if (record === undefined || typeof action !== 'object' || action === null) return;
+    if (action.kind === 'close') { this.closePreview(id); return; }
+    if (action.kind === 'detach') {
+      if (record.surface.placement === 'detached') return;
+      record.surface.detach();
+      this.leavePreview(record);
+    } else if (action.kind === 'attach') {
+      if (record.surface.placement === 'attached') return;
+      record.surface.attach();
+      this.activate(id);
+    } else record.surface.act(action);
+    this.port.tabsChanged();
   }
 
   /** The Tab a press is waking from sleep, until it is awake or another press takes over. */
@@ -68,6 +139,22 @@ export class TabActivation {
   activate(id: string, method: TabSelectMethod = 'click', tookSpare = false): void {
     if (method === 'agent' && this.holdsAgentReveals) return;
     const activation = this.supersedeWake();
+    const preview = this.book.previews.get(id);
+    if (preview !== undefined) {
+      if (preview.surface.placement === 'detached') { preview.surface.focus(); return; }
+      const leavingId = this.book.selectedId;
+      for (const record of this.book.previews.values()) record.surface.hide();
+      this.selected = { kind: 'preview', id };
+      this.presentation.dropCover();
+      this.presentation.present();
+      preview.surface.show();
+      preview.surface.focus();
+      this.port.followSettingsRequest(leavingId);
+      this.window.expand({ kind: 'band' });
+      this.presence.pushOnScreen();
+      this.port.tabsChanged();
+      return;
+    }
     const incoming = this.book.tabById(id);
     if (!incoming) return;
     this.presentation.pressed(incoming);
@@ -109,6 +196,7 @@ export class TabActivation {
     const wasWarmed = tab.warming !== undefined;
     const leavingId = this.book.selectedId;
     this.book.select(tab.id);
+    for (const record of this.book.previews.values()) record.surface.hide();
     this.presentation.present();
     // After the reveal, which reads the warm's phase to decide whether this view has a frame to show; the press is still what ends the warm.
     this.presentation.forgetWarm(tab);

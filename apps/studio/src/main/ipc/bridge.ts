@@ -16,7 +16,7 @@ import {
 } from '@studio/events';
 import { everyRenderer } from '../window/host.js';
 import { requireStudioTabSender } from '../tabs/sender.js';
-import { isStudioChromeSender, isTaskManagerSender, isPreviewSender } from './roles.js';
+import { registeredViewRole } from './roles.js';
 import { claimsOwnProject, senderProject, type SenderProject } from './project-scope.js';
 
 const invokes: Record<string, InvokeRow> = CHANNELS.invoke;
@@ -26,16 +26,11 @@ const rows = new Map<string, InvokeRow | SendRow>(
 );
 
 function senderRole(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): ViewRole {
-  if (isPreviewSender(event.sender)) {
-    if (event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame) throw new Error('Onlook IPC is not available to this view');
-    return 'preview';
-  }
-  if (!isTaskManagerSender(event.sender)) {
+  const role = registeredViewRole(event.sender) ?? 'tab';
+  if (role === 'tab' || role === 'chrome') {
     requireStudioTabSender(event, everyRenderer());
-    return isStudioChromeSender(event.sender) ? 'chrome' : 'tab';
-  }
-  if (event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame) throw new Error('Onlook IPC is not available to this view');
-  return 'taskManager';
+  } else if (event.sender.isDestroyed() || event.senderFrame !== event.sender.mainFrame) throw new Error('Onlook IPC is not available to this view');
+  return role;
 }
 
 function requireRole(role: ViewRole, channel: string): void {
@@ -166,7 +161,7 @@ function isSubframe(frame: Electron.WebFrameMain | null | undefined): boolean {
  */
 function requireViewSender(event: Electron.IpcMainEvent, channel: string): void {
   if (event.senderFrame !== event.sender.mainFrame && isSubframe(event.senderFrame)) throw new Error('Onlook requires a Studio Tab');
-  requireRole(isTaskManagerSender(event.sender) ? 'taskManager' : isStudioChromeSender(event.sender) ? 'chrome' : 'tab', channel);
+  requireRole(registeredViewRole(event.sender) ?? 'tab', channel);
 }
 
 type ViewSendChannel = Exclude<IpcSendChannel, IpcProjectSendChannel>;

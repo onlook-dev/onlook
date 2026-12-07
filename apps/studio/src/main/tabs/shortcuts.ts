@@ -1,4 +1,4 @@
-import { TAB_SHORTCUTS, type TabCommand, type TabSummary } from '@studio/events';
+import { TAB_SHORTCUTS, type TabCommand, type TabSummary, type TabsState } from '@studio/events';
 import type { Input } from 'electron';
 import { isMac } from '../env/platform.js';
 
@@ -21,8 +21,9 @@ export function tabTarget(
   tabs: readonly Pick<TabSummary, 'id' | 'purpose'>[],
   activeId: string | undefined,
   command: Extract<TabCommand, { kind: 'jump' | 'cycle' }>,
+  previews: TabsState['previews'] = [],
 ): string | undefined {
-  const projects = tabs.filter((tab) => tab.purpose !== 'projects');
+  const projects = tabs.filter((tab) => tab.purpose === 'project').flatMap(tab => [tab, ...previews.filter(preview => preview.sourceId === tab.id)]);
   const index = command.kind === 'jump'
     ? command.number - 1
     : (projects.findIndex((tab) => tab.id === activeId) + 1) % projects.length;

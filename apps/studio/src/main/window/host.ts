@@ -1,5 +1,5 @@
 import { BaseWindow, BrowserWindow, shell, type WebContents } from 'electron';
-import { ARTIFACT_SCHEME, isArtifactId } from '@studio/events';
+import { ARTIFACT_SCHEME, isArtifactId, parseHttpUrl } from '@studio/events';
 import { frameBindings } from '../frames/bindings.js';
 import { registerStudioChromeSender } from '../ipc/roles.js';
 
@@ -22,12 +22,11 @@ export function protectAppContents(contents: WebContents, options: { allowGuests
 }
 
 export function appGuestAllowed(src: string | undefined): boolean {
-  if (src === 'about:blank') return true;
+  if (src === 'about:blank' || parseHttpUrl(src) !== undefined) return true;
   if (!src) return false;
   try {
     const url = new URL(src);
-    return url.protocol === 'http:' || url.protocol === 'https:' ||
-      (url.protocol === `${ARTIFACT_SCHEME}:` && isArtifactId(url.hostname));
+    return url.protocol === `${ARTIFACT_SCHEME}:` && isArtifactId(url.hostname);
   } catch {
     return false;
   }

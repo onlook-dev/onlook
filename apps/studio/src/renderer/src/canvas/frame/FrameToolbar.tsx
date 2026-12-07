@@ -12,6 +12,7 @@ import { Submenu } from '../../menu/Submenu.jsx';
 import { t } from '@studio/i18n';
 import { useFlag } from '../../flags/store.js';
 import { studio } from '../../bridge.js';
+import type { AddressEdit } from '../../address.js';
 import { ignoreRefusal } from '../../refusal.js';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
 import { shortcutGlyph } from '../../shortcuts/glyphs.js';
@@ -48,9 +49,6 @@ interface FrameToolbarProps {
   onAddressEditChange: (isEditing: boolean) => void;
   refreshNonce: number;
 }
-
-/** The draft stays here, so a keystroke re-renders the bar and not the Frame. */
-type AddressEdit = { phase: 'resting' } | { phase: 'editing'; draft: string };
 
 const RESTING: AddressEdit = { phase: 'resting' };
 

@@ -133,7 +133,7 @@ const CATEGORIES: Category[] = [
         render: () => <div style={{ width: 1000, height: 500, overflow: 'hidden' }}><Preview state={{ id: 'preview-1', name: 'Home', url: 'http://localhost:3000/', phase, placement, revision: 1, canGoBack: phase === 'ready', canGoForward: false } satisfies PreviewState} onAction={noop} /></div>,
       }))),
       { id: 'preview-focus', title: 'Address · keyboard focus', wide: true, render: () => <Focused selector="input"><div style={{ width: 1000, height: 160, overflow: 'hidden' }}><Preview state={{ id: 'preview-1', name: 'Home', url: 'http://localhost:3000/', phase: 'ready', placement: 'attached', revision: 1, canGoBack: false, canGoForward: false }} onAction={noop} /></div></Focused> },
-      { id: 'preview-chip', title: 'Preview tab · selected and hover', wide: true, render: () => <TabStrip tabs={[{ id: 'project', name: 'Website' }, { id: 'preview', name: 'Home', purpose: 'preview' }]} activeTabId="preview" hoveredTabId="preview" canCreate onSelect={noop} onClose={noop} onNew={noop} onRename={noop} /> },
+      { id: 'preview-chip', title: 'Preview tab · selected and hover', wide: true, render: () => <TabStrip tabs={[{ id: 'project', name: 'Website' }, { id: 'preview', name: 'Home', isPreview: true }]} activeTabId="preview" hoveredTabId="preview" canCreate onSelect={noop} onClose={noop} onNew={noop} onRename={noop} /> },
     ],
   },
   {

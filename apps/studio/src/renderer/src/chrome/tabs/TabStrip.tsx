@@ -190,14 +190,17 @@ export function TabStrip({
   /** The tab last pressed keeps its card down until the pointer leaves it. */
   const [pressedId, setPressedId] = useState<string | undefined>(undefined);
   const [ownEditingId, setOwnEditingId] = useState<string | undefined>(undefined);
-  const isAtLimit = tabs.filter(tab => tab.purpose !== 'preview').length >= MAX_PROJECT_TABS;
+  const isAtLimit = tabs.filter(tab => !tab.isPreview).length >= MAX_PROJECT_TABS;
   const [overflow, setOverflow] = useState({ start: false, end: false });
   const rowRef = useRef<HTMLDivElement>(null);
 
   const ids = useMemo(() => tabs.map((tab) => tab.id), [tabs]);
   // New Draft turns the active Projects tab into a strip tab without changing which tab is active.
   const [ownHoveredId, setOwnHoveredId] = useStripHover([activeTabId, ...ids].join('\n'), isWindowFocused);
-  const { state: drag, begin } = useTabDrag(ids, (tabId, toIndex) => onReorder?.(tabId, toIndex));
+  const { state: drag, begin } = useTabDrag(ids, (tabId, toIndex) => {
+    const order = tabs.filter(tab => tab.id !== tabId);
+    onReorder?.(tabId, order.slice(0, toIndex).filter(tab => !tab.isPreview).length);
+  });
   const byId = useMemo(() => new Map(tabs.map((tab) => [tab.id, tab])), [tabs]);
   const shown = useMemo(() => {
     const ordered = drag.order.flatMap((id) => { const tab = byId.get(id); return tab ? [tab] : []; });
@@ -369,7 +372,7 @@ export function TabStrip({
             isEditing={tab.id === editingId}
             dragOffset={drag.draggingId === tab.id ? drag.offset : 0}
             isDragging={drag.draggingId === tab.id}
-            onDragBegin={tab.purpose === 'preview' ? undefined : (event) => {
+            onDragBegin={tab.isPreview ? undefined : (event) => {
               setPressedId(tab.id);
               begin(tab.id, event);
             }}
@@ -380,8 +383,8 @@ export function TabStrip({
             }}
             onClose={() => onClose(tab.id)}
             onReload={() => onReload?.(tab.id)}
-            onBeginRename={() => { if (tab.purpose !== 'preview') setOwnEditingId(tab.id); }}
-            {...(tab.purpose === 'preview' && onPreviewMenu !== undefined ? { onContextMenu: () => onPreviewMenu(tab.id) } : {})}
+            onBeginRename={() => { if (!tab.isPreview) setOwnEditingId(tab.id); }}
+            {...(tab.isPreview && onPreviewMenu !== undefined ? { onContextMenu: () => onPreviewMenu(tab.id) } : {})}
             onCommitRename={(name) => {
               setOwnEditingId(undefined);
               onRename(tab.id, name);

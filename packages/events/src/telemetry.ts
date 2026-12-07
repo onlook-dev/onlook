@@ -559,7 +559,7 @@ export interface ReplaySessionReport {
   sessionId: string | null;
 }
 
-export const RENDERER_EXCEPTION_SURFACES = ['tab', 'chrome', 'task-manager', 'frame-preload'] as const;
+export const RENDERER_EXCEPTION_SURFACES = ['tab', 'chrome', 'task-manager', 'preview', 'frame-preload'] as const;
 export type RendererExceptionSurface = (typeof RENDERER_EXCEPTION_SURFACES)[number];
 
 /** `value` is empty for a React boundary: a region renders model output, which quotes code (ONL-2348). */

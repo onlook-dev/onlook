@@ -19,7 +19,6 @@ import { TabRecovery } from './TabRecovery.js';
 import { sendsSlotAction } from './slots.js';
 import { activeTabId, updateChromeState, type ChromeState } from './state.js';
 import type { StudioTab } from './tabs/Tab.js';
-import { projectIndex } from './tabs/projectIndex.js';
 
 // Module scope: runs before the first render.
 installRendererErrorHooks('chrome');
@@ -72,13 +71,12 @@ function Chrome(): React.JSX.Element {
   const slots = projection?.slots ?? {};
   // Keyed on the tab's purpose, not on whether its project exists: that withheld the chip for the whole worktree cut (ONL-2244).
   const tabs: StudioTab[] = state.tabs.filter((tab) => tab.purpose !== 'projects').map((tab) => ({
-    purpose: tab.purpose === 'preview' ? 'preview' : 'project',
     id: tab.id,
     name: tab.name,
     ...(tab.isWorking === undefined ? {} : { isWorking: tab.isWorking }),
     ...(tab.status === undefined ? {} : { status: tab.status }),
     ...(tab.health === undefined ? {} : { health: tab.health }),
-  }));
+  })).flatMap(tab => [tab, ...(state.previews ?? []).filter(preview => preview.sourceId === tab.id).map(preview => ({ id: preview.id, name: preview.name, isPreview: true as const }))]);
 
   const act = (action: ChromeSlotAction): void => {
     if (sendsSlotAction(action, { activeId, projectedTabId: projection?.tabId ?? '' })) {
@@ -104,7 +102,7 @@ function Chrome(): React.JSX.Element {
       canReopen={state.canReopen === true}
       onReopenTab={() => window.studioChrome.reopenTab()}
       onRenameTab={(id, name) => window.studioChrome.renameTab(id, name)}
-      onReorderTab={(id, toIndex) => window.studioChrome.reorderTab(id, projectIndex(tabs, id, toIndex))}
+      onReorderTab={(id, toIndex) => window.studioChrome.reorderTab(id, toIndex)}
       onReloadTab={(id) => window.studioChrome.reloadTab(id)}
       onPreviewTab={previewTab}
       onPreviewMenu={id => window.studioChrome.previewMenu(id)}

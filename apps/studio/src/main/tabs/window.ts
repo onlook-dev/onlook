@@ -41,6 +41,7 @@ export interface TabWindowEvents {
   laidOut(body: Electron.Rectangle): void;
   closed(): void;
   flushDrafts(): Promise<void>;
+  raisePreview(): void;
 }
 
 /** The window and its band: built, sized and remembered here, and the place every Tab view is attached to. */
@@ -55,7 +56,6 @@ export class TabWindow {
   private captionFill: string | undefined;
   private isQuitting = false;
   private closePhase: 'open' | 'flushing' | 'approved' = 'open';
-  private previewLayer: (() => void) | undefined;
 
   constructor(events: TabWindowEvents) {
     this.events = events;
@@ -152,11 +152,10 @@ export class TabWindow {
 
   /** Re-adding an existing child makes it topmost (documented; the index argument is not); a grown popover otherwise renders behind the tab views (ONL-2206). */
   raiseChrome(): void {
-    this.previewLayer?.();
+    this.events.raisePreview();
     this.window.contentView.addChildView(this.chrome);
   }
 
-  setPreviewLayer(raise: () => void): void { this.previewLayer = raise; }
 
   private remember(): void {
     if (this.window.isDestroyed()) return;

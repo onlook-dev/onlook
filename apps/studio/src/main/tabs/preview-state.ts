@@ -1,10 +1,9 @@
-import type { PreviewAction, PreviewState, TabsState } from '@studio/events';
-
-type Placement = 'attached-hidden' | 'attached-selected' | 'detached';
+import type { PreviewAction, PreviewState } from '@studio/events';
 
 export interface PreviewSurface {
   readonly senderId: number;
   readonly pageId: number;
+  readonly placement: PreviewState['placement'];
   state(): PreviewState;
   show(): void;
   hide(): void;
@@ -16,168 +15,57 @@ export interface PreviewSurface {
   dispose(): void;
 }
 
-interface PreviewRecord {
+export interface PreviewRecord {
   id: string;
   sourceId: string;
   key: number;
-  placement: Placement;
   surface: PreviewSurface;
 }
 
-export interface PreviewPorts {
-  create(id: string, name: string, url: string): PreviewSurface;
-  changed(): void;
-  selecting(): void;
+export type Placement<Window> = { kind: 'tab'; shown: boolean } | { kind: 'window'; window: Window } | { kind: 'disposed' };
+export type PlacementEvent<Window> = { kind: 'show' | 'hide' | 'attach' | 'dispose' } | { kind: 'detach'; window: Window };
+
+export function placePreview<Window>(state: Placement<Window>, event: PlacementEvent<Window>): Placement<Window> {
+  if (state.kind === 'disposed') return state;
+  if (event.kind === 'dispose') return { kind: 'disposed' };
+  if (state.kind === 'tab') {
+    if (event.kind === 'detach') return { kind: 'window', window: event.window };
+    if (event.kind === 'show' || event.kind === 'hide') return { kind: 'tab', shown: event.kind === 'show' };
+  } else if (event.kind === 'attach') return { kind: 'tab', shown: true };
+  return state;
 }
 
-export class PreviewTabs {
-  private readonly records = new Map<string, PreviewRecord>();
-  private sequence = 0;
-
-  constructor(private readonly ports: PreviewPorts) {}
-
-  get count(): number { return this.records.size; }
-
-  hasAttached(id: string): boolean {
-    const record = this.records.get(id);
-    return record !== undefined && record.placement !== 'detached';
-  }
-
-  owns(senderId: number): boolean {
-    return [...this.records.values()].some(record => record.surface.senderId === senderId || record.surface.pageId === senderId);
-  }
-
-  hasSource(sourceId: string, key: number): boolean {
-    return [...this.records.values()].some(record => record.sourceId === sourceId && record.key === key);
-  }
-
-  get activeId(): string | undefined {
-    return [...this.records.values()].find(record => record.placement === 'attached-selected')?.id;
-  }
-
-  open(sourceId: string, key: number, name: string, url: string): void {
-    const existing = [...this.records.values()].find(record => record.sourceId === sourceId && record.key === key);
-    if (existing !== undefined) { this.select(existing.id); return; }
-    const id = `preview-${String(++this.sequence)}`;
-    const surface = this.ports.create(id, name, url);
-    this.records.set(id, { id, sourceId, key, placement: 'attached-hidden', surface });
-    this.select(id);
-  }
-
-  select(id: string): boolean {
-    const record = this.records.get(id);
-    if (record === undefined) return false;
-    if (record.placement === 'detached') { record.surface.focus(); return true; }
-    if (record.placement === 'attached-selected') { record.surface.focus(); return true; }
-    this.ports.selecting();
-    this.hide();
-    record.placement = 'attached-selected';
-    record.surface.show();
-    record.surface.focus();
-    this.ports.changed();
-    return true;
-  }
-
-  hide(): void {
-    const active = this.activeId;
-    const record = active === undefined ? undefined : this.records.get(active);
-    if (record === undefined) return;
-    record.placement = 'attached-hidden';
-    record.surface.hide();
-    this.ports.changed();
-  }
-
-  detach(id: string): void {
-    const record = this.records.get(id);
-    if (record === undefined || record.placement === 'detached') return;
-    record.placement = 'detached';
-    record.surface.detach();
-    this.ports.changed();
-  }
-
-  attach(id: string): void {
-    const record = this.records.get(id);
-    if (record === undefined || record.placement !== 'detached') return;
-    record.placement = 'attached-hidden';
-    record.surface.attach();
-    this.select(id);
-  }
-
-  close(id: string): boolean {
-    const record = this.records.get(id);
-    if (record === undefined) return false;
-    this.records.delete(id);
-    record.surface.dispose();
-    this.ports.changed();
-    return true;
-  }
-
-  reconcile(sourceIds: readonly string[]): void {
-    for (const record of this.records.values()) if (!sourceIds.includes(record.sourceId)) this.close(record.id);
-  }
-
-  dispose(): void {
-    for (const id of this.records.keys()) this.close(id);
-  }
-
-  layout(): void {
-    for (const record of this.records.values()) record.surface.layout();
-  }
-
-  raise(): void {
-    const record = [...this.records.values()].find(candidate => candidate.placement === 'attached-selected');
-    record?.surface.show();
-  }
-
-  stateFor(senderId: number): PreviewState | null {
-    return [...this.records.values()].find(record => record.surface.senderId === senderId)?.surface.state() ?? null;
-  }
-
-  actFrom(senderId: number, action: PreviewAction): void {
-    const record = [...this.records.values()].find(candidate => candidate.surface.senderId === senderId);
-    if (record === undefined || typeof action !== 'object' || action === null) return;
-    if (action.kind === 'detach') this.detach(record.id);
-    else if (action.kind === 'attach') this.attach(record.id);
-    else if (action.kind === 'close') this.close(record.id);
-    else record.surface.act(action);
-  }
-
-  reload(id: string): boolean {
-    const record = this.records.get(id);
-    if (record === undefined) return false;
-    record.surface.act({ kind: 'reload' });
-    return true;
-  }
-
-  decorate(state: TabsState): TabsState {
-    if (this.records.size === 0) return state;
-    const tabs = state.tabs.flatMap(tab => [tab, ...[...this.records.values()]
-      .filter(record => record.sourceId === tab.id && record.placement !== 'detached')
-      .map(record => ({ id: record.id, name: record.surface.state().name, purpose: 'preview' as const }))]);
-    const activeId = this.activeId;
-    if (activeId === undefined) return { ...state, tabs };
-    const next = { ...state, tabs, activeId, isHome: false, chrome: { tabId: activeId, slots: {} } };
-    delete next.canGoBack;
-    delete next.canGoForward;
-    return next;
-  }
-}
+type Navigation = { phase: 'loading'; run: number; url: string } | { phase: 'ready' | 'failed'; url: string } | { phase: 'closed' };
 
 export class PreviewNavigation {
-  private operation = 0;
-  private phase: PreviewState['phase'] | 'closed' = 'loading';
+  private sequence = 0;
+  private current: Navigation;
+  get state(): Readonly<Navigation> { return this.current; }
 
-  begin(): number {
-    if (this.phase === 'closed') return this.operation;
-    this.phase = 'loading';
-    return ++this.operation;
+  constructor(url: string) { this.current = { phase: 'ready', url }; }
+
+  begin(url: string): number | undefined {
+    if (this.state.phase === 'closed') return undefined;
+    const run = ++this.sequence;
+    this.current = { phase: 'loading', run, url };
+    return run;
   }
 
-  finish(operation: number, phase: 'ready' | 'failed'): boolean {
-    if (this.phase !== 'loading' || operation !== this.operation) return false;
-    this.phase = phase;
+  started(url: string): void {
+    if (this.state.phase === 'loading' && this.state.url === url) return;
+    this.begin(url);
+  }
+
+  redirected(url: string): void {
+    if (this.state.phase !== 'closed') this.current = { ...this.state, url };
+  }
+
+  finish(run: number | undefined, phase: 'ready' | 'failed'): boolean {
+    if (this.state.phase !== 'loading' || run !== this.state.run) return false;
+    this.current = { phase, url: this.state.url };
     return true;
   }
 
-  close(): void { this.phase = 'closed'; ++this.operation; }
+  failed(): void { if (this.state.phase !== 'closed') this.current = { phase: 'failed', url: this.state.url }; }
+  close(): void { this.current = { phase: 'closed' }; }
 }

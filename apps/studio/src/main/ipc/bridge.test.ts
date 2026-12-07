@@ -2,7 +2,7 @@ import { afterAll, expect, spyOn, test } from 'bun:test';
 import { ipcMain as electronIpc } from 'electron';
 import { IPC_INVOKE, IPC_SEND } from '@studio/events';
 import { setViewSource } from '../window/host.js';
-import { registerPreviewSender, registerStudioChromeSender } from './roles.js';
+import { registerViewSender, registerStudioChromeSender } from './roles.js';
 import { handle, on } from './bridge.js';
 
 const invokes = new Map<string, Parameters<typeof electronIpc.handle>[1]>();
@@ -14,7 +14,7 @@ const chrome = { id: 2, mainFrame: {}, isDestroyed: () => false } as unknown as 
 const guest = { id: 3, mainFrame: {}, isDestroyed: () => false } as unknown as Electron.WebContents;
 registerStudioChromeSender(chrome);
 const preview = { id: 4, mainFrame: {}, isDestroyed: () => false } as unknown as Electron.WebContents;
-registerPreviewSender(preview);
+registerViewSender(preview, 'preview');
 setViewSource({ active: () => tab, all: () => [tab, chrome] });
 const invokeEvent = (sender: Electron.WebContents, senderFrame = sender.mainFrame) => ({ sender, senderFrame }) as Electron.IpcMainInvokeEvent;
 const sendEvent = (sender: Electron.WebContents, senderFrame = sender.mainFrame) => ({ sender, senderFrame }) as Electron.IpcMainEvent;

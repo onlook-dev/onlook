@@ -4,6 +4,7 @@ import { IconButton } from '@astryxdesign/core/IconButton';
 import { Button } from '@astryxdesign/core/Button';
 import { PREVIEW_TAB_HEIGHT, PREVIEW_TOOLBAR_HEIGHT, normalizeDevUrl, previewUrl, type PreviewAction, type PreviewState } from '@studio/events';
 import { t } from '@studio/i18n';
+import type { AddressEdit } from '../../address.js';
 import { BackIcon, ForwardIcon, OpenExternalIcon, ReloadIcon, PlayGlyph, CloseSmallIcon } from '../../icons/glyphs.js';
 import './preview.css';
 import '../chrome.css';
@@ -13,10 +14,8 @@ interface PreviewProps {
   onAction: (action: PreviewAction) => void;
 }
 
-type Address = { phase: 'resting' } | { phase: 'editing'; draft: string };
-
 export function Preview({ state, onAction }: PreviewProps): React.JSX.Element {
-  const [address, setAddress] = useState<Address>({ phase: 'resting' });
+  const [address, setAddress] = useState<AddressEdit>({ phase: 'resting' });
   return (
     <main className="preview-surface" data-testid="preview-controls" data-phase={state.phase}>
       {state.placement === 'detached' && <header className="preview-tab-bar region-drag" style={{ height: PREVIEW_TAB_HEIGHT }}>

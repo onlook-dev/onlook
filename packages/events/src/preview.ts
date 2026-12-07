@@ -1,3 +1,5 @@
+import { parseHttpUrl } from './canvas-url.js';
+
 export const PREVIEW_TOOLBAR_HEIGHT = 44;
 export const PREVIEW_TAB_HEIGHT = 36;
 
@@ -23,10 +25,6 @@ export interface PreviewState {
 
 export function previewUrl(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > 8192) return undefined;
-  try {
-    const url = new URL(value);
-    return (url.protocol === 'http:' || url.protocol === 'https:') && !url.username && !url.password ? url.href : undefined;
-  } catch {
-    return undefined;
-  }
+  const url = parseHttpUrl(value);
+  return url !== undefined && !url.username && !url.password ? url.href : undefined;
 }

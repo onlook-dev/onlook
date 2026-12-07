@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { WebContents } from 'electron';
 import { IPC_EMIT, MAX_PROJECT_TABS, type ChromeSlotsPush, type TabsState } from '@studio/events';
 import { TabBook } from './book.js';
+import { testSelection } from './selection.test-support.js';
 import { TabStrip, type TabStripFacts } from './strip.js';
 import type { Tab } from './tab.js';
 import type { TabViewPool } from './view-pool.js';
@@ -9,7 +10,7 @@ import type { TabViewPool } from './view-pool.js';
 function rig(facts: Partial<TabStripFacts> = {}) {
   const log: string[] = [];
   const sent: [number, string, TabsState][] = [];
-  const book = new TabBook(undefined);
+  const book = new TabBook(undefined, testSelection());
   book.finishBoot();
   Object.assign(book, { persist: () => { log.push('persist'); }, sourceForActive: () => '/src', hasReachedProduct: () => true });
   const renderer = (id: number) => ({ id, isDestroyed: () => false, send: (channel: string, state: TabsState) => { sent.push([id, channel, state]); } }) as unknown as WebContents;

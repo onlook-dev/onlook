@@ -10,6 +10,7 @@ import type { AppLike } from '../telemetry/index.js';
 import { observeTabHealth } from '../tabs/observe-health.js';
 import type { TabHealth } from '../tabs/health.js';
 import { TabBook } from '../tabs/book.js';
+import { testSelection } from '../tabs/selection.test-support.js';
 import { registerStudioChromeSender } from '../ipc/roles.js';
 import { TabViewLifecycle } from '../tabs/view-lifecycle.js';
 
@@ -163,7 +164,7 @@ it.each(['frame', 'tab', 'band'] as const)('reports a %s exit after its contents
     if (phase === 'destroyed') throw new Error('Object has been destroyed');
     return 99;
   } });
-  const book = new TabBook(undefined);
+  const book = new TabBook(undefined, testSelection());
   book.enter({ id: 'closed', isWorking: false, view: { webContents: contents } as unknown as WebContentsView });
   installProcessCrashHooks(target as unknown as Parameters<typeof installProcessCrashHooks>[0], (id) => { deferredIds.push(id); return book.defersStartupCrash(id); });
   target.emit('web-contents-created', {}, contents);
