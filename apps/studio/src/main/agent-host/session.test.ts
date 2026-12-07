@@ -1360,25 +1360,107 @@ describe('Windows shell approval', () => {
         const { sdk } = open({ permissionMode });
         expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
         writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { [behavior]: ['Bash(bun run build:*)'] } }));
-        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules changed after this session started. This command is denied until a new agent session loads them.',
+        } });
         const refreshed = open({ permissionMode }).sdk;
         expect(refreshed.permissions?.[behavior]).toContain('PowerShell(bun run build:*)');
         expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
         expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
         expect(refreshed.permissions?.allow).toBeUndefined();
         writeFileSync(join(dir, 'settings.json'), '{');
-        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+        } });
       }
       writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash'] } }));
       const broadAsk = open({ permissionMode: 'auto' }).sdk;
       writeFileSync(join(dir, 'settings.json'), '{');
-      expect(await broadAsk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+      expect(await broadAsk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+      } });
     } finally {
       Object.defineProperty(process, 'platform', descriptor);
       if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
       else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
     }
   });
+
+  it('denies unreadable settings at spawn with the unreadable reason in every mode', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+    const dir = makeDirWithFiles({ name: 'unreadable-session-shell-rules', files: { 'settings.json': '{' } });
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      process.env['CLAUDE_CONFIG_DIR'] = dir;
+      for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+        const { sdk } = open({ permissionMode });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+        } });
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+      else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+    }
+  });
+
+  for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+    for (const command of [
+      'pnpm git.exe push --force',
+      'pnpm.exe git reset --hard',
+      'C:\\tools\\pnpm.exe git reset --hard',
+      'pnpm.exe bash -c "git push -f"',
+      'pnpm powershell -Command "git reset --hard"',
+      'pnpm cmd /c git reset --hard',
+      'pnpm git --config-env core.editor=COMSPEC reset --hard',
+      'pnpm run git --config-env core.editor=COMSPEC reset --hard',
+      'pnpm bash script.sh',
+      'pnpm bash -- script.sh -c "git status"',
+      'pnpm bash script.sh -c "git status"',
+      'pnpm bash --rcfile script.sh -c "git status"',
+      'pnpm bash -O extglob -c "git status"',
+      'pnpm env -u git status',
+      'pnpm command 123 git status',
+      'pnpm timeout git status',
+      'pnpm pnpm pnpm pnpm pnpm git reset --hard',
+      "git branch 'x'-D",
+      'git reset "HEAD~1"--hard',
+      "git branch x'-D'",
+      "git reset HEAD'~1'--hard",
+      'git branch –D topic',
+      'git branch —D topic',
+      'git branch ―D topic',
+      'git branch topic,-D',
+      'bun --eval=1',
+    ]) {
+      it(`asks both Windows shells in ${permissionMode} for ${command}`, async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+        const dir = makeDirWithFiles({ name: 'adversarial-session-shell-rules', files: { 'settings.json': '{}' } });
+        try {
+          Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+          process.env['CLAUDE_CONFIG_DIR'] = dir;
+          const { sdk } = open({ permissionMode });
+          for (const tool_name of ['Bash', 'PowerShell']) {
+            expect({ tool_name, hook: await sdk.preToolUse({ tool_name, tool_input: { command } }) }).toMatchObject({
+              tool_name,
+              hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+            });
+          }
+        } finally {
+          Object.defineProperty(process, 'platform', descriptor);
+          if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+          else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+        }
+      });
+    }
+  }
 
   it('Windows shells defer routine commands to each mode and keep destructive commands gated', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;

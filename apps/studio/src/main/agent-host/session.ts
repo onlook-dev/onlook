@@ -171,7 +171,7 @@ export const EXTERNALLY_VISIBLE_GIT_RULES: readonly string[] = [
   'Bash(gh pr merge:*)',
 ];
 
-function shellCommand(toolName: string, input: Record<string, unknown>): string | undefined {
+function shellCommand(toolName: string, input: Record<string, unknown>): ReturnType<typeof classifiedShellCommand> {
   return classifiedShellCommand(toolName, input);
 }
 
@@ -737,7 +737,7 @@ export class AgentSession {
   private preToolUse = async (
     input: { tool_name?: string; tool_input?: unknown; tool_use_id?: string; transcript_path?: string; agent_id?: string },
     toolUseID: string | undefined,
-    shellPolicy?: { env: Env; permissions: ReturnType<typeof windowsShellPermissions> },
+    shellPolicy: { env: Env; permissions: ReturnType<typeof windowsShellPermissions> },
   ): Promise<HookAnswer> => {
     this.noteTranscript(input);
     const id = input.tool_use_id ?? toolUseID;
@@ -747,16 +747,18 @@ export class AgentSession {
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
     }
-    const currentShellPolicy = isWindows() && input.tool_name?.toLowerCase() === 'powershell' && shellPolicy !== undefined
+    const currentShellPolicy = isWindows() && input.tool_name?.toLowerCase() === 'powershell'
       ? windowsShellPermissions(shellPolicy.env) : undefined;
     if (currentShellPolicy !== undefined && (currentShellPolicy.phase === 'unreadable' ||
-      JSON.stringify(currentShellPolicy) !== JSON.stringify(shellPolicy?.permissions))) {
+      JSON.stringify(currentShellPolicy) !== JSON.stringify(shellPolicy.permissions))) {
       return {
         continue: true,
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
-          permissionDecisionReason: 'Shell permission rules changed after this session started. This command is denied until a new agent session loads them.',
+          permissionDecisionReason: currentShellPolicy.phase === 'unreadable'
+            ? 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.'
+            : 'Shell permission rules changed after this session started. This command is denied until a new agent session loads them.',
         },
       };
     }
@@ -1018,7 +1020,8 @@ export class AgentSession {
     const allowRules = [...this.allowRules];
     const env = claudeChildSdkEnv();
     const shellPermissions = windowsShellPermissions(env);
-    const preToolUse: typeof this.preToolUse = (input, toolUseID) => this.preToolUse(input, toolUseID, { env, permissions: shellPermissions });
+    const preToolUse = (input: Parameters<typeof this.preToolUse>[0], toolUseID: string | undefined): Promise<HookAnswer> =>
+      this.preToolUse(input, toolUseID, { env, permissions: shellPermissions });
     // The CLI refuses a second spawn under a chosen id; a re-spawn resumes it (ONL-2196).
     const resume = this.opts.resume ?? this.spawnedSessionId;
     this.spawnedSessionId = resume ?? this.opts.sessionId;

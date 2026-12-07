@@ -5,9 +5,27 @@ import { classifyDestructiveGit, externallyVisibleGit } from './destructive-git.
 
 test('Windows shells leave routine commands to the selected permission mode', () => {
   for (const tool of ['Bash', 'PowerShell', 'powershell']) {
-    for (const command of ['git status', 'bun run build', 'git -C project status', 'git -Cproject -C next status']) {
+    for (const command of ['git status', 'bun run build', 'pnpm run build', 'pnpm build', 'pnpm run custom-task', 'pnpm bash -c "git status"', 'pnpm bash -lc "git status"', 'git -C project status', 'git -Cproject -C next status']) {
       expect({ tool, command, asks: requiresShellApproval(tool, 'win32', { command }) })
         .toEqual({ tool, command, asks: false });
+    }
+  }
+});
+
+test('Windows classification consumes the tokenizer output without reprinting commands', () => {
+  for (const powershell of [false, true]) {
+    expect(windowsShellCommand('git "status" && echo \'a,b\'\nbun run build', powershell)).toEqual({
+      shell: powershell ? 'powershell' : 'bash',
+      commands: [['git', 'status'], ['echo', 'a,b'], ['bun', 'run', 'build']],
+    });
+    for (const command of [
+      "git branch 'x'-D", 'git reset "HEAD~1"--hard', "git branch x'-D'",
+      'git reset HEAD"~1" --hard', 'git branch topic,-D',
+      'git branch –D topic', 'git branch —D topic', 'git branch ―D topic',
+      'git branch −D topic', 'git branch ⁻D topic',
+      'bun --eval=1', 'bun --print=1', 'bun -e1', 'bun -p1',
+    ]) {
+      expect({ command, powershell, parsed: windowsShellCommand(command, powershell) }).toEqual({ command, powershell, parsed: undefined });
     }
   }
 });

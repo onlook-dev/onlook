@@ -1,6 +1,23 @@
 import { describe, expect, test } from 'bun:test';
 
-import { classifyDestructiveGit, externallyVisibleGit } from './destructive-git.js';
+import { classifyDestructiveGit, externallyVisibleGit, windowsCommandTokens } from './destructive-git.js';
+
+test('Windows program names are normalized at every runner and shell depth', () => {
+  for (const shell of ['bash', 'powershell'] as const) {
+    for (const [command, expected] of [
+      ['pnpm git.exe push --force', 'force_push'],
+      ['pnpm.exe git reset --hard', 'hard_reset'],
+      ['C:/tools/PNPM.CMD GIT.BAT reset --hard', 'hard_reset'],
+      ['pnpm.exe bash -c "git push -f"', 'force_push'],
+      ['PNPM.BAT /tools/BASH.EXE -c "GIT.EXE branch -D topic"', 'branch_delete'],
+    ] as const) {
+      const parsed = windowsCommandTokens(command, shell)!;
+      expect({ command, shell, found: classifyDestructiveGit(parsed) }).toEqual({ command, shell, found: expected });
+    }
+  }
+  expect(classifyDestructiveGit(windowsCommandTokens('C:\\tools\\pnpm.exe git reset --hard', 'powershell')!)).toBe('hard_reset');
+  expect(classifyDestructiveGit('pnpm.exe git reset --hard')).toBeUndefined();
+});
 
 describe('the spellings a prefix rule already catches', () => {
   test('force-push, however it is written', () => {
