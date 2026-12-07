@@ -19,16 +19,11 @@ it('adds observed files after turn end and rejects stale results for an older tu
 });
 
 it.each([
-  { phase: 'preparing' },
-  { phase: 'unavailable', reason: 'baseline-failed' },
-  { phase: 'unavailable', reason: 'capture-failed' },
-  { phase: 'unavailable', reason: 'superseded' },
-  { phase: 'unavailable', reason: 'interrupted' },
-  { phase: 'unavailable', reason: 'closed' },
+  { phase: 'ready', files: [] },
+  { phase: 'ready', files: [{ ...file('live.txt', 'delete'), additions: 99, deletions: 99 }] },
 ] satisfies TurnFileObservation[])('leaves tool rows live and unchanged for %j', (observation) => {
   const projection = createTouchedFilesProjection();
-  expect(projection.append([turn('one'), observe('one', observation)])).toEqual([]);
-  const live = projection.append([start('tool', [file('live.txt')])]);
+  const live = projection.append([turn('one'), start('tool', [file('live.txt')])]);
   expect(live).toEqual([{ path: 'live.txt', status: 'editing' }]);
   expect(projection.append([observe('one', observation)])).toBe(live);
   const completed = projection.append([end('tool', 'completed')]);
@@ -88,8 +83,7 @@ it('keeps tool progress and turn-end settling after ready observations', () => {
 });
 
 it.each([
-  { phase: 'preparing' },
-  { phase: 'unavailable', reason: 'superseded' },
+  { phase: 'ready', files: [] },
   { phase: 'ready', files: [file('stale.txt')] },
 ] satisfies TurnFileObservation[])('ignores unowned and stale observations %j', (observation) => {
   const projection = createTouchedFilesProjection();
@@ -103,11 +97,11 @@ it.each([
 it('matches one-shot projection at every batch boundary across asynchronous observations', () => {
   const events: StudioEvent[] = [
     turn('one'), start('first', [file('first.txt')]),
-    observe('one', { phase: 'preparing' }),
+    observe('one', { phase: 'ready', files: [] }),
     start('second', [file('second.txt')]), end('first', 'completed'), end('second', 'denied'),
     { ...base, type: 'turn.ended', turnId: 'one' },
     observe('one', { phase: 'ready', files: [file('second.txt', 'delete'), file('shell.txt', 'create')] }),
-    observe('one', { phase: 'unavailable', reason: 'capture-failed' }),
+    observe('one', { phase: 'ready', files: [] }),
     turn('two'), start('third', [file('third.txt')]),
     observe('one', { phase: 'ready', files: [file('stale.txt')] }),
     { ...base, type: 'session.ended', reason: 'interrupted' },

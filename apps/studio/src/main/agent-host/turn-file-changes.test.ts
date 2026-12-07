@@ -83,7 +83,7 @@ describe('turn snapshot ownership', () => {
     expect(snapshots).toBe(0);
   });
 
-  it('publishes preparing data before ready additions when preparation and completion settle', async () => {
+  it('publishes ready additions only after preparation and completion settle', async () => {
     const baseline = Promise.withResolvers<string>();
     const comparison = Promise.withResolvers<ToolFileChange[]>();
     const published: { turnId: string; observation: TurnFileObservation }[] = [];
@@ -92,23 +92,22 @@ describe('turn snapshot ownership', () => {
     changes.onChange((turnId, observation) => published.push({ turnId, observation }));
     changes.begin('first');
     const preparing = changes.prepare('first');
-    expect(published).toEqual([{ turnId: 'first', observation: { phase: 'preparing' } }]);
+    expect(published).toEqual([]);
     baseline.resolve('before');
     await preparing;
-    expect(published.filter((entry) => entry.observation.phase === 'ready')).toEqual([]);
+    expect(published).toEqual([]);
     const finishing = changes.finish('first');
-    expect(published.filter((entry) => entry.observation.phase === 'ready')).toEqual([]);
+    expect(published).toEqual([]);
     const files: ToolFileChange[] = [{ path: 'theme.css', operation: 'create', additions: 1, deletions: 0 }];
     comparison.resolve(files);
     expect(await finishing).toEqual(files);
     expect(await changes.finish('first')).toEqual(files);
     expect(published).toEqual([
-      { turnId: 'first', observation: { phase: 'preparing' } },
       { turnId: 'first', observation: { phase: 'ready', files } },
     ]);
   });
 
-  it('publishes closed data on cancellation without adding late files', async () => {
+  it('cancels preparation without publishing lifecycle data or adding late files', async () => {
     const baseline = Promise.withResolvers<string>();
     const changes = new TurnFileChanges('/project', () => baseline.promise);
     const published: TurnFileObservation[] = [];
@@ -116,13 +115,33 @@ describe('turn snapshot ownership', () => {
     changes.begin('continuation');
     const preparing = changes.prepare('continuation');
     changes.cancel();
-    expect(published).toEqual([{ phase: 'preparing' }, { phase: 'unavailable', reason: 'closed' }]);
-    const publishedAtCancel = [...published];
+    expect(published).toEqual([]);
     baseline.resolve('stale');
     await preparing;
     expect(await changes.finish('continuation')).toEqual([]);
-    expect(published).toEqual(publishedAtCancel);
-    expect(published.filter((state) => state.phase === 'ready')).toEqual([]);
+    expect(published).toEqual([]);
+  });
+
+  it('discards an interrupted preparation and recovers on the next turn', async () => {
+    const baseline = Promise.withResolvers<string>();
+    const published: { turnId: string; observation: TurnFileObservation }[] = [];
+    let snapshots = 0;
+    const changes = new TurnFileChanges('/project', async () => ++snapshots === 1 ? baseline.promise : `tree-${snapshots}`, async () => [{ path: 'recovered.txt', operation: 'create' }]);
+    changes.onChange((turnId, observation) => published.push({ turnId, observation }));
+    changes.begin('first');
+    const preparing = changes.prepare('first');
+    changes.interrupt();
+    await changes.prepare('first');
+    expect(await changes.finish('first')).toEqual([]);
+    expect(snapshots).toBe(1);
+    baseline.resolve('stale');
+    await preparing;
+    expect(published).toEqual([]);
+    changes.begin('second');
+    await changes.prepare('second');
+    expect(await changes.finish('second')).toEqual([{ path: 'recovered.txt', operation: 'create' }]);
+    expect(snapshots).toBe(3);
+    expect(published).toEqual([{ turnId: 'second', observation: { phase: 'ready', files: [{ path: 'recovered.txt', operation: 'create' }] } }]);
   });
 
   it('shares preparation and finishing, and ignores a baseline superseded by another turn', async () => {
@@ -133,7 +152,7 @@ describe('turn snapshot ownership', () => {
       snapshots += 1;
       return snapshots === 1 ? baseline.promise : Promise.resolve('tree');
     });
-    observation.onChange((turnId, state) => { if (state.phase === 'ready') published.push(turnId); });
+    observation.onChange((turnId) => published.push(turnId));
     observation.begin('first');
     const preparing = observation.prepare('first');
     const duplicate = observation.prepare('first');
@@ -171,7 +190,7 @@ describe('turn snapshot ownership', () => {
     comparison.resolve([{ path: 'obsolete.txt', operation: 'create' }]);
     expect(await finishing).toEqual([]);
     expect(published).toEqual(publishedBeforeCompletion);
-    expect(published.filter((entry) => entry.observation.phase === 'ready')).toEqual([{ turnId: 'replacement', observation: { phase: 'ready', files: [{ path: 'current.txt', operation: 'create' }] } }]);
+    expect(published).toEqual([{ turnId: 'replacement', observation: { phase: 'ready', files: [{ path: 'current.txt', operation: 'create' }] } }]);
   });
 
   it('ignores a stale baseline rejection after the replacement owner is ready', async () => {
@@ -190,7 +209,7 @@ describe('turn snapshot ownership', () => {
     expect(published).toEqual(publishedBeforeRejection);
     expect(await observation.finish('first')).toEqual([]);
     expect(await observation.finish('replacement')).toEqual([{ path: 'current.txt', operation: 'create' }]);
-    expect(published.filter((entry) => entry.observation.phase === 'ready')).toEqual([{ turnId: 'replacement', observation: { phase: 'ready', files: [{ path: 'current.txt', operation: 'create' }] } }]);
+    expect(published).toEqual([{ turnId: 'replacement', observation: { phase: 'ready', files: [{ path: 'current.txt', operation: 'create' }] } }]);
   });
 
   it('does not retry a failed baseline in its turn and recovers on the next turn', async () => {
@@ -207,15 +226,12 @@ describe('turn snapshot ownership', () => {
     expect(await observation.finish('first')).toEqual([]);
     await observation.prepare('first');
     expect(snapshots).toBe(1);
-    expect(published).toEqual([{ phase: 'preparing' }, { phase: 'unavailable', reason: 'baseline-failed' }]);
+    expect(published).toEqual([]);
     observation.begin('second');
     await observation.prepare('second');
     expect(await observation.finish('second')).toEqual([{ path: 'recovered.txt', operation: 'create' }]);
     expect(snapshots).toBe(3);
     expect(published).toEqual([
-      { phase: 'preparing' },
-      { phase: 'unavailable', reason: 'baseline-failed' },
-      { phase: 'preparing' },
       { phase: 'ready', files: [{ path: 'recovered.txt', operation: 'create' }] },
     ]);
   });
@@ -238,16 +254,13 @@ describe('turn snapshot ownership', () => {
     await observation.prepare('first');
     expect(await observation.finish('first')).toEqual([]);
     expect(await observation.finish('first')).toEqual([]);
-    expect(published).toEqual([{ phase: 'preparing' }, { phase: 'unavailable', reason: 'capture-failed' }]);
+    expect(published).toEqual([]);
     expect(snapshots).toBe(2);
     observation.begin('second');
     await observation.prepare('second');
     expect(await observation.finish('second')).toEqual([{ path: 'recovered.txt', operation: 'create' }]);
     expect(snapshots).toBe(4);
     expect(published).toEqual([
-      { phase: 'preparing' },
-      { phase: 'unavailable', reason: 'capture-failed' },
-      { phase: 'preparing' },
       { phase: 'ready', files: [{ path: 'recovered.txt', operation: 'create' }] },
     ]);
   });
@@ -273,13 +286,7 @@ describe('turn snapshot ownership', () => {
     comparison.resolve([{ path: 'late.txt', operation: 'edit' }]);
     expect(await completion).toEqual([]);
     expect(await completing.finish('turn')).toEqual([]);
-    expect(published).toEqual([
-      { phase: 'preparing' },
-      { phase: 'unavailable', reason: 'closed' },
-      { phase: 'preparing' },
-      { phase: 'unavailable', reason: 'closed' },
-    ]);
-    expect(published.filter((state) => state.phase === 'ready')).toEqual([]);
+    expect(published).toEqual([]);
   });
 
   it('refreshes every baseline so changes between turns are excluded', async () => {

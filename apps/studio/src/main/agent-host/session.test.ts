@@ -526,23 +526,6 @@ function makeSession(
 }
 
 describe('explicit Claude turn coordination', () => {
-  it('denies a mutating hook arriving after its turn ended without opening a tool or approval', async () => {
-    const { sdk, session, emitted } = openLiveTurn();
-    sdk.push(MESSAGE_START(), RESULT_OK);
-    await drain();
-    expect(session.isTurnLive).toBe(false);
-    const before = emitted.length;
-
-    for (const tool_name of ['Bash', 'PowerShell']) {
-      expect(await sdk.preToolUse({ tool_name, tool_input: { command: 'git push --force' }, tool_use_id: 'late-tool' }))
-        .toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny', permissionDecisionReason: 'The turn has ended.' } });
-    }
-
-    expect(ofType(emitted.slice(before), 'tool.start')).toEqual([]);
-    expect(ofType(emitted.slice(before), 'permission.requested')).toEqual([]);
-    expect(session.isTurnLive).toBe(false);
-  });
-
   it('an interrupt during teardown cannot resume the turn or release a held prompt', async () => {
     let interrupt: Promise<void> | undefined;
     let interruptOnTeardown = false;

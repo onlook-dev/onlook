@@ -433,8 +433,6 @@ export class AgentSession {
         });
         continue;
       }
-      void this.log.prepareFileChanges();
-      if (this.closed) return;
       this.cliTurnOrigin = queued.origin;
       // Split first: `resolveAttachments` drops every element id.
       const { images, files, skills, elements } = splitAttachments(queued.attachments);
@@ -738,10 +736,6 @@ export class AgentSession {
     toolUseID: string | undefined,
   ): Promise<HookAnswer> => {
     this.noteTranscript(input);
-    if (!['Read', 'Glob', 'Grep', 'WebSearch', 'WebFetch', 'AskUserQuestion'].includes(input.tool_name ?? '') &&
-      (this.closed || !this.log.isTurnLive || this.interrupting)) {
-      return { continue: true, hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'The turn has ended.' } };
-    }
     const id = input.tool_use_id ?? toolUseID;
     if (id && input.tool_name) {
       this.log.ensureToolStart(id, input.tool_name, input.tool_input, 'in_progress', {

@@ -2,11 +2,9 @@ import type { ToolFileChange, TurnFileObservation } from '@studio/events';
 import { TurnFileIndex } from './turn-file-index.js';
 import { inWorktree } from './written-paths.js';
 
-type UnavailableReason = Extract<TurnFileObservation, { phase: 'unavailable' }>['reason'];
-
 type ObservationState = (
   | { phase: 'idle' }
-  | { phase: 'unavailable'; reason: UnavailableReason }
+  | { phase: 'unavailable' }
   | { phase: 'preparing'; pending: Promise<void> }
   | { phase: 'running'; tree: string }
   | { phase: 'finishing'; pending: Promise<ToolFileChange[]> }
@@ -61,35 +59,26 @@ export class TurnFileChanges {
     this.publish = publish;
   }
 
-  announce(): void {
-    const owner = this.observation;
-    if (owner === undefined) return;
-    const state = owner.state;
-    if (state.phase === 'idle') return;
-    this.publish(owner.turnId, state.phase === 'finished' ? { phase: 'ready', files: state.changes } : state.phase === 'unavailable' ? { phase: 'unavailable', reason: state.reason } : { phase: 'preparing' });
-  }
-
   begin(turnId: string): void {
     const state = this.observation?.state;
-    if (state !== undefined && state.phase !== 'finished' && state.phase !== 'unavailable') this.unavailable('superseded');
+    if (state !== undefined && state.phase !== 'finished' && state.phase !== 'unavailable') this.unavailable();
     this.observation = observation(turnId);
   }
 
   cancel(): void {
-    if (this.observation !== undefined && this.observation.state.phase !== 'finished') this.unavailable('closed');
+    if (this.observation !== undefined && this.observation.state.phase !== 'finished') this.unavailable();
     this.observation = undefined;
     void this.index.close().catch(() => {});
   }
 
   interrupt(): void {
-    if (this.observation?.state.phase === 'preparing') this.unavailable('interrupted');
+    if (this.observation?.state.phase === 'preparing') this.unavailable();
   }
 
-  unavailable(reason: UnavailableReason): void {
+  private unavailable(): void {
     const owner = this.observation;
     if (owner === undefined || owner.state.phase === 'unavailable') return;
-    owner.state = { phase: 'unavailable', reason };
-    this.publish(owner.turnId, { phase: 'unavailable', reason });
+    owner.state = { phase: 'unavailable' };
   }
 
   async prepare(turnId: string): Promise<void> {
@@ -100,11 +89,10 @@ export class TurnFileChanges {
     const pending = this.snapshot(this.cwd).then((tree) => {
       if (this.observation === owner && owner.state === preparing) owner.state = { phase: 'running', tree };
     }, () => {
-      if (this.observation === owner && owner.state === preparing) this.unavailable('baseline-failed');
+      if (this.observation === owner && owner.state === preparing) this.unavailable();
     });
     const preparing: ObservationState = { phase: 'preparing', pending };
     owner.state = preparing;
-    this.publish(turnId, { phase: 'preparing' });
     await pending;
   }
 
@@ -125,7 +113,7 @@ export class TurnFileChanges {
       this.publish(turnId, { phase: 'ready', files: changes });
       return changes;
     }, () => {
-      if (this.observation === owner && owner.state === finishing) this.unavailable('capture-failed');
+      if (this.observation === owner && owner.state === finishing) this.unavailable();
       return [];
     });
     const finishing: ObservationState = { phase: 'finishing', pending };

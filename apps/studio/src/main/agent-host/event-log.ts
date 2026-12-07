@@ -159,7 +159,6 @@ function freshTally() {
 
 // A replayed `session.settings` catalog would re-announce a dead session's list over the live one (ONL-2115).
 function replayable(row: StudioEvent): StudioEvent {
-  if (row.type === 'turn.files' && row.observation.phase === 'preparing') return { ...row, observation: { phase: 'unavailable', reason: 'closed' } };
   // No turn is live during a restore, so a block held open until this one's end would stream forever (ONL-3441).
   if (row.type === 'text.end' && row.untilTurnEnd === true) {
     const { untilTurnEnd: _live, ...settled } = row;
@@ -410,7 +409,6 @@ export class EventLog {
     }
     // Every chunk publishes inside the push that produced it: nothing streamed is ever held (ONL-3441).
     this.emit(full);
-    if (full.type === 'turn.started') this.turnDiskChanges?.announce();
     if (full.type === 'turn.ended' && full.turnId === this.currentTurnId) void this.finishFileChanges();
     return full;
   }
@@ -434,6 +432,7 @@ export class EventLog {
     this.changedTargets = new Set();
     this.fileChanges.clear();
     this.turnDiskChanges?.begin(this.currentTurnId);
+    void this.prepareFileChanges();
     this.executeTargets = new Set();
     this.watchdog.start();
     this.onTurnStarted?.(this.currentTurnId, origin);
@@ -535,6 +534,7 @@ export class EventLog {
         if (edits) {
           for (const target of presented.changedTargets ?? [presented.target]) this.changedTargets.add(target);
         }
+        // Counted apart, never folded in: `changedTargets` cannot see a write a command made (ONL-2463).
         if (presented.kind === 'execute') this.executeTargets.add(presented.target);
         return;
       }
@@ -547,12 +547,12 @@ export class EventLog {
     return this.changedTargets.size;
   }
 
-  prepareFileChanges(): Promise<void> | undefined {
-    return this.turnDiskChanges?.prepare(this.currentTurnId);
-  }
-
   closeFileChanges(): void {
     this.turnDiskChanges?.cancel();
+  }
+
+  prepareFileChanges(): Promise<void> | undefined {
+    return this.turnDiskChanges?.prepare(this.currentTurnId);
   }
 
   interruptFileChanges(): void {

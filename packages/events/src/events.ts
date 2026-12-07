@@ -658,10 +658,7 @@ export interface AgentWorkingFramesEvent {
   waitingOn?: string;
 }
 
-export type TurnFileObservation =
-  | { phase: 'preparing' }
-  | { phase: 'ready'; files: ToolFileChange[] }
-  | { phase: 'unavailable'; reason: 'baseline-failed' | 'capture-failed' | 'superseded' | 'interrupted' | 'closed' };
+export type TurnFileObservation = { phase: 'ready'; files: ToolFileChange[] };
 
 export interface ToolFileChange {
   path: string;
@@ -795,7 +792,6 @@ export interface SessionState {
   turnWaitedMs?: number;
   items: TranscriptItem[];
   touchedFiles: TouchedFileView[];
-  fileObservation?: TurnFileObservation;
   awaitingApproval: ToolCallView[];
   error?: { message: string; code?: string };
   failedTurn?: { turnId: string; code?: string };

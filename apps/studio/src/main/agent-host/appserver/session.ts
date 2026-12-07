@@ -1054,15 +1054,6 @@ export class AppServerSession implements AgentBackend {
         this.opts.onExited?.();
       },
     };
-    const onFrame = handlers.onFrame!;
-    handlers.onFrame = (raw, frame, kind) => {
-      if (kind !== 'notification') return onFrame(raw, frame, kind);
-      if (this.closed) return;
-      if (frame.method !== 'turn/completed') return onFrame(raw, frame, kind);
-      const providerTurn = obj(obj(frame.params)?.['turn'])?.['id'];
-      if (typeof providerTurn === 'string' && this.turnId !== undefined && providerTurn !== this.turnId) return;
-      return onFrame(raw, frame, kind);
-    };
     // No `codexHome`: a scratch one strips the user's auth, config.toml, MCP servers and skills.
     const spawn = async (): Promise<SpawnOptions> => ({ bin: resolved.bin, cwd: this.cwd, config, env: await userEnv() });
     this.transport =
@@ -1200,13 +1191,6 @@ export class AppServerSession implements AgentBackend {
 
   private onServerRequest(method: string, id: string | number, params: unknown): void {
     if (this.closed) return;
-    if (['item/fileChange/requestApproval', 'item/commandExecution/requestApproval', 'item/permissions/requestApproval', 'item/tool/call', 'applyPatchApproval', 'execCommandApproval'].includes(method)) {
-      const providerTurnId = obj(params)?.['turnId'];
-      if (this.interruptPending || !this.log.isTurnLive || (typeof providerTurnId === 'string' && this.turnId !== undefined && providerTurnId !== this.turnId)) {
-        this.transport?.respondError(id, 'The turn has ended.');
-        return;
-      }
-    }
     const handled = dispatchServerRequest(method, id, params, this.registry, {
       onApproval: (pending) => this.pushApproval(pending),
       onQuestion: (ask) => this.onQuestion(ask),
@@ -1380,12 +1364,6 @@ export class AppServerSession implements AgentBackend {
       }
       if (this.transport === undefined || this.threadId === undefined) {
         this.reportError(t('chat.codex.notRunning'), 'unknown');
-        this.discardPrompt(queuedMessageId);
-        return;
-      }
-      void this.log.prepareFileChanges();
-      if (this.closed || seq !== this.runSeq || this.interruptPending) {
-        ending = 'interrupted';
         this.discardPrompt(queuedMessageId);
         return;
       }

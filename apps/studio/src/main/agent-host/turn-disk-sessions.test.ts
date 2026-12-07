@@ -173,6 +173,7 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
   let startTool: () => Promise<void>;
   let endTool: (outcome: Outcome) => Promise<void>;
   let complete: (outcome: Outcome) => Promise<void>;
+  let beginQueuedTurn = async (): Promise<void> => {};
   let notify = async (_method: string, _params: unknown): Promise<void> => {};
   let exit = async (): Promise<void> => {};
   let stop = () => {};
@@ -193,6 +194,7 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
     complete = (outcome) => sdk.send(outcome === 'completed'
       ? { type: 'result', subtype: 'success', duration_ms: 10 }
       : { type: 'result', subtype: 'error_during_execution', is_error: true, ...(outcome === 'interrupted' ? { terminal_reason: 'aborted_streaming' } : { errors: ['Fixture command failed.'] }) });
+    beginQueuedTurn = () => sdk.send({ type: 'system', subtype: 'init', session_id: 'disk-session', tools: [] });
     stop = sdk.stop;
   } else {
     let handlers!: TransportHandlers;
@@ -244,7 +246,7 @@ function makeSession(provider: Provider, baselineReady: () => boolean) {
     complete = (outcome) => frame('turn/completed', { turn: { id: activeTurnId, status: outcome, ...(outcome === 'failed' ? { error: { message: 'Fixture command failed.' } } : {}) } });
   }
   cleanups.push(async () => { await session.close(); stop(); });
-  return { session, events, summaries, dispatched, nextDispatched, nextStarted, ended, filesReady, dispatchBaselines, dispatchPayloads, get dispatches() { return dispatches; }, cwd: repo.path, startTool, endTool, complete, notify, exit };
+  return { session, events, summaries, dispatched, nextDispatched, nextStarted, ended, filesReady, dispatchBaselines, dispatchPayloads, get dispatches() { return dispatches; }, cwd: repo.path, startTool, endTool, complete, beginQueuedTurn, notify, exit };
 }
 
 function writeFromShell(cwd: string, outcome: Outcome) {
@@ -274,8 +276,7 @@ for (const provider of ['claude', 'appserver'] as const) {
       await harness.complete('completed');
       expect(harness.session.isStreaming).toBe(false);
       expect(harness.session.isTurnLive).toBe(false);
-      expect(harness.events.filter((event) => event.type === 'turn.files' && event.observation.phase === 'ready')).toEqual([]);
-      expect(foldSessionState(harness.events).fileObservation).toEqual({ phase: 'preparing' });
+      expect(harness.events.filter((event) => event.type === 'turn.files')).toEqual([]);
       snapshots.prepared.resolve();
       await snapshots.finishing.promise;
       snapshots.finished.resolve();
@@ -301,8 +302,6 @@ for (const provider of ['claude', 'appserver'] as const) {
       await snapshots.finishing.promise;
       await harness.notify('turn/started', { turn: { id: 'next-provider-turn' } });
       expect(harness.events.filter((event) => event.type === 'turn.started')).toHaveLength(2);
-      await harness.notify('item/started', { turnId: 'disk-turn', item: { id: 'stale-write', type: 'commandExecution' } });
-      await harness.notify('turn/completed', { turn: { id: 'disk-turn', status: 'completed' } });
       expect(harness.events.filter((event) => event.type === 'turn.ended')).toHaveLength(1);
       snapshots.finished.resolve();
       await completion;
@@ -310,8 +309,7 @@ for (const provider of ['claude', 'appserver'] as const) {
       expect(harness.events.filter((event) => event.type === 'turn.started').map((event) => event.turnId)).toEqual(['t1', 't2']);
       expect(harness.events.filter((event) => event.type === 'turn.ended').map((event) => event.turnId)).toEqual(['t1', 't2']);
       await snapshots.completed.promise;
-      expect(harness.events.filter((event) => event.type === 'turn.files' && event.turnId === 't1' && event.observation.phase === 'ready')).toEqual([]);
-      expect(harness.events).toContainEqual(expect.objectContaining({ type: 'turn.files', turnId: 't1', observation: { phase: 'unavailable', reason: 'superseded' } }));
+      expect(harness.events.filter((event) => event.type === 'turn.files' && event.turnId === 't1')).toEqual([]);
       expect(foldSessionState(harness.events).touchedFiles).toEqual([]);
     });
 
@@ -397,8 +395,7 @@ for (const provider of ['claude', 'appserver'] as const) {
         expect(harness.summaries[0]?.filesChanged).toBe(0);
         expect(harness.session.isStreaming).toBe(false);
         expect(harness.session.isTurnLive).toBe(false);
-        expect(harness.events.filter((event) => event.type === 'turn.files' && event.observation.phase === 'ready')).toEqual([]);
-        expect(foldSessionState(harness.events).fileObservation).toEqual({ phase: 'preparing' });
+        expect(harness.events.filter((event) => event.type === 'turn.files')).toEqual([]);
         snapshots.finished.resolve();
         await harness.filesReady.promise;
         expect(harness.events.filter((event) => event.type === 'turn.files' && event.observation.phase === 'ready')).toEqual([
@@ -427,9 +424,15 @@ for (const provider of ['claude', 'appserver'] as const) {
       await harness.startTool();
       writeFromShell(harness.cwd, 'completed');
       await harness.endTool('completed');
+      if (provider === 'claude') {
+        expect(harness.session.isTurnLive).toBe(true);
+        expect(harness.session.prompt('Create one more fixture file.')).toBe(true);
+        await harness.nextDispatched.promise;
+      }
       await harness.complete('completed');
       await snapshots.finishing.promise;
-      expect(harness.session.prompt('Review the project without changing files.')).toBe(true);
+      if (provider === 'claude') await harness.beginQueuedTurn();
+      else expect(harness.session.prompt('Create one more fixture file.')).toBe(true);
       await harness.nextDispatched.promise;
       await harness.nextStarted.promise;
       expect(harness.dispatches).toBe(2);
@@ -437,13 +440,15 @@ for (const provider of ['claude', 'appserver'] as const) {
       snapshots.finished.resolve();
       await snapshots.completed.promise;
       await snapshots.nextReady.promise;
-      expect(harness.events.filter((event) => event.type === 'turn.files' && event.turnId === 't1' && event.observation.phase === 'ready')).toEqual([]);
-      expect(harness.events).toContainEqual(expect.objectContaining({ type: 'turn.files', turnId: 't1', observation: { phase: 'unavailable', reason: 'superseded' } }));
+      expect(harness.events.filter((event) => event.type === 'turn.files' && event.turnId === 't1')).toEqual([]);
+      writeFileSync(join(harness.cwd, 'second.txt'), 'second turn\n');
       await harness.complete('completed');
       await harness.filesReady.promise;
-      expect(foldSessionState(harness.events).touchedFiles).toEqual([]);
+      expect(foldSessionState(harness.events).touchedFiles).toEqual([
+        { path: 'second.txt', status: 'created', hasSuccessfulChange: true, additions: 1, deletions: 0 },
+      ]);
       expect(harness.events.filter((event) => event.type === 'turn.files' && event.observation.phase === 'ready')).toEqual([
-        expect.objectContaining({ turnId: 't2', observation: { phase: 'ready', files: [] } }),
+        expect.objectContaining({ turnId: 't2', observation: { phase: 'ready', files: [{ path: 'second.txt', operation: 'create', additions: 1, deletions: 0 }] } }),
       ]);
       expect(harness.events.filter((event) => event.type === 'turn.ended').map((event) => event.turnId)).toEqual(['t1', 't2']);
     });

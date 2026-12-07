@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { foldSessionState, touchedFilesOf, type StudioEvent, type TouchedFileView, type TurnFileObservation } from '@studio/events';
+import { foldSessionState, touchedFilesOf, type StudioEvent, type TouchedFileView } from '@studio/events';
 import { TouchedFiles, type TouchedFilesProps } from './TouchedFiles.js';
 
 const strings: TouchedFilesProps['strings'] = {
@@ -15,10 +15,8 @@ function render(files: readonly TouchedFileView[]): string {
 }
 
 describe('Files changed', () => {
-  it.each([
-    { phase: 'preparing' },
-    { phase: 'unavailable', reason: 'baseline-failed' },
-  ] satisfies TurnFileObservation[])('renders tool rows without placeholders or reasons for %j', (observation) => {
+  it('renders tool rows unchanged when an observation adds no files', () => {
+    const observation = { phase: 'ready' as const, files: [] };
     const base = { sessionId: 's', eventId: 'e', seq: 1, ts: 1 };
     const events: StudioEvent[] = [
       { ...base, type: 'turn.started', turnId: 'one' },
