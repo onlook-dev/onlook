@@ -547,10 +547,16 @@ describe('a dismissed question (ONL-2901)', () => {
   });
 });
 
-describe('the layer over the chat (ONL-2812)', () => {
+describe('the notice above the composer', () => {
   const probe = <span data-testid="over-chat-probe" />;
+  const noticeStrings = {
+    ...strings,
+    toolVerbs: { run: { running: 'Run', done: 'Ran' } },
+    toolRows: {},
+    toolLines: Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: id, done: id }])),
+  } as ChatStrings;
   const draw = (state: Partial<ChatPanelProps['state']>): string => renderToStaticMarkup(
-    <ChatPanel state={{ ...emptyState, ...state }} connection={{ status: 'ok' }} strings={strings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} composerSlots={{ overChat: probe }} />,
+    <ChatPanel state={{ ...emptyState, ...state }} connection={{ status: 'ok' }} strings={noticeStrings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} composerSlots={{ overChat: probe }} />,
   );
   const asked = { toolCallId: 'q1', name: 'AskUserQuestion', kind: 'other' as const, title: 'AskUserQuestion', status: 'pending' as const, displayStatus: 'awaiting_approval' as const, startedAt: 0, permission: { requestId: 'r1', options: [], questions: [{ question: 'Which font?', header: 'Font', options: [{ label: 'Serif', description: '' }, { label: 'Sans', description: '' }] }] } };
   const offered: TranscriptItem[] = [
@@ -558,9 +564,32 @@ describe('the layer over the chat (ONL-2812)', () => {
     { kind: 'tools', id: 'g1', calls: [{ toolCallId: 's1', name: SUGGEST_NEXT_TASKS_TOOL, kind: 'other', title: 'Suggest next tasks', status: 'completed', displayStatus: 'completed', startedAt: 0, input: { tasks: ['Show the page on mobile', 'Tighten the menu'] } }] },
   ];
 
-  it('stands over an idle chat', () => {
+  it('appears above the composer in an idle or running chat', () => {
     expect(draw({})).toContain('over-chat-probe');
     expect(draw({ items: [{ kind: 'user', id: 'u1', text: 'Make it warmer' }], isStreaming: true })).toContain('over-chat-probe');
+  });
+
+  it('reserves layout space so approval actions and finished replies stay uncovered', () => {
+    const pending = { ...asked, toolCallId: 'command', name: 'Bash', title: 'Run a command', permission: { requestId: 'command-request', options: [
+      { optionId: 'allow', label: 'Approve', kind: 'allow_once' as const },
+      { optionId: 'deny', label: 'Deny', kind: 'reject_once' as const },
+    ] } };
+    for (const state of [
+      { items: [{ kind: 'tools' as const, id: 'command-row', calls: [pending] }], isStreaming: true, awaitingApproval: [pending] },
+      { items: [{ kind: 'assistant-text' as const, id: 'reply', text: 'Finished.', isStreaming: false }] },
+    ]) {
+      const markup = draw(state);
+      const notice = markup.match(/<div[^>]*data-testid="chat-over-chat"[^>]*>/)?.[0];
+      expect(notice).toBeDefined();
+      expect(notice).toContain('flex-shrink:0');
+      expect(notice).not.toContain('position:absolute');
+      expect(notice).not.toContain('bottom:100%');
+      expect(markup).toContain('over-chat-probe');
+      if (state.awaitingApproval) {
+        expect(markup).toContain('data-testid="permission-allow"');
+        expect(markup).toContain('data-testid="permission-deny"');
+      }
+    }
   });
 
   it('gives way while a question waits for an answer', () => {
