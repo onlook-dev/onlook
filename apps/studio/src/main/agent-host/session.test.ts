@@ -1939,6 +1939,18 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
 });
 
 describe('the model a resume asks for', () => {
+  it('starts a new chat on Opus and keeps it through a forced re-spawn', async () => {
+    const { sdk, session } = open();
+    expect(sdk.spawnModels).toEqual(['opus']);
+    session.prompt('go');
+    await drain();
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    session.prompt('again');
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+  });
+
   const modelOnResume = (model?: string): unknown => {
     let seen: unknown;
     const queryFn = ((args: { options: { model?: unknown } }) => {
@@ -1963,12 +1975,16 @@ describe('the model a resume asks for', () => {
     return seen;
   };
 
-  it("asks for the SDK's default when the user never chose, so an old chat leaves its retired model", () => {
-    expect(modelOnResume()).toBe('default');
+  it('keeps an unpicked chat on the same Opus alias as a new chat', () => {
+    expect(modelOnResume()).toBe('opus');
   });
 
   it("keeps the user's own choice", () => {
     expect(modelOnResume('sonnet')).toBe('sonnet');
+  });
+
+  it('keeps an explicit Opus choice', () => {
+    expect(modelOnResume('opus[1m]')).toBe('opus[1m]');
   });
 });
 
