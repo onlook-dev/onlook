@@ -4,7 +4,7 @@ import { act, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as chatUi from '@studio/chat-ui';
 import * as toastUi from '@astryxdesign/core/Toast';
-import { emptyState, type CanvasDoc, type ChatFileRef, type ComposerDraft, type ElementEvidence, type SkillAttachment, type StudioBridge, type TranscriptItem } from '@studio/events';
+import { emptyState, foldSessionState, type CanvasDoc, type ChatFileRef, type ComposerDraft, type ElementEvidence, type SkillAttachment, type StudioBridge, type TranscriptItem } from '@studio/events';
 import type { AgentSessionHandle } from './useAgentSession.js';
 import { NO_LIVE_ERRORS } from './limitCopy.js';
 import { deferred } from '../testing/bridge.js';
@@ -158,11 +158,11 @@ const beat = (ms: number): Promise<void> => act(async () => { await new Promise(
 const saved = (draft: ComposerDraft): string => `bridge draftSave ${JSON.stringify({ cwd: '/project', draft })}`;
 
 describe('ChatRegion: stopped status', () => {
-  it('passes an interrupted ending to the shared status row', async () => {
+  it.each(['interrupted', 'aborted'])('passes an %s ending through the session projection to the shared status row', async (stopReason) => {
     const chat = await mount();
     await chat.state({ isStreaming: true });
     await act(async () => dispatchAgentStatus({ type: 'frames', frameIds: ['frame-a'] }));
-    await chat.state({ isStreaming: false, interrupted: true });
+    await chat.state(foldSessionState([{ type: 'turn.ended', turnId: 'turn-1', stopReason, sessionId: 'chat-1', eventId: 'ended-1', seq: 1, ts: 1 }]));
     expect(useAgentStatusStore.getState().status.phase).toBe('stopped');
     expect(panel?.workingRow).toBeUndefined();
   });

@@ -15,6 +15,16 @@ const resolvers: Record<string, ResolvedFrame> = {
 const resolve = (id: string): ResolvedFrame | undefined => resolvers[id];
 
 describe('workingRowReducer', () => {
+  it.each(['idle', 'done', 'stopped'] as const)('%s ignores late endings, Stop and frame updates until a new turn', (phase) => {
+    const terminal: WorkingRowState = { phase, frameIds: phase === 'done' ? ['fr_1'] : [] };
+    expect(workingRowReducer(terminal, { type: 'stop' })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'streaming', isStreaming: false })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'streaming', isStreaming: false, interrupted: true })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'frames', frameIds: ['fr_2'] })).toBe(terminal);
+    expect(workingRowReducer(terminal, { type: 'reset' })).toEqual(INITIAL_WORKING_ROW_STATE);
+    expect(workingRowReducer(terminal, { type: 'streaming', isStreaming: true })).toEqual({ phase: 'working', frameIds: [] });
+  });
+
   it('an interrupted turn never claims the marked frame is done', () => {
     const working: WorkingRowState = { phase: 'working', frameIds: ['fr_1'] };
     const stopped = workingRowReducer(working, { type: 'streaming', isStreaming: false, interrupted: true });
