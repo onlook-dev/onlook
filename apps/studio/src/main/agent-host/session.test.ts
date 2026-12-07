@@ -2291,6 +2291,18 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
 });
 
 describe('the model a conversation asks for', () => {
+  it('keeps an unpicked chat on the provider default through a forced re-spawn', async () => {
+    const { sdk, session } = open();
+    expect(sdk.spawnModels).toEqual(['default']);
+    session.prompt('go');
+    await drain();
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    session.prompt('again');
+    await drain();
+    expect(sdk.spawnModels).toEqual(['default', 'default']);
+  });
+
   const requestedModel = (model?: string, resume?: string): unknown => {
     let seen: unknown;
     const queryFn = ((args: { options: { model?: unknown } }) => {
@@ -2321,6 +2333,10 @@ describe('the model a conversation asks for', () => {
 
   it.each([undefined, 'saved-conversation'])('keeps a saved pick, resume=%s', (resume) => {
     expect(requestedModel('sonnet', resume)).toBe('sonnet');
+  });
+
+  it('keeps an explicit Opus choice', () => {
+    expect(requestedModel('opus[1m]')).toBe('opus[1m]');
   });
 });
 
