@@ -2,7 +2,6 @@ import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
-import type { SDKSessionInfo } from '@anthropic-ai/claude-agent-sdk';
 
 const {
   forgetSession,
@@ -97,34 +96,5 @@ describe('forgetSession', () => {
     resetSessionsCache();
 
     expect(storedAppServerThread(a)).toBeUndefined();
-  });
-});
-
-describe('session lookup cancellation', () => {
-  it('cancels a pending lookup without waiting for the SDK and ignores its late success', async () => {
-    rememberSession(a, 'saved-conversation');
-    const abort = new AbortController();
-    const lookup = Promise.withResolvers<SDKSessionInfo | undefined>();
-    let called = false;
-    const planned = planSession(a, { signal: abort.signal, lookup: () => { called = true; return lookup.promise; } });
-    expect(called).toBe(true);
-    abort.abort();
-    await expect(planned).rejects.toMatchObject({ name: 'AbortError' });
-    lookup.resolve({ sessionId: 'saved-conversation', summary: 'Sample conversation', lastModified: 1 });
-  });
-
-  it('never begins an already-cancelled lookup', async () => {
-    rememberSession(a, 'saved-conversation');
-    const abort = new AbortController();
-    abort.abort();
-    let called = false;
-    await expect(planSession(a, { signal: abort.signal, lookup: async () => { called = true; return undefined; } })).rejects.toMatchObject({ name: 'AbortError' });
-    expect(called).toBe(false);
-  });
-
-  it('chooses a fresh session when metadata is missing or unreadable', async () => {
-    rememberSession(a, 'saved-conversation');
-    expect(await planSession(a, { lookup: async () => undefined })).toMatchObject({ kind: 'fresh' });
-    expect(await planSession(a, { lookup: async () => { throw new Error('unreadable metadata'); } })).toMatchObject({ kind: 'fresh' });
   });
 });

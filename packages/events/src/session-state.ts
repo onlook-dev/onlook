@@ -45,7 +45,7 @@ function advanceTurnProgress(progress: SessionState['turnProgress'], event: Stud
   if (progress === undefined) return undefined;
   switch (event.type) {
     case 'turn.status': {
-      if (event.turnId !== progress.turnId) return progress;
+      if (event.turnId !== progress.turnId || progress.phase === 'responding') return progress;
       const phase = event.status === 'compacting' ? 'compacting' : 'waiting';
       return phase === progress.phase ? progress : { turnId: progress.turnId, phase };
     }
@@ -220,7 +220,6 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.settings':
-        if (e.resume !== undefined) state.resume = e.resume ?? undefined;
         if (e.connectors !== undefined) state.connectors = e.connectors ?? undefined;
         if (e.skills !== undefined) state.skills = e.skills;
         if (e.skillsUnavailable !== undefined) state.skillsUnavailable = e.skillsUnavailable;

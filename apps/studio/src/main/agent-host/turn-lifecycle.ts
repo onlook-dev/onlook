@@ -12,7 +12,6 @@ export type ClaudeTurnEvent =
   | { type: 'prompt-pushed' }
   | { type: 'boundary' }
   | { type: 'interrupt' }
-  | { type: 'preparation-cancelled' }
   | { type: 'result' }
   /** The turn closes with no `result`, so an interrupt it was asked for stays unanswered. */
   | { type: 'turn-abandoned' }
@@ -58,9 +57,6 @@ export class ClaudeTurnLifecycle {
         return;
       case 'result':
         this.phase = { kind: 'idle', streaming: phase.streaming };
-        return;
-      case 'preparation-cancelled':
-        if (phase.kind === 'interrupting') this.phase = { kind: 'idle', streaming: phase.streaming };
         return;
       case 'turn-abandoned':
         this.phase = phase.kind === 'interrupting'

@@ -10,7 +10,6 @@ import {
   CLAUDE_PERMISSION_MODES,
   DESTRUCTIVE_GIT_RULES,
   EXTERNALLY_VISIBLE_GIT_RULES,
-  type AgentSessionOptions,
 } from './session.js';
 import type { TurnSummary } from './event-log.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../project-setup/service.js';
@@ -154,7 +153,6 @@ function fakeSdk(
   let allowedTools: string[] = [];
   const mcpPermissionModes: [string, string][] = [];
   const spawnModels: unknown[] = [];
-  const spawnSessions: { resume: string | undefined; sessionId: string | undefined }[] = [];
   let executionPolicy: { settingSources?: string[]; strictMcpConfig?: boolean } | undefined;
   let projectOptions: { systemPrompt?: unknown; agents?: unknown } | undefined;
 
@@ -165,8 +163,6 @@ function fakeSdk(
       settings?: { permissions?: { ask?: string[]; deny?: string[]; allow?: string[] } };
       hooks?: { PreToolUse?: { hooks: PreToolUse[] }[]; SessionStart?: { hooks: ((input: { transcript_path?: string }) => Promise<unknown>)[] }[] };
       model?: unknown;
-      resume?: string;
-      sessionId?: string;
       settingSources?: string[];
       strictMcpConfig?: boolean;
       systemPrompt?: unknown;
@@ -176,7 +172,6 @@ function fakeSdk(
     };
   }) => {
     spawnModels.push(args.options.model);
-    spawnSessions.push({ resume: args.options.resume, sessionId: args.options.sessionId });
     executionPolicy = { settingSources: args.options.settingSources, strictMcpConfig: args.options.strictMcpConfig };
     projectOptions = { systemPrompt: args.options.systemPrompt, agents: args.options.agents };
     canUseTool = args.options.canUseTool;
@@ -235,7 +230,6 @@ function fakeSdk(
   return {
     queryFn,
     spawnModels,
-    spawnSessions,
     authenticated,
     get connectorReads() { return connectorReads; },
     recover(): void { failure = undefined; },
@@ -485,7 +479,7 @@ function makeSession(
     allowRules?: readonly string[];
     onState?: (state: BackendState) => void;
     placement?: 'in-place';
-  } & Pick<AgentSessionOptions, 'resume' | 'prepareResume' | 'onSessionPlan'> = {},
+  } = {},
 ) {
   const sdk = fakeSdk(options);
   const emitted: StudioEvent[] = [];
@@ -499,9 +493,6 @@ function makeSession(
   const session = new AgentSession({
     cwd: options.cwd ?? CWD,
     sessionId: 'sid-2180',
-    ...(options.resume === undefined ? {} : { resume: options.resume }),
-    ...(options.prepareResume === undefined ? {} : { prepareResume: options.prepareResume }),
-    ...(options.onSessionPlan === undefined ? {} : { onSessionPlan: options.onSessionPlan }),
     query: sdk.queryFn,
     ...(options.projectSetup === undefined ? {} : { projectSetup: options.projectSetup }),
     ...(options.onDeleteProjectFile === undefined ? {} : { onDeleteProjectFile: options.onDeleteProjectFile }),
@@ -529,151 +520,6 @@ function makeSession(
   });
   return { sdk, session, emitted, states, turns, starts, stalls, endings, order, granted };
 }
-
-describe('Claude resume preparation', () => {
-  it.each(['authentication', 'transport'] as const)('reports the %s failure after cancelling an earlier lookup', async (failure) => {
-    const first = Promise.withResolvers<{ kind: 'resume'; sessionId: string }>();
-    let attempts = 0;
-    const given = makeSession({ resume: 'saved-conversation', prepareResume: () => ++attempts === 1 ? first.promise : Promise.resolve({ kind: 'resume', sessionId: 'saved-conversation' }) });
-    given.session.prompt('Cancelled message');
-    await given.session.interrupt();
-    given.session.prompt('Try again');
-    await drain();
-    if (failure === 'authentication') given.sdk.push({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' });
-    else given.sdk.fail('Connection closed');
-    await drain();
-    expect(ofType(given.emitted, 'session.error')).toContainEqual(expect.objectContaining({ code: failure === 'authentication' ? 'unauthenticated' : 'unknown' }));
-    expect(given.session.isStreaming).toBe(false);
-    expect(given.session.isTurnLive).toBe(false);
-    await given.session.close();
-    given.sdk.end();
-  });
-
-  it('discards queued messages when preparing the session fails instead of delivering them on a later turn', async () => {
-    const first = Promise.withResolvers<{ kind: 'resume'; sessionId: string }>();
-    let attempts = 0;
-    let saves = 0;
-    const given = makeSession({
-      resume: 'saved-conversation',
-      prepareResume: () => ++attempts === 1 ? first.promise : Promise.resolve({ kind: 'resume', sessionId: 'saved-conversation' }),
-      onSessionPlan: () => { if (++saves === 1) throw new Error('Could not save conversation'); },
-    });
-    given.session.prompt('First message');
-    given.session.prompt('Queued message');
-    const queued = ofType(given.emitted, 'message.user')[1]!;
-    first.resolve({ kind: 'resume', sessionId: 'saved-conversation' });
-    await drain();
-    expect(ofType(given.emitted, 'message.delivery')).toContainEqual(expect.objectContaining({ messageId: idOf(queued), outcome: 'discarded' }));
-    given.session.prompt('Later message');
-    await drain();
-    given.sdk.push(RESULT_OK);
-    await drain();
-    expect(given.sdk.sent.map((message) => message.message.content)).toEqual(['Later message']);
-    expect(ofType(given.emitted, 'message.delivery').filter((event) => event.messageId === idOf(queued)).map((event) => event.outcome)).toEqual(['discarded']);
-    await given.session.close();
-    given.sdk.end();
-  });
-
-  it('does not replay an abandoned lookup status from the saved transcript', async () => {
-    const given = makeSession();
-    given.session.restoreTranscript([{ type: 'session.settings', resume: 'Checking an earlier launch', sessionId: 'old', eventId: 'old-check', seq: 1, ts: 1 }]);
-    expect(foldSessionState(given.emitted).resume).toBeUndefined();
-    await given.session.close();
-  });
-
-  it('a cancelled lookup cannot replace a newer owner or deliver its queued prompt', async () => {
-    const first = Promise.withResolvers<{ kind: 'resume'; sessionId: string }>();
-    const second = Promise.withResolvers<{ kind: 'resume'; sessionId: string }>();
-    const remembered: string[] = [];
-    let count = 0;
-    const given = makeSession({ resume: 'saved-conversation', prepareResume: () => ++count === 1 ? first.promise : second.promise, onSessionPlan: (plan) => remembered.push(plan.sessionId) });
-    given.session.prompt('Cancelled message');
-    await given.session.interrupt();
-    given.session.prompt('Current message');
-    first.resolve({ kind: 'resume', sessionId: 'stale-conversation' });
-    await drain();
-    expect(remembered).toEqual([]);
-    expect(given.sdk.spawnModels).toEqual([]);
-    second.resolve({ kind: 'resume', sessionId: 'current-conversation' });
-    await drain();
-    expect(remembered).toEqual(['current-conversation']);
-    expect(given.sdk.spawnSessions).toEqual([{ resume: 'current-conversation', sessionId: undefined }]);
-    expect(given.sdk.sent.map((message) => message.message.content)).toEqual(['Current message']);
-    await given.session.close();
-    given.sdk.end();
-  });
-
-  it('surfaces lookup rejection and leaves its prompt available to retry', async () => {
-    const given = makeSession({ resume: 'saved-conversation', prepareResume: async () => { throw new Error('Conversation lookup failed'); } });
-    given.session.prompt('Keep this message');
-    await drain();
-    const state = foldSessionState(given.emitted);
-    expect(state.items).toContainEqual(expect.objectContaining({ kind: 'error', message: 'Conversation lookup failed', retry: { text: 'Keep this message' } }));
-    expect(state.resume).toBeUndefined();
-    expect(given.session.isStreaming).toBe(false);
-    expect(given.session.isTurnLive).toBe(false);
-    expect(given.turns.map((turn) => turn.stopReason)).toEqual(['provider_error']);
-    await given.session.close();
-  });
-
-  it('announces checking immediately and opens only once when lookup settles', async () => {
-    const lookup = Promise.withResolvers<{ kind: 'resume'; sessionId: string }>();
-    let lookups = 0;
-    const given = makeSession({ resume: 'saved-conversation', prepareResume: () => { lookups += 1; return lookup.promise; } });
-    given.session.open();
-    given.session.open();
-    expect(lookups).toBe(1);
-    expect(foldSessionState(given.emitted).resume).toBe(t('chat.claude.checkingConversation'));
-    expect(given.sdk.spawnModels).toEqual([]);
-    lookup.resolve({ kind: 'resume', sessionId: 'saved-conversation' });
-    await drain();
-    expect(given.sdk.spawnModels).toHaveLength(1);
-    expect(given.sdk.spawnSessions).toEqual([{ resume: 'saved-conversation', sessionId: undefined }]);
-    expect(foldSessionState(given.emitted).resume).toBeUndefined();
-    await given.session.close();
-    given.sdk.end();
-  });
-
-  it('keeps old rows and announces lost memory even after an old failed turn', async () => {
-    const given = makeSession({ resume: 'unavailable-conversation', prepareResume: async () => ({ kind: 'fresh', sessionId: 'replacement-conversation' }) });
-    given.session.restoreTranscript([
-      { type: 'message.user', text: 'Keep the page layout', turnId: 't1', sessionId: 'old', eventId: 'old-user', seq: 1, ts: 1 },
-      { type: 'session.error', message: 'Previous turn failed', sessionId: 'old', eventId: 'old-error', seq: 2, ts: 2 },
-    ]);
-    given.session.open();
-    await drain();
-    const state = foldSessionState(given.emitted);
-    expect(state.items).toContainEqual(expect.objectContaining({ kind: 'user', text: 'Keep the page layout' }));
-    expect(state.items).toContainEqual(expect.objectContaining({ kind: 'boundary', message: t('chat.claude.cannotContinue') }));
-    expect(given.sdk.spawnModels).toHaveLength(1);
-    expect(given.sdk.spawnSessions).toEqual([{ resume: undefined, sessionId: 'replacement-conversation' }]);
-    await given.session.close();
-    given.sdk.end();
-  });
-
-  it.each(['interrupt', 'close'] as const)('cancels lookup on %s and ignores stale completion', async (action) => {
-    const lookup = Promise.withResolvers<{ kind: 'resume'; sessionId: string }>();
-    let signal: AbortSignal | undefined;
-    const remembered: string[] = [];
-    const given = makeSession({
-      resume: 'saved-conversation',
-      prepareResume: (nextSignal) => { signal = nextSignal; return lookup.promise; },
-      onSessionPlan: (plan) => remembered.push(plan.sessionId),
-    });
-    given.session.prompt('Make the heading clearer');
-    await given.session[action]();
-    expect(signal?.aborted).toBe(true);
-    lookup.resolve({ kind: 'resume', sessionId: 'saved-conversation' });
-    await drain();
-    expect(remembered).toEqual([]);
-    expect(given.sdk.spawnModels).toEqual([]);
-    expect(given.sdk.sent).toEqual([]);
-    expect(foldSessionState(given.emitted).resume).toBeUndefined();
-    expect(given.session.isStreaming).toBe(false);
-    await given.session.close();
-    given.sdk.end();
-  });
-});
 
 describe('explicit Claude turn coordination', () => {
   it('an interrupt during teardown cannot resume the turn or release a held prompt', async () => {

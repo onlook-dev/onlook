@@ -1149,9 +1149,9 @@ const TIMER_ROWS: TranscriptItem[] = [
   { kind: 'assistant-text', id: 'q0a', text: 'Looking at the hero now', isStreaming: true },
 ];
 
-const claudeResume: Category = {
+const claudeTurnProgress: Category = {
   id: 'claude-resume',
-  title: 'Claude conversation recovery',
+  title: 'Claude turn progress',
   stories: [
     ...(['waiting', 'compacting'] as const).map((phase) => ({
       id: `chat-claude-resume-${phase}`,
@@ -1175,41 +1175,6 @@ const claudeResume: Category = {
         { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
         { kind: 'user', id: 'queued-user', text: 'Please change the heading', delivery: 'steering' },
       ], true, 'steer'), turnStartedAt: Date.now(), turnProgress: { turnId: 'current-turn', phase: 'waiting' } }} />,
-    },
-    {
-      id: 'chat-claude-resume-checking',
-      title: 'Checking the saved conversation',
-      render: () => <LivePanel state={{ ...panelState([
-        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
-        { kind: 'assistant-text', id: 'saved-answer', text: 'The hero uses two columns on desktop.', isStreaming: false },
-      ], false, 'steer'), resume: t('chat.claude.checkingConversation') }} />,
-    },
-    {
-      id: 'chat-claude-resume-unavailable',
-      title: 'The conversation is still visible when Claude cannot continue',
-      render: () => <LivePanel state={panelState([
-        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
-        { kind: 'assistant-text', id: 'saved-answer', text: 'The hero uses two columns on desktop.', isStreaming: false },
-        { kind: 'boundary', id: 'lost-conversation', message: t('chat.claude.cannotContinue') },
-      ], false, 'steer')} />,
-    },
-    {
-      id: 'chat-claude-resume-after-prompt',
-      title: 'A message already sent starts the new conversation',
-      render: () => <LivePanel state={panelState([
-        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
-        { kind: 'user', id: 'current-user', text: 'Make the heading clearer.' },
-        { kind: 'boundary', id: 'lost-conversation', message: t('chat.claude.cannotContinueAfterPrompt') },
-      ], true, 'steer')} />,
-    },
-    {
-      id: 'chat-claude-resume-after-failure',
-      title: 'The recovery notice is not hidden by the previous error',
-      render: () => <LivePanel state={panelState([
-        { kind: 'user', id: 'saved-user', text: 'Keep the hero in two columns.' },
-        { kind: 'error', id: 'saved-error', message: 'The previous reply failed.', code: 'unknown' },
-        { kind: 'boundary', id: 'lost-conversation', message: t('chat.claude.cannotContinue') },
-      ], false, 'steer')} />,
     },
   ],
 };
@@ -1863,7 +1828,7 @@ export const CHAT_GALLERY: Gallery = {
         strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop}
       />,
     })),
-  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeResume, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, scrollIndicator],
+  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, scrollIndicator],
   frame: (children) => (
     <div className="chat-gallery-still">
       <style href="chat-gallery-still" precedence="high">

@@ -21,14 +21,6 @@ function foldSessionState(events: readonly StudioEvent[]): SessionState {
   return expected;
 }
 
-it('updates and clears the live conversation lookup status without removing transcript rows', () => {
-  const rows = log({ type: 'message.user', turnId: 't1', text: 'Keep the layout' });
-  const pending = foldSessionState([...rows, ...log({ type: 'session.settings', resume: 'Checking the saved conversation' })]);
-  expect(pending.resume).toBe('Checking the saved conversation');
-  expect(pending.items).toContainEqual(expect.objectContaining({ kind: 'user', text: 'Keep the layout' }));
-  expect(foldSessionState([...rows, ...log({ type: 'session.settings', resume: 'Checking' }, { type: 'session.settings', resume: null })]).resume).toBeUndefined();
-});
-
 it('shows waiting from turn acceptance, survives empty blocks, and tracks only the current progress owner', () => {
   const events = log(
     { type: 'turn.started', turnId: 'first' },
@@ -61,6 +53,30 @@ it('keeps progress identity until its phase changes', () => {
   const responding = projection.append(events.slice(3, 4)).turnProgress;
   expect(responding).not.toBe(waiting);
   expect(projection.append(events.slice(4)).turnProgress).toBe(responding);
+});
+
+it.each(['requesting', 'compacting'] as const)('does not return to %s after the turn starts responding', (status) => {
+  const projection = createSessionProjection();
+  const state = projection.append(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'text.start', blockId: 'answer' },
+    { type: 'text.delta', blockId: 'answer', delta: 'Ready' },
+  ));
+  expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'responding' });
+  expect(projection.append(log({ type: 'turn.status', turnId: 'current', status })).turnProgress).toBe(state.turnProgress);
+});
+
+it('turn status is not activity for a silence notice or a standing retry', () => {
+  const events = log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'session.retrying', attempt: 1, status: 529 },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    { type: 'turn.status', turnId: 'current', status: 'requesting' },
+  );
+  const state = foldSessionState(events);
+  expect(state.silentSince).toBe(events[0]?.ts);
+  expect(state.retryingSince).toBe(events[1]?.ts);
+  expect(state.retrying).toMatchObject({ attempt: 1, status: 529 });
 });
 
 it.each([

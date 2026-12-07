@@ -6,7 +6,10 @@ import { ChatPanel } from '@studio/chat-ui';
 import { createSessionProjection, SUGGEST_NEXT_TASKS_TOOL, transcriptStructureOf, type SessionState, type StudioEvent } from '@studio/events';
 import { chatStrings } from './chatStrings.js';
 
-it('announces a pending setup turn immediately and lets a draft send without pressing Stop', async () => {
+it.each([
+  { agent: 'Claude', harness: 'claude' as const },
+  { agent: 'ChatGPT', harness: 'codex' as const },
+])('$agent keeps Enter and Send separate from Stop while working, and Resume after a stop', async ({ agent, harness }) => {
   const offsetParent = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetParent');
   Object.defineProperty(HTMLElement.prototype, 'offsetParent', { configurable: true, get: () => null });
   const container = document.createElement('div');
@@ -21,16 +24,30 @@ it('announces a pending setup turn immediately and lets a draft send without pre
   ]);
   const sent: string[] = [];
   let stops = 0;
+  let resumes = 0;
+  const render = (current: SessionState, draft: string) => act(async () => root.render(<ChatPanel state={current} connection={{ status: 'ok' }} strings={chatStrings(agent, harness, false)} composerValue={draft} onComposerChange={() => {}} onSend={text => { sent.push(text); }} onResume={() => { resumes += 1; }} onInterrupt={() => { stops += 1; }} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} />));
   try {
-    await act(async () => root.render(<ChatPanel state={state} connection={{ status: 'ok' }} strings={chatStrings('Claude', 'claude', false)} composerValue="Change the heading" onComposerChange={() => {}} onSend={text => { sent.push(text); }} onInterrupt={() => { stops += 1; }} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} />));
-    expect(container.querySelector('[data-testid="chat-turn-status"]')?.textContent).toBe('Waiting for Claude…');
+    await render(state, '');
+    expect(container.querySelector('[data-testid="chat-send"]')?.getAttribute('aria-label')).toBe('Stop');
+    expect(container.querySelector('[data-testid="chat-stop"]')).toBeNull();
+    await render(state, 'Change the heading');
+    expect(container.querySelector('[data-testid="chat-turn-status"]')?.textContent).toBe(`Waiting for ${agent}…`);
     expect(container.querySelector('[data-testid="chat-delivery"]')?.textContent).toBe('Queued');
-    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!.click());
+    await act(async () => container.querySelector('[contenteditable="true"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
     expect(sent).toEqual(['Change the heading']);
+    expect(stops).toBe(0);
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!.click());
+    expect(sent).toEqual(['Change the heading', 'Change the heading']);
     expect(stops).toBe(0);
     await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-stop"]')!.click());
     expect(stops).toBe(1);
-    expect(sent).toEqual(['Change the heading']);
+    expect(sent).toEqual(['Change the heading', 'Change the heading']);
+    await render({ ...state, isStreaming: false, interrupted: true, turnProgress: undefined }, '');
+    expect(container.querySelector('[data-testid="chat-send"]')?.getAttribute('aria-label')).toBe('Resume work');
+    expect(container.querySelector('[data-testid="chat-stop"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-send"]')!.click());
+    expect(resumes).toBe(1);
+    expect(stops).toBe(1);
   } finally {
     await act(async () => root.unmount());
     container.remove();

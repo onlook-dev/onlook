@@ -38,7 +38,6 @@ import {
   type WelcomeProject,
 } from '@studio/events';
 import type { BackendState, ModelPick } from './backend.js';
-import type { ClaudeSessionPlan } from './sessions.js';
 import { registerImage } from '../images/store.js';
 import { buildPromptContent, formatArtifactAttachments, resolveAttachments, splitAttachments } from './prompt-content.js';
 import { readProjectAttachment, canSendAttachedFiles } from '../images/store.js';
@@ -114,8 +113,6 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   sessionId?: string;
   /** Unchecked here: an id that does not resolve throws out of `query()` (`sessions.ts` checks). */
   resume?: string;
-  prepareResume?: (signal: AbortSignal) => Promise<ClaudeSessionPlan>;
-  onSessionPlan?: (plan: ClaudeSessionPlan) => void;
   /** Built into the system prompt by `start()`; a later `welcome()` is too late for the model (ONL-1920). */
   workspace?: WelcomeProject;
   starter?: StarterBriefing;
@@ -335,11 +332,7 @@ export class AgentSession {
   private readonly createdAt = Date.now();
   private failed = false;
   private lastResultSubtype?: string;
-  private launchPlan: { kind: 'fresh'; sessionId?: string } | { kind: 'resume'; sessionId: string };
-  private resumeRun:
-    | { phase: 'unplanned' | 'cancelled' }
-    | { phase: 'ready'; id: string }
-    | { phase: 'checking'; id: string; abort: AbortController } = { phase: 'unplanned' };
+  private spawnedSessionId?: string;
 
   get isStreaming(): boolean { return this.lifecycle.streaming; }
 
@@ -375,9 +368,6 @@ export class AgentSession {
 
   constructor(options: AgentSessionOptions) {
     this.opts = options;
-    this.launchPlan = options.resume === undefined
-      ? { kind: 'fresh', ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }) }
-      : { kind: 'resume', sessionId: options.resume };
     this.cwd = options.cwd;
     this.model = options.model;
     this.effort = options.effort;
@@ -466,11 +456,7 @@ export class AgentSession {
 
   /** Spawns at connect with no prompt (ONL-1866); idempotent. `system:init` only arrives after a first prompt, so there is no promptless read-back of the model. */
   open(): void {
-    if (this.closed || this.q || this.resumeRun.phase === 'checking') return;
-    if (this.opts.prepareResume !== undefined && this.resumeRun.phase !== 'ready') {
-      this.prepareResume();
-      return;
-    }
+    if (this.closed || this.q) return;
     this.connectors?.close();
     this.connectorSignIn?.close();
     this.start();
@@ -491,58 +477,6 @@ export class AgentSession {
     void this.setEffort(this.effort ?? DEFAULT_EFFORT).catch(() => {
       // A thrown default must not take the session down.
     });
-  }
-
-  private prepareResume(): void {
-    const prepare = this.opts.prepareResume;
-    if (prepare === undefined) return;
-    const run = { phase: 'checking' as const, id: randomUUID(), abort: new AbortController() };
-    this.resumeRun = run;
-    this.log.push({ type: 'session.settings', resume: t('chat.claude.checkingConversation') });
-    void (async () => {
-      try {
-        const plan = await prepare(run.abort.signal);
-        if (this.resumeRun !== run || this.closed) return;
-        this.opts.onSessionPlan?.(plan);
-        if (plan.kind === 'fresh' && this.log.events.some((event) => event.type === 'message.user')) {
-          const threadId = this.opts.resume ?? this.id;
-          if (!this.log.events.some((event) => event.type === 'session.boundary' && event.threadId === threadId)) {
-            this.log.push({ type: 'session.boundary', threadId, message: this.inbox.length > 0 ? t('chat.claude.cannotContinueAfterPrompt') : t('chat.claude.cannotContinue') });
-          }
-        }
-        this.launchPlan = plan;
-        this.resumeRun = { phase: 'ready', id: run.id };
-        this.log.push({ type: 'session.settings', resume: null });
-        this.open();
-      } catch (error) {
-        if ((this.resumeRun !== run && !(this.resumeRun.phase === 'ready' && this.resumeRun.id === run.id)) || this.closed) return;
-        this.resumeRun = { phase: 'unplanned' };
-        this.log.push({ type: 'session.settings', resume: null });
-        this.log.push({ type: 'session.error', message: String((error as Error)?.message ?? error), code: 'unknown' });
-        this.opts.onError?.('unknown', null);
-        settleUndelivered(this.log, this.undelivered, 'discarded');
-        const ended = this.log.turnTally();
-        if (ended !== undefined) {
-          this.log.push({ type: 'turn.ended', turnId: ended.turnId, stopReason: 'provider_error', isError: true });
-          this.opts.onTurnEnded?.({ ...ended, stopReason: 'provider_error', origin: this.turnOrigin });
-        }
-        this.inbox.length = 0;
-        forgetTurnState(this.log);
-        this.lifecycle.dispatch({ type: 'turn-abandoned' });
-        this.setStreaming(false);
-        this.emitState();
-      }
-    })();
-  }
-
-  private cancelResume(): boolean {
-    const run = this.resumeRun;
-    if (run.phase !== 'checking') return false;
-    this.resumeRun = { phase: 'cancelled' };
-    run.abort.abort();
-    this.inbox.length = 0;
-    this.log.push({ type: 'session.settings', resume: null });
-    return true;
   }
 
   private monitorConnectors(): void {
@@ -994,21 +928,11 @@ export class AgentSession {
   }
 
   async interrupt(): Promise<void> {
-    const preparing = this.cancelResume();
     this.lifecycle.dispatch({ type: 'interrupt' });
     this.stopLatch = STOP_LATCH_BUDGET;
     this.settleAll();
     // Already in the CLI child; the latch is what stops it running.
     settleUndelivered(this.log, this.undelivered, 'discarded');
-    if (preparing) {
-      const ended = this.log.turnTally();
-      if (ended !== undefined) {
-        this.log.push({ type: 'turn.ended', turnId: ended.turnId, stopReason: 'interrupted' });
-        this.opts.onTurnEnded?.({ ...ended, stopReason: 'interrupted', origin: this.turnOrigin });
-      }
-      forgetTurnState(this.log);
-      this.lifecycle.dispatch({ type: 'preparation-cancelled' });
-    }
     try {
       await this.q?.interrupt();
     } catch {
@@ -1019,7 +943,6 @@ export class AgentSession {
 
   async close(): Promise<void> {
     if (this.closed) return;
-    this.cancelResume();
     this.lifecycle.dispatch({ type: 'close' });
     this.connectors?.close();
     this.connectorSignIn?.close();
@@ -1075,9 +998,8 @@ export class AgentSession {
     }), project.instructions].filter(Boolean).join('\n\n');
     const allowRules = [...this.allowRules];
     // The CLI refuses a second spawn under a chosen id; a re-spawn resumes it (ONL-2196).
-    const resume = this.launchPlan.kind === 'resume' ? this.launchPlan.sessionId : undefined;
-    const sessionId = this.launchPlan.sessionId;
-    if (sessionId !== undefined) this.launchPlan = { kind: 'resume', sessionId };
+    const resume = this.opts.resume ?? this.spawnedSessionId;
+    this.spawnedSessionId = resume ?? this.opts.sessionId;
     this.q = (this.opts.query ?? query)({
       prompt: this.prompts(),
       options: {
@@ -1090,7 +1012,7 @@ export class AgentSession {
         ...(resume === undefined
           ? {
               model: this.model ?? DEFAULT_MODEL,
-              ...(sessionId === undefined ? {} : { sessionId }),
+              ...(this.opts.sessionId === undefined ? {} : { sessionId: this.opts.sessionId }),
             }
           : { resume, model: this.model ?? 'default' }),
         // Required for token-level deltas.

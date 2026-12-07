@@ -602,8 +602,8 @@ export function handleSdkMessage(
           raw: msg,
         });
       } else if (msg.subtype === 'status') {
-        if (opts.interrupted !== true && (msg.status === 'compacting' || msg.status === 'requesting' || msg.status === null)) {
-          log.push({ type: 'turn.status', turnId: log.turnId, status: msg.status === 'compacting' ? 'compacting' : 'requesting' });
+        if (opts.interrupted !== true && (msg.status === 'compacting' || msg.status === 'requesting')) {
+          log.push({ type: 'turn.status', turnId: log.turnId, status: msg.status });
         }
       } else if (msg.subtype === 'permission_denied') {
         // A denial that never reached `canUseTool` — a deny rule, the auto-mode

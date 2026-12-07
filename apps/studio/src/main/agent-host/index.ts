@@ -1,5 +1,4 @@
 import { appendFileSync, existsSync } from 'node:fs';
-import { randomUUID } from 'node:crypto';
 import { wslProject } from '../env/wsl.js';
 import { checkWslTools } from '../env/wsl-tools.js';
 import { createArtifactAccess } from '../artifacts/access.js';
@@ -174,9 +173,7 @@ import {
   planSession,
   rememberSession,
   storedAppServerThread,
-  storedClaudeSession,
   storedHarness,
-  type ClaudeSessionPlan,
   type SessionHarness,
 } from './sessions.js';
 import {
@@ -1051,7 +1048,7 @@ export class AgentHost {
     await this.lifecycle.run(key, async () => {
       const session = this.sessions.get(cwd);
       if (session === undefined) return;
-      // Archived undebounced and before anything clears: a kill after this point keeps the chat (ONL-2198).
+      // Archived undebounced and before anything clears: a kill after this point keeps the chat, and `startSession` clears the transcript (ONL-2198).
       archiveChat(cwd, session.harness, { sessionId: session.id, events: session.events });
       this.frameQuotes.forget(cwd);
       this.superseded.add(session);
@@ -1064,7 +1061,6 @@ export class AgentHost {
         forgetSession(cwd, harness);
       }
       await this.stopSession(cwd, 'replaced');
-      if (session.harness === 'claude') clearTranscript(cwd, 'claude');
       await this.startSession(cwd);
       // Reported after the work: `startSession` has several silent refusals.
       started = this.sessions.get(cwd) !== undefined;
@@ -1099,7 +1095,6 @@ export class AgentHost {
         forgetSession(cwd, stored);
       }
       await this.stopSession(cwd, 'replaced');
-      if (harness === 'claude') clearTranscript(cwd, 'claude');
       setProjectHarness(cwd, harness);
       await this.startSession(cwd);
       started = this.sessions.get(cwd) !== undefined;
@@ -1445,10 +1440,7 @@ export class AgentHost {
     await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
 
     // A resume restores the conversation into the model only; the transcript is ours (ONL-1913).
-    const savedSession = harness === 'claude' ? storedClaudeSession(cwd) : undefined;
-    const plan = harness === 'appserver' ? ({ kind: 'appserver' } as const)
-      : savedSession === undefined ? { kind: 'fresh' as const, sessionId: randomUUID() }
-      : { kind: 'resume' as const, sessionId: savedSession };
+    const plan = harness === 'appserver' ? ({ kind: 'appserver' } as const) : await planSession(cwd);
     await holdStartForProof(cwd);
     // The tab may have closed while this planned (ONL-2264).
     if (!this.isWanted(cwd)) return;
@@ -1472,9 +1464,15 @@ export class AgentHost {
     const held = usableAllowRules(preference.allowRules);
     const allowRules = held.length === 0 ? {} : { allowRules: held };
 
-    const restored = plan.kind !== 'appserver' ? await restoredTranscript(cwd, 'claude') : [];
+    // A transcript beside a fresh session shows a conversation the agent has no memory of (ONL-1913).
+    const restored = plan.kind === 'resume' ? await restoredTranscript(cwd, 'claude') : [];
     // The read left this thread, so the Tab may have closed while it ran (ONL-2264).
     if (!this.isWanted(cwd)) return;
+    if (plan.kind === 'fresh') {
+      clearTranscript(cwd, 'claude');
+      // GC, not a workspace-wide delete: the other runtime's drawer may reference blobs here (ONL-2124).
+      scheduleGc();
+    }
 
     // `welcome()` is skipped on a restore; the briefing is not.
     const names: WelcomeProject = {
@@ -1841,10 +1839,6 @@ export class AgentHost {
       ...(plan.kind === 'resume'
         ? { resume: plan.sessionId }
         : { sessionId: plan.sessionId }),
-      ...(plan.kind === 'resume' || restored.length > 0 ? {
-        prepareResume: (signal: AbortSignal) => planSession(cwd, { signal }),
-        onSessionPlan: (selected: ClaudeSessionPlan) => rememberSession(cwd, selected.sessionId, model),
-      } : {}),
       keepRaw: this.isDev,
       ...streamQuery(),
       onEvent,
@@ -1907,7 +1901,7 @@ export class AgentHost {
     );
 
     // Before the spawn: a crash during it still leaves the session findable next launch.
-    if (plan.kind === 'fresh' && restored.length === 0) rememberSession(cwd, plan.sessionId, model);
+    rememberSession(cwd, plan.sessionId, model);
 
     // Identity first: `seq` restarts per session and the renderer resets its high-water mark on identity change.
     this.emitSession({ sessionId: session.id, cwd: session.cwd });

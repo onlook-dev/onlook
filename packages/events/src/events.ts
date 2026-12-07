@@ -245,7 +245,6 @@ export type StudioEvent =
   /** Fields are optional and the reducer merges; model and effort ride together because effort is downgraded per model. */
   | (EventBase & {
       type: 'session.settings';
-      resume?: string | null;
       connectors?: import('./connectors.js').ConnectorInventory | null;
       skills?: import('./attachments.js').AgentSkill[];
       skillsUnavailable?: boolean;
@@ -763,7 +762,6 @@ export const STALL_NOTICE_MS = 25_000;
 
 /** No cumulative cost: a resumed session's `total_cost_usd` restarts. */
 export interface SessionState {
-  resume?: string;
   connectors?: import('./connectors.js').ConnectorInventory;
   interrupted?: boolean;
   sessionId?: string;

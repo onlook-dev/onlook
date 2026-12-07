@@ -810,10 +810,10 @@ export function ChatPanel({
                       )}
                     </Text>
                   ) : (
-                    <VStack gap={1}>
-                      {isTurnPending ? <Text data-testid="chat-turn-status" type="supporting" size="sm" color="secondary">{state.turnProgress?.phase === 'compacting' ? strings.turnCompacting : strings.turnRequesting}</Text> : null}
+                    <HStack gap={2}>
                       <ResponseDuration startedAt={turn.baseAt} strings={strings} />
-                    </VStack>
+                      {isTurnPending ? <Text data-testid="chat-turn-status" type="supporting" size="sm" color="disabled" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{state.turnProgress?.phase === 'compacting' ? strings.turnCompacting : strings.turnRequesting}</Text> : null}
+                    </HStack>
                   )}
                 </ChatMessageBubble>
               </ChatMessage>
@@ -959,11 +959,6 @@ export function ChatPanel({
             />
           </VStack>
         ) : null}
-        {state.resume === undefined ? null : (
-          <HStack role="status" data-testid="chat-resume-status" style={{ paddingInline: 'var(--spacing-3)', paddingBlock: 'var(--spacing-2)' }}>
-            <Text type="supporting" size="sm" color="secondary">{state.resume}</Text>
-          </HStack>
-        )}
         {composerSlots.aboveComposer ? (
           <HStack className="chat-above-composer" style={{ paddingInline: 'var(--spacing-3)', paddingBlockStart: 'var(--spacing-3)', paddingBlockEnd: 'var(--spacing-1)' }}>
             {typeof composerSlots.aboveComposer === 'function' ? composerSlots.aboveComposer({ isComposerHeld, isQuestionOpen }) : composerSlots.aboveComposer}
@@ -974,9 +969,10 @@ export function ChatPanel({
         ) : null}
         <div data-testid="chat-composer-box" style={{ position: 'relative' }}>
         <ComposerSlot render={composerValueSlot} value={composerValue} synchronize={synchronizeRecall}>{(composerValue) => {
-          const isResume = state.interrupted === true && !state.isStreaming && !hasComposerPayload && composerValue.trim() === '' && onResume !== undefined;
-          const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || canSubmitComposer(isConnected, composerValue, hasComposerPayload));
-          const action = state.isStreaming && composerValue.trim() === '' && !hasComposerPayload ? 'stop' : isResume ? 'resume' : 'send';
+          const hasDraft = canSubmitComposer(true, composerValue, hasComposerPayload);
+          const isResume = state.interrupted === true && !state.isStreaming && !hasDraft && onResume !== undefined;
+          const canSend = !isComposerRestoring && !isAgentSwitching && isConnected && (isResume || hasDraft);
+          const action = state.isStreaming && !hasDraft ? 'stop' : isResume ? 'resume' : 'send';
           return (
         <ChatComposer
           {...(composerRootRef ? { ref: composerRootRef } : {})}

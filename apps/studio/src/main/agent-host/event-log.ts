@@ -161,8 +161,8 @@ function replayable(row: StudioEvent): StudioEvent {
     const { untilTurnEnd: _live, ...settled } = row;
     return settled;
   }
-  if (row.type !== 'session.settings') return row;
-  const { models: _catalog, resume: _resume, ...rest } = row;
+  if (row.type !== 'session.settings' || row.models === undefined) return row;
+  const { models: _catalog, ...rest } = row;
   return rest;
 }
 
