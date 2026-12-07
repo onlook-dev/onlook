@@ -50,7 +50,7 @@ export function Preview({ state, onAction }: PreviewProps): React.JSX.Element {
             autoComplete="off"
             onFocus={event => { setAddress({ phase: 'editing', draft: state.url }); event.currentTarget.select(); }}
             onChange={event => { event.currentTarget.setCustomValidity(''); setAddress({ phase: 'editing', draft: event.currentTarget.value }); }}
-            onBlur={() => setAddress({ phase: 'resting' })}
+            onBlur={event => { event.currentTarget.setCustomValidity(''); setAddress({ phase: 'resting' }); }}
             onKeyDown={event => { if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.setCustomValidity(''); event.currentTarget.blur(); setAddress({ phase: 'resting' }); } }}
           />
         </form>

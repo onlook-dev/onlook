@@ -44,7 +44,11 @@ class PreviewViews implements PreviewSurface {
       if (previewUrl(target) === undefined) event.preventDefault();
     };
     this.page.webContents.on('will-navigate', gate);
-    this.page.webContents.on('will-redirect', (event, target, _inPlace, mainFrame) => { if (mainFrame) gate(event, target); });
+    this.page.webContents.on('will-redirect', (event, target, _inPlace, mainFrame) => {
+      if (!mainFrame) return;
+      gate(event, target);
+      if (previewUrl(target) !== undefined) this.update({ url: target });
+    });
     this.page.webContents.setWindowOpenHandler(({ url: target }) => {
       if (previewUrl(target) !== undefined) this.navigate(target);
       return { action: 'deny' };
@@ -64,6 +68,7 @@ class PreviewViews implements PreviewSurface {
       if (mainFrame && code !== -3 && target === this.snapshot.url && this.navigation.finish(this.operation, 'failed')) this.update({ phase: 'failed' });
     });
     this.page.webContents.on('render-process-gone', () => {
+      this.operation = this.navigation.begin();
       if (this.navigation.finish(this.operation, 'failed')) this.update({ phase: 'failed' });
     });
     this.toolbar.webContents.on('did-finish-load', () => this.publish());

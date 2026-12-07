@@ -55,3 +55,17 @@ it('shows a recoverable error and offers return to tab in a detached window', as
   await act(async () => { container!.querySelector<HTMLButtonElement>('[data-testid="preview-transfer"]')!.click(); });
   expect(actions).toEqual([{ kind: 'attach' }]);
 });
+
+it('clears an invalid address on blur so the restored address can be submitted', async () => {
+  const { actions, input, form } = await mount();
+  await act(async () => { input.focus(); });
+  input.value = 'file:///tmp/page.html';
+  await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(input.validationMessage).not.toBe('');
+  expect(actions).toEqual([]);
+  await act(async () => { input.blur(); });
+  expect(input.validationMessage).toBe('');
+  expect(input.value).toBe(STATE.url);
+  await act(async () => { input.focus(); form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+  expect(actions).toEqual([{ kind: 'navigate', url: STATE.url }]);
+});

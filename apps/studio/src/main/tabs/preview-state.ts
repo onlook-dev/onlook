@@ -174,7 +174,7 @@ export class PreviewNavigation {
   }
 
   finish(operation: number, phase: 'ready' | 'failed'): boolean {
-    if (this.phase === 'closed' || operation !== this.operation) return false;
+    if (this.phase !== 'loading' || operation !== this.operation) return false;
     this.phase = phase;
     return true;
   }

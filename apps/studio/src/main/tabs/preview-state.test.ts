@@ -124,6 +124,10 @@ describe('Preview navigation ownership', () => {
     expect(navigation.finish(first, 'ready')).toBe(false);
     expect(navigation.finish(first, 'failed')).toBe(false);
     expect(navigation.finish(second, 'ready')).toBe(true);
+    expect(navigation.finish(second, 'failed')).toBe(false);
+    const failed = navigation.begin();
+    expect(navigation.finish(failed, 'failed')).toBe(true);
+    expect(navigation.finish(failed, 'ready')).toBe(false);
   });
 
   it('cancels a navigation mid-flight and never accepts a result after close', () => {
