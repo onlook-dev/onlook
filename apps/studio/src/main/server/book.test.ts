@@ -417,7 +417,7 @@ describe('portHeldByOtherProject', () => {
     } finally { await service.dispose(); resetProjectSetupForTesting(); }
   });
 
-  it.each([false, true])('ignores a saved localhost:8080 preview for server 3000 when its project is live: %s', async (running) => {
+  for (const running of [false, true]) it(`ignores a saved localhost:8080 preview for server 3000 when its project is live: ${String(running)}`, async () => {
     const { root, worktree } = useOwnWorkspaceRoot(`saved-loopback-${running}`);
     const other = join(root, 'repo', 'other');
     mkdirSync(other, { recursive: true });
@@ -487,7 +487,7 @@ describe('portHeldByOtherProject', () => {
     });
   }
 
-  it.each([false, true])('the first live named claimant wins independently of saved/book order, reverse: %s', async (reverse) => {
+  for (const reverse of [false, true]) it(`the first live named claimant wins independently of saved/book order, reverse: ${String(reverse)}`, async () => {
     const { root, worktree } = useOwnWorkspaceRoot(`first-live-${reverse}`);
     const other = join(root, 'repo', 'other');
     mkdirSync(other, { recursive: true });
