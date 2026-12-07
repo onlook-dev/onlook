@@ -1,5 +1,6 @@
 import { stubImageDecoder } from '../testing/dom.js';
 import { describe, expect, it, mock } from 'bun:test';
+import { useServerStore } from '../server/store.js';
 import { act, useState, type ReactElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as chatUi from '@studio/chat-ui';
@@ -159,6 +160,43 @@ async function mountSwitchDraft() {
 }
 
 describe('ChatRegion', () => {
+  it('routes only loopback and this project’s matching previews to the canvas, using the latest book', async () => {
+    const fixture = await mountSwitchDraft();
+    const beforeServers = useServerStore.getState();
+    const beforeOpen = window.open;
+    const external = mock<typeof window.open>(() => null);
+    const local = mock(() => {});
+    try {
+      window.open = external;
+      await act(async () => { fixture.useCanvasStore.setState({ openLocalLink: local }); });
+      useServerStore.setState({ entries: [] });
+      const unclaimed = ['https://unclaimed.localhost/menu', 'https://unclaimed.example.test/menu'];
+      for (const href of unclaimed) panel!.onLinkClick!(href);
+      expect(external.mock.calls.map(([href]) => href)).toEqual(unclaimed);
+      expect(local).not.toHaveBeenCalled();
+      for (const href of ['http://localhost/menu', 'https://127.0.0.1/', 'http://[::1]:3000/', 'http://0.0.0.0:3000/']) panel!.onLinkClick!(href);
+      expect(local).toHaveBeenCalledTimes(4);
+      useServerStore.setState({ entries: [{
+        entryId: 'server', folderName: 'app', ownership: 'studio-started', status: 'running', everMeasuredLive: true,
+        ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'live', everLive: true,
+          preview: { kind: 'manual', port: 3000, url: 'https://preview.example.test/' } }],
+      }] });
+      panel!.onLinkClick!('https://preview.example.test/menu?mode=dark');
+      expect(local).toHaveBeenLastCalledWith('https://preview.example.test/menu?mode=dark');
+      useServerStore.setState({ entries: [] });
+      panel!.onLinkClick!('https://preview.example.test/menu');
+      expect(external).toHaveBeenLastCalledWith('https://preview.example.test/menu', '_blank', 'noopener,noreferrer');
+      panel!.onLinkClick!('file://localhost/private');
+      panel!.onLinkClick!('javascript:alert(1)');
+      expect(local).toHaveBeenCalledTimes(5);
+      expect(external).toHaveBeenCalledTimes(3);
+    } finally {
+      window.open = beforeOpen;
+      useServerStore.setState(beforeServers);
+      await fixture.unmount();
+    }
+  });
+
   it.each(['command-first', 'announcement-first'] as const)('keeps the latest manual draft unsent across a switch: %s', async (order) => {
     const fixture = await mountSwitchDraft();
     const { container, acceptance, command, send, source, destination, useCanvasStore } = fixture;

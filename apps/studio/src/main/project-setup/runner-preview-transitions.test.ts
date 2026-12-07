@@ -79,7 +79,7 @@ describe('setup preview claim transitions', () => {
         const result = await service.run(project, { action: 'start' });
         expect(result.ok).toBe(true);
         const claim: PreviewClaim = { kind: 'manual', port: 49001, url: manual.previewUrl };
-        expect(result.snapshot.previews).toEqual({ manual: claim });
+        expect(result.snapshot.previews).toEqual({ manual: claim, web: { kind: 'conflict', port: 49000, url: 'https://web.localhost/', heldBy: 'manual' } });
         expect(service.read(project).previews).toEqual(result.snapshot.previews);
         expect(service.resolvePreview(project, 49001, join(project, 'manual'))).toEqual(claim);
         expect(service.resolvePreview(project, 49000, join(project, 'web'))).toEqual({ kind: 'port', port: 49000 });
@@ -107,12 +107,13 @@ describe('setup preview claim transitions', () => {
         const first = servers[0]!;
         const second = servers[1]!;
         const claim: PreviewClaim = { kind: 'detected', port: first.port, url: 'https://web.localhost/' };
-        expect(result.snapshot.previews).toEqual({ [first.id]: claim });
+        const previews = { [first.id]: claim, [second.id]: { kind: 'conflict' as const, port: second.port, url: 'https://web.localhost/', heldBy: first.id } };
+        expect(result.snapshot.previews).toEqual(previews);
         expect(service.read(project).previews).toEqual(result.snapshot.previews);
         expect(service.resolvePreview(project, first.port, join(project, first.cwd))).toEqual(claim);
         expect(service.resolvePreview(project, second.port, join(project, second.cwd))).toEqual({ kind: 'port', port: second.port });
         service.refreshPreviews(project);
-        expect(service.read(project).previews).toEqual({ [first.id]: claim });
+        expect(service.read(project).previews).toEqual(previews);
         expect(service.resolvePreview(project, first.port, join(project, first.cwd))).toEqual(claim);
         expect(service.resolvePreview(project, second.port, join(project, second.cwd))).toEqual({ kind: 'port', port: second.port });
       } finally { await service.dispose(); }

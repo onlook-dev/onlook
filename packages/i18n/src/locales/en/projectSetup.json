@@ -25,6 +25,8 @@
   "projectSetup.preview.saved": "Preview URL saved",
   "projectSetup.preview.invalid": "Enter a full http:// or https:// URL without a username or password.",
   "projectSetup.preview.conflict": "That preview address is already in use. Choose a different URL.",
+  "projectSetup.preview.runningConflict": "Another running project is using this address. Save or start again when it stops.",
+  "projectSetup.preview.serverConflict": "Another server is using this address. Save or start again when it stops.",
   "projectSetup.preview.changed": "Setup changed. Review the Preview URL and save again.",
   "projectSetup.preview.unavailable": "The Preview URL could not be saved. Try again.",
   "projectSetup.portMoved": "Port {from} was in use, so your app and Frames now use port {to}.",

@@ -40,8 +40,8 @@ it.each(['https://preview.example.test/design', 'https://app.localhost/design'])
   const owner = { id: 70_017 } as Electron.WebContents;
   const guest = { id: 70_018, hostWebContents: owner, isDestroyed: () => false } as Electron.WebContents;
   const workspace = spyOn(views, 'workspaceOf').mockReturnValue(cwd);
-  const ownsPage = spyOn(serverBook, 'projectOwnsPage').mockImplementation((_cwd, url) => localPort(url) !== null || urlOrigin(url) === urlOrigin(claimedUrl));
-  const crossProject = spyOn(serverBook, 'portHeldByOtherProject').mockReturnValue(true);
+  const claimsPage = spyOn(serverBook, 'projectClaimsPage').mockImplementation((_cwd, url) => localPort(url) !== null || urlOrigin(url) === urlOrigin(claimedUrl));
+  const crossProject = spyOn(serverBook, 'portHeldByOtherProject').mockImplementation(() => { throw new Error('External requests must not scan foreign projects'); });
   let beforeRequest: Parameters<Electron.WebRequest['onBeforeRequest']>[0];
   const session = { webRequest: { onBeforeRequest: (_filter: unknown, listener: typeof beforeRequest) => { beforeRequest = listener; } } } as unknown as Electron.Session;
   installFrameRequestGuard(session, id => id === guest.id ? guest : undefined, (contents, url) => frameBindings.allowsNavigation(contents, url));
@@ -55,20 +55,17 @@ it.each(['https://preview.example.test/design', 'https://app.localhost/design'])
       expect(request(url)).toEqual({});
       expect(request(url, 99)).toEqual({});
     }
-    expect(crossProject).toHaveBeenCalledTimes(0);
+    crossProject.mockReturnValue(true);
     for (const url of [claimedUrl, 'http://localhost:4700/menu', 'https://127.0.0.1/', 'http://[::1]:4700/', 'http://0.0.0.0:4700/']) {
       expect(request(url)).toEqual({ cancel: true });
-      expect(crossProject).toHaveBeenLastCalledWith(cwd, url);
     }
-    expect(crossProject).toHaveBeenCalledTimes(5);
     crossProject.mockReturnValue(false);
     expect(request(claimedUrl)).toEqual({ cancel: false });
     expect(request('http://localhost:4700/menu')).toEqual({ cancel: false });
-    expect(crossProject).toHaveBeenCalledTimes(7);
   } finally {
     frameBindings.forget(owner);
     crossProject.mockRestore();
-    ownsPage.mockRestore();
+    claimsPage.mockRestore();
     workspace.mockRestore();
   }
 });

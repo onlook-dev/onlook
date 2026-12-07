@@ -44,8 +44,8 @@ describe('mounted canvas server-book subscription', () => {
   beforeEach(() => {
     serverState = useServerStore.getState();
     canvasState = useCanvasStore.getState();
-    useServerStore.setState({ entries: [], blockedPorts: undefined, pending: false, starterSpawning: false, stopPressed: false });
-    useCanvasStore.setState({ serverEntries: [], blockedServerPorts: undefined });
+    useServerStore.setState({ entries: [], blockedPorts: undefined, blockedPreviewOrigins: undefined, pending: false, starterSpawning: false, stopPressed: false });
+    useCanvasStore.setState({ serverEntries: [], blockedServerPorts: undefined, blockedPreviewOrigins: undefined });
     followed = [];
     container = document.createElement('div');
     document.body.appendChild(container);
@@ -74,18 +74,21 @@ describe('mounted canvas server-book subscription', () => {
   }
 
   it('carries foreign ownership without a local entry and clears an omitted projection', async () => {
-    useServerStore.getState().apply({ entries: [], pending: false, blockedPorts: [3000] });
+    useServerStore.getState().apply({ entries: [], pending: false, blockedPorts: [3000], blockedPreviewOrigins: ['https://preview.example.test'] });
     await mount();
     expect(useCanvasStore.getState().serverEntries).toEqual([]);
     expect(useCanvasStore.getState().blockedServerPorts).toEqual([3000]);
+    expect(useCanvasStore.getState().blockedPreviewOrigins).toEqual(['https://preview.example.test']);
 
     await act(async () => {
-      useServerStore.getState().apply({ entries: [], pending: false, blockedPorts: [3000, 4000] });
+      useServerStore.getState().apply({ entries: [], pending: false, blockedPorts: [3000, 4000], blockedPreviewOrigins: ['https://other.localhost'] });
     });
     expect(useCanvasStore.getState().blockedServerPorts).toEqual([3000, 4000]);
+    expect(useCanvasStore.getState().blockedPreviewOrigins).toEqual(['https://other.localhost']);
 
     await publish([]);
     expect(useCanvasStore.getState().blockedServerPorts).toBeUndefined();
+    expect(useCanvasStore.getState().blockedPreviewOrigins).toBeUndefined();
     expect(followed).toEqual([]);
   });
 

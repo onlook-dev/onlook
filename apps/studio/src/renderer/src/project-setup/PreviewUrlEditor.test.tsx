@@ -214,3 +214,29 @@ test('does not tag a manual or numeric-port claim as detected', async () => {
     expect(container!.querySelector('[data-testid="project-setup-preview-detected-web"]')).toBeNull();
   }
 });
+
+for (const heldBy of ['another-project', 'api-server']) for (const manual of [false, true]) test(`shows a conflicted URL without exposing ${heldBy} until the next snapshot resolves it (manual: ${String(manual)})`, async () => {
+  const snapshot = setupSnapshot();
+  const url = 'https://preview.example.test/design?mode=dark';
+  if (manual) snapshot.saved!.definition.servers[0]!.previewUrl = url;
+  snapshot.previews = { web: { kind: 'conflict', port: 3000, url, heldBy } };
+  useProjectSetupStore.setState({ read: { kind: 'ready', snapshot }, ask: 'idle' });
+  await mount(<ProjectSetupSection />);
+  const conflict = () => container!.querySelector('[data-testid="project-setup-preview-conflict-web"]');
+  expect(conflict()?.textContent).toContain(url);
+  const note = t(heldBy === 'another-project' ? 'projectSetup.preview.runningConflict' : 'projectSetup.preview.serverConflict');
+  expect(conflict()?.textContent).toContain(note);
+  expect(conflict()?.textContent).not.toContain(heldBy);
+  expect(field().value).toBe(manual ? url : '');
+  expect(container!.querySelector('[data-testid="project-setup-preview-detected-web"]')).toBeNull();
+  await edit('https://draft.example.test/');
+  expect(conflict()).not.toBeNull();
+  await act(async () => {
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: {
+      ...snapshot, previews: { web: { kind: manual ? 'manual' : 'detected', port: 3000, url } },
+    } } });
+  });
+  expect(conflict()).toBeNull();
+  expect(container!.textContent).not.toContain(note);
+  expect(field().value).toBe('https://draft.example.test/');
+});

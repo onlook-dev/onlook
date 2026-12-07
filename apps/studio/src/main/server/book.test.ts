@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import type { PreviewClaim, ServerPortMeasurement } from '@studio/events';
@@ -7,6 +7,8 @@ import { createSetupState } from '../project-setup/state.js';
 import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import {
+  blockedPreviewOrigins,
+  blockedServerPorts,
   createServerEntry,
   discriminatePortReport,
   entryForFolder,
@@ -16,6 +18,7 @@ import {
   moveServerEntryPort,
   portHeldByOtherProject,
   previewHeldByOtherProject,
+  projectClaimsPage,
   projectOwnsPage,
   portMeasurementInvalidator,
   recordPortMeasurement,
@@ -42,9 +45,9 @@ function useOwnWorkspaceRoot(name: string): { root: string; worktree: string; fo
 
 describe('the server book — recording, proven first', () => {
   for (const [admission, conflict] of [
-    ['create', true], ['create', false], ['extend', true], ['extend', false], ['move', true], ['move', false],
+    ['create', true], ['create', false], ['extend', true], ['extend', false], ['move', true], ['move', false], ['live', true], ['live', false],
   ] as const) {
-    it(`${admission} admits a pre-saved manual preview only when its origin is available, conflict ${conflict}`, async () => {
+    it(`${admission} retains the server and falls back from a contested manual preview, conflict ${conflict}`, async () => {
       const { root, worktree } = useOwnWorkspaceRoot(`manual-origin-admission-${admission}-${conflict}`);
       const owner = join(root, 'repo', 'owner');
       mkdirSync(owner, { recursive: true });
@@ -67,45 +70,45 @@ describe('the server book — recording, proven first', () => {
         expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(preview);
         expect(serverBookEntries(owner)).toEqual([]);
         expect(serverBookEntries(worktree)).toEqual([]);
-        expect(projectOwnsPage(owner, page)).toBe(false);
-        expect(projectOwnsPage(worktree, page)).toBe(false);
+        expect(projectOwnsPage(owner, page)).toBe(conflict);
+        expect(projectOwnsPage(worktree, page)).toBe(true);
+        expect(portHeldByOtherProject(worktree, page)).toBe(false);
 
-        createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+        const existing = admission === 'live' ? createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' })
+          : admission === 'create' ? undefined : createServerEntry(worktree, { folder: worktree, port: 49002, ownership: 'agent-started' });
+        const ownerEntry = createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+        recordPortMeasurement(owner, ownerEntry.id, 49001, 'live');
         const ownerBefore = serverBookEntries(owner);
         expect(ownerBefore).toHaveLength(1);
         expect(ownerBefore[0]!.ports[0]!.preview).toEqual({ kind: 'manual', port: 49001, url: 'https://shared.localhost/' });
         expect(projectOwnsPage(owner, 'https://shared.localhost/next')).toBe(true);
-        const existing = admission === 'create' ? undefined : createServerEntry(worktree, { folder: worktree, port: 49002, ownership: 'agent-started' });
-        const before = serverBookEntries(worktree);
         const admit = () => {
           if (admission === 'create') {
             createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
           } else if (admission === 'extend') {
             extendServerEntry(worktree, existing!.id, 49000);
+          } else if (admission === 'live') {
+            recordPortMeasurement(worktree, existing!.id, 49000, 'live');
           } else {
             moveServerEntryPort(worktree, existing!.id, { from: 49002, to: 49000 });
           }
         };
 
-        if (conflict) {
-          expect(admit).toThrow(t('projectSetup.preview.conflict'));
-          expect(serverBookEntries(worktree)).toEqual(before);
-          expect(service.read(worktree).previews).toBeUndefined();
-          expect(service.resolvePreview(worktree, 49000, worktree)).toEqual({ kind: 'port', port: 49000 });
-        } else {
-          expect(admit).not.toThrow();
-          const entries = serverBookEntries(worktree);
-          expect(entries).toHaveLength(1);
-          if (existing) expect(entries[0]!.id).toBe(existing.id);
-          expect(entries[0]!.ports).toEqual((admission === 'extend' ? [49002, 49000] : [49000]).map((port) => ({
-            port, measured: 'unverified', everLive: false,
-            preview: port === 49000 ? preview : { kind: 'port', port },
-          })));
-          expect(service.read(worktree).previews).toEqual({ web: preview });
-          expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(preview);
-        }
+        expect(admit).not.toThrow();
+        const expected: PreviewClaim = conflict ? { kind: 'port', port: 49000 } : preview;
+        const entries = serverBookEntries(worktree);
+        expect(entries).toHaveLength(1);
+        if (existing) expect(entries[0]!.id).toBe(existing.id);
+        expect(entries[0]!.ports).toEqual((admission === 'extend' ? [49002, 49000] : [49000]).map((port) => ({
+          port, measured: admission === 'live' ? 'live' : 'unverified', everLive: admission === 'live',
+          preview: port === 49000 ? expected : { kind: 'port', port },
+        })));
+        expect(service.read(worktree).previews).toEqual({ web: conflict ? { kind: 'conflict', port: 49000, url: previewUrl, heldBy: 'another-project' } : preview });
+        expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(expected);
         expect(service.read(worktree).saved).toEqual(saved.snapshot.saved);
+        expect(projectClaimsPage(worktree, page)).toBe(true);
         expect(projectOwnsPage(worktree, page)).toBe(!conflict);
+        expect(portHeldByOtherProject(worktree, page)).toBe(conflict);
         expect(serverBookEntries(owner)).toEqual(ownerBefore);
         expect(projectOwnsPage(owner, 'https://shared.localhost/next')).toBe(true);
       } finally {
@@ -150,33 +153,41 @@ describe('the server book — recording, proven first', () => {
         expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(detected);
         expect(serverBookEntries(owner)).toEqual([]);
         expect(serverBookEntries(worktree)).toEqual([]);
-        expect(projectOwnsPage(owner, page)).toBe(false);
-        expect(projectOwnsPage(worktree, page)).toBe(false);
-
-        createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
-        const ownerBefore = serverBookEntries(owner);
-        const existing = admission === 'create' ? undefined : createServerEntry(worktree, { folder: worktree, port: 49002, ownership: 'agent-started' });
         expect(projectOwnsPage(owner, page)).toBe(conflict);
-        expect(projectOwnsPage(worktree, page)).toBe(false);
+        expect(projectOwnsPage(worktree, page)).toBe(true);
+        expect(portHeldByOtherProject(worktree, page)).toBe(false);
+
+        const existing = admission === 'live' ? createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' })
+          : admission === 'create' ? undefined : createServerEntry(worktree, { folder: worktree, port: 49002, ownership: 'agent-started' });
+        const ownerEntry = createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+        recordPortMeasurement(owner, ownerEntry.id, 49001, 'live');
+        const ownerBefore = serverBookEntries(owner);
+        expect(projectOwnsPage(owner, page)).toBe(conflict);
+        expect(projectClaimsPage(worktree, page)).toBe(true);
+        expect(projectOwnsPage(worktree, page)).toBe(!conflict);
         if (admission === 'create') {
           createServerEntry(worktree, { folder: worktree, port: 49000, ownership: 'agent-started' });
         } else if (admission === 'extend') {
           extendServerEntry(worktree, existing!.id, 49000);
+        } else if (admission === 'live') {
+          recordPortMeasurement(worktree, existing!.id, 49000, 'live');
         } else {
           moveServerEntryPort(worktree, existing!.id, { from: 49002, to: 49000 });
         }
 
         const expected: PreviewClaim = conflict ? { kind: 'port', port: 49000 } : detected;
         expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(expected);
-        expect(service.read(worktree).previews).toEqual(conflict ? undefined : { web: detected });
+        expect(service.read(worktree).previews).toEqual({ web: conflict ? { kind: 'conflict', port: 49000, url: previewUrl, heldBy: 'another-project' } : detected });
         const entries = serverBookEntries(worktree);
         expect(entries).toHaveLength(1);
         if (existing) expect(entries[0]!.id).toBe(existing.id);
         expect(entries[0]!.ports).toEqual((admission === 'extend' ? [49002, 49000] : [49000]).map((port) => ({
-          port, measured: 'unverified', everLive: false,
+          port, measured: admission === 'live' ? 'live' : 'unverified', everLive: admission === 'live',
           preview: port === 49000 ? expected : { kind: 'port', port },
         })));
+        expect(projectClaimsPage(worktree, page)).toBe(true);
         expect(projectOwnsPage(worktree, page)).toBe(!conflict);
+        expect(portHeldByOtherProject(worktree, page)).toBe(conflict);
         service.refreshPreviews(worktree);
         expect(service.resolvePreview(worktree, 49000, worktree)).toEqual(expected);
         expect(serverBookEntries(worktree)).toEqual(entries);
@@ -203,7 +214,8 @@ describe('the server book — recording, proven first', () => {
     const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 49000 }] };
     try {
       expect(service.save(owner, { ...definition, servers: [{ id: 'owner', cwd: '.', start: 'node server.js', port: 49001, previewUrl: 'https://held.localhost/' }] }, null).ok).toBe(true);
-      createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+      const ownerEntry = createServerEntry(owner, { folder: owner, port: 49001, ownership: 'agent-started' });
+      recordPortMeasurement(owner, ownerEntry.id, 49001, 'live');
       const ownerBefore = serverBookEntries(owner);
       const saved = service.save(worktree, definition, null);
       expect(saved.ok).toBe(true);
@@ -244,6 +256,8 @@ describe('the server book — recording, proven first', () => {
     extendServerEntry(other, entry.id, 4311);
     createServerEntry(other, { folder: join(other, 'api'), port: 4312, ownership: 'agent-started' });
     createServerEntry(later, { folder: later, port: 5173, ownership: 'agent-started' });
+    recordPortMeasurement(other, entry.id, 4310, 'live');
+    recordPortMeasurement(other, entry.id, 4311, 'live');
     resetProjectSetupForTesting();
     initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined });
     const service = projectSetupService();
@@ -274,7 +288,7 @@ describe('the server book — recording, proven first', () => {
       expect(previewHeldByOtherProject(worktree, 'not a URL')).toBe(false);
       expect(resolvePreview).not.toHaveBeenCalled();
       expect(previewHeldByOtherProject(worktree, 'http://localhost:4310/')).toBe(false);
-      expect(resolvePreview.mock.calls).toEqual([[realpathSync(other), 4310, realpathSync(other)]]);
+      expect(resolvePreview).not.toHaveBeenCalled();
       resolvePreview.mockClear();
       expect(projectOwnsPage(worktree, 'http://localhost:9999/')).toBe(true);
       expect(resolvePreview).not.toHaveBeenCalled();
@@ -349,6 +363,203 @@ describe('the server book — recording, proven first', () => {
 });
 
 describe('portHeldByOtherProject', () => {
+  it('guards a retained conflicting name through port fallback and release but bypasses a name unknown to the project', async () => {
+    const { root, worktree } = useOwnWorkspaceRoot('conflict-page-eligibility');
+    const other = join(root, 'repo', 'other');
+    const external = join(root, 'repo', 'external');
+    mkdirSync(other, { recursive: true });
+    mkdirSync(external, { recursive: true });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined, previewBlocked: portHeldByOtherProject });
+    const service = projectSetupService();
+    const url = 'https://shared.localhost/design';
+    const definition = (port: number) => ({
+      prepare: '', install: { script: '', inputs: [], outputs: [] },
+      servers: [{ id: 'web', cwd: '.', start: 'node server.js', port, previewUrl: url }],
+    });
+    const allows = (cwd: string, page: string): boolean => !projectClaimsPage(cwd, page) || !portHeldByOtherProject(cwd, page);
+    try {
+      expect(service.save(worktree, definition(3000), null).ok).toBe(true);
+      expect(service.save(other, definition(3001), null).ok).toBe(true);
+      expect(serverBookEntries(worktree)).toEqual([]);
+      expect(projectOwnsPage(worktree, url)).toBe(true);
+      expect(projectOwnsPage(other, url)).toBe(true);
+      expect(portHeldByOtherProject(worktree, url)).toBe(false);
+      const owner = createServerEntry(other, { folder: other, port: 3001, ownership: 'agent-started' });
+      recordPortMeasurement(other, owner.id, 3001, 'live');
+      expect(projectClaimsPage(worktree, url)).toBe(true);
+      expect(projectOwnsPage(worktree, url)).toBe(false);
+      expect(allows(worktree, url)).toBe(false);
+      const own = createServerEntry(worktree, { folder: worktree, port: 3000, ownership: 'agent-started' });
+      expect(service.read(worktree).previews).toEqual({ web: { kind: 'conflict', port: 3000, url, heldBy: 'another-project' } });
+      expect(serverBookEntries(worktree)[0]!.ports[0]!.preview).toEqual({ kind: 'port', port: 3000 });
+      expect(projectClaimsPage(worktree, url)).toBe(true);
+      expect(projectOwnsPage(worktree, url)).toBe(false);
+      expect(allows(worktree, url)).toBe(false);
+      expect(portHeldByOtherProject(external, url)).toBe(true);
+      const resolvePreview = spyOn(service, 'resolvePreview');
+      try {
+        expect(projectClaimsPage(external, url)).toBe(false);
+        expect(projectOwnsPage(external, url)).toBe(false);
+        expect(allows(external, url)).toBe(true);
+        expect(resolvePreview).not.toHaveBeenCalled();
+      } finally { resolvePreview.mockRestore(); }
+      recordPortMeasurement(worktree, own.id, 3000, 'live');
+      expect(projectClaimsPage(worktree, url)).toBe(true);
+      expect(projectOwnsPage(worktree, url)).toBe(false);
+      expect(allows(worktree, url)).toBe(false);
+      recordPortMeasurement(other, owner.id, 3001, 'dead');
+      expect(projectClaimsPage(worktree, url)).toBe(true);
+      expect(projectOwnsPage(worktree, url)).toBe(true);
+      expect(allows(worktree, url)).toBe(true);
+      expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+      expect(service.resolvePreview(worktree, 3000)).toEqual({ kind: 'port', port: 3000 });
+    } finally { await service.dispose(); resetProjectSetupForTesting(); }
+  });
+
+  it.each([false, true])('ignores a saved localhost:8080 preview for server 3000 when its project is live: %s', async (running) => {
+    const { root, worktree } = useOwnWorkspaceRoot(`saved-loopback-${running}`);
+    const other = join(root, 'repo', 'other');
+    mkdirSync(other, { recursive: true });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined, previewBlocked: portHeldByOtherProject });
+    const service = projectSetupService();
+    try {
+      expect(service.save(other, {
+        prepare: '', install: { script: '', inputs: [], outputs: [] },
+        servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 3000, previewUrl: 'http://localhost:8080/design' }],
+      }, null).ok).toBe(true);
+      const saved = createServerEntry(other, { folder: other, port: 3000, ownership: 'agent-started' });
+      if (running) recordPortMeasurement(other, saved.id, 3000, 'live');
+      const own = createServerEntry(worktree, { folder: worktree, port: 8080, ownership: 'agent-started' });
+      recordPortMeasurement(worktree, own.id, 8080, 'live');
+      const resolvePreview = spyOn(service, 'resolvePreview');
+      try {
+        expect(portHeldByOtherProject(worktree, 'http://localhost:8080/next')).toBe(false);
+        expect(portHeldByOtherProject(worktree, 'http://localhost:3000/next')).toBe(running);
+        expect(portHeldByOtherProject(other, 'http://localhost:8080/next')).toBe(true);
+        expect(projectClaimsPage(other, 'http://localhost:8080/next')).toBe(true);
+        expect(projectOwnsPage(other, 'http://localhost:8080/next')).toBe(true);
+        expect(previewHeldByOtherProject(worktree, 'http://localhost:8080/next')).toBe(false);
+        expect(blockedServerPorts(realpathSync(worktree), serverBookEntries(worktree))).toEqual(running ? [3000] : undefined);
+        resolvePreview.mockClear();
+        expect(portHeldByOtherProject(worktree, 'http://localhost:8080/next')).toBe(false);
+        expect(resolvePreview).not.toHaveBeenCalled();
+        expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+      } finally { resolvePreview.mockRestore(); }
+    } finally { await service.dispose(); resetProjectSetupForTesting(); }
+  });
+
+  for (const release of ['dead', 'stranger', 'unverified', 'invalidate', 'remove', 'forget', 'reset'] as const) {
+    it(`only a current live named claim blocks and ${release} releases its origin`, async () => {
+      const { root, worktree } = useOwnWorkspaceRoot(`named-release-${release}`);
+      const other = join(root, 'repo', 'other');
+      mkdirSync(other, { recursive: true });
+      resetProjectSetupForTesting();
+      initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined, previewBlocked: portHeldByOtherProject });
+      const service = projectSetupService();
+      const url = 'https://shared.localhost/design?mode=dark';
+      try {
+        expect(service.save(other, {
+          prepare: '', install: { script: '', inputs: [], outputs: [] },
+          servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 3000, previewUrl: url }],
+        }, null).ok).toBe(true);
+        const entry = createServerEntry(other, { folder: other, port: 3000, ownership: 'agent-started' });
+        expect(portHeldByOtherProject(worktree, url)).toBe(false);
+        expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+        recordPortMeasurement(other, entry.id, 3000, 'live');
+        expect(portHeldByOtherProject(worktree, url)).toBe(true);
+        expect(blockedPreviewOrigins(realpathSync(worktree))).toEqual(['https://shared.localhost']);
+        expect(blockedPreviewOrigins(realpathSync(other))).toBeUndefined();
+        expect(portHeldByOtherProject(worktree, 'http://shared.localhost/design')).toBe(false);
+        expect(portHeldByOtherProject(worktree, 'https://shared.localhost:8443/design')).toBe(false);
+        expect(portHeldByOtherProject(worktree, 'https://user:password@shared.localhost/design')).toBe(false);
+        if (release === 'invalidate') invalidatePortMeasurements(other);
+        else if (release === 'remove') removeServerEntry(other, entry.id);
+        else if (release === 'forget') forgetServerBookProject(other);
+        else if (release === 'reset') resetServerBookCache();
+        else recordPortMeasurement(other, entry.id, 3000, release);
+        expect(portHeldByOtherProject(worktree, url)).toBe(false);
+        expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+        expect(blockedServerPorts(realpathSync(worktree), [])).toBeUndefined();
+        expect(serverBookEntries(worktree)).toEqual([]);
+      } finally { await service.dispose(); resetProjectSetupForTesting(); }
+    });
+  }
+
+  it.each([false, true])('the first live named claimant wins independently of saved/book order, reverse: %s', async (reverse) => {
+    const { root, worktree } = useOwnWorkspaceRoot(`first-live-${reverse}`);
+    const other = join(root, 'repo', 'other');
+    mkdirSync(other, { recursive: true });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({ state: createSetupState(() => root), env: async () => ({}), report: async () => undefined, previewBlocked: portHeldByOtherProject });
+    const service = projectSetupService();
+    const url = 'https://shared.localhost/design';
+    const definition = (port: number) => ({
+      prepare: '', install: { script: '', inputs: [], outputs: [] },
+      servers: [{ id: 'web', cwd: '.', start: 'node server.js', port, previewUrl: url }],
+    });
+    try {
+      expect(service.save(worktree, definition(3000), null).ok).toBe(true);
+      expect(service.save(other, definition(3001), null).ok).toBe(true);
+      const own = createServerEntry(worktree, { folder: worktree, port: 3000, ownership: 'agent-started' });
+      const foreign = createServerEntry(other, { folder: other, port: 3001, ownership: 'agent-started' });
+      const claimants = [{ cwd: worktree, entry: own, port: 3000 }, { cwd: other, entry: foreign, port: 3001 }] as const;
+      const first = claimants[reverse ? 1 : 0];
+      const second = claimants[reverse ? 0 : 1];
+      expect(service.resolvePreview(first.cwd, first.port)).toEqual({ kind: 'manual', port: first.port, url });
+      expect(service.resolvePreview(second.cwd, second.port)).toEqual({ kind: 'manual', port: second.port, url });
+      recordPortMeasurement(first.cwd, first.entry.id, first.port, 'live');
+      expect(portHeldByOtherProject(first.cwd, url)).toBe(false);
+      expect(portHeldByOtherProject(second.cwd, url)).toBe(true);
+      expect(() => recordPortMeasurement(second.cwd, second.entry.id, second.port, 'live')).not.toThrow();
+      expect(service.resolvePreview(second.cwd, second.port)).toEqual({ kind: 'port', port: second.port });
+      expect(service.read(second.cwd).previews).toEqual({ web: { kind: 'conflict', port: second.port, url, heldBy: 'another-project' } });
+      service.refreshPreviews(first.cwd);
+      const saved = service.read(first.cwd).saved!;
+      expect(service.save(first.cwd, definition(first.port), saved.revision).ok).toBe(true);
+      recordPortMeasurement(first.cwd, first.entry.id, first.port, 'live');
+      expect(serverBookEntries(first.cwd)[0]!.ports[0]!.preview).toEqual({ kind: 'manual', port: first.port, url });
+      expect(serverBookEntries(second.cwd)[0]!.ports[0]!.preview).toEqual({ kind: 'port', port: second.port });
+      expect(blockedPreviewOrigins(realpathSync(first.cwd))).toBeUndefined();
+      expect(blockedPreviewOrigins(realpathSync(second.cwd))).toEqual(['https://shared.localhost']);
+      recordPortMeasurement(first.cwd, first.entry.id, first.port, 'dead');
+      expect(portHeldByOtherProject(second.cwd, url)).toBe(false);
+      expect(blockedPreviewOrigins(realpathSync(second.cwd))).toBeUndefined();
+      expect(service.resolvePreview(second.cwd, second.port)).toEqual({ kind: 'port', port: second.port });
+      service.refreshPreviews(second.cwd);
+      expect(service.resolvePreview(second.cwd, second.port)).toEqual({ kind: 'manual', port: second.port, url });
+    } finally { await service.dispose(); resetProjectSetupForTesting(); }
+  });
+
+  it('uses the same retained canonical listener relationship for attachment and blocked port projection', () => {
+    const { root, worktree } = useOwnWorkspaceRoot('shared-numeric-ownership');
+    const other = join(root, 'repo', 'other');
+    const alias = join(root, 'listener-link');
+    mkdirSync(other, { recursive: true });
+    symlinkSync(worktree, alias, 'dir');
+    const entry = createServerEntry(other, { folder: other, port: 3000, ownership: 'agent-started' });
+    recordPortMeasurement(other, entry.id, 3000, 'live', undefined, {
+      verified: true, current: () => true, identity: { pid: 12345, cwd: alias },
+    });
+    expect(portHeldByOtherProject(worktree, 'http://localhost:3000')).toBe(false);
+    expect(blockedServerPorts(realpathSync(worktree), [])).toBeUndefined();
+    unlinkSync(alias);
+    symlinkSync(other, alias, 'dir');
+    expect(portHeldByOtherProject(worktree, 'http://localhost:3000')).toBe(false);
+    expect(blockedServerPorts(realpathSync(worktree), [])).toBeUndefined();
+    recordPortMeasurement(other, entry.id, 3000, 'live', undefined, {
+      verified: true, current: () => true, identity: { pid: 12345, cwd: alias }, listenerFolder: realpathSync(worktree),
+    });
+    expect(portHeldByOtherProject(worktree, 'http://localhost:3000')).toBe(false);
+    expect(blockedServerPorts(realpathSync(worktree), [])).toBeUndefined();
+    recordPortMeasurement(other, entry.id, 3000, 'live', undefined, {
+      verified: true, current: () => true, identity: { pid: 12345, cwd: alias },
+    });
+    expect(portHeldByOtherProject(worktree, 'http://localhost:3000')).toBe(true);
+    expect(blockedServerPorts(realpathSync(worktree), [])).toEqual([3000]);
+  });
+
   it('finds a port measured live in this session without changing either book', () => {
     const { root, worktree } = useOwnWorkspaceRoot('other-project-port');
     const other = join(root, 'repo', 'preview');

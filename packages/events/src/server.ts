@@ -45,6 +45,7 @@ export interface ServerBookState {
   entries: ServerEntryState[];
   pending: boolean;
   blockedPorts?: number[];
+  blockedPreviewOrigins?: string[];
   /** Studio's own starter is spawning, before its port is reported. */
   starterSpawning?: boolean;
 }

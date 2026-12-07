@@ -65,6 +65,25 @@ async function previewFrames(ownership: ServerAttribution) {
 }
 
 describe('main and the agent consume resolved preview ownership', () => {
+  for (const [first, last, expected] of [
+    ['dead', 'stranger', 'stranger'],
+    ['stranger', 'dead', 'dead'],
+    ['dead', 'unverified', 'unverified'],
+    ['live', 'dead', 'live'],
+    ['dead', 'live', 'live'],
+    ['live', 'stranger', 'live'],
+    ['stranger', 'live', 'live'],
+  ] as const) {
+    it(`reports loopback claims in main order: ${first} then ${last} yields ${expected}`, async () => {
+      const { cwd, entry, frames } = await previewFrames('agent-started');
+      recordPortMeasurement(cwd, entry.id, 4317, first);
+      const later = createServerEntry(cwd, { folder: cwd, port: 4317, ownership: 'agent-started' });
+      recordPortMeasurement(cwd, later.id, 4317, last);
+      const listed = await listAgentFrames(cwd, undefined, { readPage: async () => ({ read: true, reading: {} }) });
+      expect(listed.find((frame) => frame.id === frames[1]!.id)?.server).toBe(expected);
+    });
+  }
+
   it.each(['agent-started', 'studio-started', 'users-own'] as const)('reports named preview live, dead and stranger facts for %s', async (ownership) => {
     const { cwd, entry, frames } = await previewFrames(ownership);
     for (const measured of ['live', 'dead', 'stranger'] as const) {

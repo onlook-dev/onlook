@@ -73,6 +73,14 @@ describe('the setup service owns preview resolution', () => {
       expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual(claim);
       expect(service.resolvePreview(project, 49000, project)).toEqual({ kind: 'port', port: 49000 });
       expect(service.read(project).previews).toEqual({ web: claim });
+      const reads = spyOn(state, 'read').mockImplementation(() => { throw new Error('Unexpected setup decode during claim lookup'); });
+      const realpaths = spyOn(fs, 'realpathSync');
+      try {
+        expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual(claim);
+        expect(service.resolvePreview(project, 49000, join(project, 'apps/web'))).toEqual(claim);
+        expect(service.resolvePreview(join(project, 'unloaded'), 49000)).toEqual({ kind: 'port', port: 49000 });
+        expect(realpaths).toHaveBeenCalledTimes(0);
+      } finally { reads.mockRestore(); realpaths.mockRestore(); }
       const next = service.save(project, { ...configured, servers: [{ ...configured.servers[0]!, previewUrl: 'https://new.example.test/' }] }, saved.snapshot.saved!.revision);
       expect(next.ok).toBe(true);
       expect(service.resolvePreview(project, 49000, 'apps/web')).toEqual({ kind: 'manual', port: 49000, url: 'https://new.example.test/' });
@@ -152,10 +160,48 @@ describe('the setup service owns preview resolution', () => {
       expect(service.save(project, definition, null).ok).toBe(true);
       expect((await service.run(project, { action: 'start' })).ok).toBe(true);
       expect(reports).toEqual([{ kind: 'port', port: 49000 }]);
-      expect(service.read(project).previews).toBeUndefined();
+      expect(service.read(project).previews).toEqual({ web: { kind: 'conflict', port: 49000, url: 'https://web.localhost/', heldBy: 'another-project' } });
       expect(() => service.admitPreview(project, 49000, project)).not.toThrow();
     } finally { await service.dispose(); }
   });
+
+  for (const kind of ['manual', 'detected'] as const) {
+    it(`keeps a late ${kind} conflict explicit without preventing Start or admission and clears it on the next Start`, async () => {
+      const project = makeDirWithFiles({});
+      const root = makeDirWithFiles({});
+      const proxy = makeDirWithFiles({ files: proxyFiles });
+      let blocked = false;
+      let refuseAtReport = true;
+      const reports: PreviewClaim[] = [];
+      const service = createProjectSetupService({
+        state: createSetupState(() => root), env: async () => ({ PORTLESS_STATE_DIR: proxy }), shell: () => '/bin/sh',
+        probe: async () => true, identify: async (_port, context) => ({ pid: process.pid, cwd: context?.workspacePath }),
+        previewBlocked: () => blocked,
+        report: async () => {
+          blocked = refuseAtReport;
+          service.admitPreview(project, 49000, project);
+          reports.push(service.resolvePreview(project, 49000));
+        },
+      });
+      try {
+        const configured = { ...definition, servers: [{ ...definition.servers[0]!, ...(kind === 'manual' ? { previewUrl: 'https://web.localhost/' } : {}) }] };
+        expect(service.save(project, configured, null).ok).toBe(true);
+        const started = await service.run(project, { action: 'start' });
+        expect(started.ok).toBe(true);
+        expect(started.snapshot.previews).toEqual({ web: { kind: 'conflict', port: 49000, url: 'https://web.localhost/', heldBy: 'another-project' } });
+        expect(service.claimsPreview(project, 'https://web.localhost/design')).toBe(true);
+        expect(service.claimsPreview(project, 'https://unknown.localhost/design')).toBe(false);
+        expect(reports).toEqual([{ kind: 'port', port: 49000 }]);
+        expect(() => service.admitPreview(project, 49000, project)).not.toThrow();
+        blocked = false;
+        refuseAtReport = false;
+        const restarted = await service.run(project, { action: 'start' });
+        expect(restarted.ok).toBe(true);
+        expect(restarted.snapshot.previews).toEqual({ web: { kind, port: 49000, url: 'https://web.localhost/' } });
+        expect(reports).toEqual([{ kind: 'port', port: 49000 }, { kind, port: 49000, url: 'https://web.localhost/' }]);
+      } finally { await service.dispose(); }
+    });
+  }
 
   for (const ending of ['canceled', 'superseded']) {
     it(`does not apply a captured environment after its run is ${ending}`, async () => {

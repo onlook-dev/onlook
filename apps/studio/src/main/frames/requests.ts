@@ -1,5 +1,5 @@
 import { localPort } from '@studio/events';
-import { projectOwnsPage } from '../server/book.js';
+import { projectClaimsPage } from '../server/book.js';
 import { workspaceOf } from '../tabs/views.js';
 
 export function installFrameRequestGuard(
@@ -15,7 +15,7 @@ export function installFrameRequestGuard(
     const guest = request.webContentsId === undefined ? undefined : guestFor(request.webContentsId);
     const owner = guest?.hostWebContents;
     const cwd = owner == null ? undefined : workspaceOf(owner.id);
-    if (localPort(request.url) === null && (cwd === undefined || !projectOwnsPage(cwd, request.url))) {
+    if (localPort(request.url) === null && (cwd === undefined || !projectClaimsPage(cwd, request.url))) {
       callback({});
       return;
     }

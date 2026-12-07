@@ -3,13 +3,15 @@ import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import type { PreviewClaim, VersionedProjectSetup } from '@studio/events';
+import type { ProjectSetupSnapshot, VersionedProjectSetup } from '@studio/events';
 import { t } from '@studio/i18n';
 import { createPreviewUrlController, previewUrlInitialState, type PreviewUrlState, type SavePreviewUrl } from './previewUrlState.js';
 
+type SetupPreview = NonNullable<ProjectSetupSnapshot['previews']>[string];
+
 function PreviewUrlField({ state, preview, onEdit, onSave }: {
   state: PreviewUrlState;
-  preview: PreviewClaim | undefined;
+  preview: SetupPreview | undefined;
   onEdit: (value: string) => void;
   onSave: () => void;
 }): React.JSX.Element {
@@ -23,6 +25,10 @@ function PreviewUrlField({ state, preview, onEdit, onSave }: {
       <Text type="supporting" color="secondary">{t('projectSetup.preview.detected')}</Text>
       <Text type="supporting" style={{ overflowWrap: 'anywhere', minWidth: 0, userSelect: 'text' }}>{preview.url}</Text>
     </HStack> : null}
+    {preview?.kind === 'conflict' ? <VStack gap={1} data-testid={`project-setup-preview-conflict-${state.serverId}`} style={{ minWidth: 0 }}>
+      <Text type="supporting" style={{ overflowWrap: 'anywhere', userSelect: 'text' }}>{preview.url}</Text>
+      <Text type="supporting" color="secondary" style={{ overflowWrap: 'anywhere' }}>{t(preview.heldBy === 'another-project' ? 'projectSetup.preview.runningConflict' : 'projectSetup.preview.serverConflict')}</Text>
+    </VStack> : null}
     <HStack gap={2} vAlign="end" style={{ minWidth: 0 }}>
       <TextInput label={t('projectSetup.preview.label')} value={state.value} onChange={onEdit}
         description={t('projectSetup.preview.description')} width="100%"
@@ -41,7 +47,7 @@ function PreviewUrlField({ state, preview, onEdit, onSave }: {
 export function PreviewUrlEditor({ saved, serverId, preview, onSave }: {
   saved: VersionedProjectSetup;
   serverId: string;
-  preview?: PreviewClaim;
+  preview?: SetupPreview;
   onSave: SavePreviewUrl;
 }): React.JSX.Element {
   const [controller] = useState(() => createPreviewUrlController(previewUrlInitialState(saved, serverId)));

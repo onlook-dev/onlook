@@ -8,10 +8,10 @@ import { readPageErrors } from '../canvas/page-error.js';
 import { resolveThroughMap, sidecarUrlOf } from '../code/mapper/sources.js';
 import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { setupState } from '../project-setup/state.js';
-import * as serverBook from '../server/book.js';
-import { createServerEntry, projectOwnsPage, recordPortMeasurement, resetServerBookCache, serverBookEntries } from '../server/book.js';
+import { createServerEntry, previewHeldByOtherProject, projectClaimsPage, projectOwnsPage, recordPortMeasurement, resetServerBookCache, serverBookEntries } from '../server/book.js';
 import { views } from '../tabs/views.js';
 import { frameBindings } from './bindings.js';
+import { frameCaptureAllows, registerFrameCapture } from './capture.js';
 import { framesSession } from './partition.js';
 import { installFrameRequestGuard } from './requests.js';
 
@@ -25,7 +25,7 @@ beforeEach(() => {
   resetServerBookCache();
   setupState.reset();
   resetProjectSetupForTesting();
-  initializeProjectSetup({ env: async () => ({}), report: async () => undefined });
+  initializeProjectSetup({ env: async () => ({}), report: async () => undefined, previewBlocked: previewHeldByOtherProject });
 });
 
 afterEach(() => {
@@ -141,6 +141,66 @@ it('keeps source-map sidecars on the module origin even when both origins belong
   expect(sidecarUrlOf('https://other.example.test/Hero.map', 'https://preview.example.test/Hero.jsx', ownsPage)).toBeNull();
 });
 
+it.each(['https://preview.example.test', 'https://web.localhost'])('denies reads of an already-loaded named conflict while retaining navigation guards for %s', async (origin) => {
+  const holder = project('project-a', `${origin}/initial`, 4317, owner);
+  const cwd = project('project-b', `${origin}/initial`, 4318, otherOwner);
+  const currentUrl = `${origin}/design?theme=dark`;
+  const { guest, reads } = guestAt(currentUrl, otherOwner);
+  const command = { frameId: 'frame', webContentsId: guest.id, guests: () => guest, localOnly: true };
+  const ownsPage = (url: string): boolean => projectOwnsPage(cwd, url);
+  const node: BrowserNode = { id: 'frame', pageId: 'page', name: 'Frame', kind: 'browser', x: 0, y: 0, width: 800, height: 600, order: 0, content: { homeUrl: currentUrl } };
+  expect(await evaluateInGuest(command, '1')).toEqual({ ok: true, value: '1' });
+  expect((await readGuestPageError(command)).read).toBe(true);
+  const beforeConflict = { ...reads };
+  const entry = serverBookEntries(holder)[0]!;
+  recordPortMeasurement(holder, entry.id, 4317, 'live');
+
+  let beforeRequest: Parameters<Electron.WebRequest['onBeforeRequest']>[0];
+  const session = { webRequest: { onBeforeRequest: (_filter: unknown, listener: typeof beforeRequest) => { beforeRequest = listener; } } } as unknown as Electron.Session;
+  installFrameRequestGuard(session, (id) => id === guest.id ? guest : undefined, (contents, url) => frameBindings.allowsNavigation(contents, url));
+  const request = (url: string) => {
+    let result: Electron.CallbackResponse | undefined;
+    beforeRequest!({ url, resourceType: 'mainFrame', webContentsId: guest.id } as Electron.OnBeforeRequestListenerDetails, (response) => { result = response; });
+    return result;
+  };
+  const sources = {
+    ownsPage,
+    fetchText: async () => { throw new Error('Conflicting pages must not fetch source text'); },
+  };
+  const release = registerFrameCapture(guest, { id: 'capture', worktreePath: cwd, signal: new AbortController().signal });
+  try {
+    for (const phase of ['active', 'conflict'] as const) {
+      if (phase === 'conflict') projectSetupService().admitPreview(cwd, 4318, cwd);
+      expect(projectSetupService().read(cwd).previews?.['web']?.kind).toBe(phase === 'active' ? 'manual' : 'conflict');
+      expect(projectClaimsPage(cwd, currentUrl)).toBe(true);
+      expect(projectOwnsPage(cwd, currentUrl)).toBe(false);
+      expect((await evaluateInGuest(command, '1')).ok).toBe(false);
+      expect(await readGuestPageError(command)).toEqual({ read: false, why: 'unaddressable' });
+      expect((await readPageErrors([frameAt(currentUrl, guest.id)], () => { throw new Error('Conflicting pages must not read page errors'); }, { ownsPage })).size).toBe(0);
+      expect(await resolveThroughMap(sources, { url: `${origin}/src/Hero.jsx`, line: 5, column: 11 })).toBeNull();
+      expect(sidecarUrlOf('Hero.map', `${origin}/src/Hero.jsx`, ownsPage)).toBeNull();
+      expect(frameBindings.issue(otherOwner, 'doc', node, currentUrl)).toBeUndefined();
+      expect(frameBindings.prepare(otherOwner, {}, { src: currentUrl })).toBe(false);
+      expect(frameBindings.allowsNavigation(guest, currentUrl)).toBe(false);
+      expect(request(currentUrl)).toEqual({ cancel: true });
+      expect(frameCaptureAllows(guest, currentUrl)).toBe(false);
+      expect(reads).toEqual(beforeConflict);
+    }
+
+    for (const url of ['https://unclaimed.example.test/design', 'https://unclaimed.localhost/design', 'http://unclaimed.localhost:4317/design']) {
+      expect(projectClaimsPage(cwd, url)).toBe(false);
+      expect(projectOwnsPage(cwd, url)).toBe(false);
+      expect(frameBindings.issue(otherOwner, 'doc', node, url)).toStartWith('about:blank#studio-frame-attach=');
+      expect(frameBindings.prepare(otherOwner, {}, { src: url })).toBe(true);
+      expect(frameBindings.allowsNavigation(guest, url)).toBe(true);
+      expect(request(url)).toEqual({});
+      expect(frameCaptureAllows(guest, url)).toBe(true);
+    }
+  } finally {
+    release();
+  }
+});
+
 it.each(['https://preview.example.test', 'https://web.localhost'])('allows external navigation before cross-project scans but guards own previews and loopback for %s', (origin) => {
   const firstProject = project('project-a', `${origin}/initial`, 4317, owner);
   project('project-b', 'https://other.example.test/', 4318, otherOwner);
@@ -159,8 +219,12 @@ it.each(['https://preview.example.test', 'https://web.localhost'])('allows exter
     beforeRequest!({ url, resourceType, webContentsId: guest.id } as Electron.OnBeforeRequestListenerDetails, (response) => { result = response; });
     return result;
   };
-  const crossProject = spyOn(serverBook, 'portHeldByOtherProject');
-  const resolvePreview = spyOn(projectSetupService(), 'resolvePreview');
+  const service = projectSetupService();
+  const resolve = service.resolvePreview.bind(service);
+  const resolvePreview = spyOn(service, 'resolvePreview').mockImplementation((projectCwd, port, folder) => {
+    if (projectCwd !== cwd) throw new Error('External navigation must not resolve foreign previews');
+    return resolve(projectCwd, port, folder);
+  });
   try {
     for (const url of [node.content.homeUrl, 'https://unclaimed.example.test/design', 'https://unclaimed.localhost/design', 'http://unclaimed.localhost:4317/design']) {
       expect(projectOwnsPage(cwd, url)).toBe(false);
@@ -169,15 +233,13 @@ it.each(['https://preview.example.test', 'https://web.localhost'])('allows exter
       expect(frameBindings.allowsNavigation(guest, url)).toBe(true);
       expect(request(url)).toEqual({});
     }
-    expect(crossProject).toHaveBeenCalledTimes(0);
-    expect(resolvePreview.mock.calls.filter(([projectCwd]) => projectCwd !== cwd)).toEqual([]);
+    resolvePreview.mockImplementation(resolve);
 
     for (const [url, allowed] of [
       ['https://other.example.test/design', true],
       ['http://localhost:4317/design', false],
       ['http://localhost:4318/design', true],
     ] as const) {
-      crossProject.mockClear();
       expect(projectOwnsPage(cwd, url)).toBe(true);
       const lease = frameBindings.issue(otherOwner, 'doc', node, url);
       if (allowed) expect(lease).toStartWith('about:blank#studio-frame-attach=');
@@ -185,16 +247,10 @@ it.each(['https://preview.example.test', 'https://web.localhost'])('allows exter
       expect(frameBindings.prepare(otherOwner, {}, { src: url })).toBe(allowed);
       expect(frameBindings.allowsNavigation(guest, url)).toBe(allowed);
       expect(request(url)).toEqual({ cancel: !allowed });
-      expect(crossProject).toHaveBeenCalledTimes(4);
-      expect(crossProject).toHaveBeenLastCalledWith(cwd, url);
     }
-    crossProject.mockClear();
-    resolvePreview.mockClear();
+    resolvePreview.mockImplementation(() => { throw new Error('Subresources must not resolve previews'); });
     expect(request(node.content.homeUrl, 'script')).toEqual({});
-    expect(crossProject).toHaveBeenCalledTimes(0);
-    expect(resolvePreview).toHaveBeenCalledTimes(0);
   } finally {
     resolvePreview.mockRestore();
-    crossProject.mockRestore();
   }
 });

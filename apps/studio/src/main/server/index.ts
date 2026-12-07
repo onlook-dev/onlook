@@ -33,6 +33,7 @@ import {
 } from '../workspace/store.js';
 import {
   blockedServerPorts,
+  blockedPreviewOrigins,
   capturePortMeasurement,
   createServerEntry,
   discriminatePortReport,
@@ -93,16 +94,6 @@ interface PortReading {
   listener?: PortListener;
   studioOwned?: boolean;
 }
-
-type MonitorReading = { current(): boolean } & (
-  | { phase: 'unmeasured' }
-  | {
-    phase: 'identified';
-    answer: ServerOwnership;
-    identity: ListenerIdentity | undefined;
-    listenerFolder: string | undefined;
-  }
-);
 
 export interface StarterControl {
   onExit?(listener: (cwd: string, port: number) => void): () => void;
@@ -171,6 +162,7 @@ export interface ServerHost {
 
 interface Seat {
   monitor: ServerMonitor;
+  /** Never `monitor.watch` directly: a stale `lastAnswer` labels a later silent port `stranger`. */
   watch: (port: number, workspaceTelemetry?: WorkspaceTelemetryProperties) => void;
   observers: Set<(state: ServerState) => void>;
 }
@@ -264,11 +256,13 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const entries = serverBookEntries(worktreePath, deps.setup?.resolvePreview);
     const key = normalizePath(worktreePath);
     const blockedPorts = blockedServerPorts(key, entries);
+    const blockedOrigins = blockedPreviewOrigins(key);
     return {
       entries: entries.map((entry) => toWire(entry, seats)),
       pending: pendingIfAny(worktreePath)?.current().status === 'starting',
       ...(starterSpawns.has(key) ? { starterSpawning: true } : {}),
       ...(blockedPorts === undefined ? {} : { blockedPorts }),
+      ...(blockedOrigins === undefined ? {} : { blockedPreviewOrigins: blockedOrigins }),
     };
   }
 
@@ -379,21 +373,27 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const isStarterEntry = starterEntryTest(worktreePath);
     let watchedPort: number | undefined;
     let wasLive = false;
-    let reading: MonitorReading = { phase: 'unmeasured', current: () => false };
+    let lastAnswer: ServerOwnership | undefined;
+    let lastIdentity: ListenerIdentity | undefined;
+    let lastListenerFolder: string | undefined;
+    let currentMeasurement = () => false;
     const monitor = new ServerMonitor({
       owned: () => (deps.starter?.onExit !== undefined && deps.starter.portFor(worktreePath) === watchedPort) ||
         (watchedPort !== undefined && deps.setup?.watchesPort?.(worktreePath, watchedPort) === true),
       ...(deps.timing === undefined ? {} : { timing: deps.timing }),
       ...(deps.delay === undefined ? {} : { delay: deps.delay }),
       probe: (port) => {
-        reading = { phase: 'unmeasured', current: capturePortMeasurement(port) };
+        currentMeasurement = capturePortMeasurement(port);
+        lastAnswer = undefined;
+        lastIdentity = undefined;
+        lastListenerFolder = undefined;
         return probe(port);
       },
       identify,
       adjudicate: (identity: ListenerIdentity | undefined) => {
-        let listenerFolder: string | undefined;
-        const answer = verifiesFor(identity, entry.folder, (canonical) => { listenerFolder = canonical; });
-        reading = { phase: 'identified', answer, identity, listenerFolder, current: reading.current };
+        const answer = verifiesFor(identity, entry.folder, (canonical) => { lastListenerFolder = canonical; });
+        lastAnswer = answer;
+        lastIdentity = identity;
         if (answer === 'ours' && isStarterEntry(entry.folder)) {
           setServerEntryOwnership(worktreePath, entry.id, 'studio-started');
         } else if (answer === 'ours' && identity?.cwd !== undefined) {
@@ -405,23 +405,22 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         return answer;
       },
       emit: (state) => {
-        const identified = reading.phase === 'identified' ? reading : undefined;
         if (state.port !== undefined) watchedPort = state.port;
         if (state.status === 'running' && state.port !== undefined) {
           recordMeasurement(worktreePath, entry.id, state.port, 'live', undefined, {
-            verified: identified?.answer === 'ours', current: reading.current,
-            ...(identified?.identity === undefined ? {} : { identity: identified.identity }),
-            ...(identified?.listenerFolder === undefined ? {} : { listenerFolder: identified.listenerFolder }),
+            verified: lastAnswer === 'ours', current: currentMeasurement,
+            ...(lastIdentity === undefined ? {} : { identity: lastIdentity }),
+            ...(lastListenerFolder === undefined ? {} : { listenerFolder: lastListenerFolder }),
           });
         } else if (state.status === 'stopped' && watchedPort !== undefined) {
-          const stranger = identified?.answer === 'foreign';
+          const stranger = lastAnswer === 'foreign';
           recordMeasurement(
             worktreePath,
             entry.id,
             watchedPort,
             stranger ? 'stranger' : 'dead',
-            stranger && isContainerRuntime(identified?.identity?.command) ? 'container' : undefined,
-            { verified: false, current: reading.current },
+            stranger && isContainerRuntime(lastIdentity?.command) ? 'container' : undefined,
+            { verified: false, current: currentMeasurement },
           );
         }
         portFollow.observed(state);
@@ -436,7 +435,9 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const seat: Seat = {
       monitor,
       watch: (port, workspaceTelemetry) => {
-        reading = { phase: 'unmeasured', current: () => false };
+        lastAnswer = undefined;
+        lastIdentity = undefined;
+        lastListenerFolder = undefined;
         watchedPort = port;
         wasLive = false;
         monitor.watch(port, workspaceTelemetry);

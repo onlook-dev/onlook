@@ -1,8 +1,8 @@
 import type { ChildProcess } from 'node:child_process';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PreviewClaim, ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
-import { localPort, urlOrigin } from '@studio/events';
+import { localPort, serverUrlMatches, urlOrigin } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { userEnv, userEnvSync } from '../env/shell-env.js';
@@ -121,16 +121,16 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   const environments = new Map<string, NodeJS.ProcessEnv>();
   const previewEnvironment = (cwd: string): NodeJS.ProcessEnv | undefined => environments.get(cwd) ?? (deps.env === undefined ? userEnvSync() : undefined);
   type PreviewResolution = { kind: 'port' } | { kind: 'manual'; url: string } | { kind: 'detected'; url: string } | { kind: 'conflict'; url: string; heldBy: string };
-  type ResolvedServer = { id: string; port: number; folder: string; preview: PreviewResolution };
+  type ResolvedServer = { id: string; port: number; folder: string; sourceFolder: string; preview: PreviewResolution };
   type ResolvedPreviews = { revision: string | null; servers: ResolvedServer[] };
   const resolutions = new Map<string, ResolvedPreviews>();
-  const claimOf = (resolution: ResolvedPreviews | undefined, server: ResolvedServer | undefined, revision: string | null, port: number): PreviewClaim => {
+  const claimOf = (resolution: ResolvedPreviews | undefined, server: ResolvedServer | undefined, revision: string | null, port: number): NonNullable<ProjectSetupSnapshot['previews']>[string] => {
     const preview = resolution?.revision === revision ? server?.preview : undefined;
-    return preview?.kind === 'manual' || preview?.kind === 'detected' ? { ...preview, port } : { kind: 'port', port };
+    return preview !== undefined && preview.kind !== 'port' ? { ...preview, port } : { kind: 'port', port };
   };
   const exposedPreviews = (resolution: ResolvedPreviews | undefined): string => JSON.stringify((resolution?.servers ?? []).flatMap((server) => {
     const claim = claimOf(resolution, server, resolution?.revision ?? null, server.port);
-    return claim.kind === 'port' ? [] : [{ id: server.id, folder: server.folder, claim }];
+    return claim.kind === 'port' || claim.kind === 'conflict' ? [] : [{ id: server.id, folder: server.folder, claim }];
   }));
   const notifyPreviews = (cwd: string, previous: string): void => {
     if (previous !== exposedPreviews(resolutions.get(cwd))) deps.previewChanged?.(cwd);
@@ -141,7 +141,8 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const servers = (saved?.definition.servers ?? []).map((server): ResolvedServer => {
       const claim: PreviewClaim = server.previewUrl === undefined && !previewDetectionCandidate(server) ? { kind: 'port', port: server.port }
         : previewResolver.resolve(cwd, saved, server.port, server.previewUrl === undefined ? previewEnvironment(cwd) : undefined, resolve(cwd, server.cwd));
-      return { id: server.id, port: server.port, folder: claim.kind === 'port' ? resolve(cwd, server.cwd) : canonicalPath(resolve(cwd, server.cwd)), preview: claim.kind === 'port' ? { kind: 'port' } : { kind: claim.kind, url: claim.url } };
+      const sourceFolder = resolve(cwd, server.cwd);
+      return { id: server.id, port: server.port, sourceFolder, folder: claim.kind === 'port' ? sourceFolder : canonicalPath(sourceFolder), preview: claim.kind === 'port' ? { kind: 'port' } : { kind: claim.kind, url: claim.url } };
     });
     const resolved = servers.map((server, index): ResolvedServer => {
       if (server.preview.kind === 'port') return server;
@@ -155,18 +156,20 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     resolutions.set(cwd, { revision: saved?.revision ?? null, servers: resolved });
   };
   const resolvePreview = (cwd: string, port: number, folder = cwd): PreviewClaim => {
-    cwd = resolutions.has(cwd) ? cwd : store.key(cwd);
-    const resolution = resolutions.get(cwd);
-    const absolute = resolve(cwd, folder);
-    const matchingPort = resolution?.servers.filter((server) => server.port === port) ?? [];
-    const claim = matchingPort.find((claim) => claim.folder === absolute) ?? (matchingPort.length === 0 ? undefined : matchingPort.find((claim) => claim.folder === canonicalPath(absolute)));
-    const revision = claim?.preview.kind === 'manual' || claim?.preview.kind === 'detected' ? store.read(cwd).saved?.revision ?? null : null;
-    return claimOf(resolution, claim, revision, port);
+    const key = store.knownKey(cwd);
+    const resolution = resolutions.get(key);
+    if (resolution === undefined) return { kind: 'port', port };
+    const requested = resolve(cwd, folder);
+    const fromProject = relative(resolve(cwd), requested);
+    const absolute = fromProject === '..' || fromProject.startsWith(`..${sep}`) || isAbsolute(fromProject) ? requested : resolve(key, fromProject);
+    const server = resolution.servers.find((server) => server.port === port && (server.folder === absolute || server.sourceFolder === absolute));
+    const claim = claimOf(resolution, server, store.savedRevision(key), port);
+    return claim.kind === 'conflict' ? { kind: 'port', port } : claim;
   };
   const admitPreview = (cwd: string, port: number, folder: string): void => {
     const preview = resolvePreview(cwd, port, folder);
     if (preview.kind === 'port' || !deps.previewBlocked?.(cwd, preview.url)) return;
-    cwd = resolutions.has(cwd) ? cwd : store.key(cwd);
+    cwd = store.knownKey(cwd);
     const resolution = resolutions.get(cwd);
     if (resolution) {
       const previous = exposedPreviews(resolution);
@@ -174,7 +177,16 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       notifyPreviews(cwd, previous);
       deps.changed?.(cwd, snapshot(cwd));
     }
-    if (preview.kind === 'manual') throw new Error(t('projectSetup.preview.conflict'));
+  };
+  const claimsPreview = (cwd: string, url: string): boolean => {
+    const key = store.knownKey(cwd);
+    const resolution = resolutions.get(key);
+    if (resolution === undefined) return false;
+    const revision = store.savedRevision(key);
+    return resolution.servers.some((server) => {
+      const claim = claimOf(resolution, server, revision, server.port);
+      return claim.kind !== 'port' && serverUrlMatches(url, { ...claim, kind: 'manual' });
+    });
   };
   const probe = deps.probe ?? probePort;
   const identify = deps.identify ?? identifyListener;
@@ -778,6 +790,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   return {
     read,
     resolvePreview,
+    claimsPreview,
     admitPreview,
     refreshPreviews,
     onExit(listener: (cwd: string, port: number) => void): () => void { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },

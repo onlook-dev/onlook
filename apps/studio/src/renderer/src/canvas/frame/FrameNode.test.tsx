@@ -720,6 +720,28 @@ for (const coversOn of [false, true]) {
   });
 }
 
+for (const url of ['http://localhost/', 'https://127.0.0.1/']) it(`preserves main’s blank default-loopback-port wording for ${url}`, async () => {
+  seedFlags({ 'frame-covers': true });
+  const state = useCanvasStore.getState();
+  const doc = state.doc!;
+  const frame = doc.nodes[FRAME_ID] as BrowserNode;
+  const initialFrame = { ...frame, content: { homeUrl: url } };
+  useCanvasStore.setState({ doc: { ...doc, nodes: { ...doc.nodes, [FRAME_ID]: initialFrame } }, overlay: { [FRAME_ID]: defaultOverlay(initialFrame) } });
+  startFrameLoad();
+  let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
+  window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
+  const pending = deferFrameAttachments();
+  await mount();
+  await act(async () => {
+    blocked!({ nodeId: FRAME_ID, url });
+    pending[0]!.resolve(null);
+  });
+  expect(container.textContent).toContain('Port  is in use');
+  expect(container.textContent).not.toContain('Port 80 is in use');
+  expect(container.textContent).not.toContain('Port 443 is in use');
+  expect(container.textContent).not.toContain('Another app is using');
+});
+
 for (const eventOrder of ['before-reply', 'after-reply'] as const) it(`covers a frame refused for another project with the block event ${eventOrder} and recovers on its own new port`, async () => {
   seedFlags({ 'frame-covers': true });
   let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
@@ -790,6 +812,43 @@ for (const initiallyHeld of [false, true]) it(`recovers a refused Frame without 
   expect((useCanvasStore.getState().doc!.nodes[FRAME_ID] as BrowserNode).content.homeUrl).toBe(URL_A);
   await act(async () => { pending[1]!.resolve({ url: 'about:blank#studio-frame-attach=released' }); });
   expect(container.querySelectorAll('webview')).toHaveLength(1);
+});
+
+for (const initiallyHeld of [false, true]) it(`retries a named Frame only when its relevant foreign origin releases (initially held: ${String(initiallyHeld)})`, async () => {
+  seedFlags({ 'frame-covers': true });
+  const url = 'https://preview.example.test/design?mode=dark';
+  const origin = new URL(url).origin;
+  const state = useCanvasStore.getState();
+  const doc = state.doc!;
+  const frame = doc.nodes[FRAME_ID] as BrowserNode;
+  const namedFrame = { ...frame, content: { homeUrl: url } };
+  useCanvasStore.setState({ doc: { ...doc, nodes: { ...doc.nodes, [FRAME_ID]: namedFrame } }, overlay: { [FRAME_ID]: defaultOverlay(namedFrame) } });
+  state.applyServerBook([], undefined, initiallyHeld ? [origin] : undefined);
+  startFrameLoad();
+  let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
+  window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
+  const pending = deferFrameAttachments();
+  await mount();
+  await act(async () => {
+    blocked!({ nodeId: FRAME_ID, url });
+    pending[0]!.resolve(null);
+  });
+  const refused = frameLoad().navigation;
+  await act(async () => { state.applyServerBook([], undefined, [origin]); });
+  expect(pending).toHaveLength(1);
+  const renders = toolbarRenders;
+  for (const other of ['https://other.example.test', 'https://another.localhost']) {
+    await act(async () => { state.applyServerBook([], [4000], [origin, other]); });
+    expect(pending).toHaveLength(1);
+    expect(frameLoad().navigation).toBe(refused);
+    expect(toolbarRenders).toBe(renders);
+  }
+  await act(async () => { state.applyServerBook([], [4000], ['https://other.example.test']); });
+  expect(pending).toHaveLength(2);
+  expect(container.querySelector('[data-server-cover="occupied"]')).toBeNull();
+  await act(async () => { pending[1]!.resolve({ url: 'about:blank#studio-frame-attach=released-origin' }); });
+  expect(container.querySelector('webview')?.getAttribute('src')).toBe('about:blank#studio-frame-attach=released-origin');
+  expect(useCanvasStore.getState().doc!.nodes[FRAME_ID]).toEqual(namedFrame);
 });
 
 it('keeps the measured occupied cover when an attachment block arrives after the server book', async () => {

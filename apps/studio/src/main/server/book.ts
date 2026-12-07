@@ -5,7 +5,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
 import { normalizePath, workspaceRoot } from '../workspace/store.js';
 import { isContainedIn, type ListenerIdentity } from './owner.js';
-import { admitProjectPreview, resolveProjectPreview } from '../project-setup/service.js';
+import { admitProjectPreview, projectPreviewMatches, resolveProjectPreview } from '../project-setup/service.js';
 
 export type PortListener = NonNullable<ServerPortState['listener']>;
 
@@ -93,37 +93,63 @@ export function serverBookEntries(
   }));
 }
 
+export function projectClaimsPage(worktreePath: string, url: string): boolean {
+  return localPort(url) !== null || projectPreviewMatches(worktreePath, url) || matchServerPort(serverBookEntries(worktreePath), url) !== undefined;
+}
+
 export function projectOwnsPage(worktreePath: string, url: string): boolean {
-  return localPort(url) !== null || matchServerPort(serverBookEntries(worktreePath), url) !== undefined;
+  return localPort(url) !== null || (projectClaimsPage(worktreePath, url) && !previewHeldByOtherProject(worktreePath, url));
 }
 
 export function previewHeldByOtherProject(worktreePath: string, url: string): boolean {
-  const origin = urlOrigin(url);
-  if (origin === null) return false;
-  const projectKey = normalizePath(worktreePath);
-  return Object.keys(domain.read().projects).some((other) => other !== projectKey && storedEntries(other).some((entry) => entry.ports.some(({ port }) => {
-    const preview = resolveProjectPreview(other, port, entry.folder);
-    return preview.kind !== 'port' && urlOrigin(preview.url) === origin;
-  })));
+  if (localPort(url) !== null || urlOrigin(url) === null) return false;
+  for (const entry of foreignLivePreviewEntries(normalizePath(worktreePath))) {
+    if (matchServerPort([entry], url) !== undefined) return true;
+  }
+  return false;
 }
 
 export function portHeldByOtherProject(worktreePath: string, url: string): boolean {
-  if (previewHeldByOtherProject(worktreePath, url)) return true;
   const port = localPort(url);
-  if (port === null) return false;
+  if (port === null) return previewHeldByOtherProject(worktreePath, url);
   const projectKey = normalizePath(worktreePath);
+  return foreignLivePort(projectKey, Object.values(domain.read().projects[projectKey] ?? {}), port);
+}
+
+function foreignLivePort(projectKey: string, entries: readonly ServerBookEntry[], port: number): boolean {
   const owner = livePortOwners.get(port);
   if (owner === undefined || owner.projectKey === projectKey) return false;
-  if (owner.identity?.cwd !== undefined) {
-    const listenerFolder = canonicalPath(owner.identity.cwd);
-    const related = (folder: string): boolean => {
-      const projectFolder = canonicalPath(folder);
-      return relatedFolders(listenerFolder, projectFolder);
-    };
-    if (related(worktreePath) || storedEntries(worktreePath).some((entry) => related(entry.folder))) return false;
-  }
+  const listenerFolder = owner.listenerFolder;
+  if (listenerFolder !== undefined && (
+    relatedFolders(listenerFolder, projectKey) || entries.some((entry) => relatedFolders(listenerFolder, entry.folder))
+  )) return false;
   const entry = domain.read().projects[owner.projectKey]?.[owner.entryId];
   return entry?.ports.some((claim) => claim.port === port && claim.measured === 'live') === true;
+}
+
+function* foreignLivePreviewEntries(projectKey: string): Generator<ResolvedServerBookEntry> {
+  const projects = domain.read().projects;
+  for (const [port, owner] of livePortOwners) {
+    if (owner.projectKey === projectKey) continue;
+    const entry = projects[owner.projectKey]?.[owner.entryId];
+    const claim = entry?.ports.find((claim) => claim.port === port && claim.measured === 'live');
+    if (entry === undefined || claim === undefined) continue;
+    const preview = resolveProjectPreview(owner.projectKey, port, entry.folder);
+    if (preview.kind === 'port' || localPort(preview.url) !== null) continue;
+    yield { ...entry, ports: [{ ...claim, preview }] };
+  }
+}
+
+export function blockedPreviewOrigins(projectKey: string): string[] | undefined {
+  const origins = new Set<string>();
+  for (const entry of foreignLivePreviewEntries(projectKey)) {
+    for (const claim of entry.ports) {
+      if (claim.preview.kind === 'port') continue;
+      const origin = urlOrigin(claim.preview.url);
+      if (origin !== null && matchServerPort([entry], origin) !== undefined) origins.add(origin);
+    }
+  }
+  return origins.size === 0 ? undefined : [...origins].sort();
 }
 
 function relatedFolders(listenerFolder: string, projectFolder: string): boolean {
@@ -132,16 +158,8 @@ function relatedFolders(listenerFolder: string, projectFolder: string): boolean 
 
 export function blockedServerPorts(projectKey: string, entries: readonly ServerBookEntry[]): number[] | undefined {
   let blocked: number[] | undefined;
-  for (const [port, owner] of livePortOwners) {
-    if (owner.projectKey === projectKey) continue;
-    const listenerFolder = owner.listenerFolder;
-    if (listenerFolder !== undefined && (
-      relatedFolders(listenerFolder, projectKey) || entries.some((entry) => relatedFolders(listenerFolder, entry.folder))
-    )) continue;
-    const entry = domain.read().projects[owner.projectKey]?.[owner.entryId];
-    if (entry?.ports.some((claim) => claim.port === port && claim.measured === 'live')) {
-      (blocked ??= []).push(port);
-    }
+  for (const port of livePortOwners.keys()) {
+    if (foreignLivePort(projectKey, entries, port)) (blocked ??= []).push(port);
   }
   return blocked?.sort((left, right) => left - right);
 }
@@ -229,7 +247,9 @@ export function recordPortMeasurement(
 ): boolean {
   if (observation !== undefined && !observation.current()) return false;
   const projectKey = normalizePath(worktreePath);
-  if (!domain.read().projects[projectKey]?.[entryId]?.ports.some((claim) => claim.port === port)) return false;
+  const entry = domain.read().projects[projectKey]?.[entryId];
+  if (!entry?.ports.some((claim) => claim.port === port)) return false;
+  if (measured === 'live' && observation?.verified !== false) admitProjectPreview(projectKey, port, entry.folder);
   const prior = livePortOwners.get(port);
   mutate(worktreePath, entryId, (entry) => ({
     ...entry,
@@ -247,14 +267,15 @@ export function recordPortMeasurement(
   }));
   if (measured === 'live') {
     if (observation?.verified === false) return false;
+    const listenerFolder = observation?.listenerFolder ?? (observation?.identity?.cwd === undefined ? undefined : canonicalPath(observation.identity.cwd));
     livePortOwners.set(port, {
       projectKey,
       entryId,
       ...(observation?.identity === undefined ? {} : { identity: observation.identity }),
-      ...(observation?.listenerFolder === undefined ? {} : { listenerFolder: observation.listenerFolder }),
+      ...(listenerFolder === undefined ? {} : { listenerFolder }),
     });
     advanceMeasurement(port);
-    return prior?.projectKey !== projectKey || prior.entryId !== entryId || prior.identity?.cwd !== observation?.identity?.cwd || prior.listenerFolder !== observation?.listenerFolder;
+    return prior?.projectKey !== projectKey || prior.entryId !== entryId || prior.identity?.cwd !== observation?.identity?.cwd || prior.listenerFolder !== listenerFolder;
   }
   if (prior?.projectKey === projectKey && prior.entryId === entryId) {
     advanceMeasurement(port);

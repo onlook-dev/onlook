@@ -42,7 +42,7 @@ export interface ProjectSetupSnapshot {
   state: 'idle' | 'preparing' | 'installing' | 'starting' | 'running' | 'stopping' | 'failed';
   failure: ProjectSetupFailure | null;
   portMoves?: { from: number; to: number }[];
-  previews?: Record<string, PreviewClaim>;
+  previews?: Record<string, PreviewClaim | { kind: 'conflict'; port: number; url: string; heldBy: string }>;
 }
 
 export interface ProjectSetupAction {

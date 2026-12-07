@@ -116,11 +116,11 @@ export async function drainCopiedFrameRebinds<Result>(
   preview: PreviewClaim,
   resolveInitial: (doc: CanvasDoc, pending: CanvasOp[]) => CanvasOp[] | { reason: string } = (_doc, pending) => pending,
 ): Promise<Result> {
-  let phase: 'initial' | 'draining' = 'initial';
+  let initial = true;
   return drainCanvasOps(apply, (doc) => {
     const pending = duplicateFrameRebindOps(doc, preview);
-    const ops = phase === 'initial' ? resolveInitial(doc, pending) : pending;
-    phase = 'draining';
+    const ops = initial ? resolveInitial(doc, pending) : pending;
+    initial = false;
     return ops;
   });
 }

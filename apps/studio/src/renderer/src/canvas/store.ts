@@ -260,6 +260,7 @@ export interface CanvasState
   selectedNodeIds: CanvasNodeId[];
   serverEntries: ServerEntryState[];
   blockedServerPorts?: number[];
+  blockedPreviewOrigins?: string[];
   /** Main's answer for this document (ONL-2960). */
   frameQuotes: FrameQuotes;
   /** Composed from `doc`, overlay, gesture and selection (`readModel.ts`); the next composition overwrites a direct write. */
@@ -334,7 +335,7 @@ export interface CanvasState
   replaceDoc: (doc: CanvasDoc | null) => void;
   /** `doc` already has `entry` applied. */
   applyMirror: (doc: CanvasDoc, entry: CanvasOpEntry) => void;
-  applyServerBook: (entries: ServerEntryState[], blockedPorts?: number[]) => void;
+  applyServerBook: (entries: ServerEntryState[], blockedPorts?: number[], blockedPreviewOrigins?: string[]) => void;
   applyFrameQuotes: (quotes: FrameQuotes) => void;
 
   /** Authors no ops: it runs on a project switch, and an op here would edit the outgoing document. */
@@ -774,8 +775,8 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     });
   },
 
-  applyServerBook: (entries, blockedPorts) => {
-    set((state) => ({ ...recomposed(composable(state, { serverEntries: entries }), state.nodes), blockedServerPorts: blockedPorts }));
+  applyServerBook: (entries, blockedPorts, blockedPreviewOrigins) => {
+    set((state) => ({ ...recomposed(composable(state, { serverEntries: entries }), state.nodes), blockedServerPorts: blockedPorts, blockedPreviewOrigins }));
   },
 
   applyFrameQuotes: (quotes) => {
@@ -817,6 +818,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       ),
       inlineChatCloseReason: 'canvas-cleared',
       blockedServerPorts: undefined,
+      blockedPreviewOrigins: undefined,
       project: null,
       isExportMode: false,
       renamingPageId: null,

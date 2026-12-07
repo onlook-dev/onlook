@@ -254,33 +254,30 @@ it.each(['https://preview.example.test/design', 'https://app.localhost/design'])
   const guest = nativeGuest(owner, 70_028, {} as Electron.Session);
   const node = browser('project-frame');
   const workspace = spyOn(views, 'workspaceOf').mockReturnValue(cwd);
-  const ownsPage = spyOn(serverBook, 'projectOwnsPage').mockImplementation((_cwd, url) => localPort(url) !== null || urlOrigin(url) === urlOrigin(claimedUrl));
-  const crossProject = spyOn(serverBook, 'portHeldByOtherProject').mockReturnValue(true);
+  const claimsPage = spyOn(serverBook, 'projectClaimsPage').mockImplementation((_cwd, url) => localPort(url) !== null || urlOrigin(url) === urlOrigin(claimedUrl));
+  const crossProject = spyOn(serverBook, 'portHeldByOtherProject').mockImplementation(() => { throw new Error('External bindings must not scan foreign projects'); });
   try {
     for (const url of [browserUrl, 'https://unclaimed.example.test/design', 'https://web.localhost:4700/menu', artifactUrl('pages/index.html')]) {
       expect(frameBindings.issue(owner, 'doc', node, url)).toStartWith('about:blank#studio-frame-attach=');
       expect(frameBindings.prepare(owner, {}, { src: url })).toBe(true);
       expect(frameBindings.allowsNavigation(guest, url)).toBe(true);
     }
-    expect(crossProject).toHaveBeenCalledTimes(0);
+    crossProject.mockReturnValue(true);
     for (const url of [claimedUrl, guardedUrl, 'https://127.0.0.1/', 'http://[::1]:5173/', 'http://0.0.0.0:5173/']) {
       expect(frameBindings.issue(owner, 'doc', node, url)).toBeUndefined();
       expect(frameBindings.prepare(owner, {}, { src: url })).toBe(false);
       expect(frameBindings.allowsNavigation(guest, url)).toBe(false);
-      expect(crossProject).toHaveBeenLastCalledWith(cwd, url);
     }
-    expect(crossProject).toHaveBeenCalledTimes(15);
     crossProject.mockReturnValue(false);
     for (const url of [claimedUrl, guardedUrl]) {
       expect(frameBindings.issue(owner, 'doc', node, url)).toStartWith('about:blank#studio-frame-attach=');
       expect(frameBindings.prepare(owner, {}, { src: url })).toBe(true);
       expect(frameBindings.allowsNavigation(guest, url)).toBe(true);
     }
-    expect(crossProject).toHaveBeenCalledTimes(21);
   } finally {
     frameBindings.forget(owner);
     crossProject.mockRestore();
-    ownsPage.mockRestore();
+    claimsPage.mockRestore();
     workspace.mockRestore();
   }
 });

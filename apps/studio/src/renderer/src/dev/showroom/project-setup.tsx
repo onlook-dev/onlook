@@ -69,6 +69,10 @@ function previewSnapshot(previewUrl: string): ProjectSetupSnapshot {
 }
 
 const PREVIEW_CONFIGURED = previewSnapshot('https://studio.localhost/designs?theme=dark');
+const PREVIEW_CONFLICT: ProjectSetupSnapshot = {
+  ...PREVIEW_CONFIGURED,
+  previews: { web: { kind: 'conflict', port: 3000, url: 'https://studio.localhost/designs?theme=dark', heldBy: 'another-project' } },
+};
 const PREVIEW_LONG = previewSnapshot(`https://studio.localhost/projects/design-system/components/navigation/preview?theme=dark&viewport=desktop&variant=${'expanded-navigation-'.repeat(12)}`);
 
 const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskState; readFailed?: boolean; note?: string }[] = [
@@ -85,6 +89,11 @@ const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskStat
   { id: 'preview-empty-focus', snapshot: PROJECT_SETUP_SHOWROOM_SNAPSHOT, note: 'No manual override, with field focus. Saving an empty field leaves detection or the local port in charge; no detected value is fabricated here.' },
   { id: 'preview-detected', snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, previews: { web: { kind: 'detected' as const, port: 3000, url: 'https://web.localhost/design?theme=dark' } } } },
   { id: 'preview-configured-hover', snapshot: PREVIEW_CONFIGURED },
+  { id: 'preview-conflict', snapshot: PREVIEW_CONFLICT },
+  { id: 'preview-conflict-hover', snapshot: PREVIEW_CONFLICT },
+  { id: 'preview-conflict-focus', snapshot: PREVIEW_CONFLICT },
+  { id: 'preview-server-conflict', snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, previews: { web: { kind: 'conflict', port: 3000, url: 'https://web.localhost/', heldBy: 'api' } } } },
+  { id: 'preview-conflict-cleared', snapshot: { ...PREVIEW_CONFIGURED, previews: { web: { kind: 'manual', port: 3000, url: 'https://studio.localhost/designs?theme=dark' } } } },
   { id: 'preview-error', snapshot: PREVIEW_CONFIGURED },
   { id: 'preview-saving', snapshot: PREVIEW_CONFIGURED },
   { id: 'preview-saved', snapshot: PREVIEW_CONFIGURED },
@@ -111,7 +120,8 @@ const PANEL_MAIN_WIDTH = 648;
 /* One column and no rise: the shell's own height and entrance belong to the modal, and a still has to hold whatever the state is tall enough to need. */
 const PAGE: React.CSSProperties = { gridTemplateColumns: '1fr', width: PANEL_MAIN_WIDTH, height: 'auto', animation: 'none' };
 
-const PREVIEW_STILL_RULES = `[data-project-setup-still="preview-configured-hover"] [data-testid="project-setup-preview-save-web"] {
+const PREVIEW_STILL_RULES = `[data-project-setup-still="preview-configured-hover"] [data-testid="project-setup-preview-save-web"],
+[data-project-setup-still="preview-conflict-hover"] [data-testid="project-setup-preview-save-web"] {
   background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover));
 }`;
 
@@ -128,6 +138,7 @@ const FOCUS_TARGET: Record<string, string> = {
   'repair-focus': '[data-testid="project-setup-ask"]',
   'empty-focus': '[data-testid="project-setup-ask"]',
   'preview-empty-focus': '[data-testid="project-setup-preview-web"] input',
+  'preview-conflict-focus': '[data-testid="project-setup-preview-web"] input',
 };
 
 function SectionStill({ id, snapshot: initialSnapshot, ask, readFailed }: (typeof STATES)[number]): React.JSX.Element {
@@ -137,7 +148,7 @@ function SectionStill({ id, snapshot: initialSnapshot, ask, readFailed }: (typeo
     if (id === 'preview-saving') return new Promise<ProjectSetupResult>(() => {});
     if (id === 'preview-error') throw new Error('Showroom save refusal');
     if (snapshot?.saved == null) throw new Error('Showroom has no saved setup');
-    const next: ProjectSetupSnapshot = { ...snapshot, saved: {
+    const next: ProjectSetupSnapshot = { ...snapshot, previews: undefined, saved: {
       revision: `${request.expectedRevision}-preview`,
       definition: replacePreviewUrl(snapshot.saved.definition, request.serverId, request.preview.kind === 'port' ? null : request.preview.url),
     } };

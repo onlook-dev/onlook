@@ -140,6 +140,8 @@ export function createSetupState(root?: () => string) {
   };
   return {
     key,
+    knownKey(cwd: string): string { return aliases.get(resolve(cwd)) ?? resolve(cwd); },
+    savedRevision(key: string): string | null { return domain.read()?.[key]?.saved?.revision ?? null; },
     read(cwd: string): SetupRecord {
       // A file that failed to load reads as every project being new; the invalid marker keeps that out of the approval grant (ONL-2499).
       if (domain.degraded()) return invalidRecord();
