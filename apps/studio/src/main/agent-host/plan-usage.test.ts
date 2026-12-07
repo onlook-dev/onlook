@@ -115,7 +115,7 @@ describe('Claude plan usage', () => {
   for (const order of ['snapshot-first', 'event-first'] as const) {
     it(`preserves status and overage across full merged publications, ${order}`, async () => {
       const { reader, updates } = harness(async () => RESPONSE);
-      const event = () => reader.acceptEvent({ rateLimitType: 'five_hour', status: 'rejected', overageStatus: 'rejected', overageResetsAt: 1_890_000_000 });
+      const event = () => reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 0.9, status: 'rejected', overageStatus: 'rejected', overageResetsAt: 1_890_000_000 });
       if (order === 'snapshot-first') { await reader.refresh(); event(); }
       else { event(); await reader.refresh(); }
       const windows = updates.at(-1)!.windows;
@@ -125,7 +125,7 @@ describe('Claude plan usage', () => {
       expect(rateLimitHit(windows, 1_800_000_000)).toEqual({ window: 'session', resetsAt: Date.parse('2030-01-02T12:00:00Z') / 1000 });
       await reader.refresh();
       expect(updates.at(-1)?.windows).toEqual(windows);
-      reader.acceptEvent({ rateLimitType: 'five_hour', status: 'allowed' });
+      reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 90, status: 'allowed' });
       expect(updates.at(-1)?.windows.find((window) => window.kind === 'five_hour')).toMatchObject({ status: 'allowed', usedPercent: 32 });
     });
   }
@@ -149,11 +149,44 @@ describe('Claude plan usage', () => {
     expect(rateLimitHit(windows, 2000)).toEqual({ window: 'unknown' });
   });
 
-  it('leaves prior window utilization absent when a new reset has no count', async () => {
-    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: 100, resets_at: new Date(1_000_000).toISOString() } } }));
+  it('keeps the read percentage when an event advances the reset and status', async () => {
+    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: 32, resets_at: new Date(1_000_000).toISOString() } } }));
     await reader.refresh();
-    reader.acceptEvent({ rateLimitType: 'five_hour', status: 'allowed', resetsAt: 3000 });
-    expect(updates.at(-1)?.windows).toEqual([{ kind: 'five_hour', status: 'allowed', resetsAt: 3000 }]);
+    reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 99, status: 'rejected', resetsAt: 3000 });
+    expect(updates.at(-1)?.windows).toEqual([{ kind: 'five_hour', usedPercent: 32, status: 'rejected', resetsAt: 3000 }]);
+    reader.acceptEvent({ rateLimitType: 'five_hour', status: 'allowed', resetsAt: 4000 });
+    expect(updates.at(-1)?.windows).toEqual([{ kind: 'five_hour', usedPercent: 32, status: 'allowed', resetsAt: 4000 }]);
+  });
+
+  it('keeps an absent read percentage absent instead of falling back to event utilization', async () => {
+    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: null, resets_at: null } } }));
+    reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 82, status: 'allowed' });
+    await reader.refresh();
+    reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 100, status: 'rejected' });
+    expect(updates.at(-1)?.windows).toEqual([{ kind: 'five_hour', status: 'rejected' }]);
+  });
+
+  it('uses unchanged event utilization only for windows never reported by a read', async () => {
+    const { reader, updates } = harness(async () => RESPONSE);
+    await reader.refresh();
+    for (const utilization of [0.4, 1, 82, 100, 120, -2]) {
+      reader.acceptEvent({ rateLimitType: 'seven_day_opus', utilization, status: 'allowed_warning' });
+      expect(updates.at(-1)?.windows.find((window) => window.kind === 'seven_day_opus')).toEqual({ kind: 'seven_day_opus', usedPercent: utilization, status: 'allowed_warning' });
+      expect(updates.at(-1)?.windows.find((window) => window.kind === 'five_hour')?.usedPercent).toBe(32);
+    }
+  });
+
+  it('lets a later read replace the authoritative percentage while retaining event metadata', async () => {
+    let utilization: number | null = 32;
+    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization, resets_at: null } } }));
+    await reader.refresh();
+    reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 100, status: 'rejected', overageStatus: 'allowed' });
+    utilization = 47;
+    await reader.refresh();
+    expect(updates.at(-1)?.windows).toEqual([{ kind: 'five_hour', usedPercent: 47, status: 'rejected' }, { kind: 'overage', status: 'allowed' }]);
+    utilization = null;
+    await reader.refresh();
+    expect(updates.at(-1)?.windows[0]).toEqual({ kind: 'five_hour', status: 'rejected' });
   });
 
   it('distinguishes absent model membership from an explicit list, including empty', async () => {
@@ -178,6 +211,22 @@ describe('Claude plan usage', () => {
     const windows = claudePlanWindows({ rate_limits_available: true, rate_limits: { model_scoped: [{ display_name: 'Model A', utilization: 100, resets_at: new Date(3_000_000).toISOString() }] } });
     expect(rateLimitHit(windows, 2000)).toEqual({ window: 'weekly', resetsAt: 3000 });
   });
+
+  for (const utilization of [43, null]) {
+    it(`retains read percentage ownership after model removal, with ${utilization} utilization`, async () => {
+      let response: SDKControlGetUsageResponse = { ...RESPONSE, rate_limits: { model_scoped: [{ display_name: 'Model A', utilization, resets_at: new Date(1_000_000).toISOString() }] } };
+      const { reader, updates } = harness(async () => response);
+      await reader.refresh();
+      response = { ...RESPONSE, rate_limits: { model_scoped: [] } };
+      await reader.refresh();
+      expect(updates.at(-1)?.windows).toEqual([]);
+      reader.acceptEvent({ rateLimitType: 'model_scoped:Model A', utilization: 82, status: 'rejected', resetsAt: 3000 });
+      expect(updates.at(-1)?.windows).toEqual([{
+        kind: 'model_scoped:Model A', label: 'Model A', windowDurationMins: 10080, status: 'rejected', resetsAt: 3000,
+        ...(utilization === null ? {} : { usedPercent: utilization }),
+      }]);
+    });
+  }
 
   it('publishes distinct unsupported, failed-read and unavailable-account outcomes, then recovers', async () => {
     const unsupported = harness();

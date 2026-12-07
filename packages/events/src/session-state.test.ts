@@ -21,6 +21,92 @@ function foldSessionState(events: readonly StudioEvent[]): SessionState {
   return expected;
 }
 
+it('tracks pending progress from turn acceptance, survives empty blocks, and keeps the current owner', () => {
+  const events = log(
+    { type: 'turn.started', turnId: 'first' },
+    { type: 'message.user', turnId: 'first', text: 'Start the app', origin: 'studio' },
+    { type: 'text.start', blockId: 'empty' },
+  );
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'first', phase: 'pending' });
+  events.push(...log({ type: 'turn.status', turnId: 'first', status: 'compacting' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'first', phase: 'compacting' });
+  events.push(...log({ type: 'turn.started', turnId: 'second' }, { type: 'turn.status', turnId: 'first', status: 'compacting' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'second', phase: 'pending' });
+  events.push(...log({ type: 'text.delta', blockId: 'new', delta: 'Ready' }));
+  expect(foldSessionState(events).turnProgress).toEqual({ turnId: 'second', phase: 'responding' });
+  events.push(...log({ type: 'turn.ended', turnId: 'second', stopReason: 'interrupted' }, { type: 'turn.status', turnId: 'second', status: 'requesting' }));
+  expect(foldSessionState(events).turnProgress).toBeUndefined();
+});
+
+it('keeps progress identity until its phase changes', () => {
+  const projection = createSessionProjection();
+  const events = log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'requesting' },
+    { type: 'text.start', blockId: 'answer' },
+    { type: 'text.delta', blockId: 'answer', delta: 'Ready' },
+    { type: 'text.delta', blockId: 'answer', delta: ' now' },
+    { type: 'text.end', blockId: 'answer', text: 'Ready now' },
+  );
+  const waiting = projection.append(events.slice(0, 1)).turnProgress;
+  expect(projection.append(events.slice(1, 3)).turnProgress).toBe(waiting);
+  const responding = projection.append(events.slice(3, 4)).turnProgress;
+  expect(responding).not.toBe(waiting);
+  expect(projection.append(events.slice(4)).turnProgress).toBe(responding);
+});
+
+it.each(['requesting', 'compacting', null] as const)('does not return to %s after the turn starts responding', (status) => {
+  const projection = createSessionProjection();
+  const state = projection.append(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'text.start', blockId: 'answer' },
+    { type: 'text.delta', blockId: 'answer', delta: 'Ready' },
+  ));
+  expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'responding' });
+  expect(projection.append(log({ type: 'turn.status', turnId: 'current', status })).turnProgress).toBe(state.turnProgress);
+});
+
+it.each(['requesting', null] as const)('clears compaction to invisible pending progress on %s', (status) => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    { type: 'turn.status', turnId: 'current', status },
+  ));
+  expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'pending' });
+});
+
+it('turn status is not activity for a silence notice or a standing retry', () => {
+  const events = log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'session.retrying', attempt: 1, status: 529 },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    { type: 'turn.status', turnId: 'current', status: 'requesting' },
+    { type: 'turn.status', turnId: 'current', status: null },
+  );
+  const state = foldSessionState(events);
+  expect(state.silentSince).toBe(events[0]?.ts);
+  expect(state.retryingSince).toBe(events[1]?.ts);
+  expect(state.retrying).toMatchObject({ attempt: 1, status: 529 });
+});
+
+it.each([
+  { name: 'tool-first response', events: [{ type: 'tool.start', toolCallId: 'read', name: 'Read', title: 'Read the page', kind: 'read', status: 'in_progress' }], phase: 'responding' },
+  { name: 'permission-first response', events: [{ type: 'permission.requested', requestId: 'permission', toolCallId: 'read', toolName: 'Read', options: [] }], phase: 'responding' },
+  { name: 'completed text', events: [{ type: 'text.start', blockId: 'answer' }, { type: 'text.end', blockId: 'answer', text: 'Ready' }], phase: 'responding' },
+  { name: 'completed thinking', events: [{ type: 'thinking.start', blockId: 'thought' }, { type: 'thinking.end', blockId: 'thought', text: 'Checking the layout' }], phase: 'responding' },
+  { name: 'empty completed text', events: [{ type: 'text.start', blockId: 'answer' }, { type: 'text.end', blockId: 'answer', text: '' }], phase: 'compacting' },
+  { name: 'session failure', events: [{ type: 'session.error', message: 'The request failed' }], phase: undefined },
+  { name: 'session end', events: [{ type: 'session.ended', reason: 'completed' }], phase: undefined },
+  { name: 'another turn ending', events: [{ type: 'turn.ended', turnId: 'earlier' }], phase: 'compacting' },
+] satisfies { name: string; events: Input[]; phase: NonNullable<SessionState['turnProgress']>['phase'] | undefined }[])('tracks progress for $name', ({ events, phase }) => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'current' },
+    { type: 'turn.status', turnId: 'current', status: 'compacting' },
+    ...events,
+  ));
+  expect(state.turnProgress).toEqual(phase === undefined ? undefined : { turnId: 'current', phase });
+});
+
 /** Distributive on purpose: a plain `Omit<StudioEvent, …>` collapses the union and lets a fixture omit `toolCallId`. */
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 type Input = DistributiveOmit<StudioEvent, 'sessionId' | 'eventId' | 'seq' | 'ts'>;

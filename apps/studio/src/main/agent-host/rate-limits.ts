@@ -18,11 +18,11 @@ export function buildRateLimitWindow(reading: {
   status?: unknown;
   label?: unknown;
   windowDurationMins?: unknown;
-}, unit: 'percent' | 'fraction'): RateLimitWindow | undefined {
+}, source: 'read' | 'event'): RateLimitWindow | undefined {
   const kind = str(reading.kind);
   if (kind === undefined) return undefined;
   const utilization = num(reading.utilization);
-  const usedPercent = utilization === undefined ? undefined : Math.min(100, Math.max(0, utilization * (unit === 'fraction' ? 100 : 1)));
+  const usedPercent = source === 'read' && utilization !== undefined ? Math.min(100, Math.max(0, utilization)) : utilization;
   const resetsAt = resetInstant(reading.resetsAt);
   const status = reading.status;
   const label = str(reading.label);
@@ -38,11 +38,11 @@ export function buildRateLimitWindow(reading: {
 }
 
 export function rateLimitWindow(info: Record<string, unknown>): RateLimitWindow | undefined {
-  return buildRateLimitWindow({ kind: info['rateLimitType'], utilization: info['utilization'], resetsAt: info['resetsAt'], status: info['status'] }, 'fraction');
+  return buildRateLimitWindow({ kind: info['rateLimitType'], utilization: info['utilization'], resetsAt: info['resetsAt'], status: info['status'] }, 'event');
 }
 
 export function rateLimitWindows(info: Record<string, unknown>): RateLimitWindow[] {
   const window = rateLimitWindow(info);
-  const overage = info['overageStatus'] === undefined ? undefined : buildRateLimitWindow({ kind: 'overage', status: info['overageStatus'], resetsAt: info['overageResetsAt'] }, 'percent');
+  const overage = info['overageStatus'] === undefined ? undefined : buildRateLimitWindow({ kind: 'overage', status: info['overageStatus'], resetsAt: info['overageResetsAt'] }, 'event');
   return [...(window === undefined ? [] : [window]), ...(overage === undefined ? [] : [overage])];
 }

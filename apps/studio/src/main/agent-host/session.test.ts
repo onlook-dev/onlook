@@ -554,7 +554,7 @@ it('discards a Claude usage snapshot when a newer live limit event arrives', asy
   await drain();
   resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: null } } } as SDKControlGetUsageResponse);
   await drain();
-  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(90);
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(0.9);
   await session.close();
   sdk.end();
 });
