@@ -27,6 +27,7 @@ export * from './github-import.js';
 export * from './github-project.js';
 export * from './guards.js';
 export * from './identity.js';
+export * from './id-shape.js';
 export * from './images.js';
 export * from './channel.js';
 export * from './channels.js';

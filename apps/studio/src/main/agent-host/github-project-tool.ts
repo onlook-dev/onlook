@@ -1,5 +1,5 @@
 import { tool } from '@anthropic-ai/claude-agent-sdk';
-import type { GithubProjectCommand, GithubProjectResult } from '@studio/events';
+import { GITHUB_BRANCH_MAX_LENGTH, GITHUB_PR_BODY_MAX_LENGTH, GITHUB_PR_TITLE_MAX_LENGTH, validGithubBody, validGithubBranch, validGithubProjectCommand, validGithubTitle, type GithubProjectCommand, type GithubProjectResult } from '@studio/events';
 import { t } from '@studio/i18n';
 import { z } from 'zod';
 import { GITHUB_PROJECT_TOOL_NAME } from './tool-names.js';
@@ -8,10 +8,13 @@ export type GithubProjectReport = (command: GithubProjectCommand, signal?: Abort
 
 const inputSchema = z.object({
   operation: z.enum(['push', 'pull', 'create-pr']),
-  branch: z.string().min(1).max(255).optional(),
-  title: z.string().min(1).max(256).optional(),
-  body: z.string().max(65_536).optional(),
-}).strict();
+  branch: z.string().min(1).max(GITHUB_BRANCH_MAX_LENGTH).refine(validGithubBranch).optional(),
+  title: z.string().min(1).max(GITHUB_PR_TITLE_MAX_LENGTH).refine(validGithubTitle).optional(),
+  body: z.string().max(GITHUB_PR_BODY_MAX_LENGTH).refine(validGithubBody).optional(),
+}).strict().refine(({ operation, ...fields }) => validGithubProjectCommand({
+  kind: operation,
+  ...Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined)),
+}));
 
 export function githubProjectTool(report: GithubProjectReport) {
   return tool(GITHUB_PROJECT_TOOL_NAME,

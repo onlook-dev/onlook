@@ -377,6 +377,24 @@ describe('the connection the saved rows were measured for', () => {
 });
 
 describe('a measurement the project has moved past', () => {
+  for (const position of ['active', 'pending'] as const) {
+    it(`rejects a native completion whose ${position} refresh is retired instead of losing its id`, async () => {
+      jest.useFakeTimers();
+      const { host, calls, emitted } = harness();
+      const opened = position === 'pending' ? host.opened(worktree) : Promise.resolve();
+      const native = host.turnEnded(worktree, 'native').catch((error: unknown) => error);
+      const refreshed = host.invalidateEveryProject();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(calls).toHaveLength(2);
+      calls[0]!.resolve({ measurement: facts(), fetched: undefined });
+      calls[1]!.resolve({ measurement: facts(), fetched: undefined });
+      const [, , error] = await Promise.all([opened, refreshed, native]);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).toMatchObject({ message: 'Git status refresh was retired' });
+      expect(emitted.every(({ row }) => !row.requestIds?.includes('native'))).toBe(true);
+    });
+  }
+
   it('starts at once instead of waiting for the account it was asked to replace', async () => {
     const { host, calls, emitted } = harness();
     const opened = host.opened(worktree);
@@ -422,6 +440,41 @@ describe('a measurement the project has moved past', () => {
 });
 
 describe('the runner — one in flight, at most one pending', () => {
+  it('emits separate native markers after one queued refresh without changing its saved row', async () => {
+    const { host, calls, emitted } = harness();
+    const agent = host.turnEnded(worktree);
+    const first = host.turnEnded(worktree, 'first');
+    const second = host.turnEnded(worktree, 'second');
+    const trailingAgent = host.turnEnded(worktree);
+    calls[0]!.resolve({ measurement: facts(), fetched: undefined });
+    await agent;
+    await settle();
+    expect(emitted[0]!.row.requestIds).toBeUndefined();
+    expect(calls).toHaveLength(2);
+    calls[1]!.resolve({ measurement: facts(), fetched: undefined });
+    await Promise.all([first, second, trailingAgent]);
+    expect(calls).toHaveLength(2);
+    expect(emitted).toHaveLength(4);
+    const saved = gitStatusRowFor(worktree)!;
+    expect(saved.requestIds).toBeUndefined();
+    expect(emitted.slice(2).map(({ row }) => row.requestIds)).toEqual([['first'], ['second']]);
+    for (const { row } of emitted.slice(2)) expect(row).toEqual({ ...saved, trigger: 'turn-end', requestIds: row.requestIds });
+  });
+
+  it('emits an immediate native marker without persisting it or repeating onApplied', async () => {
+    let applied = 0;
+    const { host, calls, emitted } = harness({ onApplied: () => { applied += 1; } });
+    const native = host.turnEnded(worktree, 'native');
+    calls[0]!.resolve({ measurement: facts(), fetched: undefined });
+    await native;
+    expect(calls).toHaveLength(1);
+    expect(applied).toBe(1);
+    expect(emitted).toHaveLength(2);
+    expect(emitted[0]!.row.requestIds).toBeUndefined();
+    expect(gitStatusRowFor(worktree)).toEqual(emitted[0]!.row);
+    expect(emitted[1]!.row).toEqual({ ...emitted[0]!.row, trigger: 'turn-end', requestIds: ['native'] });
+  });
+
   it('coalesces two turn-ends during an open into one fetch-free trailing run that both callers resolve on', async () => {
     const { host, calls, emitted } = harness();
     const open = host.opened(worktree);

@@ -1,5 +1,5 @@
 import { expect, jest, test } from 'bun:test';
-import type { GithubProjectCommand } from '@studio/events';
+import { validGithubProjectCommand, type GithubProjectCommand } from '@studio/events';
 import { t } from '@studio/i18n';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -86,14 +86,39 @@ const invalidRequests: [string, unknown][] = [
   ['null branch', { operation: 'pull', branch: null }],
   ['empty branch', { operation: 'pull', branch: '' }],
   ['long branch', { operation: 'pull', branch: 'a'.repeat(256) }],
+  ['branch option', { operation: 'pull', branch: '--force' }],
+  ['qualified branch ref', { operation: 'pull', branch: 'refs/heads/main' }],
+  ['branch traversal', { operation: 'pull', branch: 'feature/../main' }],
+  ['branch whitespace', { operation: 'pull', branch: 'feature design' }],
+  ['branch reflog', { operation: 'pull', branch: 'main@{1}' }],
+  ['branch control', { operation: 'pull', branch: 'main\0' }],
+  ['branch on push', { operation: 'push', branch: 'main' }],
+  ['title on pull', { operation: 'pull', title: 'Design' }],
+  ['body on push', { operation: 'push', body: '' }],
+  ['branch on create PR', { operation: 'create-pr', branch: 'main' }],
   ['non-string title', { operation: 'create-pr', title: {} }],
   ['null title', { operation: 'create-pr', title: null }],
   ['empty title', { operation: 'create-pr', title: '' }],
   ['long title', { operation: 'create-pr', title: 'a'.repeat(257) }],
+  ['blank title', { operation: 'create-pr', title: ' \t ' }],
+  ['multiline title', { operation: 'create-pr', title: 'Design\nupdate' }],
+  ['carriage return title', { operation: 'create-pr', title: 'Design\rupdate' }],
+  ['title control', { operation: 'create-pr', title: 'Design\0update' }],
   ['non-string body', { operation: 'create-pr', body: [] }],
   ['null body', { operation: 'create-pr', body: null }],
   ['long body', { operation: 'create-pr', body: 'a'.repeat(65_537) }],
+  ['body control', { operation: 'create-pr', body: 'Design\0update' }],
 ];
+
+test('shared GitHub commands validate background fetch without offering it as an agent operation', () => {
+  expect(validGithubProjectCommand({ kind: 'fetch' })).toBe(true);
+  expect(validGithubProjectCommand({ kind: 'fetch', branch: 'feature/design' })).toBe(true);
+  expect(validGithubProjectCommand({ kind: 'fetch', branch: '--force' })).toBe(false);
+  expect(validGithubProjectCommand({ kind: 'fetch', title: 'Design' })).toBe(false);
+  expect(validGithubProjectCommand({ kind: 'push', branch: undefined })).toBe(false);
+  expect(validGithubProjectCommand(null)).toBe(false);
+  expect(validGithubProjectCommand([])).toBe(false);
+});
 
 test.each(invalidRequests)('direct GitHub handler rejects %s without reporting', async (_name, input) => {
   const report = jest.fn(async () => ({ code: 'pushed' as const, message: 'Changes pushed to GitHub.' }));
@@ -134,11 +159,13 @@ test('valid GitHub requests preserve optional undefined fields and inclusive bou
   await definition.handler({ operation: 'pull', branch: 'a'.repeat(255), title: undefined, body: undefined }, {});
   await definition.handler({ operation: 'create-pr', branch: undefined, title: 'a'.repeat(256), body: 'a'.repeat(65_536) }, {});
   await definition.handler({ operation: 'create-pr', branch: undefined, title: 'A', body: '' }, {});
+  await definition.handler({ operation: 'create-pr', branch: undefined, title: 'Design update', body: 'First line\n\nSecond line\r\n' }, {});
   expect(commands).toEqual([
     { kind: 'pull' },
     { kind: 'create-pr' },
     { kind: 'pull', branch: 'a'.repeat(255) },
     { kind: 'create-pr', title: 'a'.repeat(256), body: 'a'.repeat(65_536) },
     { kind: 'create-pr', title: 'A', body: '' },
+    { kind: 'create-pr', title: 'Design update', body: 'First line\n\nSecond line\r\n' },
   ]);
 });

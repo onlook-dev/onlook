@@ -75,11 +75,11 @@ export function EditorBarSlot({
   const failure = useGitStatusStore((state) => worktreePath === undefined ? undefined : state.failures[worktreePath]);
   const queuedAction = queuedActionFor(held, pen);
   const showToast = useToast();
-  const { busyAction, isBusy: githubBusy, run: runGithubProject } = useGithubProject(
+  const { run: runGithubProject } = useGithubProject(
     !isSwitching && !isInPlace ? worktreePath : undefined,
     showToast,
   );
-  const workingAction = busyAction ?? working?.action;
+  const workingAction = working?.action;
   const defaultState = pillStateOf(row, defaults, workingAction !== undefined, workingAction);
   const nativeAvailable = githubProjectRoute(githubImport, row, defaultState.id).kind === 'native';
 
@@ -132,8 +132,9 @@ export function EditorBarSlot({
         else useCanvasStore.getState().setRail(action.side, action.hidden);
         return;
       }
-      if (worktreePath === undefined || isSwitching || isInPlace || githubBusy()) return;
+      if (worktreePath === undefined || isSwitching || isInPlace) return;
       const store = useGitStatusStore.getState();
+      if (store.working[worktreePath]?.route === 'native') return;
       const state = pillStateOf(row, defaults, working !== undefined, working?.action);
       const base = row?.measurement.baseBranch ?? '';
       const connectViaBrowser = row?.measurement.connectViaBrowser === true;
@@ -152,7 +153,7 @@ export function EditorBarSlot({
             if (store.working[worktreePath] !== undefined) return;
             void runGithubProject(result.action, route.command, state.id);
           } else if (route.kind !== 'none') {
-            const key = route.kind === 'legacy' ? result.key : route.key;
+            const key = route.key ?? result.key;
             const text = queued?.action === result.action ? queued.text : t(key, { base });
             void store.click(worktreePath, result.action, text, currentPen);
           }
@@ -181,7 +182,7 @@ export function EditorBarSlot({
       const route = githubProjectRoute(githubImport, row, option);
       dispatch(pickFor(state, option, githubProjectPress(route, canSubmit).kind !== 'none'));
     });
-  }, [onExitToProjects, onConnectGithub, isSwitching, isInPlace, worktreePath, row, defaults, working, canSubmit, githubImport, githubBusy, runGithubProject]);
+  }, [onExitToProjects, onConnectGithub, isSwitching, isInPlace, worktreePath, row, defaults, working, canSubmit, githubImport, runGithubProject]);
 
   return null;
 }

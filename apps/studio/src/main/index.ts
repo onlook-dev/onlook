@@ -64,7 +64,7 @@ import { sweepBlankBuckets } from './workspace/blank.js';
 import { registerBlankCreateHandlers } from './workspace/create-blank.js';
 import { registerWorkspaceHandlers } from './workspace/index.js';
 import { githubImportBackend, registerGithubImportHandlers } from './github-import/index.js';
-import { fetchGithubProject, registerGithubProjectHandlers } from './github-project/index.js';
+import { registerGithubProjectHandlers } from './github-project/index.js';
 import { initAutoUpdater, registerUpdaterHandlers } from './updater/index.js';
 import { offerMoveToApplications } from './updater/location.js';
 import { beginTurnSeenQuit } from './telemetry/turn-seen.js';
@@ -478,7 +478,6 @@ void app.whenReady().then(() => {
   // Before the agent host: a seam holding `undefined` drops the measurement silently (ONL-2173).
   const gitStatus = registerGitStatusHost({
     backend: githubImportBackend,
-    fetchGithub: fetchGithubProject,
     emit: (change) => broadcastToRenderers(IPC_EMIT.gitStatusChanged, change),
     onApplied: (worktreePath, row) => gitStatusCadence()?.applied(worktreePath, row),
   });

@@ -14,16 +14,17 @@ test('app-run push uses the existing credential helper and isolated Git configur
   const fixture = makeGitRepo();
   const marker = join(fixture.root, 'repository-program-ran');
   gitOutput(fixture.path, ['config', 'remote.origin.url', credential.remoteUrl]);
-  gitOutput(fixture.path, ['config', 'remote.origin.pushurl', 'ext::false']);
-  gitOutput(fixture.path, ['config', 'credential.helper', `!touch '${marker}'`]);
-  gitOutput(fixture.path, ['config', `url.ext::false.insteadOf`, 'https://github.com/']);
   gitOutput(fixture.path, ['checkout', '-b', 'design-update']);
   writeFileSync(join(fixture.path, 'design.txt'), 'A new design\n');
   gitOutput(fixture.path, ['add', 'design.txt']);
   gitOutput(fixture.path, ['commit', '-m', 'Update the design']);
-  const before = readFileSync(join(fixture.path, '.git/config'), 'utf8');
   const facts = await githubProjectFacts(fixture.path, 'main');
   expect(facts).toBeDefined();
+  gitOutput(fixture.path, ['config', 'remote.origin.pushurl', 'ext::false']);
+  gitOutput(fixture.path, ['config', 'credential.helper', `!touch '${marker}'`]);
+  gitOutput(fixture.path, ['config', `url.ext::false.insteadOf`, 'https://github.com/']);
+  expect(await githubProjectFacts(fixture.path, 'main')).toBeUndefined();
+  const before = readFileSync(join(fixture.path, '.git/config'), 'utf8');
   let authenticated = false;
   const localNetwork: typeof withGitCredential = (grant, work, options) => withGitCredential(grant, async (run) => {
     const auth = await run(['credential', 'fill'], { stdin: 'protocol=https\nhost=github.com\npath=example/design.git\n\n' });
@@ -217,10 +218,10 @@ for (const failed of ['init', 'known', 'target', 'fetch'] as const) {
 }
 
 test('transport validates repository identity and plain branch names without accepting options', () => {
-  for (const remote of ['https://github.com/example/design.git', 'git@github.com:example/design.git', 'ssh://git@github.com/example/design']) {
+  for (const remote of ['https://github.com/example/design.git', 'git@github.com:example/design.git', 'ssh://git@github.com/example/design', 'ssh://git@github.com:22/example/design.git', 'https://GITHUB.COM/example/design.git']) {
     expect(githubRepositoryFromUrl(remote)).toBe('example/design');
   }
-  for (const remote of ['https://github.com.evil.test/example/design', 'https://secret@github.com/example/design', 'https://github.com/../design', 'ext::git anything']) {
+  for (const remote of ['https://github.com.evil.test/example/design', 'https://secret@github.com/example/design', 'https://github.com/../design', 'https://github.com/example/..', 'https://github.com/example/design?token=secret', 'https://github.com/example/design#fragment', 'ext::git anything']) {
     expect(githubRepositoryFromUrl(remote)).toBeUndefined();
   }
   for (const branch of ['feature/design', 'main', 'design-update']) expect(validGithubBranch(branch)).toBe(true);

@@ -1,6 +1,7 @@
-import type { GitHead, GitMeasuredPullRequest, GitMeasurement, GitOriginKind, GitPrState } from '@studio/events';
+import { isAbsolute } from 'node:path';
+import { validGithubBranch, verifiedSubject, type GitHead, type GitMeasuredPullRequest, type GitMeasurement, type GitOriginKind, type GitPrState } from '@studio/events';
 import { type Env, userEnv } from '../env/shell-env.js';
-import { defaultRemote, git } from '../workspace/git.js';
+import { defaultRemote, git, readCommit, updateRef } from '../workspace/git.js';
 import { projectHasNoHistory } from '../workspace/store.js';
 import { gitAvailable } from '../env/git-available.js';
 import { ghReader } from './github/gh-reader.js';
@@ -9,7 +10,11 @@ import { runGit, USER_GIT_CONFIG } from '../env/git.js';
 import { hostSshPath } from '../env/platform.js';
 import type { GithubBackend } from '../github-import/backend.js';
 import type { GitStateReader } from '../telemetry/git-state.js';
-import { selectGithubReader } from './github/account-reader.js';
+import { safely, selectGithubReader } from './github/account-reader.js';
+import { flagOn } from '../flags/index.js';
+import { readIdentity } from '../identity/store.js';
+import { validCredential } from '../github-import/git.js';
+import { githubTransport } from '../github-project/transport.js';
 
 const FETCH_TIMEOUT_MS = 20_000;
 
@@ -45,12 +50,14 @@ export interface MeasureDeps {
   reader?: GitHubReader;
   backend?: GithubBackend;
   providerReadMs?: number;
-  fetchGithub?: (cwd: string, branch: string) => Promise<boolean | undefined>;
+  enabled?: () => boolean;
+  subject?: () => string | undefined;
+  local?: typeof git;
+  transport?: typeof githubTransport;
 }
 
 export interface MeasureOutcome {
   measurement: GitMeasurement;
-  /** `undefined` = no fetch attempted; `false` = attempted and failed; `true` advances `fetchedAt`. */
   fetched: boolean | undefined;
   /** Which reader answered. Both readers can carry the browser connection and a typed failure, so the measurement itself does not say. */
   via?: GitStateReader;
@@ -89,7 +96,7 @@ export async function measure(
   if (projectHasNoHistory(worktree)) {
     return { measurement: { ...emptyMeasurement(options.baseBranch, await gitAvailable()), history: 'none' }, fetched: undefined };
   }
-  const { measurement, fetched, remote } = await measureGit(worktree, options, deps.fetchGithub);
+  const { measurement, fetched, remote } = await measureGit(worktree, options, deps);
   const selected = measurement.head === 'branch' && measurement.origin === 'github'
     ? await selectGithubReader(deps.backend, deps.reader ?? ghReader(worktree), deps.providerReadMs)
     : { reader: deps.reader ?? ghReader(worktree), connectViaBrowser: false, via: 'cli' as const, failure: undefined };
@@ -117,7 +124,7 @@ export async function measure(
   const base = m.pr?.baseRefName;
   if (base === undefined || base === m.baseBranch || remote === undefined) return { measurement: m, fetched, via: selected.via };
   // `behind` offers Download changes, so it counts against the branch the PR merges into, never the one the project was cut from (ONL-2411).
-  const refetched = options.fetch ? await fetchBase(worktree, remote, base, deps.fetchGithub) : fetched;
+  const refetched = options.fetch ? await fetchBase(worktree, remote, base, deps) : fetched;
   const compared = await compareToBase(worktree, `${remote}/${base}`);
   // A base a fetch has never landed counts zero of everything, which is not the same as up to date (ONL-2411).
   return { measurement: { ...m, baseBranch: base, ...compared }, fetched: compared.baseExists ? refetched : false, via: selected.via };
@@ -129,12 +136,12 @@ interface GitPass {
   remote: string | undefined;
 }
 
-async function measureGit(worktree: string, options: MeasureOptions, connectedFetch?: MeasureDeps['fetchGithub']): Promise<GitPass> {
+async function measureGit(worktree: string, options: MeasureOptions, deps: MeasureDeps): Promise<GitPass> {
   const m = emptyMeasurement(options.baseBranch, true);
 
   const remote = await defaultRemote(worktree);
   const [fetched, status] = await Promise.all([
-    remote !== undefined && options.fetch ? fetchBase(worktree, remote, options.baseBranch, connectedFetch) : Promise.resolve(undefined),
+    remote !== undefined && options.fetch ? fetchBase(worktree, remote, options.baseBranch, deps) : Promise.resolve(undefined),
     git(worktree, ['status', '--porcelain=v2', '--branch'], { env: READ_ENV }),
   ]);
   if (!status.ok) {
@@ -166,14 +173,76 @@ async function measureGit(worktree: string, options: MeasureOptions, connectedFe
   return { measurement: m, fetched, remote };
 }
 
-async function fetchBase(worktree: string, remote: string, baseBranch: string, connectedFetch?: MeasureDeps['fetchGithub']): Promise<boolean> {
-  const connected = await connectedFetch?.(worktree, baseBranch);
-  if (connected !== undefined) return connected;
-  const result = await git(worktree, ['fetch', '--quiet', '--prune', '--', remote, baseBranch], {
-    timeoutMs: FETCH_TIMEOUT_MS,
-    env: await fetchEnv(worktree),
+export async function fetchBase(worktree: string, remote: string, baseBranch: string, deps: MeasureDeps = {}): Promise<boolean | undefined> {
+  const local = deps.local ?? git;
+  const enabled = deps.enabled ?? (() => flagOn('github-import'));
+  const subject = deps.subject ?? (() => verifiedSubject(readIdentity()));
+  const deadline = Date.now() + FETCH_TIMEOUT_MS;
+  const controller = new AbortController();
+  const account = subject();
+  let state: { phase: 'reading' | 'fetching' } | { phase: 'settled' | 'cancelled' | 'expired'; result: boolean | undefined } = { phase: 'reading' };
+  const transition = (phase: 'fetching' | 'settled' | 'cancelled' | 'expired', result?: boolean): boolean | undefined => {
+    if ('result' in state) return state.result;
+    if (phase === 'fetching') { state = { phase }; return undefined; }
+    state = { phase, result: phase === 'expired' ? (state.phase === 'fetching' ? false : undefined) : phase === 'cancelled' ? undefined : result };
+    controller.abort();
+    return state.result;
+  };
+  const active = (): boolean => {
+    if (Date.now() >= deadline) transition('expired');
+    return state.phase === 'reading' || state.phase === 'fetching';
+  };
+  const bound = (): boolean => {
+    if (!active()) return false;
+    if (enabled() && account !== undefined && subject() === account) return true;
+    transition('cancelled');
+    return false;
+  };
+  const boundedGit: typeof git = (cwd, args, options) => local(cwd, args, {
+    ...options, timeoutMs: Math.max(1, deadline - Date.now()), env: { ...options?.env, ...READ_ENV },
   });
-  return result.ok;
+  const read = (args: string[]) => boundedGit(worktree, args);
+  const fallback = async (): Promise<boolean | undefined> => {
+    const env = await fetchEnv(worktree);
+    if (!active()) return undefined;
+    transition('fetching');
+    return (await boundedGit(worktree, ['fetch', '--quiet', '--prune', '--', remote, baseBranch], { env })).ok;
+  };
+  const result = await safely(async () => {
+    if (!enabled() || account === undefined || deps.backend === undefined || !validGithubBranch(baseBranch)) return fallback();
+    const [url, head, objects, known] = await Promise.all([
+      read(['config', '--get', `remote.${remote}.url`]), readCommit(worktree, 'HEAD', boundedGit),
+      read(['rev-parse', '--path-format=absolute', '--git-path', 'objects']),
+      read(['rev-parse', '--verify', '--end-of-options', `refs/remotes/${remote}/${baseBranch}^{commit}`]),
+    ]);
+    if (!bound()) return undefined;
+    const repository = url.ok ? githubRepositoryFromUrl(url.out) : undefined;
+    if (repository === undefined || head.kind !== 'read' || !/^[0-9a-f]{40,64}$/.test(head.commit) || !objects.ok || !isAbsolute(objects.out)) return fallback();
+    const credential = await deps.backend.credential(repository, 'clone').catch(() => ({ status: 'unavailable', reason: 'provider_unavailable' } as const));
+    if (!bound()) return undefined;
+    switch (credential.status) {
+      case 'disconnected': case 'reconnect': case 'unavailable': case 'forbidden': case 'not_found': case 'invalid_request': return fallback();
+      case 'ready': break;
+      default: { const exhaustive: never = credential; return exhaustive; }
+    }
+    if (!validCredential(credential, repository)) return fallback();
+    const expected = known.ok && /^[0-9a-f]{40,64}$/.test(known.out) ? known.out : '0'.repeat(head.commit.length);
+    transition('fetching');
+    const transferred = await (deps.transport ?? githubTransport)(credential, {
+      operation: 'fetch', branch: baseBranch, oid: head.commit, objectDirectory: objects.out,
+      ...(known.ok && /^[0-9a-f]{40,64}$/.test(known.out) ? { negotiationOid: known.out } : {}),
+    }, controller.signal);
+    if (!bound()) return undefined;
+    if (!transferred.ok || !/^[0-9a-f]{40,64}$/.test(transferred.out)) return false;
+    const current = await read(['config', '--get', `remote.${remote}.url`]);
+    if (!bound() || !current.ok || current.out !== url.out) return undefined;
+    const updated = await updateRef(worktree, `refs/remotes/${remote}/${baseBranch}`, transferred.out, expected, boundedGit);
+    if (!bound() || updated === 'changed') return undefined;
+    return updated === 'updated';
+  }, FETCH_TIMEOUT_MS);
+  return typeof result === 'object'
+    ? transition(Date.now() >= deadline ? 'expired' : 'settled', state.phase === 'fetching' ? false : undefined)
+    : transition('settled', result);
 }
 
 function parseStatus(out: string): StatusFacts {
@@ -203,6 +272,13 @@ export function classifyRemote(url: string): { kind: GitOriginKind; repo?: strin
   const match = GITHUB_URL.exec(url.trim());
   if (!match) return { kind: 'other' };
   return { kind: 'github', repo: `${match[1]}/${match[2]}` };
+}
+
+export function githubRepositoryFromUrl(url: string): string | undefined {
+  const { repo } = classifyRemote(url);
+  return repo !== undefined && !/^https?:\/\/[^/]*@/i.test(url.trim())
+    && /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)
+    && repo.split('/').every((part) => part !== '.' && part !== '..') ? repo : undefined;
 }
 
 async function compareToBase(

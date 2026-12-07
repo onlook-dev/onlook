@@ -1,25 +1,344 @@
 import { statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, describe, expect, it, jest, spyOn } from 'bun:test';
 import { cleanupTempFixtures, gitOutput as sh, makeGitRepo, outcome } from '@studio/fixtures';
 import type { GitMeasuredPullRequest, GitMeasurement } from '@studio/events';
 import { gh } from './gh.js';
 import { forkView, MISSING, ok, rawPr, scriptedGh, scriptedReader } from './github/test-support.js';
-import { classifyRemote, emptyMeasurement, fetchEnv, measure, pickPullRequest, probeGithub } from './measure.js';
+import { classifyRemote, emptyMeasurement, fetchBase, fetchEnv, measure, pickPullRequest, probeGithub } from './measure.js';
 import { PROVIDER_READ_DEADLINE_MS } from './github/account-reader.js';
 import { MEASURE_DEADLINE_MS } from './index.js';
 import { GITHUB_READ_FAILURES, githubBackendFixture } from '../github-import/backend-fixtures.js';
-import type { GithubIdentity } from '../github-import/backend.js';
+import type { GithubCredential, GithubIdentity } from '../github-import/backend.js';
+import { createGithubProjectService } from '../github-project/service.js';
 
-it('uses the connected fetch for app-run updates without falling back after a refusal', async () => {
-  const fetched: string[] = [];
-  const { measurement, fetched: result } = await measure(shared.repo, { baseBranch: 'main', fetch: true }, {
-    backend: githubBackendFixture(),
-    fetchGithub: async (cwd, branch) => { fetched.push(`${cwd}:${branch}`); return false; },
+describe('background fetch', () => {
+  const oid = 'a'.repeat(40);
+  const tip = 'b'.repeat(40);
+  function deferred<Result>() {
+    let resolve!: (result: Result) => void;
+    const promise = new Promise<Result>((done) => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  function fixture(credential?: GithubCredential, initial: { tracking?: string } = { tracking: oid }) {
+    const calls: string[][] = [];
+    let tracking = initial.tracking;
+    const backend = { ...githubBackendFixture(), credential: async () => credential ?? {
+      status: 'ready' as const, remoteUrl: 'https://github.com/example/design.git', username: 'x-access-token' as const,
+      password: 'fixture-token', expiresAt: Date.now() + 60_000,
+    } };
+    const deps: Parameters<typeof fetchBase>[3] = {
+      backend, enabled: () => true, subject: () => 'account',
+      local: async (_cwd, args) => {
+        calls.push(args);
+        if (args[0] === 'rev-parse' && args.at(-1) === 'refs/remotes/origin/main^{commit}') return tracking === undefined ? MISSING : ok(tracking);
+        if (args[0] === 'update-ref') {
+          if (args[3] !== undefined && args[3] !== (tracking ?? '0'.repeat(40))) return MISSING;
+          tracking = args[2];
+          return ok('');
+        }
+        return ok(args[0] === 'config' ? 'https://github.com/example/design.git' : args.includes('objects') ? '/fixture/objects' : oid);
+      },
+      transport: async () => ok(tip),
+    };
+    return { deps, calls, backend, tracking: () => tracking };
+  }
+
+  it('finishes a press while background fetch is pending without background facts or access reads', async () => {
+    const { deps, calls, backend } = fixture();
+    let accessReads = 0;
+    let factsReads = 0;
+    const access = backend.repositoryAccess!;
+    backend.repositoryAccess = async (repository) => { accessReads += 1; return access(repository); };
+    backend.identity = async () => { throw new Error('unexpected identity read'); };
+    const service = createGithubProjectService({
+      enabled: () => true, subject: () => 'account', backend: () => backend,
+      project: () => ({ baseBranch: 'main' }),
+      facts: async () => {
+        factsReads += 1;
+        return { repository: 'example/design', remote: 'origin', branch: 'design-update', base: 'main', oid,
+          objectDirectory: '/fixture/objects', title: 'Update design', dirty: false };
+      },
+      transport: async (_credential, input) => { expect(input.operation).toBe('push'); return ok(oid); },
+      local: async () => ok(oid),
+    });
+    let release!: () => void;
+    let entered!: () => void;
+    let signal!: AbortSignal;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    deps.transport = async (_credential, input, active) => {
+      signal = active;
+      entered();
+      expect(input).toEqual({ operation: 'fetch', branch: 'main', oid, negotiationOid: oid, objectDirectory: '/fixture/objects' });
+      return new Promise((resolve) => { release = () => resolve(ok(tip)); });
+    };
+    jest.useFakeTimers();
+    try {
+      let settled = false;
+      const fetching = fetchBase(shared.repo, 'origin', 'main', deps).then((result) => { settled = true; return result; });
+      await started;
+      expect([accessReads, factsReads]).toEqual([0, 0]);
+      let pressCode: string | undefined;
+      const pressing = service.run(shared.repo, { kind: 'push' }).then((result) => { pressCode = result.code; });
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(pressCode).toBe('pushed');
+      expect(settled).toBe(false);
+      expect(signal.aborted).toBe(false);
+      const reads = [accessReads, factsReads];
+      expect(reads.every((count) => count > 0)).toBe(true);
+      jest.advanceTimersByTime(19_999);
+      release();
+      expect(await fetching).toBe(true);
+      await pressing;
+      expect(signal.aborted).toBe(true);
+      expect([accessReads, factsReads]).toEqual(reads);
+      expect(calls.at(-1)).toEqual(['update-ref', 'refs/remotes/origin/main', tip, oid]);
+      expect(calls.some(([command]) => command === 'fetch' || command === 'status' || command === 'log')).toBe(false);
+      jest.advanceTimersByTime(1);
+      expect(calls.filter(([command]) => command === 'update-ref')).toHaveLength(1);
+    } finally { release?.(); service.cancelAll(); jest.useRealTimers(); }
   });
-  expect(fetched).toEqual([`${shared.repo}:main`]);
-  expect(result).toBe(false);
-  expect(measurement.connectionMeasured).toBe(true);
+
+  const refusals = GITHUB_READ_FAILURES.filter((failure): failure is Exclude<GithubCredential, { status: 'ready' }> =>
+    failure.status !== 'sso_required' && failure.status !== 'approval_required');
+  for (const refusal of refusals) {
+    it(`falls back to user Git for ${JSON.stringify(refusal)}`, async () => {
+      const { deps, calls } = fixture(refusal);
+      deps.transport = async () => { throw new Error('unexpected connected transport'); };
+      expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(true);
+      expect(calls.at(-1)).toEqual(['fetch', '--quiet', '--prune', '--', 'origin', 'main']);
+    });
+  }
+
+  for (const reason of ['disabled', 'unbound', 'missing-backend', 'invalid-grant', 'provider-error'] as const) {
+    it(`uses user Git when connected fetch is ${reason}`, async () => {
+      const { deps, calls, backend } = fixture();
+      if (reason === 'disabled') deps.enabled = () => false;
+      if (reason === 'unbound') deps.subject = () => undefined;
+      if (reason === 'missing-backend') delete deps.backend;
+      if (reason === 'invalid-grant') backend.credential = async () => ({ status: 'ready', remoteUrl: 'https://github.com/other/repository.git', username: 'x-access-token', password: 'fixture-token', expiresAt: Date.now() + 60_000 });
+      if (reason === 'provider-error') backend.credential = async () => { throw new Error('unavailable'); };
+      deps.transport = async () => { throw new Error('unexpected connected transport'); };
+      expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(true);
+      expect(calls.at(-1)?.[0]).toBe('fetch');
+    });
+  }
+
+  it('charges credential latency to the same capped user-fetch budget', async () => {
+    const clock = spyOn(Date, 'now').mockReturnValue(100_000);
+    try {
+      const { deps, backend } = fixture({ status: 'disconnected' });
+      backend.credential = async () => { clock.mockReturnValue(107_000); return { status: 'disconnected' }; };
+      const local = deps.local!;
+      deps.local = async (cwd, args, options) => {
+        if (args[0] === 'fetch') expect(options?.timeoutMs).toBe(13_000);
+        return local(cwd, args, options);
+      };
+      expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(true);
+    } finally { clock.mockRestore(); }
+  });
+
+  for (const stage of ['credential', 'transport'] as const) {
+    it(`expires the ${stage === 'credential' ? 'reading' : 'fetching'} phase and ignores late ${stage} completion`, async () => {
+      jest.useFakeTimers();
+      try {
+        const { deps, calls, backend } = fixture();
+        let complete!: () => void;
+        let signal: AbortSignal | undefined;
+        let entered!: () => void;
+        const started = new Promise<void>((resolve) => { entered = resolve; });
+        if (stage === 'credential') backend.credential = () => new Promise((resolve) => {
+          complete = () => resolve({ status: 'disconnected' }); entered();
+        });
+        else deps.transport = (_credential, _input, active) => new Promise((resolve) => {
+          signal = active; complete = () => resolve(ok(tip)); entered();
+        });
+        const fetching = fetchBase(shared.repo, 'origin', 'main', deps);
+        await started;
+        jest.advanceTimersByTime(20_000);
+        expect(await fetching).toBe(stage === 'credential' ? undefined : false);
+        if (signal !== undefined) expect(signal.aborted).toBe(true);
+        complete();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        expect(calls.some(([command]) => command === 'fetch' || command === 'update-ref')).toBe(false);
+      } finally { jest.useRealTimers(); }
+    });
+  }
+
+  for (const result of [MISSING, ok('invalid-oid')]) {
+    it(`keeps a real transport failure distinct from fallback: ${JSON.stringify(result)}`, async () => {
+      const { deps, calls } = fixture();
+      deps.transport = async () => result;
+      expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(false);
+      expect(calls.some(([command]) => command === 'fetch' || command === 'update-ref')).toBe(false);
+    });
+  }
+
+  it('reports a transport rejection before the deadline as failed without fallback or a ref update', async () => {
+    const { deps, calls } = fixture();
+    let signal: AbortSignal | undefined;
+    deps.transport = async (_credential, _input, active) => { signal = active; throw new Error('transport rejected'); };
+    expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(false);
+    expect(signal?.aborted).toBe(true);
+    expect(calls.some(([command]) => command === 'fetch' || command === 'update-ref')).toBe(false);
+  });
+
+  it('discards a local read rejection before transfer without fallback or a ref update', async () => {
+    const { deps, calls } = fixture();
+    deps.local = async () => { throw new Error('read rejected'); };
+    deps.transport = async () => { throw new Error('unexpected transport'); };
+    expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBeUndefined();
+    expect(calls).toEqual([]);
+  });
+
+  it('reports an unchanged tracking-ref write failure as a failed fetch', async () => {
+    const { deps, calls, tracking } = fixture();
+    const local = deps.local!;
+    deps.local = async (cwd, args, options) => {
+      if (args[0] !== 'update-ref') return local(cwd, args, options);
+      calls.push(args);
+      return MISSING;
+    };
+    expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(false);
+    expect(tracking()).toBe(oid);
+    expect(calls.filter(([command]) => command === 'update-ref')).toEqual([['update-ref', 'refs/remotes/origin/main', tip, oid]]);
+    expect(calls.some(([command]) => command === 'fetch')).toBe(false);
+  });
+
+  for (const event of ['account replacement', 'deadline'] as const) {
+    it(`discards the completed ref write on ${event} without publishing stale success`, async () => {
+      const now = Date.now();
+      const clock = spyOn(Date, 'now').mockReturnValue(now);
+      try {
+        const { deps, calls, tracking } = fixture();
+        let account = 'first';
+        deps.subject = () => account;
+        const local = deps.local!;
+        deps.local = async (cwd, args, options) => {
+          const result = await local(cwd, args, options);
+          if (args[0] === 'update-ref') {
+            if (event === 'account replacement') account = 'second';
+            else clock.mockReturnValue(now + 20_000);
+          }
+          return result;
+        };
+        expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(event === 'deadline' ? false : undefined);
+        expect(tracking()).toBe(tip);
+        expect(calls.filter(([command]) => command === 'update-ref')).toHaveLength(1);
+        expect(calls.some(([command]) => command === 'fetch')).toBe(false);
+      } finally { clock.mockRestore(); }
+    });
+  }
+
+  for (const presence of ['existing', 'absent'] as const) {
+    const expected = presence === 'existing' ? oid : '0'.repeat(40);
+
+    it(`updates an ${presence} tracking ref with its pre-transfer expected OID`, async () => {
+      const { deps, calls, tracking } = fixture(undefined, { tracking: presence === 'existing' ? oid : undefined });
+      expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBe(true);
+      expect(tracking()).toBe(tip);
+      expect(calls.at(-1)).toEqual(['update-ref', 'refs/remotes/origin/main', tip, expected]);
+    });
+
+    it(`discards a CAS conflict on an ${presence} tracking ref without fallback`, async () => {
+      const { deps, calls, tracking } = fixture(undefined, { tracking: presence === 'existing' ? oid : undefined });
+      deps.transport = async () => {
+        expect((await deps.local!(shared.repo, ['update-ref', 'refs/remotes/origin/main', tip])).ok).toBe(true);
+        return ok(oid);
+      };
+      expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBeUndefined();
+      expect(tracking()).toBe(tip);
+      expect(calls.filter(([command]) => command === 'update-ref').at(-1)).toEqual(['update-ref', 'refs/remotes/origin/main', oid, expected]);
+      expect(calls.some(([command]) => command === 'fetch')).toBe(false);
+    });
+  }
+
+  for (const first of ['foreground', 'background'] as const) {
+    it(first === 'foreground'
+      ? 'keeps foreground PULL new B when overlapping same-ref background old A finishes last'
+      : 'returns changed without merge when overlapping same-ref foreground PULL old A finishes after background new B', async () => {
+      const { deps, calls, backend, tracking } = fixture();
+      const backgroundStarted = deferred<void>();
+      const foregroundStarted = deferred<void>();
+      const backgroundTransfer = deferred<ReturnType<typeof ok>>();
+      const foregroundTransfer = deferred<ReturnType<typeof ok>>();
+      deps.transport = async (_credential, input) => {
+        expect(input).toEqual({ operation: 'fetch', branch: 'main', oid, negotiationOid: oid, objectDirectory: '/fixture/objects' });
+        backgroundStarted.resolve();
+        return backgroundTransfer.promise;
+      };
+      const service = createGithubProjectService({
+        enabled: () => true, subject: () => 'account', backend: () => backend,
+        project: () => ({ baseBranch: 'main' }),
+        facts: async () => ({ repository: 'example/design', remote: 'origin', branch: 'design-update', base: 'main', oid,
+          objectDirectory: '/fixture/objects', title: 'Update design', dirty: false }),
+        local: deps.local,
+        transport: async (_credential, input) => {
+          expect(input).toEqual({ operation: 'fetch', branch: 'main', oid, negotiationOid: oid, objectDirectory: '/fixture/objects' });
+          foregroundStarted.resolve();
+          return foregroundTransfer.promise;
+        },
+      });
+      try {
+        const fetching = fetchBase(shared.repo, 'origin', 'main', deps);
+        await backgroundStarted.promise;
+        const pulling = service.run(shared.repo, { kind: 'pull', branch: 'main' });
+        await foregroundStarted.promise;
+        if (first === 'foreground') {
+          foregroundTransfer.resolve(ok(tip));
+          expect((await pulling).code).toBe('pulled');
+          expect(tracking()).toBe(tip);
+          backgroundTransfer.resolve(ok(oid));
+          expect(await fetching).toBeUndefined();
+        } else {
+          backgroundTransfer.resolve(ok(tip));
+          expect(await fetching).toBe(true);
+          expect(tracking()).toBe(tip);
+          foregroundTransfer.resolve(ok(oid));
+          expect((await pulling).code).toBe('changed');
+        }
+        expect(tracking()).toBe(tip);
+        expect(calls.filter(([command]) => command === 'update-ref')).toEqual([
+          ['update-ref', 'refs/remotes/origin/main', tip, oid],
+          ['update-ref', 'refs/remotes/origin/main', oid, oid],
+        ]);
+        expect(calls.filter(([command]) => command === 'merge')).toEqual(first === 'foreground' ? [['merge', '--ff-only', tip]] : []);
+        expect(calls.some(([command]) => command === 'fetch')).toBe(false);
+      } finally {
+        backgroundTransfer.resolve(ok(oid));
+        foregroundTransfer.resolve(ok(oid));
+        service.cancelAll();
+      }
+    });
+  }
+
+  it('settles a changed remote after transfer as discarded, not a failed fetch', async () => {
+    const { deps, calls } = fixture();
+    const local = deps.local!;
+    deps.local = async (cwd, args, options) => {
+      const result = await local(cwd, args, options);
+      return args[0] === 'config' && calls.filter(([command]) => command === 'config').length > 1
+        ? ok('https://github.com/example/changed.git') : result;
+    };
+    expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBeUndefined();
+    expect(calls.filter(([command]) => command === 'config')).toHaveLength(2);
+    expect(calls.some(([command]) => command === 'fetch' || command === 'update-ref')).toBe(false);
+  });
+
+  for (const stage of ['credential', 'transport'] as const) {
+    it(`cancels the ${stage === 'credential' ? 'reading' : 'fetching'} phase on account replacement`, async () => {
+      const { deps, calls, backend } = fixture();
+      let account = 'first';
+      let signal: AbortSignal | undefined;
+      deps.subject = () => account;
+      if (stage === 'credential') backend.credential = async () => { account = 'second'; return { status: 'disconnected' }; };
+      else deps.transport = async (_credential, _input, active) => { signal = active; account = 'second'; return MISSING; };
+      expect(await fetchBase(shared.repo, 'origin', 'main', deps)).toBeUndefined();
+      if (signal !== undefined) expect(signal.aborted).toBe(true);
+      expect(calls.some(([command]) => command === 'fetch' || command === 'update-ref')).toBe(false);
+    });
+  }
 });
 
 for (const status of ['disconnected', 'reconnect'] as const) {

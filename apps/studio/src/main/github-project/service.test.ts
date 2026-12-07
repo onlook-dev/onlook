@@ -1,10 +1,10 @@
-import { expect, test } from 'bun:test';
+import { expect, jest, test } from 'bun:test';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GithubProjectCommand } from '@studio/events';
 import type { GithubBackend, GithubPullRequestResult, GithubPullRequests } from '../github-import/backend.js';
 import { githubBackendFixture } from '../github-import/backend-fixtures.js';
-import { closeProjectState } from '../project/state.js';
+import { closeProjectState, projectStateHeld } from '../project/state.js';
 import { createGithubProjectService, validGithubProjectCommand, type GithubProjectDeps } from './service.js';
 import type { GithubProjectFacts } from './facts.js';
 import type { githubTransport } from './transport.js';
@@ -39,7 +39,7 @@ function setup() {
     project: () => ({ baseBranch: 'main' }),
     facts: async () => current,
     transport: async () => { calls.push('push'); return success; },
-    local: async () => { calls.push('local'); return success; },
+    local: async (_path, args) => { if (args[0] !== 'rev-parse') calls.push('local'); return success; },
   };
   const service = createGithubProjectService(deps);
   return { service, backend, deps, calls, account: (value: string) => { subject = value; }, facts: (value: GithubProjectFacts) => { current = value; } };
@@ -117,7 +117,9 @@ test('the feature flag, dirty worktree and current branch prevent unintended pub
   expect(fixture.calls).toEqual([]);
 });
 
-for (const stage of ['access', 'credential', 'transport', 'create'] as const) test(`cancellation during ${stage} drains the owner and never applies late results`, async () => {
+for (const event of ['cancellation', 'publishing timeout']) for (const stage of ['access', 'credential', 'transport', 'update-ref', 'create'] as const) test(`${event} during ${stage} drains the owner and never applies late results`, async () => {
+  if (event === 'publishing timeout') jest.useFakeTimers();
+  try {
   const fixture = setup();
   const entered = deferred<void>();
   const released = deferred<void>();
@@ -135,6 +137,9 @@ for (const stage of ['access', 'credential', 'transport', 'create'] as const) te
   } else if (stage === 'transport') {
     const original = fixture.deps.transport;
     fixture.deps.transport = (...args) => pause(() => original(...args));
+  } else if (stage === 'update-ref') {
+    const original = fixture.deps.local!;
+    fixture.deps.local = (...args) => args[1][0] === 'update-ref' ? pause(() => original(...args)) : original(...args);
   } else {
     const original = fixture.backend.createPullRequest;
     fixture.backend.createPullRequest = (input) => pause(() => original(input));
@@ -143,16 +148,19 @@ for (const stage of ['access', 'credential', 'transport', 'create'] as const) te
   const controller = new AbortController();
   const active = service.run(cwd, { kind: 'create-pr' }, controller.signal);
   await entered.promise;
-  controller.abort();
-  expect((await active).code).toBe('cancelled');
-  expect((await service.run(cwd, { kind: 'push' })).code).toBe('busy');
+  if (event === 'cancellation') controller.abort();
+  else jest.advanceTimersByTime(65_000);
+  expect((await active).code).toBe(event === 'cancellation' ? 'cancelled' : 'provider_unavailable');
+  if (event === 'cancellation') expect((await service.run(cwd, { kind: 'push' })).code).toBe('busy');
+  else expect(projectStateHeld(cwd)).not.toContain('github-project.operations');
   released.resolve();
   await released.promise;
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   const after = fixture.calls.length;
   if (stage !== 'create') expect(fixture.calls).not.toContain('create');
   expect((await service.run(cwd, { kind: 'push' })).code).toBe('pushed');
   expect(fixture.calls.length).toBeGreaterThan(after);
+  } finally { jest.useRealTimers(); }
 });
 
 test('account replacement, Project closure and changed HEAD suppress stale results', async () => {
@@ -182,7 +190,7 @@ test('closing and reopening a Project cannot overlap a still-running creation', 
   expect((await fixture.service.run(cwd, { kind: 'create-pr' })).code).toBe('busy');
   finish.resolve({ status: 'created', number: 7, url: 'https://github.com/example/design/pull/7' });
   await finish.promise;
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => setImmediate(resolve));
   expect((await fixture.service.run(cwd, { kind: 'push' })).code).toBe('pushed');
 });
 
@@ -195,8 +203,8 @@ test('pull fetches with the connected account then applies only a fast-forward',
   });
   expect((await service.run(cwd, { kind: 'pull', branch: 'main' })).code).toBe('pulled');
   expect(commands).toEqual([
-    ['rev-parse', '--verify', '--end-of-options', 'refs/remotes/origin/main^{commit}'],
-    ['update-ref', 'refs/remotes/origin/main', 'b'.repeat(40)],
+    ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}'],
+    ['update-ref', 'refs/remotes/origin/main', 'b'.repeat(40), '0'.repeat(40)],
     ['merge', '--ff-only', 'b'.repeat(40)],
   ]);
 });
@@ -226,18 +234,23 @@ test('pull stops if the checked-out branch changes while updating its tracking r
   });
   expect((await service.run(cwd, { kind: 'pull' })).code).toBe('changed');
   expect(commands).toEqual([
-    ['rev-parse', '--verify', '--end-of-options', 'refs/remotes/origin/design-update^{commit}'],
-    ['update-ref', 'refs/remotes/origin/design-update', 'b'.repeat(40)],
+    ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/design-update^{commit}'],
+    ['update-ref', 'refs/remotes/origin/design-update', 'b'.repeat(40), '0'.repeat(40)],
   ]);
 });
 
-for (const existing of [false, true]) {
+for (const stage of ['new', 'existing', 'creation'] as const) {
+  const description = stage === 'creation'
+    ? 'successful creation suppresses stale success without retrying'
+    : `pull request listing suppresses ${stage} PR success`;
   for (const change of ['branch', 'head', 'repository', 'dirty'] as const) {
-    test(`a ${change} change during pull request listing suppresses ${existing ? 'existing' : 'new'} PR success`, async () => {
+    test(`a ${change} change during ${description}`, async () => {
       const fixture = setup();
       const entered = deferred<void>();
-      const finish = deferred<GithubPullRequests>();
-      fixture.backend.pullRequests = async () => { entered.resolve(); return finish.promise; };
+      const listing = deferred<GithubPullRequests>();
+      const creation = deferred<GithubPullRequestResult>();
+      if (stage === 'creation') fixture.backend.createPullRequest = async () => { fixture.calls.push('create'); entered.resolve(); return creation.promise; };
+      else fixture.backend.pullRequests = async () => { entered.resolve(); return listing.promise; };
       const active = fixture.service.run(cwd, { kind: 'create-pr' });
       await entered.promise;
       fixture.facts({ ...initial,
@@ -246,36 +259,17 @@ for (const existing of [false, true]) {
         ...(change === 'repository' ? { repository: 'example/other' } : {}),
         ...(change === 'dirty' ? { dirty: true } : {}),
       });
-      const listed = await githubBackendFixture(existing ? 'pull-request-open' : 'connected').pullRequests!('example/design', initial.branch);
-      finish.resolve(listed);
+      if (stage === 'creation') creation.resolve({ status: 'created', number: 7, url: 'https://github.com/example/design/pull/7' });
+      else {
+        const listed = await githubBackendFixture(stage === 'existing' ? 'pull-request-open' : 'connected').pullRequests!('example/design', initial.branch);
+        listing.resolve(listed);
+      }
       const result = await active;
       expect(result.code).toBe(change === 'dirty' ? 'dirty' : 'changed');
       expect(result).not.toHaveProperty('url');
-      expect(fixture.calls).toEqual(['credential', 'push', 'local']);
+      expect(fixture.calls).toEqual(['credential', 'push', 'local', ...(stage === 'creation' ? ['create'] : [])]);
     });
   }
-}
-
-for (const change of ['branch', 'head', 'repository', 'dirty'] as const) {
-  test(`a ${change} change during successful creation suppresses stale success without retrying`, async () => {
-    const fixture = setup();
-    const entered = deferred<void>();
-    const finish = deferred<GithubPullRequestResult>();
-    fixture.backend.createPullRequest = async () => { fixture.calls.push('create'); entered.resolve(); return finish.promise; };
-    const active = fixture.service.run(cwd, { kind: 'create-pr' });
-    await entered.promise;
-    fixture.facts({ ...initial,
-      ...(change === 'branch' ? { branch: 'other-branch' } : {}),
-      ...(change === 'head' ? { oid: 'b'.repeat(40) } : {}),
-      ...(change === 'repository' ? { repository: 'example/other' } : {}),
-      ...(change === 'dirty' ? { dirty: true } : {}),
-    });
-    finish.resolve({ status: 'created', number: 7, url: 'https://github.com/example/design/pull/7' });
-    const result = await active;
-    expect(result.code).toBe(change === 'dirty' ? 'dirty' : 'changed');
-    expect(result).not.toHaveProperty('url');
-    expect(fixture.calls).toEqual(['credential', 'push', 'local', 'create']);
-  });
 }
 
 for (const kind of ['pull', 'push'] as const) {
@@ -322,8 +316,8 @@ for (const kind of ['pull', 'fetch'] as const) {
     expect((await service.run(cwd, { kind, branch: 'main' })).code).toBe(kind === 'pull' ? 'pulled' : 'fetched');
     expect(transfers).toBe(1);
     expect(commands).toEqual([
-      ['rev-parse', '--verify', '--end-of-options', 'refs/remotes/origin/main^{commit}'],
-      ['update-ref', 'refs/remotes/origin/main', received],
+      ['rev-parse', '--verify', '--quiet', 'refs/remotes/origin/main^{commit}'],
+      ['update-ref', 'refs/remotes/origin/main', received, known],
       ...(kind === 'pull' ? [['merge', '--ff-only', received]] : []),
     ]);
   });
@@ -359,12 +353,12 @@ for (const stage of ['fetch', 'update-ref', 'merge'] as const) {
     const result = await service.run(cwd, { kind: 'pull', branch: 'main' });
     expect(result.code).toBe('pull_refused');
     expect(JSON.stringify(result)).not.toContain(credential.password);
-    expect(actions).toEqual(['rev-parse', 'fetch', ...(stage === 'fetch' ? [] : ['update-ref']), ...(stage === 'merge' ? ['merge'] : [])]);
+    expect(actions).toEqual(['rev-parse', 'fetch', ...(stage === 'fetch' ? [] : ['update-ref']), ...(stage === 'update-ref' ? ['rev-parse'] : []), ...(stage === 'merge' ? ['merge'] : [])]);
   });
 }
 
 for (const stage of ['initial', 'credential', 'fetch', 'update-ref'] as const) {
-  test(`pull refuses ${stage} dirty state without any later local actions`, async () => {
+  test(`pull refuses ${stage} dirty state without later side effects`, async () => {
     const fixture = setup();
     const actions: string[] = [];
     if (stage === 'initial') fixture.facts({ ...initial, dirty: true });
@@ -386,21 +380,86 @@ for (const stage of ['initial', 'credential', 'fetch', 'update-ref'] as const) {
       },
     });
     expect((await service.run(cwd, { kind: 'pull', branch: 'main' })).code).toBe('dirty');
-    expect(actions).toEqual(stage === 'initial' ? [] : ['credential', ...(stage === 'credential' ? [] : ['rev-parse', 'fetch']), ...(stage === 'update-ref' ? ['update-ref'] : [])]);
+    expect(actions).toEqual(stage === 'initial' ? [] : ['credential', 'rev-parse', ...(stage === 'credential' ? [] : ['fetch']), ...(stage === 'update-ref' ? ['update-ref'] : [])]);
   });
 }
 
-test('an uncertain creation keeps its owner until the provider settles', async () => {
+for (const cancelled of [false, true]) test(`a ${cancelled ? 'cancelled' : 'timed-out'} creation releases its owner and cannot settle a replacement run`, async () => {
+  jest.useFakeTimers();
+  try {
   const fixture = setup();
   const entered = deferred<void>();
   const finish = deferred<GithubPullRequestResult>();
   fixture.backend.createPullRequest = async () => { entered.resolve(); return finish.promise; };
   const service = createGithubProjectService({ ...fixture.deps, deadlineMs: 25 });
-  const active = service.run(cwd, { kind: 'create-pr' });
+  const controller = new AbortController();
+  const active = service.run(cwd, { kind: 'create-pr' }, controller.signal);
   await entered.promise;
-  expect((await active).code).toBe('provider_unavailable');
-  expect((await service.run(cwd, { kind: 'create-pr' })).code).toBe('busy');
+  if (cancelled) {
+    controller.abort();
+    expect((await active).code).toBe('cancelled');
+    expect((await service.run(cwd, { kind: 'push' })).code).toBe('busy');
+  }
+  jest.advanceTimersByTime(25);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect((await active).code).toBe(cancelled ? 'cancelled' : 'provider_unavailable');
+  const pushed = deferred<void>();
+  const releasePush = deferred<void>();
+  fixture.deps.transport = async () => { pushed.resolve(); await releasePush.promise; return success; };
+  fixture.backend.credential = async () => { pushed.resolve(); await releasePush.promise; return credential; };
+  const replacement = service.run(cwd, { kind: 'push' });
+  await pushed.promise;
   finish.resolve({ status: 'created', number: 7, url: 'https://github.com/example/design/pull/7' });
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect((await service.run(cwd, { kind: 'create-pr' })).code).toBe('created');
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  expect((await service.run(cwd, { kind: 'push' })).code).toBe('busy');
+  releasePush.resolve();
+  expect((await replacement).code).toBe('pushed');
+  } finally { jest.useRealTimers(); }
+});
+
+test('successive phases share the original whole-operation deadline', async () => {
+  jest.useFakeTimers();
+  try {
+    const fixture = setup();
+    const access = fixture.backend.repositoryAccess!;
+    fixture.backend.repositoryAccess = async (repository) => { jest.advanceTimersByTime(40); return access(repository); };
+    fixture.backend.credential = async () => { jest.advanceTimersByTime(40); return credential; };
+    const entered = deferred<void>();
+    const transfer = deferred<typeof success>();
+    fixture.deps.transport = async () => { entered.resolve(); return transfer.promise; };
+    const service = createGithubProjectService({ ...fixture.deps, deadlineMs: 100 });
+    let settled = false;
+    const active = service.run(cwd, { kind: 'create-pr' }).then((result) => { settled = true; return result; });
+    await entered.promise;
+    jest.advanceTimersByTime(19);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(settled).toBe(false);
+    expect((await service.run(cwd, { kind: 'push' })).code).toBe('busy');
+    jest.advanceTimersByTime(1);
+    expect((await active).code).toBe('provider_unavailable');
+    expect(projectStateHeld(cwd)).not.toContain('github-project.operations');
+    transfer.resolve(success);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(fixture.calls).not.toContain('create');
+    expect(fixture.calls).not.toContain('local');
+  } finally { jest.useRealTimers(); }
+});
+
+for (const stage of ['access', 'creation'] as const) test(`a Project base change during ${stage} suppresses stale publication`, async () => {
+  const fixture = setup();
+  let baseBranch = initial.base;
+  const access = fixture.backend.repositoryAccess!;
+  fixture.backend.repositoryAccess = async (repository) => {
+    if (stage === 'access') baseBranch = 'release';
+    return access(repository);
+  };
+  const create = fixture.backend.createPullRequest;
+  fixture.backend.createPullRequest = async (input) => { baseBranch = 'release'; return create(input); };
+  const service = createGithubProjectService({ ...fixture.deps,
+    project: () => ({ baseBranch }), facts: async (_path, base) => ({ ...initial, base }),
+  });
+  const result = await service.run(cwd, { kind: 'create-pr' });
+  expect(result.code).toBe('changed');
+  expect(result).not.toHaveProperty('url');
+  expect(fixture.calls).toEqual(stage === 'access' ? ['credential'] : ['credential', 'push', 'local', 'create']);
 });
