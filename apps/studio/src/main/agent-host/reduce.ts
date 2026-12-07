@@ -314,7 +314,6 @@ const IGNORED_TYPES: ReadonlySet<string> = new Set([
 ] satisfies readonly SDKMessage['type'][]);
 
 const IGNORED_SYSTEM_SUBTYPES: ReadonlySet<string> = new Set([
-  'status',
   'thinking_tokens',
   'session_state_changed',
   'commands_changed',
@@ -602,6 +601,10 @@ export function handleSdkMessage(
           // Deliberately not `msg.permissionMode`: the CLI reports what it defaulted to, which is not what Studio passed (ONL-2190).
           raw: msg,
         });
+      } else if (msg.subtype === 'status') {
+        if (opts.interrupted !== true && (msg.status === 'compacting' || msg.status === 'requesting' || msg.status === null)) {
+          log.push({ type: 'turn.status', turnId: log.turnId, status: msg.status });
+        }
       } else if (msg.subtype === 'permission_denied') {
         // A denial that never reached `canUseTool` — a deny rule, the auto-mode
         // classifier, `dontAsk`. Without this the row spins forever, and the

@@ -264,6 +264,22 @@ it('external MCP resolves the longest registered namespace and retains it across
 });
 
 describe('turn observability', () => {
+  it('progress status does not rearm the provider silence watchdog', () => {
+    jest.useFakeTimers();
+    const stalls: string[] = [];
+    const log = new EventLog({ sessionId: 's1', cwd: CWD, emit: () => {}, onTurnStalled: (turnId) => stalls.push(turnId) });
+    const turnId = log.beginTurn();
+    jest.advanceTimersByTime(60_000);
+    log.push({ type: 'turn.status', turnId, status: 'compacting' });
+    jest.advanceTimersByTime(59_999);
+    log.push({ type: 'turn.status', turnId, status: 'requesting' });
+    log.push({ type: 'turn.status', turnId, status: null });
+    expect(stalls).toEqual([]);
+    jest.advanceTimersByTime(1);
+    expect(stalls).toEqual([turnId]);
+    log.turnTally();
+  });
+
   it('resets silence on provider activity and excludes running tools and designer approvals', () => {
     jest.useFakeTimers();
     const stalls: string[] = [];
