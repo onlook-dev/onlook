@@ -1,5 +1,7 @@
 {
   "chat.connectors.project.source": "From .mcp.json",
+  "chat.connectors.project.host": "Server host",
+  "chat.connectors.project.definition": "Server configuration",
   "chat.connectors.project.approval": "Turn on only if you trust this server.",
   "chat.connectors.project.turnOn": "Turn on",
   "chat.connectors.project.turnOff": "Turn off",

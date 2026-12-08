@@ -13,7 +13,7 @@ export interface AgentConnector {
   featured?: FeaturedConnector;
   error?: string;
   managedExternally?: boolean;
-  project?: ProjectConnectorApproval & { definition: string; supported: boolean };
+  project?: ProjectConnectorApproval & { definition: string; host?: string; supported: boolean };
 }
 
 export interface ConnectorInventory {

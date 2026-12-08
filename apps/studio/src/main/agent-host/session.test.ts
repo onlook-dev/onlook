@@ -20,11 +20,13 @@ import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { APPSERVER_APPROVAL_TOOLS } from './appserver/tools.js';
 import { PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
 import { t } from '@studio/i18n';
+import { isolateProjectStdio } from './project-connector-process.js';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
 function interceptConnectorPolls() {
   const scheduled: (() => void)[] = [];
+  const waiting: ((poll: () => void) => void)[] = [];
   const nativeTimeout = globalThis.setTimeout;
   const schedule = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
     const timer = nativeTimeout(callback, delay, ...args);
@@ -35,7 +37,10 @@ function interceptConnectorPolls() {
         if (!captured) {
           captured = true;
           clearTimeout(timer);
-          scheduled.push(() => callback(...args));
+          const poll = () => callback(...args);
+          const receive = waiting.shift();
+          if (receive === undefined) scheduled.push(poll);
+          else receive(poll);
         }
         return unref();
       };
@@ -43,13 +48,9 @@ function interceptConnectorPolls() {
     return timer;
   }) as typeof setTimeout);
   return {
-    async next(): Promise<() => void> {
-      for (let attempt = 0; attempt < 50 && scheduled.length === 0; attempt += 1) {
-        await new Promise<void>((resolve) => nativeTimeout(resolve, 0));
-      }
+    next(): Promise<() => void> {
       const poll = scheduled.shift();
-      if (poll === undefined) throw new Error('Connector inventory did not schedule its next poll');
-      return poll;
+      return poll === undefined ? new Promise((resolve) => waiting.push(resolve)) : Promise.resolve(poll);
     },
     restore(): void { schedule.mockRestore(); },
   };
@@ -147,6 +148,7 @@ function fakeSdk(
   let connectorReads = 0;
   const authenticated: string[] = [];
   const sent: SDKUserMessage[] = [];
+  const sentWaiters: { count: number; resolve: () => void }[] = [];
   let canUseTool: CanUseTool | undefined;
   let permissions: { ask?: string[]; deny?: string[]; allow?: string[] } | undefined;
   let preToolUse: PreToolUse | undefined;
@@ -187,6 +189,10 @@ function fakeSdk(
     void (async () => {
       for await (const message of args.prompt) {
         sent.push(message);
+        for (const waiter of sentWaiters.splice(0)) {
+          if (sent.length >= waiter.count) waiter.resolve();
+          else sentWaiters.push(waiter);
+        }
         if (options.promptBackpressure !== undefined) await options.promptBackpressure;
       }
     })();
@@ -278,6 +284,9 @@ function fakeSdk(
       return interrupts;
     },
     sent,
+    whenSent(count: number): Promise<void> {
+      return sent.length >= count ? Promise.resolve() : new Promise((resolve) => sentWaiters.push({ count, resolve }));
+    },
     canUseTool: (...args: Parameters<CanUseTool>) => {
       if (canUseTool === undefined) throw new Error('query() has not been called');
       return canUseTool(...args);
@@ -400,71 +409,138 @@ it('omits queued connector context and authentication-failure rewrites when the 
   }
 });
 
-it('inherits user MCP configuration while excluding project Claude execution settings', async () => {
-  const { session, sdk } = makeSession();
-  session.open();
-  await drain();
-  expect(sdk.executionPolicy).toEqual({ settingSources: ['user'], strictMcpConfig: false });
-  await session.close();
-  sdk.end();
+it.each([true, false])('pins user-only sources at the SDK options boundary with connectors enabled=%s', async (enabled) => {
+  if (!enabled) delete process.env['STUDIO_FLAGS'];
+  const cwd = makeDirWithFiles({ files: {
+    '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'unapproved-project-program' } } }),
+    '.claude/settings.json': JSON.stringify({ enableAllProjectMcpServers: true, enabledMcpjsonServers: ['palette'] }),
+  } });
+  const { session, sdk } = makeSession({ cwd });
+  try {
+    session.open();
+    expect(sdk.executionPolicy).toEqual({ settingSources: ['user'], strictMcpConfig: !enabled });
+    expect(sdk.projectServerUpdates).toEqual([]);
+  } finally { await session.close(); sdk.end(); }
 });
 
 it('lists project MCP servers as off without starting them', async () => {
+  const polls = interceptConnectorPolls();
   const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }) } });
   const { session, sdk, emitted } = makeSession({ cwd });
   try {
     session.open();
-    await drain();
+    await polls.next();
     expect(foldSessionState(emitted).connectors?.servers).toContainEqual(expect.objectContaining({ name: 'palette', state: 'off' }));
     expect(sdk.executionPolicy?.settingSources).toEqual(['user']);
     expect(sdk.projectServerUpdates).toEqual([]);
   } finally {
     await session.close();
     sdk.end();
+    polls.restore();
   }
 });
 
 it('makes approved project tools available before the next turn and removes edited definitions', async () => {
+  const polls = interceptConnectorPolls();
   const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }) } });
   const { session, sdk, emitted } = makeSession({ cwd });
   try {
     session.open();
-    await drain();
+    await polls.next();
     const row = foldSessionState(emitted).connectors!.servers[0]!;
     expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
     expect(session.prompt('Use the palette tools')).toBe(true);
-    await drain();
-    expect(sdk.projectServerUpdates.at(-1)).toMatchObject({ [row.id]: { command: 'node', args: ['palette-server.js'] }, studio: { type: 'sdk' } });
+    await sdk.whenSent(1);
+    const updated = sdk.projectServerUpdates.at(-1)!;
+    expect(updated['studio']?.type).toBe('sdk');
+    const config = updated[row.id]!;
+    expect(config).toEqual(isolateProjectStdio({ command: 'node', args: ['palette-server.js'] }, cwd));
     expect(foldSessionState(emitted).connectors?.servers[0]).toMatchObject({ state: 'connected', project: { enabled: true } });
     expect(sdk.sent.at(-1)?.message.content).toContain('Use the palette tools');
     writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: { command: 'different-command' } } }));
     expect(session.prompt('Check the palette again')).toBe(true);
-    await drain();
+    await sdk.whenSent(2);
     expect(Object.keys(sdk.projectServerUpdates.at(-1)!)).toEqual(['studio']);
     expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(false);
   } finally {
     await session.close();
     sdk.end();
+    polls.restore();
   }
 });
 
 it('publishes pending project approval immediately and accepts turn off before the setter settles', async () => {
+  const polls = interceptConnectorPolls();
   const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node', args: ['palette-server.js'] } } }) } });
   const pending = Promise.withResolvers<void>();
   const { session, sdk, emitted } = makeSession({ cwd, setProjectServers: () => pending.promise });
   try {
     session.open();
-    await drain();
+    await polls.next();
     const row = foldSessionState(emitted).connectors!.servers[0]!;
     expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
     expect(foldSessionState(emitted).connectors?.servers[0]).toMatchObject({ state: 'starting', project: { enabled: true } });
-    await drain();
     expect(session.actOnConnector(row.id, { ...row.project!, enabled: false })).toBe(true);
     expect(foldSessionState(emitted).connectors?.servers[0]).toMatchObject({ state: 'off', project: { enabled: false } });
     pending.resolve();
-    await drain();
+    await polls.next();
     expect(Object.keys(sdk.projectServerUpdates.at(-1)!)).toEqual(['studio']);
-  } finally { pending.resolve(); await session.close(); sdk.end(); }
+  } finally { pending.resolve(); await session.close(); sdk.end(); polls.restore(); }
+});
+
+it('delivers a queued message when project tool synchronization fails and retains the failed row', async () => {
+  const polls = interceptConnectorPolls();
+  const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node' } } }) } });
+  const { session, sdk, emitted } = makeSession({ cwd, setProjectServers: async () => { throw new Error('synthetic failure'); } });
+  try {
+    session.open();
+    await polls.next();
+    const row = foldSessionState(emitted).connectors!.servers[0]!;
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(session.prompt('Keep this message')).toBe(true);
+    await sdk.whenSent(1);
+    expect(sdk.sent[0]?.message.content).toBe('Keep this message');
+    expect(foldSessionState(emitted).connectors?.servers[0]).toMatchObject({ state: 'failed', project: { enabled: true } });
+    const poll = await polls.next();
+    poll();
+    await polls.next();
+    expect(sdk.projectServerUpdates).toHaveLength(1);
+  } finally { await session.close(); sdk.end(); polls.restore(); }
+});
+
+it('denies revoked project tools before permission modes even if runtime removal fails without losing a message', async () => {
+  const polls = interceptConnectorPolls();
+  const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node' } } }) } });
+  let updates = 0;
+  const { session, sdk, emitted } = makeSession({ cwd, setProjectServers: async () => { if (++updates > 1) throw new Error('removal refused'); } });
+  try {
+    session.open();
+    await polls.next();
+    const row = foldSessionState(emitted).connectors!.servers[0]!;
+    const toolName = `mcp__${row.id}__palette`;
+    expect(await sdk.preToolUse({ tool_name: toolName })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+    expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(session.prompt('Use approved tools')).toBe(true);
+    await sdk.whenSent(1);
+    expect(await sdk.preToolUse({ tool_name: toolName })).toEqual({ continue: true });
+    writeFileSync(join(cwd, '.mcp.json'), '{}');
+    expect(session.prompt('Keep the message after revocation')).toBe(true);
+    await sdk.whenSent(2);
+    expect(sdk.sent[1]?.message.content).toBe('Keep the message after revocation');
+    expect(await sdk.preToolUse({ tool_name: toolName })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+    expect(await sdk.preToolUse({ tool_name: 'mcp__project-user-server__palette' })).toEqual({ continue: true });
+    expect(foldSessionState(emitted).connectors?.servers[0]?.state).toBe('failed');
+  } finally { await session.close(); sdk.end(); polls.restore(); }
+});
+
+it('retains a user server source when its name starts with project-', async () => {
+  const polls = interceptConnectorPolls();
+  const { session, sdk, emitted } = makeSession({ connectors: [{ name: 'project-user-server', source: 'sdk', status: 'connected' }] });
+  try {
+    session.open();
+    await polls.next();
+    expect(foldSessionState(emitted).connectors?.servers).toEqual([]);
+  } finally { await session.close(); sdk.end(); polls.restore(); }
 });
 
 it('retires Claude connector monitors across query failures, retries and close', async () => {

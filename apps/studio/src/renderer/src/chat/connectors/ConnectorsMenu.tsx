@@ -82,7 +82,7 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
   const { label: labelRef, summary: summaryRef, chevron: chevronRef, list: motionListRef } = parts;
   const toggle = (): void => { capture(); setShifted(true); setExpanded(!expanded); };
   /* `useListFocus` consumes Escape whether or not it is given somewhere to send it, and the popover's own dismissal skips a consumed key (ONL-3181). */
-  const { listRef, handleKeyDown } = useListFocus<HTMLDivElement>({ itemSelector: '[role="menuitem"]:not([inert] *)', onEscape: onDismiss });
+  const { listRef, handleKeyDown } = useListFocus<HTMLDivElement>({ itemSelector: '[role="menuitem"]:not([inert] *), .chat-project-connector-definition:not([inert] *)', onEscape: onDismiss });
   const { featured, others, known } = connectorRows(inventory);
   const loading = inventory === undefined;
   const heading = t('chat.connectors.menu.heading', { agent: t(AGENT_KEYS[agent]) });
@@ -93,6 +93,7 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
   const more = others.length > 3 ? t('chat.connectors.menu.otherMore', { count: others.length - 3 }) : undefined;
   return (
     <div ref={listRef} role="menu" aria-label={heading} tabIndex={-1} className="chat-connectors-menu" data-testid="chat-connectors-menu" data-shifted={shifted ? 'true' : undefined} onPointerMove={shifted ? () => setShifted(false) : undefined} style={{ ...MENU_PANEL, paddingBlockEnd: 'var(--spacing-2)', display: 'flex', flexDirection: 'column', boxSizing: 'border-box', width: CONNECTORS_MENU_WIDTH, maxWidth: '100%', ...(maxHeight === undefined ? {} : { maxHeight }) }} onKeyDown={(event) => {
+      if (event.key !== 'Escape' && event.target instanceof HTMLElement && event.target.closest('.chat-project-connector-definition')) return;
       if ((event.key === 'Enter' || event.key === ' ') && document.activeElement?.getAttribute('role') === 'menuitem') { event.preventDefault(); (document.activeElement as HTMLElement).click(); }
       else handleKeyDown(event);
     }}>
@@ -128,7 +129,7 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
           as="div"
           className={interactive ? 'composer-menu-item chat-connector-row' : 'chat-connector-row'}
           {...(interactive ? { role: 'menuitem', tabIndex: -1, onClick: () => onAct(server.id) } : {})}
-          label={<Fading data-testid="chat-connectors-name" style={NAME}>{server.name}</Fading>}
+          label={server.project ? <span className="chat-project-connector-name" data-testid="chat-connectors-name" style={NAME}>{server.name}</span> : <Fading data-testid="chat-connectors-name" style={NAME}>{server.name}</Fading>}
           endContent={<span style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-1)' }}>
             <Status server={server} maxWidth={statusMax} />
             {recent && <span role="status" aria-label={t('chat.connectors.added')} data-testid="chat-connectors-added" style={{ display: 'inline-flex', color: 'var(--color-icon-green)' }}><Icon icon={CheckIcon} size="sm" color="inherit" /></span>}
@@ -139,7 +140,11 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
           style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }}
         />{server.project !== undefined && <div className="chat-project-connector" data-testid="chat-project-connector">
           <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.source')}</span>
-          <code data-testid="chat-project-connector-definition" style={{ ...DETAIL_TEXT, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: 'var(--color-on-dark)' }}>{server.project.definition}</code>
+          {server.project.host !== undefined && <div className="chat-project-connector-host" style={DETAIL_TEXT}>
+            <span style={{ color: GRAY }}>{t('chat.connectors.project.host')}</span>
+            <strong data-testid="chat-project-connector-host" dir="ltr">{server.project.host}</strong>
+          </div>}
+          {server.project.definition !== '' && <div role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={{ ...DETAIL_TEXT, fontFamily: 'var(--font-family-code)' }}>{server.project.definition}</div>}
           {server.project.supported && !server.project.enabled && <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.approval')}</span>}
           {server.project.supported ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: server.project!.fingerprint, enabled: !server.project!.enabled })}>{t(server.project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button> : <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.unsupported')}</span>}
         </div>}<Handoff server={server} /></Fragment>;

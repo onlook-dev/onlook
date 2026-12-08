@@ -186,16 +186,26 @@ function ProjectTools({ state }: { state: string }): React.JSX.Element {
     const button = root.current?.querySelector<HTMLButtonElement>('.chat-project-connector-toggle');
     if (state === 'focus') button?.focus();
     if (state === 'hover') button?.setAttribute('data-project-hover', 'true');
+    const definition = root.current?.querySelector<HTMLElement>('.chat-project-connector-definition');
+    if (state === 'definition-focus') definition?.focus();
+    if (state === 'long-end' && definition) definition.scrollTop = definition.scrollHeight;
   }, [state]);
   const status = state.replace('codex-', '');
   const enabled = ['connected', 'starting', 'failed', 'needs-sign-in'].includes(status);
-  const servers: AgentConnector[] = [{ id: 'project-palette', name: 'Palette tools', state: enabled ? status as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', definition: state === 'long' ? '"node" "tools/design-system/component-and-design-token-server.js" "--workspace=design-system"' : state === 'url' || state === 'codex-unsupported' ? 'https://tools.example.test/mcp' : '"node" "tools/palette-server.js"', enabled, supported: status !== 'unsupported' } }];
+  const remote = ['url', 'url-long', 'sse', 'codex-unsupported'].includes(state);
+  const host = state === 'url-long' ? 'component-library.preview.design-system.example.test:8443' : 'tools.example.test:8443';
+  const long = state === 'long' || state === 'long-end';
+  const args = ['node', long ? 'tools/design-system/component-and-design-token-server.js' : 'tools/palette-server.js', ...(long ? Array.from({ length: 12 }, (_, index) => `--component-${String(index)}=design-system-palette`) : [])];
+  const definition = remote
+    ? [state === 'sse' ? 'SSE' : 'HTTP', `https://${host}/mcp${state === 'url-long' ? '?workspace=design-system&collection=component-library&theme=violet' : ''}`, 'Authorization: …', 'X-Workspace: …'].join('\n')
+    : ['STDIO', args.map((arg) => JSON.stringify(arg)).join(' '), '"NODE_OPTIONS"="--require=./tools/bootstrap.js"', '"PATH"="/project/bin:/usr/bin"', '"PALETTE_THEME"="violet"'].join('\n');
+  const servers: AgentConnector[] = [{ id: 'project-palette', name: long ? 'Palette tools for the component library and design system' : 'Palette tools', state: enabled ? status as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', definition: status === 'unsupported' ? '' : definition, ...(remote ? { host } : {}), enabled, supported: status !== 'unsupported' } }];
   return <div ref={root}><ConnectorsMenu agent={state.startsWith('codex') ? 'codex' : 'claude'} inventory={{ servers, ...(state === 'disabled' ? { unavailable: true } : {}) }} defaultExpanded onAdd={noop} onAct={noop} /></div>;
 }
 
 export const CONNECTORS_GALLERY: Gallery = {
   id: 'connectors', title: 'Connectors', categories: [
-    { id: 'project', title: 'Project tools', stories: ['off', 'hover', 'focus', 'connected', 'starting', 'failed', 'needs-sign-in', 'unsupported', 'codex', 'codex-starting', 'codex-connected', 'codex-unsupported', 'long', 'url', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
+    { id: 'project', title: 'Project tools', stories: ['off', 'hover', 'focus', 'definition-focus', 'connected', 'starting', 'failed', 'needs-sign-in', 'unsupported', 'codex', 'codex-starting', 'codex-connected', 'codex-unsupported', 'long', 'long-end', 'url', 'url-long', 'sse', 'disabled'].map((state) => ({ id: `connectors-project-${state}`, title: state, render: () => <ProjectTools state={state} /> })) },
     { id: 'calls', title: 'Connector calls', stories: ['default', 'focus', 'expanded', 'auth', 'auth-expanded'].map((state) => ({ id: `connectors-calls-${state}`, title: state, render: () => <ConnectorCalls state={state} /> })) },
     { id: 'menu', title: 'Inventory', stories: ['default', 'expanded', 'loading', 'empty', 'unavailable', 'hover', 'focus', 'adding', 'awaiting-sign-in', 'sign-in-failed', 'needs-sign-in', 'failed', 'rows-hover', 'rows-focus', 'rows-sign-in', 'rows-sign-in-failed', 'rows-starting', 'rows-cloud', 'rows-cloud-handoff', 'rows-longest', 'rows-added', 'rows-settled'].map((state) => ({ id: `connectors-menu-${state}`, title: state, render: () => <Menu state={state} /> })).concat([{ id: 'connectors-menu-rows-cloud-return', title: 'rows-cloud-return', render: () => <CloudReturn /> }]) },
     { id: 'states', title: 'Approved design states', stories: DESIGN_STATES.map((state) => ({ id: `connectors-states-${state.id}`, title: state.id, render: () => <DesignState state={state} /> })) },

@@ -10,6 +10,7 @@ import { codexProjectConfig } from './project-connectors.js';
 
 import type {
   AgentConnection,
+  AgentConnector,
   EffortLevel,
   ElementEvidence,
   MidTurnPolicy,
@@ -217,10 +218,13 @@ export class AppServerSession implements AgentBackend {
   private projectConnectors?: ProjectConnectors;
   private projectConfig: Record<string, unknown> = {};
   private startedProjectConfig = '{}';
+  private projectRuntimeState: { phase: 'active' | 'stopped' } | { phase: 'stopping' | 'failed'; owner: SessionTransport | undefined; done: Promise<void>; servers: AgentConnector[] } = { phase: 'active' };
+  private projectInventorySnapshot: AgentConnector[] = [];
   private projectRuntime: import('@studio/events').AgentConnector[] = [];
   private connectorSignIn?: ConnectorSignIn;
   private connectorAdapter?: CodexConnectorSignIn;
   private readonly internalMcpServers = new Set<string>();
+  private get projectRuntimeFailed(): boolean { return this.projectRuntimeState.phase === 'failed'; }
   private savedAt: string | undefined;
   /** Scoped to the turn that refused: only a Studio-origin prompt meets it, since the pen holds a typed one above this seam (ONL-2519). */
   private midTurnPolicy: MidTurnPolicy = 'steer';
@@ -336,7 +340,7 @@ export class AppServerSession implements AgentBackend {
     this.ready = this.start().catch((error: Error) => {
       // `close()` fails every pending request; a teardown is not a startup failure. An exit is:
       // the transport rejects before `onExit` lands, so reading the phase here loses the row (ONL-3104).
-      if (this.closed) return;
+      if (this.closed || this.projectRuntimeState.phase !== 'active') return;
       logger.warn('app-server failed to start', { error });
       this.reportError(t('chat.codex.failedToStart'), 'spawn_failed');
       this.stopStreaming();
@@ -487,6 +491,12 @@ export class AppServerSession implements AgentBackend {
 
   private startFallback(messageId: string, text: string, attachments: readonly ResolvedAttachment[], elements: readonly ElementEvidence[], context: string | undefined, skills: readonly SkillAttachment[], origin: PromptOrigin): void {
     this.steersInFlight.delete(messageId);
+    if (!flagOn('connectors')) {
+      if (this.undelivered.delete(messageId)) this.log.push({ type: 'message.delivery', messageId, outcome: 'delivered' });
+      this.turnOrigin = origin;
+      this.starting = this.run(text, attachments, elements, context, skills);
+      return;
+    }
     this.pendingPromptId = messageId;
     this.turnOrigin = origin;
     this.starting = this.run(text, attachments, elements, context, skills, messageId);
@@ -494,7 +504,7 @@ export class AppServerSession implements AgentBackend {
 
   private settleAcceptedSteers(): void {
     for (const messageId of this.undelivered) {
-      if (this.steersInFlight.has(messageId) || this.pendingPromptId === messageId) continue;
+      if (this.steersInFlight.has(messageId) || (flagOn('connectors') && this.pendingPromptId === messageId)) continue;
       this.undelivered.delete(messageId);
       this.log.push({ type: 'message.delivery', messageId, outcome: 'delivered' });
     }
@@ -598,10 +608,11 @@ export class AppServerSession implements AgentBackend {
     this.steersInFlight.clear();
     this.setMidTurn('refuse');
     this.settleParked();
-    this.discardPrompt(this.pendingPromptId);
+    if (flagOn('connectors')) this.discardPrompt(this.pendingPromptId);
     settleUndelivered(this.log, this.undelivered, 'discarded');
     this.wakeAddressable();
     if (this.transport === undefined || this.threadId === undefined) {
+      if (!flagOn('connectors')) this.discardPrompt(this.pendingPromptId);
       // Nothing reached codex, so Stop ends the turn here; deferring to the queued run would hold the row for the whole runtime download (ONL-2925).
       // The turn opened with the prompt, and `stopStreaming()` below takes the books from the run
       // that would have closed it, so it is closed here or it stays live under the next one (ONL-2863).
@@ -628,7 +639,10 @@ export class AppServerSession implements AgentBackend {
   }
 
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed) {
+      await this.settleProjectRuntime();
+      return;
+    }
     this.log.closeFileChanges();
     this.lifecycle.dispatch({ type: 'close' });
     this.cancelRunningTools();
@@ -643,7 +657,7 @@ export class AppServerSession implements AgentBackend {
     // Nothing else ends a block on this path, and an interrupted turn leaves one open (ONL-3441).
     this.log.settleStreamedBlocks();
     this.settleParked();
-    this.discardPrompt(this.pendingPromptId);
+    if (flagOn('connectors')) this.discardPrompt(this.pendingPromptId);
     settleUndelivered(this.log, this.undelivered, 'discarded');
     // The turn this close killed, before the teardown await, on the same grounds the
     // session end is: `turnTally()` reports once, so a completed turn adds nothing (ONL-2463).
@@ -663,7 +677,14 @@ export class AppServerSession implements AgentBackend {
       turnCount: this.log.turnCount,
     });
     await this.transport?.close();
+    await this.settleProjectRuntime();
     this.stopStreaming();
+  }
+
+  private async settleProjectRuntime(): Promise<void> {
+    if (this.projectRuntimeState.phase === 'failed') await this.stopProjectRuntime(true);
+    if (this.projectRuntimeState.phase === 'stopping') await this.projectRuntimeState.done;
+    if (this.projectRuntimeState.phase === 'failed') throw new Error('Project connector runtime could not be stopped');
   }
 
   private setStreaming(value: boolean): void {
@@ -880,22 +901,107 @@ export class AppServerSession implements AgentBackend {
       if (accepted) void this.connectors?.revalidate();
       return accepted;
     }
+    if (flagOn('connectors') && !this.closed && this.projectConnectors?.owns(id)) {
+      if (this.projectRuntimeState.phase === 'failed') {
+        void this.stopProjectRuntime(true).then(() => this.publishProjectInventory());
+        return true;
+      }
+      const accepted = this.projectConnectors.retry(id);
+      if (accepted) void this.connectors?.revalidate();
+      return accepted;
+    }
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
   }
 
   async needsConnectorRestart(): Promise<boolean> {
-    if (this.closed || this.isTurnLive || this.projectConnectors === undefined) return false;
+    if (!flagOn('connectors') || this.closed || this.isTurnLive || this.projectConnectors === undefined) return false;
     await this.projectConnectors.synchronize();
     const desired = JSON.stringify(this.projectConfig);
-    if (desired === this.startedProjectConfig && (this.startup !== 'pending' || desired === '{}')) return false;
+    if (this.projectRuntimeState.phase === 'active' && desired === this.startedProjectConfig && (this.startup !== 'pending' || desired === '{}')) return false;
     await this.ready;
+    if (this.projectRuntimeState.phase === 'stopping') await this.projectRuntimeState.done;
+    if (this.projectRuntimeState.phase === 'failed') return false;
+    if (this.projectRuntimeState.phase === 'stopped') return !this.closed;
     if (this.closed || this.isTurnLive || this.threadId === undefined) return false;
     await this.projectConnectors.synchronize();
-    return !this.closed && JSON.stringify(this.projectConfig) !== this.startedProjectConfig;
+    return !this.closed && !this.projectRuntimeFailed && (this.projectRuntimeState.phase !== 'active' || JSON.stringify(this.projectConfig) !== this.startedProjectConfig);
   }
 
   private projectInventory(): import('@studio/events').AgentConnector[] {
-    return this.projectConnectors?.merge(this.projectRuntime, JSON.stringify(this.projectConfig) === this.startedProjectConfig ? this.projectRuntime : []) ?? this.projectRuntime;
+    const servers = this.projectConnectors?.merge(this.projectRuntime, JSON.stringify(this.projectConfig) === this.startedProjectConfig ? this.projectRuntime : []) ?? this.projectRuntime;
+    if (this.projectRuntimeState.phase !== 'failed') return servers;
+    const failed = new Map(this.projectRuntimeState.servers.map((server) => [server.id, server]));
+    for (const server of servers) failed.set(server.id, server);
+    return [...failed.values()].map((server) => ({ ...server, state: 'failed' }));
+  }
+
+  private publishProjectInventory(): void {
+    if (this.closed || this.projectRuntimeState.phase === 'stopping') return;
+    this.log.push({ type: 'session.settings', connectors: { servers: this.projectInventory(), ...(this.projectRuntimeState.phase === 'failed' ? { unavailable: true } : {}) } });
+  }
+
+  private projectConnectorsChanged(): void {
+    const servers = this.projectInventory();
+    const running = Object.keys(JSON.parse(this.startedProjectConfig) as Record<string, unknown>);
+    const revoked = running.some((key) => !servers.some((server) => key === `mcp_servers.${server.id}` && server.project?.enabled));
+    if (this.projectRuntimeState.phase === 'failed') {
+      this.publishProjectInventory();
+      return;
+    }
+    if (revoked || this.projectRuntimeState.phase !== 'active') {
+      void this.stopProjectRuntime().then(async () => {
+        try { await this.projectConnectors?.synchronize(); } catch {}
+        this.publishProjectInventory();
+      });
+      return;
+    }
+    this.projectInventorySnapshot = servers;
+    this.connectorSignIn?.update({ servers });
+  }
+
+  private stopProjectRuntime(retry = false): Promise<void> {
+    if (this.projectRuntimeState.phase === 'stopping') return this.projectRuntimeState.done;
+    if (this.projectRuntimeState.phase === 'stopped') return Promise.resolve();
+    if (this.projectRuntimeState.phase === 'failed' && !retry) return this.projectRuntimeState.done;
+    const stopped = Promise.withResolvers<void>();
+    const owner = this.projectRuntimeState.phase === 'failed' ? this.projectRuntimeState.owner : this.transport;
+    const servers = this.projectRuntimeState.phase === 'failed' ? this.projectRuntimeState.servers : this.projectInventorySnapshot;
+    const operation = { phase: 'stopping' as const, owner, done: stopped.promise, servers };
+    this.projectRuntimeState = operation;
+    this.transport = undefined;
+    let closing: Promise<void>;
+    try { closing = owner?.close() ?? Promise.resolve(); }
+    catch { closing = Promise.reject(new Error('Project connector runtime could not be stopped')); }
+    this.connectors?.close();
+    this.connectorSignIn?.close();
+    this.cancelRunningTools();
+    this.log.settleStreamedBlocks();
+    this.settleParked();
+    this.discardPrompt(this.pendingPromptId);
+    this.steersInFlight.clear();
+    settleUndelivered(this.log, this.undelivered, 'discarded');
+    const summary = this.log.turnTally();
+    if (summary !== undefined) {
+      this.log.push({ type: 'turn.ended', turnId: summary.turnId, stopReason: 'interrupted', isError: false, filesChanged: summary.filesChanged });
+      this.opts.onTurnEnded?.({ ...summary, origin: this.turnOrigin, stopReason: 'interrupted' });
+    }
+    this.turnId = undefined;
+    this.stopStreaming();
+    this.wakeAddressable();
+    void closing.then(() => {
+      if (this.projectRuntimeState === operation) {
+        this.projectRuntime = [];
+        this.projectRuntimeState = { phase: 'stopped' };
+      }
+      stopped.resolve();
+    }, () => {
+      if (this.projectRuntimeState === operation) {
+        this.projectRuntimeState = { ...operation, phase: 'failed' };
+        logger.warn('project connector runtime did not stop');
+      }
+      stopped.resolve();
+    });
+    return stopped.promise;
   }
 
   private publishSkillCatalog(skills: AgentSkill[], unavailable: boolean): void {
@@ -934,6 +1040,7 @@ export class AppServerSession implements AgentBackend {
 
   /** `close()` may run before `start()` holds a transport; closing here is what reaps that codex. */
   private abandoned(): boolean {
+    if (this.projectRuntimeState.phase !== 'active') return true;
     if (!this.closed) return false;
     void this.transport?.close();
     return true;
@@ -941,9 +1048,9 @@ export class AppServerSession implements AgentBackend {
 
   private async start(): Promise<void> {
     if (flagOn('connectors')) {
-      this.projectConnectors = new ProjectConnectors(this.cwd, async (servers) => { this.projectConfig = codexProjectConfig(servers); }, undefined, {
+      this.projectConnectors = new ProjectConnectors(this.cwd, async (servers) => { this.projectConfig = codexProjectConfig(servers, this.cwd); }, undefined, {
         supports: (server) => server.type === 'http' || 'command' in server,
-        changed: () => this.connectorSignIn?.update({ servers: this.projectInventory() }),
+        changed: () => this.projectConnectorsChanged(),
       });
       await this.projectConnectors.synchronize();
       if (this.abandoned()) return;
@@ -976,6 +1083,7 @@ export class AppServerSession implements AgentBackend {
 
     const handlers: TransportHandlers = {
       onFrame: (_raw, frame) => {
+        if (this.projectRuntimeState.phase !== 'active') return;
         // Not the exited phase: `exit` can beat the last of stdout, and those rows are the
         // agent's last words before the crash (ONL-3104).
         if (this.closed) return;
@@ -1007,7 +1115,7 @@ export class AppServerSession implements AgentBackend {
         }
         if (frame.method === 'item/started' && this.undelivered.size > 0) {
           for (const messageId of this.undelivered) {
-            if (this.steersAwaitingTurn.has(messageId)) continue;
+            if (this.steersAwaitingTurn.has(messageId) || (flagOn('connectors') && this.pendingPromptId === messageId)) continue;
             this.undelivered.delete(messageId);
             this.log.push({ type: 'message.delivery', messageId, outcome: 'delivered' });
           }
@@ -1053,8 +1161,11 @@ export class AppServerSession implements AgentBackend {
           if (frame.method === 'turn/started') this.emitState();
         }
       },
-      onServerRequest: (method, id, params) => this.onServerRequest(method, id, params),
+      onServerRequest: (method, id, params) => {
+        if (this.projectRuntimeState.phase === 'active') this.onServerRequest(method, id, params);
+      },
       onExit: () => {
+        if (this.projectRuntimeState.phase !== 'active') return;
         this.connectors?.close();
         this.projectConnectors?.close();
         this.connectorSignIn?.close();
@@ -1130,9 +1241,11 @@ export class AppServerSession implements AgentBackend {
       ...(this.opts.starter === undefined ? {} : { starter: this.opts.starter }),
     });
 
-    await this.projectConnectors?.synchronize();
-    if (this.abandoned()) return;
-    this.startedProjectConfig = JSON.stringify(this.projectConfig);
+    if (flagOn('connectors')) {
+      await this.projectConnectors?.synchronize();
+      if (this.abandoned()) return;
+      this.startedProjectConfig = JSON.stringify(this.projectConfig);
+    }
     const params = {
       cwd: this.cwd,
       // Kebab-case here; the per-turn `sandboxPolicy` in `run()` is camel-case.
@@ -1220,9 +1333,14 @@ export class AppServerSession implements AgentBackend {
       const projectConnectors = this.projectConnectors!;
       this.connectors = new ConnectorMonitor(async () => {
         await projectConnectors.synchronize();
-        this.projectRuntime = codexConnectors(await readServers());
+        if (this.projectRuntimeState.phase !== 'active') return this.projectInventory();
+        const runtime = codexConnectors(await readServers());
+        if (this.projectRuntimeState.phase === 'active') this.projectRuntime = runtime;
         return this.projectInventory();
-      }, (connectors) => this.connectorSignIn?.update(connectors));
+      }, (connectors) => {
+        if (this.projectRuntimeState.phase === 'active') this.projectInventorySnapshot = connectors.servers;
+        this.connectorSignIn?.update(connectors);
+      });
       void this.connectors.refresh();
     }
     if (this.threadId !== undefined) {
@@ -1391,7 +1509,7 @@ export class AppServerSession implements AgentBackend {
       if (holding) this.log.holdTurnSilence();
       try {
         await this.ready;
-        await this.projectConnectors?.synchronize();
+        if (flagOn('connectors')) await this.projectConnectors?.synchronize();
       } finally {
         if (holding) this.log.releaseTurnSilence();
       }
@@ -1412,12 +1530,17 @@ export class AppServerSession implements AgentBackend {
         this.discardPrompt(queuedMessageId);
         return;
       }
+      if (flagOn('connectors') && this.projectRuntimeState.phase !== 'active') {
+        this.reportError(t('chat.error.sendFailed'), 'unknown', false);
+        this.discardPrompt(queuedMessageId);
+        return;
+      }
       if (this.transport === undefined || this.threadId === undefined) {
         this.reportError(t('chat.codex.notRunning'), 'unknown');
         this.discardPrompt(queuedMessageId);
         return;
       }
-      if (JSON.stringify(this.projectConfig) !== this.startedProjectConfig) {
+      if (flagOn('connectors') && JSON.stringify(this.projectConfig) !== this.startedProjectConfig) {
         this.reportError(t('chat.error.sendFailed'), 'unknown', false);
         this.discardPrompt(queuedMessageId);
         return;
@@ -1425,7 +1548,7 @@ export class AppServerSession implements AgentBackend {
       this.turn = createAppServerTurnState();
       const connectorContext = flagOn('connectors') ? this.connectorSignIn?.promptContext(text) : undefined;
       const { modelText, input } = prepareTurnInput(text, attachments, elements, [context, connectorContext].filter(Boolean).join('\n\n') || undefined, skills);
-      if (queuedMessageId !== undefined && this.undelivered.delete(queuedMessageId)) this.log.push({ type: 'message.delivery', messageId: queuedMessageId, outcome: 'delivered' });
+      if (flagOn('connectors') && queuedMessageId !== undefined && this.undelivered.delete(queuedMessageId)) this.log.push({ type: 'message.delivery', messageId: queuedMessageId, outcome: 'delivered' });
       this.pendingPromptId = undefined;
       this.capture.write('out', {
         method: 'turn/start',
@@ -1440,12 +1563,14 @@ export class AppServerSession implements AgentBackend {
         ...(this.model === undefined ? {} : { model: this.model }),
         ...(this.effort === undefined ? {} : { effort: this.effort }),
       })) as { turn?: { id?: string } } | undefined;
+      if (flagOn('connectors') && this.projectRuntimeState.phase !== 'active') return;
       running = true;
       // The response carries the turn before the notification does (ONL-2383).
       this.turnId ??= started?.turn?.id;
     } catch (error) {
+      if (flagOn('connectors') && this.projectRuntimeState.phase !== 'active') return;
       logger.warn('turn/start failed', { error });
-      this.discardPrompt(queuedMessageId);
+      if (flagOn('connectors')) this.discardPrompt(queuedMessageId);
       // The turn did not start; the session may still be usable, so this is not fatal to it.
       this.reportError((error as Error).message, 'unknown', false);
     } finally {

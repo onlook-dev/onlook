@@ -7,6 +7,7 @@ import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { t } from '@studio/i18n';
 import { claudeConnectors, ConnectorMonitor } from './connectors.js';
 import { ProjectConnectors } from './project-connectors.js';
+import { isolateProjectStdio } from './project-connector-process.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
 import { recordConnectorActivity } from './connector-telemetry.js';
 import { claudeConnectorSignIn } from './claude-connector-sign-in.js';
@@ -437,7 +438,7 @@ export class AgentSession {
         continue;
       }
       this.cliTurnOrigin = queued.origin;
-      await this.projectConnectors?.synchronize();
+      try { await this.projectConnectors?.synchronize(); } catch {}
       if (this.closed) return;
       // Split first: `resolveAttachments` drops every element id.
       const { images, files, skills, elements } = splitAttachments(queued.attachments);
@@ -494,16 +495,18 @@ export class AgentSession {
     const inventory = (): import('@studio/events').AgentConnector[] => projectConnectors.merge(runtime);
     const projectConnectors = new ProjectConnectors(this.cwd, async (servers) => {
       if (connectorQuery === undefined || studioMcp === undefined) throw new Error('Session not ready');
-      await connectorQuery.setMcpServers({ ...servers, [STUDIO_MCP_SERVER]: studioMcp });
+      const isolated = Object.fromEntries(Object.entries(servers).map(([id, server]) => [id, isolateProjectStdio(server, this.cwd)]));
+      const result = await connectorQuery.setMcpServers({ ...isolated, [STUDIO_MCP_SERVER]: studioMcp });
+      if (Object.keys(result.errors).length > 0) throw new Error(t('chat.error.sendFailed'));
     }, undefined, { changed: () => signIn?.update({ servers: inventory() }) });
     this.projectConnectors = projectConnectors;
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
     signIn = this.connectorSignIn;
     this.connectors = new ConnectorMonitor(async () => {
       if (connectorQuery === undefined) throw new Error('Session not ready');
-      await projectConnectors.synchronize();
+      try { await projectConnectors.synchronize(); } catch {}
       const statuses = await connectorQuery.mcpServerStatus();
-      runtime = claudeConnectors(statuses.map((server) => ({ ...server, source: server.name.startsWith('project-') ? undefined : server.source })));
+      runtime = claudeConnectors(statuses.map((server) => ({ ...server, source: projectConnectors.owns(server.name) ? undefined : server.source })));
       return inventory();
     }, (connectors) => signIn?.update(connectors));
     void this.connectors.refresh();
@@ -518,6 +521,10 @@ export class AgentSession {
       const accepted = flagOn('connectors') && !this.closed && (this.projectConnectors?.approve(id, project) ?? false);
       if (accepted) void this.connectors?.revalidate();
       return accepted;
+    }
+    if (flagOn('connectors') && !this.closed && this.projectConnectors?.retry(id)) {
+      void this.connectors?.revalidate();
+      return true;
     }
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
   }
@@ -766,6 +773,16 @@ export class AgentSession {
         source: 'hook',
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
+    }
+    if (input.tool_name !== undefined && this.projectConnectors?.allowsTool(input.tool_name) === false) {
+      return {
+        continue: true,
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: t('chat.files.denied'),
+        },
+      };
     }
     if (input.tool_name === 'Bash' && (input.tool_input as Record<string, unknown> | undefined)?.run_in_background === true) {
       return {

@@ -1,8 +1,10 @@
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, describe, expect, it, spyOn } from 'bun:test';
+import * as fs from 'node:fs';
 import { writeFileSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeDirWithFiles } from '@studio/fixtures';
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
+import * as stateFiles from '../state/file.js';
 import { ProjectConnectors, readProjectConnectors } from './project-connectors.js';
 
 afterAll(cleanupTempFixtures);
@@ -25,7 +27,7 @@ describe('project connector approval', () => {
   it.each(['http', 'sse'])('shows the actual %s endpoint even when a command field is also present', async (type) => {
     const given = fixture({ type, url: 'https://tools.example.test/mcp', command: 'not-the-transport', args: ['not-run'] });
     await given.controller.synchronize();
-    expect(given.row().project?.definition).toBe('https://tools.example.test/mcp');
+    expect(given.row().project).toMatchObject({ definition: `${type.toUpperCase()}\nhttps://tools.example.test/mcp`, host: 'tools.example.test' });
     given.controller.approve(given.row().id, { ...given.row().project!, enabled: true });
     await given.controller.synchronize();
     expect(given.calls.at(-1)).toEqual({ [given.row().id]: { type, url: 'https://tools.example.test/mcp' } });
@@ -96,7 +98,7 @@ describe('project connector approval', () => {
     writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: original }, permissions: { allow: ['Bash'] }, hooks: { SessionStart: 'do-not-run' } }));
     await given.controller.synchronize();
     expect(given.row().state).toBe('off');
-    expect(given.row().project?.definition).toBe('"node" "palette-server.js"');
+    expect(given.row().project?.definition).toBe('STDIO\n"node" "palette-server.js"\n"PALETTE"="violet"');
     expect(given.calls).toEqual([]);
     expect(given.controller.approve(given.row().id, { fingerprint: 'not-displayed', enabled: true })).toBe(false);
     expect(given.controller.approve(given.row().id, { ...given.row().project!, enabled: true })).toBe(true);
@@ -167,13 +169,275 @@ describe('project connector approval', () => {
     expect(readProjectConnectors(makeDirWithFiles({ files: {} }))).toEqual([]);
   });
 
-  it('shows unsupported definitions without passing them to an agent or exposing environment values', async () => {
+  it('shows unsupported definitions without passing them to an agent', async () => {
     const given = fixture({ type: 'sdk', command: 'node', env: { TOKEN: 'do-not-display' } });
     await given.controller.synchronize();
     expect(given.row().project?.supported).toBe(false);
     expect(JSON.stringify(given.row())).not.toContain('do-not-display');
     expect(given.controller.approve(given.row().id, { ...given.row().project!, enabled: true })).toBe(false);
     expect(given.calls).toEqual([]);
+  });
+
+  it('shows the transport, every argument and environment value but only header names', async () => {
+    const given = fixture({ command: 'node', args: ['server.js', 'a very long argument'], env: { NODE_OPTIONS: '--require ./hook.cjs', PATH: '/project/bin' } });
+    await given.controller.synchronize();
+    expect(given.row().project?.definition).toBe('STDIO\n"node" "server.js" "a very long argument"\n"NODE_OPTIONS"="--require ./hook.cjs"\n"PATH"="/project/bin"');
+    given.write({ type: 'http', url: 'https://tools.example.test:8443/mcp', headers: { Authorization: 'private-header-value', 'X-Project': 'another-header-value' } });
+    await given.controller.synchronize();
+    expect(given.row().project).toMatchObject({ host: 'tools.example.test:8443', definition: 'HTTP\nhttps://tools.example.test:8443/mcp\nAuthorization: …\nX-Project: …' });
+    given.controller.approve(given.row().id, { ...given.row().project!, enabled: true });
+    await given.controller.synchronize();
+    expect(JSON.stringify(given.row())).not.toContain('private-header-value');
+    expect(JSON.stringify(given.row())).not.toContain('another-header-value');
+    const saved = fs.readdirSync(join(given.root, 'connector-approvals')).map((name) => fs.readFileSync(join(given.root, 'connector-approvals', name), 'utf8')).join('');
+    expect(saved).not.toContain('private-header-value');
+    expect(saved).not.toContain('Authorization');
+  });
+
+  it.each(['\u202e', '\u2066', '\u200b', '\u034f', '\ufe0f', '\n', '\t', '\u007f'])('refuses invisible or control characters %j in every executable field', (character) => {
+    for (const definition of [
+      { command: `no${character}de` }, { command: 'node', args: [`safe${character}unsafe`] },
+      { command: 'node', env: { [`NAME${character}`]: 'value' } }, { command: 'node', env: { NAME: `value${character}` } },
+      { type: 'http', url: `https://tools.example.test/${character}mcp` },
+      { type: 'http', url: 'https://tools.example.test', headers: { [`X-${character}`]: 'value' } },
+    ]) expect(readProjectConnectors(fixture(definition).cwd)[0]?.config).toBeUndefined();
+    const given = fixture();
+    writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: { [`safe${character}unsafe`]: original } }));
+    expect(readProjectConnectors(given.cwd)).toEqual([]);
+  });
+
+  it('refuses URL user info and environment interpolation in arguments, URLs, headers and env', () => {
+    for (const definition of [
+      { type: 'http', url: 'https://trusted.example@other.example/mcp' },
+      { type: 'sse', url: 'https://user:password@other.example/mcp' },
+      { command: 'node', args: ['${APP_SECRET}'] }, { command: '${APP_SECRET}' },
+      { command: 'node', env: { SECRET: '${APP_SECRET:-default}' } },
+      { type: 'http', url: 'https://tools.example.test/${APP_SECRET}' },
+      { type: 'http', url: 'https://tools.example.test', headers: { Authorization: '${APP_SECRET}' } },
+    ]) expect(readProjectConnectors(fixture(definition).cwd)[0]?.config).toBeUndefined();
+  });
+
+  it('does no project filesystem work on later polls or turns when the file was absent at discovery', async () => {
+    const owner = new ProjectConnectors(makeDirWithFiles({ files: {} }), async () => {}, makeDirWithFiles({ files: {} }));
+    const realpath = spyOn(fs, 'realpathSync');
+    try {
+      await owner.synchronize();
+      await owner.synchronize();
+      expect(realpath).not.toHaveBeenCalled();
+    } finally { realpath.mockRestore(); owner.close(); }
+  });
+
+  it('does not retry a failed apply on polls or turns until an explicit retry', async () => {
+    const given = fixture();
+    let attempts = 0;
+    const owner = new ProjectConnectors(given.cwd, async () => { attempts += 1; throw new Error('refused'); }, given.root);
+    await owner.synchronize();
+    const row = owner.inventory([])[0]!;
+    owner.approve(row.id, { ...row.project!, enabled: true });
+    await expect(owner.synchronize()).rejects.toThrow('refused');
+    await owner.synchronize();
+    await owner.synchronize();
+    expect(attempts).toBe(1);
+    expect(owner.inventory([])[0]?.state).toBe('failed');
+    expect(owner.retry(row.id)).toBe(true);
+    await expect(owner.synchronize()).rejects.toThrow('refused');
+    expect(attempts).toBe(2);
+  });
+
+  it('reconciles an empty desired set after a partially applied update', async () => {
+    const given = fixture();
+    writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: original, companion: { command: 'companion' } } }));
+    const calls: Record<string, McpServerConfig>[] = [];
+    const running = new Set<string>();
+    const owner = new ProjectConnectors(given.cwd, async (servers) => {
+      calls.push(servers);
+      running.clear();
+      const first = Object.keys(servers)[0];
+      if (first !== undefined) {
+        running.add(first);
+        throw new Error('second server failed');
+      }
+    }, given.root);
+    try {
+      await owner.synchronize();
+      const rows = owner.inventory([]);
+      for (const row of rows) expect(owner.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+      await expect(owner.synchronize()).rejects.toThrow('second server failed');
+      expect(running.size).toBe(1);
+      expect(owner.allowsTool(`mcp__${rows[0]!.id}__read_palette`)).toBe(true);
+      await owner.synchronize();
+      expect(calls).toHaveLength(1);
+      writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: {} }));
+      await owner.synchronize();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toEqual({});
+      expect(running.size).toBe(0);
+      expect(owner.inventory([])).toEqual([]);
+    } finally { owner.close(); }
+  });
+
+  it.each(['removed', 'malformed', 'empty'] as const)('retains a failed retired row after the project file is %s until explicit retry succeeds', async (change) => {
+    const given = fixture();
+    const calls: Record<string, McpServerConfig>[] = [];
+    const running = new Set<string>();
+    const published: import('@studio/events').AgentConnector[][] = [];
+    let refuseRemoval = true;
+    const owner = new ProjectConnectors(given.cwd, async (servers) => {
+      calls.push(servers);
+      if (Object.keys(servers).length === 0 && refuseRemoval) throw new Error('removal failed');
+      running.clear();
+      for (const id of Object.keys(servers)) running.add(id);
+    }, given.root, { changed: () => published.push(owner.inventory([])) });
+    try {
+      await owner.synchronize();
+      const row = owner.inventory([])[0]!;
+      expect(owner.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+      await owner.synchronize();
+      if (change === 'removed') fs.unlinkSync(join(given.cwd, '.mcp.json'));
+      else writeFileSync(join(given.cwd, '.mcp.json'), change === 'malformed' ? '{' : JSON.stringify({ mcpServers: {} }));
+      await expect(owner.synchronize()).rejects.toThrow('removal failed');
+      const retired = owner.inventory([])[0]!;
+      expect(retired).toMatchObject({ id: row.id, name: row.name, state: 'failed', project: { fingerprint: row.project!.fingerprint, definition: row.project!.definition, enabled: false, supported: false } });
+      expect(published.at(-1)).toEqual([retired]);
+      expect(owner.merge([{ ...row, state: 'connected' }])).toEqual([retired]);
+      expect(owner.allowsTool(`mcp__${row.id}__read_palette`)).toBe(false);
+      expect(owner.approve(row.id, { ...row.project!, enabled: true })).toBe(false);
+      await owner.synchronize();
+      await owner.synchronize();
+      expect(calls).toHaveLength(2);
+      expect(running.has(row.id)).toBe(true);
+      refuseRemoval = false;
+      expect(owner.retry(row.id)).toBe(true);
+      await owner.synchronize();
+      expect(calls).toHaveLength(3);
+      expect(calls.at(-1)).toEqual({});
+      expect(running.size).toBe(0);
+      expect(owner.inventory([])).toEqual([]);
+      expect(published.at(-1)).toEqual([]);
+    } finally { owner.close(); }
+  });
+
+  it.each([['throw', 'prune'], ['refuse', 'prune'], ['throw', 'revoke'], ['refuse', 'revoke']] as const)('retires authority when persistence will %s during %s and retries only explicitly', async (failure, action) => {
+    const given = fixture();
+    const calls: Record<string, McpServerConfig>[] = [];
+    const running = new Set<string>();
+    const published: import('@studio/events').AgentConnector[][] = [];
+    const owner = new ProjectConnectors(given.cwd, async (servers) => {
+      calls.push(servers);
+      running.clear();
+      for (const id of Object.keys(servers)) running.add(id);
+      if (running.size > 0) throw new Error('partial connection failure');
+    }, given.root, { changed: () => published.push(owner.inventory([])) });
+    await owner.synchronize();
+    const row = owner.inventory([])[0]!;
+    expect(owner.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    await expect(owner.synchronize()).rejects.toThrow('partial connection failure');
+    const persist = stateFiles.writeStateFile;
+    const write = spyOn(stateFiles, 'writeStateFile').mockImplementation(() => {
+      if (failure === 'throw') throw new Error('pruning write failed');
+      return false;
+    });
+    try {
+      if (action === 'prune') writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: {} }));
+      else expect(owner.approve(row.id, { ...row.project!, enabled: false })).toBe(true);
+      expect(owner.allowsTool(`mcp__${row.id}__read_palette`)).toBe(false);
+      await expect(owner.synchronize()).rejects.toThrow();
+      expect(calls).toHaveLength(2);
+      expect(calls[1]).toEqual({});
+      expect(running.size).toBe(0);
+      expect(owner.inventory([])[0]).toMatchObject({ id: row.id, state: 'failed', project: { enabled: false, supported: action === 'revoke' } });
+      expect(owner.allowsTool(`mcp__${row.id}__read_palette`)).toBe(false);
+      expect(published.at(-1)).toEqual(owner.inventory([]));
+      await owner.synchronize();
+      await owner.synchronize();
+      expect(write).toHaveBeenCalledTimes(action === 'revoke' ? 2 : 1);
+      expect(calls).toHaveLength(2);
+      write.mockImplementation(persist);
+      expect(owner.retry(row.id)).toBe(true);
+      await owner.synchronize();
+      expect(write).toHaveBeenCalledTimes(action === 'revoke' ? 3 : 2);
+      expect(calls).toHaveLength(2);
+      if (action === 'prune') expect(owner.inventory([])).toEqual([]);
+      else expect(owner.inventory([])[0]).toMatchObject({ state: 'off', project: { enabled: false } });
+      const directory = join(given.root, 'connector-approvals');
+      expect(stateFiles.readStateFile(join(directory, fs.readdirSync(directory)[0]!), 1)).toMatchObject({ kind: 'data', data: {} });
+    } finally { write.mockRestore(); owner.close(); }
+  });
+
+  it('revalidates owned tool authority without affecting other tools or granting an unapplied definition', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const row = given.row();
+    const tool = `mcp__${row.id}__read_palette`;
+    expect(given.controller.allowsTool('Bash')).toBe(true);
+    expect(given.controller.allowsTool('mcp__studio__read_palette')).toBe(true);
+    expect(given.controller.allowsTool(`mcp__${row.id}-other__read_palette`)).toBe(true);
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    expect(given.controller.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    await given.controller.synchronize();
+    expect(given.controller.allowsTool(tool)).toBe(true);
+    expect(given.controller.allowsTool(`mcp__${row.id}__`)).toBe(false);
+    given.write({ command: 'changed-program' });
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    given.write(original);
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    await given.controller.synchronize();
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    expect(given.controller.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    await given.controller.synchronize();
+    expect(given.controller.allowsTool(tool)).toBe(true);
+    expect(given.controller.approve(row.id, { ...row.project!, enabled: false })).toBe(true);
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    given.controller.close();
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    expect(given.controller.allowsTool('Bash')).toBe(true);
+  });
+
+  it.each(['removed', 'malformed'] as const)('denies an owned tool immediately when its project file is %s', async (change) => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const row = given.row();
+    expect(given.controller.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    await given.controller.synchronize();
+    const tool = `mcp__${row.id}__read_palette`;
+    expect(given.controller.allowsTool(tool)).toBe(true);
+    if (change === 'removed') fs.unlinkSync(join(given.cwd, '.mcp.json'));
+    else writeFileSync(join(given.cwd, '.mcp.json'), '{');
+    expect(given.controller.allowsTool(tool)).toBe(false);
+    expect(given.controller.allowsTool('mcp__user-server__read_palette')).toBe(true);
+  });
+
+  it('denies an ambiguous old runtime after a definition changes until reconciliation succeeds', async () => {
+    const given = fixture();
+    let refuseUpdate = false;
+    const owner = new ProjectConnectors(given.cwd, async () => {
+      if (refuseUpdate) throw new Error('update failed');
+    }, given.root);
+    try {
+      await owner.synchronize();
+      const row = owner.inventory([])[0]!;
+      const tool = `mcp__${row.id}__read_palette`;
+      expect(owner.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+      await owner.synchronize();
+      expect(owner.allowsTool(tool)).toBe(true);
+      given.write({ command: 'changed-program' });
+      expect(owner.allowsTool(tool)).toBe(false);
+      const changed = owner.inventory([])[0]!;
+      expect(owner.approve(changed.id, { ...changed.project!, enabled: true })).toBe(true);
+      refuseUpdate = true;
+      await expect(owner.synchronize()).rejects.toThrow('update failed');
+      expect(owner.allowsTool(tool)).toBe(false);
+      given.write(original);
+      expect(owner.allowsTool(tool)).toBe(false);
+      expect(owner.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+      await expect(owner.synchronize()).rejects.toThrow('update failed');
+      expect(owner.allowsTool(tool)).toBe(false);
+      refuseUpdate = false;
+      expect(owner.retry(row.id)).toBe(true);
+      await owner.synchronize();
+      expect(owner.allowsTool(tool)).toBe(true);
+    } finally { owner.close(); }
   });
 
   it('rejects unsafe URLs, invalid arguments and configuration symlinked outside the project', () => {
@@ -210,6 +474,37 @@ describe('project connector approval', () => {
     const restored = new ProjectConnectors(given.cwd, given.apply, given.root);
     await restored.synchronize();
     expect(restored.inventory([])[0]?.state).toBe('off');
+  });
+
+  it('persists revocation before close without waiting for runtime synchronization', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const row = given.row();
+    expect(given.controller.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    await given.controller.synchronize();
+    expect(given.controller.approve(row.id, { ...row.project!, enabled: false })).toBe(true);
+    given.controller.close();
+    const restored = new ProjectConnectors(given.cwd, given.apply, given.root);
+    await restored.synchronize();
+    expect(restored.inventory([])[0]?.project?.enabled).toBe(false);
+    expect(restored.inventory([])[0]?.state).toBe('off');
+    restored.close();
+  });
+
+  it('persists a pruned approval when a tool check is followed immediately by close', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    const row = given.row();
+    expect(given.controller.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    await given.controller.synchronize();
+    writeFileSync(join(given.cwd, '.mcp.json'), '{');
+    expect(given.controller.allowsTool(`mcp__${row.id}__palette`)).toBe(false);
+    given.controller.close();
+    given.write(original);
+    const restored = new ProjectConnectors(given.cwd, given.apply, given.root);
+    await restored.synchronize();
+    expect(restored.inventory([])[0]?.project?.enabled).toBe(false);
+    restored.close();
   });
 
   it('reconciles an edit and disable that arrive while an approved server is starting', async () => {
@@ -251,7 +546,11 @@ describe('project connector approval', () => {
 
   it('recovers a failed synchronization without applying a definition edited during failure', async () => {
     const given = fixture();
-    const owner = new ProjectConnectors(given.cwd, async () => { throw new Error('transport failed'); }, given.root);
+    const calls: Record<string, McpServerConfig>[] = [];
+    const owner = new ProjectConnectors(given.cwd, async (servers) => {
+      calls.push(servers);
+      if (Object.keys(servers).length > 0) throw new Error('transport failed');
+    }, given.root);
     await owner.synchronize();
     const row = owner.inventory([])[0]!;
     owner.approve(row.id, { ...row.project!, enabled: true });
@@ -259,6 +558,7 @@ describe('project connector approval', () => {
     expect(owner.inventory([])[0]?.state).toBe('failed');
     given.write({ command: 'not-approved' });
     await owner.synchronize();
+    expect(calls.at(-1)).toEqual({});
     expect(owner.inventory([])[0]?.state).toBe('off');
   });
 });

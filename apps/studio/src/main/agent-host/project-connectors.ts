@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import type { AgentConnector, ProjectConnectorApproval } from '@studio/events';
@@ -12,6 +12,7 @@ interface ProjectServer {
   name: string;
   fingerprint: string;
   definition: string;
+  host?: string;
   config?: McpServerConfig;
 }
 
@@ -24,27 +25,42 @@ function canonical(value: unknown): unknown {
   return record === undefined ? value : Object.fromEntries(Object.keys(record).sort().map((key) => [key, canonical(record[key])]));
 }
 
+function safeText(value: string): boolean {
+  return !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u.test(value) && !value.includes('${');
+}
+
 function strings(value: unknown): value is Record<string, string> {
   const record = object(value);
-  return record !== undefined && Object.values(record).every((entry) => typeof entry === 'string' && !entry.includes('\0'));
+  return record !== undefined && Object.entries(record).every(([key, entry]) => safeText(key) && typeof entry === 'string' && safeText(entry));
 }
 
 function serverConfig(value: Record<string, unknown>): McpServerConfig | undefined {
   const type = value['type'] ?? 'stdio';
-  if (type === 'stdio' && typeof value['command'] === 'string' && value['command'].trim() && !value['command'].includes('\0')) {
+  if (type === 'stdio' && typeof value['command'] === 'string' && value['command'].trim() && safeText(value['command'])) {
     const args = value['args'];
     const env = value['env'];
-    if (args !== undefined && (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string' && !arg.includes('\0')))) return undefined;
-    if (env !== undefined && !strings(env)) return undefined;
+    if (args !== undefined && (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string' && safeText(arg)))) return undefined;
+    if (env !== undefined && (!strings(env) || !Object.keys(env).every((key) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)))) return undefined;
     return { type, command: value['command'], ...(args === undefined ? {} : { args: args as string[] }), ...(env === undefined ? {} : { env: env as Record<string, string> }) };
   }
   if ((type === 'http' || type === 'sse') && typeof value['url'] === 'string') {
-    try { if (!['http:', 'https:'].includes(new URL(value['url']).protocol)) return undefined; } catch { return undefined; }
+    if (!safeText(value['url'])) return undefined;
+    try {
+      const url = new URL(value['url']);
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return undefined;
+    } catch { return undefined; }
     const headers = value['headers'];
     if (headers !== undefined && !strings(headers)) return undefined;
     return { type, url: value['url'], ...(headers === undefined ? {} : { headers: headers as Record<string, string> }) };
   }
   return undefined;
+}
+
+function connectorDefinition(config: McpServerConfig | undefined): string {
+  if (config === undefined) return '';
+  if (config.type === 'http' || config.type === 'sse') return [config.type.toUpperCase(), config.url, ...Object.keys(config.headers ?? {}).map((key) => `${key}: …`)].join('\n');
+  if (!('command' in config)) return '';
+  return ['STDIO', [config.command, ...(config.args ?? [])].map((arg) => JSON.stringify(arg)).join(' '), ...Object.entries(config.env ?? {}).map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)].join('\n');
 }
 
 export function readProjectConnectors(cwd: string): ProjectServer[] {
@@ -60,30 +76,36 @@ export function readProjectConnectors(cwd: string): ProjectServer[] {
     const servers = object(object(JSON.parse(source))?.['mcpServers']);
     return Object.entries(servers ?? {}).slice(0, 128).flatMap(([name, value]) => {
       const record = object(value);
-      if (record === undefined || !name || name.length > 128 || /[\u0000-\u001f\u007f]/u.test(name)) return [];
+      if (record === undefined || !name || name.length > 128 || !safeText(name)) return [];
       const config = serverConfig(record);
-      const definition = config === undefined ? '' : config.type === 'http' || config.type === 'sse' ? config.url : 'command' in config ? [config.command, ...(config.args ?? [])].map((arg) => JSON.stringify(arg)).join(' ') : '';
-      return [{ id: `project-${digest(name).slice(0, 24)}`, name, fingerprint: digest(JSON.stringify(canonical(record))), definition, ...(config === undefined ? {} : { config }) }];
+      const remote = config?.type === 'http' || config?.type === 'sse' ? config : undefined;
+      const definition = connectorDefinition(config);
+      return [{ id: `project-${digest(name).slice(0, 24)}`, name, fingerprint: digest(JSON.stringify(canonical(record))), definition, ...(remote === undefined ? {} : { host: new URL(remote.url).host }), ...(config === undefined ? {} : { config }) }];
     });
   } catch { return []; }
 }
 
-type SyncState = { phase: 'idle' | 'failed'; version: number } | { phase: 'applying'; version: number; done: Promise<void> } | { phase: 'closed'; version: number };
+type SyncState = { phase: 'idle'; version: number } | { phase: 'failed'; version: number; fingerprint: string } | { phase: 'applying'; version: number; done: Promise<void> } | { phase: 'closed'; version: number };
+type RuntimeKnowledge = ({ phase: 'confirmed' } | { phase: 'uncertain' }) & { applied: Record<string, McpServerConfig>; possibleDefinitions: Map<string, string | null> };
 
 export class ProjectConnectors {
   private state: SyncState = { phase: 'idle', version: 0 };
   private servers: ProjectServer[] = [];
   private readonly ids = new Set<string>();
   private approvals: Record<string, string> = {};
-  private applied: Record<string, McpServerConfig> = {};
+  private readonly runtime: RuntimeKnowledge = { phase: 'confirmed', applied: {}, possibleDefinitions: new Map() };
+  private readonly retained = new Map<string, ProjectServer>();
+  private persistence: 'saved' | 'pending' = 'saved';
   private readonly approvalPath: string;
   private readonly cwd: string;
   private readonly apply?: (servers: Record<string, McpServerConfig>) => Promise<void>;
   private readonly changed: () => void;
   private readonly supports: (config: McpServerConfig) => boolean;
+  private readonly discovered: boolean;
 
   constructor(cwd: string, apply?: (servers: Record<string, McpServerConfig>) => Promise<void>, root = stateRoot(), options: { changed?: () => void; supports?: (config: McpServerConfig) => boolean } = {}) {
     this.cwd = cwd;
+    this.discovered = existsSync(join(cwd, '.mcp.json'));
     this.apply = apply;
     this.changed = options.changed ?? (() => {});
     this.supports = options.supports ?? (() => true);
@@ -96,12 +118,12 @@ export class ProjectConnectors {
 
   private read(): void {
     const previous = JSON.stringify([this.servers, this.approvals]);
-    this.servers = readProjectConnectors(this.cwd);
+    this.servers = this.discovered ? readProjectConnectors(this.cwd) : [];
     for (const server of this.servers) this.ids.add(server.id);
     const approvals = Object.fromEntries(this.servers.filter((server) => server.config !== undefined && this.approvals[server.id] === server.fingerprint).map((server) => [server.id, server.fingerprint]));
     if (JSON.stringify(approvals) !== JSON.stringify(this.approvals)) {
       this.approvals = approvals;
-      if (!writeStateFile(this.approvalPath, 1, approvals)) throw new Error(t('chat.error.sendFailed'));
+      this.persistence = 'pending';
     }
     if (previous !== JSON.stringify([this.servers, this.approvals])) this.changed();
   }
@@ -115,8 +137,18 @@ export class ProjectConnectors {
       const approvals = { ...this.approvals };
       if (approval.enabled) approvals[id] = server.fingerprint;
       else delete approvals[id];
+      if (!approval.enabled) {
+        this.approvals = approvals;
+        this.persistence = 'pending';
+        try {
+          if (writeStateFile(this.approvalPath, 1, approvals)) this.persistence = 'saved';
+        } catch {}
+        this.changed();
+        return true;
+      }
       if (!writeStateFile(this.approvalPath, 1, approvals)) return false;
       this.approvals = approvals;
+      this.persistence = 'saved';
       this.changed();
       return true;
     } catch { return false; }
@@ -129,19 +161,50 @@ export class ProjectConnectors {
       await this.state.done;
       return this.synchronize();
     }
-    const configs = Object.fromEntries(this.servers.flatMap((server) => server.config !== undefined && this.supports(server.config) && this.approvals[server.id] === server.fingerprint ? [[server.id, server.config]] : []));
-    const fingerprint = JSON.stringify(configs);
-    if (this.apply === undefined || fingerprint === JSON.stringify(this.applied)) return;
+    const approved = this.servers.filter((server) => server.config !== undefined && this.supports(server.config) && this.approvals[server.id] === server.fingerprint);
+    const configs = Object.fromEntries(approved.map((server) => [server.id, server.config!]));
+    const fingerprint = digest(JSON.stringify(configs));
+    if (this.state.phase === 'failed' && this.state.fingerprint === fingerprint) return;
+    const needsApply = this.apply !== undefined && (this.runtime.phase === 'uncertain' || fingerprint !== digest(JSON.stringify(this.runtime.applied)));
+    if (!needsApply && this.persistence === 'saved') {
+      if (this.state.phase === 'failed') { this.state = { phase: 'idle', version: this.state.version + 1 }; this.changed(); }
+      return;
+    }
     const version = this.state.version + 1;
-    const done = Promise.resolve().then(() => this.apply!(configs));
+    const done = Promise.resolve().then(async () => {
+      if (!this.current(version)) return;
+      let persistenceError: unknown;
+      try {
+        if (this.persistence === 'pending') {
+          if (!writeStateFile(this.approvalPath, 1, this.approvals)) throw new Error(t('chat.error.sendFailed'));
+          this.persistence = 'saved';
+        }
+      } catch (error) { persistenceError = error; }
+      if (needsApply) {
+        for (const server of approved) {
+          if (!this.retained.has(server.id)) this.retained.set(server.id, server);
+          const previous = this.runtime.possibleDefinitions.get(server.id);
+          this.runtime.possibleDefinitions.set(server.id, previous === undefined || previous === server.fingerprint ? server.fingerprint : null);
+        }
+        this.runtime.phase = 'uncertain';
+        await this.apply!(configs);
+        if (!this.current(version)) return;
+        this.runtime.applied = configs;
+        this.runtime.phase = 'confirmed';
+        this.runtime.possibleDefinitions.clear();
+        for (const server of approved) this.runtime.possibleDefinitions.set(server.id, server.fingerprint);
+      }
+      if (persistenceError !== undefined) throw persistenceError;
+    });
     this.state = { phase: 'applying', version, done };
     this.changed();
     try {
       await done;
       if (this.state.phase !== 'applying' || this.state.version !== version) return;
-      this.applied = configs;
+      this.retained.clear();
+      for (const server of approved) this.retained.set(server.id, server);
     } catch (error) {
-      if (this.current(version)) { this.state = { phase: 'failed', version }; this.changed(); }
+      if (this.current(version)) { this.state = { phase: 'failed', version, fingerprint }; this.changed(); }
       throw error;
     } finally {
       if (this.current(version)) { this.state = { phase: 'idle', version }; this.changed(); }
@@ -150,11 +213,13 @@ export class ProjectConnectors {
   }
 
   inventory(runtime: readonly AgentConnector[]): AgentConnector[] {
-    return this.servers.map((server) => {
-      const supported = this.apply !== undefined && server.config !== undefined && this.supports(server.config);
+    const retired = [...this.retained.values()].filter((server) => !this.servers.some((current) => current.id === server.id));
+    return [...this.servers, ...retired].map((server) => {
+      const present = this.servers.includes(server);
+      const supported = present && this.apply !== undefined && server.config !== undefined && this.supports(server.config);
       const enabled = supported && this.approvals[server.id] === server.fingerprint;
-      const current = JSON.stringify(this.applied[server.id]) === JSON.stringify(server.config) ? runtime.find((candidate) => candidate.id === server.id) : undefined;
-      return { id: server.id, name: server.name, state: enabled ? this.state.phase === 'failed' ? 'failed' : current?.state ?? 'starting' : 'off', project: { fingerprint: server.fingerprint, definition: server.definition, enabled, supported } };
+      const current = JSON.stringify(this.runtime.applied[server.id]) === JSON.stringify(server.config) ? runtime.find((candidate) => candidate.id === server.id) : undefined;
+      return { id: server.id, name: server.name, state: this.state.phase === 'failed' ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', project: { fingerprint: server.fingerprint, definition: server.definition, ...(server.host === undefined ? {} : { host: server.host }), enabled, supported } };
     });
   }
 
@@ -162,7 +227,35 @@ export class ProjectConnectors {
     return [...runtime.filter((server) => !this.ids.has(server.id)), ...this.inventory(projectRuntime)];
   }
 
-  close(): void { this.state = { phase: 'closed', version: this.state.version + 1 }; }
+  close(): void {
+    if (this.state.phase === 'closed') return;
+    this.state = { phase: 'closed', version: this.state.version + 1 };
+    if (this.persistence === 'pending') {
+      try {
+        if (writeStateFile(this.approvalPath, 1, this.approvals)) this.persistence = 'saved';
+      } catch {}
+    }
+  }
+
+  owns(id: string): boolean { return this.ids.has(id); }
+
+  allowsTool(toolName: string): boolean {
+    const id = [...this.ids].find((candidate) => toolName.startsWith(`mcp__${candidate}__`));
+    if (id === undefined) return true;
+    if (this.state.phase === 'closed') return false;
+    try {
+      this.read();
+      if (this.state.phase === 'applying' || this.persistence === 'pending' || toolName === `mcp__${id}__`) return false;
+      const server = this.servers.find((candidate) => candidate.id === id);
+      return server?.config !== undefined && this.supports(server.config) && this.approvals[id] === server.fingerprint && this.runtime.possibleDefinitions.get(id) === server.fingerprint;
+    } catch { return false; }
+  }
+
+  retry(id: string): boolean {
+    if (!this.owns(id) || this.state.phase !== 'failed') return false;
+    this.state = { phase: 'idle', version: this.state.version + 1 };
+    return true;
+  }
 
   private current(version: number): boolean { return this.state.phase === 'applying' && this.state.version === version; }
 }

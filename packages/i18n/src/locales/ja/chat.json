@@ -1,5 +1,7 @@
 {
   "chat.connectors.project.source": ".mcp.json で設定",
+  "chat.connectors.project.host": "サーバーのホスト",
+  "chat.connectors.project.definition": "サーバー設定",
   "chat.connectors.project.approval": "信頼できるサーバーのみオンにしてください。",
   "chat.connectors.project.turnOn": "オンにする",
   "chat.connectors.project.turnOff": "オフにする",

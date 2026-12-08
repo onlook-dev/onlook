@@ -19,7 +19,7 @@ describe('connectors menu', () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     const calls: unknown[] = [];
-    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'shown-definition', definition: '"node" "palette-server.js" "--theme=violet"', enabled: false, supported: true } };
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'shown-definition', definition: 'STDIO\n"node" "palette-server.js" "--theme=violet"\n"NODE_OPTIONS"="--require=./tools/bootstrap.js"\n"PATH"="/project/bin:/usr/bin"', enabled: false, supported: true } };
     try {
       await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} />));
       expect(container.querySelector('[data-testid="chat-project-connector-definition"]')?.textContent).toBe(server.project.definition);
@@ -31,6 +31,70 @@ describe('connectors menu', () => {
       expect(button.textContent).toBe('Turn off');
       await act(async () => button.click());
       expect(calls.at(-1)).toEqual({ id: server.id, approval: { fingerprint: 'shown-definition', enabled: false } });
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('keeps every argument and environment value in a keyboard-scrollable definition without turning scroll keys into menu actions', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const calls: unknown[] = [];
+    let dismissed = 0;
+    const args = ['node', 'palette-server.js', ...Array.from({ length: 80 }, (_, index) => `--component-${String(index)}=design-system`), '<img src=x onerror=alert(1)>'];
+    const env = { NODE_OPTIONS: '--require=./tools/bootstrap.js', PATH: '/project/bin:/usr/bin', PALETTE_THEME: 'violet "dark"' };
+    const definition = ['STDIO', args.map((arg) => JSON.stringify(arg)).join(' '), ...Object.entries(env).map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)].join('\n');
+    const server = { id: 'project-palette', name: 'Palette tools with a long project-specific configuration', state: 'off' as const, project: { fingerprint: 'full-definition', definition, enabled: false, supported: true } };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} onDismiss={() => { dismissed += 1; }} />));
+      const details = container.querySelector<HTMLElement>('[data-testid="chat-project-connector-definition"]')!;
+      expect(details.textContent).toBe(definition);
+      expect(details.querySelector('img')).toBeNull();
+      expect(details.getAttribute('role')).toBe('textbox');
+      expect(details.getAttribute('aria-readonly')).toBe('true');
+      expect(details.getAttribute('aria-multiline')).toBe('true');
+      expect(details.getAttribute('aria-label')).toBe('Server configuration');
+      expect(details.getAttribute('dir')).toBe('ltr');
+      expect(details.tabIndex).toBe(0);
+      expect(details.classList.contains('chat-project-connector-definition')).toBe(true);
+      expect(container.querySelector('[data-testid="chat-project-connector-host"]')).toBeNull();
+      expect(container.querySelector('.chat-project-connector-name')?.textContent).toBe(server.name);
+      await act(async () => container.querySelector<HTMLElement>('[data-testid="chat-connectors-other"]')?.focus());
+      await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+      expect(document.activeElement).toBe(details);
+      for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End', ' ', 'Enter', 'Tab']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        await act(async () => { details.dispatchEvent(event); });
+        expect(event.defaultPrevented).toBe(false);
+        expect(document.activeElement).toBe(details);
+      }
+      expect(calls).toEqual([]);
+      const button = container.querySelector<HTMLButtonElement>('.chat-project-connector-toggle')!;
+      expect(details.contains(button)).toBe(false);
+      await act(async () => button.click());
+      expect(calls).toEqual([{ id: server.id, approval: { fingerprint: 'full-definition', enabled: true } }]);
+      await act(async () => { details.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+      expect(dismissed).toBe(1);
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+
+  it('shows the parsed remote host prominently before the full URL and header names for both transports', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const host = 'tools.example.test:8443';
+    try {
+      for (const transport of ['HTTP', 'SSE']) {
+        const definition = `${transport}\nhttps://${host}/mcp?workspace=palette\nAuthorization: …\nX-Workspace: …`;
+        const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: transport, host, definition, enabled: false, supported: true } };
+        await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+        const shownHost = container.querySelector('[data-testid="chat-project-connector-host"]')!;
+        const details = container.querySelector('[data-testid="chat-project-connector-definition"]')!;
+        expect(shownHost.tagName).toBe('STRONG');
+        expect(shownHost.textContent).toBe(host);
+        expect(shownHost.getAttribute('dir')).toBe('ltr');
+        expect(shownHost.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+        expect(details.textContent).toBe(definition);
+        expect(container.textContent).toContain('Server host');
+      }
     } finally { await act(async () => root.unmount()); }
   });
 
