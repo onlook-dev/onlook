@@ -480,7 +480,7 @@ describe('warm connector inventory', () => {
     expect(await session.needsConnectorRestart()).toBe(false);
   });
 
-  it.each([false, true])('rechecks project approval after a pending cold resume and ignores a closed owner: %s', async (cancel) => {
+  it.each(['active', 'closed'] as const)('rechecks project approval after a pending cold resume and ignores a closed owner: %s', async (owner) => {
     const cwd = mkdtempSync(join(scratch, 'pending-connectors-cwd-'));
     const path = join(cwd, '.mcp.json');
     writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
@@ -501,9 +501,9 @@ describe('warm connector inventory', () => {
     await wire.next('thread/resume');
     const admission = session.needsConnectorRestart();
     writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'changed-node' } } }));
-    if (cancel) await session.close();
+    if (owner === 'closed') await session.close();
     pending.resolve({ thread: { id: 'thread-1' } });
-    expect(await admission).toBe(!cancel);
+    expect(await admission).toBe(owner === 'active');
     expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(false);
   });
 
