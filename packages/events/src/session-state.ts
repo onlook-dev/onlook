@@ -275,6 +275,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'turn.status':
+      case 'turn.files':
         break;
 
       case 'turn.started':
@@ -521,7 +522,7 @@ export function createSessionProjection(): SessionProjection {
       }
 
       case 'turn.ended': {
-        state.interrupted = e.stopReason === 'interrupted' && !dismissedSinceUser;
+        state.interrupted = (e.stopReason === 'interrupted' || e.stopReason === 'aborted') && !dismissedSinceUser;
         // No cumulative cost is projected: the SDK's `total_cost_usd` restarts on a resumed session.
         state.isStreaming = false;
         state.turnStartedAt = undefined;

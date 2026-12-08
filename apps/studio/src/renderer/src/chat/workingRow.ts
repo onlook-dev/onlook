@@ -1,13 +1,14 @@
 import { t } from '@studio/i18n';
 
 export interface WorkingRowState {
-  phase: 'idle' | 'working' | 'done';
+  phase: 'idle' | 'working' | 'done' | 'stopped';
   frameIds: string[];
 }
 
 export type WorkingRowAction =
   | { type: 'frames'; frameIds: string[] }
-  | { type: 'streaming'; isStreaming: boolean }
+  | { type: 'streaming'; isStreaming: boolean; interrupted?: boolean }
+  | { type: 'stop' }
   /** A new chat replaces the session; the row belongs to the chat that ran it (ONL-2556). */
   | { type: 'reset' };
 
@@ -17,15 +18,18 @@ export function workingRowReducer(state: WorkingRowState, action: WorkingRowActi
   switch (action.type) {
     case 'reset':
       return INITIAL_WORKING_ROW_STATE;
+    case 'stop':
+      return state.phase === 'working' ? { phase: 'stopped', frameIds: [] } : state;
     case 'streaming':
       if (action.isStreaming) {
         return { phase: 'working', frameIds: [] };
       }
-      return state.phase === 'idle' ? state : { ...state, phase: 'done' };
+      if (state.phase !== 'working') return state;
+      return action.interrupted ? { phase: 'stopped', frameIds: [] } : { ...state, phase: 'done' };
     case 'frames':
       // An empty push is main clearing the canvas overlay at turn end; the row's persistence is streaming-driven.
       if (action.frameIds.length === 0) return state;
-      if (state.phase === 'idle') return state;
+      if (state.phase !== 'working') return state;
       return { phase: state.phase, frameIds: action.frameIds };
   }
 }
