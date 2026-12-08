@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import {
@@ -142,6 +143,27 @@ function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; per
   );
 }
 
+function TransitionStory(): React.JSX.Element {
+  const [percent, setPercent] = useState(40);
+  const count = percent === 40 ? 0 : percent === 78 ? 1 : 4;
+  const limits = LIMITS.slice(0, count).map((limit) => {
+    const value = (limit.percent ?? 0) + (percent === 92 ? 40 : 0);
+    return { ...limit, percent: value, percentLabel: `${value}%` };
+  });
+  return (
+    <VStack gap={4} onKeyDown={(event) => {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      setPercent((current) => event.key === 'ArrowRight' ? (current === 40 ? 78 : 92) : (current === 92 ? 78 : 40));
+    }}>
+      <HStack gap={2}>
+        {[40, 78, 92].map((value) => <Button key={value} label={`${value}%`} onClick={() => setPercent(value)} />)}
+      </HStack>
+      <Ground><UsageMeter {...meter(percent, { limits })} /></Ground>
+    </VStack>
+  );
+}
+
 const CATEGORIES: Category[] = [
   {
     id: 'ring',
@@ -189,11 +211,12 @@ const CATEGORIES: Category[] = [
     id: 'panel',
     title: 'The panel',
     stories: [
-      ...[40, 78, 92].flatMap((percent) => [1, 4].map((count) => {
+      { id: 'usage-transitions', title: 'Context transitions', note: 'Open the menu, then use the arrow keys to change context and plan limits.', render: () => <TransitionStory /> },
+      ...[40, 78, 92].flatMap((percent) => [0, 1, 4].map((count) => {
         const id = `usage-panel-${usageSeverity(percent)}-${count}`;
         return {
           id,
-          title: `${percent}% context · ${count === 1 ? 'one limit' : 'four limits'}`,
+          title: `${percent}% context · ${count === 0 ? 'context only' : count === 1 ? 'one limit' : 'four limits'}`,
           note: 'The open menu at the 280px minimum Project Chat width. Select this story to open it.',
           render: () => <PanelStory id={id} percent={percent} count={count} />,
         };
