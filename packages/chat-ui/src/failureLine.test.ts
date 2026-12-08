@@ -46,6 +46,13 @@ function read(items: TranscriptItem[], over: Partial<ErrorRow> = {}, context = c
 }
 
 describe('a failed turn reads as one line (ONL-2973)', () => {
+  test('does not describe a completed deletion batch as only its first file', () => {
+    const batch = { ...call('batch', 'delete', 'src/first.ts'), input: { paths: ['src/first.ts', 'src/second.ts'] } };
+    expect(failedTurnFacts([user, { kind: 'tools', id: 'batch', calls: [batch] }, error()], 2).landed).toEqual({});
+    const single = { ...batch, input: { paths: ['src/first.ts'] } };
+    expect(failedTurnFacts([user, { kind: 'tools', id: 'single', calls: [single] }, error()], 2).landed).toEqual({ file: 'first.ts' });
+  });
+
   test('a service failure before anything changed offers Retry with its prompt', () => {
     const line = read([user, reads]);
     expect(line.kind).toBe('line');

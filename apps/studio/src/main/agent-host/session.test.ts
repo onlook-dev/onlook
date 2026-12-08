@@ -2,8 +2,12 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest 
 import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
 import type { McpServerConfig, McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
 import { writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { foldSessionState } from '@studio/events';
+import { existsSync, rmSync, symlinkSync } from 'node:fs';
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { deleteProjectFiles } from './delete-project-file.js';
+import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from './written-paths.js';
 import type { AgentConnection, PermissionMode, StudioEvent } from '@studio/events';
 import type { BackendState } from './backend.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, DISPOSE_SESSION_LIMIT_MS } from './close-limits.js';
@@ -18,7 +22,7 @@ import { initializeProjectSetup, resetProjectSetupForTesting } from '../project-
 import { createSetupState, emptyRecord, versionDefinition } from '../project-setup/state.js';
 import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { APPSERVER_APPROVAL_TOOLS } from './appserver/tools.js';
-import { PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
 import { t } from '@studio/i18n';
 import { isolateProjectStdio } from './project-connector-process.js';
 
@@ -841,20 +845,146 @@ async function connectStudioServer(server: McpSdkServerConfigWithInstance) {
 }
 
 describe('Claude session project file deletion', () => {
+  it('uses approved canonical paths for aliased batch rows, outcomes and notices', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/a.ts': 'a', 'src/b.ts': 'b', 'src/c.ts': 'c' } });
+    symlinkSync(join(cwd, 'src'), join(cwd, 'inside'), 'dir');
+    const { sdk, session, emitted } = openLiveTurn({ cwd, onDeleteProjectFile: (paths, signal) => deleteProjectFiles(cwd, paths, signal) });
+    const input = { paths: ['inside/a.ts', 'inside/b.ts', 'inside/c.ts'] };
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+    const notices: string[] = [];
+    setWrittenPathsSink((_cwd, written) => notices.push(...written));
+    const unlink = fs.unlinkSync;
+    const failure = jest.spyOn(fs, 'unlinkSync').mockImplementation((path) => {
+      if (String(path).endsWith(join('src', 'b.ts'))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      unlink(path);
+    });
+    try {
+      await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: input, tool_use_id: 'alias-delete' });
+      const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, { signal: new AbortController().signal, toolUseID: 'alias-delete', requestId: 'alias-request' });
+      const permission = ofType(emitted, 'permission.requested')[0]!;
+      expect(permission.deletePaths).toEqual(paths);
+      expect(foldSessionState(emitted).touchedFiles.map((file) => file.path)).toEqual(paths);
+      session.respond(permission.requestId, 'allow');
+      const approved = await answer;
+      if (approved?.behavior !== 'allow') throw new Error('approval refused');
+      const request = await connectStudioServer(sdk.studioServer);
+      const result = await request('tools/call', { name: 'delete_project_file', arguments: approved.updatedInput });
+      sdk.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'alias-delete', content: result['content'], is_error: true }] }, parent_tool_use_id: null, session_id: 'sdk-1', uuid: 'alias-result' });
+      await drain();
+      expect(foldSessionState(emitted).touchedFiles.map(({ path, status }) => ({ path, status }))).toEqual([
+        { path: 'src/a.ts', status: 'deleted' }, { path: 'src/b.ts', status: 'failed' }, { path: 'src/c.ts', status: 'deleted' },
+      ]);
+      expect(notices).toEqual(['src/a.ts', 'src/c.ts']);
+      expect(paths.map((path) => existsSync(join(cwd, path)))).toEqual([false, true, false]);
+    } finally {
+      failure.mockRestore();
+      resetWrittenPathsSinkForTests();
+    }
+  });
+
+  it('preserves single-file hook and remembered-grant behavior for either input spelling', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/only.ts': 'only' } });
+    for (const permissionMode of ['default', 'acceptEdits', 'auto', 'plan'] as const) {
+      for (const input of [{ path: './src/only.ts' }, { paths: ['./src/only.ts'] }]) {
+        const { sdk, session, emitted } = open({ cwd, permissionMode });
+        expect(await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: input })).toEqual({ continue: true });
+        const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, {
+          signal: new AbortController().signal, toolUseID: 'single', requestId: 'sdk-single',
+          suggestions: [{ ...RULE, rules: [{ toolName: DELETE_PROJECT_FILE_TOOL }] }],
+        });
+        const request = emitted.find((event) => event.type === 'permission.requested');
+        if (request?.type !== 'permission.requested') throw new Error('missing approval');
+        expect(request.deletePaths).toEqual(['src/only.ts']);
+        expect(request.options.map((option) => option.kind)).toContain('allow_always');
+        session.respond(request.requestId, 'allow');
+        expect(await answer).toMatchObject({ behavior: 'allow', updatedInput: { paths: ['src/only.ts'] } });
+      }
+    }
+  });
+
+  it('revalidates after approval when a file vanished, without exposing filesystem errors', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/first.ts': 'first', 'src/second.ts': 'second' } });
+    const { sdk, session, emitted } = open({ cwd, onDeleteProjectFile: (paths, signal) => deleteProjectFiles(cwd, paths, signal) });
+    const input = { paths: ['./src/first.ts', 'src/second.ts'] };
+    const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, { signal: new AbortController().signal, toolUseID: 'vanish', requestId: 'sdk-vanish' });
+    const permission = emitted.find((event) => event.type === 'permission.requested');
+    if (permission?.type !== 'permission.requested') throw new Error('missing approval');
+    expect(permission.deletePaths).toEqual(['src/first.ts', 'src/second.ts']);
+    rmSync(join(cwd, 'src/second.ts'));
+    session.respond(permission.requestId, 'allow');
+    const approved = await answer;
+    if (approved?.behavior !== 'allow') throw new Error('approval refused');
+    const request = await connectStudioServer(sdk.studioServer);
+    const result = await request('tools/call', { name: 'delete_project_file', arguments: approved.updatedInput });
+    expect(result).toMatchObject({ isError: true });
+    const text = JSON.stringify(result);
+    expect(text).toContain('The file does not exist.');
+    expect(text).not.toContain('ENOENT');
+    expect(text).not.toContain(cwd);
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+  });
+
+  it('asks in every mode for the whole validated batch and never offers a remembered grant', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/first.ts': 'first', 'src/second.ts': 'second' } });
+    for (const permissionMode of ['default', 'acceptEdits', 'auto', 'plan'] as const) {
+      const { sdk, session, emitted } = open({ cwd, permissionMode });
+      const input = { paths: ['src/first.ts', 'src/second.ts'] };
+      expect(await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: input })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+      const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, {
+        signal: new AbortController().signal, toolUseID: `delete_${permissionMode}`, requestId: `sdk_${permissionMode}`, suggestions: [RULE],
+      });
+      const request = emitted.find((event) => event.type === 'permission.requested');
+      if (request?.type !== 'permission.requested') throw new Error('missing approval');
+      expect(request.deletePaths).toEqual(['src/first.ts', 'src/second.ts']);
+      expect(request.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+      input.paths.push('src/unapproved.ts');
+      session.respond(request.requestId, 'allow');
+      expect(await answer).toEqual({ behavior: 'allow', updatedInput: { paths: ['src/first.ts', 'src/second.ts'] } });
+      expect(session.respond(request.requestId, 'allow')).toBe(false);
+      const later = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, { path: 'src/first.ts' }, {
+        signal: new AbortController().signal, toolUseID: `later_${permissionMode}`, requestId: `later_sdk_${permissionMode}`,
+      });
+      const requests = emitted.filter((event) => event.type === 'permission.requested');
+      expect(requests).toHaveLength(2);
+      session.respond(requests[1]!.requestId, 'deny');
+      expect(await later).toMatchObject({ behavior: 'deny' });
+    }
+  });
+
+  it('refuses invalid batches before a card and cancels pending batches without allowing stale answers', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/first.ts': 'first' } });
+    const { sdk, session, emitted } = open({ cwd });
+    const invalid = { paths: ['src/first.ts', '../outside.ts'] };
+    expect(await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: invalid })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+    expect(await sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, invalid, {
+      signal: new AbortController().signal, toolUseID: 'invalid_delete', requestId: 'sdk_invalid_delete',
+    })).toMatchObject({ behavior: 'deny' });
+    expect(emitted.filter((event) => event.type === 'permission.requested')).toHaveLength(0);
+    const controller = new AbortController();
+    const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, { paths: ['src/first.ts'] }, {
+      signal: controller.signal, toolUseID: 'stopped_delete', requestId: 'sdk_stopped_delete',
+    }).catch((error: Error) => error.message);
+    const request = emitted.find((event) => event.type === 'permission.requested');
+    if (request?.type !== 'permission.requested') throw new Error('missing approval');
+    controller.abort();
+    expect(await answer).toBe('Tool use aborted');
+    expect(session.respond(request.requestId, 'allow')).toBe(false);
+  });
+
   it('forwards the scoped sink into the SDK MCP inventory without auto-approval', async () => {
-    const paths: string[] = [];
+    const paths: string[][] = [];
     const { sdk } = open({ onDeleteProjectFile: (path) => {
       paths.push(path);
-      return { ok: true, path };
+      return { ok: true, deleted: path, notDeleted: [] };
     } });
     const request = await connectStudioServer(sdk.studioServer);
     const inventory = await request('tools/list');
     expect(inventory.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'delete_project_file' })]));
     expect(sdk.allowedTools).not.toContain(`mcp__${STUDIO_MCP_SERVER}__delete_project_file`);
     expect(await request('tools/call', { name: 'delete_project_file', arguments: { path: 'src/old.ts' } })).toMatchObject({
-      content: [{ type: 'text', text: JSON.stringify({ ok: true, path: 'src/old.ts' }) }],
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, deleted: ['src/old.ts'], notDeleted: [] }) }],
     });
-    expect(paths).toEqual(['src/old.ts']);
+    expect(paths).toEqual([['src/old.ts']]);
   });
 
   it('does not expose deletion in sessions without a project sink', async () => {

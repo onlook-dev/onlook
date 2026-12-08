@@ -1,7 +1,7 @@
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { pathSpellings } from '../lib/canonical-path.js';
-import { isRecord } from '@studio/events';
-import { DELETE_PROJECT_FILE_TOOL } from './tool-names.js';
+import { deleteProjectFilePaths } from '@studio/events';
+import { DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME } from './tool-names.js';
 
 /** The tools that WRITE. `Bash` deliberately is not one: a write a command made carries no path (ONL-2563). */
 const WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit']);
@@ -22,11 +22,6 @@ export function inWorktree(raw: unknown, worktree: string): string | null {
 }
 
 export function writtenPath(name: string, input: unknown, worktree: string): string | null {
-  if (name === DELETE_PROJECT_FILE_TOOL) {
-    const record = isRecord(input) ? input : undefined;
-    const fields = isRecord(record?.['arguments']) ? record['arguments'] : isRecord(record?.['args']) ? record['args'] : record;
-    return inWorktree(fields?.['path'], worktree);
-  }
   if (!WRITERS.has(name)) return null;
   const record = input as Record<string, unknown> | null;
   return inWorktree(record?.[name === 'NotebookEdit' ? 'notebook_path' : 'file_path'], worktree);
@@ -34,6 +29,12 @@ export function writtenPath(name: string, input: unknown, worktree: string): str
 
 // Codex fileChange reaches this seam under its presented Edit/Write/Delete name (ONL-2563).
 export function writtenPathsOfCall(name: string, input: unknown, worktree: string): string[] {
+  if (name === DELETE_PROJECT_FILE_TOOL || name === DELETE_PROJECT_FILE_TOOL_NAME) {
+    return (deleteProjectFilePaths(input).paths ?? []).flatMap((raw) => {
+      const path = inWorktree(raw, worktree);
+      return path === null ? [] : [path];
+    });
+  }
   const changes = (input as Record<string, unknown> | null)?.['changes'];
   if (Array.isArray(changes)) {
     const paths: string[] = [];

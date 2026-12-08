@@ -3,7 +3,7 @@ import { renamedProjectResult, type ToolCallView } from '@studio/events';
 import { subjectRowFor } from '../ToolApproval.js';
 import { leavesNoTrace } from '../ToolCalls.js';
 import { classifyToolCalls, type ToolLineContext } from './classify.js';
-import { TOOL_LINE_IDS, type ToolLineStrings } from './lines.js';
+import { TOOL_LINE_IDS, toolLineFor, type ToolLineStrings } from './lines.js';
 
 const strings = Object.fromEntries(
   TOOL_LINE_IDS.map((id) => [id, { running: `${id}:running {name}{what}{url}{text}{file}`, done: `${id}:done {name}{what}{url}{text}{file}` }]),
@@ -28,6 +28,22 @@ const row = (c: ToolCallView) => {
 const unfilled = (text: string) => text.replace(/\{\w+\}/g, '');
 
 describe('a tool line says what happened, never which tool did it (ONL-2960)', () => {
+  it('never describes an unsuccessful batch deletion as completed', () => {
+    const input = { paths: ['src/one.ts', 'src/two.ts'] };
+    expect(row(studio('delete_project_file', input))?.line).toBe('deleteFiles');
+    for (const displayStatus of ['failed', 'denied', 'canceled'] as const) {
+      expect(row(studio('delete_project_file', input, { displayStatus }))?.line).toBe('deleteFilesIncomplete');
+    }
+  });
+  it('uses the deletion result for partial success and treats one path as a single file', () => {
+    const input = { paths: ['first.ts', 'second.ts', 'third.ts'] };
+    const result = JSON.stringify({ ok: false, deleted: ['first.ts', 'third.ts'], notDeleted: [{ path: 'second.ts', reason: 'Permission denied.' }] });
+    expect(row(studio('delete_project_file', input, { displayStatus: 'failed', result }))?.line).toBe('deleteFilesPartial');
+    expect(toolLineFor(studio('delete_project_file', input, { displayStatus: 'failed', result }), lines.nameOf)).toEqual({ kind: 'line', id: 'deleteFilesPartial', params: { count: '3', deleted: '2' } });
+    const single = row(studio('delete_project_file', { paths: ['src/only.ts'] }));
+    expect(single?.line).toBe('deleteFile');
+    expect(single?.target).toBe('only.ts');
+  });
   it('names the project a rename gave it, read from the tool’s own result', () => {
     const named = row(studio('rename_project', { name: 'Reusable component thing' }, { result: renamedProjectResult('Reusable Component') }));
     expect(named?.line).toBe('projectNamed');
