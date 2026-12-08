@@ -129,7 +129,7 @@ export function FrameNode({
   // A picked element keeps its frame's handles, so the frame stays resizable while the bubble is up.
   const isArmed = useCanvasStore((state) => armedNodeId(state) === id);
   const tool = useCanvasStore((state) => state.tool);
-  const isSpacePanning = useCanvasStore((state) => state.isSpacePanning);
+  const isSpacePanning = useCanvasStore((state) => state.isSpacePanning || state.isMiddlePanning);
   const mode = useCanvasStore((state) => state.mode);
   const isPicking = useCanvasStore((state) => state.isPicking);
   // Without the draft: a keystroke must not re-render the frame. `InlineElementChat` reads the draft itself.

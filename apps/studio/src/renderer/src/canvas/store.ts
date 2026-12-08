@@ -213,13 +213,14 @@ export function drawnTextBox(
 }
 
 export function isFrameShielded(
-  state: Pick<CanvasState, 'resizeInFlightId' | 'tool' | 'isSpacePanning' | 'mode' | 'fileDrag'>,
+  state: Pick<CanvasState, 'resizeInFlightId' | 'tool' | 'isSpacePanning' | 'isMiddlePanning' | 'mode' | 'fileDrag'>,
   id: string,
 ): boolean {
   return isGuestShielded({
     isResizing: state.resizeInFlightId === id,
     tool: state.tool,
-    isSpacePanning: state.isSpacePanning,
+    // Both momentary pans shield: the hand reaches a frame the same way from either hold.
+    isSpacePanning: state.isSpacePanning || state.isMiddlePanning,
     mode: state.mode,
     isFileDragging: state.fileDrag !== null,
   });
@@ -278,6 +279,8 @@ export interface CanvasState
 
   /** Not folded into `tool`: a release that never arrives (⌘-tab) would strand the user in a tool they never picked. */
   isSpacePanning: boolean;
+  /** The middle button's hold, the second way into the same momentary pan. React Flow does the pan itself; this is what the cursors, the shield and the toolbar read. */
+  isMiddlePanning: boolean;
   /** The frame whose guest relayed the standing hold; `null` is the host's own, whose keyup and blur still arrive (ONL-2577). */
   spacePanFrameId: string | null;
 
@@ -308,6 +311,7 @@ export interface CanvasState
   setProject: (project: CanvasProject) => void;
   setTool: (tool: CanvasTool) => void;
   setSpacePanning: (isSpacePanning: boolean) => void;
+  setMiddlePanning: (isMiddlePanning: boolean) => void;
   /** The guest's own relay, which only that frame's release ends (ONL-2577). */
   relaySpacePan: (frameId: string, held: boolean) => void;
   /** That guest's document is gone, so its release can never arrive (ONL-2577). */
@@ -505,6 +509,7 @@ const initialCanvasFields = () => ({
   mountFitDone: false,
   inspiration: null,
   isSpacePanning: false,
+  isMiddlePanning: false,
   spacePanFrameId: null,
   ...initialImageFields(),
   ...initialTextFields(),
@@ -555,6 +560,11 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     const state = get();
     if (state.isSpacePanning === isSpacePanning && state.spacePanFrameId === null) return;
     set({ isSpacePanning, spacePanFrameId: null });
+  },
+
+  setMiddlePanning: (isMiddlePanning) => {
+    if (get().isMiddlePanning === isMiddlePanning) return;
+    set({ isMiddlePanning });
   },
 
   relaySpacePan: (frameId, held) => {
@@ -832,6 +842,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
       fileDrag: null,
       imageRefusal: null,
       isSpacePanning: false,
+      isMiddlePanning: false,
       spacePanFrameId: null,
       ...clearedDragVisuals(state),
       // Left set, it suppresses the next editor mount's fit.
