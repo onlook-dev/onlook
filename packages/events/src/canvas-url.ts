@@ -1,4 +1,4 @@
-import type { PreviewClaim } from './server.js';
+import { previewClaimUrl, type PreviewClaim } from './server.js';
 
 export function normalizeDevUrl(input: string): string | null {
   const raw = input.trim();
@@ -75,14 +75,16 @@ export function localPort(url: string): number | null {
   return parsed.port === '' ? (parsed.protocol === 'https:' ? 443 : 80) : Number(parsed.port);
 }
 
-export function rewritePreviewUrl(homeUrl: string, destinationUrl: string, replaceRoot = true): string {
+export function rewritePreviewUrl(homeUrl: string, claim: PreviewClaim, ownedLoopback = false): string {
   const home = new URL(homeUrl);
-  const destination = new URL(destinationUrl);
-  if (replaceRoot && home.pathname === '/' && home.search === '' && home.hash === '') return destination.toString();
-  home.protocol = destination.protocol;
-  home.host = destination.host;
-  home.port = destination.port;
-  return home.toString();
+  const destination = new URL(previewClaimUrl(claim));
+  const migratePort = ownedLoopback && claim.kind === 'port' && localPort(homeUrl) !== null;
+  if (home.protocol !== 'http:' && home.protocol !== 'https:') return destination.href;
+  if (home.origin !== destination.origin && claim.kind === 'port' && !migratePort) return destination.href;
+  home.username = '';
+  home.password = '';
+  const route = home.href.slice(home.origin.length);
+  return route === '/' && !migratePort ? destination.href : `${destination.origin}${route}`;
 }
 
 export function serverUrlMatches(url: string, claim: PreviewClaim): boolean {

@@ -23,6 +23,10 @@ export function projectPreviewMatches(cwd: string, url: string): boolean {
   return service?.claimsPreview(cwd, url) ?? false;
 }
 
+export function hasProjectPreview(cwd: string): boolean {
+  return service?.hasPreview(cwd) ?? false;
+}
+
 export function admitProjectPreview(cwd: string, port: number, folder: string): void {
   service?.admitPreview(cwd, port, folder);
 }

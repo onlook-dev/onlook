@@ -355,7 +355,10 @@ describe('saved setup direct controls', () => {
   for (const ownerOpen of [true, false]) it(`updates every other open book when a live project changes or clears its Preview URL (owner open: ${String(ownerOpen)})`, async () => {
     const world = makeWorld(`preview-origin-refresh-${ownerOpen}`);
     const others = [join(world.root, 'catalog', 'main'), join(world.root, 'checkout', 'main')];
+    const previous = 'https://previous.example.test/design';
+    const next = 'https://current.example.test/settings?theme=dark';
     for (const cwd of others) mkdirSync(cwd, { recursive: true });
+    mkdirSync(join(others[0]!, 'docs'));
     resetProjectSetupForTesting();
     initializeProjectSetup({
       state: createSetupState(() => world.root), env: async () => ({}), report: async () => undefined,
@@ -365,13 +368,22 @@ describe('saved setup direct controls', () => {
     const running = Promise.withResolvers<void>();
     const item = makeHost(world, { listeners: new Map([[49000, { pid: 30241, cwd: world.worktree }]]) }, {
       setup: service,
+      frameAddresses: (cwd) => realpathSync(cwd) === realpathSync(others[0]!)
+        ? [{ id: 'previous-frame', url: previous }, { id: 'next-frame', url: next }] : [],
       delay: () => new Promise<void>(() => undefined),
       createPortFollow: () => ({ observed: (state) => { if (state.status === 'running') running.resolve(); } }),
     });
     try {
+      expect(service.save(others[0]!, {
+        prepare: '', install: { script: '', inputs: [], outputs: [] },
+        servers: [
+          { id: 'web', cwd: '.', start: 'node server.js', port: 49001, previewUrl: previous },
+          { id: 'docs', cwd: 'docs', start: 'node server.js', port: 49002, previewUrl: next },
+        ],
+      }, null).ok).toBe(true);
       const saved = service.save(world.worktree, {
         prepare: '', install: { script: '', inputs: [], outputs: [] },
-        servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 49000, previewUrl: 'https://previous.example.test/design' }],
+        servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 49000, previewUrl: previous }],
       }, null);
       expect(saved.ok).toBe(true);
       if (ownerOpen) {
@@ -383,11 +395,10 @@ describe('saved setup direct controls', () => {
         const entry = createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
         recordPortMeasurement(world.worktree, entry.id, 49000, 'live');
       }
-      for (const cwd of others) {
-        await item.host.openProject(cwd);
-        expect(lastFor(item.addressed, cwd)).toMatchObject({ entries: [], blockedPreviewOrigins: ['https://previous.example.test'] });
-      }
-      for (const previewUrl of ['https://current.example.test/settings?theme=dark', undefined]) {
+      for (const cwd of others) await item.host.openProject(cwd);
+      expect(lastFor(item.addressed, others[0]!)).toMatchObject({ entries: [], blockedPreviewFrames: ['previous-frame'] });
+      expect(lastFor(item.addressed, others[1]!)).toEqual({ entries: [], pending: false, blockedPorts: [49000] });
+      for (const previewUrl of [next, undefined]) {
         const before = item.addressed.length;
         const current = service.read(world.worktree).saved!;
         const edited = service.save(world.worktree, {
@@ -400,7 +411,8 @@ describe('saved setup direct controls', () => {
         for (const cwd of others) {
           const state = updates.find(({ worktree }) => worktree === cwd)!.state;
           expect(state.entries).toEqual([]);
-          expect(state.blockedPreviewOrigins).toEqual(previewUrl === undefined ? undefined : ['https://current.example.test']);
+          expect(state.blockedPreviewFrames).toEqual(cwd === others[0] && previewUrl !== undefined ? ['next-frame'] : undefined);
+          expect(JSON.stringify(state)).not.toContain('example.test');
         }
         const owner = updates.find(({ worktree }) => realpathSync(worktree) === realpathSync(world.worktree))!.state;
         expect(owner.entries[0]?.ports[0]?.measured).toBe('live');

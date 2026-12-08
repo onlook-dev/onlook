@@ -41,9 +41,9 @@ export function useCanvasServerBook(followServerPort: (preview: PreviewClaim) =>
   useEffect(() => {
     const applyServerBook = useCanvasStore.getState().applyServerBook;
     const initial = useServerStore.getState();
-    applyServerBook(initial.entries, initial.blockedPorts, initial.blockedPreviewOrigins);
+    applyServerBook(initial.entries, initial.blockedPorts, initial.blockedPreviewFrames);
     return useServerStore.subscribe((state, previous) => {
-      applyServerBook(state.entries, state.blockedPorts, state.blockedPreviewOrigins);
+      applyServerBook(state.entries, state.blockedPorts, state.blockedPreviewFrames);
       for (const claim of newlyLiveServerClaims(previous.entries, state.entries)) {
         followServerPort(claim);
       }

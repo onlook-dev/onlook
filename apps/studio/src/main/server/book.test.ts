@@ -8,7 +8,7 @@ import { createSetupState } from '../project-setup/state.js';
 import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import {
-  blockedPreviewOrigins,
+  blockedPreviewFrames,
   blockedServerPorts,
   createServerEntry,
   discriminatePortReport,
@@ -448,7 +448,7 @@ describe('portHeldByOtherProject', () => {
       expect(projectClaimsPage(worktree, url)).toBe(true);
       expect(projectOwnsPage(worktree, url)).toBe(true);
       expect(allows(worktree, url)).toBe(true);
-      expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+      expect(blockedPreviewFrames(worktree, [{ id: 'preview', url }])).toBeUndefined();
       expect(service.resolvePreview(worktree, 3000)).toEqual({ kind: 'port', port: 3000 });
     } finally { await service.dispose(); resetProjectSetupForTesting(); }
   });
@@ -481,7 +481,7 @@ describe('portHeldByOtherProject', () => {
         resolvePreview.mockClear();
         expect(portHeldByOtherProject(worktree, 'http://localhost:8080/next')).toBe(false);
         expect(resolvePreview).not.toHaveBeenCalled();
-        expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+        expect(blockedPreviewFrames(worktree, [{ id: 'preview', url: 'http://localhost:8080/' }])).toBeUndefined();
       } finally { resolvePreview.mockRestore(); }
     } finally { await service.dispose(); resetProjectSetupForTesting(); }
   });
@@ -502,11 +502,11 @@ describe('portHeldByOtherProject', () => {
         }, null).ok).toBe(true);
         const entry = createServerEntry(other, { folder: other, port: 3000, ownership: 'agent-started' });
         expect(portHeldByOtherProject(worktree, url)).toBe(false);
-        expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+        expect(blockedPreviewFrames(worktree, [{ id: 'preview', url }])).toBeUndefined();
         recordPortMeasurement(other, entry.id, 3000, 'live');
         expect(portHeldByOtherProject(worktree, url)).toBe(true);
-        expect(blockedPreviewOrigins(realpathSync(worktree))).toEqual(['https://shared.localhost']);
-        expect(blockedPreviewOrigins(realpathSync(other))).toBeUndefined();
+        expect(blockedPreviewFrames(worktree, [{ id: 'preview', url }])).toBeUndefined();
+        expect(blockedPreviewFrames(other, [{ id: 'preview', url }])).toBeUndefined();
         expect(portHeldByOtherProject(worktree, 'http://shared.localhost/design')).toBe(false);
         expect(portHeldByOtherProject(worktree, 'https://shared.localhost:8443/design')).toBe(false);
         expect(portHeldByOtherProject(worktree, 'https://user:password@shared.localhost/design')).toBe(false);
@@ -516,7 +516,7 @@ describe('portHeldByOtherProject', () => {
         else if (release === 'reset') resetServerBookCache();
         else recordPortMeasurement(other, entry.id, 3000, release);
         expect(portHeldByOtherProject(worktree, url)).toBe(false);
-        expect(blockedPreviewOrigins(realpathSync(worktree))).toBeUndefined();
+        expect(blockedPreviewFrames(worktree, [{ id: 'preview', url }])).toBeUndefined();
         expect(blockedServerPorts(realpathSync(worktree), [])).toBeUndefined();
         expect(serverBookEntries(worktree)).toEqual([]);
       } finally { await service.dispose(); resetProjectSetupForTesting(); }
@@ -557,11 +557,12 @@ describe('portHeldByOtherProject', () => {
       recordPortMeasurement(first.cwd, first.entry.id, first.port, 'live');
       expect(serverBookEntries(first.cwd)[0]!.ports[0]!.preview).toEqual({ kind: 'manual', port: first.port, url });
       expect(serverBookEntries(second.cwd)[0]!.ports[0]!.preview).toEqual({ kind: 'port', port: second.port });
-      expect(blockedPreviewOrigins(realpathSync(first.cwd))).toBeUndefined();
-      expect(blockedPreviewOrigins(realpathSync(second.cwd))).toEqual(['https://shared.localhost']);
+      const frames = [{ id: 'preview', url }, { id: 'external', url: 'https://example.test/' }];
+      expect(blockedPreviewFrames(first.cwd, frames)).toBeUndefined();
+      expect(blockedPreviewFrames(second.cwd, frames)).toEqual(['preview']);
       recordPortMeasurement(first.cwd, first.entry.id, first.port, 'dead');
       expect(portHeldByOtherProject(second.cwd, url)).toBe(false);
-      expect(blockedPreviewOrigins(realpathSync(second.cwd))).toBeUndefined();
+      expect(blockedPreviewFrames(second.cwd, frames)).toBeUndefined();
       expect(service.resolvePreview(second.cwd, second.port)).toEqual({ kind: 'port', port: second.port });
       service.refreshPreviews(second.cwd);
       expect(service.resolvePreview(second.cwd, second.port)).toEqual({ kind: 'manual', port: second.port, url });

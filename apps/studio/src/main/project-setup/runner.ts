@@ -793,6 +793,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     read,
     resolvePreview,
     claimsPreview,
+    hasPreview: (cwd: string): boolean => resolutions.has(store.knownKey(cwd)),
     admitPreview,
     refreshPreviews,
     onExit(listener: (cwd: string, port: number) => void): () => void { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },

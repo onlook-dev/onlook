@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CanvasDoc, CanvasOp, PreviewClaim } from '@studio/events';
-import { localPort, MAX_CANVAS_OPS_PER_REQUEST, originForPort, previewClaimUrl, rewritePreviewUrl, serverUrlMatches } from '@studio/events';
+import { localPort, MAX_CANVAS_OPS_PER_REQUEST, rewritePreviewUrl, serverUrlMatches, urlOrigin } from '@studio/events';
 import { readImage, registerImage } from '../images/store.js';
 import { t } from '@studio/i18n';
 
@@ -42,15 +42,11 @@ export async function cloneCanvasDocument(
       node.content.imageId = imageId;
     } else if (node.kind === 'browser') {
       const original = node.content.pendingHomeUrl ?? node.content.homeUrl;
-      const parked = sourcePreview === undefined
-        ? node.content.pendingHomeUrl !== undefined
-        : serverUrlMatches(original, sourcePreview);
+      const alreadyParked = node.content.pendingHomeUrl !== undefined;
+      const parked = (sourcePreview !== undefined && serverUrlMatches(original, sourcePreview)) ||
+        (alreadyParked && (sourcePreview === undefined || (localPort(original) === null && urlOrigin(original) !== null)));
       if (parked) {
-        if (sourcePreview !== undefined && localPort(original) === null) {
-          node.content.pendingHomeUrl = rewritePreviewUrl(original, originForPort(sourcePreview.port), false);
-        } else {
-          node.content.pendingHomeUrl = original;
-        }
+        node.content.pendingHomeUrl = original;
         node.content.homeUrl = 'about:blank';
       } else {
         node.content.homeUrl = original;
@@ -67,12 +63,8 @@ export function duplicateFrameRebindOps(doc: CanvasDoc, preview: PreviewClaim): 
   for (const node of Object.values(doc.nodes)) {
     if (node.kind !== 'browser' || node.content.pendingHomeUrl === undefined) continue;
     const original = node.content.pendingHomeUrl;
-    if (localPort(original) !== null) {
-      const homeUrl = rewritePreviewUrl(original, previewClaimUrl(preview), preview.kind !== 'port');
-      ops.push({ type: 'set-home-url', id: node.id, homeUrl });
-    } else {
-      ops.push({ type: 'set-home-url', id: node.id, homeUrl: original });
-    }
+    const homeUrl = urlOrigin(original) === null ? original : rewritePreviewUrl(original, preview, true);
+    ops.push({ type: 'set-home-url', id: node.id, homeUrl });
     if (ops.length === MAX_CANVAS_OPS_PER_REQUEST) break;
   }
   return ops;

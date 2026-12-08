@@ -48,9 +48,19 @@ it.each([
   ['http://localhost:3000/products?sort=new#details', 'https://preview.example.test/design', 'https://preview.example.test/products?sort=new#details'],
   ['http://localhost:3000/?sort=new', 'https://preview.example.test/design', 'https://preview.example.test/?sort=new'],
   ['http://localhost:3000/#details', 'https://preview.example.test/design', 'https://preview.example.test/#details'],
-  ['https://preview.example.test:8443/products?sort=new#details', 'http://localhost:80/', 'http://localhost/products?sort=new#details'],
-])('rewrites %s to %s without losing a non-root route', (homeUrl, destination, expected) => {
-  expect(rewritePreviewUrl(homeUrl, destination)).toBe(expected);
+  ['http://user:secret@localhost:3000//elsewhere.test/route?#', 'https://preview.example.test/design', 'https://preview.example.test//elsewhere.test/route?#'],
+])('rewrites %s to the claimed Preview URL %s without losing a non-root route', (homeUrl, destination, expected) => {
+  expect(rewritePreviewUrl(homeUrl, { kind: 'manual', port: 80, url: destination })).toBe(expected);
+});
+
+it('uses the port address when the destination has no explicit claim for a different origin', () => {
+  const destination = { kind: 'port', port: 80 } as const;
+  const route = '/products?sort=new#details';
+  expect(rewritePreviewUrl(`https://preview.example.test:8443${route}`, destination)).toBe('http://localhost/');
+  expect(rewritePreviewUrl(`http://localhost:3000${route}`, destination)).toBe('http://localhost/');
+  expect(rewritePreviewUrl(`http://localhost:80${route}`, destination)).toBe(`http://localhost${route}`);
+  expect(rewritePreviewUrl(`http://127.0.0.1:3000${route}`, destination, true)).toBe(`http://localhost${route}`);
+  expect(rewritePreviewUrl(`https://preview.example.test:3000${route}`, destination, true)).toBe('http://localhost/');
 });
 
 it.each([

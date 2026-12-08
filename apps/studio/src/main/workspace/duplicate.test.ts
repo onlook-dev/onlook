@@ -240,7 +240,7 @@ describe('Make a copy creation lifecycle (ONL-2515)', () => {
         expect(copied.ok).toBe(true);
         const doc = readExistingCanvasDoc(knownCanvasDocId(plan.workspacePath)!);
         expect(Object.values(doc.nodes).find((node) => node.name === home.name)?.content).toEqual({
-          homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/products?sort=new#details',
+          homeUrl: 'about:blank', pendingHomeUrl: 'https://source.localhost/products?sort=new#details',
         });
       } finally { await rollbackDuplicate(plan); }
     } finally { resolve.mockRestore(); }

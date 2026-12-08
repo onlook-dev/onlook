@@ -62,9 +62,11 @@ function followHomeUrl(homeUrl: string, from: PreviewClaim, to: PreviewClaim): s
   if (from.kind === 'port' && to.kind === 'port') {
     const url = new URL(homeUrl);
     url.port = String(to.port);
+    url.username = '';
+    url.password = '';
     return url.toString();
   }
-  return rewritePreviewUrl(homeUrl, previewClaimUrl(to));
+  return rewritePreviewUrl(homeUrl, to);
 }
 
 export function portFollowOps(doc: CanvasDoc, from: PreviewClaim, to: PreviewClaim): CanvasOp[] {

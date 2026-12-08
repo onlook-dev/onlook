@@ -816,13 +816,12 @@ for (const initiallyHeld of [false, true]) it(`recovers a refused Frame without 
 for (const initiallyHeld of [false, true]) it(`retries a named Frame only when its relevant foreign origin releases (initially held: ${String(initiallyHeld)})`, async () => {
   seedFlags({ 'frame-covers': true });
   const url = 'https://preview.example.test/design?mode=dark';
-  const origin = new URL(url).origin;
   const state = useCanvasStore.getState();
   const doc = state.doc!;
   const frame = doc.nodes[FRAME_ID] as BrowserNode;
   const namedFrame = { ...frame, content: { homeUrl: url } };
   useCanvasStore.setState({ doc: { ...doc, nodes: { ...doc.nodes, [FRAME_ID]: namedFrame } }, overlay: { [FRAME_ID]: defaultOverlay(namedFrame) } });
-  state.applyServerBook([], undefined, initiallyHeld ? [origin] : undefined);
+  state.applyServerBook([], undefined, initiallyHeld ? [FRAME_ID] : undefined);
   startFrameLoad();
   let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
   window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
@@ -833,16 +832,16 @@ for (const initiallyHeld of [false, true]) it(`retries a named Frame only when i
     pending[0]!.resolve(null);
   });
   const refused = frameLoad().navigation;
-  await act(async () => { state.applyServerBook([], undefined, [origin]); });
+  await act(async () => { state.applyServerBook([], undefined, [FRAME_ID]); });
   expect(pending).toHaveLength(1);
   const renders = toolbarRenders;
-  for (const other of ['https://other.example.test', 'https://another.localhost']) {
-    await act(async () => { state.applyServerBook([], [4000], [origin, other]); });
+  for (const other of ['other-frame', 'another-frame']) {
+    await act(async () => { state.applyServerBook([], [4000], [FRAME_ID, other]); });
     expect(pending).toHaveLength(1);
     expect(frameLoad().navigation).toBe(refused);
     expect(toolbarRenders).toBe(renders);
   }
-  await act(async () => { state.applyServerBook([], [4000], ['https://other.example.test']); });
+  await act(async () => { state.applyServerBook([], [4000], ['other-frame']); });
   expect(pending).toHaveLength(2);
   expect(container.querySelector('[data-server-cover="occupied"]')).toBeNull();
   await act(async () => { pending[1]!.resolve({ url: 'about:blank#studio-frame-attach=released-origin' }); });

@@ -5,7 +5,7 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
 import { normalizePath, workspaceRoot } from '../workspace/store.js';
 import { isContainedIn, type ListenerIdentity } from './owner.js';
-import { admitProjectPreview, projectPreviewMatches, resolveProjectPreview } from '../project-setup/service.js';
+import { admitProjectPreview, hasProjectPreview, projectPreviewMatches, resolveProjectPreview } from '../project-setup/service.js';
 
 export type PortListener = NonNullable<ServerPortState['listener']>;
 
@@ -140,16 +140,13 @@ function* foreignLivePreviewEntries(projectKey: string): Generator<ResolvedServe
   }
 }
 
-export function blockedPreviewOrigins(projectKey: string): string[] | undefined {
-  const origins = new Set<string>();
-  for (const entry of foreignLivePreviewEntries(projectKey)) {
-    for (const claim of entry.ports) {
-      if (claim.preview.kind === 'port') continue;
-      const origin = urlOrigin(claim.preview.url);
-      if (origin !== null && matchServerPort([entry], origin) !== undefined) origins.add(origin);
-    }
+export function blockedPreviewFrames(worktreePath: string, frames: Iterable<{ id: string; url: string }>): string[] | undefined {
+  if (!hasProjectPreview(worktreePath)) return undefined;
+  let blocked: string[] | undefined;
+  for (const { id, url } of frames) {
+    if (localPort(url) === null && projectClaimsPage(worktreePath, url) && previewHeldByOtherProject(worktreePath, url)) (blocked ??= []).push(id);
   }
-  return origins.size === 0 ? undefined : [...origins].sort();
+  return blocked?.sort();
 }
 
 function relatedFolders(listenerFolder: string, projectFolder: string): boolean {

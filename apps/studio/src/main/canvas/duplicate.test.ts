@@ -81,9 +81,9 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     let { doc } = await cloneCanvasDocument(source, 'copy-preview', join(root, 'copy-preview'), { kind: 'manual', port: 4317, url: sourcePreviewUrl });
     const owned = Object.values(doc.nodes).filter((node) => ['Root', 'Route', 'Pending'].includes(node.name));
     expect(owned.map((node) => node.content)).toEqual([
-      { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/' },
-      { homeUrl: 'about:blank', pendingHomeUrl: `http://localhost:4317${route}` },
-      { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/pricing' },
+      { homeUrl: 'about:blank', pendingHomeUrl: sourcePreviewUrl },
+      { homeUrl: 'about:blank', pendingHomeUrl: new URL(route, sourcePreviewUrl).href },
+      { homeUrl: 'about:blank', pendingHomeUrl: new URL('/pricing', sourcePreviewUrl).href },
     ]);
     const preview = destinationPreviewUrl === undefined
       ? { kind: 'port' as const, port: 5182 }
@@ -98,8 +98,8 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     const destination = destinationPreviewUrl ?? 'http://localhost:5182/';
     expect(Object.values(doc.nodes).map((node) => node.content)).toEqual([
       { homeUrl: destination },
-      { homeUrl: new URL(route, destination).toString() },
-      { homeUrl: new URL('/pricing', destination).toString() },
+      { homeUrl: preview.kind === 'port' ? destination : new URL(route, destination).href },
+      { homeUrl: preview.kind === 'port' ? destination : new URL('/pricing', destination).href },
       { homeUrl: 'https://reference.preview.test/guide' },
       { homeUrl: 'http://unrelated.localhost:4317/settings' },
     ]);
@@ -132,7 +132,7 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     expect(doc).toEqual(before);
   });
 
-  for (const pending of ['http://localhost:4317/?', 'http://localhost:4317/#', 'http://user:pass@localhost:4317/']) {
+  for (const pending of ['http://localhost:4317/?', 'http://localhost:4317/#']) {
     it(`preserves the original root details when rebinding only a port: ${pending}`, () => {
       const doc = emptyCanvasDoc('pending-port');
       doc.nodes.root = {
@@ -144,6 +144,27 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
       ]);
     });
   }
+
+  it('does not reopen a parked named address when copying an unbound copy', async () => {
+    const sourceUrl = 'https://source.preview.test/products?sort=new#details';
+    const source = emptyCanvasDoc('unbound-copy');
+    source.pages.page = { id: 'page', name: 'Page', order: 0 };
+    source.nodes.frame = {
+      id: 'frame', pageId: 'page', kind: 'browser', name: 'Products', x: 0, y: 0, width: 640, height: 480, order: 0,
+      content: { homeUrl: 'about:blank', pendingHomeUrl: sourceUrl },
+    };
+    for (const preview of [undefined, { kind: 'port', port: 4317 }] as const) {
+      const { doc } = await cloneCanvasDocument(source, 'nested-copy', join(root, 'nested-copy'), preview);
+      const [frame] = Object.values(doc.nodes);
+      expect(frame?.content).toEqual({ homeUrl: 'about:blank', pendingHomeUrl: sourceUrl });
+      expect(duplicateFrameRebindOps(doc, { kind: 'port', port: 5182 })).toEqual([
+        { type: 'set-home-url', id: frame?.id, homeUrl: 'http://localhost:5182/' },
+      ]);
+      expect(duplicateFrameRebindOps(doc, { kind: 'detected', port: 5182, url: 'https://copy.preview.test/design' })).toEqual([
+        { type: 'set-home-url', id: frame?.id, homeUrl: 'https://copy.preview.test/products?sort=new#details' },
+      ]);
+    }
+  });
 
   it('drains all 1001 copied homes during first-frame placement and repeated setup is a no-op', async () => {
     let doc = emptyCanvasDoc('large-copy');
@@ -302,19 +323,19 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     expect(duplicateFrameRebindOps(doc, { kind: 'port', port: 5182 })).toEqual([]);
   });
 
-  it('preserves external and legacy malformed homes without throwing during destination binding', () => {
+  it('binds named pending previews but leaves a legacy malformed home readable', () => {
     const doc = emptyCanvasDoc('pending-document');
     const box = { pageId: 'page', name: '', x: 0, y: 0, width: 640, height: 480, order: 0 };
     doc.nodes = {
       local: { ...box, id: 'local', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'http://localhost:4317/products?sort=new#details' } },
-      external: { ...box, id: 'external', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'https://example.com/products?q=one#section' } },
-      proxy: { ...box, id: 'proxy', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'https://unclaimed.localhost/products?q=one#section' } },
+      named: { ...box, id: 'named', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'https://original.preview.test/products?q=one#section' } },
+      proxy: { ...box, id: 'proxy', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'https://original.localhost/products?q=one#section' } },
       legacy: { ...box, id: 'legacy', kind: 'browser', content: { homeUrl: 'about:blank', pendingHomeUrl: 'legacy home value' } },
     };
     expect(duplicateFrameRebindOps(doc, { kind: 'manual', port: 5182, url: 'https://destination.preview.test/design' })).toEqual([
       { type: 'set-home-url', id: 'local', homeUrl: 'https://destination.preview.test/products?sort=new#details' },
-      { type: 'set-home-url', id: 'external', homeUrl: 'https://example.com/products?q=one#section' },
-      { type: 'set-home-url', id: 'proxy', homeUrl: 'https://unclaimed.localhost/products?q=one#section' },
+      { type: 'set-home-url', id: 'named', homeUrl: 'https://destination.preview.test/products?q=one#section' },
+      { type: 'set-home-url', id: 'proxy', homeUrl: 'https://destination.preview.test/products?q=one#section' },
       { type: 'set-home-url', id: 'legacy', homeUrl: 'legacy home value' },
     ]);
   });

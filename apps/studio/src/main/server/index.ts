@@ -16,7 +16,7 @@ import {
   type ServerState,
 } from '@studio/events';
 import { createReverifyMoveAuthor, createServerPortFollow, type PortMoveOutcome } from '../canvas/authors.js';
-import { applyCanvasOps } from '../canvas/index.js';
+import { applyCanvasOps, canvasFrameAddresses } from '../canvas/index.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import type { WorkspaceTelemetryProperties } from '../telemetry/events.js';
 import { recordPreviewSettlement } from '../telemetry/preview.js';
@@ -33,7 +33,7 @@ import {
 } from '../workspace/store.js';
 import {
   blockedServerPorts,
-  blockedPreviewOrigins,
+  blockedPreviewFrames,
   capturePortMeasurement,
   createServerEntry,
   discriminatePortReport,
@@ -111,6 +111,7 @@ export interface ServerHostDeps {
   selectedProject?: () => string | undefined;
   setup?: Pick<ProjectSetupService, 'read' | 'run' | 'ownsPort' | 'serverIdsForPorts'> & Partial<Pick<ProjectSetupService, 'onExit' | 'watchesPort' | 'resolvePreview' | 'refreshPreviews'>>;
   emit(worktreePath: string, state: ServerBookState): void;
+  frameAddresses?: (worktreePath: string) => Iterable<{ id: string; url: string }>;
   starter?: StarterControl;
   isBlankProject?: (worktreePath: string) => boolean;
   /** `worktreePath` must reach the author's own `apply()`: an unbound apply writes into the forward document (ONL-2226). */
@@ -256,13 +257,13 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const entries = serverBookEntries(worktreePath, deps.setup?.resolvePreview);
     const key = normalizePath(worktreePath);
     const blockedPorts = blockedServerPorts(key, entries);
-    const blockedOrigins = blockedPreviewOrigins(key);
+    const blockedFrames = blockedPreviewFrames(key, deps.frameAddresses?.(worktreePath) ?? []);
     return {
       entries: entries.map((entry) => toWire(entry, seats)),
       pending: pendingIfAny(worktreePath)?.current().status === 'starting',
       ...(starterSpawns.has(key) ? { starterSpawning: true } : {}),
       ...(blockedPorts === undefined ? {} : { blockedPorts }),
-      ...(blockedOrigins === undefined ? {} : { blockedPreviewOrigins: blockedOrigins }),
+      ...(blockedFrames === undefined ? {} : { blockedPreviewFrames: blockedFrames }),
     };
   }
 
@@ -887,6 +888,7 @@ export function registerServerBook(options: { starter?: StarterControl } = {}): 
       refreshPreviews: (cwd) => projectSetupService().refreshPreviews(cwd),
     },
     emit: (worktreePath, state) => views.routeTo(worktreePath, IPC_EMIT.serverState, state),
+    frameAddresses: canvasFrameAddresses,
     ...(options.starter === undefined ? {} : { starter: options.starter }),
     createPortFollow: (worktreePath, folder) => createServerPortFollow(applyCanvasOps, worktreePath, (port) => projectSetupService().resolvePreview(worktreePath, port, folder)),
     authorPortMove: createReverifyMoveAuthor(applyCanvasOps),

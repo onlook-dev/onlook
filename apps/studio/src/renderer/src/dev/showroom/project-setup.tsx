@@ -74,6 +74,11 @@ const PREVIEW_CONFLICT: ProjectSetupSnapshot = {
   previews: { web: { kind: 'conflict', port: 3000, url: 'https://studio.localhost/designs?theme=dark', heldBy: 'another-project' } },
 };
 const PREVIEW_LONG = previewSnapshot(`https://studio.localhost/projects/design-system/components/navigation/preview?theme=dark&viewport=desktop&variant=${'expanded-navigation-'.repeat(12)}`);
+const PREVIEW_SERVERS = [
+  { id: 'web', cwd: 'apps/web', start: 'bun run dev', port: 3000 },
+  { id: 'docs', cwd: 'apps/docs', start: 'bun run dev', port: 4000, previewUrl: 'https://docs.localhost/guide' },
+  { id: 'api', cwd: 'apps/api', start: 'bun run dev', port: 5000 },
+];
 
 const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskState; readFailed?: boolean; note?: string }[] = [
   { id: 'empty', snapshot: PROJECT_SETUP_EMPTY, note: 'The state a project opens in before its agent has saved anything: what a setup script is for, and the one press that asks for it.' },
@@ -98,6 +103,11 @@ const STATES: { id: string; snapshot: ProjectSetupSnapshot | null; ask?: AskStat
   { id: 'preview-saving', snapshot: PREVIEW_CONFIGURED },
   { id: 'preview-saved', snapshot: PREVIEW_CONFIGURED },
   { id: 'preview-long-url', snapshot: PREVIEW_LONG },
+  ...[1, 2, 3].map((count) => ({ id: `preview-rest-${String(count)}`, snapshot: {
+    ...PROJECT_SETUP_SHOWROOM_SNAPSHOT,
+    saved: { ...SAVED, definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: PREVIEW_SERVERS.slice(0, count) } },
+    previews: { api: { kind: 'detected' as const, port: 5000, url: 'https://api.localhost/' } },
+  } })),
   ...(['preparing', 'installing', 'starting', 'running', 'stopping'] as const).map((state) => ({
     id: state, snapshot: { ...PROJECT_SETUP_SHOWROOM_SNAPSHOT, state },
   })),
@@ -120,9 +130,9 @@ const PANEL_MAIN_WIDTH = 648;
 /* One column and no rise: the shell's own height and entrance belong to the modal, and a still has to hold whatever the state is tall enough to need. */
 const PAGE: React.CSSProperties = { gridTemplateColumns: '1fr', width: PANEL_MAIN_WIDTH, height: 'auto', animation: 'none' };
 
-const PREVIEW_STILL_RULES = `[data-project-setup-still="preview-configured-hover"] [data-testid="project-setup-preview-save-web"],
-[data-project-setup-still="preview-conflict-hover"] [data-testid="project-setup-preview-save-web"] {
-  background-image: linear-gradient(var(--color-overlay-hover), var(--color-overlay-hover));
+const PREVIEW_STILL_RULES = `[data-project-setup-still="preview-configured-hover"] [data-testid="project-setup-preview-edit-web"],
+[data-project-setup-still="preview-conflict-hover"] [data-testid="project-setup-preview-edit-web"] {
+  text-decoration: underline; color: var(--color-text-primary);
 }`;
 
 /** The section's real host, without the modal around it: `.panel-content` is what the Settings modal gives it. */
@@ -156,8 +166,22 @@ function SectionStill({ id, snapshot: initialSnapshot, ask, readFailed }: (typeo
     return { ok: true, snapshot: next };
   };
   useLayoutEffect(() => {
-    if (!['preview-saving', 'preview-saved', 'preview-error'].includes(id)) return;
-    root.current?.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')?.click();
+    if (id === 'preview-empty-focus' || id === 'preview-conflict-focus' || id === 'preview-saving' || id === 'preview-error') {
+      root.current?.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-web"] button[aria-expanded]')?.click();
+    }
+  }, [id]);
+  useLayoutEffect(() => {
+    if (id !== 'preview-saving' && id !== 'preview-error') return;
+    const editor = root.current?.querySelector('[data-testid="project-setup-preview-web"]');
+    if (editor === undefined || editor === null) return;
+    const observer = new MutationObserver(() => {
+      if (editor.getAttribute('data-phase') !== 'editing') return;
+      observer.disconnect();
+      editor.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')?.click();
+    });
+    if (editor.getAttribute('data-phase') === 'editing') editor.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')?.click();
+    else observer.observe(editor, { attributes: true, attributeFilter: ['data-phase'] });
+    return () => observer.disconnect();
   }, [id]);
   useLayoutEffect(() => {
     const selector = FOCUS_TARGET[id];

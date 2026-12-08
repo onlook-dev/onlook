@@ -14,7 +14,7 @@ export type RunState = 'idle' | 'starting' | 'running' | 'stopping';
 interface DevServerStore {
   entries: ServerEntryState[];
   blockedPorts?: number[];
-  blockedPreviewOrigins?: string[];
+  blockedPreviewFrames?: string[];
   pending: boolean;
   starterSpawning: boolean;
   /** The one run-state fact the renderer owns: main cannot report `stopping` for a server that has not started. */
@@ -43,7 +43,7 @@ export const useServerStore = create<DevServerStore>()((set) => ({
         clearTimeout(stopPressedTimer);
         stopPressedTimer = undefined;
       }
-      return { entries: book.entries, blockedPorts: book.blockedPorts, blockedPreviewOrigins: book.blockedPreviewOrigins, pending: book.pending, starterSpawning: book.starterSpawning === true, stopPressed: keep };
+      return { entries: book.entries, blockedPorts: book.blockedPorts, blockedPreviewFrames: book.blockedPreviewFrames, pending: book.pending, starterSpawning: book.starterSpawning === true, stopPressed: keep };
     });
   },
   markStopPressed: (ttlMs = STOP_PRESSED_TTL_MS) => {

@@ -173,11 +173,13 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', o
         <ChipRow label={t('projectSetup.installInputs')} paths={install.inputs} testId="project-setup-install-inputs" />
         <ChipRow label={t('projectSetup.installOutputs')} paths={install.outputs} testId="project-setup-install-outputs" />
       </HStack> : null}
-      {step.server === undefined ? null : <Text type="supporting" style={{ overflowWrap: 'anywhere' }}>
-        {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
-      </Text>}
-      {step.server === undefined || snapshot?.saved == null ? null
-        : <PreviewUrlEditor saved={snapshot.saved} serverId={step.id} preview={snapshot.previews?.[step.id]} onSave={onSavePreviewUrl} />}
+      {step.server === undefined ? null : <VStack gap={0.5}>
+        <Text type="supporting" color="secondary" style={{ overflowWrap: 'anywhere' }}>
+          {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
+        </Text>
+        {snapshot?.saved == null ? null
+          : <PreviewUrlEditor saved={snapshot.saved} serverId={step.id} preview={snapshot.previews?.[step.id]} onSave={onSavePreviewUrl} />}
+      </VStack>}
     </VStack>);
   }
   if (failure !== null) rows.push(<div key="failure" style={ROW}><FailureBlock failure={failure} /></div>);

@@ -200,6 +200,25 @@ describe('a moved dev-server port re-homes every page (ONL-2488)', () => {
       'away',
     ]);
   });
+
+  it('uses the default local address when the new preview has no claim for a different origin', () => {
+    const doc = docOf([
+      frame('named', CHECKOUT, 0, 0, 'https://source.example.test/cart?sort=new#details'),
+      frame('loopback', SETTINGS, 0, 0, 'http://user:secret@127.0.0.1:3000/cart?sort=new#details'),
+      frame('destination', SETTINGS, 400, 1, 'http://localhost:5173/cart?sort=new#details'),
+      frame('other', SETTINGS, 800, 2, 'https://other.example.test/cart?sort=new#details'),
+    ]);
+    expect(portFollowOps(doc,
+      { kind: 'manual', port: 3000, url: 'https://source.example.test/design' },
+      { kind: 'port', port: 5173 },
+    )).toEqual([
+      { type: 'set-home-url', id: 'named', homeUrl: 'http://localhost:5173/' },
+      { type: 'set-home-url', id: 'loopback', homeUrl: 'http://localhost:5173/' },
+    ]);
+    expect(portFollowOps(doc, { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 })).toEqual([
+      { type: 'set-home-url', id: 'loopback', homeUrl: 'http://127.0.0.1:5173/cart?sort=new#details' },
+    ]);
+  });
 });
 
 describe('the page verbs (ONL-2488)', () => {

@@ -13,19 +13,20 @@ test('manual conflict and cleared Showroom states use the saved URL, and saving 
   const container = document.createElement('div');
   document.body.appendChild(container);
   const root = createRoot(container);
-  const note = t('projectSetup.preview.runningConflict');
+  const url = 'https://studio.localhost/designs?theme=dark';
+  const note = t('projectSetup.preview.runningConflict', { url });
   try {
     await act(async () => { root.render(conflict.render()); });
     expect(container.textContent).toContain(note);
     expect(container.textContent).not.toContain('another-project');
-    expect(container.querySelector('input')?.value).toBe('https://studio.localhost/designs?theme=dark');
+    await act(async () => { container.querySelector<HTMLButtonElement>('.setup-preview button[aria-expanded]')!.click(); });
+    expect(container.querySelector('input')?.value).toBe(url);
     await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="project-setup-preview-save-web"]')!.click(); });
     expect(container.textContent).not.toContain(note);
-    expect(container.textContent).toContain(t('projectSetup.preview.saved'));
-    expect(container.querySelector('input')?.value).toBe('https://studio.localhost/designs?theme=dark');
+    expect(container.querySelector('[data-phase="resting"] [data-preview-source]')?.textContent).toContain(url);
     await act(async () => { root.render(<div key="cleared">{cleared.render()}</div>); });
     expect(container.textContent).not.toContain(note);
-    expect(container.querySelector('input')?.value).toBe('https://studio.localhost/designs?theme=dark');
+    expect(container.querySelector('[data-preview-source="manual"]')?.textContent).toContain(url);
   } finally {
     await act(async () => { root.unmount(); });
     container.remove();

@@ -17,7 +17,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { t, type StringKey } from '@studio/i18n';
 import { GlyphLoadingCircle, WindowGlyph } from '../../icons/glyphs.js';
 import { REGION } from '../../layout.js';
-import { DEFAULT_FRAME_SIZE, displayUrl, frameServerCover, frameUnderQuote, isStartableCover, localPort, matchServerPort, shownOverFrame, urlOrigin, type FrameServerCover } from '@studio/events';
+import { DEFAULT_FRAME_SIZE, displayUrl, frameServerCover, frameUnderQuote, isStartableCover, localPort, matchServerPort, shownOverFrame, type FrameServerCover } from '@studio/events';
 import {
   frameRecoveryUrl,
   frameShownFacts,
@@ -91,11 +91,10 @@ function shownInlineChat(
 
 type AttachmentState = { phase: 'ready' } | { phase: 'refused'; key: string; ownership: string };
 
-function attachmentOwnership(state: ReturnType<typeof useCanvasStore.getState>, url: string): string {
+function attachmentOwnership(state: ReturnType<typeof useCanvasStore.getState>, id: string, url: string): string {
   const port = localPort(url);
   if (port !== null && state.blockedServerPorts?.includes(port)) return 'foreign';
-  const origin = urlOrigin(url);
-  if (port === null && origin !== null && state.blockedPreviewOrigins?.includes(origin)) return 'foreign';
+  if (port === null && state.blockedPreviewFrames?.includes(id)) return 'foreign';
   const match = matchServerPort(state.serverEntries, url);
   return match === undefined ? 'unclaimed' : JSON.stringify([match.entry.entryId, match.entry.ownership, match.entry.status, match.port]);
 }
@@ -205,10 +204,10 @@ export function FrameNode({
   const acrossRelease = `${mountNonce}:${guestEpoch}`;
   const attachmentKey = JSON.stringify([mountUrl, attempt]);
   const [attachment, setAttachment] = useState<AttachmentState>({ phase: 'ready' });
-  const ownership = useCanvasStore((state) => attachment.phase === 'refused' ? attachmentOwnership(state, mountUrl) : 'unclaimed');
+  const ownership = useCanvasStore((state) => attachment.phase === 'refused' ? attachmentOwnership(state, id, mountUrl) : 'unclaimed');
   const onAttachRefused = useCallback((reason: 'blocked' | 'unavailable') => {
     if (reason === 'blocked') {
-      setAttachment({ phase: 'refused', key: attachmentKey, ownership: attachmentOwnership(useCanvasStore.getState(), mountUrl) });
+      setAttachment({ phase: 'refused', key: attachmentKey, ownership: attachmentOwnership(useCanvasStore.getState(), id, mountUrl) });
     }
     useCanvasStore.getState().noteFrameLoad(id, { kind: 'attachment-refused' });
   }, [attachmentKey, mountUrl, id]);
