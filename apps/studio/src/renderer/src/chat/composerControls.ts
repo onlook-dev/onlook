@@ -1,9 +1,10 @@
 import {
   DEFAULT_EFFORT,
-  DEFAULT_MODEL,
   findModelChoice,
   modelDisplayName,
   modelLabel,
+  offeredModels,
+  resolveDefaultModel,
   type EffortLevel,
   type HarnessId,
   type KnownEffortLevel,
@@ -63,18 +64,16 @@ export function composerControls(input: {
   setModel: (value: string) => void;
   setEffort: (level: EffortLevel | null) => void;
 }): ComposerControls {
-  // Resolved here, not only in the label: a session that has not reported still finds its row's effort levels.
-  // The defaults are Claude's; a ChatGPT session names only what it has reported (ONL-2920).
   const isClaude = input.harness === 'claude';
-  const model = input.model ?? (isClaude ? DEFAULT_MODEL : undefined);
+  const model = input.model ?? resolveDefaultModel(input.harness, undefined)?.model;
   const effort = input.effort ?? (isClaude ? DEFAULT_EFFORT : undefined);
 
-  const selectedModel = model === undefined ? undefined : findModelChoice(input.models, model);
+  const selectedModel = model === undefined ? undefined : findModelChoice(offeredModels(input.models), model);
 
   const modelName = selectedModel
     ? modelDisplayName(selectedModel).replace(/^Claude\s+/i, '')
     : model === undefined
-      ? t('agent.name.codex')
+      ? t(isClaude ? 'agent.name.claude' : 'agent.name.codex')
       : modelLabel(model);
 
   const effortName = effort === undefined ? '' : effortLabel(effort);

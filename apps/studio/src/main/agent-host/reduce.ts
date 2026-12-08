@@ -7,6 +7,7 @@ import type {
   TerminalReason,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
+  modelSelectionFor,
   isCredentialRefusalKind,
   deleteProjectFilePaths,
   isBillingFailure,
@@ -548,6 +549,7 @@ export function sessionEndReason(state: {
 }
 
 export interface HandleOptions {
+  modelPick?: string;
   /**
    * True between a user Stop and the resulting `result`. Without it an interrupt
    * is indistinguishable from a failure — it arrives as
@@ -598,7 +600,7 @@ export function handleSdkMessage(
         log.push({
           type: 'session.started',
           cwd: str(msg.cwd) ?? log.cwd,
-          model: str(msg.model),
+          modelSelection: modelSelectionFor(opts.modelPick, str(msg.model)),
           sdkSessionId: str(msg.session_id),
           tools: Array.isArray(msg.tools) ? (msg.tools as string[]) : undefined,
           // Deliberately not `msg.permissionMode`: the CLI reports what it defaulted to, which is not what Studio passed (ONL-2190).
