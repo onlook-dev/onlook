@@ -61,3 +61,19 @@ export const WINDOWS_ADVERSARIAL_COMMANDS = [
   'git.cmd reset --ha%EMPTY%rd',
   'pnpm.cmd git reset --ha^rd',
 ] as const;
+
+export const POWERSHELL_NATIVE_ARGUMENT_CASES = [
+  { command: `git commit -m 'a "quoted" word'`, args: ['commit', '-m', 'a "quoted" word'] },
+  { command: `git commit -m 'a "--hard" word'`, args: ['commit', '-m', 'a "--hard" word'] },
+  { command: `git commit -m 'a "reset --hard" word'`, args: ['commit', '-m', 'a "reset --hard" word'] },
+  { command: 'git commit -m "a `"quoted`" word"', args: ['commit', '-m', 'a "quoted" word'] },
+  { command: 'git commit -m "a `"reset --hard`" word"', args: ['commit', '-m', 'a "reset --hard" word'] },
+  { command: `git status 'C:\\topic name\\'`, args: ['status', 'C:\\topic name\\'] },
+  { command: 'git status "C:\\topic name\\"', args: ['status', 'C:\\topic name\\'] },
+  { command: `git status 'C:\\topic name\\' --short`, args: ['status', 'C:\\topic name\\', '--short'] },
+  { command: `git status 'C:\\topic\\'`, args: ['status', 'C:\\topic\\'] },
+  { command: 'git status "C:\\topic\\"', args: ['status', 'C:\\topic\\'] },
+  { command: `git status ''`, args: ['status', ''] },
+  { command: 'git status ""', args: ['status', ''] },
+  { command: `git status 'topic "quoted name" folder'`, args: ['status', 'topic "quoted name" folder'] },
+] as const;

@@ -145,7 +145,10 @@ function tokenize(segment: string, shell?: WindowsShellCommand['shell']): string
   for (let i = 0; i < segment.length; i++) {
     const ch = segment[i] as string;
     if (phase === 'single' || phase === 'double') {
-      if (ch === (phase === 'single' ? "'" : '"')) phase = shell === undefined ? 'unquoted' : 'after-quote';
+      if (ch === (phase === 'single' ? "'" : '"')) {
+        if (shell === 'powershell' && current?.endsWith('\\')) return undefined;
+        phase = shell === undefined ? 'unquoted' : 'after-quote';
+      }
       else current = (current ?? '') + ch;
       continue;
     }
@@ -163,6 +166,7 @@ function tokenize(segment: string, shell?: WindowsShellCommand['shell']): string
       continue;
     }
     if (separator) {
+      if (shell === 'powershell' && (ch === '&' || ch === '|') && segment[i + 1] === ch) return undefined;
       if (!finish()) return undefined;
       if (ch === '&' && segment[i + 1] !== '&') return undefined;
       if ((ch === '&' || ch === '|') && segment[i + 1] === ch) i++;

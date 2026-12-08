@@ -2,6 +2,21 @@ import { expect, test } from 'bun:test';
 import { requiresShellApproval } from './shell-approval.js';
 import { windowsShellCommand, windowsShellRules } from './shell-approval.js';
 import { classifyDestructiveGit, externallyVisibleGit } from './destructive-git.js';
+import { POWERSHELL_NATIVE_ARGUMENT_CASES } from './windows-shell.test-cases.js';
+
+test('PowerShell asks for argument forms that differ between native argument passing versions', () => {
+  for (const { command } of POWERSHELL_NATIVE_ARGUMENT_CASES) {
+    expect({ command, asks: requiresShellApproval('PowerShell', 'win32', { command }) }).toEqual({ command, asks: true });
+  }
+  expect(requiresShellApproval('PowerShell', 'win32', { command: 'git status C:\\topic\\' })).toBe(false);
+});
+
+test('PowerShell asks for chain operators unsupported by Windows PowerShell', () => {
+  for (const command of ['git status && git diff', 'git status --exit-one || git diff']) {
+    expect(requiresShellApproval('PowerShell', 'win32', { command })).toBe(true);
+    expect(requiresShellApproval('Bash', 'win32', { command })).toBe(false);
+  }
+});
 
 test('Windows shells leave routine commands to the selected permission mode', () => {
   for (const prefix of ['bun --cwd project', 'npm --prefix project', 'yarn --cwd project', 'pnpm --dir project']) {
@@ -39,7 +54,7 @@ test('Windows shells ask for non-ASCII and control characters inside and outside
 
 test('Windows classification consumes the tokenizer output without reprinting commands', () => {
   for (const powershell of [false, true]) {
-    expect(windowsShellCommand('git "status" && echo \'a,b\'\nbun run build', powershell)).toEqual({
+    expect(windowsShellCommand('git "status"; echo \'a,b\'\nbun run build', powershell)).toEqual({
       shell: powershell ? 'powershell' : 'bash',
       commands: [['git', 'status'], ['echo', 'a,b'], ['bun', 'run', 'build']],
     });
@@ -76,8 +91,13 @@ test('Windows destructive classification covers each shell and literal executabl
   for (const powershell of [false, true]) {
     for (const command of ['git push --force', 'git.exe push -fu origin topic', 'git -C project push origin +HEAD:topic', 'git branch -D topic', 'git reset --hard', 'git status; git push --force', 'git status && git push --force', 'git status | git push --force']) {
       const parsed = windowsShellCommand(command, powershell);
-      expect({ command, powershell, classified: parsed !== undefined && classifyDestructiveGit(parsed) !== undefined })
-        .toEqual({ command, powershell, classified: true });
+      if (powershell && command.includes('&&')) {
+        expect(parsed).toBeUndefined();
+        expect(requiresShellApproval('PowerShell', 'win32', { command })).toBe(true);
+      } else {
+        expect({ command, powershell, classified: parsed !== undefined && classifyDestructiveGit(parsed) !== undefined })
+          .toEqual({ command, powershell, classified: true });
+      }
     }
     for (const command of ['git push origin topic', 'gh pr create', 'gh.exe pr merge']) {
       expect(externallyVisibleGit(windowsShellCommand(command, powershell)!)).toBe(true);
