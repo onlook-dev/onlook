@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
+import { foldSessionState, type StudioEvent } from '@studio/events';
 import {
   UsageMeter,
   UsageTooltipBody,
@@ -164,6 +165,29 @@ function TransitionStory(): React.JSX.Element {
   );
 }
 
+const USAGE_ACCOUNT_EVENTS: StudioEvent[] = [
+  { type: 'usage.account', account: 'first', sessionId: 'sample', eventId: '1', seq: 1, ts: 1 },
+  { type: 'usage.limits', account: 'first', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 32 }], sessionId: 'sample', eventId: '2', seq: 2, ts: 2 },
+  { type: 'usage.account', account: 'second', sessionId: 'sample', eventId: '3', seq: 3, ts: 3 },
+  { type: 'usage.limits', account: 'first', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 64 }], sessionId: 'sample', eventId: '4', seq: 4, ts: 4 },
+  { type: 'usage.limits', account: 'second', availability: 'available', windows: [{ kind: 'seven_day', usedPercent: 7 }], sessionId: 'sample', eventId: '5', seq: 5, ts: 5 },
+];
+
+function AccountUsageStory(): React.JSX.Element {
+  const [step, setStep] = useState(0);
+  const state = foldSessionState(USAGE_ACCOUNT_EVENTS.slice(0, step === 0 ? 2 : step === 1 ? 4 : 5));
+  return (
+    <HStack gap={6} style={{ width: 560, height: 350, alignItems: 'flex-end', justifyContent: 'space-between' }} onKeyDown={(event) => {
+      if (event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      setStep((current) => Math.min(2, current + 1));
+    }}>
+      <Text style={{ alignSelf: 'flex-start' }}>{step === 0 ? 'First Claude account' : 'Second Claude account'}</Text>
+      <Ground><UsageMeter {...meter(40, { account: state.usageAccount ?? null, limits: planLimits(state.limits ?? []) })} /></Ground>
+    </HStack>
+  );
+}
+
 const CATEGORIES: Category[] = [
   {
     id: 'ring',
@@ -212,6 +236,7 @@ const CATEGORIES: Category[] = [
     title: 'The panel',
     stories: [
       { id: 'usage-transitions', title: 'Context transitions', note: 'Open the menu, then use the arrow keys to change context and plan limits.', render: () => <TransitionStory /> },
+      { id: 'usage-accounts', title: 'Plan usage when accounts change', note: 'Open the menu, then step forward to switch accounts and receive a new reading.', render: () => <AccountUsageStory /> },
       ...[40, 78, 92].flatMap((percent) => [0, 1, 4].map((count) => {
         const id = `usage-panel-${usageSeverity(percent)}-${count}`;
         return {

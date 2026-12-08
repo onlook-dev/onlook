@@ -1219,6 +1219,47 @@ describe('an event type this fold does not know (ONL-2353)', () => {
 });
 
 describe('a usage.limits event is known, not drift (ONL-2197)', () => {
+  it('clears saved plan usage when the signed-in account changes and ignores late readings', () => {
+    const projection = createSessionProjection();
+    const events = log(
+      { type: 'usage.account', account: 'a' },
+      { type: 'usage.limits', account: 'a', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 32 }] },
+      { type: 'usage.account', account: 'b' },
+      { type: 'usage.limits', account: 'a', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 64 }] },
+      { type: 'usage.limits', account: 'b', availability: 'available', windows: [{ kind: 'seven_day', usedPercent: 7 }] },
+      { type: 'usage.account', account: null },
+      { type: 'usage.limits', account: 'b', availability: 'available', windows: [{ kind: 'seven_day', usedPercent: 9 }] },
+    );
+    expect(projection.append(events.slice(0, 2)).limits).toEqual([{ kind: 'five_hour', usedPercent: 32 }]);
+    expect(projection.append(events.slice(2, 4)).limits).toEqual([]);
+    expect(projection.append(events.slice(4, 5)).limits).toEqual([{ kind: 'seven_day', usedPercent: 7 }]);
+    expect(projection.append(events.slice(5)).limits).toEqual([]);
+  });
+
+  it('updates a limit error only with readings from its own account', () => {
+    const events = log(
+      { type: 'usage.account', account: 'a' },
+      { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' },
+      { type: 'usage.account', account: 'b' },
+      { type: 'usage.limits', account: 'b', availability: 'available', windows: [{ kind: 'seven_day', status: 'rejected' }] },
+    );
+    expect(foldSessionState(events).items.at(-1)).toMatchObject({ limit: { window: 'unknown' } });
+    expect(foldSessionState([events[0]!, events[1]!, { ...events[3]!, account: 'a' } as StudioEvent]).items.at(-1))
+      .toMatchObject({ limit: { window: 'weekly' } });
+  });
+
+  it('removes earlier account reset times from existing error cards', () => {
+    const events = log(
+      { type: 'usage.account', account: 'a' },
+      { type: 'usage.limits', account: 'a', availability: 'available', windows: [{ kind: 'seven_day', status: 'rejected', resetsAt: 2_000_000_000 }] },
+      { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' },
+      { type: 'usage.account', account: 'b' },
+    );
+    expect(foldSessionState(events.slice(0, 3)).items.at(-1)).toMatchObject({ limit: { window: 'weekly', resetsAt: 2_000_000_000 } });
+    const row = foldSessionState(events).items.at(-1);
+    expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'weekly' });
+  });
+
   it('projects complete host-owned window sets without merging a second time', () => {
     const first: Input = { type: 'usage.limits', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 32 }, { kind: 'seven_day', usedPercent: 7 }] };
     expect(foldSessionState(log(first, { type: 'usage.limits', availability: 'available', windows: [{ kind: 'five_hour', usedPercent: 40 }] })).limits).toEqual([

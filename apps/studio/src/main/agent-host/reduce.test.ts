@@ -977,10 +977,11 @@ describe('the Claude token narrowing (ONL-2197)', () => {
 });
 
 describe('a failed turn reports the reason the SDK declared (ONL-2463)', () => {
-  it('folds a Claude rate-limit event into the ended turn’s local-clock snapshot', () => {
+  it('folds a Claude rate-limit event into the ended turn’s local-clock snapshot', async () => {
     const { log, emitted } = makeLog();
     const resetsAt = Math.floor(Date.now() / 1000) + 3600;
-    const usage = new ClaudePlanUsage({}, (update) => log.push({ type: 'usage.limits', ...update }));
+    const usage = new ClaudePlanUsage({ accountInfo: async () => ({ email: 'reduce@example.test' }) }, (update) => log.push({ type: 'usage.limits', ...update }), (account) => log.push({ type: 'usage.account', account }), { persist: false });
+    await usage.verifyAccount();
     usage.acceptEvent({ rateLimitType: 'five_hour', status: 'rejected', resetsAt, utilization: 100 });
     handleSdkMessage(log, { type: 'result', subtype: 'success', is_error: true, terminal_reason: 'blocking_limit' });
     const state = foldSessionState(emitted);

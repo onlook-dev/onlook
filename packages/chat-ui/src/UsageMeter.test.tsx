@@ -6,6 +6,7 @@ const PROPS: UsageMeterProps = {
   percent: 0, label: 'Context and plan usage', tooltipTitle: 'Context window', tooltipDetail: 'Context reading',
   contextTitle: 'Context window', contextDetail: 'Context reading', limitsTitle: 'Plan usage limits', limits: [],
 };
+const LIMITS = [{ id: 'session', label: 'Session quota', percentLabel: '32%', resetLabel: '', percent: 32 }];
 
 describe('neutral context usage', () => {
   it('uses inherited menu tokens rather than compact tooltip overrides', () => {
@@ -20,13 +21,22 @@ describe('neutral context usage', () => {
     expect(markup).not.toContain('position:absolute');
     expect(markup).toContain('data-color="secondary"');
   });
-  it('trims the context block to its cap height, and nothing else in the menu', () => {
-    const markup = renderToStaticMarkup(<UsageMeter {...PROPS} percent={92} tooltipConsequence="Advice" limits={[{ id: 'session', label: 'Session', percentLabel: '32%', resetLabel: '', percent: 32 }]} />);
+  it('renders the initial usage surface without transition markers or entrance styles', () => {
+    const markup = renderToStaticMarkup(<UsageMeter {...PROPS} percent={92} tooltipConsequence="Advice" limits={LIMITS} />);
     expect(markup).toContain('studio-usage-context');
     expect(markup).toContain('.studio-usage-context .studio-usage-fade > span { text-box: trim-both cap alphabetic; }');
     expect(markup).not.toContain('data-entering=""');
     expect(markup).not.toContain('data-previous=""');
-    expect(markup).toContain('transform: translateY(var(--spacing-1)) scale(.95)');
+    expect(markup).not.toContain('data-usage-surface="active"');
+    expect(markup).not.toContain('data-staging=""');
+    expect(markup).not.toContain('@starting-style');
+    expect(markup).toContain('grid-template-rows var(--duration-medium-min) var(--ease-standard)');
+    expect(markup).toContain('padding-top var(--duration-medium-min) var(--ease-standard)');
+  });
+  it('suppresses supplied limits when there is no Claude account, but not for unscoped usage', () => {
+    expect(renderToStaticMarkup(<UsageMeter {...PROPS} limits={LIMITS} />)).toContain('Session quota');
+    expect(renderToStaticMarkup(<UsageMeter {...PROPS} account="first" limits={LIMITS} />)).toContain('Session quota');
+    expect(renderToStaticMarkup(<UsageMeter {...PROPS} account={null} limits={LIMITS} />)).not.toContain('Session quota');
   });
   it('leaves the context block dot-free', () => {
     expect(renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />)).not.toContain('<svg');

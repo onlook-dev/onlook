@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { usageSurface, usageTransition, type UsageSurface, type UsageSurfaceEvent, type UsageTransition } from './usageTransition.js';
+import { usageLimitRows, usageSurface, usageTransition, type UsageLimitRow, type UsageSurface, type UsageSurfaceEvent, type UsageTransition } from './usageTransition.js';
 
 const settled: UsageTransition = { phase: 'settled', current: '40%', nextOwner: 1 };
 const changing = usageTransition(settled, { type: 'replace', value: '78%', reduced: false });
@@ -35,19 +35,59 @@ describe('usage text transitions', () => {
   });
 });
 
+describe('usage limit rows', () => {
+  type Row = UsageLimitRow<{ id: string }>;
+  const first: Row = { limit: { id: 'session' }, spaced: false };
+  const second: Row = { limit: { id: 'weekly' }, spaced: true };
+  const last: Row = { ...second, spaced: false };
+  const both: UsageTransition<Row[]> = { phase: 'settled', current: [first, second], nextOwner: 1 };
+  const remove = (state: UsageTransition<Row[]>, value: Row[]) =>
+    usageTransition(state, { type: 'replace', value, reduced: false, retain: usageLimitRows });
+
+  it('keeps the outgoing first row unspaced and targets zero padding for its successor', () => {
+    expect(usageLimitRows(remove(both, [last]))).toEqual([{ ...first, exit: 'row' }, last]);
+  });
+
+  it('does not reopen an exiting tail when the last live row leaves', () => {
+    const tailExiting = remove(both, [first]);
+    expect(usageLimitRows(tailExiting)).toEqual([first, { ...second, exit: 'row' }]);
+    const allExiting = remove(tailExiting, []);
+    expect(usageLimitRows(allExiting)).toEqual([{ ...first, exit: 'section' }, { ...second, exit: 'row' }]);
+    expect(usageLimitRows(usageTransition(allExiting, { type: 'finish', owner: 2 }))).toEqual([]);
+  });
+
+  it('does not restore padding to a former successor when it exits before settling', () => {
+    expect(usageLimitRows(remove(remove(both, [last]), []))).toEqual([
+      { ...first, exit: 'row' }, { ...last, exit: 'section' },
+    ]);
+  });
+});
+
 describe('usage surface transitions', () => {
-  const states: UsageSurface[] = ['closed', 'hover', 'pinned'];
-  const events: UsageSurfaceEvent[] = ['hover-open', 'hover-close', 'pin', 'dismiss'];
-  const outcomes: Record<UsageSurface, UsageSurface[]> = {
+  type Phase = UsageSurface['phase'];
+  const phases: Phase[] = ['closed', 'hover', 'pinned'];
+  const events = ['hover-open', 'hover-close', 'pin', 'dismiss'] as const satisfies UsageSurfaceEvent['type'][];
+  const outcomes: Record<Phase, Phase[]> = {
     closed: ['hover', 'closed', 'pinned', 'closed'],
     hover: ['hover', 'closed', 'pinned', 'closed'],
     pinned: ['pinned', 'pinned', 'pinned', 'closed'],
   };
-  for (const state of states) {
-    for (const [index, event] of events.entries()) {
-      it(`${state} + ${event} becomes ${outcomes[state][index]}`, () => {
-        expect(usageSurface(state, event)).toBe(outcomes[state][index]);
+  for (const phase of phases) {
+    for (const [index, type] of events.entries()) {
+      it(`${phase} + ${type} becomes ${outcomes[phase][index]} without changing account`, () => {
+        expect(usageSurface({ phase, account: 'first' }, { type })).toEqual({ phase: outcomes[phase][index], account: 'first' });
       });
     }
+    it(`reconciles account changes without changing the ${phase} phase`, () => {
+      let state: UsageSurface = { phase, account: 'first' };
+      for (const account of ['second', null, undefined, 'first']) {
+        state = usageSurface(state, { type: 'account-changed', account });
+        expect(state).toEqual({ phase, account });
+      }
+    });
   }
+  it('returns the same state if the account did not change', () => {
+    const state: UsageSurface = { phase: 'pinned', account: null };
+    expect(usageSurface(state, { type: 'account-changed', account: null })).toBe(state);
+  });
 });

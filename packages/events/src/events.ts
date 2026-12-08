@@ -89,11 +89,13 @@ export type RateLimitAvailability = 'available' | 'unsupported' | 'read_failed' 
 export interface RateLimitSnapshot {
   windows: RateLimitWindow[];
   availability: RateLimitAvailability;
+  account?: string;
 }
 
 interface LegacyRateLimitDelta {
   windows: RateLimitWindow[];
   availability?: undefined;
+  account?: undefined;
 }
 
 /** Every member comes from a closed enum the backend declares; `unknown` stays reachable because a plain bad request has no enumerated name (ONL-2463). */
@@ -294,6 +296,7 @@ export type StudioEvent =
     })
   /** Account-scoped: either provider can send it outside a turn, so it is not a `turn.*` shape (ONL-2197). */
   | (EventBase & { type: 'usage.limits' } & (RateLimitSnapshot | LegacyRateLimitDelta))
+  | (EventBase & { type: 'usage.account'; account: string | null })
   /** One per failed attempt, and non-terminal: the turn is still live, so it is not a `session.error` (ONL-2491). */
   | (EventBase & { type: 'session.retrying' } & ProviderRetry)
 
@@ -815,6 +818,7 @@ export interface SessionState {
   retryingSince?: number;
   limits?: RateLimitWindow[];
   limitsAvailability?: RateLimitAvailability;
+  usageAccount?: string | null;
   /** When the live turn last heard anything, for a reader with a clock to compare against `STALL_NOTICE_MS`. */
   silentSince?: number;
   lastSeq: number;

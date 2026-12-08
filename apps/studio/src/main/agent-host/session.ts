@@ -6,6 +6,7 @@ import { isWindows } from '../env/platform.js';
 import { startWslAgent } from './wsl.js';
 import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { ClaudePlanUsage } from './plan-usage.js';
+import { isClaudeQuotaEvent } from './claude-quota.js';
 import { obj } from './coerce.js';
 import { t } from '@studio/i18n';
 import { claudeConnectors, ConnectorMonitor } from './connectors.js';
@@ -128,6 +129,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   starter?: StarterBriefing;
   keepRaw?: boolean;
   query?: typeof query;
+  expectedQuotaAccount?: () => string | null | undefined;
   onEvent: (event: StudioEvent) => void;
   onState: (state: BackendState) => void;
   onConnection: (connection: AgentConnection) => void;
@@ -439,7 +441,13 @@ export class AgentSession {
 
   /** Before the first live push, and only once the caller has confirmed the session resumes (ONL-2125). */
   restoreTranscript(rows: readonly StudioEvent[]): void {
-    this.log.restore(rows);
+    const transcript = rows.filter((row) => !isClaudeQuotaEvent(row));
+    this.log.restore(transcript);
+    if (transcript.length !== rows.length) this.log.forgetStoredRows();
+  }
+
+  invalidatePlanUsage(account: string | null | undefined, revokePending: boolean): boolean {
+    return this.planUsage?.invalidateUnless(account, revokePending) ?? false;
   }
 
   get lastSeq(): number {
@@ -1247,7 +1255,12 @@ export class AgentSession {
       },
     );
 
-    this.planUsage = new ClaudePlanUsage(this.q, (update) => this.log.push({ type: 'usage.limits', ...update }));
+    this.planUsage = new ClaudePlanUsage(
+      this.q,
+      (update) => this.log.push({ type: 'usage.limits', ...update }, { liveQuota: true }),
+      (account) => this.log.push({ type: 'usage.account', account }, { liveQuota: true }),
+      { ...(this.opts.expectedQuotaAccount === undefined ? {} : { expectedAccount: this.opts.expectedQuotaAccount }), persist: wsl === undefined },
+    );
     void this.pump();
   }
 

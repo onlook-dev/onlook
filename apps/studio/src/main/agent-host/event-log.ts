@@ -279,9 +279,13 @@ export class EventLog {
   /** Nothing of this session is saved any more, so the next save writes all of it. */
   forgetStoredRows(): void { this.stored = 0; }
 
+  private readonly liveQuota = new Map<StudioEvent['type'], StudioEvent>();
+
   since(sinceSeq?: number): StudioEvent[] {
-    if (sinceSeq == null) return [...this.events];
-    return this.events.filter((e) => e.seq > sinceSeq);
+    const rows = sinceSeq == null ? [...this.events] : this.events.filter((event) => event.seq > sinceSeq);
+    if (this.liveQuota.size === 0) return rows;
+    for (const event of this.liveQuota.values()) if (sinceSeq == null || event.seq > sinceSeq) rows.push(event);
+    return rows.sort((left, right) => left.seq - right.seq);
   }
 
   /** Rows are restamped (a foreign sessionId wipes the renderer's buffer, a low seq reads as seen) and emitted (ONL-2124, ONL-2125). */
@@ -363,7 +367,7 @@ export class EventLog {
     for (const [blockId, block] of this.streamedBlocks) this.push({ type: `${block.kind}.end`, blockId, text: block.text });
   }
 
-  push(event: EventInput): StudioEvent {
+  push(event: EventInput, options?: { liveQuota: true }): StudioEvent {
     if (event.type === 'session.ended') this.turnDiskChanges?.cancel();
     if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();
     // A chunk whose block never opened would lose its whole message: the fold drops the rows the block is known by (ONL-3441).
@@ -405,7 +409,10 @@ export class EventLog {
       ts: Date.now(),
       raw: this.keepRaw ? event.raw : undefined,
     } as StudioEvent;
-    this.events.push(full);
+    if (options?.liveQuota) {
+      if (full.type === 'usage.account') this.liveQuota.clear();
+      this.liveQuota.set(full.type, full);
+    } else this.events.push(full);
     if (full.type === 'text.start' || full.type === 'thinking.start') {
       this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', firstDelta: this.events.length, text: '' });
     }

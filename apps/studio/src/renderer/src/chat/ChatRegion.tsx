@@ -1264,7 +1264,11 @@ export function ChatRegion(): React.JSX.Element {
           composerSlots: shownComposerSlots,
           permission: { control: permissionControl, isInModelMenu: hasConnectors },
           isPlaceholderShimmering: isStartingFresh,
-          usage: { items: session.state.items, limits: planLimits(session.state.limits ?? []) },
+          usage: {
+            items: session.state.items,
+            limits: planLimits(session.state.limits ?? []),
+            ...(session.state.usageAccount === undefined ? {} : { account: session.state.usageAccount }),
+          },
           composerValue,
           composerValueSlot,
           attachments: composerAttachments,

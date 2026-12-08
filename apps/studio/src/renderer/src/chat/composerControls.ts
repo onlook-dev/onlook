@@ -199,6 +199,7 @@ export function permissionModeControls(input: {
 export function usageMeter(input: {
   items: readonly TranscriptItem[];
   limits?: UsageLimit[];
+  account?: string | null;
 }): UsageMeterProps {
   let tokens: TurnTokens | undefined;
   for (let i = input.items.length - 1; i >= 0; i -= 1) {
@@ -219,6 +220,7 @@ export function usageMeter(input: {
 
   return {
     percent: shown,
+    ...(input.account === undefined ? {} : { account: input.account }),
     label: t('chat.usage.label'),
     tooltipTitle: t(TITLE_KEYS[severity]),
     tooltipDetail: hasReading

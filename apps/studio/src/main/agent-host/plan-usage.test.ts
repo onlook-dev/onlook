@@ -11,6 +11,8 @@ const RESPONSE = {
   },
 } as SDKControlGetUsageResponse;
 type UsageUpdate = Parameters<ConstructorParameters<typeof ClaudePlanUsage>[1]>[0];
+const EMAIL = 'plan-usage@example.test';
+const accountInfo = async () => ({ email: EMAIL });
 
 function deferred() {
   let resolve!: (response: SDKControlGetUsageResponse) => void;
@@ -19,13 +21,29 @@ function deferred() {
   return { promise, resolve, reject };
 }
 
-function harness(read?: () => Promise<SDKControlGetUsageResponse>) {
+async function harness(read?: () => Promise<SDKControlGetUsageResponse>) {
   const updates: UsageUpdate[] = [];
-  const reader = new ClaudePlanUsage(read === undefined ? {} : { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: read }, (update) => updates.push(update));
+  const reader = new ClaudePlanUsage({ accountInfo, ...(read === undefined ? {} : { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: read }) }, (update) => updates.push(update), () => {}, { persist: false });
+  await reader.verifyAccount();
   return { reader, updates };
 }
 
 describe('Claude plan usage', () => {
+  it('never reads or publishes quota when Claude account identity cannot be verified', async () => {
+    const updates: UsageUpdate[] = [];
+    const accounts: (string | null)[] = [];
+    let reads = 0;
+    const reader = new ClaudePlanUsage({
+      accountInfo: async () => { throw new Error('No account'); },
+      usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => { reads += 1; return RESPONSE; },
+    }, (update) => updates.push(update), (account) => accounts.push(account), { persist: false });
+    await reader.refresh();
+    reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 32 });
+    expect(reads).toBe(0);
+    expect(updates).toEqual([]);
+    expect(accounts).toEqual([null]);
+  });
+
   it('reads percentage windows and ISO reset times without treating percentages as fractions', () => {
     expect(claudePlanWindows(RESPONSE)).toEqual([
       { kind: 'five_hour', usedPercent: 32, resetsAt: Date.parse('2030-01-02T12:00:00Z') / 1000 },
@@ -68,19 +86,19 @@ describe('Claude plan usage', () => {
   it('uses the existing query and skips transcript scanning', async () => {
     const published: UsageUpdate[] = [];
     const requests: unknown[] = [];
-    const reader = new ClaudePlanUsage({ usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async (options) => {
+    const reader = new ClaudePlanUsage({ accountInfo, usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async (options) => {
       requests.push(options);
       return RESPONSE;
-    } }, (windows) => published.push(windows));
+    } }, (windows) => published.push(windows), () => {}, { persist: false });
     await reader.refresh();
     expect(requests).toEqual([{ skipBehaviors: true }]);
-    expect(published).toEqual([{ windows: claudePlanWindows(RESPONSE), availability: 'available' }]);
+    expect(published).toEqual([{ account: expect.any(String), windows: claudePlanWindows(RESPONSE), availability: 'available' }]);
   });
 
   it('reuses a reading owner and permits a new read after settlement', async () => {
     const pending = deferred();
     let reads = 0;
-    const { reader, updates } = harness(() => { reads += 1; return pending.promise; });
+    const { reader, updates } = await harness(() => { reads += 1; return pending.promise; });
     const first = reader.refresh();
     expect(reader.refresh()).toBe(first);
     await Promise.resolve();
@@ -96,7 +114,7 @@ describe('Claude plan usage', () => {
     it(`discards a superseded ${outcome}, coalesces refresh, and returns to idle`, async () => {
       const pending = deferred();
       let reads = 0;
-      const { reader, updates } = harness(() => { reads += 1; return reads === 1 ? pending.promise : Promise.resolve(RESPONSE); });
+      const { reader, updates } = await harness(() => { reads += 1; return reads === 1 ? pending.promise : Promise.resolve(RESPONSE); });
       const reading = reader.refresh();
       reader.acceptEvent({ rateLimitType: 'five_hour', status: 'rejected' });
       reader.acceptEvent({ rateLimitType: 'overage', status: 'allowed' });
@@ -114,7 +132,7 @@ describe('Claude plan usage', () => {
 
   for (const order of ['snapshot-first', 'event-first'] as const) {
     it(`preserves status and overage across full merged publications, ${order}`, async () => {
-      const { reader, updates } = harness(async () => RESPONSE);
+      const { reader, updates } = await harness(async () => RESPONSE);
       const event = () => reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 0.9, status: 'rejected', overageStatus: 'rejected', overageResetsAt: 1_890_000_000 });
       if (order === 'snapshot-first') { await reader.refresh(); event(); }
       else { event(); await reader.refresh(); }
@@ -132,16 +150,16 @@ describe('Claude plan usage', () => {
 
   it('ignores an unrecognized event without superseding the read', async () => {
     const pending = deferred();
-    const { reader, updates } = harness(() => pending.promise);
+    const { reader, updates } = await harness(() => pending.promise);
     const reading = reader.refresh();
     reader.acceptEvent({});
     pending.resolve(RESPONSE);
     await reading;
-    expect(updates).toEqual([{ windows: claudePlanWindows(RESPONSE), availability: 'available' }]);
+    expect(updates).toEqual([{ account: expect.any(String), windows: claudePlanWindows(RESPONSE), availability: 'available' }]);
   });
 
   it('does not carry an expired rejection into the next allowance window', async () => {
-    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: 4, resets_at: new Date(3_000_000).toISOString() } } }));
+    const { reader, updates } = await harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: 4, resets_at: new Date(3_000_000).toISOString() } } }));
     reader.acceptEvent({ rateLimitType: 'five_hour', status: 'rejected', resetsAt: 1000 });
     await reader.refresh();
     const windows = updates.at(-1)!.windows;
@@ -150,7 +168,7 @@ describe('Claude plan usage', () => {
   });
 
   it('keeps the read percentage when an event advances the reset and status', async () => {
-    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: 32, resets_at: new Date(1_000_000).toISOString() } } }));
+    const { reader, updates } = await harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: 32, resets_at: new Date(1_000_000).toISOString() } } }));
     await reader.refresh();
     reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 99, status: 'rejected', resetsAt: 3000 });
     expect(updates.at(-1)?.windows).toEqual([{ kind: 'five_hour', usedPercent: 32, status: 'rejected', resetsAt: 3000 }]);
@@ -159,7 +177,7 @@ describe('Claude plan usage', () => {
   });
 
   it('keeps an absent read percentage absent instead of falling back to event utilization', async () => {
-    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: null, resets_at: null } } }));
+    const { reader, updates } = await harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization: null, resets_at: null } } }));
     reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 82, status: 'allowed' });
     await reader.refresh();
     reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 100, status: 'rejected' });
@@ -167,7 +185,7 @@ describe('Claude plan usage', () => {
   });
 
   it('uses unchanged event utilization only for windows never reported by a read', async () => {
-    const { reader, updates } = harness(async () => RESPONSE);
+    const { reader, updates } = await harness(async () => RESPONSE);
     await reader.refresh();
     for (const utilization of [0.4, 1, 82, 100, 120, -2]) {
       reader.acceptEvent({ rateLimitType: 'seven_day_opus', utilization, status: 'allowed_warning' });
@@ -178,7 +196,7 @@ describe('Claude plan usage', () => {
 
   it('lets a later read replace the authoritative percentage while retaining event metadata', async () => {
     let utilization: number | null = 32;
-    const { reader, updates } = harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization, resets_at: null } } }));
+    const { reader, updates } = await harness(async () => ({ ...RESPONSE, rate_limits: { five_hour: { utilization, resets_at: null } } }));
     await reader.refresh();
     reader.acceptEvent({ rateLimitType: 'five_hour', utilization: 100, status: 'rejected', overageStatus: 'allowed' });
     utilization = 47;
@@ -191,7 +209,7 @@ describe('Claude plan usage', () => {
 
   it('distinguishes absent model membership from an explicit list, including empty', async () => {
     let response: SDKControlGetUsageResponse = { ...RESPONSE, rate_limits: { model_scoped: [{ display_name: 'Model A', utilization: 100, resets_at: null }] } };
-    const { reader, updates } = harness(async () => response);
+    const { reader, updates } = await harness(async () => response);
     reader.acceptEvent({ rateLimitType: 'overage', status: 'rejected' });
     await reader.refresh();
     response = RESPONSE;
@@ -215,7 +233,7 @@ describe('Claude plan usage', () => {
   for (const utilization of [43, null]) {
     it(`retains read percentage ownership after model removal, with ${utilization} utilization`, async () => {
       let response: SDKControlGetUsageResponse = { ...RESPONSE, rate_limits: { model_scoped: [{ display_name: 'Model A', utilization, resets_at: new Date(1_000_000).toISOString() }] } };
-      const { reader, updates } = harness(async () => response);
+      const { reader, updates } = await harness(async () => response);
       await reader.refresh();
       response = { ...RESPONSE, rate_limits: { model_scoped: [] } };
       await reader.refresh();
@@ -229,11 +247,11 @@ describe('Claude plan usage', () => {
   }
 
   it('publishes distinct unsupported, failed-read and unavailable-account outcomes, then recovers', async () => {
-    const unsupported = harness();
+    const unsupported = await harness();
     await unsupported.reader.refresh();
-    expect(unsupported.updates).toEqual([{ windows: [], availability: 'unsupported' }]);
+    expect(unsupported.updates).toEqual([{ account: expect.any(String), windows: [], availability: 'unsupported' }]);
     let reads = 0;
-    const { reader, updates } = harness(async () => {
+    const { reader, updates } = await harness(async () => {
       reads += 1;
       if (reads === 1) throw new Error('Read refused');
       if (reads === 2) return { ...RESPONSE, rate_limits_available: false, rate_limits: null };
@@ -255,7 +273,7 @@ describe('Claude plan usage', () => {
       it(`closes from ${phase} and ignores late ${outcome}, events and refreshes`, async () => {
         const pending = deferred();
         let reads = 0;
-        const { reader, updates } = harness(() => { reads += 1; return pending.promise; });
+        const { reader, updates } = await harness(() => { reads += 1; return pending.promise; });
         const reading = phase === 'idle' ? undefined : reader.refresh();
         if (reading !== undefined) await Promise.resolve();
         if (phase === 'superseded') reader.acceptEvent({ rateLimitType: 'five_hour', status: 'allowed' });
@@ -277,7 +295,7 @@ describe('Claude plan usage', () => {
 
   it('does not dispatch a read when closed before its scheduled start', async () => {
     let reads = 0;
-    const { reader, updates } = harness(async () => { reads += 1; return RESPONSE; });
+    const { reader, updates } = await harness(async () => { reads += 1; return RESPONSE; });
     const reading = reader.refresh();
     reader.close();
     await reading;
