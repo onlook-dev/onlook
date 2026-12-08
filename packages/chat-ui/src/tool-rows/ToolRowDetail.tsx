@@ -10,6 +10,15 @@ const MONO = {
   margin: 0,
 } as const;
 
+export const COMMAND_PREVIEW_STYLE = {
+  ...MONO,
+  whiteSpace: 'pre-wrap',
+  overflowWrap: 'anywhere',
+  background: 'var(--color-background-muted)',
+  borderRadius: 'var(--radius-element)',
+  padding: 'var(--spacing-1-5)',
+} as const;
+
 /** The height cap is what keeps a grep matching 400 lines from turning one expanded row into the whole panel. */
 function Payload({ text }: { text: string }): React.JSX.Element {
   return (
@@ -55,14 +64,7 @@ export function ToolRowDetailView({
     return (
       <VStack gap={0} width="100%" data-testid="tool-row-detail">
         <pre
-          style={{
-            ...MONO,
-            whiteSpace: 'pre-wrap',
-            overflowWrap: 'anywhere',
-            background: 'var(--color-background-muted)',
-            borderRadius: 'var(--radius-element)',
-            padding: 'var(--spacing-1-5)',
-          }}
+          style={COMMAND_PREVIEW_STYLE}
         >
           {/* The `$` is drawn and unselectable; a copied command carries no prompt into someone's shell. */}
           <span style={{ color: 'var(--color-text-disabled)', userSelect: 'none' }}>

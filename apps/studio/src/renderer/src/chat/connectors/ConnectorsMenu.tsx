@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useId, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { observeResize, unobserveResize } from '@astryxdesign/core/utils';
 import { Item } from '@astryxdesign/core/Item';
 import { Spinner } from '@astryxdesign/core/Spinner';
@@ -6,7 +6,7 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { CheckIcon, ForwardIcon, OpenExternalIcon } from '../../icons/glyphs.js';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useListFocus } from '@astryxdesign/core/hooks';
-import { ShimmerText } from '@studio/chat-ui';
+import { COMMAND_PREVIEW_STYLE, ShimmerText } from '@studio/chat-ui';
 import { connectorRowAction, type AgentConnector, type ConnectorInventory, type ConnectorState, type FeaturedConnector, type HarnessId, type ProjectConnectorApproval } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import { MENU_PANEL } from '../../menu/surface.js';
@@ -14,6 +14,7 @@ import { MenuHeading } from '../../menu/composerMenuRow.js';
 import { ConnectorMark } from './marks.js';
 import { connectorRows } from './model.js';
 import { useExpandMotion } from './useExpandMotion.js';
+import { projectDefinition, projectDetailsTransition, type ProjectDetailsPhase } from './projectDefinition.js';
 import './connectors.css';
 
 const STATE_KEYS: Record<ConnectorState, StringKey> = {
@@ -58,14 +59,14 @@ function Fading({ children, style, ...rest }: { children: React.ReactNode; style
 /** The external arrow and the gap before it, which come out of the status's share whether or not a row draws them (ONL-3181). */
 const ARROW_WIDTH = 18;
 
-function Status({ server, maxWidth }: { server: AgentConnector; maxWidth: number }): React.JSX.Element {
+function Status({ server, maxWidth, compact = false }: { server: AgentConnector; maxWidth: number; compact?: boolean }): React.JSX.Element {
   const color = `var(--menu-detail-color, ${QUIET})`;
   const words = server.state === 'awaiting-sign-in'
     ? <ShimmerText isActive type="supporting" weight="normal" base={QUIET} crest={GRAY} hasGlow={false} periodCh={30}>{t(STATE_KEYS[server.state])}</ShimmerText>
     : t(STATE_KEYS[server.state]);
   const label = <span role="status" data-testid="chat-connectors-state" style={{ ...DETAIL_TEXT, color, textAlign: 'end', maxWidth: maxWidth - ARROW_WIDTH }}>{words}</span>;
   const status = server.state === 'failed' && server.error ? <Tooltip content={server.error} placement="above">{label}</Tooltip> : label;
-  return <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-1)', color, maxWidth, marginInlineStart: 'var(--spacing-2)' }}>{status}{server.managedExternally && connectorRowAction(server) ? <Icon icon={OpenExternalIcon} color="inherit" style={{ width: 14, height: 14, flexShrink: 0 }} /> : null}</span>;
+  return <span style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-1)', color, maxWidth, marginInlineStart: compact ? 0 : 'var(--spacing-2)' }}>{status}{server.managedExternally && connectorRowAction(server) ? <Icon icon={OpenExternalIcon} color="inherit" style={{ width: 14, height: 14, flexShrink: 0 }} /> : null}</span>;
 }
 
 /** The browser hand-off an account-managed connector opens says nothing inside Onlook on its own (ONL-3181). */
@@ -74,7 +75,48 @@ function Handoff({ server }: { server?: AgentConnector }): React.JSX.Element | n
   return <div role="status" data-testid="chat-connectors-handoff" style={{ ...DETAIL_TEXT, margin: '0 var(--spacing-2) var(--spacing-1-5)', color: GRAY }}>{t('chat.connectors.handoff', { connector: rowName(server) })}</div>;
 }
 
-export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDismiss, maxHeight, defaultExpanded = false }: { agent: HarnessId; inventory?: ConnectorInventory; recentIds?: ReadonlySet<string>; onAdd: (featured: FeaturedConnector) => void; onAct: (id: string, project?: ProjectConnectorApproval) => void; onDismiss?: () => void; maxHeight?: number; defaultExpanded?: boolean }): React.JSX.Element {
+function PathText({ text }: { text: string }): React.JSX.Element {
+  return <>{text.split(/(\s+)/u).map((word, index) => /^\s+$/u.test(word) ? <Fragment key={index}>{word}</Fragment> : <span className="chat-project-connector-word" key={index}>{word.split(/(?<=[/\\])/u).map((part, partIndex) => <Fragment key={partIndex}>{part}<wbr /></Fragment>)}</span>)}</>;
+}
+
+function ProjectDefinition({ project }: { project: NonNullable<AgentConnector['project']> }): React.JSX.Element {
+  const definition = projectDefinition(project.definition);
+  return <>{definition.kind === 'command' ? <>
+    <div className="chat-project-connector-field"><span>{t('chat.connectors.project.runs')}</span><pre data-testid="chat-project-command" style={{ ...COMMAND_PREVIEW_STYLE, fontSize: 'var(--text-supporting-size)' }}><PathText text={definition.command} /></pre></div>
+    {definition.environment.length > 0 && <div className="chat-project-connector-field"><span>{t('chat.connectors.project.environment')}</span><pre data-testid="chat-project-environment"><PathText text={definition.environment.join('\n')} /></pre></div>}
+  </> : definition.kind === 'url' ? <>
+    <div className="chat-project-connector-field"><span>{t('chat.connectors.project.connectsTo')}</span><strong data-testid="chat-project-connector-host" dir="ltr">{project.host}</strong><span className="chat-project-connector-value"><PathText text={definition.url} /></span></div>
+    {definition.headers.length > 0 && <div className="chat-project-connector-field"><span>{t('chat.connectors.project.headers')}</span><pre>{definition.headers.join('\n')}</pre></div>}
+  </> : <pre>{definition.text}</pre>}</>;
+}
+
+function ProjectConnectorRow({ server, known, reviewed, onAct }: { server: AgentConnector & { project: NonNullable<AgentConnector['project']> }; known: boolean; reviewed: boolean; onAct: (id: string, project?: ProjectConnectorApproval) => void }): React.JSX.Element {
+  const { project } = server;
+  const initial: ProjectDetailsPhase = project.enabled || reviewed || server.state !== 'off' ? 'collapsed' : 'review';
+  const [phase, transition] = useReducer(projectDetailsTransition, initial);
+  useLayoutEffect(() => { if (project.enabled) transition('approved'); }, [project.enabled]);
+  const open = phase !== 'collapsed';
+  const detailsId = useId();
+  const status = <Status server={server} maxWidth={CONNECTORS_MENU_WIDTH / 2} compact />;
+  return <div className="chat-project-connector" data-testid="chat-project-connector">
+    <Item as="div" className="chat-connector-row" label={<span className="chat-project-connector-name" data-testid="chat-connectors-name" style={NAME}>{server.name}</span>} endContent={<span className="chat-project-connector-actions">
+      {known && connectorRowAction(server) ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-status" onClick={() => onAct(server.id)}>{status}</button> : status}
+      {project.supported && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: project.fingerprint, enabled: !project.enabled })}>{t(project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button>}
+    </span>} data-testid="chat-connectors-row" data-state={server.state} style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }} />
+    <div className="chat-project-connector-secondary" style={DETAIL_TEXT}>
+      <span>{t('chat.connectors.project.source')}</span>
+      {project.definition !== '' && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-disclosure" data-testid="chat-project-connector-disclosure" aria-expanded={open} aria-controls={detailsId} onClick={() => transition('toggle')}><Icon icon={ForwardIcon} color="inherit" style={{ width: 12, height: 12, transform: open ? 'rotate(90deg)' : undefined }} />{t('chat.connectors.project.details')}</button>}
+    </div>
+    {open && project.definition !== '' && <div id={detailsId} role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={DETAIL_TEXT}>
+      <ProjectDefinition project={project} />
+    </div>}
+    {server.state === 'failed' && server.error && <span className="chat-project-connector-message" data-testid="chat-project-connector-error" role="status" style={DETAIL_TEXT}>{server.error}</span>}
+    {project.supported && !project.enabled && open && <span className="chat-project-connector-message" style={DETAIL_TEXT}>{t('chat.connectors.project.approval')}</span>}
+    {!project.supported && <span className="chat-project-connector-message" style={DETAIL_TEXT}>{t('chat.connectors.project.unsupported')}</span>}
+  </div>;
+}
+
+export function ConnectorsMenu({ agent, inventory, recentIds, reviewedProjectDefinitions, onAdd, onAct, onDismiss, maxHeight, defaultExpanded = false }: { agent: HarnessId; inventory?: ConnectorInventory; recentIds?: ReadonlySet<string>; reviewedProjectDefinitions?: ReadonlyMap<string, string>; onAdd: (featured: FeaturedConnector) => void; onAct: (id: string, project?: ProjectConnectorApproval) => void; onDismiss?: () => void; maxHeight?: number; defaultExpanded?: boolean }): React.JSX.Element {
   const [expanded, setExpanded] = useState(defaultExpanded);
   /* The list grows the menu upward, so rows slide under a pointer that never moved; they take no hover until it does. */
   const [shifted, setShifted] = useState(false);
@@ -127,13 +169,14 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
       </div>
       {/* Shut, the rows stay laid out at no height, so opening the list never changes the menu's width (ONL-3193). */}
       {others.length > 0 && <div ref={motionListRef} inert={!expanded} style={{ flex: '0 1 auto', minHeight: 0, ...(expanded ? { overflowY: 'auto' } : { height: 0, overflow: 'hidden', visibility: 'hidden' }) }} data-testid="chat-connectors-list" data-expanded={expanded ? 'true' : undefined}>{others.map((server) => {
+        if (server.project !== undefined) return <ProjectConnectorRow key={`${server.id}:${server.project.fingerprint}`} server={{ ...server, project: server.project }} known={known} reviewed={reviewedProjectDefinitions?.get(server.id) === server.project.fingerprint} onAct={onAct} />;
         const interactive = known && connectorRowAction(server) !== undefined;
         const recent = recentIds?.has(server.id) === true;
         return <Fragment key={server.id}><Item
           as="div"
           className={interactive ? 'composer-menu-item chat-connector-row' : 'chat-connector-row'}
           {...(interactive ? { role: 'menuitem', tabIndex: -1, onClick: () => onAct(server.id) } : {})}
-          label={server.project ? <span className="chat-project-connector-name" data-testid="chat-connectors-name" style={NAME}>{server.name}</span> : <Fading data-testid="chat-connectors-name" style={NAME}>{server.name}</Fading>}
+          label={<Fading data-testid="chat-connectors-name" style={NAME}>{server.name}</Fading>}
           endContent={<span style={{ display: 'flex', alignItems: 'center', gap: 'var(--spacing-1)' }}>
             <Status server={server} maxWidth={statusMax} />
             {recent && <span role="status" aria-label={t('chat.connectors.added')} data-testid="chat-connectors-added" style={{ display: 'inline-flex', color: 'var(--color-icon-green)' }}><Icon icon={CheckIcon} size="sm" color="inherit" /></span>}
@@ -142,17 +185,7 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
           data-state={server.state}
           data-recent={recent ? 'true' : undefined}
           style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }}
-        />{server.project !== undefined && <div className="chat-project-connector" data-testid="chat-project-connector">
-          <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.source')}</span>
-          {server.project.host !== undefined && <div className="chat-project-connector-host" style={DETAIL_TEXT}>
-            <span style={{ color: GRAY }}>{t('chat.connectors.project.host')}</span>
-            <strong data-testid="chat-project-connector-host" dir="ltr">{server.project.host}</strong>
-          </div>}
-          {server.project.definition !== '' && <div role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={{ ...DETAIL_TEXT, fontFamily: 'var(--font-family-code)' }}>{server.project.definition}</div>}
-          {server.state === 'failed' && server.error && <span role="status" style={{ ...DETAIL_TEXT, color: GRAY }}>{server.error}</span>}
-          {server.project.supported && !server.project.enabled && <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.approval')}</span>}
-          {server.project.supported ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: server.project!.fingerprint, enabled: !server.project!.enabled })}>{t(server.project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button> : <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.unsupported')}</span>}
-        </div>}<Handoff server={server} /></Fragment>;
+        /><Handoff server={server} /></Fragment>;
       })}</div>}
     </div>
   );
