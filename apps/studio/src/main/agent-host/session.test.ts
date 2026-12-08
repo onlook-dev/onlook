@@ -23,6 +23,8 @@ import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { APPSERVER_APPROVAL_TOOLS } from './appserver/tools.js';
 import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
 import { t } from '@studio/i18n';
+import { writeFileSync } from 'node:fs';
+import { WINDOWS_ADVERSARIAL_COMMANDS } from './windows-shell.test-cases.js';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
@@ -1561,6 +1563,244 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
 });
 
 describe('Windows shell approval', () => {
+  it('denies PowerShell under changed user restrictions until a fresh SDK spawn', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+    const dir = makeDirWithFiles({ name: 'live-shell-rules', files: { 'settings.json': '{}' } });
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      process.env['CLAUDE_CONFIG_DIR'] = dir;
+      const cases = CLAUDE_PERMISSION_MODES.flatMap((permissionMode) =>
+        (['ask', 'deny'] as const).map((behavior) => ({ permissionMode, behavior })));
+      for (const { permissionMode, behavior } of cases) {
+        writeFileSync(join(dir, 'settings.json'), '{}');
+        const { sdk } = open({ permissionMode });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
+        writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { [behavior]: ['Bash(bun run build:*)'] } }));
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules changed after this session started. This command is denied until a new agent session loads them.',
+        } });
+        const refreshed = open({ permissionMode }).sdk;
+        expect(refreshed.permissions?.[behavior]).toContain('PowerShell(bun run build:*)');
+        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        expect(refreshed.permissions?.allow).toBeUndefined();
+        writeFileSync(join(dir, 'settings.json'), '{');
+        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+        } });
+      }
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash'] } }));
+      const broadAsk = open({ permissionMode: 'auto' }).sdk;
+      writeFileSync(join(dir, 'settings.json'), '{');
+      expect(await broadAsk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+      } });
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+      else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+    }
+  });
+
+  it('denies unreadable settings at spawn with the unreadable reason in every mode', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+    const dir = makeDirWithFiles({ name: 'unreadable-session-shell-rules', files: { 'settings.json': '{' } });
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      process.env['CLAUDE_CONFIG_DIR'] = dir;
+      for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+        const { sdk } = open({ permissionMode });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+        } });
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+      else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+    }
+  });
+
+  for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+    for (const command of WINDOWS_ADVERSARIAL_COMMANDS) {
+      it(`asks both Windows shells in ${permissionMode} for ${JSON.stringify(command)}`, async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+        const dir = makeDirWithFiles({ name: 'adversarial-session-shell-rules', files: { 'settings.json': '{}' } });
+        try {
+          Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+          process.env['CLAUDE_CONFIG_DIR'] = dir;
+          const { sdk } = open({ permissionMode });
+          for (const tool_name of ['Bash', 'PowerShell']) {
+            expect({ tool_name, hook: await sdk.preToolUse({ tool_name, tool_input: { command } }) }).toMatchObject({
+              tool_name,
+              hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+            });
+          }
+        } finally {
+          Object.defineProperty(process, 'platform', descriptor);
+          if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+          else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+        }
+      });
+    }
+  }
+
+  for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+    it(`asks both Windows shells in ${permissionMode} for non-ASCII and control characters in every quote placement`, async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+      const dir = makeDirWithFiles({ name: 'character-session-shell-rules', files: { 'settings.json': '{}' } });
+      try {
+        Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+        process.env['CLAUDE_CONFIG_DIR'] = dir;
+        const { sdk } = open({ permissionMode });
+        const codePoints = [
+          ...Array.from({ length: 32 }, (_unused, codePoint) => codePoint).filter((codePoint) => codePoint !== 9 && codePoint !== 10),
+          0x7f, 0x85, 0xa0, 0xe9, 0x200b, 0x201a, 0x201b, 0x201e, 0x4e2d,
+        ];
+        for (const tool_name of ['Bash', 'PowerShell']) {
+          for (const codePoint of codePoints) {
+            const character = String.fromCodePoint(codePoint);
+            for (const command of [
+              `git status topic${character}name`,
+              `git status "topic${character}name"`,
+              `git status 'topic${character}name'`,
+            ]) {
+              expect({ tool_name, command, hook: await sdk.preToolUse({ tool_name, tool_input: { command } }) }).toMatchObject({
+                tool_name,
+                command,
+                hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+              });
+            }
+          }
+        }
+      } finally {
+        Object.defineProperty(process, 'platform', descriptor);
+        if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+        else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+      }
+    });
+
+    for (const placement of [undefined, 'in-place'] as const) {
+      it(`Windows Git spellings preserve ${placement ?? 'worktree'} hook decisions in ${permissionMode}`, async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+        const dir = makeDirWithFiles({ name: 'spelling-session-shell-rules', files: { 'settings.json': '{}' } });
+        try {
+          Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+          process.env['CLAUDE_CONFIG_DIR'] = dir;
+          const { sdk } = open({ permissionMode, ...(placement === undefined ? {} : { placement }) });
+          for (const tool_name of ['Bash', 'PowerShell']) {
+            for (const { args, alwaysAsks } of [
+              { args: 'push --force', alwaysAsks: true },
+              { args: 'push -f origin topic', alwaysAsks: true },
+              { args: 'push origin +HEAD:topic', alwaysAsks: true },
+              { args: 'branch -d topic', alwaysAsks: true },
+              { args: 'branch -D topic', alwaysAsks: true },
+              { args: 'branch --delete topic', alwaysAsks: true },
+              { args: 'reset --hard', alwaysAsks: true },
+              { args: 'checkout -- .', alwaysAsks: false },
+              { args: 'switch topic', alwaysAsks: false },
+              { args: 'restore src/app.ts', alwaysAsks: false },
+              { args: 'clean -fd', alwaysAsks: false },
+              { args: 'stash', alwaysAsks: false },
+              { args: 'reset HEAD~1', alwaysAsks: false },
+              { args: 'pull --rebase', alwaysAsks: false },
+              { args: 'rebase main', alwaysAsks: false },
+              { args: 'commit --amend', alwaysAsks: false },
+              { args: 'branch -m renamed', alwaysAsks: false },
+              { args: 'rm -f src/app.ts', alwaysAsks: false },
+              { args: 'checkout-index -f src/app.ts', alwaysAsks: false },
+              { args: 'read-tree -u HEAD', alwaysAsks: false },
+              { args: 'symbolic-ref -d HEAD', alwaysAsks: false },
+              { args: 'worktree remove -f ../topic', alwaysAsks: false },
+              { args: 'merge --abort', alwaysAsks: false },
+            ]) {
+              const plainCommand = `git ${args}`;
+              const baseline = await sdk.preToolUse({ tool_name, tool_input: { command: plainCommand } });
+              if (alwaysAsks || placement === 'in-place') {
+                expect({ tool_name, command: plainCommand, hook: baseline }).toMatchObject({
+                  hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+                });
+              } else {
+                expect({ tool_name, command: plainCommand, hook: baseline }).toEqual({
+                  tool_name, command: plainCommand, hook: { continue: true },
+                });
+              }
+              for (const { program, powershellOnly } of [
+                { program: 'git', powershellOnly: false },
+                { program: 'git.exe', powershellOnly: false },
+                { program: 'GIT.CMD', powershellOnly: false },
+                { program: './git.exe', powershellOnly: false },
+                { program: 'C:/tools/git.exe', powershellOnly: false },
+                { program: tool_name === 'Bash' ? '"C:/Program Files/Git/git.exe"' : '& "C:/Program Files/Git/git.exe"', powershellOnly: false },
+                { program: '.\\git.exe', powershellOnly: true },
+                { program: 'C:\\tools\\git.exe', powershellOnly: true },
+                { program: '& git', powershellOnly: true },
+                { program: '& git.exe', powershellOnly: true },
+                { program: '& .\\git.exe', powershellOnly: true },
+                { program: '& "C:\\Program Files\\Git\\git.exe"', powershellOnly: true },
+              ]) {
+                const command = `${program} ${args}`;
+                const hook = await sdk.preToolUse({ tool_name, tool_input: { command } });
+                if (tool_name === 'Bash' && powershellOnly) {
+                  expect({ tool_name, command, hook }).toMatchObject({ hook: { hookSpecificOutput: { permissionDecision: 'ask' } } });
+                } else {
+                  expect({ tool_name, command, hook }).toEqual({ tool_name, command, hook: baseline });
+                }
+              }
+            }
+          }
+        } finally {
+          Object.defineProperty(process, 'platform', descriptor);
+          if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+          else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+        }
+      });
+    }
+  }
+
+  it('Windows shells defer routine commands to each mode and keep destructive commands gated', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+        const { sdk, session, emitted } = open({ permissionMode });
+        for (const tool_name of ['Bash', 'PowerShell', 'powershell']) {
+          for (const command of ['git status', 'git\tstatus', 'git status\nbun run build', 'bun run build', 'pnpm run custom-task ordinary-argument', 'bun run custom-task ordinary-argument', 'npm run custom-task ordinary-argument', 'yarn run custom-task ordinary-argument']) {
+            expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toEqual({ continue: true });
+          }
+          for (const commandText of ['git.exe push --force', 'git branch -D topic', 'git reset --hard', 'git.exe push origin topic', '"C:/Program Files/Git/git.exe" push origin topic', 'gh.exe pr create', 'pwsh -EncodedCommand Z2l0', '$command', 'for item in git; do git.exe push --force; done', "trap 'git.exe push --force' EXIT", 'git publish', 'git --config-env core.editor=COMSPEC reset --hard']) {
+            const command = tool_name !== 'Bash' && commandText.startsWith('"') ? `& ${commandText}` : commandText;
+            expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+          }
+          expect(await sdk.preToolUse({ tool_name, tool_input: { command: 'bun run dev', run_in_background: true } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        }
+        expect(sdk.permissions?.ask).toContain('PowerShell(git push:*)');
+        expect(sdk.permissions?.ask).toContain('PowerShell(git reset *--hard*)');
+        expect(sdk.permissions?.deny).toContain('Read(./.env)');
+        const answer = sdk.canUseTool('PowerShell', { command: 'git push --force' }, {
+          signal: new AbortController().signal, toolUseID: `toolu_ps_${permissionMode}`, requestId: `req_ps_${permissionMode}`,
+        });
+        await drain();
+        const card = ofType(emitted, 'permission.requested').at(-1);
+        expect(card?.destructiveClass).toBe('force_push');
+        expect(card?.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+        session.respond(`req_ps_${permissionMode}`, 'deny');
+        expect(await answer).toMatchObject({ behavior: 'deny' });
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+    }
+  });
+
   it('asks before every PowerShell script in every permission mode', async () => {
     for (const permissionMode of CLAUDE_PERMISSION_MODES) {
       const { sdk } = openLiveTurn({ permissionMode });
