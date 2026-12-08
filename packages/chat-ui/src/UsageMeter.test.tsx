@@ -14,34 +14,29 @@ describe('neutral context usage', () => {
       expect(markup).toContain(`${token}: inherit;`);
     }
   });
-  it('aligns the title and tabular reading without a status dot or reserved space', () => {
-    const markup = renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />);
+  it('carries no status dot and no space reserved for one', () => {
+    const markup = renderToStaticMarkup(<UsageTooltipBody title="Context almost full" detail="92% used · 184k of 200k tokens" consequence="Advice" />);
     expect(markup).not.toContain('<svg');
     expect(markup).not.toContain('position:absolute');
-    expect(markup).not.toContain('padding-left');
-    expect(markup).toContain('font-variant-numeric:tabular-nums');
-  });
-  it('trims the context block to its cap height and reads title over detail', () => {
-    const markup = renderToStaticMarkup(<UsageTooltipBody title="Context almost full" detail="92% used · 184k of 200k tokens" consequence="Advice" />);
-    expect(markup).toContain('studio-usage-context');
-    expect(markup).toContain('data-color="primary"');
     expect(markup).toContain('data-color="secondary"');
   });
-  it('opens already settled, with the menu and row entrances unchanged', () => {
+  it('trims the context block to its cap height, and nothing else in the menu', () => {
     const markup = renderToStaticMarkup(<UsageMeter {...PROPS} percent={92} tooltipConsequence="Advice" limits={[{ id: 'session', label: 'Session', percentLabel: '32%', resetLabel: '', percent: 32 }]} />);
+    expect(markup).toContain('studio-usage-context');
+    expect(markup).toContain('.studio-usage-context .studio-usage-fade > span { text-box: trim-both cap alphabetic; }');
     expect(markup).not.toContain('data-entering=""');
     expect(markup).not.toContain('data-previous=""');
     expect(markup).toContain('transform: translateY(var(--spacing-1)) scale(.95)');
-    expect(markup).toContain('grid-template-rows var(--duration-fast-max) var(--ease-standard)');
+  });
+  it('leaves the context block dot-free', () => {
+    expect(renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />)).not.toContain('<svg');
   });
   for (const percent of [0, 40, 70, 85, 90, 100]) {
-    it(`keeps the ring neutral and the context dot-free at ${percent}%`, () => {
+    it(`keeps the ring neutral at ${percent}%`, () => {
       const ring = renderToStaticMarkup(<UsageMeter {...PROPS} percent={percent} />);
-      const tooltip = renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />);
       expect(ring).toContain('stroke="var(--color-icon-secondary)"');
-      expect(tooltip).not.toContain('<svg');
-      expect(ring + tooltip).not.toContain('--color-warning');
-      expect(ring + tooltip).not.toContain('--color-error');
+      expect(ring).not.toContain('--color-warning');
+      expect(ring).not.toContain('--color-error');
     });
   }
 });

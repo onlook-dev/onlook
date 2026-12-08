@@ -52,9 +52,8 @@ const MOTION = `
   transition: transform var(--duration-fast-max) var(--ease-standard);
 }
 .studio-usage-ring { transition: stroke-dashoffset var(--duration-fast-max) var(--ease-standard); }
-.studio-usage-context .studio-usage-fade > span,
-.studio-usage-advice { text-box: trim-both cap alphabetic; }
-.studio-usage-advice-row > div { overflow: clip; overflow-clip-margin: var(--spacing-1); }
+.studio-usage-context .studio-usage-fade > span { text-box: trim-both cap alphabetic; }
+.studio-usage-expand.studio-usage-advice > div { overflow: clip; overflow-clip-margin: 3px; }
 .studio-usage-fade { display: grid; position: relative; }
 .studio-usage-fade > span { grid-area: 1 / 1; }
 .studio-usage-fade [data-previous] { position: absolute; inset: 0; pointer-events: none; }
@@ -182,14 +181,14 @@ export function UsageTooltipBody({
       <Text type="body" weight="medium">
         <UsageFade>{title}</UsageFade>
       </Text>
-      <div style={{ fontVariantNumeric: 'tabular-nums' }}>
-        <Text type="supporting" color="secondary">
+      <div>
+        <Text type="supporting" color="secondary" hasTabularNumbers>
           <UsageFade>{detail}</UsageFade>
         </Text>
-        <div className="studio-usage-expand studio-usage-advice-row" data-empty={consequence === undefined ? '' : undefined} aria-hidden={consequence === undefined}>
+        <div className="studio-usage-expand studio-usage-advice" data-empty={consequence === undefined ? '' : undefined} aria-hidden={consequence === undefined}>
           <div>
             <div style={{ paddingTop: 'var(--spacing-3)' }}>
-              <Text className="studio-usage-advice" type="supporting" color="secondary" style={{ display: 'block' }}>{consequence}</Text>
+              <Text type="supporting" color="secondary" hasCapsize>{consequence}</Text>
             </div>
           </div>
         </div>
@@ -206,7 +205,7 @@ function LimitRow({ limit }: { limit: UsageLimit }): React.JSX.Element {
           <Text type="body" style={{ flex: 1, minWidth: 0 }}>
             {limit.label}
           </Text>
-          <Text type="supporting" color="secondary" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
+          <Text type="supporting" color="secondary" hasTabularNumbers style={{ flexShrink: 0 }}>
             <UsageFade>{limit.percentLabel}</UsageFade>
           </Text>
         </HStack>
@@ -286,7 +285,7 @@ export function UsageMeter({
     <>
       <style href="studio-usage-motion" precedence="default">{MOTION}</style>
       <Popover
-        content={body('pinned', usageSeverity(percent) === 'calm' ? contextTitle : tooltipTitle, contextDetail)}
+        content={body('pinned', tooltipConsequence === undefined ? contextTitle : tooltipTitle, contextDetail)}
         placement="above"
         alignment="end"
         isOpen={isOpen}
