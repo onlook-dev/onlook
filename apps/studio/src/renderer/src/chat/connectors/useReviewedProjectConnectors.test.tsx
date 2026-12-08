@@ -65,9 +65,17 @@ describe('reviewed project connector memory', () => {
     expect(observe(approved, inventory({ id: 'project-tools', name: 'External tools', state: 'connected' })).definitions.size).toBe(0);
   });
 
-  it('clears remembered definitions when no inventory remains', () => {
+  it('retains display memory through a runtime inventory reset without carrying it to another workspace', () => {
     const approved = observe(initial(), inventory(projectServer(true)));
-    for (const missing of [undefined, inventory(), { servers: [], unavailable: true }]) {
+    const off = observe(approved, inventory(projectServer(false)));
+    expect(observe(off, undefined)).toBe(off);
+    expect(observe(observe(off, undefined), inventory(projectServer(false)))).toBe(off);
+    expect(observe(off, undefined, 'workspace-b').definitions.size).toBe(0);
+  });
+
+  it('clears remembered definitions when a known inventory no longer contains them', () => {
+    const approved = observe(initial(), inventory(projectServer(true)));
+    for (const missing of [inventory(), { servers: [], unavailable: true }]) {
       const cleared = observe(approved, missing);
       expect(cleared.definitions.size).toBe(0);
       expect(observe(cleared, inventory(projectServer(false))).definitions.size).toBe(0);
@@ -81,7 +89,7 @@ describe('useReviewedProjectConnectors', () => {
     const root = createRoot(container);
     const approved = inventory(projectServer(true));
     const off = inventory(projectServer(false));
-    function Surface({ value, menuOpen = true }: { value: ConnectorInventory; menuOpen?: boolean }): React.JSX.Element {
+    function Surface({ value, menuOpen = true }: { value: ConnectorInventory | undefined; menuOpen?: boolean }): React.JSX.Element {
       const reviewed = useReviewedProjectConnectors('workspace-a', value);
       return <div>{menuOpen ? JSON.stringify([...(reviewed ?? [])]) : 'closed'}</div>;
     }
@@ -93,6 +101,7 @@ describe('useReviewedProjectConnectors', () => {
       await act(async () => root.render(<Surface value={approved} menuOpen={false} />));
       expect(container.textContent).toBe('closed');
       await act(async () => root.render(<Surface value={off} menuOpen={false} />));
+      await act(async () => root.render(<Surface value={undefined} menuOpen={false} />));
       await act(async () => root.render(<Surface value={off} />));
       expect(container.textContent).toBe('[["project-tools","definition-a"]]');
     } finally {
@@ -124,7 +133,7 @@ describe('useReviewedProjectConnectors', () => {
       expect(container.textContent).toBe('[]');
       await act(async () => root.render(<Surface value={inventory(projectServer(false))} />));
       expect(container.textContent).toBe('[]');
-      for (const missing of [inventory(), undefined]) {
+      for (const missing of [inventory(), { servers: [], unavailable: true }]) {
         await act(async () => root.render(<Surface value={inventory(projectServer(true))} />));
         expect(container.textContent).toBe('[["project-tools","definition-a"]]');
         await act(async () => root.render(<Surface value={missing} />));

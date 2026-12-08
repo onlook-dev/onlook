@@ -5,6 +5,7 @@ interface ReviewedProjects { scope: string; definitions: ReadonlyMap<string, str
 interface InventoryEvent { scope: string; inventory?: ConnectorInventory }
 
 export function reviewedProjectConnectors(previous: ReviewedProjects, { scope, inventory }: InventoryEvent): ReviewedProjects {
+  if (previous.scope === scope && inventory === undefined) return previous;
   const definitions = new Map<string, string>();
   for (const server of inventory?.servers ?? []) {
     if (server.project && (server.project.enabled || (previous.scope === scope && previous.definitions.get(server.id) === server.project.fingerprint))) definitions.set(server.id, server.project.fingerprint);
