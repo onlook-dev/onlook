@@ -1,11 +1,10 @@
-export type UsageTransition<Value = string> = {
+export type UsageTransition = {
   nextOwner: number;
-  current: Value;
-} & ({ phase: 'settled' } | { phase: 'changing'; owner: number; previous: Value });
+  current: string;
+} & ({ phase: 'settled' } | { phase: 'changing'; owner: number; previous: string });
 
-export type UsageTransitionEvent<Value = string> =
-  | { type: 'replace'; value: Value; reduced: boolean }
-  | { type: 'revise'; value: Value }
+export type UsageTransitionEvent =
+  | { type: 'replace'; value: string; reduced: boolean }
   | { type: 'finish'; owner: number }
   | { type: 'cancel' };
 
@@ -19,8 +18,7 @@ export function usageSurface(state: UsageSurface, event: UsageSurfaceEvent): Usa
   return event === 'hover-open' ? 'hover' : 'closed';
 }
 
-export function usageTransition<Value>(state: UsageTransition<Value>, event: UsageTransitionEvent<Value>): UsageTransition<Value> {
-  if (event.type === 'revise') return { ...state, current: event.value };
+export function usageTransition(state: UsageTransition, event: UsageTransitionEvent): UsageTransition {
   if (event.type === 'replace') {
     if (event.value === state.current) return event.reduced ? usageTransition(state, { type: 'cancel' }) : state;
     const next = { current: event.value, nextOwner: state.nextOwner + 1 };

@@ -221,7 +221,7 @@ const CATEGORIES: Category[] = [
           render: () => <PanelStory id={id} percent={percent} count={count} />,
         };
       })),
-      ...[40, 78, 92].flatMap((percent) => [0, 1, 4].flatMap((count) => [false, true].map((advice) => {
+      ...[40, 78, 92].flatMap((percent) => [0, 4].flatMap((count) => [false, true].map((advice) => {
         const id = `usage-balance-${percent}-${count}-${advice ? 'advice' : 'quiet'}`;
         return {
           id,

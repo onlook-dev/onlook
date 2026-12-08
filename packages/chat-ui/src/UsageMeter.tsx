@@ -18,19 +18,32 @@ const MOTION = `
   --radius-container: inherit;
   max-width: none;
   animation: none;
-  transition: none;
+  opacity: 0;
+  transform: translateY(var(--spacing-1)) scale(.95);
+  transform-origin: bottom right;
+  transition: opacity var(--duration-fast-max) var(--ease-standard),
+    transform var(--duration-fast-max) var(--ease-standard),
+    display var(--duration-fast-max) allow-discrete,
+    overlay var(--duration-fast-max) allow-discrete;
+}
+[popover]:has([data-usage-surface]):popover-open { opacity: 1; transform: none; }
+@starting-style {
+  [popover]:has([data-usage-surface]):popover-open {
+    opacity: 0; transform: translateY(var(--spacing-1)) scale(.95);
+  }
 }
 [popover]:has([data-usage-surface]) > div { padding: 0; }
 .studio-usage-expand {
   display: grid;
   grid-template-rows: 1fr;
   opacity: 1;
-  transition: grid-template-rows var(--duration-medium-min) var(--ease-standard),
+  transition: grid-template-rows var(--duration-fast-max) var(--ease-standard),
     opacity var(--duration-fast-max) var(--ease-standard),
-    visibility var(--duration-medium-min) allow-discrete;
+    visibility var(--duration-fast-max) allow-discrete;
 }
 .studio-usage-expand[data-empty] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
 .studio-usage-expand > div { min-height: 0; overflow: hidden; }
+@starting-style { .studio-usage-row { grid-template-rows: 0fr; opacity: 0; } }
 .studio-usage-row + .studio-usage-row > div > div { padding-top: var(--spacing-4); }
 .studio-usage-bar [role="progressbar"] > div {
   width: 100% !important;
@@ -41,6 +54,7 @@ const MOTION = `
 .studio-usage-ring { transition: stroke-dashoffset var(--duration-fast-max) var(--ease-standard); }
 .studio-usage-context .studio-usage-fade > span,
 .studio-usage-advice { text-box: trim-both cap alphabetic; }
+.studio-usage-advice-row > div { overflow: clip; overflow-clip-margin: var(--spacing-1); }
 .studio-usage-fade { display: grid; position: relative; }
 .studio-usage-fade > span { grid-area: 1 / 1; }
 .studio-usage-fade [data-previous] { position: absolute; inset: 0; pointer-events: none; }
@@ -164,7 +178,7 @@ export function UsageTooltipBody({
   consequence?: string;
 }): React.JSX.Element {
   return (
-    <VStack className="studio-usage-context" gap={1} style={{ textAlign: 'left', width: '100%', alignItems: 'stretch' }}>
+    <VStack className="studio-usage-context" gap={2} style={{ textAlign: 'left', width: '100%', alignItems: 'stretch' }}>
       <Text type="body" weight="medium">
         <UsageFade>{title}</UsageFade>
       </Text>
@@ -172,10 +186,10 @@ export function UsageTooltipBody({
         <Text type="supporting" color="secondary">
           <UsageFade>{detail}</UsageFade>
         </Text>
-        <div className="studio-usage-expand" data-empty={consequence === undefined ? '' : undefined} aria-hidden={consequence === undefined}>
+        <div className="studio-usage-expand studio-usage-advice-row" data-empty={consequence === undefined ? '' : undefined} aria-hidden={consequence === undefined}>
           <div>
-            <div style={{ paddingTop: 'var(--spacing-2)', opacity: 0.7 }}>
-              <Text className="studio-usage-advice" type="supporting" color="inherit" style={{ display: 'block' }}>{consequence}</Text>
+            <div style={{ paddingTop: 'var(--spacing-3)' }}>
+              <Text className="studio-usage-advice" type="supporting" color="secondary" style={{ display: 'block' }}>{consequence}</Text>
             </div>
           </div>
         </div>
@@ -211,43 +225,13 @@ function LimitRow({ limit }: { limit: UsageLimit }): React.JSX.Element {
   );
 }
 
-function enterUsageRow(node: HTMLDivElement | null): void {
-  if (node === null) return;
-  node.dataset.empty = '';
-  node.getBoundingClientRect();
-  delete node.dataset.empty;
-}
-
 function UsageLimits({ title, limits }: { title: string; limits: UsageLimit[] }): React.JSX.Element {
-  const animate = useContext(UsageMotion);
-  const [state, setState] = useState<UsageTransition<UsageLimit[]>>({ phase: 'settled', nextOwner: 1, current: limits });
-  if (JSON.stringify(limits) !== JSON.stringify(state.current) || (!animate && state.phase === 'changing')) {
-    const sameRows = limits.length === state.current.length && limits.every((limit) => state.current.some((current) => current.id === limit.id));
-    const next = usageTransition(state, sameRows && animate ? { type: 'revise', value: limits } : { type: 'replace', value: limits, reduced: !animate });
-    if (next.phase === 'changing' && state.phase === 'changing') {
-      next.previous = [...new Map([...state.previous, ...state.current].map((limit) => [limit.id, limit])).values()];
-    }
-    setState(next);
-  }
-  const held = new Map((state.phase === 'changing' ? state.previous : []).map((limit) => [limit.id, limit]));
-  for (const limit of limits) held.set(limit.id, limit);
   return (
     <VStack gap={2} style={{ width: '100%' }}>
       <Text type="supporting" color="inherit">{title}</Text>
       <div style={{ width: '100%' }}>
-        {[...held.values()].map((limit) => (
-          <div
-            key={limit.id}
-            className="studio-usage-expand studio-usage-row"
-            data-empty={limits.some((current) => current.id === limit.id) ? undefined : ''}
-            aria-hidden={!limits.some((current) => current.id === limit.id)}
-            ref={state.phase === 'changing' && !state.previous.some((previous) => previous.id === limit.id) ? enterUsageRow : undefined}
-            onTransitionEnd={state.phase === 'changing' ? (event) => {
-              if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows') {
-                setState((current) => usageTransition(current, { type: 'finish', owner: state.owner }));
-              }
-            } : undefined}
-          >
+        {limits.map((limit) => (
+          <div key={limit.id} className="studio-usage-expand studio-usage-row">
             <div><LimitRow limit={limit} /></div>
           </div>
         ))}

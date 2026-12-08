@@ -21,14 +21,18 @@ describe('neutral context usage', () => {
     expect(markup).not.toContain('padding-left');
     expect(markup).toContain('font-variant-numeric:tabular-nums');
   });
-  it('renders initial content without entry markers or popover entrance effects', () => {
+  it('trims the context block to its cap height and reads title over detail', () => {
+    const markup = renderToStaticMarkup(<UsageTooltipBody title="Context almost full" detail="92% used · 184k of 200k tokens" consequence="Advice" />);
+    expect(markup).toContain('studio-usage-context');
+    expect(markup).toContain('data-color="primary"');
+    expect(markup).toContain('data-color="secondary"');
+  });
+  it('opens already settled, with the menu and row entrances unchanged', () => {
     const markup = renderToStaticMarkup(<UsageMeter {...PROPS} percent={92} tooltipConsequence="Advice" limits={[{ id: 'session', label: 'Session', percentLabel: '32%', resetLabel: '', percent: 32 }]} />);
-    expect(markup).not.toContain('data-entering="');
-    expect(markup).not.toContain('data-previous="');
-    expect(markup).not.toContain('@starting-style');
-    expect(markup).not.toContain('scale(.95)');
-    expect(markup).toContain('grid-template-rows var(--duration-medium-min) var(--ease-standard)');
-    expect(markup).toContain('opacity var(--duration-fast-max) var(--ease-standard)');
+    expect(markup).not.toContain('data-entering=""');
+    expect(markup).not.toContain('data-previous=""');
+    expect(markup).toContain('transform: translateY(var(--spacing-1)) scale(.95)');
+    expect(markup).toContain('grid-template-rows var(--duration-fast-max) var(--ease-standard)');
   });
   for (const percent of [0, 40, 70, 85, 90, 100]) {
     it(`keeps the ring neutral and the context dot-free at ${percent}%`, () => {

@@ -28,10 +28,6 @@ describe('usage text transitions', () => {
     expect(usageTransition(interrupted, { type: 'finish', owner: 1 })).toBe(interrupted);
     expect(usageTransition(interrupted, { type: 'finish', owner: 2 })).toEqual({ phase: 'settled', current: '92%', nextOwner: 3 });
   });
-  it('revises row values without replacing the active size transition owner', () => {
-    const state = usageTransition({ phase: 'settled', current: ['session'], nextOwner: 1 } as UsageTransition<string[]>, { type: 'replace', value: ['session', 'weekly'], reduced: false });
-    expect(usageTransition(state, { type: 'revise', value: ['session', 'weekly-updated'] })).toEqual({ ...state, current: ['session', 'weekly-updated'] });
-  });
   it('ignores completion after cancellation and in the settled phase', () => {
     expect(usageTransition(settled, { type: 'finish', owner: 1 })).toBe(settled);
     const cancelled = usageTransition(changing, { type: 'cancel' });
