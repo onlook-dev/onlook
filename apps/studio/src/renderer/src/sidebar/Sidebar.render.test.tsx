@@ -34,6 +34,7 @@ it('shows the renamed branch before reopening and keeps it after reopening', () 
       workspacePath: workspace.workspacePath,
       name: 'Garden',
       editableName: 'Garden',
+      displayName: 'Garden',
       branchName: 'fixture/garden',
       repoIdentity: 'fixture',
       lastOpenedAt: '',
@@ -78,7 +79,7 @@ it('renders a restored blank project without a saved branch name', () => {
   delete (workspace as Partial<WorkspaceCreated>).branchName;
   useWorkspaceStore.getInitialState().workspace = workspace;
   const markup = renderToStaticMarkup(<Sidebar />);
-  expect(markup).toContain('teal-skylark');
+  expect(markup).toContain(t('sidebar.projectTitle.untitled'));
   expect(markup).toContain('sidebar-project-title');
   expect(markup).not.toContain('data-testid="sidebar-project-branch"');
   workspace.branchName = 'fixture/teal-skylark';

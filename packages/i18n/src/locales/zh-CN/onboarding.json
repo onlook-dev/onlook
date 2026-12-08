@@ -216,7 +216,7 @@
   "onboarding.agentApps.other": "其他智能体",
   "onboarding.agentApps.copyPrompt": "拷贝提示词",
   "onboarding.agentApps.copied": "已拷贝",
-  "onboarding.agentApps.other.prompt": "请把这台 Mac 上打开的设计应用 Onlook 以 onlook 为名添加到你的 MCP 服务器中。它的地址在 {path} 里：HTTP 服务器用其中的 tokenUrl，如果你只能以命令方式启动服务器，就用其中的 stdio 条目。然后使用 Onlook 的工具。",
+  "onboarding.agentApps.other.prompt": "请把这台 Mac 上打开的设计应用 Onlook 以 onlook 为名添加到你的 MCP 服务器中。先读取 {path}。如果文件不存在或无法读取，请停止，不要更改任何设置。HTTP 客户端请使用 tokenUrl。对于 Claude Desktop 或只能以命令方式启动服务器的客户端，仅当 stdio 是一个包含非空字符串 command 和仅含字符串的 args 数组的对象时，才使用它。如果 stdio 缺失、为 null 或无效，请停止，不要更改任何设置，并请用户退出并重新打开 Onlook，然后重试。不要写入 null 条目、另建桥接程序或把 tokenUrl 拷贝到命令中。配置成功后，再使用 Onlook 的工具。",
   "onboarding.tryIt.waiting": "问问你的智能体是否已连接 Onlook",
   "onboarding.tryIt.example": "Onlook 连上了吗？",
   "onboarding.tryIt.done": "{app} 已连接",
