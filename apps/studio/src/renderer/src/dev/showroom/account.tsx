@@ -93,7 +93,7 @@ export function accountGallery(): Gallery {
   const stills: Still[] = [
     { id: 'connected', title: 'Star card up — the account under it', state: connected, hasCard: true },
     { id: 'card-dismissed', title: 'Star card dismissed — the account keeps its place', state: connected },
-    { id: 'connecting', title: 'Reconnecting — amber dot', state: { ...connected, connection: 'connecting' }, hasCard: true },
+    { id: 'connecting', title: 'Connecting — no connection warning', state: { ...connected, connection: 'connecting', me: null }, hasCard: true },
     { id: 'offline', title: 'Can’t reach Onlook — amber dot', state: { ...connected, connection: 'offline' }, hasCard: true },
     { id: 'cold-offline', title: 'Cold offline launch — no server answer yet', state: { ...connected, connection: 'offline', me: null } },
     { id: 'signed-out', title: 'Signed out', state: signedOut, hasCard: true },
@@ -103,6 +103,7 @@ export function accountGallery(): Gallery {
     { id: 'no-role', title: 'No role — no badge', state: { ...connected, me: { ...connectedMe, orgId: null, role: null } } },
     { id: 'long', title: 'Long name and email', state: { ...connected, profile: longProfile, me: longMe } },
     { id: 'menu-open', title: 'Menu open', state: connected, hasCard: true, open: true },
+    { id: 'menu-open-connecting', title: 'Menu open during launch', state: { ...connected, connection: 'connecting', me: null }, open: true },
     { id: 'menu-open-offline', title: 'Menu open while offline', state: { ...connected, connection: 'offline' }, open: true },
     { id: 'menu-open-no-name', title: 'Menu open with no name — the email is the only line', state: noName, open: true },
     { id: 'menu-open-long', title: 'Menu open with long values', state: { ...connected, profile: longProfile, me: longMe }, open: true },
@@ -122,7 +123,7 @@ export function accountGallery(): Gallery {
     { id: 'rail-menu-open', title: 'Editor rail — menu open', state: connected, variant: 'icon', open: true },
   ];
   const byId = new Map(stills.map((still) => [still.id, still]));
-  const openIds = ['menu-open', 'menu-open-offline', 'menu-open-no-name', 'menu-open-long', 'menu-open-refused', 'rail-menu-open'];
+  const openIds = ['menu-open', 'menu-open-connecting', 'menu-open-offline', 'menu-open-no-name', 'menu-open-long', 'menu-open-refused', 'rail-menu-open'];
   const pick = (ids: readonly string[]): Story[] => ids.map((id) => story(byId.get(id)!));
   return {
     id: 'account', title: 'Onlook account', subtitle: 'The Projects sidebar’s footer row, and the same account as one avatar in the editor rail.',
