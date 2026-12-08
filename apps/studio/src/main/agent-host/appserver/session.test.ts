@@ -1,10 +1,11 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import * as fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { foldSessionState } from '@studio/events';
+import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from '../written-paths.js';
 import type { AgentConnection, ElementEvidence, PromptOrigin, StudioEvent } from '@studio/events';
 import type { BackendState } from '../backend.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
@@ -2380,7 +2381,7 @@ describe('AppServerSession — destructive project file deletion approval', () =
     await until(() => wire.answered.length === 1);
     expect(wire.answered).toMatchObject([{ result: { success: false } }]);
     expect(JSON.stringify(wire.answered)).toContain('notDeleted');
-    expect(JSON.stringify(wire.answered)).toContain('The file no longer exists.');
+    expect(JSON.stringify(wire.answered)).toContain('The file does not exist.');
     expect(JSON.stringify(wire.answered)).not.toContain('ENOENT');
     expect(JSON.stringify(wire.answered)).not.toContain(cwd);
     expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
@@ -2389,9 +2390,15 @@ describe('AppServerSession — destructive project file deletion approval', () =
   test('keeps successful per-file deletions in the event projection after an unlink fails', async () => {
     const { cwd, ask, emitted, wire, session } = await batch();
     const paths = ['src/first.ts', 'src/second.ts', 'src/later.ts'];
-    const item = { id: 'delete_3556', type: 'dynamicToolCall', tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { paths } };
+    symlinkSync(join(cwd, 'src'), join(cwd, 'inside'), 'dir');
+    const input = { paths: ['inside/first.ts', 'inside/second.ts', 'inside/later.ts'] };
+    const item = { id: 'delete_3556', type: 'dynamicToolCall', tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: input };
     wire.frame({ method: 'item/started', params: { threadId: 'thread-1', turnId: 'turn-1', item } });
-    await ask(3556, { paths });
+    await ask(3556, input);
+    expect(permissionRequested(emitted).deletePaths).toEqual(paths);
+    expect(foldSessionState(emitted).touchedFiles.map((file) => file.path)).toEqual(paths);
+    const notices: string[] = [];
+    setWrittenPathsSink((_cwd, written) => notices.push(...written));
     const unlink = fs.unlinkSync;
     const failure = jest.spyOn(fs, 'unlinkSync').mockImplementation((path) => {
       if (String(path).endsWith(join('src', 'second.ts'))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
@@ -2400,16 +2407,18 @@ describe('AppServerSession — destructive project file deletion approval', () =
     try {
       session.respond(permissionRequested(emitted).requestId, 'allow_once');
       await until(() => wire.answered.length === 1);
+      const result = wire.answered[0]!.result as { success: boolean; contentItems: unknown[] };
+      expect(result.success).toBe(false);
+      wire.frame({ method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: { ...item, ...result, status: 'failed' } } });
+      expect(foldSessionState(emitted).touchedFiles.map(({ path, status }) => ({ path, status }))).toEqual([
+        { path: 'src/first.ts', status: 'deleted' }, { path: 'src/second.ts', status: 'failed' }, { path: 'src/later.ts', status: 'deleted' },
+      ]);
+      expect(notices).toEqual(['src/first.ts', 'src/later.ts']);
+      expect(paths.map((path) => existsSync(join(cwd, path)))).toEqual([false, true, false]);
     } finally {
       failure.mockRestore();
+      resetWrittenPathsSinkForTests();
     }
-    const result = wire.answered[0]!.result as { success: boolean; contentItems: unknown[] };
-    expect(result.success).toBe(false);
-    wire.frame({ method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: { ...item, ...result, status: 'failed' } } });
-    expect(foldSessionState(emitted).touchedFiles.map(({ path, status }) => ({ path, status }))).toEqual([
-      { path: 'src/first.ts', status: 'deleted' }, { path: 'src/second.ts', status: 'failed' }, { path: 'src/later.ts', status: 'deleted' },
-    ]);
-    expect(paths.map((path) => existsSync(join(cwd, path)))).toEqual([false, true, false]);
   });
 
   for (const decision of ['allow_once', 'reject_once'] as const) {

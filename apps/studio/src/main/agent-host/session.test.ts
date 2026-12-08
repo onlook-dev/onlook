@@ -2,9 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest 
 import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
 import type { McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
 import { foldSessionState } from '@studio/events';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, rmSync, symlinkSync } from 'node:fs';
+import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { deleteProjectFiles } from './delete-project-file.js';
+import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from './written-paths.js';
 import type { AgentConnection, PermissionMode, StudioEvent } from '@studio/events';
 import type { BackendState } from './backend.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, DISPOSE_SESSION_LIMIT_MS } from './close-limits.js';
@@ -674,6 +676,43 @@ async function connectStudioServer(server: McpSdkServerConfigWithInstance) {
 }
 
 describe('Claude session project file deletion', () => {
+  it('uses approved canonical paths for aliased batch rows, outcomes and notices', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/a.ts': 'a', 'src/b.ts': 'b', 'src/c.ts': 'c' } });
+    symlinkSync(join(cwd, 'src'), join(cwd, 'inside'), 'dir');
+    const { sdk, session, emitted } = openLiveTurn({ cwd, onDeleteProjectFile: (paths, signal) => deleteProjectFiles(cwd, paths, signal) });
+    const input = { paths: ['inside/a.ts', 'inside/b.ts', 'inside/c.ts'] };
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+    const notices: string[] = [];
+    setWrittenPathsSink((_cwd, written) => notices.push(...written));
+    const unlink = fs.unlinkSync;
+    const failure = jest.spyOn(fs, 'unlinkSync').mockImplementation((path) => {
+      if (String(path).endsWith(join('src', 'b.ts'))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      unlink(path);
+    });
+    try {
+      await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: input, tool_use_id: 'alias-delete' });
+      const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, { signal: new AbortController().signal, toolUseID: 'alias-delete', requestId: 'alias-request' });
+      const permission = ofType(emitted, 'permission.requested')[0]!;
+      expect(permission.deletePaths).toEqual(paths);
+      expect(foldSessionState(emitted).touchedFiles.map((file) => file.path)).toEqual(paths);
+      session.respond(permission.requestId, 'allow');
+      const approved = await answer;
+      if (approved?.behavior !== 'allow') throw new Error('approval refused');
+      const request = await connectStudioServer(sdk.studioServer);
+      const result = await request('tools/call', { name: 'delete_project_file', arguments: approved.updatedInput });
+      sdk.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'alias-delete', content: result['content'], is_error: true }] }, parent_tool_use_id: null, session_id: 'sdk-1', uuid: 'alias-result' });
+      await drain();
+      expect(foldSessionState(emitted).touchedFiles.map(({ path, status }) => ({ path, status }))).toEqual([
+        { path: 'src/a.ts', status: 'deleted' }, { path: 'src/b.ts', status: 'failed' }, { path: 'src/c.ts', status: 'deleted' },
+      ]);
+      expect(notices).toEqual(['src/a.ts', 'src/c.ts']);
+      expect(paths.map((path) => existsSync(join(cwd, path)))).toEqual([false, true, false]);
+    } finally {
+      failure.mockRestore();
+      resetWrittenPathsSinkForTests();
+    }
+  });
+
   it('preserves single-file hook and remembered-grant behavior for either input spelling', async () => {
     const cwd = makeDirWithFiles({ files: { 'src/only.ts': 'only' } });
     for (const permissionMode of ['default', 'acceptEdits', 'auto', 'plan'] as const) {
@@ -710,7 +749,7 @@ describe('Claude session project file deletion', () => {
     const result = await request('tools/call', { name: 'delete_project_file', arguments: approved.updatedInput });
     expect(result).toMatchObject({ isError: true });
     const text = JSON.stringify(result);
-    expect(text).toContain('The file no longer exists.');
+    expect(text).toContain('The file does not exist.');
     expect(text).not.toContain('ENOENT');
     expect(text).not.toContain(cwd);
     expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);

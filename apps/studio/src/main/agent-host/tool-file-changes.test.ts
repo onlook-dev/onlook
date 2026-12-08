@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'bun:test';
+import { afterEach, describe, expect, it } from 'bun:test';
+import { cleanupTempFixtures, makeDirWithFiles } from '@studio/fixtures';
 import { toolFileChanges } from './tool-file-changes.js';
 import { DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME } from './tool-names.js';
+
+afterEach(cleanupTempFixtures);
 
 describe('structured tool file changes', () => {
   it('excludes unchanged context in replacement blocks and matches unified patch counts', () => {
@@ -62,14 +65,15 @@ describe('structured tool file changes', () => {
       .toEqual([{ path: 'new.ts', operation: 'create' }]);
   });
   it('recognizes only the owned deletion tool, not similarly named external tools', () => {
+    const cwd = makeDirWithFiles({ files: { 'src/first.ts': 'first', 'src/second.ts': 'second', 'src/old.ts': 'old' } });
     const paths = ['src/first.ts', 'src/second.ts'];
-    for (const name of [DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME]) expect(toolFileChanges(name, { paths }, '/work')).toEqual(paths.map((path) => ({ path, operation: 'delete' })));
-    expect(toolFileChanges('dynamicToolCall', { tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { paths } }, '/work')).toHaveLength(2);
-    expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL, { path: 'src/old.ts' }, '/work')).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
-    expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL_NAME, { path: 'src/old.ts' }, '/work')).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
-    expect(toolFileChanges('dynamicToolCall', { tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/old.ts' } }, '/work')).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
-    expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL, { path: '../outside.ts' }, '/work')).toEqual([]);
-    expect(toolFileChanges('mcp__external__delete_project_file', { path: 'src/old.ts' }, '/work')).toEqual([]);
+    for (const name of [DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME]) expect(toolFileChanges(name, { paths }, cwd)).toEqual(paths.map((path) => ({ path, operation: 'delete' })));
+    expect(toolFileChanges('dynamicToolCall', { tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { paths } }, cwd)).toHaveLength(2);
+    expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL, { path: 'src/old.ts' }, cwd)).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
+    expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL_NAME, { path: 'src/old.ts' }, cwd)).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
+    expect(toolFileChanges('dynamicToolCall', { tool: DELETE_PROJECT_FILE_TOOL_NAME, arguments: { path: 'src/old.ts' } }, cwd)).toEqual([{ path: 'src/old.ts', operation: 'delete' }]);
+    expect(toolFileChanges(DELETE_PROJECT_FILE_TOOL, { path: '../outside.ts' }, cwd)).toEqual([]);
+    expect(toolFileChanges('mcp__external__delete_project_file', { path: 'src/old.ts' }, cwd)).toEqual([]);
   });
   it('retains each Codex operation in a mixed batch, including move destinations', () => {
     expect(toolFileChanges('fileChange', { changes: [

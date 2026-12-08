@@ -22,7 +22,6 @@ export function inWorktree(raw: unknown, worktree: string): string | null {
 }
 
 export function writtenPath(name: string, input: unknown, worktree: string): string | null {
-  if (name === DELETE_PROJECT_FILE_TOOL || name === DELETE_PROJECT_FILE_TOOL_NAME) return inWorktree(deleteProjectFilePaths(input).paths?.[0], worktree);
   if (!WRITERS.has(name)) return null;
   const record = input as Record<string, unknown> | null;
   return inWorktree(record?.[name === 'NotebookEdit' ? 'notebook_path' : 'file_path'], worktree);

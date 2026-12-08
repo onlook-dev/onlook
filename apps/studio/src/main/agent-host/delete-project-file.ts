@@ -25,7 +25,12 @@ export function validateDeleteProjectFiles(worktree: string, input: unknown): { 
     const paths: string[] = [];
     const resolved = new Set<string>();
     for (const path of parsed.paths) {
-      const checked = projectFileToDelete(worktree, path);
+      let checked: ReturnType<typeof projectFileToDelete>;
+      try {
+        checked = projectFileToDelete(worktree, path);
+      } catch (error) {
+        return { ok: false, reason: `${path}: ${deleteFailureReason(error)}` };
+      }
       if (!checked.ok) return { ok: false, reason: `${path}: ${checked.reason}` };
       if (resolved.has(checked.path)) return { ok: false, reason: `${path}: Each file must appear only once, including aliases.` };
       resolved.add(checked.path);
@@ -48,7 +53,7 @@ function projectFileToDelete(worktree: string, path: string): { ok: true; path: 
 
 function deleteFailureReason(error: unknown): string {
   const code = (error as { code?: string } | null)?.code;
-  if (code === 'ENOENT') return 'The file no longer exists.';
+  if (code === 'ENOENT') return 'The file does not exist.';
   if (code === 'EACCES' || code === 'EPERM') return 'Permission to delete the file was denied.';
   return 'The file could not be deleted.';
 }
@@ -68,9 +73,9 @@ export function deleteProjectFiles(worktree: string, paths: string[], signal?: A
   }
   const deleted: string[] = [];
   const notDeleted: DeleteProjectFilesOutcome['notDeleted'] = [];
+  if (signal?.aborted) return { ok: false, deleted, notDeleted: checked.paths.map((path) => ({ path, reason: 'The deletion was stopped.' })) };
   for (const path of checked.paths) {
     try {
-      signal?.throwIfAborted();
       const result = projectFileToDelete(worktree, path);
       if (!result.ok) notDeleted.push({ path, reason: result.reason });
       else {
@@ -78,7 +83,7 @@ export function deleteProjectFiles(worktree: string, paths: string[], signal?: A
         deleted.push(path);
       }
     } catch (error) {
-      notDeleted.push({ path, reason: signal?.aborted ? 'The deletion was stopped.' : deleteFailureReason(error) });
+      notDeleted.push({ path, reason: deleteFailureReason(error) });
     }
   }
   return { ok: notDeleted.length === 0, deleted, notDeleted };

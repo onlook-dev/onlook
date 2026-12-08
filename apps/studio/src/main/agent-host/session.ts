@@ -743,14 +743,14 @@ export class AgentSession {
   ): Promise<HookAnswer> => {
     this.noteTranscript(input);
     const id = input.tool_use_id ?? toolUseID;
+    const deletion = input.tool_name === DELETE_PROJECT_FILE_TOOL ? validateDeleteProjectFiles(this.cwd, input.tool_input) : undefined;
     if (id && input.tool_name) {
-      this.log.ensureToolStart(id, input.tool_name, input.tool_input, 'in_progress', {
+      this.log.ensureToolStart(id, input.tool_name, deletion?.ok ? { paths: deletion.paths } : input.tool_input, 'in_progress', {
         source: 'hook',
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
     }
-    if (input.tool_name === DELETE_PROJECT_FILE_TOOL) {
-      const deletion = validateDeleteProjectFiles(this.cwd, input.tool_input);
+    if (deletion !== undefined) {
       if (!deletion.ok || deletion.paths.length > 1) return {
         continue: true,
         hookSpecificOutput: {

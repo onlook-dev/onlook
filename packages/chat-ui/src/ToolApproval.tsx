@@ -79,6 +79,7 @@ export function ApprovalRequest({
           {strings.destructiveClasses[permission.destructiveClass]}
         </Text>
       )}
+      {/* An empty `questions` array degrades to approve/deny, and that shape still needs its subject. */}
       {!asksQuestion(permission.questions) && (
         <ToolRow
           {...subjectRowFor(call, lines ?? { strings: strings.toolLines, nameOf: () => undefined }, strings.toolVerbs)}
@@ -87,24 +88,24 @@ export function ApprovalRequest({
         />
       )}
       {(permission.deletePaths?.length ?? 0) > 1 && (
-          <ul
-            data-testid="permission-delete-paths"
-            style={{
-              margin: 0,
-              padding: 'var(--spacing-2)',
-              listStyle: 'none',
-              maxHeight: 192,
-              overflow: 'auto',
-              whiteSpace: 'pre-wrap',
-              overflowWrap: 'anywhere',
-              fontFamily: 'var(--font-family-code)',
-              fontSize: 'var(--font-size-xs)',
-              background: 'var(--color-background-muted)',
-              borderRadius: 'var(--radius-element)',
-            }}
-          >
-            {(permission.deletePaths ?? []).map((path) => <li key={path}>{path}</li>)}
-          </ul>
+        <ul
+          data-testid="permission-delete-paths"
+          style={{
+            margin: 0,
+            padding: 'var(--spacing-2)',
+            listStyle: 'none',
+            maxHeight: 192,
+            overflow: 'auto',
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+            fontFamily: 'var(--font-family-code)',
+            fontSize: 'var(--font-size-xs)',
+            background: 'var(--color-background-muted)',
+            borderRadius: 'var(--radius-element)',
+          }}
+        >
+          {(permission.deletePaths ?? []).map((path) => <li key={path}>{path}</li>)}
+        </ul>
       )}
       {(permission.deletePaths?.length ?? 0) <= 1 && call.name.startsWith('mcp__') && permission.description && (
         <Text type="body" style={{ textWrap: 'pretty' }}>

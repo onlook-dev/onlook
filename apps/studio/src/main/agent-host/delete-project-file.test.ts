@@ -58,6 +58,13 @@ describe('confined project file deletion', () => {
     }
   });
 
+  it('names a missing batch path without claiming it existed before', () => {
+    expect(validateDeleteProjectFiles(worktree, { paths: ['src/old.ts', 'src/missing.ts'] })).toEqual({
+      ok: false, reason: 'src/missing.ts: The file does not exist.',
+    });
+    expect(existsSync(join(worktree, 'src/old.ts'))).toBe(true);
+  });
+
   it('accepts the maximum batch and refuses aliases of the same file', () => {
     const paths = Array.from({ length: 50 }, (_, index) => `src/file-${index}.ts`);
     for (const path of paths) writeFileSync(join(worktree, path), path);

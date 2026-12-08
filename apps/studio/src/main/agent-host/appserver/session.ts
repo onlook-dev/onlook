@@ -1207,16 +1207,15 @@ export class AppServerSession implements AgentBackend {
   }
 
   private onHostTool(call: HostToolCall): void {
-    // The row first: the approval card groups under the row carrying its `toolCallId` and renders nowhere without it.
-    this.log.ensureToolStart(call.callId, call.tool, call.args, 'in_progress' as ToolStatus, {
-      source: 'stream',
-    });
     const deletion = call.tool === DELETE_PROJECT_FILE_TOOL_NAME ? validateDeleteProjectFiles(this.cwd, call.args) : undefined;
     if (deletion?.ok === false) {
       this.transport?.respond(call.requestId, { success: false, contentItems: [{ type: 'inputText', text: deletion.reason }] });
       return;
     }
     if (deletion?.ok) call = { ...call, args: { paths: deletion.paths } };
+    this.log.ensureToolStart(call.callId, call.tool, call.args, 'in_progress' as ToolStatus, {
+      source: 'stream',
+    });
     const deletePaths = deletion?.ok ? deletion.paths : undefined;
     const withheld = withheldSetupTool(this.cwd, call.tool);
     if (withheld !== undefined) {
