@@ -35,6 +35,8 @@ function promptKeyForOption(option: GitDropdownOption): StringKey | undefined {
   if (option === 'merge') return 'gitStatus.prompt.merge';
   if (option === 'upload-changes') return 'gitStatus.prompt.upload-changes';
   if (option === 'download-changes') return 'gitStatus.prompt.download-changes';
+  if (option === 'resolve-conflicts') return 'gitStatus.prompt.resolve-conflicts';
+  if (option === 'fix-checks') return 'gitStatus.prompt.fix-checks';
   return undefined;
 }
 

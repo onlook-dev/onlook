@@ -72,6 +72,8 @@ export const GIT_STATUS_STRINGS: GitStatusStrings = {
   queuedTakeBack: t('gitStatus.queued.takeBack'),
   queuedHint: t('gitStatus.queued.hint'),
   option: {
+    'resolve-conflicts': t('gitStatus.label.resolve-conflicts'),
+    'fix-checks': t('gitStatus.label.fix-checks'),
     'create-pr': t('gitStatus.option.create-pr'),
     push: t('gitStatus.option.push'),
     'open-in-browser': t('gitStatus.option.open-in-browser'),

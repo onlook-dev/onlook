@@ -31,7 +31,7 @@ export interface GitStatusPillProps {
   scale?: GitPillScale;
   tooltip?: readonly string[];
   failure?: { label: string; nextStep: string };
-  publishing?: { label: string; widthLabels: readonly string[]; actions: readonly GitDropdownOption[] } & (
+  publishing?: { label: string; widthLabels: readonly string[]; actions: readonly GitDropdownOption[]; labels?: Partial<Record<GitDropdownOption, string>> } & (
     | { kind: 'ready' | 'working' }
     | { kind: 'nothing' | 'attention'; explanation: string }
     | { kind: 'open'; url: string }
@@ -303,6 +303,7 @@ function Reveal({
 function DropdownControl({
   id,
   actions,
+  labels,
   current,
   strings,
   glyphs,
@@ -312,6 +313,7 @@ function DropdownControl({
 }: {
   id: GitPillDropdownId;
   actions?: readonly GitDropdownOption[];
+  labels?: Partial<Record<GitDropdownOption, string>>;
   current?: GitDropdownOption;
   strings: GitStatusStrings;
   glyphs: GitPillGlyphs;
@@ -394,6 +396,7 @@ function DropdownControl({
       {menu.render(
         <GitStatusDropdown
           actions={actions}
+          labels={labels}
           id={id}
           current={current}
           strings={strings}
@@ -621,7 +624,7 @@ export function GitStatusPill({
               <PillText fontSize={fontSize}>{text}</PillText>
             </span>
           ))}
-          <span style={{ gridArea: '1 / 1' }}>{labelNode}</span>
+          <span style={{ gridArea: '1 / 1', display: 'inline-flex', alignItems: 'center' }}>{labelNode}</span>
         </span>
       )}
       {explanation === undefined ? null : <span id={explanationId} hidden>{explanation}</span>}
@@ -702,6 +705,7 @@ export function GitStatusPill({
           <DropdownControl
             id={revealDropdown}
             actions={publishing?.actions}
+            labels={publishing?.labels}
             current={current}
             strings={strings}
             glyphs={glyphs}

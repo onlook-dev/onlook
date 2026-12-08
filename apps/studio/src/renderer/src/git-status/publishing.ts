@@ -32,6 +32,7 @@ export type PublishingState =
 export function publishingState(enabled: boolean, row: GitSnapshotRow | undefined, action?: string, refusal?: PublishingRefusal): PublishingState {
   if (!enabled) return { kind: 'legacy' };
   const facts = row?.measurement;
+  if (row?.invalidated || (facts?.connectionMeasured !== true && facts?.connectViaBrowser)) return { kind: 'legacy' };
   if (action !== undefined && facts?.connectionMeasured === true) return { kind: 'working', action };
   if (refusal !== undefined && refusal.context === publishingContext(row)) return { kind: 'attention', message: refusal.message, action: refusal.action };
   if (facts?.connectionMeasured !== true || row?.invalidated || facts.head !== 'branch' || facts.origin !== 'github') return { kind: 'legacy' };

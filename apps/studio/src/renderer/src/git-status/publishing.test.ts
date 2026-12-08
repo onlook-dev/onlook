@@ -29,4 +29,10 @@ describe('connected publishing button', () => {
     expect(publishingState(true, row(open), undefined, refusal)).toEqual({ kind: 'open', url: open.pr!.url });
     expect(publishingRefusal({ code: 'cancelled', message: 'Cancelled' }, row(branch), 'create-pr')).toBeUndefined();
   });
+
+  it('does not place a retry in front of Connect GitHub', () => {
+    const disconnected = row(measurement({ connectViaBrowser: true, connectionMeasured: false, ghAuthed: false }));
+    const refusal = publishingRefusal({ code: 'disconnected', message: 'Connect GitHub.' }, disconnected, 'create-pr');
+    expect(publishingState(true, disconnected, undefined, refusal)).toEqual({ kind: 'legacy' });
+  });
 });

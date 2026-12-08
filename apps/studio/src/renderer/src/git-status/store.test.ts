@@ -11,7 +11,7 @@ import type {
   RendererLogLine,
   StudioEvent,
 } from '@studio/events';
-import { GIT_PILL_SHIPPED_DEFAULTS } from '@studio/events';
+import { GITHUB_PROJECT_TOOL_NAME, GIT_PILL_SHIPPED_DEFAULTS } from '@studio/events';
 import { MEASUREMENT_FIXTURES, measurement, row } from '@studio/git-ui/measurement-fixtures';
 import type { GitPillState } from '@studio/git-ui/state';
 import { useOnScreenStore } from '../tips/onScreen.js';
@@ -190,6 +190,22 @@ it('immediately retires an old account’s visible actions on invalidation', () 
   const next = useGitStatusStore.getState();
   expect(pillStateOf(next.rows[WT], GIT_PILL_SHIPPED_DEFAULTS, undefined).id).toBe('first-paint');
   expect(next.failures[WT]).toBeUndefined();
+});
+
+it('tracks an agent GitHub push in the shared slot until turn-end measurement', async () => {
+  void primeGitStatus();
+  await bridge.releaseReads();
+  const store = useGitStatusStore.getState();
+  const facts = measurement({ connectionMeasured: true, ahead: 1 });
+  store.apply(change(row(facts, { measuredAt: at(0) })));
+  bridge.agentEvent({ type: 'tool.start', name: GITHUB_PROJECT_TOOL_NAME, cwd: WT, ts: T0 + 1, seq: 1,
+    eventId: 'push-start', sessionId: 'session', toolCallId: 'push', kind: 'other', title: 'GitHub', input: { operation: 'push' }, status: 'in_progress' });
+  expect(useGitStatusStore.getState().working[WT]).toMatchObject({ route: 'agent', action: 'push' });
+  expect(store.startNative(WT, 'create-pr', 'native')).toBe(false);
+  store.apply(change(row(facts, { measuredAt: at(2), trigger: 'interval' })));
+  expect(useGitStatusStore.getState().working[WT]?.action).toBe('push');
+  store.apply(change(row(facts, { measuredAt: at(3), trigger: 'turn-end' })));
+  expect(useGitStatusStore.getState().working[WT]).toBeUndefined();
 });
 
 it('the inert-press producer records the state without sending an agent prompt', () => {

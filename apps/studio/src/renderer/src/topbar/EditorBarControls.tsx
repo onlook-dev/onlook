@@ -167,9 +167,9 @@ export function EditorBarSlot({
           return;
         }
         const current = publishingState(githubImport, store.rows[worktreePath], store.working[worktreePath]?.action, store.publishingRefusals[worktreePath]);
-        if (current.kind === 'nothing' || current.kind === 'working' || current.kind === 'open') return;
-        if (current.kind === 'ready' || current.kind === 'attention') {
-          const retry = (current.kind === 'ready' ? 'create-pr' : current.action) as GitPillAction;
+        if ((current.kind === 'nothing' && store.failures[worktreePath] === undefined) || current.kind === 'working' || current.kind === 'open') return;
+        if (current.kind === 'ready' || current.kind === 'attention' || current.kind === 'nothing') {
+          const retry = (current.kind === 'attention' ? current.action : 'create-pr') as GitPillAction;
           const route = githubProjectRoute(githubImport, row, retry);
           if (route.key !== undefined) dispatch({ kind: 'send', action: retry, key: route.key });
           return;

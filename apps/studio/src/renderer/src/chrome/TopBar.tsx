@@ -3,7 +3,8 @@ import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChromeSlots, InteractionSurface, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
-import { GitStatusPill, type GitDropdownOption } from '@studio/git-ui';
+import { GitStatusPill, type GitDropdownOption, type GitPillState } from '@studio/git-ui';
+import { workingAsFor } from '@studio/git-ui/state';
 import { pillStateOf } from '@studio/git-ui/derive';
 
 import {
@@ -29,7 +30,7 @@ import { StatusDot } from './StatusDot.js';
 import { LAYER } from '../overlay/layers.js';
 import './chrome.css';
 
-function publishingButton(git: NonNullable<ChromeSlots['git']>) {
+function publishingButton(git: NonNullable<ChromeSlots['git']>, state: GitPillState) {
   const status = publishingState(git.publishing === true, git.row, git.workingAction, git.publishingRefusal);
   const ready = t('gitStatus.label.create-pr');
   const open = t('github.project.open_pr');
@@ -38,17 +39,22 @@ function publishingButton(git: NonNullable<ChromeSlots['git']>) {
   const working = GIT_STATUS_STRINGS.workingLabel;
   const widthLabels = [ready, open, nothing, attention, ...Object.values(working), GIT_STATUS_STRINGS.queuedLabel, GIT_STATUS_STRINGS.queuedTakeBack];
   const actions: GitDropdownOption[] = ['push', 'download-changes'];
+  if (state.id === 'resolve-conflicts' || state.id === 'fix-checks') actions.push(state.id);
+  if (state.id === 'ready-to-merge' && git.row?.measurement.pr?.mergeStateStatus !== 'BLOCKED' && git.row?.measurement.pr?.viewerCanMerge !== false) actions.push('merge');
+  const labels = { push: t('github.project.push_branch') };
+  const presentation = { widthLabels, actions, labels };
+  if ((status.kind === 'ready' || status.kind === 'nothing') && git.failure !== undefined) {
+    return { ...presentation, kind: 'attention' as const, label: attention, explanation: GIT_PR_FAILURE_STRINGS[git.failure].nextStep };
+  }
   switch (status.kind) {
     case 'legacy': return undefined;
-    case 'ready': return { kind: status.kind, label: ready, widthLabels, actions };
-    case 'nothing': return { kind: status.kind, label: nothing, widthLabels, actions, explanation: t('github.project.no_changes') };
-    case 'attention': return { kind: status.kind, label: attention, widthLabels, actions, explanation: status.message };
-    case 'open': return { kind: status.kind, label: open, widthLabels, actions, url: status.url };
+    case 'ready': return { ...presentation, kind: status.kind, label: ready };
+    case 'nothing': return { ...presentation, kind: status.kind, label: nothing, explanation: t('github.project.no_changes') };
+    case 'attention': return { ...presentation, kind: status.kind, label: attention, explanation: status.message };
+    case 'open': return { ...presentation, kind: status.kind, label: open, url: status.url };
     case 'working': {
-      const label = status.action === 'create-pr' ? working['create-pr']
-        : status.action === 'download-changes' ? working['download-changes']
-        : status.action === 'upload-changes' ? working['upload-changes'] : working.push;
-      return { kind: status.kind, label, widthLabels, actions };
+      const label = working[workingAsFor(status.action) ?? 'push'];
+      return { ...presentation, kind: status.kind, label };
     }
   }
 }
@@ -269,7 +275,7 @@ function ProjectedGitPill({
   const hover = useHoverExpansion();
   const menu = useChromeExpansion();
   if (!drawsPill(git.row)) return null;
-  const publishing = publishingButton(git);
+  const publishing = publishingButton(git, state);
   const leading = leadingFor(publishing === undefined ? state.id : 'create-pr');
   const glyphs = leading ? { ...GIT_PILL_GLYPHS, leading } : GIT_PILL_GLYPHS;
   const pressable = isPressable(state, git.canSubmit, git.row?.measurement.connectViaBrowser);

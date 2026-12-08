@@ -16,6 +16,7 @@ export function dropdownOptions(id: GitPillDropdownId): readonly GitDropdownOpti
 export interface GitStatusDropdownProps {
   id: GitPillDropdownId;
   actions?: readonly GitDropdownOption[];
+  labels?: Partial<Record<GitDropdownOption, string>>;
   current?: GitDropdownOption;
   strings: GitStatusStrings;
   check: ReactNode;
@@ -29,6 +30,7 @@ export interface GitStatusDropdownProps {
 export function GitStatusDropdown({
   id,
   actions,
+  labels,
   current,
   strings,
   check,
@@ -88,7 +90,7 @@ export function GitStatusDropdown({
             }}
           >
             <Text type="body" color="inherit">
-              {strings.option[option]}
+              {labels?.[option] ?? strings.option[option]}
             </Text>
             <GlyphSlot size={14}>{isCurrent ? check : null}</GlyphSlot>
           </HStack>

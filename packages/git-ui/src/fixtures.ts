@@ -48,6 +48,8 @@ export const STUB_STRINGS: GitStatusStrings = {
   queuedTakeBack: 'Take Back',
   queuedHint: 'Runs when the agent finishes this turn',
   option: {
+    'resolve-conflicts': 'Resolve Conflicts',
+    'fix-checks': 'Fix Checks',
     'download-changes': 'Download Changes',
     'create-pr': 'Create PR',
     push: 'Push to Main',
