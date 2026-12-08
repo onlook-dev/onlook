@@ -216,7 +216,7 @@
   "onboarding.agentApps.other": "Other agents",
   "onboarding.agentApps.copyPrompt": "Copy prompt",
   "onboarding.agentApps.copied": "Copied",
-  "onboarding.agentApps.other.prompt": "Add Onlook, the design app open on this Mac, to your MCP servers under the name onlook. Its address is in {path}: use its tokenUrl for an HTTP server, or its stdio entry if you only start servers as commands. Then use Onlook’s tools.",
+  "onboarding.agentApps.other.prompt": "Add Onlook, the design app open on this Mac, to your MCP servers under the name onlook. First read {path}. If the file is missing or unreadable, stop without changing any settings. For an HTTP client, use tokenUrl. For Claude Desktop or any command-only client, use stdio only if it is an object with a non-empty command string and an args array containing only strings. If stdio is missing, null or invalid, stop without changing any settings and ask the user to quit and reopen Onlook, then try again. Do not write a null entry, invent a bridge or copy tokenUrl into a command. After setup succeeds, use Onlook’s tools.",
   "onboarding.tryIt.waiting": "Ask your agent if Onlook is connected",
   "onboarding.tryIt.example": "Is Onlook connected?",
   "onboarding.tryIt.done": "{app} is connected",

@@ -216,7 +216,7 @@
   "onboarding.agentApps.other": "その他のエージェント",
   "onboarding.agentApps.copyPrompt": "プロンプトをコピー",
   "onboarding.agentApps.copied": "コピーしました",
-  "onboarding.agentApps.other.prompt": "この Mac で開いているデザインアプリ Onlook を、onlook という名前で MCP サーバーに追加してください。アドレスは {path} にあります。HTTP サーバーなら tokenUrl を、サーバーをコマンドとしてしか起動できないなら stdio のエントリを使ってください。そのあと Onlook のツールを使ってください。",
+  "onboarding.agentApps.other.prompt": "この Mac で開いているデザインアプリ Onlook を、onlook という名前で MCP サーバーに追加してください。まず {path} を読んでください。ファイルが見つからないか読み取れない場合は、設定を一切変更せずに中止してください。HTTP クライアントには tokenUrl を使ってください。Claude Desktop またはコマンドでしかサーバーを起動できないクライアントでは、stdio が空でない文字列の command と文字列だけを含む args 配列を持つオブジェクトの場合にのみ使ってください。stdio がない、null、または無効な場合は、設定を一切変更せずに中止し、Onlook を終了して開き直してからやり直すようユーザーに伝えてください。null のエントリを書き込んだり、独自のブリッジを作ったり、tokenUrl をコマンドにコピーしたりしないでください。設定が完了したら Onlook のツールを使ってください。",
   "onboarding.tryIt.waiting": "Onlook に接続できているかエージェントに聞いてみてください",
   "onboarding.tryIt.example": "Onlook に接続できてる？",
   "onboarding.tryIt.done": "{app} が接続されました",

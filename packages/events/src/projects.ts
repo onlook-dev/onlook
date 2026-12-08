@@ -6,6 +6,7 @@ export interface ProjectSummary {
   name: string;
   /** The user's name or the bare draw, never the composed card name: committing that would freeze the repo prefix into a display name (ONL-2185). */
   editableName: string;
+  displayName?: string;
   branchName: string;
   repoIdentity: string;
   lastOpenedAt: string;

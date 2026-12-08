@@ -18,6 +18,7 @@ import {
   GlyphLoadingCircle,
 } from '../icons/glyphs.js';
 import { PANEL_SURFACE } from '../panels/surface.js';
+import { CANVAS_TOOLBAR } from '../layout.js';
 import { type CanvasTool } from './store.js';
 import { ToolPreviewPopover } from './toolPreview/ToolPreviewPopover.jsx';
 import { useToolPreview } from './toolPreview/useToolPreview.js';
@@ -77,10 +78,10 @@ const RUN_PADDING_START = 9;
 
 const SURFACE = {
   isolation: 'isolate',
-  border: '0.5px solid var(--color-border)',
+  border: `${String(CANVAS_TOOLBAR.borderWidth)}px solid var(--color-border)`,
   borderRadius: 'var(--radius-container)',
   boxShadow: 'var(--shadow-med)',
-  padding: 'var(--spacing-1)',
+  padding: CANVAS_TOOLBAR.padding,
 } as const;
 
 /**
@@ -128,7 +129,7 @@ const RUN_SPINNER = {
  * both to the one prop — so each control takes `lg` and pins the height back to
  * the `md` token. Dropping the pin makes every control 4px taller.
  */
-const CONTROL_HEIGHT = 'var(--size-element-md)';
+const CONTROL_HEIGHT = CANVAS_TOOLBAR.controlHeight;
 
 /** The tool chip's and the run button's raised fill is the theme's, re-pointed per component in `studioTheme.ts`: a root-level re-point of `--color-overlay-pressed` is shadowed by the theme's `@scope`d block. */
 
