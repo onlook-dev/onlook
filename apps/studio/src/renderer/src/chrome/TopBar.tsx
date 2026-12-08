@@ -17,6 +17,7 @@ import {
 } from '../icons/glyphs.js';
 import { GIT_PILL_GLYPHS, GIT_PR_FAILURE_STRINGS, GIT_STATUS_STRINGS, leadingFor } from '../git-status/presentation.js';
 import { drawsPill, isPressable, tooltipFor } from '../git-status/press.js';
+import { publishingState } from '../git-status/publishing.js';
 import { t } from '@studio/i18n';
 import { REGION } from '../layout.js';
 import { useChromeExpansion, useHoverExpansion } from './expansion.js';
@@ -27,6 +28,30 @@ import { AppMenu, APP_MENU_LOOK } from './AppMenu.js';
 import { StatusDot } from './StatusDot.js';
 import { LAYER } from '../overlay/layers.js';
 import './chrome.css';
+
+function publishingButton(git: NonNullable<ChromeSlots['git']>) {
+  const status = publishingState(git.publishing === true, git.row, git.workingAction, git.publishingRefusal);
+  const ready = t('gitStatus.label.create-pr');
+  const open = t('github.project.open_pr');
+  const nothing = t('github.project.nothing_to_publish');
+  const attention = t('github.project.needs_attention');
+  const working = GIT_STATUS_STRINGS.workingLabel;
+  const widthLabels = [ready, open, nothing, attention, ...Object.values(working), GIT_STATUS_STRINGS.queuedLabel, GIT_STATUS_STRINGS.queuedTakeBack];
+  const actions: GitDropdownOption[] = ['push', 'download-changes'];
+  switch (status.kind) {
+    case 'legacy': return undefined;
+    case 'ready': return { kind: status.kind, label: ready, widthLabels, actions };
+    case 'nothing': return { kind: status.kind, label: nothing, widthLabels, actions, explanation: t('github.project.no_changes') };
+    case 'attention': return { kind: status.kind, label: attention, widthLabels, actions, explanation: status.message };
+    case 'open': return { kind: status.kind, label: open, widthLabels, actions, url: status.url };
+    case 'working': {
+      const label = status.action === 'create-pr' ? working['create-pr']
+        : status.action === 'download-changes' ? working['download-changes']
+        : status.action === 'upload-changes' ? working['upload-changes'] : working.push;
+      return { kind: status.kind, label, widthLabels, actions };
+    }
+  }
+}
 
 const BAND_FILL = 'var(--studio-band)';
 /** Onboarding paints `--studio-ground` to the window's top edge; the band takes the same fill rather than capping it (ONL-2625). */
@@ -244,7 +269,8 @@ function ProjectedGitPill({
   const hover = useHoverExpansion();
   const menu = useChromeExpansion();
   if (!drawsPill(git.row)) return null;
-  const leading = leadingFor(state.id);
+  const publishing = publishingButton(git);
+  const leading = leadingFor(publishing === undefined ? state.id : 'create-pr');
   const glyphs = leading ? { ...GIT_PILL_GLYPHS, leading } : GIT_PILL_GLYPHS;
   const pressable = isPressable(state, git.canSubmit, git.row?.measurement.connectViaBrowser);
   return (
@@ -253,6 +279,7 @@ function ProjectedGitPill({
         state={state}
         strings={GIT_STATUS_STRINGS}
         failure={git.failure === undefined ? undefined : GIT_PR_FAILURE_STRINGS[git.failure]}
+        publishing={publishing}
         glyphs={glyphs}
         tooltip={tooltip}
         onTooltipOpenChange={hover.onOpenChange}

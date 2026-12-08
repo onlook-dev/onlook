@@ -93,7 +93,7 @@ export function workingAsFor(action: string | undefined): GitPillActionableId | 
 
 export type GitPillDropdownId = 'create-pr' | 'push' | 'ready-to-merge' | 'fix-checks';
 
-export type GitDropdownOption = NoPrDefault | ReadyDefault | 'upload-changes';
+export type GitDropdownOption = NoPrDefault | ReadyDefault | 'upload-changes' | 'download-changes';
 
 export function hasDropdown(id: GitPillStateId): id is GitPillDropdownId {
   return id === 'create-pr' || id === 'push' || id === 'ready-to-merge' || id === 'fix-checks';

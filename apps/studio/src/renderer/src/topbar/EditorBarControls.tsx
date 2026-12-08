@@ -1,5 +1,4 @@
 import { useEffect, useMemo } from 'react';
-import { useToast } from '@astryxdesign/core/Toast';
 import type { ChromeSlots, TabStatus } from '@studio/events';
 import { pillStateOf } from '@studio/git-ui/derive';
 import type { GitDropdownOption } from '@studio/git-ui';
@@ -14,7 +13,7 @@ import {
   promptKeyFor,
   type GitClickResult,
 } from '../git-status/press.js';
-import { noteBrowserOpen, noteNoActionPress, queuedActionFor, takeBackFor, useGitStatusStore } from '../git-status/store.js';
+import { noteBrowserOpen, noteNoActionPress, queuedActionFor, takeBackFor, useGitStatusStore, type GitPillAction } from '../git-status/store.js';
 import { t } from '@studio/i18n';
 import { abandonProject } from '../workspace/session.js';
 import { projectChatOff, sessionCovered, useIsInPlace, useWorkspaceStore } from '../workspace/store.js';
@@ -23,6 +22,7 @@ import { folderDecision } from './folderAction.js';
 import { useFillWindowBar } from './slots.js';
 import { studio } from '../bridge.js';
 import { githubProjectPress, githubProjectRoute, useGithubProject } from './useGithubProject.js';
+import { publishingState } from '../git-status/publishing.js';
 
 /** Mid-turn the pen holds the press rather than folding it into the running turn, so the turn is no longer part of this question (ONL-2379). */
 export function pillCanSubmit(state: Pick<AgentUiState, 'hasSession' | 'connection'>): boolean {
@@ -74,11 +74,8 @@ export function EditorBarSlot({
   const pen = useAgentStore((state) => state.pen);
   const failure = useGitStatusStore((state) => worktreePath === undefined ? undefined : state.failures[worktreePath]);
   const queuedAction = queuedActionFor(held, pen);
-  const showToast = useToast();
-  const { run: runGithubProject } = useGithubProject(
-    !isSwitching && !isInPlace ? worktreePath : undefined,
-    showToast,
-  );
+  const publishingRefusal = useGitStatusStore((state) => worktreePath === undefined ? undefined : state.publishingRefusals[worktreePath]);
+  const { run: runGithubProject } = useGithubProject(!isSwitching && !isInPlace ? worktreePath : undefined);
   const workingAction = working?.action;
   const defaultState = pillStateOf(row, defaults, workingAction !== undefined, workingAction);
   const nativeAvailable = githubProjectRoute(githubImport, row, defaultState.id).kind === 'native';
@@ -109,12 +106,14 @@ export function EditorBarSlot({
       defaults,
       isWorking: settled && workingAction !== undefined,
       ...(settled && failure !== undefined ? { failure } : {}),
+      ...(settled && githubImport ? { publishing: true as const } : {}),
+      ...(settled && publishingRefusal !== undefined ? { publishingRefusal } : {}),
       ...(settled && workingAction !== undefined ? { workingAction } : {}),
       canSubmit: settled && (canSubmit || nativeAvailable),
       ...(settled && queuedAction !== undefined ? { queuedAction } : {}),
     };
     return next;
-  }, [isSwitching, worktreePath, row, defaults, workingAction, failure, queuedAction, canSubmit, nativeAvailable, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace, isChatOff]);
+  }, [isSwitching, worktreePath, row, defaults, workingAction, failure, githubImport, publishingRefusal, queuedAction, canSubmit, nativeAvailable, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace, isChatOff]);
 
   useFillWindowBar(slots, worktreePath !== undefined && !isSwitching ? 'live' : 'thawing');
 
@@ -167,6 +166,14 @@ export function EditorBarSlot({
           void store.click(worktreePath, takeBack.action, takeBack.text, pen);
           return;
         }
+        const current = publishingState(githubImport, store.rows[worktreePath], store.working[worktreePath]?.action, store.publishingRefusals[worktreePath]);
+        if (current.kind === 'nothing' || current.kind === 'working' || current.kind === 'open') return;
+        if (current.kind === 'ready' || current.kind === 'attention') {
+          const retry = (current.kind === 'ready' ? 'create-pr' : current.action) as GitPillAction;
+          const route = githubProjectRoute(githubImport, row, retry);
+          if (route.key !== undefined) dispatch({ kind: 'send', action: retry, key: route.key });
+          return;
+        }
         const route = githubProjectRoute(githubImport, row, state.id);
         const available = githubProjectPress(route, canSubmit).kind !== 'none';
         if (store.working[worktreePath] !== undefined || actionFor(state, available, connectViaBrowser).kind === 'none') {
@@ -177,7 +184,7 @@ export function EditorBarSlot({
         return;
       }
       const option = action.option as GitDropdownOption;
-      if (isNoPrOption(option)) void store.setDefault({ noPr: option });
+      if (isNoPrOption(option) && !row?.measurement.connectionMeasured) void store.setDefault({ noPr: option });
       else if (isReadyOption(option)) void store.setDefault({ ready: option });
       const route = githubProjectRoute(githubImport, row, option);
       dispatch(pickFor(state, option, githubProjectPress(route, canSubmit).kind !== 'none'));

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { HStack } from '@astryxdesign/core/Layout';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -31,6 +31,11 @@ export interface GitStatusPillProps {
   scale?: GitPillScale;
   tooltip?: readonly string[];
   failure?: { label: string; nextStep: string };
+  publishing?: { label: string; widthLabels: readonly string[]; actions: readonly GitDropdownOption[] } & (
+    | { kind: 'ready' | 'working' }
+    | { kind: 'nothing' | 'attention'; explanation: string }
+    | { kind: 'open'; url: string }
+  );
   isTooltipOpen?: boolean;
   onTooltipOpenChange?: (isOpen: boolean) => void;
   /** Awaited before the menu is placed, so a host too short for it can make room first (ONL-2206). */
@@ -297,6 +302,7 @@ function Reveal({
 /** The split button's second control: its own focusable button, so the keyboard reaches the dropdown without the body. */
 function DropdownControl({
   id,
+  actions,
   current,
   strings,
   glyphs,
@@ -305,6 +311,7 @@ function DropdownControl({
   isReachable = true,
 }: {
   id: GitPillDropdownId;
+  actions?: readonly GitDropdownOption[];
   current?: GitDropdownOption;
   strings: GitStatusStrings;
   glyphs: GitPillGlyphs;
@@ -362,13 +369,14 @@ function DropdownControl({
         aria-expanded={menu.isOpen}
         data-testid="git-status-chevron"
         {...(isReachable ? {} : { tabIndex: -1 })}
+        aria-disabled={!isReachable || undefined}
         onClick={() => {
-          if (openingRef.current) return;
+          if (!isReachable || openingRef.current) return;
           if (menu.isOpen) closeMenu();
           else void openMenu();
         }}
         onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
-          if (!menu.isOpen && (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ')) {
+          if (isReachable && !menu.isOpen && (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault();
             void openMenu();
           }
@@ -385,6 +393,7 @@ function DropdownControl({
       </button>
       {menu.render(
         <GitStatusDropdown
+          actions={actions}
           id={id}
           current={current}
           strings={strings}
@@ -418,6 +427,7 @@ export function GitStatusPill({
   scale = 'chrome',
   tooltip,
   failure,
+  publishing,
   isTooltipOpen,
   onTooltipOpenChange,
   onMenuOpenChange,
@@ -430,6 +440,7 @@ export function GitStatusPill({
   testId,
   style,
 }: GitStatusPillProps): React.JSX.Element | null {
+  const explanationId = useId();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isPrHovered, setIsPrHovered] = useState(false);
   const [isBodyHovered, setIsBodyHovered] = useState(false);
@@ -446,13 +457,13 @@ export function GitStatusPill({
   /** Likewise the departing menu. */
   const lastDropdownRef = useRef<GitPillDropdownId | undefined>(undefined);
   const isChrome = scale === 'chrome';
-  const isWorking = state.mode === 'working';
+  const isWorking = publishing?.kind === 'working' || state.mode === 'working';
   /* Chrome-only, like the menu: the card pill carries no queue of its own. */
   // Never on the skeleton: it has no label, so a queued one would read as a tinted blank the pointer can still press.
   const showsQueued = isQueued && isChrome && !isWorking && state.id !== 'first-paint';
   const look = lookOf(state, showsQueued);
   const pr = prOf(state);
-  const dropdown = menuFor(state, scale);
+  const dropdown = publishing !== undefined ? 'create-pr' : menuFor(state, scale);
   /* Remembered in effects, not render: a ref written during render is overwritten by whichever commit lands last. */
   useEffect(() => {
     if (pr) lastPrRef.current = pr;
@@ -463,12 +474,16 @@ export function GitStatusPill({
   // The card pill exists only with a PR; the card's status word carries the rest (ONL-2172).
   if (scale === 'card' && !pr) return null;
   /* Queued takes the body whatever the state derives: the word says Take Back, so the press must take back. */
-  const action = !isChrome ? undefined : showsQueued ? onAction : bodyAction(state, onAction, onOpenPr);
-  const shownFailure = !isWorking && !showsQueued && (state.id === 'create-pr' || state.id === 'push') ? failure : undefined;
-  const label = shownFailure?.label ?? labelFor(state, strings, isBodyHovered, action !== undefined, showsQueued);
+  const action = !isChrome || isWorking ? undefined : showsQueued ? onAction
+    : publishing?.kind === 'nothing' ? undefined
+    : publishing?.kind === 'open' && onOpenPr !== undefined ? () => onOpenPr(publishing.url)
+    : publishing?.kind === 'ready' || publishing?.kind === 'attention' ? onAction : bodyAction(state, onAction, onOpenPr);
+  const shownFailure = publishing === undefined && !isWorking && !showsQueued && (state.id === 'create-pr' || state.id === 'push') ? failure : undefined;
+  const explanation = publishing?.kind === 'nothing' || publishing?.kind === 'attention' ? publishing.explanation : undefined;
+  const label = (!showsQueued ? publishing?.label : undefined) ?? shownFailure?.label ?? labelFor(state, strings, isBodyHovered, action !== undefined, showsQueued);
   const revealDropdown = isChrome ? dropdown ?? lastDropdownRef.current : undefined;
-  const current = currentOptionOf(state);
-  const hasPrSegment = showsPrSegment(state);
+  const current = publishing === undefined ? currentOptionOf(state) : undefined;
+  const hasPrSegment = publishing === undefined && showsPrSegment(state);
 
   const height = isChrome ? 'var(--studio-git-pill-height)' : scale === 'preview' ? 'var(--studio-git-preview-pill-height)' : 'var(--studio-attachment-pill-height)';
   const fontSize = isChrome ? 'var(--text-supporting-size)' : scale === 'preview' ? 'var(--studio-git-preview-label-size)' : 'var(--studio-git-card-label-size)';
@@ -579,6 +594,7 @@ export function GitStatusPill({
   /** Identity is what the mark MEANS, so a state that keeps its mark does not re-fade it. */
   const leadingGlyph = (() => {
     if (isWorking) return glyphs.working == null ? undefined : { id: 'working', node: glyphs.working };
+    if (publishing?.kind === 'open' && glyphs.openPr != null) return { id: 'open-pr', node: glyphs.openPr };
     return glyphs.leading == null ? undefined : { id: `leading:${state.id}`, node: glyphs.leading };
   })();
 
@@ -598,15 +614,28 @@ export function GitStatusPill({
       <MorphGlyph id={leadingGlyph?.id} size={14} gap={LEADING_GAP_PX}>
         {leadingGlyph?.node}
       </MorphGlyph>
-      {labelNode}
-      {action === undefined || label === undefined ? null : (
+      {publishing === undefined ? labelNode : (
+        <span style={{ display: 'inline-grid', alignItems: 'center' }}>
+          {publishing.widthLabels.map((text) => (
+            <span key={text} aria-hidden="true" style={{ gridArea: '1 / 1', visibility: 'hidden', whiteSpace: 'nowrap' }}>
+              <PillText fontSize={fontSize}>{text}</PillText>
+            </span>
+          ))}
+          <span style={{ gridArea: '1 / 1' }}>{labelNode}</span>
+        </span>
+      )}
+      {explanation === undefined ? null : <span id={explanationId} hidden>{explanation}</span>}
+      {(action === undefined && publishing === undefined) || label === undefined ? null : (
         /* Named by `aria-label`: the letters it covers are aria-hidden. */
         <button
           type="button"
           aria-label={label}
+          aria-busy={isWorking || undefined}
+          aria-disabled={action === undefined || undefined}
+          aria-describedby={explanation === undefined ? undefined : explanationId}
           data-testid="git-status-body-press"
           onClick={action}
-          style={{ ...INERT_BUTTON, position: 'absolute', inset: 0, cursor: 'pointer' }}
+          style={{ ...INERT_BUTTON, position: 'absolute', inset: 0, cursor: action === undefined ? 'default' : 'pointer' }}
         />
       )}
     </HStack>
@@ -639,7 +668,8 @@ export function GitStatusPill({
       className={className}
       data-testid={testId ?? 'git-status-pill'}
       data-git-state={state.id}
-      data-failure={shownFailure === undefined ? undefined : 'true'}
+      data-failure={shownFailure !== undefined || publishing?.kind === 'attention' ? 'true' : undefined}
+      data-publishing={publishing?.kind}
       data-git-scale={scale}
       data-stale={state.mode === 'stale' ? 'true' : undefined}
       data-working={isWorking ? 'true' : undefined}
@@ -665,18 +695,19 @@ export function GitStatusPill({
       <style href={CELL_HOVER_HREF} precedence="medium">
         {CELL_HOVER_RULES}
       </style>
-      {withTooltip(labelCell, hoverLines.label, noAccessLine)}
+      {withTooltip(labelCell, explanation === undefined ? hoverLines.label : undefined, explanation ?? noAccessLine)}
       {revealDropdown === undefined ? null : (
         <Reveal isOpen={dropdown !== undefined} testId="git-status-menu-reveal">
           {menuDivider}
           <DropdownControl
             id={revealDropdown}
+            actions={publishing?.actions}
             current={current}
             strings={strings}
             glyphs={glyphs}
             onPick={onPick}
             onOpenChange={handleMenuOpenChange}
-            isReachable={dropdown !== undefined}
+            isReachable={dropdown !== undefined && !isWorking}
           />
         </Reveal>
       )}

@@ -308,16 +308,17 @@ describe('native GitHub working entries', () => {
 
   for (const outcome of ['cancelled', 'refused'] as const) it.each(['running', 'answered', 'measured'])(`ends %s as ${outcome} without letting stale ownership remove a newer press`, (before) => {
     const store = useGitStatusStore.getState();
+    const end = outcome === 'cancelled' ? outcome : { code: 'provider_unavailable', message: 'Try again.' } as const;
     store.startNative(WT, 'create-pr', 'old');
     if (before === 'answered') store.answerNative(WT, 'old', result);
     if (before === 'measured') store.apply(change(measured('old')));
-    expect(store.endNative(WT, 'old', outcome)).toBe(true);
-    expect(store.endNative(WT, 'old', outcome)).toBe(false);
+    expect(store.endNative(WT, 'old', end)).toBe(true);
+    expect(store.endNative(WT, 'old', end)).toBe(false);
     expect(outcomes()).toHaveLength(1);
     expect(outcomes()[0]?.properties['outcome']).toBe(outcome);
     expect(store.startNative(WT, 'push', 'new')).toBe(true);
     expect(store.answerNative(WT, 'old', result)).toBe(false);
-    expect(store.endNative(WT, 'old', outcome)).toBe(false);
+    expect(store.endNative(WT, 'old', end)).toBe(false);
     store.apply(change(measured('old')));
     expect(useGitStatusStore.getState().working[WT]).toMatchObject({ id: 'new', phase: 'running' });
   });

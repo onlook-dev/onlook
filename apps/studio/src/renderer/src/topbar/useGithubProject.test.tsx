@@ -8,7 +8,7 @@ import { activeLocale, setLocale, t } from '@studio/i18n';
 import { deferred, installBridge } from '../testing/bridge.js';
 import { takeComplaints } from '../testing/dom.js';
 import { resetGitStatusPrimeForTests, useGitStatusStore } from '../git-status/store.js';
-import { githubProjectPress, githubProjectRoute, useGithubProject, type GithubProjectToast } from './useGithubProject.js';
+import { githubProjectPress, githubProjectRoute, useGithubProject } from './useGithubProject.js';
 
 const connected = () => row(measurement({ connectionMeasured: true, ahead: 1 }));
 const originalLocale = activeLocale();
@@ -18,15 +18,12 @@ let container: HTMLDivElement | undefined;
 let hook: ReturnType<typeof useGithubProject>;
 let requests: { id: string; command: GithubProjectCommand }[];
 let cancellations: { id: string }[];
-let toasts: GithubProjectToast[];
 let response: ReturnType<typeof deferred<GithubProjectResult>>;
-const notify = (toast: GithubProjectToast): void => { toasts.push(toast); };
 
 beforeEach(() => {
   resetGitStatusPrimeForTests();
   requests = [];
   cancellations = [];
-  toasts = [];
   response = deferred<GithubProjectResult>();
   setLocale('en');
   takeComplaints();
@@ -47,18 +44,18 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-function Probe({ project, onToast = notify }: { project?: string; onToast?: typeof notify }): null {
-  hook = useGithubProject(project, onToast);
+function Probe({ project }: { project?: string }): null {
+  hook = useGithubProject(project);
   return null;
 }
 
-async function render(project?: string, onToast = notify): Promise<void> {
+async function render(project?: string): Promise<void> {
   if (root === undefined) {
     container = document.createElement('div');
     document.body.appendChild(container);
     root = createRoot(container);
   }
-  await act(async () => { root!.render(<StrictMode><Probe project={project} onToast={onToast} /></StrictMode>); });
+  await act(async () => { root!.render(<StrictMode><Probe project={project} /></StrictMode>); });
 }
 
 function measured(project: string, id = requests.at(-1)!.id): void {
@@ -97,20 +94,17 @@ describe('connected GitHub action routing', () => {
 });
 
 describe('GitHub project hook lifecycle', () => {
-  it('claims the shared slot, sends only the request and survives toast callback changes', async () => {
+  it('claims the shared slot, sends only the request and survives rerenders', async () => {
     await render('project-one');
     const pending = hook.run('create-pr', { kind: 'create-pr' });
     await hook.run('push', { kind: 'push' });
     expect(requests).toHaveLength(1);
     expect(Object.keys(requests[0]!)).toEqual(['id', 'command']);
     expect(useGitStatusStore.getState().working['project-one']).toMatchObject({ route: 'native', phase: 'running', action: 'create-pr' });
-    const updated: GithubProjectToast[] = [];
-    await render('project-one', (toast) => { updated.push(toast); });
+    await render('project-one');
     response.settle(created);
     await pending;
     expect(useGitStatusStore.getState().working['project-one']).toMatchObject({ phase: 'answered' });
-    expect(toasts).toEqual([{ body: created.message, type: 'info' }]);
-    expect(updated).toEqual([]);
     expect(cancellations).toEqual([]);
     measured('project-one');
     expect(useGitStatusStore.getState().working['project-one']).toBeUndefined();
@@ -137,15 +131,15 @@ describe('GitHub project hook lifecycle', () => {
     expect(useGitStatusStore.getState().working['project-one']).toBeUndefined();
     oldResponse.settle(created);
     await pending;
-    expect(toasts).toEqual([]);
+    expect(useGitStatusStore.getState().publishingRefusals).toEqual({});
     expect(useGitStatusStore.getState().working['project-two']).toMatchObject({ phase: 'running' });
     measured('project-two');
     response.settle({ code: 'pushed', message: 'Pushed' });
     await next;
-    expect(toasts).toEqual([{ body: 'Pushed', type: 'info' }]);
+    expect(useGitStatusStore.getState().publishingRefusals).toEqual({});
   });
 
-  it('cancels on unmount and suppresses a late failure toast', async () => {
+  it('cancels on unmount and ignores a late refusal', async () => {
     await render('project-one');
     const pending = hook.run('create-pr', { kind: 'create-pr' });
     await act(async () => { root!.unmount(); });
@@ -154,7 +148,7 @@ describe('GitHub project hook lifecycle', () => {
     await pending;
     expect(cancellations).toEqual([{ id: requests[0]!.id }]);
     expect(useGitStatusStore.getState().working['project-one']).toBeUndefined();
-    expect(toasts).toEqual([]);
+    expect(useGitStatusStore.getState().publishingRefusals).toEqual({});
   });
 
   it('cancels when the active Project is covered and ignores completion after reattachment', async () => {
@@ -165,7 +159,7 @@ describe('GitHub project hook lifecycle', () => {
     response.settle({ code: 'pushed', message: 'Pushed' });
     await pending;
     expect(cancellations).toHaveLength(1);
-    expect(toasts).toEqual([]);
+    expect(useGitStatusStore.getState().publishingRefusals).toEqual({});
   });
 
   it.each(['reply', 'rejection', 'synchronous throw'])('shows only the safe refusal message for %s', async (kind) => {
@@ -175,8 +169,8 @@ describe('GitHub project hook lifecycle', () => {
     if (kind === 'reply') response.settle({ code: 'forbidden', message: 'Publishing refused' });
     else if (kind === 'rejection') response.refuse(new Error('private details'));
     await pending;
-    expect(toasts).toEqual([{ body: kind === 'reply' ? 'Publishing refused' : t('github.project.provider_unavailable'), type: 'error' }]);
     if (kind === 'reply') measured('project-one');
+    expect(useGitStatusStore.getState().publishingRefusals['project-one']?.message).toBe(kind === 'reply' ? 'Publishing refused' : t('github.project.provider_unavailable'));
     expect(useGitStatusStore.getState().working['project-one']).toBeUndefined();
   });
 });

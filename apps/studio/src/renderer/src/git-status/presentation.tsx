@@ -77,6 +77,7 @@ export const GIT_STATUS_STRINGS: GitStatusStrings = {
     'open-in-browser': t('gitStatus.option.open-in-browser'),
     merge: t('gitStatus.option.merge'),
     'upload-changes': t('gitStatus.option.upload-changes'),
+    'download-changes': t('gitStatus.label.download-changes'),
   },
   dropdownHeading: t('gitStatus.dropdownHeading'),
   noAccessLine: {

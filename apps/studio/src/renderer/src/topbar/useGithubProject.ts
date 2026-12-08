@@ -1,5 +1,4 @@
 import { useCallback, useLayoutEffect } from 'react';
-import type { ToastType } from '@astryxdesign/core/Toast';
 import type { GithubProjectCommand, GithubProjectResult, GitSnapshotRow } from '@studio/events';
 import type { GitPillStateId } from '@studio/git-ui/state';
 import { t, type StringKey } from '@studio/i18n';
@@ -36,17 +35,7 @@ export function githubProjectPress(route: GithubProjectRoute, canSubmit: boolean
   return route.kind === 'native' ? { kind: 'agent', key: route.key } : route;
 }
 
-export interface GithubProjectToast {
-  body: string;
-  type: ToastType;
-}
-
-export function githubProjectToast(result: Pick<GithubProjectResult, 'code' | 'message'>): GithubProjectToast {
-  const success = result.code === 'created' || result.code === 'pushed' || result.code === 'pulled' || result.code === 'fetched';
-  return { body: result.message, type: success ? 'info' : 'error' };
-}
-
-export function useGithubProject(project: string | undefined, notify: (toast: GithubProjectToast) => void) {
+export function useGithubProject(project: string | undefined) {
   const run = useCallback(async (action: GitPillAction, command: GithubProjectCommand, fromState?: GitPillStateId): Promise<void> => {
     if (project === undefined) return;
     const id = crypto.randomUUID();
@@ -60,9 +49,9 @@ export function useGithubProject(project: string | undefined, notify: (toast: Gi
       refused = true;
       result = { code: 'provider_unavailable', message: t('github.project.provider_unavailable') };
     }
-    const accepted = refused ? store.endNative(project, id, 'refused') : store.answerNative(project, id, result);
-    if (accepted) notify(githubProjectToast(result));
-  }, [project, notify]);
+    if (refused) store.endNative(project, id, result);
+    else store.answerNative(project, id, result);
+  }, [project]);
   useLayoutEffect(() => () => {
     if (project === undefined) return;
     const store = useGitStatusStore.getState();
