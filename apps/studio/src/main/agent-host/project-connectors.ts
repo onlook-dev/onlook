@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentConnector, ConnectorInventory, ProjectConnectorApproval } from '@studio/events';
+import type { AgentConnector, ConnectorInventory, ProjectConnectorApproval, ProjectConnectorDefinition } from '@studio/events';
 import { t } from '@studio/i18n';
 import { readStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
@@ -11,7 +11,7 @@ interface ProjectServer {
   id: string;
   name: string;
   fingerprint: string;
-  definition: string;
+  definition?: ProjectConnectorDefinition;
   host?: string;
   config?: McpServerConfig;
 }
@@ -56,11 +56,11 @@ function serverConfig(value: Record<string, unknown>): McpServerConfig | undefin
   return undefined;
 }
 
-function connectorDefinition(config: McpServerConfig | undefined): string {
-  if (config === undefined) return '';
-  if (config.type === 'http' || config.type === 'sse') return [config.type.toUpperCase(), config.url, ...Object.keys(config.headers ?? {}).map((key) => `${key}: …`)].join('\n');
-  if (!('command' in config)) return '';
-  return ['STDIO', [config.command, ...(config.args ?? [])].map((arg) => JSON.stringify(arg)).join(' '), ...Object.entries(config.env ?? {}).map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)].join('\n');
+function connectorDefinition(config: McpServerConfig | undefined): ProjectConnectorDefinition | undefined {
+  if (config === undefined) return undefined;
+  if (config.type === 'http' || config.type === 'sse') return { kind: 'url', url: config.url, headers: Object.keys(config.headers ?? {}) };
+  if (!('command' in config)) return undefined;
+  return { kind: 'command', command: config.command, args: config.args ?? [], environment: Object.entries(config.env ?? {}).map(([name, value]) => ({ name, value })) };
 }
 
 export function readProjectConnectors(cwd: string): ProjectServer[] {
@@ -80,7 +80,7 @@ export function readProjectConnectors(cwd: string): ProjectServer[] {
       const config = serverConfig(record);
       const remote = config?.type === 'http' || config?.type === 'sse' ? config : undefined;
       const definition = connectorDefinition(config);
-      return [{ id: `project-${digest(name).slice(0, 24)}`, name, fingerprint: digest(JSON.stringify(canonical(record))), definition, ...(remote === undefined ? {} : { host: new URL(remote.url).host }), ...(config === undefined ? {} : { config }) }];
+      return [{ id: `project-${digest(name).slice(0, 24)}`, name, fingerprint: digest(JSON.stringify(canonical(record))), ...(definition === undefined ? {} : { definition }), ...(remote === undefined ? {} : { host: new URL(remote.url).host }), ...(config === undefined ? {} : { config }) }];
     });
   } catch { return []; }
 }
@@ -240,7 +240,7 @@ export class ProjectConnectors {
       const enabled = supported && this.approvals[server.id] === server.fingerprint;
       const current = JSON.stringify(this.runtime.applied[server.id]) === JSON.stringify(server.config) ? runtime.find((candidate) => candidate.id === server.id) : undefined;
       const error = (this.state.phase === 'failed' ? this.state.errors[server.id] : undefined) ?? (enabled && current?.state === 'failed' ? t('chat.connectors.project.applyFailed') : undefined);
-      return { id: server.id, name: server.name, state: error !== undefined ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', ...(error === undefined ? {} : { error }), project: { fingerprint: server.fingerprint, definition: server.definition, ...(server.host === undefined ? {} : { host: server.host }), enabled, supported } };
+      return { id: server.id, name: server.name, state: error !== undefined ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', ...(error === undefined ? {} : { error }), project: { fingerprint: server.fingerprint, ...(server.definition === undefined ? {} : { definition: server.definition }), ...(server.host === undefined ? {} : { host: server.host }), enabled, supported } };
     });
   }
 

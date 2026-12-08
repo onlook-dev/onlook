@@ -1,6 +1,6 @@
 import '../../testing/dom.js';
 import { describe, expect, it } from 'bun:test';
-import { act } from 'react';
+import { act, startTransition, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { AgentConnector, ConnectorInventory } from '@studio/events';
 import { reviewedProjectConnectors, useReviewedProjectConnectors } from './useReviewedProjectConnectors.js';
@@ -9,7 +9,7 @@ const projectServer = (enabled: boolean, fingerprint = 'definition-a', id = 'pro
   id,
   name: 'Example tools',
   state: enabled ? 'connected' : 'off',
-  project: { enabled, fingerprint, definition: 'STDIO\n"example-tool"', supported: true },
+  project: { enabled, fingerprint, definition: { kind: 'command', command: 'example-tool', args: [], environment: [] }, supported: true },
 });
 const inventory = (...servers: AgentConnector[]): ConnectorInventory => ({ servers });
 const initial = (): ReturnType<typeof reviewedProjectConnectors> => ({ scope: 'workspace-a', definitions: new Map() });
@@ -110,7 +110,7 @@ describe('useReviewedProjectConnectors', () => {
     }
   });
 
-  it('clears memory on definition, workspace and inventory removal and hides stale workspace state immediately', async () => {
+  it('returns current inventory memory on every render across definition, workspace and inventory changes', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     const renders: (ReadonlyMap<string, string> | undefined)[] = [];
@@ -119,28 +119,94 @@ describe('useReviewedProjectConnectors', () => {
       renders.push(reviewed);
       return <div>{JSON.stringify([...(reviewed ?? [])])}</div>;
     }
-    try {
-      await act(async () => root.render(<Surface value={inventory(projectServer(true))} />));
-      expect(container.textContent).toBe('[["project-tools","definition-a"]]');
-      await act(async () => root.render(<Surface value={inventory(projectServer(false, 'definition-b'))} />));
-      expect(container.textContent).toBe('[]');
-      await act(async () => root.render(<Surface value={inventory(projectServer(false))} />));
-      expect(container.textContent).toBe('[]');
-      await act(async () => root.render(<Surface value={inventory(projectServer(true))} />));
+    async function renderCurrent(value: ConnectorInventory | undefined, expected: [string, string][], scope = 'workspace-a'): Promise<void> {
       renders.length = 0;
-      await act(async () => root.render(<Surface scope="workspace-b" value={inventory(projectServer(false))} />));
-      expect(renders[0]).toBeUndefined();
-      expect(container.textContent).toBe('[]');
-      await act(async () => root.render(<Surface value={inventory(projectServer(false))} />));
-      expect(container.textContent).toBe('[]');
-      for (const missing of [inventory(), { servers: [], unavailable: true }]) {
-        await act(async () => root.render(<Surface value={inventory(projectServer(true))} />));
-        expect(container.textContent).toBe('[["project-tools","definition-a"]]');
-        await act(async () => root.render(<Surface value={missing} />));
-        expect(container.textContent).toBe('[]');
-        await act(async () => root.render(<Surface value={inventory(projectServer(false))} />));
-        expect(container.textContent).toBe('[]');
+      await act(async () => root.render(<Surface scope={scope} value={value} />));
+      expect(renders.length).toBeGreaterThan(0);
+      for (const reviewed of renders) {
+        expect(reviewed).toBeDefined();
+        expect([...(reviewed ?? [])]).toEqual(expected);
       }
+      expect(container.textContent).toBe(JSON.stringify(expected));
+    }
+    try {
+      await renderCurrent(inventory(projectServer(true)), [['project-tools', 'definition-a']]);
+      await renderCurrent(undefined, [['project-tools', 'definition-a']]);
+      await renderCurrent(inventory(projectServer(false, 'definition-b')), []);
+      await renderCurrent(inventory(projectServer(false)), []);
+      await renderCurrent(inventory(projectServer(true)), [['project-tools', 'definition-a']]);
+      await renderCurrent(inventory(projectServer(false)), [], 'workspace-b');
+      await renderCurrent(inventory(projectServer(false)), []);
+      await renderCurrent(inventory(projectServer(true)), [['project-tools', 'definition-a']], 'workspace-b');
+      await renderCurrent(undefined, []);
+      for (const missing of [inventory(), { servers: [], unavailable: true }]) {
+        await renderCurrent(inventory(projectServer(true)), [['project-tools', 'definition-a']]);
+        await renderCurrent(missing, []);
+        await renderCurrent(inventory(projectServer(false)), []);
+      }
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it('does not schedule extra renders for unchanged inventory or unchanged reviewed memory', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const renders: (ReadonlyMap<string, string> | undefined)[] = [];
+    const approved = inventory(projectServer(true));
+    function Surface({ value }: { value: ConnectorInventory | undefined }): React.JSX.Element {
+      const reviewed = useReviewedProjectConnectors('workspace-a', value);
+      renders.push(reviewed);
+      return <div>{JSON.stringify([...(reviewed ?? [])])}</div>;
+    }
+    try {
+      await act(async () => root.render(<Surface value={approved} />));
+      const remembered = renders.at(-1);
+      for (const value of [approved, inventory(projectServer(true)), inventory(projectServer(false)), undefined]) {
+        renders.length = 0;
+        await act(async () => root.render(<Surface value={value} />));
+        expect(renders).toHaveLength(1);
+        expect(renders[0]).toBe(remembered);
+        expect(container.textContent).toBe('[["project-tools","definition-a"]]');
+      }
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
+  it('does not retain memory changes from a superseded workspace render', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const pending = new Promise<void>(() => {});
+    const renders: { scope: string; reviewed: ReadonlyMap<string, string> | undefined }[] = [];
+    function Surface({ scope, value, suspend = false }: { scope: string; value: ConnectorInventory; suspend?: boolean }): React.JSX.Element {
+      const reviewed = useReviewedProjectConnectors(scope, value);
+      renders.push({ scope, reviewed });
+      if (suspend) throw pending;
+      return <div>{JSON.stringify([...(reviewed ?? [])])}</div>;
+    }
+    try {
+      await act(async () => root.render(<Suspense fallback="pending"><Surface scope="workspace-a" value={inventory(projectServer(true))} /></Suspense>));
+      renders.length = 0;
+      await act(async () => {
+        startTransition(() => root.render(<Suspense fallback="pending"><Surface scope="workspace-b" value={inventory(projectServer(false))} suspend /></Suspense>));
+      });
+      expect(renders.length).toBeGreaterThan(0);
+      for (const render of renders) {
+        expect(render.scope).toBe('workspace-b');
+        expect([...(render.reviewed ?? [])]).toEqual([]);
+      }
+      expect(container.textContent).toBe('[["project-tools","definition-a"]]');
+      renders.length = 0;
+      await act(async () => root.render(<Suspense fallback="pending"><Surface scope="workspace-a" value={inventory(projectServer(false))} /></Suspense>));
+      expect(renders.length).toBeGreaterThan(0);
+      for (const render of renders) {
+        expect(render.scope).toBe('workspace-a');
+        expect([...(render.reviewed ?? [])]).toEqual([['project-tools', 'definition-a']]);
+      }
+      expect(container.textContent).toBe('[["project-tools","definition-a"]]');
     } finally {
       await act(async () => root.unmount());
       container.remove();

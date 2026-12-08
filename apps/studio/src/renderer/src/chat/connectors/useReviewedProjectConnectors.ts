@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from 'react';
+import { useState } from 'react';
 import type { ConnectorInventory } from '@studio/events';
 
 interface ReviewedProjects { scope: string; definitions: ReadonlyMap<string, string> }
@@ -15,7 +15,8 @@ export function reviewedProjectConnectors(previous: ReviewedProjects, { scope, i
 }
 
 export function useReviewedProjectConnectors(scope: string, inventory: ConnectorInventory | undefined): ReadonlyMap<string, string> | undefined {
-  const [state, dispatch] = useReducer(reviewedProjectConnectors, { scope, definitions: new Map<string, string>() });
-  useEffect(() => { dispatch({ scope, inventory }); }, [scope, inventory]);
-  return state.scope === scope ? state.definitions : undefined;
+  const [state, setState] = useState<ReviewedProjects>(() => ({ scope, definitions: new Map<string, string>() }));
+  const reviewed = reviewedProjectConnectors(state, { scope, inventory });
+  if (reviewed !== state) setState(reviewed);
+  return reviewed.definitions;
 }

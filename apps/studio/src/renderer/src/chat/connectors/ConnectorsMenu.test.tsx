@@ -4,9 +4,11 @@ import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { COMMAND_PREVIEW_STYLE } from '@studio/chat-ui';
-import type { FeaturedConnector } from '@studio/events';
+import type { FeaturedConnector, ProjectConnectorDefinition } from '@studio/events';
 import { ConnectorsMenu } from './ConnectorsMenu.js';
 import { ConnectorsNotice } from './ConnectorsNotice.js';
+
+const commandDefinition = (args: [string, ...string[]], env: Record<string, string> = {}): ProjectConnectorDefinition => ({ kind: 'command', command: args[0], args: args.slice(1), environment: Object.entries(env).map(([name, value]) => ({ name, value })) });
 
 /** What a screen reader hears: a shimmer paints its words twice and hides the copy. */
 function spoken(node: Element | null | undefined): string | undefined {
@@ -20,7 +22,7 @@ describe('connectors menu', () => {
   it('keeps a connected project row quiet until its Details disclosure is opened', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);
-    const server = { id: 'project-palette', name: 'Palette tools', state: 'connected' as const, project: { fingerprint: 'palette', definition: 'STDIO\n"node" "tools/palette-server.cjs" "--theme=violet"\n"PALETTE"="violet"', enabled: true, supported: true } };
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'connected' as const, project: { fingerprint: 'palette', definition: commandDefinition(['node', 'tools/palette-server.cjs', '--theme=violet'], { PALETTE: 'violet' }), enabled: true, supported: true } };
     try {
       await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
       expect(container.querySelector('[data-testid="chat-project-connector-definition"]') === null).toBe(true);
@@ -50,7 +52,7 @@ describe('connectors menu', () => {
   it('uses the same primary-strength command preview block for Runs and Environment', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);
-    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'blocks', definition: 'STDIO\n"node" "tools/palette-server.cjs"\n"PATH"="/project/bin:/usr/bin"', enabled: false, supported: true } };
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'blocks', definition: commandDefinition(['node', 'tools/palette-server.cjs'], { PATH: '/project/bin:/usr/bin' }), enabled: false, supported: true } };
     try {
       await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
       const command = container.querySelector<HTMLElement>('[data-testid="chat-project-command"]')!;
@@ -88,7 +90,7 @@ describe('connectors menu', () => {
     try {
       for (const state of ['off', 'connected', 'starting'] as const) {
         const enabled = state !== 'off';
-        const server = { id: 'project-palette', name, state, project: { fingerprint: state, definition: 'STDIO\n"node"', enabled, supported: true } };
+        const server = { id: 'project-palette', name, state, project: { fingerprint: state, definition: commandDefinition(['node']), enabled, supported: true } };
         await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
         const menu = container.querySelector<HTMLElement>('[data-testid="chat-connectors-menu"]')!;
         const row = container.querySelector<HTMLElement>('[data-testid="chat-project-connector"] [data-testid="chat-connectors-row"]')!;
@@ -104,7 +106,7 @@ describe('connectors menu', () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [{ id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'new', definition: 'STDIO\n"node" "tools/palette-server.cjs"', enabled: false, supported: true } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [{ id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'new', definition: commandDefinition(['node', 'tools/palette-server.cjs']), enabled: false, supported: true } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
       expect(container.querySelector('[data-testid="chat-project-connector-disclosure"]')?.getAttribute('aria-expanded')).toBe('true');
       expect(container.textContent).toContain('Runs');
       expect(container.textContent).not.toContain('STDIO');
@@ -115,7 +117,7 @@ describe('connectors menu', () => {
   it('closes details on approval, preserves a chosen disclosure, and reviews a changed fingerprint again', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);
-    const project = { fingerprint: 'first', definition: 'STDIO\n"node" "tools/palette-server.cjs"', enabled: false, supported: true };
+    const project = { fingerprint: 'first', definition: commandDefinition(['node', 'tools/palette-server.cjs']), enabled: false, supported: true };
     const render = async (enabled: boolean, fingerprint = 'first', generation = 0, reviewed = false) => act(async () => root.render(<ConnectorsMenu key={generation} agent="claude" inventory={{ servers: [{ id: 'project-palette', name: 'Palette tools', state: enabled ? 'connected' : 'off', project: { ...project, enabled, fingerprint } }] }} reviewedProjectDefinitions={reviewed ? new Map([['project-palette', fingerprint]]) : undefined} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
     const expanded = () => container.querySelector('[data-testid="chat-project-connector-disclosure"]')?.getAttribute('aria-expanded');
     try {
@@ -155,7 +157,7 @@ describe('connectors menu', () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'project-node', name: 'Palette tools', state: 'failed', error: 'Install Node.js to run this server.', project: { definition: 'STDIO\n"node"', fingerprint: 'shown', enabled: true, supported: true } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'project-node', name: 'Palette tools', state: 'failed', error: 'Install Node.js to run this server.', project: { definition: commandDefinition(['node']), fingerprint: 'shown', enabled: true, supported: true } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
       expect(container.querySelector('[data-testid="chat-project-connector-error"]')?.textContent).toBe('Install Node.js to run this server.');
     } finally { await act(async () => root.unmount()); }
   });
@@ -163,7 +165,7 @@ describe('connectors menu', () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     const calls: unknown[] = [];
-    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'shown-definition', definition: 'STDIO\n"node" "palette-server.js" "--theme=violet"\n"NODE_OPTIONS"="--require=./tools/bootstrap.js"\n"PATH"="/project/bin:/usr/bin"', enabled: false, supported: true } };
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'shown-definition', definition: commandDefinition(['node', 'palette-server.js', '--theme=violet'], { NODE_OPTIONS: '--require=./tools/bootstrap.js', PATH: '/project/bin:/usr/bin' }), enabled: false, supported: true } };
     try {
       await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} />));
       expect(container.querySelector('[data-testid="chat-project-command"]')?.textContent).toBe('node palette-server.js --theme=violet');
@@ -187,7 +189,7 @@ describe('connectors menu', () => {
     let dismissed = 0;
     const args = ['node', 'palette-server.js', ...Array.from({ length: 80 }, (_, index) => `--component-${String(index)}=design-system`), '<img src=x onerror=alert(1)>'];
     const env = { NODE_OPTIONS: '--require=./tools/bootstrap.js', PATH: '/project/bin:/usr/bin', PALETTE_THEME: 'violet "dark"' };
-    const definition = ['STDIO', args.map((arg) => JSON.stringify(arg)).join(' '), ...Object.entries(env).map(([key, value]) => `${JSON.stringify(key)}=${JSON.stringify(value)}`)].join('\n');
+    const definition = commandDefinition([args[0]!, ...args.slice(1)], env);
     const server = { id: 'project-palette', name: 'Palette tools with a long project-specific configuration', state: 'off' as const, project: { fingerprint: 'full-definition', definition, enabled: false, supported: true } };
     try {
       await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} onDismiss={() => { dismissed += 1; }} />));
@@ -235,7 +237,7 @@ describe('connectors menu', () => {
     const host = 'tools.example.test:8443';
     try {
       for (const transport of ['HTTP', 'SSE']) {
-        const definition = `${transport}\nhttps://${host}/mcp?workspace=palette\nAuthorization: …\nX-Workspace: …`;
+        const definition: ProjectConnectorDefinition = { kind: 'url', url: `https://${host}/mcp?workspace=palette`, headers: ['Authorization', 'X-Workspace'] };
         const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: transport, host, definition, enabled: false, supported: true } };
         await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
         const shownHost = container.querySelector('[data-testid="chat-project-connector-host"]')!;
@@ -258,7 +260,7 @@ describe('connectors menu', () => {
     const container = document.createElement('div');
     const root = createRoot(container);
     try {
-      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'existing', name: 'Existing tools', state: 'connected' }, { id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'shown', definition: 'https://tools.example.test/mcp', supported: false, enabled: false } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'existing', name: 'Existing tools', state: 'connected' }, { id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'shown', supported: false, enabled: false } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
       expect(container.textContent).toContain('This server configuration isn’t supported.');
       expect(container.textContent).toContain('Existing tools');
       expect(container.querySelector('.chat-project-connector-toggle')).toBeNull();

@@ -205,10 +205,10 @@ function ProjectTools({ state }: { state: string }): React.JSX.Element {
   const host = state === 'url-long' ? 'component-library.preview.design-system.example.test:8443' : 'tools.example.test:8443';
   const long = state === 'long' || state === 'long-end';
   const args = ['node', long ? 'tools/Design system/component-and-design-token-server.js' : 'tools/palette-server.js', ...(long ? Array.from({ length: 12 }, (_, index) => `--component-${String(index)}=design-system-palette`) : ['--theme=violet'])];
-  const definition = remote
-    ? [state === 'sse' ? 'SSE' : 'HTTP', `https://${host}/mcp${state === 'url-long' ? '?workspace=design-system&collection=component-library&theme=violet' : ''}`, 'Authorization: …', 'X-Workspace: …'].join('\n')
-    : ['STDIO', args.map((arg) => JSON.stringify(arg)).join(' '), ...(long ? ['"NODE_OPTIONS"="--require=./tools/bootstrap.js"', '"PATH"="/project/bin:/usr/bin"'] : []), '"PALETTE"="violet"'].join('\n');
-  const server: AgentConnector = { id: 'project-palette', name: narrow ? 'Palette tools with a long project-specific configuration' : 'Palette tools', state: enabled ? status as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', definition: status === 'unsupported' ? '' : definition, ...(remote ? { host } : {}), enabled, supported: status !== 'unsupported' } };
+  const definition: NonNullable<AgentConnector['project']>['definition'] = remote
+    ? { kind: 'url', url: `https://${host}/mcp${state === 'url-long' ? '?workspace=design-system&collection=component-library&theme=violet' : ''}`, headers: ['Authorization', 'X-Workspace'] }
+    : { kind: 'command', command: args[0]!, args: args.slice(1), environment: [...(long ? [{ name: 'NODE_OPTIONS', value: '--require=./tools/bootstrap.js' }, { name: 'PATH', value: '/project/bin:/usr/bin' }] : []), { name: 'PALETTE', value: 'violet' }] };
+  const server: AgentConnector = { id: 'project-palette', name: narrow ? 'Palette tools with a long project-specific configuration' : 'Palette tools', state: enabled ? status as AgentConnector['state'] : 'off', project: { fingerprint: 'palette-definition', ...(status === 'unsupported' ? {} : { definition }), ...(remote ? { host } : {}), enabled, supported: status !== 'unsupported' } };
   const servers: AgentConnector[] = [{ id: 'figma', name: 'Figma', featured: 'figma', state: 'connected' }, { id: 'claude.ai Mobbin', name: 'Mobbin', featured: 'mobbin', managedExternally: true, state: 'connected' }, server];
   if (status === 'failed') server.error = t(launchError ?? 'chat.connectors.project.applyFailed');
   const projectError = state.startsWith('sync-') ? { message: t('chat.connectors.project.syncFailed'), retryId: server.id } : undefined;

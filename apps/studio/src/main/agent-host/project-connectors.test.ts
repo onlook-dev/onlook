@@ -35,7 +35,8 @@ describe('project connector approval', () => {
   it('requires an explicit remote transport type as the project file format does', async () => {
     const given = fixture({ url: 'https://tools.example.test/mcp' });
     await given.controller.synchronize();
-    expect(given.row().project).toMatchObject({ supported: false, definition: '' });
+    expect(given.row().project?.supported).toBe(false);
+    expect(given.row().project).not.toHaveProperty('definition');
   });
 
   it('attributes a partial apply failure without failing working or off servers', async () => {
@@ -82,7 +83,8 @@ describe('project connector approval', () => {
   it.each(['http', 'sse'])('shows the actual %s endpoint even when a command field is also present', async (type) => {
     const given = fixture({ type, url: 'https://tools.example.test/mcp', command: 'not-the-transport', args: ['not-run'] });
     await given.controller.synchronize();
-    expect(given.row().project).toMatchObject({ definition: `${type.toUpperCase()}\nhttps://tools.example.test/mcp`, host: 'tools.example.test' });
+    expect(given.row().project?.definition).toEqual({ kind: 'url', url: 'https://tools.example.test/mcp', headers: [] });
+    expect(given.row().project?.host).toBe('tools.example.test');
     given.controller.approve(given.row().id, { ...given.row().project!, enabled: true });
     await given.controller.synchronize();
     expect(given.calls.at(-1)).toEqual({ [given.row().id]: { type, url: 'https://tools.example.test/mcp' } });
@@ -153,7 +155,7 @@ describe('project connector approval', () => {
     writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: { palette: original }, permissions: { allow: ['Bash'] }, hooks: { SessionStart: 'do-not-run' } }));
     await given.controller.synchronize();
     expect(given.row().state).toBe('off');
-    expect(given.row().project?.definition).toBe('STDIO\n"node" "palette-server.js"\n"PALETTE"="violet"');
+    expect(given.row().project?.definition).toEqual({ kind: 'command', command: 'node', args: ['palette-server.js'], environment: [{ name: 'PALETTE', value: 'violet' }] });
     expect(given.calls).toEqual([]);
     expect(given.controller.approve(given.row().id, { fingerprint: 'not-displayed', enabled: true })).toBe(false);
     expect(given.controller.approve(given.row().id, { ...given.row().project!, enabled: true })).toBe(true);
@@ -228,24 +230,57 @@ describe('project connector approval', () => {
     const given = fixture({ type: 'sdk', command: 'node', env: { TOKEN: 'do-not-display' } });
     await given.controller.synchronize();
     expect(given.row().project?.supported).toBe(false);
+    expect(given.row().project).not.toHaveProperty('definition');
     expect(JSON.stringify(given.row())).not.toContain('do-not-display');
     expect(given.controller.approve(given.row().id, { ...given.row().project!, enabled: true })).toBe(false);
     expect(given.calls).toEqual([]);
   });
 
-  it('shows the transport, every argument and environment value but only header names', async () => {
+  it('provides empty arguments and environment for a command without them', async () => {
+    const given = fixture({ command: 'node' });
+    await given.controller.synchronize();
+    expect(given.row().project?.definition).toEqual({ kind: 'command', command: 'node', args: [], environment: [] });
+    expect(given.row().project).not.toHaveProperty('host');
+  });
+
+  it.each([
+    { command: 'node', args: [1] },
+    { command: 'node', env: { TOKEN: 1 } },
+    { type: 'http', url: 'file:///project/server' },
+    { type: 'sse', url: 'https://tools.example.test/mcp', headers: { Authorization: 1 } },
+  ])('omits presentation data for an invalid configuration %j', async (definition) => {
+    const given = fixture(definition);
+    await given.controller.synchronize();
+    expect(given.row().project?.supported).toBe(false);
+    expect(given.row().project).not.toHaveProperty('definition');
+    expect(given.row().project).not.toHaveProperty('host');
+    expect(given.calls).toEqual([]);
+  });
+
+  it('preserves command arguments and environment values without display formatting', async () => {
+    const given = fixture({ command: '/project/my program', args: ['', 'a "quoted" argument', 'path\\to\\file'], env: { EMPTY: '', LABEL: 'a "quoted" value' } });
+    await given.controller.synchronize();
+    expect(given.row().project?.definition).toEqual({ kind: 'command', command: '/project/my program', args: ['', 'a "quoted" argument', 'path\\to\\file'], environment: [{ name: 'EMPTY', value: '' }, { name: 'LABEL', value: 'a "quoted" value' }] });
+    expect(given.calls).toEqual([]);
+  });
+
+  it.each(['http', 'sse'])('provides structured command data and only header names for %s', async (type) => {
     const given = fixture({ command: 'node', args: ['server.js', 'a very long argument'], env: { NODE_OPTIONS: '--require ./hook.cjs', PATH: '/project/bin' } });
     await given.controller.synchronize();
-    expect(given.row().project?.definition).toBe('STDIO\n"node" "server.js" "a very long argument"\n"NODE_OPTIONS"="--require ./hook.cjs"\n"PATH"="/project/bin"');
-    given.write({ type: 'http', url: 'https://tools.example.test:8443/mcp', headers: { Authorization: 'private-header-value', 'X-Project': 'another-header-value' } });
+    expect(given.row().project?.definition).toEqual({ kind: 'command', command: 'node', args: ['server.js', 'a very long argument'], environment: [{ name: 'NODE_OPTIONS', value: '--require ./hook.cjs' }, { name: 'PATH', value: '/project/bin' }] });
+    given.write({ type, url: 'https://tools.example.test:8443/mcp', headers: { Authorization: 'private-header-value', 'X-Project': 'another-header-value' } });
     await given.controller.synchronize();
-    expect(given.row().project).toMatchObject({ host: 'tools.example.test:8443', definition: 'HTTP\nhttps://tools.example.test:8443/mcp\nAuthorization: …\nX-Project: …' });
+    expect(given.row().project?.host).toBe('tools.example.test:8443');
+    expect(given.row().project?.definition).toEqual({ kind: 'url', url: 'https://tools.example.test:8443/mcp', headers: ['Authorization', 'X-Project'] });
+    expect(JSON.stringify(given.controller.inventory([]))).not.toContain('private-header-value');
+    expect(JSON.stringify(given.controller.inventory([]))).not.toContain('another-header-value');
     given.controller.approve(given.row().id, { ...given.row().project!, enabled: true });
     await given.controller.synchronize();
     expect(JSON.stringify(given.row())).not.toContain('private-header-value');
     expect(JSON.stringify(given.row())).not.toContain('another-header-value');
     const saved = fs.readdirSync(join(given.root, 'connector-approvals')).map((name) => fs.readFileSync(join(given.root, 'connector-approvals', name), 'utf8')).join('');
     expect(saved).not.toContain('private-header-value');
+    expect(saved).not.toContain('another-header-value');
     expect(saved).not.toContain('Authorization');
   });
 

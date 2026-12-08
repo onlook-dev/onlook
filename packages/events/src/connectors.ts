@@ -6,6 +6,10 @@ export interface ProjectConnectorApproval {
   enabled: boolean;
 }
 
+export type ProjectConnectorDefinition =
+  | { kind: 'command'; command: string; args: string[]; environment: { name: string; value: string }[] }
+  | { kind: 'url'; url: string; headers: string[] };
+
 export interface AgentConnector {
   id: string;
   name: string;
@@ -13,7 +17,7 @@ export interface AgentConnector {
   featured?: FeaturedConnector;
   error?: string;
   managedExternally?: boolean;
-  project?: ProjectConnectorApproval & { definition: string; host?: string; supported: boolean };
+  project?: ProjectConnectorApproval & { definition?: ProjectConnectorDefinition; host?: string; supported: boolean };
 }
 
 export interface ConnectorInventory {

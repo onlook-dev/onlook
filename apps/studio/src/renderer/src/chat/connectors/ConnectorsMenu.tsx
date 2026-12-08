@@ -83,15 +83,16 @@ function ProjectDefinitionBlock({ label, text, testId }: { label: StringKey; tex
   return <div className="chat-project-connector-field"><span>{t(label)}</span><pre data-testid={testId} style={{ ...COMMAND_PREVIEW_STYLE, fontSize: 'var(--text-supporting-size)', color: 'var(--color-on-dark)' }}><PathText text={text} /></pre></div>;
 }
 
-function ProjectDefinition({ project }: { project: NonNullable<AgentConnector['project']> }): React.JSX.Element {
+function ProjectDefinition({ project }: { project: NonNullable<AgentConnector['project']> }): React.JSX.Element | null {
+  if (project.definition === undefined) return null;
   const definition = projectDefinition(project.definition);
   return <>{definition.kind === 'command' ? <>
     <ProjectDefinitionBlock label="chat.connectors.project.runs" text={definition.command} testId="chat-project-command" />
     {definition.environment.length > 0 && <ProjectDefinitionBlock label="chat.connectors.project.environment" text={definition.environment.join('\n')} testId="chat-project-environment" />}
-  </> : definition.kind === 'url' ? <>
+  </> : <>
     <div className="chat-project-connector-field"><span>{t('chat.connectors.project.connectsTo')}</span><strong data-testid="chat-project-connector-host" dir="ltr">{project.host}</strong><span className="chat-project-connector-value"><PathText text={definition.url} /></span></div>
     {definition.headers.length > 0 && <div className="chat-project-connector-field"><span>{t('chat.connectors.project.headers')}</span><pre>{definition.headers.join('\n')}</pre></div>}
-  </> : <pre>{definition.text}</pre>}</>;
+  </>}</>;
 }
 
 function ProjectConnectorRow({ server, known, reviewed, onAct }: { server: AgentConnector & { project: NonNullable<AgentConnector['project']> }; known: boolean; reviewed: boolean; onAct: (id: string, project?: ProjectConnectorApproval) => void }): React.JSX.Element {
@@ -109,9 +110,9 @@ function ProjectConnectorRow({ server, known, reviewed, onAct }: { server: Agent
     </span>} data-testid="chat-connectors-row" data-state={server.state} style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }} />
     <div className="chat-project-connector-secondary" style={DETAIL_TEXT}>
       <span>{t('chat.connectors.project.source')}</span>
-      {project.definition !== '' && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-disclosure" data-testid="chat-project-connector-disclosure" aria-expanded={open} aria-controls={detailsId} onClick={() => transition('toggle')}>{t('chat.connectors.project.details')}<span style={{ display: 'inline-flex', transform: open ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span></button>}
+      {project.definition !== undefined && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-disclosure" data-testid="chat-project-connector-disclosure" aria-expanded={open} aria-controls={detailsId} onClick={() => transition('toggle')}>{t('chat.connectors.project.details')}<span style={{ display: 'inline-flex', transform: open ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span></button>}
     </div>
-    {open && project.definition !== '' && <div id={detailsId} role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={DETAIL_TEXT}>
+    {open && project.definition !== undefined && <div id={detailsId} role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={DETAIL_TEXT}>
       <ProjectDefinition project={project} />
     </div>}
     {server.state === 'failed' && server.error && <span className="chat-project-connector-message" data-testid="chat-project-connector-error" role="status" style={DETAIL_TEXT}>{server.error}</span>}

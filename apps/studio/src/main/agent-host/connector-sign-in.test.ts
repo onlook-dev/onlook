@@ -22,7 +22,7 @@ function fixture(timeout = 120_000) {
 
 describe('connector sign-in lifecycle', () => {
   it('preserves the approved project definition after a successful retry', async () => {
-    const project = { fingerprint: 'approved-definition', definition: '"node" "tools.js"', enabled: true, supported: true };
+    const project: NonNullable<AgentConnector['project']> = { fingerprint: 'approved-definition', definition: { kind: 'command', command: 'node', args: ['tools.js'], environment: [] }, enabled: true, supported: true };
     const published: ConnectorInventory[] = [];
     const controller = new ConnectorSignIn({
       prepare: async () => ({ name: 'unused', connected: false }),
@@ -39,7 +39,7 @@ describe('connector sign-in lifecycle', () => {
 
   for (const action of ['sign-in', 'retry'] as const) {
     it.each(['changed', 'disabled', 'removed'])(`cancels project ${action} when its approval is %s and ignores late completion`, async (change) => {
-      const project = { fingerprint: 'approved-definition', definition: '"node" "tools.js"', enabled: true, supported: true };
+      const project: NonNullable<AgentConnector['project']> = { fingerprint: 'approved-definition', definition: { kind: 'command', command: 'node', args: ['tools.js'], environment: [] }, enabled: true, supported: true };
       const server: AgentConnector = { id: 'project-palette', name: 'Palette', state: action === 'retry' ? 'failed' : 'needs-sign-in', project };
       const pending = Promise.withResolvers<void>();
       const signals: AbortSignal[] = [];

@@ -1,12 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { spawnSync } from 'node:child_process';
+import type { ProjectConnectorDefinition } from '@studio/events';
 import { projectDefinition, projectDetailsTransition, quoteCommandPart } from './projectDefinition.js';
 
-const commandDefinition = (parts: string[], environment: [string, string][] = []): string => [
-  'STDIO',
-  parts.map((part) => JSON.stringify(part)).join(' '),
-  ...environment.map(([name, value]) => `${JSON.stringify(name)}=${JSON.stringify(value)}`),
-].join('\n');
+const commandDefinition = (parts: [string, ...string[]], environment: [string, string][] = []): ProjectConnectorDefinition => ({
+  kind: 'command', command: parts[0], args: parts.slice(1), environment: environment.map(([name, value]) => ({ name, value })),
+});
 
 const shellArguments = [
   '', 'plain', ' ', 'two words', 'two  words', '\t', '\n',
@@ -18,7 +17,7 @@ const shellArguments = [
 
 describe('project connector definition presentation', () => {
   it('leaves ordinary command arguments readable without JSON quotes', () => {
-    const parts = ['npx', '--yes', '@example/connector', './server.js', '--port=4312', 'localhost:4312', 'a_b-c+d,e'];
+    const parts: [string, ...string[]] = ['npx', '--yes', '@example/connector', './server.js', '--port=4312', 'localhost:4312', 'a_b-c+d,e'];
     for (const part of parts) expect(quoteCommandPart(part)).toBe(part);
     expect(projectDefinition(commandDefinition(parts))).toEqual({
       kind: 'command',
@@ -79,33 +78,14 @@ describe('project connector definition presentation', () => {
     });
   });
 
-  it.each(['HTTP', 'SSE'])('preserves the %s URL and header names without inventing header values', (transport) => {
+  it('preserves the URL and header names without inventing header values', () => {
     const url = 'https://connector.example.test/mcp?mode=one&other=two';
-    expect(projectDefinition(`${transport}\n${url}\nAuthorization: …\nX-Example-Name: …\nX-Punctuation: …: …`)).toEqual({
+    expect(projectDefinition({ kind: 'url', url, headers: ['Authorization', 'X-Example-Name', 'X-Punctuation: …'] })).toEqual({
       kind: 'url',
       url,
       headers: ['Authorization', 'X-Example-Name', 'X-Punctuation: …'],
     });
-    expect(projectDefinition(`${transport}\n${url}`)).toEqual({ kind: 'url', url, headers: [] });
-  });
-
-  it.each([
-    '',
-    'UNKNOWN\noriginal definition',
-    'STDIO',
-    'STDIO\n',
-    'STDIO\ntool --flag',
-    'STDIO\n"tool" trailing',
-    'STDIO\n "tool"',
-    'STDIO\n"tool"  "arg"',
-    'STDIO\n"\\u0074ool"',
-    'STDIO\n"\\q"',
-    'STDIO\n"tool"\nMODE="development"',
-    'STDIO\n"tool"\n"MODE"=unquoted',
-    'STDIO\n"tool"\n"MODE"="\\q"',
-    'STDIO\n"tool"\n"MODE"="development" trailing',
-  ])('returns an unknown definition unchanged: %j', (definition) => {
-    expect(projectDefinition(definition)).toEqual({ kind: 'unknown', text: definition });
+    expect(projectDefinition({ kind: 'url', url, headers: [] })).toEqual({ kind: 'url', url, headers: [] });
   });
 });
 
