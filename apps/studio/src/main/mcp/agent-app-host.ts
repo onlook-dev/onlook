@@ -112,12 +112,13 @@ function appForClient(kind: ClientKind): AgentAppId | undefined {
 
 const called = new Set<AgentAppId | null>();
 
-export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'called'): void {
+export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'called', via: 'cloud' | 'local'): void {
   if (!flagOn('outside-agent-setup')) return;
   const id = appForClient(kind) ?? null;
   if (what === 'called') {
     if (called.has(id)) return;
     called.add(id);
+    logger.info('agent app first call', { app: id ?? 'other', via });
   }
   broadcastToRenderers(IPC_EMIT.agentAppActivity, { id, what });
 }

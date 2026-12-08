@@ -40,6 +40,16 @@ The token stays the same across launches, and a client connected before Onlook r
 
 On a Mac other people log in to, anyone who can read a client's config can use the token, and so the tools. `mcp.json` is readable only by you; a client's config may not be (Antigravity's `~/.gemini/config/mcp_config.json`, for one), so set it to mode 600 (`chmod 600 <file>`). To revoke a token that got out, delete `mcp.json` while Onlook is closed. While Onlook is closed, the Claude Desktop bridge sends the token only for Claude's own calls, as the other clients do; its background check waits until `mcp.json` shows Onlook running again, so another account listening on the port in the meantime gets the token only if a process of yours has since taken the pid Onlook last had.
 
+## Hosted agents
+
+With the `cloud-mcp` flag on, an agent signed in to Onlook's hosted MCP server reaches the same tools through the cloud, while Onlook is open and signed in to the same account.
+
+- The provider's relay (`OnlookClient.agentRelay`) carries the calls; `offerAgentRelay` in `cloud/index.ts` hands it the executor in `hosted.ts` (`relay-holder.ts` keeps it attached across provider swaps, and a relay that throws is logged, never fatal), which runs each call through the same tool server a local client gets, in process. With the flag off the relay is never offered and `agentRelay()` answers `undefined`.
+- Hosted calls need neither the local server nor its token: they work with `local-mcp-server` off or no port bound, and following an agent works for them either way.
+- The cloud names each call's seat in the local session-id shape, `<kind>.<name>.<id>`, so cursors, following and `emote` treat a hosted agent as one session. No `initialize` and no session end reach this computer: a hosted agent sends no `outside_agent_connected`, and its cursor parks and fades on the timers below.
+- The hosted server lists a fixed copy of the tools and guidance read from a build through `serverFor` (`index.ts`) and `shownBy` (`shown.ts`); Onlook here still refuses a tool it does not have.
+- A result goes back as the tool server answered it, screenshots byte for byte. A call this computer has not answered in 50 seconds ends here with a reply saying it may still happen, under the hosted server's own limit.
+
 ## Rules
 
 - The server listens on `127.0.0.1:47820` in a packaged build. A development build, and a packaged build started with `STUDIO_STATE_ROOT` or `AGENT_HEADLESS` (which skip the single-instance lock), listen only when `STUDIO_MCP_PORT` names a port (`0` lets the system pick one). A taken port leaves no server, and the log says so.
