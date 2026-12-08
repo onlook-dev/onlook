@@ -2,9 +2,46 @@ import { foldSessionState, type StudioEvent } from '@studio/events';
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { APPSERVER_PRESENTATION } from './appserver/presentation.js';
 import { EventLog } from './event-log.js';
+import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from './written-paths.js';
 import { CREATE_PROJECT_TAB_TOOL, CREATE_PROJECT_TAB_TOOL_NAME, SET_FRAME_URL_TOOL, SET_FRAME_URL_TOOL_NAME, STUDIO_MCP_SERVER } from './tool-names.js';
 
 const CWD = '/tmp/studio-workspace';
+
+it('counts and notifies all successful deletions, including a partially failed call', () => {
+  const notices: (readonly string[])[] = [];
+  setWrittenPathsSink((_cwd, paths) => notices.push(paths));
+  try {
+    const log = new EventLog({ sessionId: 'delete-batch', cwd: CWD, emit: () => {} });
+    log.beginTurn();
+    log.ensureToolStart('first', 'mcp__studio__delete_project_file', { paths: ['src/a.ts', 'src/b.ts'] }, 'in_progress', { source: 'hook' });
+    log.endTool('first', 'completed');
+    expect(log.turnFilesChanged).toBe(2);
+    log.ensureToolStart('partial', 'mcp__studio__delete_project_file', { paths: ['src/c.ts', 'src/d.ts', 'src/e.ts'] }, 'in_progress', { source: 'hook' });
+    log.endTool('partial', 'failed', { result: JSON.stringify({ ok: false, deleted: ['src/c.ts', 'src/e.ts'], notDeleted: [{ path: 'src/d.ts', reason: 'Permission denied.' }] }) });
+    expect(log.turnFilesChanged).toBe(4);
+    expect(log.turnTally()?.filesChanged).toBe(4);
+    expect(notices).toEqual([['src/a.ts', 'src/b.ts'], ['src/c.ts', 'src/e.ts']]);
+  } finally {
+    resetWrittenPathsSinkForTests();
+  }
+});
+
+it('notifies the deletion paths when Codex announces the wire item before the host tool', () => {
+  const notices: (readonly string[])[] = [];
+  setWrittenPathsSink((_cwd, paths) => notices.push(paths));
+  try {
+    const log = new EventLog({ sessionId: 'codex-delete', cwd: CWD, emit: () => {}, presentation: APPSERVER_PRESENTATION });
+    log.beginTurn();
+    const paths = ['src/a.ts', 'src/b.ts'];
+    log.ensureToolStart('delete', 'dynamicToolCall', { tool: 'delete_project_file', arguments: { paths } }, 'in_progress', { source: 'stream' });
+    log.ensureToolStart('delete', 'delete_project_file', { paths }, 'in_progress', { source: 'stream' });
+    log.endTool('delete', 'completed', { result: JSON.stringify({ ok: true, deleted: paths, notDeleted: [] }) });
+    expect(notices).toEqual([paths]);
+    expect(log.turnFilesChanged).toBe(2);
+  } finally {
+    resetWrittenPathsSinkForTests();
+  }
+});
 
 afterEach(() => jest.useRealTimers());
 
@@ -718,7 +755,7 @@ describe('restore', () => {
         ts: 1,
         eventId: 'e1',
         type: 'session.settings',
-        model: 'gpt-5.5',
+        modelSelection: { kind: 'default', resolved: 'gpt-5.5' },
         effort: 'high',
         models: [{ value: 'gpt-5.5', displayName: 'gpt-5.5' }],
       },
@@ -726,15 +763,72 @@ describe('restore', () => {
 
     const replayed = ofType(emitted, 'session.settings')[0];
     expect(replayed?.models).toBeUndefined();
-    expect(replayed).toMatchObject({ model: 'gpt-5.5', effort: 'high' });
+    expect(replayed?.modelSelection).toBeUndefined();
+    expect(replayed).toMatchObject({ effort: 'high' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
     expect(log.events[0]).toEqual(replayed as StudioEvent);
   });
 
-  it('a LIVE session.settings still carries its catalog — the positive control for the case above', () => {
+  it.each(['picked', 'resolved default', 'unresolved default'])('strips a historical %s from started and settings rows', (intent) => {
     const { log, emitted } = makeLog();
-    log.push({ type: 'session.settings', models: [{ value: 'opus', displayName: 'Claude Opus' }] });
+    const modelSelection = intent === 'picked'
+      ? { kind: 'picked' as const, model: 'old-pick' }
+      : intent === 'resolved default'
+        ? { kind: 'default' as const, resolved: 'old-default' }
+        : { kind: 'default' as const };
+    const base = { sessionId: 'old', cwd: CWD, ts: 1 };
+    log.restore([
+      { ...base, seq: 1, eventId: 'started', type: 'session.started', sdkSessionId: 'old-sdk', modelSelection },
+      { ...base, seq: 2, eventId: 'settings', type: 'session.settings', modelSelection, effort: 'high', models: [{ value: 'old-default', displayName: 'Old default' }] },
+    ]);
+    expect(ofType(emitted, 'session.started')[0]).toMatchObject({ sdkSessionId: 'old-sdk' });
+    expect(ofType(emitted, 'session.started')[0]).not.toHaveProperty('modelSelection');
+    expect(ofType(emitted, 'session.settings')[0]).toMatchObject({ effort: 'high' });
+    expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('modelSelection');
+    expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('models');
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'default' }, models: [] });
+    expect(log.events).toEqual(emitted);
+  });
+
+  it.each(['default', 'legacy-picked-model'])('ignores legacy JSON model fields containing %s during replay', (model) => {
+    const { log, emitted } = makeLog();
+    const base = { sessionId: 'legacy', cwd: CWD, ts: 1 };
+    const rows = JSON.parse(JSON.stringify([
+      { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', model },
+      { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model, models: [{ value: model, displayName: 'Legacy model' }], effort: 'high' },
+    ])) as unknown as StudioEvent[];
+    log.restore(rows);
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'default' }, models: [], effort: 'high' });
+    expect(foldSessionState(emitted)).not.toHaveProperty('model');
+    log.push({ type: 'session.settings', modelSelection: { kind: 'default', resolved: 'current-default' } });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'current-default' });
+    log.push({ type: 'session.settings', modelSelection: { kind: 'picked', model: 'current-pick' } });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'current-pick' });
+  });
+
+  it.each([undefined, 'old-default'])('ignores legacy provider-default JSON selections resolved to %s during replay', (resolved) => {
+    const { log, emitted } = makeLog();
+    const base = { sessionId: 'legacy', cwd: CWD, ts: 1 };
+    const modelSelection = { kind: 'provider-default', ...(resolved === undefined ? {} : { resolved }) };
+    const rows = JSON.parse(JSON.stringify([
+      { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', modelSelection },
+      { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', modelSelection, models: [{ value: 'old-default', displayName: 'Old default' }], effort: 'high' },
+    ])) as StudioEvent[];
+    log.restore(rows);
+    expect(ofType(emitted, 'session.started')[0]).not.toHaveProperty('modelSelection');
+    expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('modelSelection');
+    expect(ofType(emitted, 'session.settings')[0]).not.toHaveProperty('models');
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: { kind: 'default' }, models: [], effort: 'high' });
+    log.push({ type: 'session.settings', modelSelection: { kind: 'default', resolved: 'current-default' } });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'current-default' });
+  });
+
+  it('a LIVE session.settings still carries its catalog and selection', () => {
+    const { log, emitted } = makeLog();
+    log.push({ type: 'session.settings', models: [{ value: 'opus', displayName: 'Claude Opus' }], modelSelection: { kind: 'picked', model: 'opus' } });
 
     expect(ofType(emitted, 'session.settings')[0]?.models).toEqual([{ value: 'opus', displayName: 'Claude Opus' }]);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'opus' });
   });
 });
 

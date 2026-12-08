@@ -124,6 +124,8 @@ export interface CaptureDeps {
   artifactId?: string;
   offPage?: OffPage;
   revealed?: RevealFacts;
+  setupScript?: string;
+  signal?: AbortSignal;
   run?: (deps: GuestCommandDeps) => Promise<FrameCaptureResult>;
 }
 
@@ -132,7 +134,9 @@ export async function captureFrame(deps: CaptureDeps): Promise<FrameCaptureResul
   const { mirror, docId, frameId, offPage } = deps;
   const run = deps.run ?? captureGuest;
 
-  const peeked = peekPage(mirror, docId, frameId, offPage);
+  const peeked = deps.setupScript === undefined
+    ? peekPage(mirror, docId, frameId, offPage)
+    : admitScriptPage(mirror, docId, frameId, offPage, deps.artifactId);
   if ('refusal' in peeked) return peeked.refusal;
 
   return run({
@@ -140,6 +144,8 @@ export async function captureFrame(deps: CaptureDeps): Promise<FrameCaptureResul
     webContentsId: peeked.facts.webContentsId,
     ...(deps.artifactId === undefined ? {} : { artifactId: deps.artifactId }),
     ...(deps.revealed === undefined ? {} : { revealed: deps.revealed }),
+    ...(deps.setupScript === undefined ? {} : { setupScript: deps.setupScript }),
+    ...(deps.signal === undefined ? {} : { signal: deps.signal }),
   });
 }
 

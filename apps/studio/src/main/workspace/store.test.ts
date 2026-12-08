@@ -275,12 +275,14 @@ describe('the projects record', () => {
       ),
     );
     expect(editable.get(imported)).toBe('teal-skylark');
+    expect(listWorkspaces().flatMap((entry) => entry.projects).find((project) => project.workspacePath === blankPath)?.displayName).toBeUndefined();
     renameProject(imported, 'Checkout redesign', 'user');
     expect(
       listWorkspaces()
         .flatMap((w) => w.projects)
         .find((p) => p.workspacePath === imported)?.editableName,
     ).toBe('Checkout redesign');
+    expect(listWorkspaces().flatMap((entry) => entry.projects).find((project) => project.workspacePath === imported)?.displayName).toBe('Checkout redesign');
     for (const name of names.values()) expect(name).not.toContain('fixture');
   });
 

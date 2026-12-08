@@ -8,6 +8,7 @@ import type {
   ToolStatus,
 } from './events.js';
 import { isElementEvidence } from './elements.js';
+import type { ModelSelection } from './models.js';
 import { createSessionProjection, foldSessionState as replaySessionState, resendOfLastPrompt } from './session-state.js';
 import { retriesAsSetupAsk, SETUP_REPAIR_CONTEXT_OPENING } from './project-setup.js';
 import { rateLimitHit } from './events.js';
@@ -223,8 +224,19 @@ describe('stopped-turn resume state', () => {
     expect(foldSessionState(log({ type: 'session.ended', reason: 'interrupted' }, { type: 'message.user', turnId: 'next', text: 'continue', origin: 'studio' })).interrupted).toBe(false);
   });
 
+  it.each(['interrupted', 'aborted'])('clears a prior %s ending when the next turn starts', (stopReason) => {
+    const state = foldSessionState(log(
+      { type: 'turn.ended', turnId: 'previous', stopReason },
+      { type: 'message.user', turnId: 'current', text: 'Describe the layout', origin: 'user' },
+      { type: 'turn.started', turnId: 'current' },
+    ));
+    expect(state.interrupted).toBe(false);
+    expect(state.turnProgress).toEqual({ turnId: 'current', phase: 'pending' });
+  });
+
   it('recognizes interrupted turn results on both Harnesses and does not lose them on orderly shutdown', () => {
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'interrupted' }, { type: 'session.ended', reason: 'completed' })).interrupted).toBe(true);
+    expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'aborted' }, { type: 'session.ended', reason: 'completed' })).interrupted).toBe(true);
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'completed' })).interrupted).toBe(false);
     expect(foldSessionState(log({ type: 'turn.ended', turnId: 't1', stopReason: 'failed' })).interrupted).toBe(false);
   });
@@ -263,11 +275,11 @@ describe('dismissed question transcript (ONL-2901)', () => {
     expect(questionCall(state)?.permission).toBeUndefined();
   });
 
-  it('leaves the turn a dismissal interrupted with nothing to resume', () => {
+  it.each(['interrupted', 'aborted'])('leaves a dismissed %s turn with nothing to resume', (stopReason) => {
     const events = log(
       ...asked,
       { type: 'permission.resolved', requestId: 'r1', toolCallId: 'q1', outcome: 'canceled', dismissed: true },
-      { type: 'turn.ended', turnId: 't1', stopReason: 'interrupted' },
+      { type: 'turn.ended', turnId: 't1', stopReason },
       { type: 'session.ended', reason: 'interrupted' },
     );
     expect(foldSessionState(events).interrupted).toBe(false);
@@ -665,25 +677,92 @@ describe('session.settings', () => {
       { value: 'sonnet', displayName: 'Sonnet' },
     ];
     const events = log(
-      { type: 'session.settings', models, model: 'opus', effort: 'high' },
-      { type: 'session.settings', model: 'sonnet' },
+      { type: 'session.settings', models, modelSelection: { kind: 'picked', model: 'opus' }, effort: 'high' },
+      { type: 'session.settings', modelSelection: { kind: 'picked', model: 'sonnet' } },
       { type: 'session.settings', effort: null },
     );
 
     const first = foldSessionState(events.slice(0, 1));
-    expect(first.model).toBe('opus');
+    expect(first.modelSelection).toEqual({ kind: 'picked', model: 'opus' });
     expect(first.effort).toBe('high');
     expect(first.models).toHaveLength(2);
 
     const modelChanged = foldSessionState(events.slice(0, 2));
-    expect(modelChanged.model).toBe('sonnet');
+    expect(modelChanged.modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
     expect(modelChanged.effort).toBe('high');
     expect(modelChanged.models).toHaveLength(2);
 
     const effortCleared = foldSessionState(events);
     expect(effortCleared.effort).toBeUndefined();
-    expect(effortCleared.model).toBe('sonnet');
+    expect(effortCleared.modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
     expect(effortCleared.models).toHaveLength(2);
+  });
+});
+
+describe('model selection', () => {
+  const selections: ModelSelection[] = [
+    { kind: 'picked', model: 'model-a' },
+    { kind: 'default' },
+    { kind: 'default', resolved: 'model-b' },
+  ];
+
+  it('starts with an explicit unresolved provider default before any catalog arrives', () => {
+    expect(foldSessionState([]).modelSelection).toEqual({ kind: 'default' });
+    const state = foldSessionState(log({ type: 'session.settings', models: [{ value: 'model-a', displayName: 'Model A' }] }));
+    expect(state.modelSelection).toEqual({ kind: 'default' });
+  });
+
+  for (const type of ['session.settings', 'session.started'] as const) {
+    it(`${type} applies explicit selections, including unresolved and resolved resets`, () => {
+      for (const modelSelection of selections) {
+        const events = log(
+          { type: 'session.settings', modelSelection: { kind: 'picked', model: 'model-before' } },
+          { type, cwd: '/workspace', modelSelection },
+        );
+        expect(foldSessionState(events).modelSelection).toEqual(modelSelection);
+      }
+    });
+
+    it(`${type} without a selection preserves picked and default states`, () => {
+      for (const modelSelection of selections) {
+        const events = log(
+          { type: 'session.settings', modelSelection },
+          { type, cwd: '/workspace' },
+        );
+        expect(foldSessionState(events).modelSelection).toEqual(modelSelection);
+      }
+    });
+  }
+
+  it('does not infer or clear a selection from catalog success, missing defaults, or empty catalogs', () => {
+    const catalogs: ModelChoice[][] = [
+      [{ value: 'default', resolvedModel: 'catalog-model', displayName: 'Default' }],
+      [{ value: 'model-a', displayName: 'Model A' }],
+      [],
+    ];
+    for (const modelSelection of selections) {
+      for (const models of catalogs) {
+        const events = log(
+          { type: 'session.settings', modelSelection },
+          { type: 'session.settings', models },
+        );
+        const state = foldSessionState(events);
+        expect(state.modelSelection).toEqual(modelSelection);
+        expect(state.models).toEqual(models);
+      }
+    }
+  });
+
+  it('replays a reset and later resolution without an unrelated start blanking them', () => {
+    const events = log(
+      { type: 'session.settings', modelSelection: { kind: 'picked', model: 'model-a' } },
+      { type: 'session.settings', modelSelection: { kind: 'default' } },
+      { type: 'session.started', cwd: '/workspace' },
+      { type: 'session.settings', modelSelection: { kind: 'default', resolved: 'model-b' } },
+      { type: 'session.started', cwd: '/workspace' },
+    );
+    expect(foldSessionState(events.slice(0, 3)).modelSelection).toEqual({ kind: 'default' });
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'default', resolved: 'model-b' });
   });
 });
 
@@ -1265,7 +1344,7 @@ describe('the anchor a turn that has heard nothing leaves (ONL-2491)', () => {
     const events = log(
       { type: 'turn.started', turnId: 't1' },
       { type: 'message.user', turnId: 't1', text: 'make the header blue' },
-      { type: 'session.settings', model: 'claude-opus-5' },
+      { type: 'session.settings', modelSelection: { kind: 'picked', model: 'claude-opus-5' } },
       { type: 'session.started', cwd: '/w' },
     );
 

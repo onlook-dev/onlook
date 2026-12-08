@@ -87,7 +87,27 @@ export function ApprovalRequest({
           strings={strings.toolRows}
         />
       )}
-      {call.name.startsWith('mcp__') && permission.description && (
+      {(permission.deletePaths?.length ?? 0) > 1 && (
+        <ul
+          data-testid="permission-delete-paths"
+          style={{
+            margin: 0,
+            padding: 'var(--spacing-2)',
+            listStyle: 'none',
+            maxHeight: 192,
+            overflow: 'auto',
+            whiteSpace: 'pre-wrap',
+            overflowWrap: 'anywhere',
+            fontFamily: 'var(--font-family-code)',
+            fontSize: 'var(--font-size-xs)',
+            background: 'var(--color-background-muted)',
+            borderRadius: 'var(--radius-element)',
+          }}
+        >
+          {(permission.deletePaths ?? []).map((path) => <li key={path}>{path}</li>)}
+        </ul>
+      )}
+      {(permission.deletePaths?.length ?? 0) <= 1 && call.name.startsWith('mcp__') && permission.description && (
         <Text type="body" style={{ textWrap: 'pretty' }}>
           {permission.description}
         </Text>
@@ -101,6 +121,8 @@ export type SubjectRow = Pick<ToolRowProps, 'verb' | 'target' | 'status' | 'deta
 
 /** Verb over basename, `completed` rather than `running`: the request is parked on the user, not underway. */
 export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs: ChatStrings['toolVerbs']): SubjectRow {
+  const paths = call.permission?.deletePaths;
+  if (paths !== undefined && paths.length > 1) return { verb: call.permission?.description ?? call.title, status: 'completed' };
   const shell = shellSubject(call);
   const said = spokenSubject(call, lines, verbs);
   if (shell) {
@@ -120,7 +142,7 @@ export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs:
       verb: said.verb,
       ...(said.target !== undefined ? { target: said.target } : {}),
       status: 'completed',
-      detail: { kind: 'raw', text: JSON.stringify(input?.arguments ?? call.input ?? {}, null, 2) },
+      detail: { kind: 'raw', text: JSON.stringify(paths === undefined ? input?.arguments ?? call.input ?? {} : { path: paths[0] }, null, 2) },
       defaultOpen: true,
     };
   }

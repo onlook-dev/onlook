@@ -1,4 +1,5 @@
 import type { HarnessId, WelcomeProject } from '@studio/events';
+import { MAX_DELETE_PATHS } from '@studio/events';
 import { askMethod } from './harness.js';
 import { BUILD_INTO_FRAME_GUIDANCE, quoteOnPlacedFrameGuidance } from './frame-quote.js';
 import { interfaceLanguageGuidance } from './language.js';
@@ -186,10 +187,12 @@ export function briefing(
     '',
     sharedWriterNotice(context.harness),
     '',
-    'For every project file removal, use `delete_project_file` with the file path, never Bash, ' +
+    'For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash, ' +
       '`rm`, or another shell command. Onlook needs this structured tool lifecycle to report the ' +
-      'deletion in the changed-files list. Delete only existing regular project files, one per call; ' +
-      'do not remove directories or Git metadata. Normal destructive permission approval still applies.',
+      'deletion in the changed-files list. A multi-file call asks for one approval listing every path. Use `path` for a single file. ' +
+      `A batch accepts at most ${MAX_DELETE_PATHS} files; split larger batches. Delete only existing regular project files, ` +
+      'not directories or Git metadata. A folder the deletion leaves empty is removed with its last file, so recreate it before writing there again. ' +
+      'Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.',
     '',
     inPlace
       ? 'Start no dev server here: the agent that opened this folder runs its server, and Onlook serves a ' +

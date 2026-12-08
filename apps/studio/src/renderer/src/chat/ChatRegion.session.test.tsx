@@ -4,7 +4,7 @@ import { act, useState, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import * as chatUi from '@studio/chat-ui';
 import * as toastUi from '@astryxdesign/core/Toast';
-import { emptyState, type CanvasDoc, type ChatFileRef, type ComposerDraft, type ElementEvidence, type SkillAttachment, type StudioBridge, type TranscriptItem } from '@studio/events';
+import { emptyState, foldSessionState, type CanvasDoc, type ChatFileRef, type ComposerDraft, type ElementEvidence, type SkillAttachment, type StudioBridge, type TranscriptItem } from '@studio/events';
 import type { AgentSessionHandle } from './useAgentSession.js';
 import { NO_LIVE_ERRORS } from './limitCopy.js';
 import { deferred } from '../testing/bridge.js';
@@ -12,6 +12,7 @@ import { submitChatPrompt } from './submitRegistry.js';
 import { useAgentSetupStore } from '../agent-setup/store.js';
 import { useNextTasksOfferStore } from '../sidebar/footStore.js';
 import { useSetupTurnStore } from '../create/setupProgress.js';
+import { dispatchAgentStatus, useAgentStatusStore } from '../agentStatus/store.js';
 
 /** Everything the chat does that something outside it can see, in the order it happened. */
 const trace: string[] = [];
@@ -103,6 +104,7 @@ async function mount(options: { session?: Partial<AgentSessionHandle>; bridge?: 
   const beforeWorkspace = useWorkspaceStore.getState();
   const beforeCanvas = useCanvasStore.getState();
   const beforeSetup = useAgentSetupStore.getState();
+  const beforeStatus = useAgentStatusStore.getState();
   const beforeBridge = window.studio;
   trace.length = 0;
   panel = undefined;
@@ -133,6 +135,7 @@ async function mount(options: { session?: Partial<AgentSessionHandle>; bridge?: 
     useCanvasStore.setState(beforeCanvas);
     useWorkspaceStore.setState(beforeWorkspace);
     useAgentSetupStore.setState(beforeSetup);
+    useAgentStatusStore.setState(beforeStatus);
     window.studio = beforeBridge;
   };
   await act(async () => root.render(<ChatRegion />));
@@ -153,6 +156,33 @@ afterEach(async () => {
 const OPENED = ['bridge draftState {"cwd":"/project"}', 'setup turn none failed=false'];
 const beat = (ms: number): Promise<void> => act(async () => { await new Promise((done) => setTimeout(done, ms)); });
 const saved = (draft: ComposerDraft): string => `bridge draftSave ${JSON.stringify({ cwd: '/project', draft })}`;
+
+describe('ChatRegion: stopped status', () => {
+  it.each(['interrupted', 'aborted'])('passes an %s ending through the session projection to the shared status row', async (stopReason) => {
+    const chat = await mount();
+    await chat.state({ isStreaming: true });
+    await act(async () => dispatchAgentStatus({ type: 'frames', frameIds: ['frame-a'] }));
+    await chat.state(foldSessionState([{ type: 'turn.ended', turnId: 'turn-1', stopReason, sessionId: 'chat-1', eventId: 'ended-1', seq: 1, ts: 1 }]));
+    expect(useAgentStatusStore.getState().status.phase).toBe('stopped');
+    expect(panel?.workingRow).toBeUndefined();
+  });
+
+  it('Stop hides success before the interrupt finishes and ignores a late ending', async () => {
+    const chat = await mount();
+    await chat.state({ isStreaming: true });
+    await act(async () => dispatchAgentStatus({ type: 'frames', frameIds: ['frame-a'] }));
+    await act(async () => panel?.onInterrupt());
+    expect(current.state.isStreaming).toBe(true);
+    expect(useAgentStatusStore.getState().status.phase).toBe('stopped');
+    expect(trace).toContain('session.interrupt');
+    await chat.state({ isStreaming: false, interrupted: false });
+    expect(useAgentStatusStore.getState().status.phase).toBe('stopped');
+    expect(panel?.workingRow).toBeUndefined();
+    await chat.state({ isStreaming: true, interrupted: false });
+    await chat.state({ isStreaming: false });
+    expect(useAgentStatusStore.getState().status.phase).toBe('done');
+  });
+});
 
 describe('ChatRegion: send', () => {
   it('sends once, holds the composer while it is in flight, and clears what went out', async () => {

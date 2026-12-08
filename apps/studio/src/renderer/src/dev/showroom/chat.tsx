@@ -690,6 +690,23 @@ function covering(id: string, command: string): ToolCallView {
   });
 }
 
+const deletionApproval: Category = {
+  id: 'deletion-approval',
+  title: 'Delete files — one decision for a listed batch',
+  stories: (['default', 'hover', 'focus', 'long'] as const).map((mode) => ({
+    id: `chat-deletion-${mode}`,
+    title: mode,
+    render: () => {
+      const base = tool(`delete-${mode}`, 'delete', 'delete_project_file', '', 'awaiting_approval', true);
+      const paths = mode === 'long'
+        ? Array.from({ length: 24 }, (_, index) => `src/alternatives/section-${index}/a-long-variation-file-name.tsx`)
+        : ['src/alternatives/layout-a.html', 'src/alternatives/layout-a.css', 'src/alternatives/layout-b.html', 'src/alternatives/layout-b.css'];
+      const batch: ToolCallView = { ...base, input: { paths }, permission: { ...base.permission!, description: t('chat.permission.deleteFiles'), deletePaths: paths } };
+      return <Panel><Focused selector={mode === 'hover' || mode === 'focus' ? '[data-testid="permission-allow"]' : undefined} hover={mode === 'hover'}><ApprovalRequest call={batch} strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop} /></Focused></Panel>;
+    },
+  })),
+};
+
 const approval: Category = {
   id: 'approval',
   title: 'Approval — the permission round-trip',
@@ -1804,6 +1821,34 @@ const clampExchange: Category = {
   }],
 };
 
+type StickyOpeningCase = 'short' | 'overflow' | 'long' | 'history';
+
+function StickyOpeningPanel({ initial }: { initial: StickyOpeningCase }): React.JSX.Element {
+  const [mode, setMode] = useState(initial);
+  const reply = 'The heading and navigation now share the same spacing.';
+  const items: TranscriptItem[] = [
+    ...(mode === 'history' ? [
+      { kind: 'user' as const, id: 'previous-prompt', text: 'Check the page spacing.' },
+      { kind: 'assistant-text' as const, id: 'previous-reply', text: Array.from({ length: 12 }, () => reply).join('\n\n'), isStreaming: false },
+    ] : []),
+    { kind: 'user', id: 'opening-prompt', text: 'Refine the heading and navigation. Keep the spacing consistent across the page and check the narrow layout too.' },
+    { kind: 'assistant-text', id: 'opening-reply', text: `Updated the layout and checked the narrow breakpoint.\n\n${Array.from({ length: mode === 'short' ? 1 : mode === 'long' ? 16 : 4 }, () => reply).join('\n\n')}`, isStreaming: false },
+  ];
+  return <VStack gap={3} data-testid="sticky-opening-panel">
+    <HStack gap={2}>
+      {(['short', 'overflow', 'long', 'history'] as const).map((value) => <button key={value} type="button" data-testid={`sticky-case-${value}`} onClick={() => setMode(value)}>{value}</button>)}
+    </HStack>
+    <LivePanel key={mode} state={panelState(items, false, 'steer')} height={460} />
+  </VStack>;
+}
+
+const stickyOpening: Category = {
+  id: 'sticky-opening', title: 'Readable reply openings', stories: (['short', 'overflow', 'long', 'history'] as const).map((mode) => ({
+    id: `sticky-opening-${mode}`, title: mode,
+    render: () => <StickyOpeningPanel initial={mode} />,
+  })),
+};
+
 const streamingScroll: Category = {
   id: 'streaming-scroll', title: 'Long transcript replay', stories: [30, 300].map((turns) => ({
     id: `streaming-scroll-${String(turns)}`, title: `${String(turns)} turns, active reply and queued prompt`,
@@ -1828,7 +1873,7 @@ export const CHAT_GALLERY: Gallery = {
         strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop}
       />,
     })),
-  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, scrollIndicator],
+  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, deletionApproval, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, stickyOpening, scrollIndicator],
   frame: (children) => (
     <div className="chat-gallery-still">
       <style href="chat-gallery-still" precedence="high">

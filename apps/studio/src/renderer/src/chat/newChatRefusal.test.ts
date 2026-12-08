@@ -12,7 +12,7 @@ const WORKSPACE = {
 function freshSessionEvents(): StudioEvent[] {
   const base = (seq: number) => ({ sessionId: 's1', cwd: '/tmp/ws', eventId: `e-${String(seq)}`, seq, ts: 0 });
   return [
-    { type: 'session.started', model: 'sonnet', ...base(0) },
+    { type: 'session.started', modelSelection: { kind: 'picked', model: 'sonnet' }, ...base(0) },
     { type: 'session.welcome', workspace: WORKSPACE, ...base(1) },
   ] as StudioEvent[];
 }

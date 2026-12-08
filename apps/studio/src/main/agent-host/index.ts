@@ -19,6 +19,7 @@ import {
   failedOnService,
   foldSessionState,
   DEFAULT_DEV_PORT,
+  PROVIDER_DEFAULT_MODEL,
   IPC_EMIT,
   IPC_INVOKE,
   frameLinkMarkdown,
@@ -87,7 +88,7 @@ import { inspirationOpeningFor } from './inspiration.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { projectKey, type ProjectKey } from '../project/key.js';
 import { projectMap, projectSet } from '../project/state.js';
-import { deleteProjectFile } from './delete-project-file.js';
+import { deleteProjectFiles } from './delete-project-file.js';
 import { gitStatusHost } from '../git-status/index.js';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
 import { log } from '../log/index.js';
@@ -297,7 +298,7 @@ function probeIsInvited(): boolean {
 /** A stored `'default'` is no choice: older builds persisted it as a model. */
 export function startModel(requested: string | undefined, stored: string | undefined): string | undefined {
   const model = requested ?? stored;
-  return model === 'default' ? undefined : model;
+  return model === PROVIDER_DEFAULT_MODEL ? undefined : model;
 }
 
 export class AgentHost {
@@ -1507,7 +1508,7 @@ export class AgentHost {
         run: (action) => projectSetupService().run(cwd, action),
       }),
       onSaveAttachment: (id, path) => saveAttachment(cwd, this.sessions.get(cwd)?.events ?? [], id, path),
-      onDeleteProjectFile: (path, signal) => deleteProjectFile(projectKey(cwd), path, signal),
+      onDeleteProjectFile: (paths, signal) => deleteProjectFiles(projectKey(cwd), paths, signal),
       onArtifact: createArtifactAccess({
         store: artifactStore(),
         givenIds: async () => {
@@ -1726,10 +1727,11 @@ export class AgentHost {
         markFrame(frameId);
         return evaluateInAgentFrame(cwd, frameId, script);
       },
-      onCaptureFrame: ({ frameId, mode, signal }) => {
+      onCaptureFrame: ({ frameId, mode, setupScript, signal }) => {
         markFrame(frameId);
         return captureAgentFrame(cwd, frameId, undefined, {
           ...(mode === undefined ? {} : { mode }),
+          ...(setupScript === undefined ? {} : { setupScript }),
           ...(signal === undefined ? {} : { signal }),
         });
       },

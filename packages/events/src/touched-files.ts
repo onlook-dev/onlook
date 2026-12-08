@@ -1,9 +1,11 @@
 import type { StudioEvent, ToolFileChange, ToolStatus, TouchedFileView } from './events.js';
+import { deleteProjectFilesOutcome } from './delete-project-files.js';
 
 interface FileCall {
   order: number;
   status: ToolStatus;
   changes: Map<string, ToolFileChange>;
+  outcomes: Map<string, ToolStatus>;
 }
 
 export function isTerminalToolStatus(status: ToolStatus): boolean {
@@ -24,7 +26,8 @@ function summarizeFile(path: string, owners: Set<FileCall>): TouchedFileView {
   let hasCounts = false;
   let unknownCounts = false;
   for (const call of ordered) {
-    if (call.status === 'completed') {
+    const fileStatus = call.outcomes.get(path) ?? call.status;
+    if (fileStatus === 'completed') {
       const change = call.changes.get(path);
       const operation = change?.operation;
       if (change?.additions !== undefined && change.deletions !== undefined) {
@@ -37,7 +40,7 @@ function summarizeFile(path: string, owners: Set<FileCall>): TouchedFileView {
       else if (successful !== 'created') successful = 'edited';
       status = successful;
     } else {
-      status = call.status === 'failed' ? 'failed' : call.status === 'denied' ? 'denied' : 'stopped';
+      status = fileStatus === 'failed' ? 'failed' : fileStatus === 'denied' ? 'denied' : 'stopped';
     }
   }
   return { path, status: editing ? 'editing' : status, ...(successful === undefined ? {} : { hasSuccessfulChange: true }), ...(hasCounts && !unknownCounts ? { additions, deletions } : {}) };
@@ -68,6 +71,13 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
         dirty.clear();
         turnId = event.turnId;
         phase = 'live';
+      } else if (event.type === 'turn.files' && event.turnId === turnId) {
+        for (const change of event.observation.files) {
+          if (files.has(change.path)) continue;
+          const observed: FileCall = { order: files.size, status: 'completed', changes: new Map([[change.path, change]]), outcomes: new Map() };
+          files.set(change.path, new Set([observed]));
+          dirty.add(change.path);
+        }
       } else if (phase === 'live' && ((event.type === 'turn.ended' && event.turnId === turnId) || event.type === 'session.ended')) {
         for (const call of calls.values()) updateStatus(call, 'canceled');
         phase = 'idle';
@@ -76,7 +86,7 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
         const frozen = call !== undefined && isTerminalToolStatus(call.status);
         if (call === undefined) {
           if (event.type !== 'tool.start') continue;
-          call = { order: calls.size, status: event.status, changes: new Map() };
+          call = { order: calls.size, status: event.status, changes: new Map(), outcomes: new Map() };
           calls.set(event.toolCallId, call);
         } else if (event.status !== undefined) updateStatus(call, event.status);
         for (const change of event.fileChanges ?? []) {
@@ -90,7 +100,14 @@ export function createTouchedFilesProjection(): { append: (events: readonly Stud
         }
       } else if (phase === 'live' && event.type === 'tool.end') {
         const call = calls.get(event.toolCallId);
-        if (call !== undefined) updateStatus(call, event.status);
+        if (call !== undefined && !isTerminalToolStatus(call.status)) {
+          const deletion = deleteProjectFilesOutcome(event.result);
+          if (deletion !== undefined && event.status !== 'denied' && event.status !== 'canceled') {
+            for (const path of deletion.deleted) if (call.changes.get(path)?.operation === 'delete') call.outcomes.set(path, 'completed');
+            for (const entry of deletion.notDeleted) if (call.changes.get(entry.path)?.operation === 'delete') call.outcomes.set(entry.path, 'failed');
+          }
+          updateStatus(call, event.status);
+        }
       }
     }
     if (!reset && dirty.size === 0) return snapshot;
