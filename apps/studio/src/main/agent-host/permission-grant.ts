@@ -10,7 +10,7 @@ type AddRules = Extract<PermissionUpdate, { type: 'addRules' }>;
  */
 const GRANT_SCOPES: ReadonlySet<string> = new Set(['session', 'localSettings']);
 
-/** Lowercased, the way `requiresShellApproval` reads a tool name. */
+/** Shell grants must name a bounded command. */
 const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'powershell']);
 
 /** What an "always allow" would actually grant. */
@@ -60,7 +60,6 @@ const ASKED_ABOUT = /\bgit\s+push\b|\bgit\s+branch\s+-[dD]\b|\bgh\s+pr\s+(?:crea
 
 /** Replayed into every later spawn, so a shell rule holds only as the one command the card named (ONL-2933). */
 function boundedShellCommand(toolName: string, content: string, command: string | undefined): boolean {
-  // No classifier here reads PowerShell, and Windows asks about every shell command anyway.
   if (toolName.toLowerCase() !== 'bash') return false;
   if (command === undefined || content.trim() !== command.trim()) return false;
   // What `$(…)`, a backtick or `*` stands for is decided later, by the shell or the CLI's matcher.
