@@ -123,6 +123,18 @@ it('matches one-shot projection at every batch boundary across asynchronous obse
   }
 });
 
+it('uses per-file outcomes for a partially failed deletion and freezes them after completion', () => {
+  const paths = ['first.ts', 'second.ts', 'third.ts'];
+  const result = JSON.stringify({ ok: false, deleted: ['first.ts', 'third.ts'], notDeleted: [{ path: 'second.ts', reason: 'Permission denied.' }] });
+  const projection = createTouchedFilesProjection();
+  projection.append([turn('delete-turn'), start('delete', paths.map((path) => file(path, 'delete')))]);
+  const finished = projection.append([{ ...base, type: 'tool.end', toolCallId: 'delete', status: 'failed', result }]);
+  expect(finished.map(({ path, status }) => ({ path, status }))).toEqual([
+    { path: 'first.ts', status: 'deleted' }, { path: 'second.ts', status: 'failed' }, { path: 'third.ts', status: 'deleted' },
+  ]);
+  expect(projection.append([end('delete', 'canceled')])).toBe(finished);
+});
+
 /** Dirtying an older path in a later batch must not move it: the rows are read in first-seen order, which a one-shot fold gets for free and a projection has to keep. */
 it('keeps first-seen path order when a later batch dirties an earlier path', () => {
   const events: StudioEvent[] = [

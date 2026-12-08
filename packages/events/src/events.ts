@@ -392,6 +392,7 @@ export type StudioEvent =
       description?: string;
       decisionReason?: string;
       blockedPath?: string;
+      deletePaths?: string[];
       input?: unknown;
       options: PermissionOption[];
       /** Present only for `AskUserQuestion`; the UI keys the picker on it. */
@@ -702,6 +703,7 @@ export interface ToolCallView {
     title?: string;
     description?: string;
     decisionReason?: string;
+    deletePaths?: string[];
     options: PermissionOption[];
     questions?: Question[];
     destructiveClass?: DestructiveClass;

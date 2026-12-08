@@ -502,6 +502,7 @@ export function createSessionProjection(): SessionProjection {
           title: e.title,
           description: e.description,
           decisionReason: e.decisionReason,
+          deletePaths: e.deletePaths,
           options: e.options,
           questions: e.questions,
           destructiveClass: e.destructiveClass,

@@ -2,9 +2,46 @@ import { foldSessionState, type StudioEvent } from '@studio/events';
 import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { APPSERVER_PRESENTATION } from './appserver/presentation.js';
 import { EventLog } from './event-log.js';
+import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from './written-paths.js';
 import { CREATE_PROJECT_TAB_TOOL, CREATE_PROJECT_TAB_TOOL_NAME, SET_FRAME_URL_TOOL, SET_FRAME_URL_TOOL_NAME, STUDIO_MCP_SERVER } from './tool-names.js';
 
 const CWD = '/tmp/studio-workspace';
+
+it('counts and notifies all successful deletions, including a partially failed call', () => {
+  const notices: (readonly string[])[] = [];
+  setWrittenPathsSink((_cwd, paths) => notices.push(paths));
+  try {
+    const log = new EventLog({ sessionId: 'delete-batch', cwd: CWD, emit: () => {} });
+    log.beginTurn();
+    log.ensureToolStart('first', 'mcp__studio__delete_project_file', { paths: ['src/a.ts', 'src/b.ts'] }, 'in_progress', { source: 'hook' });
+    log.endTool('first', 'completed');
+    expect(log.turnFilesChanged).toBe(2);
+    log.ensureToolStart('partial', 'mcp__studio__delete_project_file', { paths: ['src/c.ts', 'src/d.ts', 'src/e.ts'] }, 'in_progress', { source: 'hook' });
+    log.endTool('partial', 'failed', { result: JSON.stringify({ ok: false, deleted: ['src/c.ts', 'src/e.ts'], notDeleted: [{ path: 'src/d.ts', reason: 'Permission denied.' }] }) });
+    expect(log.turnFilesChanged).toBe(4);
+    expect(log.turnTally()?.filesChanged).toBe(4);
+    expect(notices).toEqual([['src/a.ts', 'src/b.ts'], ['src/c.ts', 'src/e.ts']]);
+  } finally {
+    resetWrittenPathsSinkForTests();
+  }
+});
+
+it('notifies the deletion paths when Codex announces the wire item before the host tool', () => {
+  const notices: (readonly string[])[] = [];
+  setWrittenPathsSink((_cwd, paths) => notices.push(paths));
+  try {
+    const log = new EventLog({ sessionId: 'codex-delete', cwd: CWD, emit: () => {}, presentation: APPSERVER_PRESENTATION });
+    log.beginTurn();
+    const paths = ['src/a.ts', 'src/b.ts'];
+    log.ensureToolStart('delete', 'dynamicToolCall', { tool: 'delete_project_file', arguments: { paths } }, 'in_progress', { source: 'stream' });
+    log.ensureToolStart('delete', 'delete_project_file', { paths }, 'in_progress', { source: 'stream' });
+    log.endTool('delete', 'completed', { result: JSON.stringify({ ok: true, deleted: paths, notDeleted: [] }) });
+    expect(notices).toEqual([paths]);
+    expect(log.turnFilesChanged).toBe(2);
+  } finally {
+    resetWrittenPathsSinkForTests();
+  }
+});
 
 afterEach(() => jest.useRealTimers());
 

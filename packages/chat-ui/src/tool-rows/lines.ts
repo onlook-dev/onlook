@@ -1,5 +1,7 @@
 import {
   PROJECT_SETUP_TOOL_NAMES,
+  deleteProjectFilePaths,
+  deleteProjectFilesOutcome,
   RENAME_PROJECT_TOOL_NAME,
   renamedProjectName,
   SERVER_RUNNING_TOOL_NAME,
@@ -14,6 +16,9 @@ export const TOOL_LINE_IDS = [
   'fetch',
   'searchWeb',
   'deleteFile',
+  'deleteFiles',
+  'deleteFilesIncomplete',
+  'deleteFilesPartial',
   'helper',
   'helperBare',
   'helperMessage',
@@ -204,7 +209,16 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
   },
   save_attachment: (call) => line('attachmentSave', { file: fileName(field(call, 'path')) ?? '' }),
   delete_project_file: (call) => {
-    const file = fileName(field(call, 'path'));
+    const paths = deleteProjectFilePaths(call.input).paths ?? [];
+    if (paths.length > 1) {
+      const result = deleteProjectFilesOutcome(call.result);
+      if (result !== undefined && call.displayStatus !== 'denied' && call.displayStatus !== 'canceled') {
+        if (result.notDeleted.length > 0) return line(result.deleted.length > 0 ? 'deleteFilesPartial' : 'deleteFilesIncomplete', { count: String(paths.length), deleted: String(result.deleted.length) });
+        return line('deleteFiles', { count: String(result.deleted.length) });
+      }
+      return line(call.displayStatus === 'completed' ? 'deleteFiles' : 'deleteFilesIncomplete', { count: String(paths.length) });
+    }
+    const file = fileName(paths[0]);
     return file === undefined ? line('deleteFile') : { kind: 'line', id: 'deleteFile', target: file };
   },
   create_artifact: (call) => line('artifactCreate', { name: field(call, 'title') ?? '' }),
