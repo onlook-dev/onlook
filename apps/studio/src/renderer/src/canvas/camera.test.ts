@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { PanelsState } from '@studio/events';
 import { REGION } from '../layout.js';
 import { cameraFollowingCover, cameraRevealingNode, restingFitOptions, type Camera } from './camera.js';
+import { pageOpenCamera } from './mountFit.js';
 
 const PANELS: PanelsState = { sidebar: 260, end: 300, code: 640 };
 
@@ -18,6 +19,13 @@ describe('panning to a newly duplicated frame', () => {
   it('leaves a fully visible frame and the current camera alone', () => {
     const camera = { x: 0, y: 0, zoom: 1 };
     expect(cameraRevealingNode(camera, { x: 400, y: 200, width: 200, height: 300 }, pane, cover)).toEqual(camera);
+  });
+
+  it('reveals a duplicated frame above the toolbar without changing its zoom', () => {
+    const node = { x: 400, y: 700, width: 200, height: 100 };
+    const camera = cameraRevealingNode({ x: 0, y: 0, zoom: 1 }, node, pane, cover);
+    expect(camera.zoom).toBe(1);
+    expect(camera.y + node.y + node.height).toBeLessThanOrEqual(pane.height - REGION.canvasToolbar - 48);
   });
 
   it('reveals a second large copy and an offscreen frame at 4x without zooming out', () => {
@@ -44,6 +52,20 @@ const clearance = (side: 'left' | 'right', view: 'designs' | 'code'): number =>
   inset(side, view) - (side === 'left' ? PANELS[view === 'code' ? 'code' : 'sidebar'] : PANELS.end);
 
 describe('where a resting fit leaves a frame', () => {
+  it('fits a Mobile Frame above the floating toolbar at different window heights', () => {
+    for (const height of [720, 800, 864, 1000]) {
+      const options = restingFitOptions({ view: 'designs', panels: PANELS });
+      const camera = pageOpenCamera({
+        boxes: [{ x: 0, y: 0, width: 390, height: 844 }],
+        viewport: { width: 1280, height },
+        zoom: { min: 0.1, max: options.maxZoom },
+        padding: options.padding,
+      });
+      expect(camera).not.toBeNull();
+      expect(camera!.y + 844 * camera!.zoom).toBeLessThanOrEqual(height - REGION.canvasToolbar);
+    }
+  });
+
   it('keeps a rail of extra clearance on the left, where the right side has none', () => {
     expect(clearance('left', 'designs') - clearance('right', 'designs')).toBe(REGION.rail);
     expect(clearance('left', 'code') - clearance('right', 'code')).toBe(REGION.rail);
