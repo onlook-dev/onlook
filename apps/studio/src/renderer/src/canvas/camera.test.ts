@@ -25,7 +25,7 @@ describe('panning to a newly duplicated frame', () => {
     const node = { x: 400, y: 700, width: 200, height: 100 };
     const camera = cameraRevealingNode({ x: 0, y: 0, zoom: 1 }, node, pane, cover);
     expect(camera.zoom).toBe(1);
-    expect(camera.y + node.y + node.height).toBeLessThanOrEqual(pane.height - 64 - 48);
+    expect(camera.y + node.y + node.height).toBeLessThanOrEqual(pane.height - REGION.canvasToolbar - 48);
   });
 
   it('reveals a second large copy and an offscreen frame at 4x without zooming out', () => {
@@ -62,7 +62,7 @@ describe('where a resting fit leaves a frame', () => {
         padding: options.padding,
       });
       expect(camera).not.toBeNull();
-      expect(camera!.y + 844 * camera!.zoom).toBeLessThanOrEqual(height - 64);
+      expect(camera!.y + 844 * camera!.zoom).toBeLessThanOrEqual(height - REGION.canvasToolbar);
     }
   });
 

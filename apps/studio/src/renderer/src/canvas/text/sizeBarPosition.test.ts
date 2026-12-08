@@ -7,20 +7,28 @@ const PANE = { width: 1280, height: 800 };
 const COVER = { start: 319, end: 307 };
 
 describe('keeping text sizes inside the visible canvas', () => {
+  it('places the picker below a note just under the top band at every zoom', () => {
+    for (const zoom of [0.1, 0.5, 1, 2, 4]) {
+      const style = textSizeBarPosition(BOX, { x: 500, y: 100, zoom }, PANE, COVER);
+      expect(Number(style.top) * zoom).toBeCloseTo(BOX.height * zoom + 14);
+      expect(style.transform).toContain('px, 0px, calc(');
+    }
+  });
+
   it('constrains the full surface, not only its centre, beside both panels', () => {
     const style = textSizeBarPosition(BOX, { x: 350, y: 200, zoom: 1 }, PANE, COVER);
-    expect(style.transform).toBe('scale(1) translate(clamp(-43px, -50%, calc(595px - 100%)), clamp(-86px, -100%, calc(542px - 100%)))');
+    expect(style.transform).toBe('scale(1) translate(clamp(-43px, -50%, calc(595px - 100%)), clamp(-86px, -100%, calc(548px - 100%)))');
     expect(style.maxWidth).toBe(638);
-    expect(style.maxHeight).toBe(628);
+    expect(style.maxHeight).toBe(PANE.height - REGION.canvasToolbar - 108);
   });
 
   it('keeps screen-sized bounds while the canvas zooms and pans', () => {
     for (const zoom of [0.1, 0.5, 1, 2, 4]) {
-      const style = textSizeBarPosition(BOX, { x: 900, y: -120, zoom }, PANE, COVER);
+      const style = textSizeBarPosition(BOX, { x: 900, y: 300, zoom }, PANE, COVER);
       expect(style.left).toBe(20);
       expect(Number(style.top) * zoom).toBeCloseTo(-14);
       expect(style.maxWidth).toBe(638);
-      expect(style.maxHeight).toBe(628);
+      expect(style.maxHeight).toBe(PANE.height - REGION.canvasToolbar - 108);
       expect(style.transform).toStartWith(`scale(${String(1 / zoom)}) translate(clamp(`);
     }
   });
@@ -36,6 +44,12 @@ describe('keeping text sizes inside the visible canvas', () => {
     const style = textSizeBarPosition(BOX, camera, { width: 400, height: 100 }, COVER);
     expect(style.maxWidth).toBe(0);
     expect(style.maxHeight).toBe(0);
-    expect(REGION.canvasToolbar).toBeGreaterThanOrEqual(64);
+  });
+
+  it('keeps the picker above a bottom-corner note near the toolbar', () => {
+    const camera = { x: 960, y: PANE.height - REGION.canvasToolbar - 50, zoom: 1 };
+    const style = textSizeBarPosition(BOX, camera, PANE, COVER);
+    expect(style.top).toBe(-14);
+    expect(style.transform).toContain('px, -100%, calc(');
   });
 });
