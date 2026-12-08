@@ -133,7 +133,7 @@ function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; per
     if (surface === 'hover') trigger?.dispatchEvent(new MouseEvent('mouseenter'));
   }, [id, surface]);
   return (
-    <div ref={root} style={{ width: 280, height: 480, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>
+    <div ref={root} style={{ width: 280, height: 400, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>
       <Focused {...(surface === 'focus' && isTargeted(id) ? { selector: '[data-testid="chat-usage-meter"]' } : {})}>
         <Ground>
           <UsageMeter {...meter(percent, { limits: LIMITS.slice(0, count) })} />
