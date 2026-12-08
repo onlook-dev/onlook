@@ -124,7 +124,7 @@ function TooltipStory({ percent }: { percent: number }): React.JSX.Element {
   );
 }
 
-function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; percent: number; count: number; surface?: 'panel' | 'hover' | 'focus' }): React.JSX.Element {
+function PanelStory({ id, percent, count, surface = 'panel', advice }: { id: string; percent: number; count: number; surface?: 'panel' | 'hover' | 'focus'; advice?: boolean }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!isTargeted(id)) return;
@@ -136,7 +136,7 @@ function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; per
     <div ref={root} style={{ width: 280, height: 480, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>
       <Focused {...(surface === 'focus' && isTargeted(id) ? { selector: '[data-testid="chat-usage-meter"]' } : {})}>
         <Ground>
-          <UsageMeter {...meter(percent, { limits: LIMITS.slice(0, count) })} />
+          <UsageMeter {...meter(percent, { limits: LIMITS.slice(0, count), ...(advice === undefined ? {} : { tooltipConsequence: advice ? COPY.critical?.consequence : undefined }) })} />
         </Ground>
       </Focused>
     </div>
@@ -221,6 +221,15 @@ const CATEGORIES: Category[] = [
           render: () => <PanelStory id={id} percent={percent} count={count} />,
         };
       })),
+      ...[40, 78, 92].flatMap((percent) => [0, 1, 4].flatMap((count) => [false, true].map((advice) => {
+        const id = `usage-balance-${percent}-${count}-${advice ? 'advice' : 'quiet'}`;
+        return {
+          id,
+          title: `${percent}% · ${count} limits · ${advice ? 'with advice' : 'without advice'}`,
+          note: 'The same context block, with and without the optional consequence.',
+          render: () => <PanelStory id={id} percent={percent} count={count} advice={advice} />,
+        };
+      }))),
       {
         id: 'usage-panel-context-only',
         title: 'Context only',

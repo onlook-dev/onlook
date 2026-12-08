@@ -14,18 +14,28 @@ describe('neutral context usage', () => {
       expect(markup).toContain(`${token}: inherit;`);
     }
   });
-  it('hangs the status dot in padding without indenting the reading', () => {
+  it('aligns the title and tabular reading without a status dot or reserved space', () => {
     const markup = renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />);
-    expect(markup).toContain('left:calc(-1 * var(--spacing-3))');
-    expect(markup).not.toContain('grid-column');
+    expect(markup).not.toContain('<svg');
+    expect(markup).not.toContain('position:absolute');
+    expect(markup).not.toContain('padding-left');
     expect(markup).toContain('font-variant-numeric:tabular-nums');
   });
+  it('renders initial content without entry markers or popover entrance effects', () => {
+    const markup = renderToStaticMarkup(<UsageMeter {...PROPS} percent={92} tooltipConsequence="Advice" limits={[{ id: 'session', label: 'Session', percentLabel: '32%', resetLabel: '', percent: 32 }]} />);
+    expect(markup).not.toContain('data-entering="');
+    expect(markup).not.toContain('data-previous="');
+    expect(markup).not.toContain('@starting-style');
+    expect(markup).not.toContain('scale(.95)');
+    expect(markup).toContain('grid-template-rows var(--duration-medium-min) var(--ease-standard)');
+    expect(markup).toContain('opacity var(--duration-fast-max) var(--ease-standard)');
+  });
   for (const percent of [0, 40, 70, 85, 90, 100]) {
-    it(`keeps the ring and tooltip dot neutral at ${percent}%`, () => {
+    it(`keeps the ring neutral and the context dot-free at ${percent}%`, () => {
       const ring = renderToStaticMarkup(<UsageMeter {...PROPS} percent={percent} />);
       const tooltip = renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />);
       expect(ring).toContain('stroke="var(--color-icon-secondary)"');
-      expect(tooltip).toContain('fill="var(--color-icon-secondary)"');
+      expect(tooltip).not.toContain('<svg');
       expect(ring + tooltip).not.toContain('--color-warning');
       expect(ring + tooltip).not.toContain('--color-error');
     });

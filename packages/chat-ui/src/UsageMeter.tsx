@@ -18,32 +18,19 @@ const MOTION = `
   --radius-container: inherit;
   max-width: none;
   animation: none;
-  opacity: 0;
-  transform: translateY(var(--spacing-1)) scale(.95);
-  transform-origin: bottom right;
-  transition: opacity var(--duration-fast-max) var(--ease-standard),
-    transform var(--duration-fast-max) var(--ease-standard),
-    display var(--duration-fast-max) allow-discrete,
-    overlay var(--duration-fast-max) allow-discrete;
-}
-[popover]:has([data-usage-surface]):popover-open { opacity: 1; transform: none; }
-@starting-style {
-  [popover]:has([data-usage-surface]):popover-open {
-    opacity: 0; transform: translateY(var(--spacing-1)) scale(.95);
-  }
+  transition: none;
 }
 [popover]:has([data-usage-surface]) > div { padding: 0; }
 .studio-usage-expand {
   display: grid;
   grid-template-rows: 1fr;
   opacity: 1;
-  transition: grid-template-rows var(--duration-fast-max) var(--ease-standard),
+  transition: grid-template-rows var(--duration-medium-min) var(--ease-standard),
     opacity var(--duration-fast-max) var(--ease-standard),
-    visibility var(--duration-fast-max) allow-discrete;
+    visibility var(--duration-medium-min) allow-discrete;
 }
 .studio-usage-expand[data-empty] { grid-template-rows: 0fr; opacity: 0; visibility: hidden; }
 .studio-usage-expand > div { min-height: 0; overflow: hidden; }
-@starting-style { .studio-usage-row { grid-template-rows: 0fr; opacity: 0; } }
 .studio-usage-row + .studio-usage-row > div > div { padding-top: var(--spacing-4); }
 .studio-usage-bar [role="progressbar"] > div {
   width: 100% !important;
@@ -52,6 +39,8 @@ const MOTION = `
   transition: transform var(--duration-fast-max) var(--ease-standard);
 }
 .studio-usage-ring { transition: stroke-dashoffset var(--duration-fast-max) var(--ease-standard); }
+.studio-usage-context .studio-usage-fade > span,
+.studio-usage-advice { text-box: trim-both cap alphabetic; }
 .studio-usage-fade { display: grid; position: relative; }
 .studio-usage-fade > span { grid-area: 1 / 1; }
 .studio-usage-fade [data-previous] { position: absolute; inset: 0; pointer-events: none; }
@@ -164,14 +153,6 @@ function Ring({ percent, isLit = false }: { percent: number; isLit?: boolean }):
   );
 }
 
-function StateDot(): React.JSX.Element {
-  return (
-    <svg width={8} height={8} viewBox="0 0 8 8" style={{ flexShrink: 0 }} aria-hidden="true" focusable="false">
-      <circle cx={4} cy={4} r={3} fill="var(--color-icon-secondary)" />
-    </svg>
-  );
-}
-
 // Exported for the showroom's still life.
 export function UsageTooltipBody({
   title,
@@ -183,21 +164,18 @@ export function UsageTooltipBody({
   consequence?: string;
 }): React.JSX.Element {
   return (
-    <VStack gap={2} style={{ textAlign: 'left', width: '100%', alignItems: 'stretch' }}>
-      <div style={{ position: 'relative' }}>
-        <span style={{ position: 'absolute', left: 'calc(-1 * var(--spacing-3))', top: '50%', transform: 'translateY(-50%)', display: 'flex' }}><StateDot /></span>
-        <Text type="body" weight="medium" color="inherit">
-          <UsageFade>{title}</UsageFade>
-        </Text>
-      </div>
+    <VStack className="studio-usage-context" gap={1} style={{ textAlign: 'left', width: '100%', alignItems: 'stretch' }}>
+      <Text type="body" weight="medium">
+        <UsageFade>{title}</UsageFade>
+      </Text>
       <div style={{ fontVariantNumeric: 'tabular-nums' }}>
-        <Text type="supporting" color="inherit">
+        <Text type="supporting" color="secondary">
           <UsageFade>{detail}</UsageFade>
         </Text>
         <div className="studio-usage-expand" data-empty={consequence === undefined ? '' : undefined} aria-hidden={consequence === undefined}>
           <div>
             <div style={{ paddingTop: 'var(--spacing-2)', opacity: 0.7 }}>
-              <Text type="supporting" color="inherit">{consequence}</Text>
+              <Text className="studio-usage-advice" type="supporting" color="inherit" style={{ display: 'block' }}>{consequence}</Text>
             </div>
           </div>
         </div>
@@ -233,13 +211,43 @@ function LimitRow({ limit }: { limit: UsageLimit }): React.JSX.Element {
   );
 }
 
+function enterUsageRow(node: HTMLDivElement | null): void {
+  if (node === null) return;
+  node.dataset.empty = '';
+  node.getBoundingClientRect();
+  delete node.dataset.empty;
+}
+
 function UsageLimits({ title, limits }: { title: string; limits: UsageLimit[] }): React.JSX.Element {
+  const animate = useContext(UsageMotion);
+  const [state, setState] = useState<UsageTransition<UsageLimit[]>>({ phase: 'settled', nextOwner: 1, current: limits });
+  if (JSON.stringify(limits) !== JSON.stringify(state.current) || (!animate && state.phase === 'changing')) {
+    const sameRows = limits.length === state.current.length && limits.every((limit) => state.current.some((current) => current.id === limit.id));
+    const next = usageTransition(state, sameRows && animate ? { type: 'revise', value: limits } : { type: 'replace', value: limits, reduced: !animate });
+    if (next.phase === 'changing' && state.phase === 'changing') {
+      next.previous = [...new Map([...state.previous, ...state.current].map((limit) => [limit.id, limit])).values()];
+    }
+    setState(next);
+  }
+  const held = new Map((state.phase === 'changing' ? state.previous : []).map((limit) => [limit.id, limit]));
+  for (const limit of limits) held.set(limit.id, limit);
   return (
     <VStack gap={2} style={{ width: '100%' }}>
       <Text type="supporting" color="inherit">{title}</Text>
       <div style={{ width: '100%' }}>
-        {limits.map((limit) => (
-          <div key={limit.id} className="studio-usage-expand studio-usage-row">
+        {[...held.values()].map((limit) => (
+          <div
+            key={limit.id}
+            className="studio-usage-expand studio-usage-row"
+            data-empty={limits.some((current) => current.id === limit.id) ? undefined : ''}
+            aria-hidden={!limits.some((current) => current.id === limit.id)}
+            ref={state.phase === 'changing' && !state.previous.some((previous) => previous.id === limit.id) ? enterUsageRow : undefined}
+            onTransitionEnd={state.phase === 'changing' ? (event) => {
+              if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows') {
+                setState((current) => usageTransition(current, { type: 'finish', owner: state.owner }));
+              }
+            } : undefined}
+          >
             <div><LimitRow limit={limit} /></div>
           </div>
         ))}
@@ -294,7 +302,7 @@ export function UsageMeter({
     <>
       <style href="studio-usage-motion" precedence="default">{MOTION}</style>
       <Popover
-        content={body('pinned', tooltipConsequence === undefined ? contextTitle : tooltipTitle, contextDetail)}
+        content={body('pinned', usageSeverity(percent) === 'calm' ? contextTitle : tooltipTitle, contextDetail)}
         placement="above"
         alignment="end"
         isOpen={isOpen}
