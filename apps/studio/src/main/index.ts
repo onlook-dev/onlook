@@ -28,7 +28,7 @@ import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
 import { runCli } from './env/cli.js';
 import { registerIdentityHandlers } from './identity/ipc.js';
-import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged } from './cloud/index.js';
+import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, webAttributionClaim, isSignedIn as cloudSignedIn, isAccountReady as cloudAccountReady } from './cloud/index.js';
 import { registerImageHandlers } from './images/index.js';
 import { identity as providerIdentity } from '@onlook/cloud-provider';
 import { capabilities } from './cloud/capabilities.js';
@@ -70,6 +70,7 @@ import { beginTurnSeenQuit } from './telemetry/turn-seen.js';
 import { beginTelemetryQuit, capture, checkLaunchEnvironment, correlation, currentTelemetryConfig, noteAppShown, onTelemetryIdentityChanged, persistTelemetry, prepareTelemetry, receiveOpenLink, receiveWebAttribution, setCrashContextRecorder, setPreviewDiagnosticsRestorer, shutdownTelemetry } from './telemetry/index.js';
 import { restoreProjectPreviewDiagnostics } from './workspace/preview-diagnostics.js';
 import { registerAttributionLinks } from './telemetry/attribution-links.js';
+import { createWebClaimHandler } from './web-claim/index.js';
 import { checkSetupAbandoned } from './telemetry/setup-step.js';
 import { installProcessHooks, setProcessCrashContextReader } from './errors/index.js';
 import { installProcessCrashHooks } from './errors/processes.js';
@@ -148,7 +149,25 @@ const hasSingleInstanceLock =
 if (!hasSingleInstanceLock) {
   app.quit();
 } else {
-  if (capabilities().links) registerAttributionLinks(app, receiveWebAttribution, receiveOpenLink);
+  if (capabilities().links) {
+    const webClaim = createWebClaimHandler({
+      claim(claimToken) {
+        const send = webAttributionClaim();
+        if (send === undefined) return Promise.reject(new Error('not configured'));
+        return send(claimToken);
+      },
+      isSignedIn: cloudSignedIn,
+      isAccountReady: cloudAccountReady,
+      onSessionChanged: onAccountSessionChanged,
+      now: () => Date.now(),
+      schedule(delayMs, fn) {
+        const timer = setTimeout(fn, delayMs);
+        timer.unref();
+        return { cancel: () => clearTimeout(timer) };
+      },
+    });
+    registerAttributionLinks(app, receiveWebAttribution, receiveOpenLink, { receiveWebClaim: (value) => webClaim.receive(value) });
+  }
   app.on('second-instance', () => {
     presentPrimaryWindow();
   });

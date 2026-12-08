@@ -54,6 +54,19 @@ export function githubBackend(): OnlookClient['github'] {
 export function reportSubmission(): OnlookClient['submitReport'] {
   return client.submitReport?.bind(client);
 }
+
+export function webAttributionClaim(): ((token: string) => Promise<boolean>) | undefined {
+  return client.claimWebAttribution?.bind(client);
+}
+
+export function isSignedIn(): boolean {
+  return client.snapshot().session === 'signed-in';
+}
+
+export function isAccountReady(): boolean {
+  const state = client.snapshot();
+  return state.session === 'signed-in' && state.me?.user !== undefined && state.me.user !== null;
+}
 let initialized = false;
 let picture: KeptPicture | null = null;
 let unsubscribeTokens: (() => void) | undefined;

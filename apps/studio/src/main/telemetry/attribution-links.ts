@@ -44,9 +44,23 @@ export function openLinkParams(searchParams: URLSearchParams): OpenLinkParams | 
   return result as OpenLinkParams;
 }
 
+const WEB_CLAIM_TOKEN = /^[0-9a-f]{64}$/;
+
+export function webClaimToken(searchParams: URLSearchParams): string | undefined {
+  const keys: string[] = [];
+  for (const [key] of searchParams) {
+    if (keys.includes(key)) return undefined;
+    keys.push(key);
+  }
+  if (keys.length !== 1 || keys[0] !== 'token') return undefined;
+  const value = searchParams.get('token');
+  return value !== null && WEB_CLAIM_TOKEN.test(value) ? value : undefined;
+}
+
 export type DeepLinkResult =
   | { kind: 'attribution'; params: URLSearchParams }
-  | { kind: 'open'; params: OpenLinkParams };
+  | { kind: 'open'; params: OpenLinkParams }
+  | { kind: 'web-claim'; token: string };
 
 export function parseDeepLink(raw: string): DeepLinkResult | undefined {
   if (raw.length > ATTRIBUTION_LIMIT) return undefined;
@@ -56,6 +70,10 @@ export function parseDeepLink(raw: string): DeepLinkResult | undefined {
     if (url.hostname === 'open') {
       const params = openLinkParams(url.searchParams);
       return params !== undefined ? { kind: 'open', params } : undefined;
+    }
+    if (url.hostname === 'web-claim') {
+      const token = webClaimToken(url.searchParams);
+      return token !== undefined ? { kind: 'web-claim', token } : undefined;
     }
     if (url.hostname === 'web-link') {
       const params = webLinkQuery(url.searchParams);
@@ -79,23 +97,35 @@ export function attributionParams(raw: string): URLSearchParams | undefined {
   }
 }
 
+export interface AttributionLinkOptions {
+  receiveWebClaim?: (token: string) => void;
+  argv?: readonly string[];
+}
+
 export function registerAttributionLinks(
   app: Pick<Electron.App, 'on' | 'isReady' | 'isPackaged' | 'setAsDefaultProtocolClient'>,
   receiveAttribution: (params: URLSearchParams) => void,
   receiveOpen: (params: OpenLinkParams, launch: 'cold' | 'warm') => void,
-  argv: readonly string[] = process.argv,
+  options?: AttributionLinkOptions | readonly string[],
 ): void {
+  const legacy = options !== undefined && 'length' in options;
+  const argv: readonly string[] = legacy ? (options as readonly string[]) : ((options as AttributionLinkOptions | undefined)?.argv ?? process.argv);
+  const receiveWebClaim = legacy ? undefined : (options as AttributionLinkOptions | undefined)?.receiveWebClaim;
+  const dispatch = (result: DeepLinkResult, launch: 'cold' | 'warm'): void => {
+    if (result.kind === 'attribution') receiveAttribution(result.params);
+    else if (result.kind === 'web-claim') receiveWebClaim?.(result.token);
+    else receiveOpen(result.params, launch);
+  };
   const receiveUrl = (raw: string, launch: 'cold' | 'warm'): void => {
     const result = parseDeepLink(raw);
-    if (result === undefined) return;
-    if (result.kind === 'attribution') receiveAttribution(result.params);
-    else receiveOpen(result.params, launch);
+    if (result !== undefined) dispatch(result, launch);
   };
   app.on('open-url', (event, url) => {
     const result = parseDeepLink(url);
     if (result === undefined) return;
     event.preventDefault();
     if (result.kind === 'attribution') receiveAttribution(result.params);
+    else if (result.kind === 'web-claim') receiveWebClaim?.(result.token);
     else receiveOpen(result.params, app.isReady() ? 'warm' : 'cold');
   });
   app.on('second-instance', (_event, args) => {
