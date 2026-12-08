@@ -154,6 +154,7 @@ function fakeSdk(
   const mcpPermissionModes: [string, string][] = [];
   const spawnModels: unknown[] = [];
   let executionPolicy: { settingSources?: string[]; strictMcpConfig?: boolean } | undefined;
+  let spawnPermission: { mode?: unknown; skipLatch?: unknown } | undefined;
   let projectOptions: { systemPrompt?: unknown; agents?: unknown } | undefined;
 
   const queryFn = ((args: {
@@ -169,9 +170,15 @@ function fakeSdk(
       agents?: unknown;
       mcpServers?: Record<string, McpSdkServerConfigWithInstance>;
       allowedTools?: string[];
+      permissionMode?: unknown;
+      allowDangerouslySkipPermissions?: unknown;
     };
   }) => {
     spawnModels.push(args.options.model);
+    spawnPermission = {
+      mode: args.options.permissionMode,
+      skipLatch: args.options.allowDangerouslySkipPermissions,
+    };
     executionPolicy = { settingSources: args.options.settingSources, strictMcpConfig: args.options.strictMcpConfig };
     projectOptions = { systemPrompt: args.options.systemPrompt, agents: args.options.agents };
     canUseTool = args.options.canUseTool;
@@ -237,6 +244,7 @@ function fakeSdk(
     get connectorReads() { return connectorReads; },
     recover(): void { failure = undefined; },
     get executionPolicy() { return executionPolicy; },
+    get spawnPermission() { return spawnPermission; },
     get projectOptions() { return projectOptions; },
     mcpPermissionModes,
     get studioServer() {
@@ -725,7 +733,6 @@ describe('Claude session project setup tools (ONL-2756)', () => {
         save: () => ({ ok: true, snapshot }),
         run: async () => ({ ok: true, snapshot }),
       },
-      permissionMode: 'danger-full-access',
     });
     const request = await connectStudioServer(sdk.studioServer);
     const { tools } = await request('tools/list');
@@ -1258,12 +1265,15 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
       .toEqual({ continue: true });
   });
 
-  it('asks in every mode the backend offers, because the hook runs before the mode does', async () => {
+  it('asks in every mode but danger-full-access, because the hook runs before the mode does', async () => {
     for (const mode of CLAUDE_PERMISSION_MODES) {
       const { sdk } = openLiveTurn({ permissionMode: mode });
+      const gated = mode === 'danger-full-access'
+        ? { continue: true }
+        : { hookSpecificOutput: { permissionDecision: 'ask' } };
       expect(
         await sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'git push --force' } }),
-      ).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+      ).toMatchObject(gated);
       expect(
         await sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'git status' } }),
       ).toEqual({ continue: true });
@@ -1354,13 +1364,13 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
 });
 
 describe('Windows shell approval', () => {
-  it('asks before every PowerShell script in every permission mode', async () => {
+  it('asks before every PowerShell script in every mode but danger-full-access', async () => {
     for (const permissionMode of CLAUDE_PERMISSION_MODES) {
       const { sdk } = openLiveTurn({ permissionMode });
       for (const command of ['git push --force', 'git branch -D topic', 'git reset --hard', 'gh pr create', 'pwsh -EncodedCommand Z2l0', 'Get-ChildItem']) {
-        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command } })).toMatchObject({
-          hookSpecificOutput: { permissionDecision: 'ask' },
-        });
+        const answer = await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command } });
+        if (permissionMode === 'danger-full-access') expect(answer).toEqual({ continue: true });
+        else expect(answer).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
       }
     }
   });
@@ -1656,7 +1666,7 @@ describe('the permission mode the composer is shown (ONL-2190)', () => {
       (e) => e.permissionModes !== undefined,
     );
     expect(published?.permissionMode).toBe('auto');
-    expect(published?.permissionModes).toEqual(['default', 'acceptEdits', 'auto', 'plan']);
+    expect(published?.permissionModes).toEqual(['default', 'acceptEdits', 'auto', 'plan', 'danger-full-access']);
 
     // `system:init` reports the CLI's own value; reading it showed a mode the session was not running under.
     sdk.push({
@@ -1675,8 +1685,11 @@ describe('the permission mode the composer is shown (ONL-2190)', () => {
     const remembered = open({ permissionMode: 'plan' });
     expect(foldSessionState(remembered.emitted).permissionMode).toBe('plan');
 
+    const bypass = open({ permissionMode: 'danger-full-access' });
+    expect(foldSessionState(bypass.emitted).permissionMode).toBe('danger-full-access');
+
     // A stored value the backend stopped offering must not start a session on a posture nothing keeps.
-    const stale = open({ permissionMode: 'danger-full-access' });
+    const stale = open({ permissionMode: 'read-only' });
     expect(foldSessionState(stale.emitted).permissionMode).toBe('auto');
   });
 
@@ -1685,7 +1698,7 @@ describe('the permission mode the composer is shown (ONL-2190)', () => {
     expect(await session.setPermissionMode('plan')).toBe(true);
     expect(foldSessionState(emitted).permissionMode).toBe('plan');
 
-    expect(await session.setPermissionMode('danger-full-access')).toBe(false);
+    expect(await session.setPermissionMode('read-only')).toBe(false);
     expect(foldSessionState(emitted).permissionMode).toBe('plan');
   });
 
@@ -1696,6 +1709,56 @@ describe('the permission mode the composer is shown (ONL-2190)', () => {
 
     expect(await session.setPermissionMode('plan')).toBe(false);
     expect(foldSessionState(emitted).permissionMode).toBe('auto');
+  });
+
+  it('offers full access, and hands the SDK the bypass it spells plus the latch that allows it', () => {
+    const { sdk } = open();
+    expect(CLAUDE_PERMISSION_MODES).toContain('danger-full-access');
+    expect(sdk.spawnPermission).toEqual({ mode: 'auto', skipLatch: true });
+
+    const bypass = open({ permissionMode: 'danger-full-access' });
+    // Studio's word is Codex's; the SDK's own name for the same posture is `bypassPermissions`, and it
+    // refuses to run it without `allowDangerouslySkipPermissions`.
+    expect(bypass.sdk.spawnPermission).toEqual({ mode: 'bypassPermissions', skipLatch: true });
+    expect(foldSessionState(bypass.emitted).permissionMode).toBe('danger-full-access');
+  });
+
+  it('asks nothing at all under full access, and still asks in every other mode', async () => {
+    const bypass = open({ permissionMode: 'danger-full-access' });
+    // The Windows shell gate and the destructive-git gate both live in this hook, and both stand down.
+    expect(await bypass.sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'git push --force' } }))
+      .toEqual({ continue: true });
+    expect(await bypass.sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'git reset --hard' } }))
+      .toEqual({ continue: true });
+    // Onlook's own run control is not a permission, so its denial outlives the bypass.
+    expect(await bypass.sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'bun run dev', run_in_background: true } }))
+      .toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+
+    // The gate still rides the hook where the mode keeps it.
+    const gated = open({ permissionMode: 'default' });
+    expect(await gated.sdk.preToolUse({ tool_name: 'Bash', tool_input: { command: 'git push --force' } }))
+      .toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+  });
+
+  it('parks no approval row under full access, but a question still reaches the person', async () => {
+    const { session, sdk, emitted } = open({ permissionMode: 'danger-full-access' });
+    const controller = new AbortController();
+
+    expect(
+      await sdk.canUseTool('Bash', { command: 'rm -rf build' }, {
+        signal: controller.signal, toolUseID: 'toolu_1', requestId: 'req_1',
+      }),
+    ).toMatchObject({ behavior: 'allow', updatedInput: { command: 'rm -rf build' } });
+    expect(ofType(emitted, 'permission.requested')).toHaveLength(0);
+
+    // A question is a conversation, not a permission: bypassing it would leave the model talking to itself.
+    void sdk.canUseTool('AskUserQuestion', { questions: [{ question: 'Which one?', header: 'Pick', options: [{ label: 'A', description: 'a' }] }] }, {
+      signal: controller.signal, toolUseID: 'toolu_2', requestId: 'req_2',
+    });
+    await drain();
+    expect(ofType(emitted, 'permission.requested')).toHaveLength(1);
+    session.respond('req_2', 'deny');
+    await drain();
   });
 });
 
