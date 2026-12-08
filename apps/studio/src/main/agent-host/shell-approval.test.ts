@@ -4,10 +4,35 @@ import { windowsShellCommand, windowsShellRules } from './shell-approval.js';
 import { classifyDestructiveGit, externallyVisibleGit } from './destructive-git.js';
 
 test('Windows shells leave routine commands to the selected permission mode', () => {
+  for (const prefix of ['bun --cwd project', 'npm --prefix project', 'yarn --cwd project', 'pnpm --dir project']) {
+    for (const tool of ['Bash', 'PowerShell']) {
+      expect(requiresShellApproval(tool, 'win32', { command: `${prefix} run build` })).toBe(false);
+    }
+  }
   for (const tool of ['Bash', 'PowerShell', 'powershell']) {
-    for (const command of ['git status', 'bun run build', 'pnpm run build', 'pnpm build', 'pnpm run custom-task', 'pnpm bash -c "git status"', 'pnpm bash -lc "git status"', 'git -C project status', 'git -Cproject -C next status']) {
+    for (const command of ['git status', 'git\tstatus', 'git status\nbun run build', 'bun run build', 'pnpm run build', 'pnpm build', 'pnpm run custom-task', 'pnpm run custom-task ordinary-argument', 'bun run custom-task ordinary-argument', 'npm run custom-task ordinary-argument', 'yarn run custom-task ordinary-argument', 'pnpm bash -c "git status"', 'pnpm bash -lc "git status"', 'git -C project status', 'git -Cproject -C next status']) {
       expect({ tool, command, asks: requiresShellApproval(tool, 'win32', { command }) })
         .toEqual({ tool, command, asks: false });
+    }
+  }
+});
+
+test('Windows shells ask for non-ASCII and control characters inside and outside quoted arguments', () => {
+  const codePoints = [
+    ...Array.from({ length: 32 }, (_unused, codePoint) => codePoint).filter((codePoint) => codePoint !== 9 && codePoint !== 10),
+    0x7f, 0x85, 0xa0, 0xe9, 0x200b, 0x201a, 0x201b, 0x201e, 0x4e2d,
+  ];
+  for (const tool of ['Bash', 'PowerShell']) {
+    for (const codePoint of codePoints) {
+      const character = String.fromCodePoint(codePoint);
+      for (const command of [
+        `git status topic${character}name`,
+        `git status "topic${character}name"`,
+        `git status 'topic${character}name'`,
+      ]) {
+        expect({ tool, command, asks: requiresShellApproval(tool, 'win32', { command }) })
+          .toEqual({ tool, command, asks: true });
+      }
     }
   }
 });

@@ -747,6 +747,7 @@ export class AgentSession {
         ...(input.agent_id === undefined ? {} : { agentId: input.agent_id }),
       });
     }
+    // The SDK reloads user settings, but copied rules belong to this spawn. Recheck to deny newly restricted calls until the next spawn.
     const currentShellPolicy = isWindows() && input.tool_name?.toLowerCase() === 'powershell'
       ? windowsShellPermissions(shellPolicy.env) : undefined;
     if (currentShellPolicy !== undefined && (currentShellPolicy.phase === 'unreadable' ||

@@ -1,5 +1,5 @@
 import { hostPlatform, isWindows } from '../env/platform.js';
-import { GIT_VALUE_OPTIONS, knownWindowsInvocations, shellProgramName, windowsCommandTokens, type WindowsShellCommand } from './destructive-git.js';
+import { GIT_VALUE_OPTIONS, WINDOWS_PACKAGE_RUNNERS, knownWindowsInvocations, shellProgramName, windowsCommandTokens, type WindowsShellCommand } from './destructive-git.js';
 
 const STATIC_PROGRAMS = new Set([
   'git', 'gh', 'bun', 'npm', 'pnpm', 'yarn', 'ls', 'pwd', 'cat', 'head', 'tail',
@@ -49,7 +49,7 @@ export function windowsShellCommand(command: string, powershell: boolean): Windo
     const program = shellProgramName(head, true);
     if (!STATIC_PROGRAMS.has(program)) return undefined;
     if (tokens.some((value) => value.includes("'") || value.includes('"') || value === '--%' || value.startsWith('@'))) return undefined;
-    if (['bun', 'npm', 'pnpm', 'yarn'].includes(program) && tokens.some((value) => /^(?:-[ep]|--(?:eval|print)(?:=|$))/u.test(value) || ['exec', 'x'].includes(value))) return undefined;
+    if (WINDOWS_PACKAGE_RUNNERS.has(program) && tokens.some((value) => /^(?:-[ep]|--(?:eval|print)(?:=|$))/u.test(value) || ['exec', 'x'].includes(value))) return undefined;
     if (program === 'git' && !knownGitCommand(tokens)) return undefined;
   }
   return knownWindowsInvocations(parsed, (program, args) =>

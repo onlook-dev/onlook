@@ -29,6 +29,13 @@ const TRANSPARENT = new Set([
 const WRAPPER_OPERAND = /^\d+(?:\.\d+)?[smhd]?$/;
 
 /** Runners that execute their arguments, which a prefix rule matches past. */
+export const WINDOWS_PACKAGE_RUNNERS: ReadonlySet<string> = new Set(['pnpm', 'npm', 'yarn', 'bun']);
+const WINDOWS_PACKAGE_DIRECTORY_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+  pnpm: ['--dir', '-C'],
+  npm: ['--prefix'],
+  yarn: ['--cwd'],
+  bun: ['--cwd'],
+};
 const RUNNERS = new Set(['mise', 'npx', 'direnv', 'devbox', 'docker', 'pnpm', 'bunx', 'xargs']);
 
 /** Keywords and grouping that stand before the real program in a loop, a conditional or a subshell. */
@@ -38,6 +45,7 @@ const LEADERS = new Set(['if', 'while', 'until', 'do', 'then', 'else', 'elif']);
 const RUNNER_VERBS = new Set(['exec', 'run', 'x']);
 
 const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+const WINDOWS_SHELLS = new Set(['cmd', 'powershell', 'pwsh', 'wsl']);
 
 /** Seen through only in a folder shown in place, so what asks in a worktree Onlook made stays as it was (ONL-3462). */
 const IN_PLACE_TRANSPARENT = new Set(['exec', 'sudo', 'doas']);
@@ -112,9 +120,8 @@ function segments(command: string): string[] {
 /** Quotes are stripped here, so a quoted subcommand reads the same as a bare one. */
 function tokenize(segment: string, shell?: WindowsShellCommand['shell']): string[][] | undefined {
   if (shell !== undefined) {
-    if (segment.length > 10_000 || /\\\r?\n|[^\S \t\n]/u.test(segment)) return undefined;
-    if (/[$`{}()[\]<>*?!#%^\u0000\u2018\u2019\u201c\u201d]/u.test(segment) || /''|""/u.test(segment)) return undefined;
-    if (/\p{Dash}/u.test(segment.replaceAll('-', ''))) return undefined;
+    if (segment.length > 10_000 || /[^\t\n\x20-\x7e]|\\\r?\n/u.test(segment)) return undefined;
+    if (/[$`{}()[\]<>*?!#%^]/u.test(segment) || /''|""/u.test(segment)) return undefined;
     if (shell === 'bash' && segment.includes('\\')) return undefined;
   }
   const commands: string[][] = [];
@@ -297,18 +304,57 @@ function* invocationsOf(tokens: string[], depth: number, inPlace: boolean, windo
     return;
   }
 
-  if (RUNNERS.has(program)) {
+  if (RUNNERS.has(program) || (windows && WINDOWS_PACKAGE_RUNNERS.has(program))) {
     let i = 1;
+    const directoryOptions = windows ? WINDOWS_PACKAGE_DIRECTORY_OPTIONS[program] ?? [] : [];
     while (i < rest.length) {
       const token = rest[i] as string;
+      const option = token.split('=', 1)[0]!;
+      if (directoryOptions.includes(option)) {
+        if (token.includes('=')) {
+          if (token.endsWith('=')) {
+            yield { program, args: rest.slice(1), resolution: 'unknown' };
+            return;
+          }
+          i++;
+        } else {
+          if (rest[i + 1] === undefined || rest[i + 1]!.startsWith('-')) {
+            yield { program, args: rest.slice(1), resolution: 'unknown' };
+            return;
+          }
+          i += 2;
+        }
+        continue;
+      }
+      if (windows && WINDOWS_PACKAGE_RUNNERS.has(program) && token.startsWith('-') && token !== '--') {
+        yield { program, args: rest.slice(1), resolution: 'unknown' };
+        return;
+      }
       if (token === '--' || token.startsWith('-') || RUNNER_VERBS.has(token)) {
         i++;
         continue;
       }
       break;
     }
-    if (i < rest.length) yield* invocationsOf(rest.slice(i), depth + 1, inPlace, windows,
-      program === 'pnpm' && (rest[1] === 'run' || PACKAGE_TASKS.has(rest[i]!)));
+    if (i < rest.length) {
+      if (!windows) {
+        yield* invocationsOf(rest.slice(i), depth + 1, inPlace);
+        return;
+      }
+      const isProgram = (token: string): boolean => {
+        const name = shellProgramName(token, true);
+        return name === 'git' || name === 'gh' || SHELLS.has(name) || WINDOWS_SHELLS.has(name) || RUNNERS.has(name) || WINDOWS_PACKAGE_RUNNERS.has(name);
+      };
+      const script = WINDOWS_PACKAGE_RUNNERS.has(program) && !isProgram(rest[i]!) &&
+        (program !== 'pnpm' || rest.slice(1, i).includes('run') || PACKAGE_TASKS.has(rest[i]!));
+      let target = i + 1;
+      while (rest[target] === '--') target++;
+      if (script && target < rest.length && isProgram(rest[target]!)) {
+        yield* invocationsOf(rest.slice(target), depth + 1, inPlace, windows);
+      } else {
+        yield* invocationsOf(rest.slice(i), depth + 1, inPlace, windows, script);
+      }
+    }
     else if (windows) yield { program, args: [], resolution: 'unknown' };
     return;
   }

@@ -1426,6 +1426,39 @@ describe('Windows shell approval', () => {
       'pnpm.exe git reset --hard',
       'C:\\tools\\pnpm.exe git reset --hard',
       'pnpm.exe bash -c "git push -f"',
+      'git branch ‚-D‚ x',
+      'git reset „--hard„',
+      'git reset ‛--hard‛',
+      'git reset HEAD\u0085--hard',
+      'pnpm run cmd /c git reset --hard',
+      'pnpm run pwsh -c git reset --hard',
+      'pnpm run wsl git push --force',
+      'pnpm build cmd /c git reset --hard',
+      'pnpm.exe run cmd.exe /c git reset --hard',
+      'bun run cmd /c git reset --hard',
+      'bun run git reset --hard',
+      'yarn.cmd git reset --hard',
+      'yarn git push --force',
+      'npm run -- git reset --hard',
+      'bun --cwd project run git reset --hard',
+      'npm --prefix project run git reset --hard',
+      'yarn --cwd project run git push --force',
+      'pnpm --dir project run git reset --hard',
+      'bun --unknown project run git reset --hard',
+      'pnpm --unknown project run build',
+      'bun --cwd=project run git reset --hard',
+      'npm --prefix=project run git reset --hard',
+      'yarn --cwd=project run git push --force',
+      'pnpm -C project run git reset --hard',
+      'pnpm --dir=project run git reset --hard',
+      'pnpm --dir',
+      'pnpm --dir=',
+      'bun --cwd',
+      'bun --cwd=',
+      'npm --prefix',
+      'npm --prefix=',
+      'yarn --cwd',
+      'yarn --cwd=',
       'pnpm powershell -Command "git reset --hard"',
       'pnpm cmd /c git reset --hard',
       'pnpm git --config-env core.editor=COMSPEC reset --hard',
@@ -1451,7 +1484,7 @@ describe('Windows shell approval', () => {
       'git.cmd reset --ha%EMPTY%rd',
       'pnpm.cmd git reset --ha^rd',
     ]) {
-      it(`asks both Windows shells in ${permissionMode} for ${command}`, async () => {
+      it(`asks both Windows shells in ${permissionMode} for ${JSON.stringify(command)}`, async () => {
         const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
         const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
         const dir = makeDirWithFiles({ name: 'adversarial-session-shell-rules', files: { 'settings.json': '{}' } });
@@ -1474,6 +1507,121 @@ describe('Windows shell approval', () => {
     }
   }
 
+  for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+    it(`asks both Windows shells in ${permissionMode} for non-ASCII and control characters in every quote placement`, async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+      const dir = makeDirWithFiles({ name: 'character-session-shell-rules', files: { 'settings.json': '{}' } });
+      try {
+        Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+        process.env['CLAUDE_CONFIG_DIR'] = dir;
+        const { sdk } = open({ permissionMode });
+        const codePoints = [
+          ...Array.from({ length: 32 }, (_unused, codePoint) => codePoint).filter((codePoint) => codePoint !== 9 && codePoint !== 10),
+          0x7f, 0x85, 0xa0, 0xe9, 0x200b, 0x201a, 0x201b, 0x201e, 0x4e2d,
+        ];
+        for (const tool_name of ['Bash', 'PowerShell']) {
+          for (const codePoint of codePoints) {
+            const character = String.fromCodePoint(codePoint);
+            for (const command of [
+              `git status topic${character}name`,
+              `git status "topic${character}name"`,
+              `git status 'topic${character}name'`,
+            ]) {
+              expect({ tool_name, command, hook: await sdk.preToolUse({ tool_name, tool_input: { command } }) }).toMatchObject({
+                tool_name,
+                command,
+                hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+              });
+            }
+          }
+        }
+      } finally {
+        Object.defineProperty(process, 'platform', descriptor);
+        if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+        else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+      }
+    });
+
+    for (const placement of [undefined, 'in-place'] as const) {
+      it(`Windows Git spellings preserve ${placement ?? 'worktree'} hook decisions in ${permissionMode}`, async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+        const dir = makeDirWithFiles({ name: 'spelling-session-shell-rules', files: { 'settings.json': '{}' } });
+        try {
+          Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+          process.env['CLAUDE_CONFIG_DIR'] = dir;
+          const { sdk } = open({ permissionMode, ...(placement === undefined ? {} : { placement }) });
+          for (const tool_name of ['Bash', 'PowerShell']) {
+            for (const { args, alwaysAsks } of [
+              { args: 'push --force', alwaysAsks: true },
+              { args: 'push -f origin topic', alwaysAsks: true },
+              { args: 'push origin +HEAD:topic', alwaysAsks: true },
+              { args: 'branch -d topic', alwaysAsks: true },
+              { args: 'branch -D topic', alwaysAsks: true },
+              { args: 'branch --delete topic', alwaysAsks: true },
+              { args: 'reset --hard', alwaysAsks: true },
+              { args: 'checkout -- .', alwaysAsks: false },
+              { args: 'switch topic', alwaysAsks: false },
+              { args: 'restore src/app.ts', alwaysAsks: false },
+              { args: 'clean -fd', alwaysAsks: false },
+              { args: 'stash', alwaysAsks: false },
+              { args: 'reset HEAD~1', alwaysAsks: false },
+              { args: 'pull --rebase', alwaysAsks: false },
+              { args: 'rebase main', alwaysAsks: false },
+              { args: 'commit --amend', alwaysAsks: false },
+              { args: 'branch -m renamed', alwaysAsks: false },
+              { args: 'rm -f src/app.ts', alwaysAsks: false },
+              { args: 'checkout-index -f src/app.ts', alwaysAsks: false },
+              { args: 'read-tree -u HEAD', alwaysAsks: false },
+              { args: 'symbolic-ref -d HEAD', alwaysAsks: false },
+              { args: 'worktree remove -f ../topic', alwaysAsks: false },
+              { args: 'merge --abort', alwaysAsks: false },
+            ]) {
+              const plainCommand = `git ${args}`;
+              const baseline = await sdk.preToolUse({ tool_name, tool_input: { command: plainCommand } });
+              if (alwaysAsks || placement === 'in-place') {
+                expect({ tool_name, command: plainCommand, hook: baseline }).toMatchObject({
+                  hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+                });
+              } else {
+                expect({ tool_name, command: plainCommand, hook: baseline }).toEqual({
+                  tool_name, command: plainCommand, hook: { continue: true },
+                });
+              }
+              for (const { program, powershellOnly } of [
+                { program: 'git', powershellOnly: false },
+                { program: 'git.exe', powershellOnly: false },
+                { program: 'GIT.CMD', powershellOnly: false },
+                { program: './git.exe', powershellOnly: false },
+                { program: 'C:/tools/git.exe', powershellOnly: false },
+                { program: tool_name === 'Bash' ? '"C:/Program Files/Git/git.exe"' : '& "C:/Program Files/Git/git.exe"', powershellOnly: false },
+                { program: '.\\git.exe', powershellOnly: true },
+                { program: 'C:\\tools\\git.exe', powershellOnly: true },
+                { program: '& git', powershellOnly: true },
+                { program: '& git.exe', powershellOnly: true },
+                { program: '& .\\git.exe', powershellOnly: true },
+                { program: '& "C:\\Program Files\\Git\\git.exe"', powershellOnly: true },
+              ]) {
+                const command = `${program} ${args}`;
+                const hook = await sdk.preToolUse({ tool_name, tool_input: { command } });
+                if (tool_name === 'Bash' && powershellOnly) {
+                  expect({ tool_name, command, hook }).toMatchObject({ hook: { hookSpecificOutput: { permissionDecision: 'ask' } } });
+                } else {
+                  expect({ tool_name, command, hook }).toEqual({ tool_name, command, hook: baseline });
+                }
+              }
+            }
+          }
+        } finally {
+          Object.defineProperty(process, 'platform', descriptor);
+          if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+          else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+        }
+      });
+    }
+  }
+
   it('Windows shells defer routine commands to each mode and keep destructive commands gated', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
     try {
@@ -1481,7 +1629,7 @@ describe('Windows shell approval', () => {
       for (const permissionMode of CLAUDE_PERMISSION_MODES) {
         const { sdk, session, emitted } = open({ permissionMode });
         for (const tool_name of ['Bash', 'PowerShell', 'powershell']) {
-          for (const command of ['git status', 'bun run build']) {
+          for (const command of ['git status', 'git\tstatus', 'git status\nbun run build', 'bun run build', 'pnpm run custom-task ordinary-argument', 'bun run custom-task ordinary-argument', 'npm run custom-task ordinary-argument', 'yarn run custom-task ordinary-argument']) {
             expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toEqual({ continue: true });
           }
           for (const commandText of ['git.exe push --force', 'git branch -D topic', 'git reset --hard', 'git.exe push origin topic', '"C:/Program Files/Git/git.exe" push origin topic', 'gh.exe pr create', 'pwsh -EncodedCommand Z2l0', '$command', 'for item in git; do git.exe push --force; done', "trap 'git.exe push --force' EXIT", 'git publish', 'git --config-env core.editor=COMSPEC reset --hard']) {
