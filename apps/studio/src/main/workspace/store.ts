@@ -485,6 +485,7 @@ function toProjectSummary(record: ProjectRecord, groupName: string): ProjectSumm
     workspacePath: record.workspacePath,
     name: record.displayName ?? derived,
     editableName: record.displayName ?? record.workspaceName,
+    ...(record.displayName === undefined ? {} : { displayName: record.displayName }),
     branchName: record.branchName,
     repoIdentity: record.repoIdentity,
     lastOpenedAt: record.lastOpenedAt,

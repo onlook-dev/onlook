@@ -1,5 +1,5 @@
 import type { ElementEvidence } from './elements.js';
-import type { HarnessId } from './models.js';
+import type { HarnessId, ModelSelection } from './models.js';
 import type { PenVerdict } from './pen.js';
 
 export type ToolKind =
@@ -233,7 +233,7 @@ export type StudioEvent =
   | (EventBase & {
       type: 'session.started';
       cwd: string;
-      model?: string;
+      modelSelection?: ModelSelection;
       /** Absent means Claude: the Agent SDK withholds `system:init` until the first prompt. */
       harnessId?: HarnessId;
       sdkSessionId?: string;
@@ -249,7 +249,7 @@ export type StudioEvent =
       skills?: import('./attachments.js').AgentSkill[];
       skillsUnavailable?: boolean;
       models?: ModelChoice[];
-      model?: string;
+      modelSelection?: ModelSelection;
       /** `null` clears the override; `undefined` leaves it unchanged. */
       effort?: EffortLevel | null;
       /** What the backend is enforcing now — not what a CLI reports it defaulted to (ONL-2190). */
@@ -392,6 +392,7 @@ export type StudioEvent =
       description?: string;
       decisionReason?: string;
       blockedPath?: string;
+      deletePaths?: string[];
       input?: unknown;
       options: PermissionOption[];
       /** Present only for `AskUserQuestion`; the UI keys the picker on it. */
@@ -702,6 +703,7 @@ export interface ToolCallView {
     title?: string;
     description?: string;
     decisionReason?: string;
+    deletePaths?: string[];
     options: PermissionOption[];
     questions?: Question[];
     destructiveClass?: DestructiveClass;
@@ -771,7 +773,7 @@ export interface SessionState {
   unknownEventTypes?: string[];
   cwd?: string;
   harnessId?: HarnessId;
-  model?: string;
+  modelSelection: ModelSelection;
   permissionMode?: PermissionMode;
   /** What the composer may offer; empty until a backend publishes its set (ONL-2190). */
   permissionModes: PermissionMode[];

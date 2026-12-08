@@ -24,7 +24,7 @@ test('the two WSL share prefixes identify the same project on Windows', () => {
   }
 });
 
-test('Windows shell commands cannot use a Bash wrapper to bypass approval', () => {
+test('unclassified Windows shell commands cannot bypass approval', () => {
   expect(requiresShellApproval('Bash', 'win32')).toBe(true);
   expect(requiresShellApproval('PowerShell', 'win32')).toBe(true);
   expect(requiresShellApproval('powershell', 'win32')).toBe(true);

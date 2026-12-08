@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { DELETE_PROJECT_FILE_TOOL } from './tool-names.js';
+
 import {
   reportWrittenPaths,
   resetWrittenPathsSinkForTests,
@@ -24,6 +25,19 @@ afterEach(() => {
 });
 
 describe('which file a tool call wrote (ONL-2563)', () => {
+  it('reports every deletion path for a batch and the same one-element list for either spelling', () => {
+    const notices: (readonly string[])[] = [];
+    setWrittenPathsSink((_cwd, paths) => notices.push(paths));
+    try {
+      for (const input of [{ paths: ['src/a.ts', 'src/b.ts'] }, { path: 'src/a.ts' }, { paths: ['src/a.ts'] }]) {
+        reportWrittenPaths(canonical, DELETE_PROJECT_FILE_TOOL, input);
+      }
+      expect(notices).toEqual([['src/a.ts', 'src/b.ts'], ['src/a.ts'], ['src/a.ts']]);
+    } finally {
+      resetWrittenPathsSinkForTests();
+    }
+  });
+
   it('names the file an Edit wrote, worktree-relative', () => {
     expect(writtenPath('Edit', { file_path: join(canonical, 'src/a.css') }, canonical)).toBe('src/a.css');
   });
@@ -38,9 +52,9 @@ describe('which file a tool call wrote (ONL-2563)', () => {
     expect(writtenPath('NotebookEdit', { notebook_path: '/etc/analysis.ipynb' }, canonical)).toBeNull();
   });
   it('reports the owned deletion path for both direct and dynamic tool inputs', () => {
-    expect(writtenPath(DELETE_PROJECT_FILE_TOOL, { path: 'src/old.ts' }, canonical)).toBe('src/old.ts');
+    expect(writtenPathsOfCall(DELETE_PROJECT_FILE_TOOL, { path: 'src/old.ts' }, canonical)).toEqual(['src/old.ts']);
     expect(writtenPathsOfCall(DELETE_PROJECT_FILE_TOOL, { arguments: { path: 'src/old.ts' } }, canonical)).toEqual(['src/old.ts']);
-    expect(writtenPath(DELETE_PROJECT_FILE_TOOL, { path: '../outside.ts' }, canonical)).toBeNull();
+    expect(writtenPathsOfCall(DELETE_PROJECT_FILE_TOOL, { path: '../outside.ts' }, canonical)).toEqual([]);
   });
 
   /* The clash is about what CHANGED. A read marking a tab would raise a banner

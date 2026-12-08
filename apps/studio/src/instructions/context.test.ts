@@ -56,10 +56,14 @@ describe('structured project file removal', () => {
   for (const harness of ['claude', 'codex'] as const) {
     it(`requires ${harness} to use the owned deletion tool rather than shell removal`, () => {
       const text = briefing(workspace, { harness });
-      expect(text).toContain('For every project file removal, use `delete_project_file` with the file path, never Bash');
+      expect(text).toContain('For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash');
       expect(text).toContain('`rm`, or another shell command');
       expect(text).toContain('changed-files list');
-      expect(text).toContain('Normal destructive permission approval still applies.');
+      expect(text).toContain('A multi-file call asks for one approval listing every path.');
+      expect(text).toContain('Use `path` for a single file.');
+      expect(text).toContain('A batch accepts at most 50 files; split larger batches.');
+      expect(text).toContain('A folder the deletion leaves empty is removed with its last file, so recreate it before writing there again.');
+      expect(text).toContain('Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.');
     });
   }
 });
@@ -146,7 +150,7 @@ describe('the tools the instructions name', () => {
   });
   it('names only tools Studio registers, or a harness question tool', () => {
     const registered = new Set([
-      ...studioToolDefinitions({ ...inertToolSinks(), onDeleteProjectFile: () => ({ ok: false, reason: 'inert' }) }).map((definition) => definition.name),
+      ...studioToolDefinitions({ ...inertToolSinks(), onDeleteProjectFile: (paths) => ({ ok: false, deleted: [], notDeleted: paths.map((path) => ({ path, reason: 'inert' })) }) }).map((definition) => definition.name),
       ...(['claude', 'codex'] as const).flatMap((harness) => askMethod(harness).tool ?? []),
     ]);
     const found: Omit<DetectionBriefing, 'harness'> = {

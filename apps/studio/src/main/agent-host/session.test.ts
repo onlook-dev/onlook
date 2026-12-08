@@ -1,8 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
 import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
 import type { McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
-import { foldSessionState } from '@studio/events';
-import type { AgentConnection, PermissionMode, StudioEvent } from '@studio/events';
+import { foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import type { AgentConnection, ModelSelection, PermissionMode, StudioEvent } from '@studio/events';
+import { existsSync, rmSync, symlinkSync } from 'node:fs';
+import * as fs from 'node:fs';
+import { join } from 'node:path';
+import { deleteProjectFiles } from './delete-project-file.js';
+import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from './written-paths.js';
 import type { BackendState } from './backend.js';
 import { CLOSE_INTERRUPT_LIMIT_MS, DISPOSE_SESSION_LIMIT_MS } from './close-limits.js';
 import {
@@ -16,8 +21,10 @@ import { initializeProjectSetup, resetProjectSetupForTesting } from '../project-
 import { createSetupState, emptyRecord, versionDefinition } from '../project-setup/state.js';
 import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { APPSERVER_APPROVAL_TOOLS } from './appserver/tools.js';
-import { PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
+import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
 import { t } from '@studio/i18n';
+import { writeFileSync } from 'node:fs';
+import { WINDOWS_ADVERSARIAL_COMMANDS } from './windows-shell.test-cases.js';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
@@ -135,7 +142,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; promptBackpressure?: Promise<void>; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { inputReady?: Promise<void>; interruptHangs?: boolean; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -145,6 +152,7 @@ function fakeSdk(
   let connectorReads = 0;
   const authenticated: string[] = [];
   const sent: SDKUserMessage[] = [];
+  const firstPrompt = Promise.withResolvers<SDKUserMessage>();
   let canUseTool: CanUseTool | undefined;
   let permissions: { ask?: string[]; deny?: string[]; allow?: string[] } | undefined;
   let preToolUse: PreToolUse | undefined;
@@ -181,11 +189,16 @@ function fakeSdk(
     studioServer = args.options.mcpServers?.[STUDIO_MCP_SERVER];
     allowedTools = args.options.allowedTools ?? [];
     void (async () => {
+      if (options.inputReady !== undefined) await options.inputReady;
       for await (const message of args.prompt) {
         sent.push(message);
+        firstPrompt.resolve(message);
         if (options.promptBackpressure !== undefined) await options.promptBackpressure;
       }
-    })();
+    })().catch((error: unknown) => {
+      failure = String(error);
+      wake?.();
+    });
     const q = {
       async *[Symbol.asyncIterator](): AsyncGenerator<unknown> {
         while (!done) {
@@ -204,8 +217,9 @@ function fakeSdk(
         interrupts += 1;
         if (options.interruptHangs) await new Promise<void>(() => undefined);
       },
-      setModel: async (): Promise<void> => {
+      setModel: async (model: string): Promise<void> => {
         if (options.modelRefused !== undefined) throw new Error(options.modelRefused);
+        await options.modelChange?.(model);
       },
       setPermissionMode: async (): Promise<void> => {
         if (options.modeRefused === true) throw new Error('control request failed');
@@ -267,6 +281,7 @@ function fakeSdk(
       return interrupts;
     },
     sent,
+    firstPrompt: firstPrompt.promise,
     canUseTool: (...args: Parameters<CanUseTool>) => {
       if (canUseTool === undefined) throw new Error('query() has not been called');
       return canUseTool(...args);
@@ -469,12 +484,16 @@ it('security preserves project conventions and selected skill text while excludi
 
 function makeSession(
   options: {
+    inputReady?: Promise<void>;
     interruptHangs?: boolean;
     promptBackpressure?: Promise<void>;
-    models?: unknown[];
+    models?: unknown[] | Promise<unknown[]>;
     permissionMode?: PermissionMode;
     modeRefused?: boolean;
     modelRefused?: string;
+    modelChange?: (model: string) => Promise<void>;
+    model?: string;
+    resume?: string;
     commands?: { name: string; description: string; builtin?: boolean }[];
     connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[];
     cwd?: string;
@@ -482,6 +501,7 @@ function makeSession(
     onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
     allowRules?: readonly string[];
     onState?: (state: BackendState) => void;
+    onEvent?: (event: StudioEvent) => void;
     placement?: 'in-place';
   } = {},
 ) {
@@ -498,6 +518,8 @@ function makeSession(
     cwd: options.cwd ?? CWD,
     sessionId: 'sid-2180',
     query: sdk.queryFn,
+    ...(options.resume === undefined ? {} : { resume: options.resume }),
+    ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.projectSetup === undefined ? {} : { projectSetup: options.projectSetup }),
     ...(options.onDeleteProjectFile === undefined ? {} : { onDeleteProjectFile: options.onDeleteProjectFile }),
     ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
@@ -507,6 +529,7 @@ function makeSession(
     onEvent: (event) => {
       emitted.push(event);
       order.push(`event:${event.type}`);
+      options.onEvent?.(event);
     },
     onState: (state) => {
       states.push(state);
@@ -671,20 +694,146 @@ async function connectStudioServer(server: McpSdkServerConfigWithInstance) {
 }
 
 describe('Claude session project file deletion', () => {
+  it('uses approved canonical paths for aliased batch rows, outcomes and notices', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/a.ts': 'a', 'src/b.ts': 'b', 'src/c.ts': 'c' } });
+    symlinkSync(join(cwd, 'src'), join(cwd, 'inside'), 'dir');
+    const { sdk, session, emitted } = openLiveTurn({ cwd, onDeleteProjectFile: (paths, signal) => deleteProjectFiles(cwd, paths, signal) });
+    const input = { paths: ['inside/a.ts', 'inside/b.ts', 'inside/c.ts'] };
+    const paths = ['src/a.ts', 'src/b.ts', 'src/c.ts'];
+    const notices: string[] = [];
+    setWrittenPathsSink((_cwd, written) => notices.push(...written));
+    const unlink = fs.unlinkSync;
+    const failure = jest.spyOn(fs, 'unlinkSync').mockImplementation((path) => {
+      if (String(path).endsWith(join('src', 'b.ts'))) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      unlink(path);
+    });
+    try {
+      await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: input, tool_use_id: 'alias-delete' });
+      const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, { signal: new AbortController().signal, toolUseID: 'alias-delete', requestId: 'alias-request' });
+      const permission = ofType(emitted, 'permission.requested')[0]!;
+      expect(permission.deletePaths).toEqual(paths);
+      expect(foldSessionState(emitted).touchedFiles.map((file) => file.path)).toEqual(paths);
+      session.respond(permission.requestId, 'allow');
+      const approved = await answer;
+      if (approved?.behavior !== 'allow') throw new Error('approval refused');
+      const request = await connectStudioServer(sdk.studioServer);
+      const result = await request('tools/call', { name: 'delete_project_file', arguments: approved.updatedInput });
+      sdk.push({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'alias-delete', content: result['content'], is_error: true }] }, parent_tool_use_id: null, session_id: 'sdk-1', uuid: 'alias-result' });
+      await drain();
+      expect(foldSessionState(emitted).touchedFiles.map(({ path, status }) => ({ path, status }))).toEqual([
+        { path: 'src/a.ts', status: 'deleted' }, { path: 'src/b.ts', status: 'failed' }, { path: 'src/c.ts', status: 'deleted' },
+      ]);
+      expect(notices).toEqual(['src/a.ts', 'src/c.ts']);
+      expect(paths.map((path) => existsSync(join(cwd, path)))).toEqual([false, true, false]);
+    } finally {
+      failure.mockRestore();
+      resetWrittenPathsSinkForTests();
+    }
+  });
+
+  it('preserves single-file hook and remembered-grant behavior for either input spelling', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/only.ts': 'only' } });
+    for (const permissionMode of ['default', 'acceptEdits', 'auto', 'plan'] as const) {
+      for (const input of [{ path: './src/only.ts' }, { paths: ['./src/only.ts'] }]) {
+        const { sdk, session, emitted } = open({ cwd, permissionMode });
+        expect(await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: input })).toEqual({ continue: true });
+        const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, {
+          signal: new AbortController().signal, toolUseID: 'single', requestId: 'sdk-single',
+          suggestions: [{ ...RULE, rules: [{ toolName: DELETE_PROJECT_FILE_TOOL }] }],
+        });
+        const request = emitted.find((event) => event.type === 'permission.requested');
+        if (request?.type !== 'permission.requested') throw new Error('missing approval');
+        expect(request.deletePaths).toEqual(['src/only.ts']);
+        expect(request.options.map((option) => option.kind)).toContain('allow_always');
+        session.respond(request.requestId, 'allow');
+        expect(await answer).toMatchObject({ behavior: 'allow', updatedInput: { paths: ['src/only.ts'] } });
+      }
+    }
+  });
+
+  it('revalidates after approval when a file vanished, without exposing filesystem errors', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/first.ts': 'first', 'src/second.ts': 'second' } });
+    const { sdk, session, emitted } = open({ cwd, onDeleteProjectFile: (paths, signal) => deleteProjectFiles(cwd, paths, signal) });
+    const input = { paths: ['./src/first.ts', 'src/second.ts'] };
+    const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, { signal: new AbortController().signal, toolUseID: 'vanish', requestId: 'sdk-vanish' });
+    const permission = emitted.find((event) => event.type === 'permission.requested');
+    if (permission?.type !== 'permission.requested') throw new Error('missing approval');
+    expect(permission.deletePaths).toEqual(['src/first.ts', 'src/second.ts']);
+    rmSync(join(cwd, 'src/second.ts'));
+    session.respond(permission.requestId, 'allow');
+    const approved = await answer;
+    if (approved?.behavior !== 'allow') throw new Error('approval refused');
+    const request = await connectStudioServer(sdk.studioServer);
+    const result = await request('tools/call', { name: 'delete_project_file', arguments: approved.updatedInput });
+    expect(result).toMatchObject({ isError: true });
+    const text = JSON.stringify(result);
+    expect(text).toContain('The file does not exist.');
+    expect(text).not.toContain('ENOENT');
+    expect(text).not.toContain(cwd);
+    expect(existsSync(join(cwd, 'src/first.ts'))).toBe(true);
+  });
+
+  it('asks in every mode for the whole validated batch and never offers a remembered grant', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/first.ts': 'first', 'src/second.ts': 'second' } });
+    for (const permissionMode of ['default', 'acceptEdits', 'auto', 'plan'] as const) {
+      const { sdk, session, emitted } = open({ cwd, permissionMode });
+      const input = { paths: ['src/first.ts', 'src/second.ts'] };
+      expect(await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: input })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+      const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, input, {
+        signal: new AbortController().signal, toolUseID: `delete_${permissionMode}`, requestId: `sdk_${permissionMode}`, suggestions: [RULE],
+      });
+      const request = emitted.find((event) => event.type === 'permission.requested');
+      if (request?.type !== 'permission.requested') throw new Error('missing approval');
+      expect(request.deletePaths).toEqual(['src/first.ts', 'src/second.ts']);
+      expect(request.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+      input.paths.push('src/unapproved.ts');
+      session.respond(request.requestId, 'allow');
+      expect(await answer).toEqual({ behavior: 'allow', updatedInput: { paths: ['src/first.ts', 'src/second.ts'] } });
+      expect(session.respond(request.requestId, 'allow')).toBe(false);
+      const later = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, { path: 'src/first.ts' }, {
+        signal: new AbortController().signal, toolUseID: `later_${permissionMode}`, requestId: `later_sdk_${permissionMode}`,
+      });
+      const requests = emitted.filter((event) => event.type === 'permission.requested');
+      expect(requests).toHaveLength(2);
+      session.respond(requests[1]!.requestId, 'deny');
+      expect(await later).toMatchObject({ behavior: 'deny' });
+    }
+  });
+
+  it('refuses invalid batches before a card and cancels pending batches without allowing stale answers', async () => {
+    const cwd = makeDirWithFiles({ files: { 'src/first.ts': 'first' } });
+    const { sdk, session, emitted } = open({ cwd });
+    const invalid = { paths: ['src/first.ts', '../outside.ts'] };
+    expect(await sdk.preToolUse({ tool_name: DELETE_PROJECT_FILE_TOOL, tool_input: invalid })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+    expect(await sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, invalid, {
+      signal: new AbortController().signal, toolUseID: 'invalid_delete', requestId: 'sdk_invalid_delete',
+    })).toMatchObject({ behavior: 'deny' });
+    expect(emitted.filter((event) => event.type === 'permission.requested')).toHaveLength(0);
+    const controller = new AbortController();
+    const answer = sdk.canUseTool(DELETE_PROJECT_FILE_TOOL, { paths: ['src/first.ts'] }, {
+      signal: controller.signal, toolUseID: 'stopped_delete', requestId: 'sdk_stopped_delete',
+    }).catch((error: Error) => error.message);
+    const request = emitted.find((event) => event.type === 'permission.requested');
+    if (request?.type !== 'permission.requested') throw new Error('missing approval');
+    controller.abort();
+    expect(await answer).toBe('Tool use aborted');
+    expect(session.respond(request.requestId, 'allow')).toBe(false);
+  });
+
   it('forwards the scoped sink into the SDK MCP inventory without auto-approval', async () => {
-    const paths: string[] = [];
+    const paths: string[][] = [];
     const { sdk } = open({ onDeleteProjectFile: (path) => {
       paths.push(path);
-      return { ok: true, path };
+      return { ok: true, deleted: path, notDeleted: [] };
     } });
     const request = await connectStudioServer(sdk.studioServer);
     const inventory = await request('tools/list');
     expect(inventory.tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'delete_project_file' })]));
     expect(sdk.allowedTools).not.toContain(`mcp__${STUDIO_MCP_SERVER}__delete_project_file`);
     expect(await request('tools/call', { name: 'delete_project_file', arguments: { path: 'src/old.ts' } })).toMatchObject({
-      content: [{ type: 'text', text: JSON.stringify({ ok: true, path: 'src/old.ts' }) }],
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, deleted: ['src/old.ts'], notDeleted: [] }) }],
     });
-    expect(paths).toEqual(['src/old.ts']);
+    expect(paths).toEqual([['src/old.ts']]);
   });
 
   it('does not expose deletion in sessions without a project sink', async () => {
@@ -981,6 +1130,66 @@ describe('a classified wire failure names its runtime (ONL-2247)', () => {
 });
 
 describe('Stop means stop (ONL-2180)', () => {
+  it('settles an unhanded first prompt without interrupting the idle SDK, then starts a clean turn', async () => {
+    const inputReady = Promise.withResolvers<void>();
+    const completed = Promise.withResolvers<void>();
+    const { sdk, session, emitted, states, turns } = open({
+      inputReady: inputReady.promise,
+      models: Promise.withResolvers<unknown[]>().promise,
+      onEvent: (event) => {
+        if (event.type === 'turn.ended' && event.stopReason === 'success') completed.resolve();
+      },
+    });
+    expect(session.prompt('Cancel before handoff')).toBe(true);
+    const stopped = session.interrupt();
+    expect(sdk.interrupts).toBe(0);
+    expect(sdk.sent).toHaveLength(0);
+    expect(session.isTurnLive).toBe(false);
+    expect(states.at(-1)).toMatchObject({ isStreaming: false, isTurnLive: false });
+    expect(ofType(emitted, 'turn.ended')).toMatchObject([{ stopReason: 'interrupted', isError: false }]);
+    expect(turns).toHaveLength(1);
+    expect(ofType(emitted, 'message.delivery')).toMatchObject([{ outcome: 'discarded' }]);
+    await stopped;
+
+    inputReady.resolve();
+    expect(session.prompt('Start a clean turn')).toBe(true);
+    expect(JSON.stringify(await sdk.firstPrompt)).toContain('Start a clean turn');
+    expect(sdk.sent).toHaveLength(1);
+    expect(JSON.stringify(sdk.sent)).not.toContain('Cancel before handoff');
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await completed.promise;
+    expect(ofType(emitted, 'turn.started')).toHaveLength(2);
+    expect(ofType(emitted, 'turn.ended').map((event) => event.stopReason)).toEqual(['interrupted', 'success']);
+    expect(turns.map((turn) => turn.stopReason)).toEqual(['interrupted', 'success']);
+    expect(session.isTurnLive).toBe(false);
+    expect(states.at(-1)).toMatchObject({ isStreaming: false, isTurnLive: false });
+    expect(sdk.interrupts).toBe(0);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+  });
+
+  it('keeps a handed-off turn result-driven when Stop discards a queued steer', async () => {
+    const completed = Promise.withResolvers<void>();
+    const { sdk, session, emitted } = open({
+      onEvent: (event) => { if (event.type === 'turn.ended') completed.resolve(); },
+    });
+    session.prompt('Hand this request to the SDK');
+    await sdk.firstPrompt;
+    session.prompt('Discard this queued steer');
+    const stopped = session.interrupt();
+    expect(sdk.interrupts).toBe(1);
+    expect(sdk.sent).toHaveLength(1);
+    expect(session.isTurnLive).toBe(true);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+    await stopped;
+    expect(session.isStreaming).toBe(false);
+    expect(session.isTurnLive).toBe(true);
+    sdk.push(RESULT_ABORTED);
+    await completed.promise;
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toMatchObject([{ stopReason: 'interrupted', isError: false }]);
+    expect(ofType(emitted, 'message.delivery')).toMatchObject([{ outcome: 'discarded' }]);
+  });
+
   it('discards the undelivered row, then kills the turn the CLI restarts — bounded, until the next prompt', async () => {
     const { sdk, session, emitted, states, turns } = open();
     session.prompt('first');
@@ -1354,6 +1563,244 @@ describe('permission posture (ONL-2285, ONL-2190)', () => {
 });
 
 describe('Windows shell approval', () => {
+  it('denies PowerShell under changed user restrictions until a fresh SDK spawn', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+    const dir = makeDirWithFiles({ name: 'live-shell-rules', files: { 'settings.json': '{}' } });
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      process.env['CLAUDE_CONFIG_DIR'] = dir;
+      const cases = CLAUDE_PERMISSION_MODES.flatMap((permissionMode) =>
+        (['ask', 'deny'] as const).map((behavior) => ({ permissionMode, behavior })));
+      for (const { permissionMode, behavior } of cases) {
+        writeFileSync(join(dir, 'settings.json'), '{}');
+        const { sdk } = open({ permissionMode });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
+        writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { [behavior]: ['Bash(bun run build:*)'] } }));
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules changed after this session started. This command is denied until a new agent session loads them.',
+        } });
+        const refreshed = open({ permissionMode }).sdk;
+        expect(refreshed.permissions?.[behavior]).toContain('PowerShell(bun run build:*)');
+        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toEqual({ continue: true });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        expect(refreshed.permissions?.allow).toBeUndefined();
+        writeFileSync(join(dir, 'settings.json'), '{');
+        expect(await refreshed.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+        } });
+      }
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify({ permissions: { ask: ['Bash'] } }));
+      const broadAsk = open({ permissionMode: 'auto' }).sdk;
+      writeFileSync(join(dir, 'settings.json'), '{');
+      expect(await broadAsk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+        permissionDecision: 'deny',
+        permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+      } });
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+      else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+    }
+  });
+
+  it('denies unreadable settings at spawn with the unreadable reason in every mode', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+    const dir = makeDirWithFiles({ name: 'unreadable-session-shell-rules', files: { 'settings.json': '{' } });
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      process.env['CLAUDE_CONFIG_DIR'] = dir;
+      for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+        const { sdk } = open({ permissionMode });
+        expect(await sdk.preToolUse({ tool_name: 'PowerShell', tool_input: { command: 'bun run build' } })).toMatchObject({ hookSpecificOutput: {
+          permissionDecision: 'deny',
+          permissionDecisionReason: 'Shell permission rules could not be read. This command is denied until the settings can be read and a new agent session loads them.',
+        } });
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+      if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+      else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+    }
+  });
+
+  for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+    for (const command of WINDOWS_ADVERSARIAL_COMMANDS) {
+      it(`asks both Windows shells in ${permissionMode} for ${JSON.stringify(command)}`, async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+        const dir = makeDirWithFiles({ name: 'adversarial-session-shell-rules', files: { 'settings.json': '{}' } });
+        try {
+          Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+          process.env['CLAUDE_CONFIG_DIR'] = dir;
+          const { sdk } = open({ permissionMode });
+          for (const tool_name of ['Bash', 'PowerShell']) {
+            expect({ tool_name, hook: await sdk.preToolUse({ tool_name, tool_input: { command } }) }).toMatchObject({
+              tool_name,
+              hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+            });
+          }
+        } finally {
+          Object.defineProperty(process, 'platform', descriptor);
+          if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+          else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+        }
+      });
+    }
+  }
+
+  for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+    it(`asks both Windows shells in ${permissionMode} for non-ASCII and control characters in every quote placement`, async () => {
+      const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+      const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+      const dir = makeDirWithFiles({ name: 'character-session-shell-rules', files: { 'settings.json': '{}' } });
+      try {
+        Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+        process.env['CLAUDE_CONFIG_DIR'] = dir;
+        const { sdk } = open({ permissionMode });
+        const codePoints = [
+          ...Array.from({ length: 32 }, (_unused, codePoint) => codePoint).filter((codePoint) => codePoint !== 9 && codePoint !== 10),
+          0x7f, 0x85, 0xa0, 0xe9, 0x200b, 0x201a, 0x201b, 0x201e, 0x4e2d,
+        ];
+        for (const tool_name of ['Bash', 'PowerShell']) {
+          for (const codePoint of codePoints) {
+            const character = String.fromCodePoint(codePoint);
+            for (const command of [
+              `git status topic${character}name`,
+              `git status "topic${character}name"`,
+              `git status 'topic${character}name'`,
+            ]) {
+              expect({ tool_name, command, hook: await sdk.preToolUse({ tool_name, tool_input: { command } }) }).toMatchObject({
+                tool_name,
+                command,
+                hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+              });
+            }
+          }
+        }
+      } finally {
+        Object.defineProperty(process, 'platform', descriptor);
+        if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+        else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+      }
+    });
+
+    for (const placement of [undefined, 'in-place'] as const) {
+      it(`Windows Git spellings preserve ${placement ?? 'worktree'} hook decisions in ${permissionMode}`, async () => {
+        const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+        const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+        const dir = makeDirWithFiles({ name: 'spelling-session-shell-rules', files: { 'settings.json': '{}' } });
+        try {
+          Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+          process.env['CLAUDE_CONFIG_DIR'] = dir;
+          const { sdk } = open({ permissionMode, ...(placement === undefined ? {} : { placement }) });
+          for (const tool_name of ['Bash', 'PowerShell']) {
+            for (const { args, alwaysAsks } of [
+              { args: 'push --force', alwaysAsks: true },
+              { args: 'push -f origin topic', alwaysAsks: true },
+              { args: 'push origin +HEAD:topic', alwaysAsks: true },
+              { args: 'branch -d topic', alwaysAsks: true },
+              { args: 'branch -D topic', alwaysAsks: true },
+              { args: 'branch --delete topic', alwaysAsks: true },
+              { args: 'reset --hard', alwaysAsks: true },
+              { args: 'checkout -- .', alwaysAsks: false },
+              { args: 'switch topic', alwaysAsks: false },
+              { args: 'restore src/app.ts', alwaysAsks: false },
+              { args: 'clean -fd', alwaysAsks: false },
+              { args: 'stash', alwaysAsks: false },
+              { args: 'reset HEAD~1', alwaysAsks: false },
+              { args: 'pull --rebase', alwaysAsks: false },
+              { args: 'rebase main', alwaysAsks: false },
+              { args: 'commit --amend', alwaysAsks: false },
+              { args: 'branch -m renamed', alwaysAsks: false },
+              { args: 'rm -f src/app.ts', alwaysAsks: false },
+              { args: 'checkout-index -f src/app.ts', alwaysAsks: false },
+              { args: 'read-tree -u HEAD', alwaysAsks: false },
+              { args: 'symbolic-ref -d HEAD', alwaysAsks: false },
+              { args: 'worktree remove -f ../topic', alwaysAsks: false },
+              { args: 'merge --abort', alwaysAsks: false },
+            ]) {
+              const plainCommand = `git ${args}`;
+              const baseline = await sdk.preToolUse({ tool_name, tool_input: { command: plainCommand } });
+              if (alwaysAsks || placement === 'in-place') {
+                expect({ tool_name, command: plainCommand, hook: baseline }).toMatchObject({
+                  hook: { hookSpecificOutput: { permissionDecision: 'ask' } },
+                });
+              } else {
+                expect({ tool_name, command: plainCommand, hook: baseline }).toEqual({
+                  tool_name, command: plainCommand, hook: { continue: true },
+                });
+              }
+              for (const { program, powershellOnly } of [
+                { program: 'git', powershellOnly: false },
+                { program: 'git.exe', powershellOnly: false },
+                { program: 'GIT.CMD', powershellOnly: false },
+                { program: './git.exe', powershellOnly: false },
+                { program: 'C:/tools/git.exe', powershellOnly: false },
+                { program: tool_name === 'Bash' ? '"C:/Program Files/Git/git.exe"' : '& "C:/Program Files/Git/git.exe"', powershellOnly: false },
+                { program: '.\\git.exe', powershellOnly: true },
+                { program: 'C:\\tools\\git.exe', powershellOnly: true },
+                { program: '& git', powershellOnly: true },
+                { program: '& git.exe', powershellOnly: true },
+                { program: '& .\\git.exe', powershellOnly: true },
+                { program: '& "C:\\Program Files\\Git\\git.exe"', powershellOnly: true },
+              ]) {
+                const command = `${program} ${args}`;
+                const hook = await sdk.preToolUse({ tool_name, tool_input: { command } });
+                if (tool_name === 'Bash' && powershellOnly) {
+                  expect({ tool_name, command, hook }).toMatchObject({ hook: { hookSpecificOutput: { permissionDecision: 'ask' } } });
+                } else {
+                  expect({ tool_name, command, hook }).toEqual({ tool_name, command, hook: baseline });
+                }
+              }
+            }
+          }
+        } finally {
+          Object.defineProperty(process, 'platform', descriptor);
+          if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+          else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+        }
+      });
+    }
+  }
+
+  it('Windows shells defer routine commands to each mode and keep destructive commands gated', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    try {
+      Object.defineProperty(process, 'platform', { ...descriptor, value: 'win32' });
+      for (const permissionMode of CLAUDE_PERMISSION_MODES) {
+        const { sdk, session, emitted } = open({ permissionMode });
+        for (const tool_name of ['Bash', 'PowerShell', 'powershell']) {
+          for (const command of ['git status', 'git\tstatus', 'git status\nbun run build', 'bun run build', 'pnpm run custom-task ordinary-argument', 'bun run custom-task ordinary-argument', 'npm run custom-task ordinary-argument', 'yarn run custom-task ordinary-argument']) {
+            expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toEqual({ continue: true });
+          }
+          for (const commandText of ['git.exe push --force', 'git branch -D topic', 'git reset --hard', 'git.exe push origin topic', '"C:/Program Files/Git/git.exe" push origin topic', 'gh.exe pr create', 'pwsh -EncodedCommand Z2l0', '$command', 'for item in git; do git.exe push --force; done', "trap 'git.exe push --force' EXIT", 'git publish', 'git --config-env core.editor=COMSPEC reset --hard']) {
+            const command = tool_name !== 'Bash' && commandText.startsWith('"') ? `& ${commandText}` : commandText;
+            expect(await sdk.preToolUse({ tool_name, tool_input: { command } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'ask' } });
+          }
+          expect(await sdk.preToolUse({ tool_name, tool_input: { command: 'bun run dev', run_in_background: true } })).toMatchObject({ hookSpecificOutput: { permissionDecision: 'deny' } });
+        }
+        expect(sdk.permissions?.ask).toContain('PowerShell(git push:*)');
+        expect(sdk.permissions?.ask).toContain('PowerShell(git reset *--hard*)');
+        expect(sdk.permissions?.deny).toContain('Read(./.env)');
+        const answer = sdk.canUseTool('PowerShell', { command: 'git push --force' }, {
+          signal: new AbortController().signal, toolUseID: `toolu_ps_${permissionMode}`, requestId: `req_ps_${permissionMode}`,
+        });
+        await drain();
+        const card = ofType(emitted, 'permission.requested').at(-1);
+        expect(card?.destructiveClass).toBe('force_push');
+        expect(card?.options.map((option) => option.kind)).toEqual(['allow_once', 'reject_once']);
+        session.respond(`req_ps_${permissionMode}`, 'deny');
+        expect(await answer).toMatchObject({ behavior: 'deny' });
+      }
+    } finally {
+      Object.defineProperty(process, 'platform', descriptor);
+    }
+  });
+
   it('asks before every PowerShell script in every permission mode', async () => {
     for (const permissionMode of CLAUDE_PERMISSION_MODES) {
       const { sdk } = openLiveTurn({ permissionMode });
@@ -1714,7 +2161,7 @@ describe('a model pick (ONL-2542)', () => {
     await drain();
 
     expect(await session.setModel('claude-fable-5-1')).toStrictEqual({ accepted: false, refusal: 'signed-out' });
-    expect(ofType(emitted, 'session.settings').some((e) => e.model === 'claude-fable-5-1')).toBe(false);
+    expect(ofType(emitted, 'session.settings').some((event) => event.modelSelection?.kind === 'picked' && event.modelSelection.model === 'claude-fable-5-1')).toBe(false);
 
     sdk.fail('Claude Code process exited with code 1');
     await drain();
@@ -1742,13 +2189,205 @@ describe('a model pick (ONL-2542)', () => {
     await drain();
 
     expect(await session.setModel('sonnet')).toStrictEqual({ accepted: true });
-    expect(foldSessionState(emitted).model).toBe('sonnet');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
 
     sdk.fail('Claude Code process exited with code 1');
     await drain();
     session.prompt('again');
     await drain();
     expect(sdk.spawnModels.at(-1)).toBe('sonnet');
+  });
+
+  it.each(['pick', 'automatic reset'])('sends a newer %s immediately and accepts both successes in request order', async (choice) => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: (model) => {
+        calls.push(model);
+        if (model === 'sonnet') {
+          firstStarted.resolve();
+          return firstAck.promise;
+        }
+        secondStarted.resolve();
+        return secondAck.promise;
+      },
+    });
+    const first = session.setModel('sonnet');
+    await firstStarted.promise;
+    const latest = choice === 'pick' ? 'opus' : PROVIDER_DEFAULT_MODEL;
+    const second = session.setModel(latest);
+    expect(calls).toEqual(['sonnet', 'opus']);
+    await secondStarted.promise;
+    firstAck.resolve();
+    expect(await first).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+    expect(calls).toEqual(['sonnet', 'opus']);
+    secondAck.resolve();
+    expect(await second).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual(choice === 'pick'
+      ? { kind: 'picked', model: 'opus' }
+      : { kind: 'default' });
+  });
+
+  it.each(['first refused', 'second refused'])('keeps the latest successful choice when %s among overlapping requests', async (refusal) => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const firstStarted = Promise.withResolvers<void>();
+    const secondStarted = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: (model) => {
+        calls.push(model);
+        if (model === 'sonnet') {
+          firstStarted.resolve();
+          return firstAck.promise;
+        }
+        secondStarted.resolve();
+        return secondAck.promise;
+      },
+    });
+    const first = session.setModel('sonnet');
+    await firstStarted.promise;
+    const second = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    await secondStarted.promise;
+    if (refusal === 'first refused') firstAck.reject(new Error('First model is unavailable'));
+    else firstAck.resolve();
+    expect(await first).toEqual(refusal === 'first refused' ? { accepted: false, refusal: 'refused' } : { accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual(refusal === 'first refused'
+      ? { kind: 'default' }
+      : { kind: 'picked', model: 'sonnet' });
+    if (refusal === 'second refused') secondAck.reject(new Error('Second model is unavailable'));
+    else secondAck.resolve();
+    expect(await second).toEqual(refusal === 'second refused' ? { accepted: false, refusal: 'refused' } : { accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: refusal === 'first refused' ? 'opus' : 'sonnet' });
+    expect(calls).toEqual(['sonnet', 'opus']);
+  });
+
+  it.each(['pick', 'automatic reset'])('keeps a newer successful %s when an older acknowledgment arrives late', async (choice) => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: (model) => {
+        calls.push(model);
+        return model === 'sonnet' ? firstAck.promise : secondAck.promise;
+      },
+    });
+    const first = session.setModel('sonnet');
+    const latest = choice === 'pick' ? 'opus' : PROVIDER_DEFAULT_MODEL;
+    const second = session.setModel(latest);
+    expect(calls).toEqual(['sonnet', 'opus']);
+    secondAck.resolve();
+    expect(await second).toEqual({ accepted: true });
+    const selections = ofType(emitted, 'session.settings').filter(event => event.modelSelection !== undefined);
+    firstAck.resolve();
+    expect(await first).toEqual({ accepted: false });
+    expect(ofType(emitted, 'session.settings').filter(event => event.modelSelection !== undefined)).toEqual(selections);
+    expect(foldSessionState(emitted).modelSelection).toEqual(choice === 'pick'
+      ? { kind: 'picked', model: 'opus' }
+      : { kind: 'default' });
+  });
+
+  it('a newer refusal keeps an older request eligible to succeed while still pending', async () => {
+    const firstAck = Promise.withResolvers<void>();
+    const secondAck = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: model => { calls.push(model); return model === 'sonnet' ? firstAck.promise : secondAck.promise; },
+    });
+    const first = session.setModel('sonnet');
+    const second = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    secondAck.reject(new Error('Newer model is unavailable'));
+    expect(await second).toEqual({ accepted: false, refusal: 'refused' });
+    firstAck.resolve();
+    expect(await first).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+  });
+
+  it('close cancels all overlapping changes immediately and ignores their later acknowledgments', async () => {
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, sdk, emitted } = open({ modelChange: model => { calls.push(model); started.resolve(); return pending.promise; } });
+    const change = session.setModel('sonnet');
+    await started.promise;
+    const overlapping = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    sdk.end();
+    await session.close();
+    const count = emitted.length;
+    expect(await overlapping).toEqual({ accepted: false });
+    expect(await change).toEqual({ accepted: false });
+    pending.resolve();
+    await pending.promise;
+    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: false });
+    expect(emitted).toHaveLength(count);
+  });
+
+  it('query replacement cancels overlapping changes without letting old completions clear the new operation', async () => {
+    const pending = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const newAcknowledgment = Promise.withResolvers<void>();
+    const newStarted = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, sdk, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      modelChange: model => {
+        calls.push(model);
+        if (model === 'sonnet' || model === 'opus') { started.resolve(); return pending.promise; }
+        newStarted.resolve();
+        return newAcknowledgment.promise;
+      },
+      onEvent: event => { if (event.type === 'session.error') failed.resolve(); },
+    });
+    const change = session.setModel('sonnet');
+    await started.promise;
+    const overlapping = session.setModel('opus');
+    expect(calls).toEqual(['sonnet', 'opus']);
+    sdk.fail('Claude Code process exited with code 1');
+    await failed.promise;
+    sdk.recover();
+    session.open();
+    expect(await overlapping).toEqual({ accepted: false });
+    expect(await change).toEqual({ accepted: false });
+    const current = session.setModel('fable');
+    await newStarted.promise;
+    pending.resolve();
+    newAcknowledgment.resolve();
+    expect(await change).toEqual({ accepted: false });
+    expect(await current).toEqual({ accepted: true });
+    expect(ofType(emitted, 'session.settings').flatMap(event => event.modelSelection?.kind === 'picked' ? [event.modelSelection.model] : [])).toEqual(['fable']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'fable' });
+    expect(calls).toEqual(['sonnet', 'opus', 'fable']);
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+  });
+
+  it.each(['manual pick', 'automatic reset'])('a delayed runtime init preserves %s intent', async (intent) => {
+    const reported = Promise.withResolvers<void>();
+    const { session, sdk, emitted } = open({
+      models: Promise.withResolvers<unknown[]>().promise,
+      onEvent: event => { if (event.type === 'session.started') reported.resolve(); },
+    });
+    expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    if (intent === 'automatic reset') {
+      expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+      expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
+    }
+    sdk.push({ ...INIT, model: 'actual-runtime-model' });
+    await reported.promise;
+    expect(foldSessionState(emitted).modelSelection).toEqual(intent === 'manual pick'
+      ? { kind: 'picked', model: 'sonnet' }
+      : { kind: 'default', resolved: 'actual-runtime-model' });
   });
 });
 
@@ -1932,6 +2571,343 @@ describe('the live-turn fact the session publishes (ONL-2294)', () => {
 });
 
 describe('the model catalog the session publishes (ONL-2075)', () => {
+  it.each(['new', 'legacy-model-field', 'legacy-provider-default-selection'])('runs and shows Opus with a Sonnet account default for a %s conversation', async (savedShape) => {
+    const made = makeSession({
+      ...(savedShape === 'new' ? {} : { resume: 'saved-conversation' }),
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+        { value: 'opus', resolvedModel: 'claude-opus-5', displayName: 'Opus' },
+      ],
+    });
+    const { session, sdk, emitted } = made;
+    cleanups.push(async () => { sdk.end(); await session.close(); });
+    if (savedShape !== 'new') {
+      const saved = JSON.parse(JSON.stringify([{
+        seq: 1, eventId: 'saved-settings', sessionId: 'saved', ts: 1, type: 'session.settings',
+        ...(savedShape === 'legacy-model-field' ? { model: 'claude-sonnet-5' } : { modelSelection: { kind: 'provider-default', resolved: 'claude-sonnet-5' } }),
+      }]));
+      session.restoreTranscript(saved);
+    }
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-opus-5' });
+    expect(session.prompt('Describe the layout')).toBe(true);
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+  });
+
+  it('uses the newest Opus alias after the previous Opus version disappears', async () => {
+    const models = [
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'opus', resolvedModel: 'claude-opus-5', displayName: 'Opus' },
+    ];
+    const { session, sdk, emitted } = open({ models });
+    await drain();
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-opus-5' });
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    models[1] = { value: 'opus', resolvedModel: 'claude-opus-6', displayName: 'Opus' };
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-opus-6' });
+  });
+
+  it('sends immediately and applies a discovered account fallback without gating later prompts', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const fallback = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    const { session, sdk, emitted } = open({ models: catalog.promise, modelChange: model => { calls.push(model); return fallback.promise; } });
+    session.prompt('Describe the layout');
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    catalog.resolve([
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+    ]);
+    await drain();
+    expect(calls).toEqual(['claude-sonnet-5']);
+    expect(sdk.sent).toHaveLength(1);
+    session.prompt('Another request');
+    await drain();
+    expect(sdk.sent).toHaveLength(2);
+    fallback.resolve();
+    await drain();
+    expect(sdk.sent).toHaveLength(2);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
+  });
+
+  it.each(['close', 'pick', 'refusal'])('settles a pending account fallback on %s without affecting prompt delivery', async (event) => {
+    const fallback = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const { session, sdk, emitted } = open({
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+      ],
+      modelChange: model => {
+        if (model !== 'claude-sonnet-5') return Promise.resolve();
+        started.resolve();
+        return fallback.promise;
+      },
+    });
+    session.prompt('Describe the layout');
+    await started.promise;
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    if (event === 'close') { sdk.end(); await session.close(); }
+    if (event === 'pick') expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    if (event === 'refusal') fallback.reject(new Error('Model unavailable'));
+    else fallback.resolve();
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    if (event === 'pick') expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+  });
+
+  it('hands off the first prompt even when the model list never resolves', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, sdk, emitted } = open({ models: catalog.promise });
+    expect(session.prompt('First request')).toBe(true);
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    expect(JSON.stringify(sdk.sent[0])).toContain('First request');
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(ofType(emitted, 'message.delivery')).toHaveLength(0);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+    expect(ofType(emitted, 'turn.ended').at(-1)).toMatchObject({ stopReason: 'success', isError: false });
+  });
+
+  it('does not fail or drop prompts when model discovery fails', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, sdk, emitted } = open({ models: catalog.promise });
+    session.prompt('First request');
+    await drain();
+    catalog.reject(new Error('Catalog unavailable'));
+    session.prompt('Another request');
+    await drain();
+    expect(sdk.sent).toHaveLength(2);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(ofType(emitted, 'message.delivery').filter(event => event.outcome === 'discarded')).toHaveLength(0);
+  });
+
+  it.each(['success', 'refusal'])('a newer pending manual pick survives an automatic fallback %s', async (outcome) => {
+    const fallback = Promise.withResolvers<void>();
+    const picked = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const { session, sdk, emitted } = open({
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+      ],
+      modelChange: model => {
+        if (model === 'sonnet') return picked.promise;
+        started.resolve();
+        return fallback.promise;
+      },
+    });
+    session.prompt('Describe the layout');
+    await started.promise;
+    const accepted = session.setModel('sonnet');
+    if (outcome === 'refusal') fallback.reject(new Error('Model unavailable'));
+    else fallback.resolve();
+    await drain();
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(sdk.sent).toHaveLength(1);
+    picked.resolve();
+    expect(await accepted).toEqual({ accepted: true });
+    await drain();
+    expect(sdk.sent).toHaveLength(1);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+  });
+
+  it('keeps sending and leaves offered models selectable after an automatic fallback refusal', async () => {
+    const { session, sdk, emitted } = open({
+      models: [
+        { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+        { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+      ],
+      modelChange: async model => {
+        if (model === 'claude-sonnet-5') throw new Error('Model unavailable');
+      },
+    });
+    session.prompt('First request');
+    await drain();
+    const state = foldSessionState(emitted);
+    expect(state.modelSelection).toEqual({ kind: 'default' });
+    expect(state.models).toMatchObject([{ value: 'sonnet' }]);
+    expect(ofType(emitted, 'session.error')).toHaveLength(0);
+    expect(sdk.sent).toHaveLength(1);
+    expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    expect(session.prompt('New request')).toBe(true);
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(sdk.sent).toHaveLength(2);
+    expect(JSON.stringify(sdk.sent[1])).toContain('New request');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+  });
+
+  it.each(['automatic', 'picked'])('keeps the picker populated when reopening %s after a failure and a failed catalog', async (intent) => {
+    const discovered = Promise.withResolvers<void>();
+    const failed = Promise.withResolvers<void>();
+    const failedCatalog = Promise.withResolvers<unknown[]>();
+    const options = {
+      models: [
+        { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'previous-runtime-default', displayName: 'Default' },
+        { value: 'previous-runtime-default', displayName: 'Previous model' },
+      ] as unknown[] | Promise<unknown[]>,
+      onEvent: (event: StudioEvent) => {
+        if (event.type === 'session.settings' && event.models?.length) discovered.resolve();
+        if (event.type === 'session.error') failed.resolve();
+      },
+    };
+    const { session, sdk, emitted } = open(options);
+    await discovered.promise;
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'previous-runtime-default' });
+    expect(foldSessionState(emitted).models).toHaveLength(1);
+    if (intent === 'picked') expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    sdk.fail('Claude Code process exited with code 1');
+    await failed.promise;
+    sdk.recover();
+    options.models = failedCatalog.promise;
+    session.open();
+    expect(foldSessionState(emitted).modelSelection).toEqual(intent === 'picked'
+      ? { kind: 'picked', model: 'sonnet' }
+      : { kind: 'default' });
+    expect(foldSessionState(emitted).models).toHaveLength(1);
+    failedCatalog.reject(new Error('Catalog unavailable'));
+    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
+    expect(foldSessionState(emitted).models).toHaveLength(1);
+    expect(sdk.spawnModels).toEqual(['opus', intent === 'picked' ? 'sonnet' : 'opus']);
+  });
+
+  it('returns to automatic without remembering its resolved default as a pick', async () => {
+    const models = [{ value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'claude-sonnet-5', displayName: 'Default' }];
+    const { session, sdk, emitted } = open({ models });
+    await drain();
+    expect(await session.setModel('opus')).toEqual({ accepted: true });
+    expect(await session.setModel(PROVIDER_DEFAULT_MODEL)).toEqual({ accepted: true });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    models.splice(0, models.length, { value: PROVIDER_DEFAULT_MODEL, resolvedModel: 'claude-sonnet-6', displayName: 'Default' });
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-6' });
+  });
+
+  it.each([
+    ['automatic', 'empty', undefined],
+    ['automatic', 'failed', undefined],
+    ['picked', 'empty', 'sonnet'],
+    ['picked', 'failed', 'sonnet'],
+  ] as const)('restores %s intent with a current %s catalog instead of historical resolution', async (_intent, catalogStatus, model) => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, sdk, emitted } = makeSession({ model, models: catalog.promise });
+    cleanups.push(async () => { await session.close(); sdk.end(); });
+    const base = { sessionId: 'historical', cwd: CWD, ts: 1 };
+    session.restoreTranscript([
+      ...(JSON.parse(JSON.stringify([
+        { ...base, seq: 1, eventId: 'legacy-start', type: 'session.started', model: 'legacy-start-model' },
+        { ...base, seq: 2, eventId: 'legacy-settings', type: 'session.settings', model: 'legacy-settings-model', models: [{ value: 'legacy-settings-model', displayName: 'Legacy model' }] },
+      ])) as unknown as StudioEvent[]),
+      { ...base, seq: 3, eventId: 'old-start', type: 'session.started', modelSelection: { kind: 'default', resolved: 'old-default' } },
+      { ...base, seq: 4, eventId: 'old-settings', type: 'session.settings', modelSelection: { kind: 'default', resolved: 'old-default' }, models: [{ value: 'old-default', displayName: 'Old default' }] },
+    ]);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
+    session.open();
+    const expected: ModelSelection = model === undefined ? { kind: 'default' } : { kind: 'picked', model };
+    expect(foldSessionState(emitted).modelSelection).toEqual(expected);
+    if (catalogStatus === 'failed') catalog.reject(new Error('Catalog unavailable'));
+    else catalog.resolve([]);
+    await drain();
+    expect(foldSessionState(emitted)).toMatchObject({ modelSelection: expected, models: [] });
+    expect(sdk.spawnModels).toEqual([model ?? 'opus']);
+  });
+
+  it.each(['present', 'removed'])('follows a new provider default with the old row %s', async (previous) => {
+    const keepOld = previous === 'present';
+    const models = [
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'claude-sonnet-5', displayName: 'Sonnet 5' },
+    ];
+    const { session, sdk, emitted } = open({ models });
+    await drain();
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    models.splice(0, models.length,
+      { value: 'default', resolvedModel: 'claude-sonnet-6', displayName: 'Default' },
+      { value: 'claude-sonnet-6', displayName: 'Sonnet 6' },
+      ...(keepOld ? [{ value: 'claude-sonnet-5', displayName: 'Sonnet 5' }] : []),
+    );
+    session.open();
+    await drain();
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-6' });
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+  });
+
+  it('shows the provider default without turning it into a deliberate choice', async () => {
+    const { session, sdk, emitted } = open({ models: [
+      { value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' },
+      { value: 'sonnet', resolvedModel: 'claude-sonnet-5', displayName: 'Sonnet' },
+    ] });
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus']);
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-5' });
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    session.open();
+    await drain();
+    expect(sdk.spawnModels).toEqual(['opus', 'opus']);
+  });
+
+  it('keeps a deliberate pick made while the catalog is loading', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, emitted } = open({ models: catalog.promise });
+    expect(await session.setModel('sonnet')).toEqual({ accepted: true });
+    catalog.resolve([{ value: 'default', resolvedModel: 'claude-opus-5', displayName: 'Default' }]);
+    await drain();
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'sonnet' });
+  });
+
+  it('ignores a catalog from a query that a newer query replaced', async () => {
+    const earlier = Promise.withResolvers<unknown[]>();
+    const options = { models: earlier.promise };
+    const { session, sdk, emitted } = open(options);
+    sdk.fail('Claude Code process exited with code 1');
+    await drain();
+    sdk.recover();
+    options.models = Promise.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-6', displayName: 'Default' }]);
+    session.open();
+    await drain();
+    earlier.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' }]);
+    await drain();
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'claude-sonnet-6' });
+  });
+
+  it('does not publish a catalog after the session closes', async () => {
+    const catalog = Promise.withResolvers<unknown[]>();
+    const { session, sdk, emitted } = open({ models: catalog.promise });
+    sdk.end();
+    await session.close();
+    const count = emitted.length;
+    catalog.resolve([{ value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default' }]);
+    await drain();
+    expect(emitted).toHaveLength(count);
+  });
+
   it("drops the SDK's default row and the plain twin of a [1m] row", async () => {
     const { emitted } = open({
       models: [
@@ -1943,13 +2919,12 @@ describe('the model catalog the session publishes (ONL-2075)', () => {
     });
     await drain();
     const catalogs = ofType(emitted, 'session.settings').filter((e) => e.models !== undefined);
-    expect(catalogs.length).toBe(1);
-    expect(catalogs[0]?.models?.map((m) => m.value)).toEqual(['opus[1m]', 'sonnet']);
+    expect(catalogs.map((event) => event.models?.map((model) => model.value))).toEqual([['opus[1m]', 'sonnet']]);
   });
 });
 
-describe('the model a resume asks for', () => {
-  it('starts a new chat on Opus and keeps it through a forced re-spawn', async () => {
+describe('the model a conversation asks for', () => {
+  it('keeps an unpicked chat on Opus through a forced re-spawn', async () => {
     const { sdk, session } = open();
     expect(sdk.spawnModels).toEqual(['opus']);
     session.prompt('go');
@@ -1961,7 +2936,7 @@ describe('the model a resume asks for', () => {
     expect(sdk.spawnModels).toEqual(['opus', 'opus']);
   });
 
-  const modelOnResume = (model?: string): unknown => {
+  const requestedModel = (model?: string, resume?: string): unknown => {
     let seen: unknown;
     const queryFn = ((args: { options: { model?: unknown } }) => {
       seen = args.options.model;
@@ -1974,7 +2949,7 @@ describe('the model a resume asks for', () => {
     }) as unknown as typeof query;
     const session = new AgentSession({
       cwd: CWD,
-      resume: 'sid-2435',
+      ...(resume === undefined ? {} : { resume }),
       ...(model === undefined ? {} : { model }),
       query: queryFn,
       onEvent: () => undefined,
@@ -1985,16 +2960,16 @@ describe('the model a resume asks for', () => {
     return seen;
   };
 
-  it('keeps an unpicked chat on the same Opus alias as a new chat', () => {
-    expect(modelOnResume()).toBe('opus');
+  it.each([undefined, 'saved-conversation'])('requests Opus without a saved pick, resume=%s', (resume) => {
+    expect(requestedModel(undefined, resume)).toBe('opus');
   });
 
-  it("keeps the user's own choice", () => {
-    expect(modelOnResume('sonnet')).toBe('sonnet');
+  it.each([undefined, 'saved-conversation'])('keeps a saved pick, resume=%s', (resume) => {
+    expect(requestedModel('sonnet', resume)).toBe('sonnet');
   });
 
   it('keeps an explicit Opus choice', () => {
-    expect(modelOnResume('opus[1m]')).toBe('opus[1m]');
+    expect(requestedModel('opus[1m]')).toBe('opus[1m]');
   });
 });
 

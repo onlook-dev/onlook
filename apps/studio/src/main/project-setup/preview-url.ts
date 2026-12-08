@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { normalizePreviewUrl, type PreviewClaim, type VersionedProjectSetup } from '@studio/events';
-import { isEnvAssignment, tokenize } from '../lib/shell-command.js';
+import { isEnvAssignment, tokenize } from '../agent-host/destructive-git.js';
 import { substitutePort } from './command.js';
 import { containedPath } from './state.js';
 
@@ -14,7 +14,7 @@ function commandWords(command: string, port: number): string[] | null {
     else if (quote === undefined && (character === "'" || character === '"')) quote = character;
   }
   if (quote !== undefined) return null;
-  const words = tokenize(command);
+  const words = tokenize(command)?.[0] ?? [];
   return words[0] !== undefined && !isEnvAssignment(words[0]) ? words : null;
 }
 
