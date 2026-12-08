@@ -1368,7 +1368,7 @@ const providerNoticeRow: Category = {
 const NARROW_PANEL = 280;
 
 /** What the Claude backend publishes as enforced (ONL-2190). */
-const CLAUDE_MODES: PermissionMode[] = ['default', 'acceptEdits', 'auto', 'plan'];
+const CLAUDE_MODES: PermissionMode[] = ['default', 'acceptEdits', 'auto', 'plan', 'danger-full-access'];
 
 /** The real panel at the narrow floor, so the row's cap and shrink order are the shipped ones, not a copy. */
 function composerBottomRow(mode: PermissionMode, offered: PermissionMode[]): React.JSX.Element {

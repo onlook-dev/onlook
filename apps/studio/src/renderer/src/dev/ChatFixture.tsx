@@ -559,7 +559,7 @@ const state = (
   // What each backend publishes for itself (ONL-2190); codex offers one, so its control is disabled.
   permissionMode: harnessId === 'codex' ? 'danger-full-access' : 'auto',
   permissionModes:
-    harnessId === 'codex' ? ['danger-full-access'] : ['default', 'acceptEdits', 'auto', 'plan'],
+    harnessId === 'codex' ? ['danger-full-access'] : ['default', 'acceptEdits', 'auto', 'plan', 'danger-full-access'],
   items,
   touchedFiles: [],
   awaitingApproval: [],

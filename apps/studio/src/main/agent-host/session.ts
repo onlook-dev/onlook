@@ -14,6 +14,7 @@ import { dirname } from 'node:path';
 import {
   query,
   type EffortLevel as SdkEffortLevel,
+  type PermissionMode as SdkPermissionMode,
   type Query,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
@@ -211,21 +212,38 @@ function askedEveryTime(
 }
 
 /**
- * The mode the session opens under; the gate holds in all of them, so this is a work posture,
- * not a safety level. Literal, not widened: the SDK's own `PermissionMode` is narrower than Studio's.
+ * The mode the session opens under; the gate holds in all of them but `danger-full-access`, so this is
+ * a work posture, not a safety level. Literal, not widened: the SDK's own `PermissionMode` is narrower
+ * than Studio's.
  */
 export const CLAUDE_PERMISSION_MODE = 'auto' as const satisfies PermissionMode;
 
-/** Every one enforced. `bypassPermissions` shadows `canUseTool`, and `dontAsk` refuses instead of asking (ONL-2190). */
+/**
+ * Every one enforced. `dontAsk` is left out: it refuses instead of asking, which reads as a broken
+ * session rather than a posture (ONL-2190).
+ *
+ * `danger-full-access` is Studio's name for the SDK's `bypassPermissions` — one vocabulary with Codex,
+ * so the composer's label and the remembered choice need no second spelling. It is the last entry on
+ * purpose: the menu reads top to bottom, and the gate comes off at the bottom.
+ */
 export const CLAUDE_PERMISSION_MODES = [
   'default',
   'acceptEdits',
   'auto',
   'plan',
+  'danger-full-access',
 ] as const satisfies readonly PermissionMode[];
 
-/** The four Studio offers are all members of the SDK's own narrower union, so no cast reaches `query()` (ONL-2190). */
+/** Every mode Studio offers is a member of the SDK's own narrower union, so no cast reaches `query()` (ONL-2190). */
 type ClaudePermissionMode = (typeof CLAUDE_PERMISSION_MODES)[number];
+
+/**
+ * Studio's `danger-full-access` is the SDK's `bypassPermissions`, which the SDK refuses to run without
+ * `allowDangerouslySkipPermissions` — the latch that says the choice was deliberate rather than a typo.
+ */
+function sdkPermissionMode(mode: ClaudePermissionMode): SdkPermissionMode {
+  return mode === 'danger-full-access' ? 'bypassPermissions' : mode;
+}
 
 function isClaudePermissionMode(mode: PermissionMode): mode is ClaudePermissionMode {
   return (CLAUDE_PERMISSION_MODES as readonly PermissionMode[]).includes(mode);
@@ -582,6 +600,13 @@ export class AgentSession {
       return { behavior: 'allow', updatedInput: input };
     }
 
+    // Full access parks nothing. The SDK's own bypass reaches here only for a tool it still asks about,
+    // so answering here is what makes the mode mean what it says; a question is a conversation, not a
+    // permission, and still reaches the person (ONL-2190).
+    if (this.permissionMode === 'danger-full-access' && toolName !== QUESTION_TOOL) {
+      return { behavior: 'allow', updatedInput: input };
+    }
+
     const { signal, toolUseID, requestId, agentID, suggestions } = opts;
 
     // The request routinely beats the assistant's `tool_use` block; announce now so the approval UI has a row.
@@ -760,6 +785,10 @@ export class AgentSession {
       this.opts.placement,
     );
     if (found === undefined && !requiresShellApproval(input.tool_name ?? '')) return { continue: true };
+    // `danger-full-access` turns the gate off: the SDK approves the call before `canUseTool` is reached, so
+    // this hook is the one place an ask could still stop a turn — and the user asked for none. The
+    // background-Bash deny above stands: that one protects the run control, not the user's files.
+    if (this.permissionMode === 'danger-full-access') return { continue: true };
 
     return {
       continue: true,
@@ -890,7 +919,13 @@ export class AgentSession {
     if (!isClaudePermissionMode(mode)) return false;
     if (this.q !== undefined) {
       try {
-        await this.q.setPermissionMode(mode);
+        await this.q.setPermissionMode(sdkPermissionMode(mode));
+        // The Studio server's own scope follows the mode, or leaving `danger-full-access` would leave its
+        // tools unasked for the rest of the session.
+        await this.q.setMcpPermissionModeOverride(
+          STUDIO_MCP_SERVER,
+          mode === 'danger-full-access' ? null : 'default',
+        );
       } catch (error: unknown) {
         // A refused mode is never announced or remembered: the composer rolls back to what is enforced.
         logger.warn('setPermissionMode refused', { error: classifyError(String(error)) });
@@ -1019,7 +1054,10 @@ export class AgentSession {
         // Required for token-level deltas.
         includePartialMessages: true,
         // A classifier, not a bypass: under `bypassPermissions` the SDK approves everything before `canUseTool` is reached, which is why the destructive gate rides the hook instead (ONL-2190).
-        permissionMode: this.permissionMode,
+        permissionMode: sdkPermissionMode(this.permissionMode),
+        // Always on, never conditional: the latch is a spawn-time option, and a session that switches into
+        // `danger-full-access` mid-turn has no second spawn to carry it. It gates nothing on its own.
+        allowDangerouslySkipPermissions: true,
         canUseTool: this.canUseTool as never,
         hooks: {
           PreToolUse: [{ hooks: [this.preToolUse as never] }],
@@ -1075,7 +1113,12 @@ export class AgentSession {
       },
     });
 
-    void this.q.setMcpPermissionModeOverride(STUDIO_MCP_SERVER, 'default').catch(
+    // Studio's own tools ask per action, whatever the session's mode — except under `danger-full-access`,
+    // where a per-action prompt would be the one thing the user turned off. `null` clears the override.
+    void this.q.setMcpPermissionModeOverride(
+      STUDIO_MCP_SERVER,
+      this.permissionMode === 'danger-full-access' ? null : 'default',
+    ).catch(
       (err: unknown) => {
         logger.error('could not scope the Studio MCP server permission mode; Studio mutations may not prompt', {
           server: STUDIO_MCP_SERVER,
