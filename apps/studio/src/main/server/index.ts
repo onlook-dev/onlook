@@ -547,7 +547,8 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
   return {
     refreshVisibility: () => activate(deps.selectedProject?.()),
     refreshPreview: (worktreePath) => {
-      broadcastFor(worktreePath);
+      broadcastOpenBooks();
+      if (!workspaces.has(registeredWorktree(worktreePath))) broadcastFor(worktreePath);
     },
 
     openProject: (worktreePath) =>

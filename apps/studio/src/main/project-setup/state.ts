@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
 import type { ProjectSetupDefinition, ProjectSetupFailure, ProjectSetupSnapshot, VersionedProjectSetup } from '@studio/events';
-import { localPort, normalizePreviewUrl } from '@studio/events';
+import { normalizePreviewUrl, serverUrlMatches } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { defineDomain } from '../state/store.js';
@@ -71,13 +71,12 @@ function validateDefinition(value: unknown): ProjectSetupDefinition {
     folders.add(resolve('/', server.cwd));
     ports.add(server.port);
   }
-  const origins = new Set<string>();
   for (const server of record.servers) {
-    if (server.previewUrl === undefined) continue;
-    const origin = new URL(server.previewUrl).origin;
-    const port = localPort(server.previewUrl);
-    if (origins.has(origin) || (port !== null && port !== server.port && ports.has(port))) throw new Error(t('projectSetup.preview.conflict'));
-    origins.add(origin);
+    const url = server.previewUrl;
+    if (url === undefined) continue;
+    if (record.servers.some((other) => other !== server && serverUrlMatches(url, other.previewUrl === undefined
+      ? { kind: 'port', port: other.port }
+      : { kind: 'manual', port: other.port, url: other.previewUrl }))) throw new Error(t('projectSetup.preview.conflict'));
   }
   return {
     prepare: record.prepare,

@@ -720,7 +720,7 @@ for (const coversOn of [false, true]) {
   });
 }
 
-for (const url of ['http://localhost/', 'https://127.0.0.1/']) it(`preserves main’s blank default-loopback-port wording for ${url}`, async () => {
+for (const url of ['http://localhost/', 'https://127.0.0.1/']) it(`preserves main’s default-loopback-port cover wording for ${url}`, async () => {
   seedFlags({ 'frame-covers': true });
   const state = useCanvasStore.getState();
   const doc = state.doc!;
@@ -736,9 +736,8 @@ for (const url of ['http://localhost/', 'https://127.0.0.1/']) it(`preserves mai
     blocked!({ nodeId: FRAME_ID, url });
     pending[0]!.resolve(null);
   });
-  expect(container.textContent).toContain('Port  is in use');
-  expect(container.textContent).not.toContain('Port 80 is in use');
-  expect(container.textContent).not.toContain('Port 443 is in use');
+  expect(container.textContent).toContain(`Port ${new URL(url).protocol === 'https:' ? '443' : '80'} is in use`);
+  expect(container.textContent).not.toContain('Port  is in use');
   expect(container.textContent).not.toContain('Another app is using');
 });
 

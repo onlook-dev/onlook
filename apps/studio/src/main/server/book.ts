@@ -94,7 +94,7 @@ export function serverBookEntries(
 }
 
 export function projectClaimsPage(worktreePath: string, url: string): boolean {
-  return localPort(url) !== null || projectPreviewMatches(worktreePath, url) || matchServerPort(serverBookEntries(worktreePath), url) !== undefined;
+  return localPort(url) !== null || projectPreviewMatches(worktreePath, url);
 }
 
 export function projectOwnsPage(worktreePath: string, url: string): boolean {

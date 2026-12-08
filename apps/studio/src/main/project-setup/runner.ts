@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { PreviewClaim, ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
-import { localPort, serverUrlMatches, urlOrigin } from '@studio/events';
+import { serverUrlMatches } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { userEnv, userEnvSync } from '../env/shell-env.js';
@@ -147,13 +147,15 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const resolved = servers.map((server, index): ResolvedServer => {
       if (server.preview.kind === 'port') return server;
       const url = server.preview.url;
-      const port = localPort(url);
-      const heldBy = deps.previewBlocked?.(cwd, url) ? 'another-project' : servers.find((other, otherIndex) => other.id !== server.id && (
-        other.port === port || (other.preview.kind !== 'port' && (other.preview.kind === 'manual' || (server.preview.kind === 'detected' && otherIndex < index)) && urlOrigin(other.preview.url) === urlOrigin(url))
+      const heldBy = deps.previewBlocked?.(cwd, url) ? 'another-project' : servers.find((other, otherIndex) => other.id !== server.id && serverUrlMatches(url,
+        other.preview.kind !== 'port' && (other.preview.kind === 'manual' || (server.preview.kind === 'detected' && otherIndex < index))
+          ? { kind: 'manual', port: other.port, url: other.preview.url }
+          : { kind: 'port', port: other.port },
       ))?.id;
       return heldBy === undefined ? server : { ...server, preview: { kind: 'conflict', url, heldBy } };
     });
-    resolutions.set(cwd, { revision: saved?.revision ?? null, servers: resolved });
+    if (resolved.every((server) => server.preview.kind === 'port')) resolutions.delete(cwd);
+    else resolutions.set(cwd, { revision: saved?.revision ?? null, servers: resolved });
   };
   const resolvePreview = (cwd: string, port: number, folder = cwd): PreviewClaim => {
     const key = store.knownKey(cwd);
@@ -823,7 +825,9 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       try {
         const saved = versionDefinition(definition);
         validatePaths(cwd, saved.definition);
-        if (saved.definition.servers.some((server) => server.previewUrl !== undefined && deps.previewBlocked?.(cwd, server.previewUrl))) throw new Error(t('projectSetup.preview.conflict'));
+        if (saved.definition.servers.some((server) => server.previewUrl !== undefined &&
+          server.previewUrl !== record.saved?.definition.servers.find((previous) => previous.id === server.id)?.previewUrl &&
+          deps.previewBlocked?.(cwd, server.previewUrl))) throw new Error(t('projectSetup.preview.conflict'));
         const previous = exposedPreviews(resolutions.get(cwd));
         store.write(cwd, { ...record, saved });
         refreshPreviews(cwd);

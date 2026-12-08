@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { CanvasDoc, CanvasOp, PreviewClaim } from '@studio/events';
-import { localPort, MAX_CANVAS_OPS_PER_REQUEST, originForPort, previewClaimUrl, serverUrlMatches } from '@studio/events';
+import { localPort, MAX_CANVAS_OPS_PER_REQUEST, originForPort, previewClaimUrl, rewritePreviewUrl, serverUrlMatches } from '@studio/events';
 import { readImage, registerImage } from '../images/store.js';
 import { t } from '@studio/i18n';
 
@@ -47,12 +47,7 @@ export async function cloneCanvasDocument(
         : serverUrlMatches(original, sourcePreview);
       if (parked) {
         if (sourcePreview !== undefined && localPort(original) === null) {
-          const pending = new URL(original);
-          const sourceOrigin = new URL(originForPort(sourcePreview.port));
-          pending.protocol = sourceOrigin.protocol;
-          pending.host = sourceOrigin.host;
-          pending.port = sourceOrigin.port;
-          node.content.pendingHomeUrl = pending.toString();
+          node.content.pendingHomeUrl = rewritePreviewUrl(original, originForPort(sourcePreview.port), false);
         } else {
           node.content.pendingHomeUrl = original;
         }
@@ -73,17 +68,7 @@ export function duplicateFrameRebindOps(doc: CanvasDoc, preview: PreviewClaim): 
     if (node.kind !== 'browser' || node.content.pendingHomeUrl === undefined) continue;
     const original = node.content.pendingHomeUrl;
     if (localPort(original) !== null) {
-      const home = new URL(original);
-      const destination = new URL(previewClaimUrl(preview));
-      let homeUrl: string;
-      if (preview.kind !== 'port' && home.pathname === '/' && home.search === '' && home.hash === '') {
-        homeUrl = destination.toString();
-      } else {
-        home.protocol = destination.protocol;
-        home.host = destination.host;
-        home.port = destination.port;
-        homeUrl = home.toString();
-      }
+      const homeUrl = rewritePreviewUrl(original, previewClaimUrl(preview), preview.kind !== 'port');
       ops.push({ type: 'set-home-url', id: node.id, homeUrl });
     } else {
       ops.push({ type: 'set-home-url', id: node.id, homeUrl: original });

@@ -377,6 +377,18 @@ export const FRAME_COVERS: Category = {
     })),
     ...(['full', 'plain', 'short', 'title', 'art'] as const).map(bandStory),
     ...namedHostOccupiedStories,
+    ...(['full', 'plain', 'short'] as const).map((band) => ({
+      id: `canvas-frame-cover-loopback-default-${band}`,
+      title: `Occupied loopback default ports, ${band}`,
+      note: 'Occupied covers are noninteractive. Default HTTP and HTTPS ports keep their numeric titles in every text band.',
+      render: () => (
+        <VStack gap={4} style={{ width: 'fit-content', padding: 24, background: 'var(--studio-ground)' }}>
+          {['http://localhost/', 'https://localhost/'].map((url) => (
+            <Cover key={url} state="port-taken" url={url} {...BAND_SIZE[band]} />
+          ))}
+        </VStack>
+      ),
+    })),
     smallBandsStory,
     ...recoveryStories,
     ...compactToolbarStories,

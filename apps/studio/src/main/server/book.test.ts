@@ -1,4 +1,5 @@
 import { mkdirSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import * as fs from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, spyOn } from 'bun:test';
 import type { PreviewClaim, ServerPortMeasurement } from '@studio/events';
@@ -363,6 +364,41 @@ describe('the server book — recording, proven first', () => {
 });
 
 describe('portHeldByOtherProject', () => {
+  it('does no filesystem or book work for external URLs in a plain multi-server project', async () => {
+    const { root, worktree } = useOwnWorkspaceRoot('plain-external-fast-path');
+    const api = join(worktree, 'api');
+    mkdirSync(api);
+    resetProjectSetupForTesting();
+    initializeProjectSetup({ state: createSetupState(() => root), report: async () => undefined });
+    const service = projectSetupService();
+    try {
+      expect(service.save(worktree, {
+        prepare: '', install: { script: '', inputs: [], outputs: [] },
+        servers: [
+          { id: 'web', cwd: '.', start: 'bun run dev', port: 3000 },
+          { id: 'api', cwd: 'api', start: 'npm run dev', port: 8080 },
+        ],
+      }, null).ok).toBe(true);
+      createServerEntry(worktree, { folder: worktree, port: 3000, ownership: 'agent-started' });
+      createServerEntry(worktree, { folder: api, port: 8080, ownership: 'agent-started' });
+      resetServerBookCache();
+      const reads = spyOn(fs, 'readFileSync');
+      const realpaths = spyOn(fs, 'realpathSync');
+      const stats = spyOn(fs, 'statSync');
+      const revisions = spyOn(service, 'resolvePreview');
+      try {
+        for (const url of ['https://external.example.test/page', 'https://unclaimed.localhost/page']) {
+          expect(projectClaimsPage(worktree, url)).toBe(false);
+          expect(projectOwnsPage(worktree, url)).toBe(false);
+        }
+        expect(reads).not.toHaveBeenCalled();
+        expect(realpaths).not.toHaveBeenCalled();
+        expect(stats).not.toHaveBeenCalled();
+        expect(revisions).not.toHaveBeenCalled();
+      } finally { reads.mockRestore(); realpaths.mockRestore(); stats.mockRestore(); revisions.mockRestore(); }
+    } finally { await service.dispose(); resetProjectSetupForTesting(); }
+  });
+
   it('guards a retained conflicting name through port fallback and release but bypasses a name unknown to the project', async () => {
     const { root, worktree } = useOwnWorkspaceRoot('conflict-page-eligibility');
     const other = join(root, 'repo', 'other');

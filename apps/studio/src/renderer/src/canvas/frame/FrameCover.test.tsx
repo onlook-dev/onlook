@@ -131,12 +131,14 @@ for (const { locale, title, body, portTitle } of [
 
   for (const { url, port } of [
     { url: 'http://localhost:3000/page', port: '3000' },
-    { url: 'http://127.0.0.1/page', port: '' },
-    { url: 'https://[::1]/page', port: '' },
+    { url: 'http://127.0.0.1/page', port: '80' },
+    { url: 'https://[::1]/page', port: '443' },
+    { url: 'http://localhost:80/page', port: '80' },
+    { url: 'https://localhost:443/page', port: '443' },
     { url: 'https://localhost:80/page', port: '80' },
     { url: 'http://localhost:443/page', port: '443' },
   ]) {
-    it(`preserves the explicit loopback port title in ${locale}: ${url}`, async () => {
+    it(`names the effective loopback port in ${locale}: ${url}`, async () => {
       setLocale(locale);
       await mount({ cover: 'port-taken', actions: ['ask-agent'], url, width: 718, height: 466 });
       expect(container!.querySelector('h2')?.textContent).toBe(portTitle.replace('{port}', port));

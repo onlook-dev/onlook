@@ -25,6 +25,7 @@ import {
   previewClaimUrl,
   resolveNodePageId,
   resolveStackOps,
+  rewritePreviewUrl,
   sectionMembersOnPage,
   serverUrlMatches,
   withSectionContentsOnPage,
@@ -58,17 +59,12 @@ export type ApplyCanvasOps = (
 
 function followHomeUrl(homeUrl: string, from: PreviewClaim, to: PreviewClaim): string | null {
   if (!serverUrlMatches(homeUrl, from)) return null;
-  const url = new URL(homeUrl);
   if (from.kind === 'port' && to.kind === 'port') {
+    const url = new URL(homeUrl);
     url.port = String(to.port);
     return url.toString();
   }
-  const destination = new URL(previewClaimUrl(to));
-  if (url.pathname === '/' && url.search === '' && url.hash === '') return destination.toString();
-  url.protocol = destination.protocol;
-  url.host = destination.host;
-  url.port = destination.port;
-  return url.toString();
+  return rewritePreviewUrl(homeUrl, previewClaimUrl(to));
 }
 
 export function portFollowOps(doc: CanvasDoc, from: PreviewClaim, to: PreviewClaim): CanvasOp[] {

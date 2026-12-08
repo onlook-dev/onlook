@@ -27,13 +27,14 @@ function pendingDoc(count = 2): CanvasDoc {
 function followHarness(initial: CanvasDoc, previewForPort?: (port: number) => PreviewClaim) {
   let doc = initial;
   let refuse = false;
-  const queue: (() => void)[] = [];
+  const queue: { run(): void; completed: Promise<unknown> }[] = [];
   const entries: CanvasOpEntry[] = [];
   const batches: number[] = [];
   const paths: (string | undefined)[] = [];
-  const apply: ApplyCanvasOps = (author, resolve, path) => new Promise((answer) => {
+  const apply: ApplyCanvasOps = (author, resolve, path) => {
+    const { promise: completed, resolve: answer } = Promise.withResolvers<unknown>();
     paths.push(path);
-    queue.push(() => {
+    queue.push({ completed, run: () => {
       const ops = resolve(doc);
       if ('reason' in ops) { answer({ ok: false, reason: ops.reason }); return; }
       if (refuse) { refuse = false; answer({ ok: false, reason: 'canvas closed' }); return; }
@@ -48,13 +49,14 @@ function followHarness(initial: CanvasDoc, previewForPort?: (port: number) => Pr
         entries.push(result.entry);
       }
       answer({ ok: true, doc, entries: committed });
-    });
-  });
+    } });
+    return completed;
+  };
   const releaseNext = async (): Promise<void> => {
     const step = queue.shift();
     if (step === undefined) throw new Error('expected a queued canvas write');
-    step();
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    step.run();
+    await step.completed;
   };
   return {
     follow: createServerPortFollow(apply, worktreePath, previewForPort),

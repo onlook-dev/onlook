@@ -132,6 +132,19 @@ describe('Make a copy Canvas ownership (ONL-2515)', () => {
     expect(doc).toEqual(before);
   });
 
+  for (const pending of ['http://localhost:4317/?', 'http://localhost:4317/#', 'http://user:pass@localhost:4317/']) {
+    it(`preserves the original root details when rebinding only a port: ${pending}`, () => {
+      const doc = emptyCanvasDoc('pending-port');
+      doc.nodes.root = {
+        id: 'root', pageId: 'page', name: '', kind: 'browser', x: 0, y: 0, width: 640, height: 480, order: 0,
+        content: { homeUrl: 'about:blank', pendingHomeUrl: pending },
+      };
+      expect(duplicateFrameRebindOps(doc, { kind: 'port', port: 5182 })).toEqual([
+        { type: 'set-home-url', id: 'root', homeUrl: pending.replace(':4317', ':5182') },
+      ]);
+    });
+  }
+
   it('drains all 1001 copied homes during first-frame placement and repeated setup is a no-op', async () => {
     let doc = emptyCanvasDoc('large-copy');
     doc.pages.page = { id: 'page', name: 'Page', order: 0 };

@@ -165,7 +165,7 @@ describe('ChatRegion', () => {
     const beforeServers = useServerStore.getState();
     const beforeOpen = window.open;
     const external = mock<typeof window.open>(() => null);
-    const local = mock(() => {});
+    const local = mock<(href: string) => void>(() => {});
     try {
       window.open = external;
       await act(async () => { fixture.useCanvasStore.setState({ openLocalLink: local }); });
@@ -174,8 +174,9 @@ describe('ChatRegion', () => {
       for (const href of unclaimed) panel!.onLinkClick!(href);
       expect(external.mock.calls.map(([href]) => href)).toEqual(unclaimed);
       expect(local).not.toHaveBeenCalled();
-      for (const href of ['http://localhost/menu', 'https://127.0.0.1/', 'http://[::1]:3000/', 'http://0.0.0.0:3000/']) panel!.onLinkClick!(href);
-      expect(local).toHaveBeenCalledTimes(4);
+      const loopback = ['http://localhost/menu', 'https://127.0.0.1/', 'http://[::1]:3000/', 'http://0.0.0.0:3000/'];
+      for (const href of loopback) panel!.onLinkClick!(href);
+      expect(local.mock.calls).toEqual(loopback.map((href) => [href]));
       useServerStore.setState({ entries: [{
         entryId: 'server', folderName: 'app', ownership: 'studio-started', status: 'running', everMeasuredLive: true,
         ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'live', everLive: true,
@@ -188,8 +189,8 @@ describe('ChatRegion', () => {
       expect(external).toHaveBeenLastCalledWith('https://preview.example.test/menu', '_blank', 'noopener,noreferrer');
       panel!.onLinkClick!('file://localhost/private');
       panel!.onLinkClick!('javascript:alert(1)');
-      expect(local).toHaveBeenCalledTimes(5);
-      expect(external).toHaveBeenCalledTimes(3);
+      expect(local.mock.calls).toEqual([...loopback, 'https://preview.example.test/menu?mode=dark'].map((href) => [href]));
+      expect(external.mock.calls).toEqual([...unclaimed, 'https://preview.example.test/menu'].map((href) => [href, '_blank', 'noopener,noreferrer']));
     } finally {
       window.open = beforeOpen;
       useServerStore.setState(beforeServers);

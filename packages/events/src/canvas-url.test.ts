@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import { isLocalHost, localPort, normalizeDevUrl, normalizePreviewUrl, serverUrlMatches } from './canvas-url.js';
+import { localPort, normalizeDevUrl, normalizePreviewUrl, rewritePreviewUrl, serverUrlMatches } from './canvas-url.js';
 
 it('serializes port-only destinations exactly like native HTTP URLs', () => {
   for (const [input, expected] of [
@@ -43,13 +43,14 @@ it('reserves numeric local ports for loopback hosts, not named localhost', () =>
   ] as const) expect(localPort(url), url).toBe(expected);
 });
 
-it('recognizes local HTTP hosts without treating named hosts as numeric ports', () => {
-  for (const url of ['http://localhost', 'https://127.0.0.1', 'http://[::1]:3000', 'http://0.0.0.0', 'https://web.localhost/path', 'http://api.web.localhost:1355']) {
-    expect(isLocalHost(url), url).toBe(true);
-  }
-  for (const url of ['https://notlocalhost', 'https://web.localhost.evil.test', 'https://.localhost', 'ftp://web.localhost:3000', 'file://localhost/etc/passwd', 'invalid']) {
-    expect(isLocalHost(url), url).toBe(false);
-  }
+it.each([
+  ['http://localhost:3000/', 'https://preview.example.test:8443/design?theme=dark#card', 'https://preview.example.test:8443/design?theme=dark#card'],
+  ['http://localhost:3000/products?sort=new#details', 'https://preview.example.test/design', 'https://preview.example.test/products?sort=new#details'],
+  ['http://localhost:3000/?sort=new', 'https://preview.example.test/design', 'https://preview.example.test/?sort=new'],
+  ['http://localhost:3000/#details', 'https://preview.example.test/design', 'https://preview.example.test/#details'],
+  ['https://preview.example.test:8443/products?sort=new#details', 'http://localhost:80/', 'http://localhost/products?sort=new#details'],
+])('rewrites %s to %s without losing a non-root route', (homeUrl, destination, expected) => {
+  expect(rewritePreviewUrl(homeUrl, destination)).toBe(expected);
 });
 
 it.each([

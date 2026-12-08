@@ -75,14 +75,14 @@ export function localPort(url: string): number | null {
   return parsed.port === '' ? (parsed.protocol === 'https:' ? 443 : 80) : Number(parsed.port);
 }
 
-export function isLocalHost(url: string): boolean {
-  try {
-    const parsed = new URL(url);
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
-      (LOCAL_HOSTS.has(parsed.hostname) || (parsed.hostname.length > '.localhost'.length && parsed.hostname.endsWith('.localhost')));
-  } catch {
-    return false;
-  }
+export function rewritePreviewUrl(homeUrl: string, destinationUrl: string, replaceRoot = true): string {
+  const home = new URL(homeUrl);
+  const destination = new URL(destinationUrl);
+  if (replaceRoot && home.pathname === '/' && home.search === '' && home.hash === '') return destination.toString();
+  home.protocol = destination.protocol;
+  home.host = destination.host;
+  home.port = destination.port;
+  return home.toString();
 }
 
 export function serverUrlMatches(url: string, claim: PreviewClaim): boolean {

@@ -132,7 +132,7 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
   const port = localPort(url);
   const title = cover === 'port-taken' && port === null
     ? t('canvas.frameCover.hostTaken.title', { host: hostOf(url) })
-    : t(TITLE[cover], { port: urlPort(url) });
+    : t(TITLE[cover], { port: port === null ? urlPort(url) : String(port) });
   const showsBody = isFull || band === 'plain';
   const body = showsBody && !askFailed ? bodyText(cover, url, homeUrl, failure) : undefined;
   const shown = actions.slice(0, band === 'short' ? 1 : undefined);

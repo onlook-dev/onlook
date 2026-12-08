@@ -37,6 +37,7 @@ import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import { createPreviewResolver } from '../project-setup/preview-url.js';
 import { createProjectSetupService } from '../project-setup/runner.js';
 import { createSetupState } from '../project-setup/state.js';
+import { disposeProjectSetup, initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 
 afterAll(() => {
   restoreWorkspaceRoot();
@@ -131,7 +132,11 @@ describe('saved setup direct controls', () => {
       previewChanged: (cwd) => { previewChanges.push(cwd); item.host.refreshPreview(cwd); },
     });
     const machine: Machine = { listeners: new Map() };
-    const item = makeHost(world, machine, { setup: service, delay: () => new Promise<void>(() => undefined) });
+    let running = Promise.withResolvers<void>();
+    const item = makeHost(world, machine, {
+      setup: service, delay: () => new Promise<void>(() => undefined),
+      createPortFollow: () => ({ observed: (state) => { if (state.status === 'running') running.resolve(); } }),
+    });
     try {
       expect(service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'portless web vite', port: 49000 }] }, null).ok).toBe(true);
       const captured = await service.run(world.worktree, { action: 'start' });
@@ -163,9 +168,10 @@ describe('saved setup direct controls', () => {
           expect(lastEntry(item.emitted)?.ports[0]?.preview).toEqual(preview);
           if (live) machine.listeners.set(49000, { pid: 30211, cwd: world.worktree });
           else machine.listeners.delete(49000);
+          running = Promise.withResolvers<void>();
           await item.host.report(world.worktree, world.worktree, 49000);
           expect(serverBookEntries(world.worktree, service.resolvePreview)[0]!.ports[0]).toMatchObject({ measured: live ? 'live' : 'dead', preview });
-          if (live) await waitFor(() => item.host.snapshotFor(world.worktree).entries[0]?.status === 'running', 'resolved preview measurement');
+          if (live) await running.promise;
         }
         for (const state of item.emitted.slice(before)) expect(state.entries[0]?.ports[0]?.preview).toEqual(preview);
         expect(forbiddenAttempts).toEqual([]);
@@ -275,14 +281,20 @@ describe('saved setup direct controls', () => {
     const saved = service.save(world.worktree, { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: 'apps/web', start: 'node server.js', port: 49000, previewUrl: 'https://app.example.test/design?mode=dark' }] }, null);
     expect(saved.ok).toBe(true);
     const followed: PreviewClaim[] = [];
+    const running = Promise.withResolvers<void>();
     const item = makeHost(world, { listeners: new Map([[49000, { pid: 30202, cwd: folder }]]) }, {
       setup: service,
-      createPortFollow: (cwd, reportedFolder) => ({ observed: (state) => { if (state.status === 'running' && state.port !== undefined) followed.push(service.resolvePreview(cwd, state.port, reportedFolder)); } }),
+      delay: () => new Promise<void>(() => undefined),
+      createPortFollow: (cwd, reportedFolder) => ({ observed: (state) => {
+        if (state.status !== 'running' || state.port === undefined) return;
+        followed.push(service.resolvePreview(cwd, state.port, reportedFolder));
+        running.resolve();
+      } }),
     });
     try {
       await item.host.openProject(world.worktree);
       await item.host.report(world.worktree, folder, 49000);
-      await waitFor(() => followed.length === 1, 'nested preview following');
+      await running.promise;
       const preview = serverBookEntries(world.worktree, service.resolvePreview)[0]!.ports[0]!.preview;
       expect(preview).toEqual({ kind: 'manual', port: 49000, url: 'https://app.example.test/design?mode=dark' });
       expect(followed).toEqual([preview]);
@@ -338,6 +350,69 @@ describe('saved setup direct controls', () => {
       expect(lastEntry(item.emitted)?.ports[0]?.preview).toEqual({ kind: 'manual', port: 49000, url: 'https://new.localhost/path?view=all' });
       expect(serverBookEntries(world.worktree, resolvePreview)[0]?.ports[0]?.preview).toEqual(lastEntry(item.emitted)!.ports[0]!.preview);
     } finally { item.host.dispose(); }
+  });
+
+  for (const ownerOpen of [true, false]) it(`updates every other open book when a live project changes or clears its Preview URL (owner open: ${String(ownerOpen)})`, async () => {
+    const world = makeWorld(`preview-origin-refresh-${ownerOpen}`);
+    const others = [join(world.root, 'catalog', 'main'), join(world.root, 'checkout', 'main')];
+    for (const cwd of others) mkdirSync(cwd, { recursive: true });
+    resetProjectSetupForTesting();
+    initializeProjectSetup({
+      state: createSetupState(() => world.root), env: async () => ({}), report: async () => undefined,
+      previewChanged: (cwd) => item.host.refreshPreview(cwd),
+    });
+    const service = projectSetupService();
+    const running = Promise.withResolvers<void>();
+    const item = makeHost(world, { listeners: new Map([[49000, { pid: 30241, cwd: world.worktree }]]) }, {
+      setup: service,
+      delay: () => new Promise<void>(() => undefined),
+      createPortFollow: () => ({ observed: (state) => { if (state.status === 'running') running.resolve(); } }),
+    });
+    try {
+      const saved = service.save(world.worktree, {
+        prepare: '', install: { script: '', inputs: [], outputs: [] },
+        servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 49000, previewUrl: 'https://previous.example.test/design' }],
+      }, null);
+      expect(saved.ok).toBe(true);
+      if (ownerOpen) {
+        await item.host.openProject(world.worktree);
+        await item.host.report(world.worktree, world.worktree, 49000);
+        await running.promise;
+        expect(item.host.snapshotFor(world.worktree).entries[0]?.status).toBe('running');
+      } else {
+        const entry = createServerEntry(world.worktree, { folder: world.worktree, port: 49000, ownership: 'agent-started' });
+        recordPortMeasurement(world.worktree, entry.id, 49000, 'live');
+      }
+      for (const cwd of others) {
+        await item.host.openProject(cwd);
+        expect(lastFor(item.addressed, cwd)).toMatchObject({ entries: [], blockedPreviewOrigins: ['https://previous.example.test'] });
+      }
+      for (const previewUrl of ['https://current.example.test/settings?theme=dark', undefined]) {
+        const before = item.addressed.length;
+        const current = service.read(world.worktree).saved!;
+        const edited = service.save(world.worktree, {
+          ...current.definition,
+          servers: [{ id: 'web', cwd: '.', start: 'node server.js', port: 49000, ...(previewUrl === undefined ? {} : { previewUrl }) }],
+        }, current.revision);
+        expect(edited.ok).toBe(true);
+        const updates = item.addressed.slice(before);
+        expect(updates.map(({ worktree }) => realpathSync(worktree)).sort()).toEqual([world.worktree, ...others].map((cwd) => realpathSync(cwd)).sort());
+        for (const cwd of others) {
+          const state = updates.find(({ worktree }) => worktree === cwd)!.state;
+          expect(state.entries).toEqual([]);
+          expect(state.blockedPreviewOrigins).toEqual(previewUrl === undefined ? undefined : ['https://current.example.test']);
+        }
+        const owner = updates.find(({ worktree }) => realpathSync(worktree) === realpathSync(world.worktree))!.state;
+        expect(owner.entries[0]?.ports[0]?.measured).toBe('live');
+        expect(owner.entries[0]?.ports[0]?.preview).toEqual(previewUrl === undefined
+          ? { kind: 'port', port: 49000 }
+          : { kind: 'manual', port: 49000, url: previewUrl });
+      }
+    } finally {
+      item.host.dispose();
+      await disposeProjectSetup();
+      resetProjectSetupForTesting();
+    }
   });
 
   it('routes owned child exits to the hidden Project and unsubscribes on disposal', async () => {

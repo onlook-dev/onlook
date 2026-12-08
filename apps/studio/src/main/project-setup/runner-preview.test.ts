@@ -145,6 +145,43 @@ describe('the setup service owns preview resolution', () => {
     } finally { await service.dispose(); }
   });
 
+  it('preserves an unchanged occupied preview through unrelated saves and a peer preview edit', async () => {
+    const project = makeDirWithFiles({ files: { 'api/package.json': '{}' } });
+    const root = makeDirWithFiles({});
+    let blocked = false;
+    const service = createProjectSetupService({ state: createSetupState(() => root), previewBlocked: (_cwd, url) => blocked && new URL(url).hostname === 'held.test', report: async () => undefined });
+    const url = 'https://held.test/design';
+    try {
+      let saved = service.save(project, { ...definition, servers: [
+        { ...definition.servers[0]!, start: 'npm run dev', previewUrl: url },
+        { id: 'api', cwd: 'api', start: 'npm run dev', port: 49001 },
+      ] }, null);
+      expect(saved.ok).toBe(true);
+      blocked = true;
+      for (const change of ['prepare', 'install', 'start', 'peer'] as const) {
+        const next = structuredClone(saved.snapshot.saved!.definition);
+        if (change === 'prepare') next.prepare = 'export MODE=development';
+        else if (change === 'install') next.install.script = 'npm install';
+        else if (change === 'start') next.servers[0]!.start = 'npm run dev -- --host';
+        else next.servers[1]!.previewUrl = 'https://available.test/api';
+        saved = service.save(project, next, saved.snapshot.saved!.revision);
+        expect(saved.ok).toBe(true);
+        expect(saved.snapshot.saved!.definition).toEqual(next);
+        expect(saved.snapshot.previews?.web).toEqual({ kind: 'conflict', port: 49000, url, heldBy: 'another-project' });
+        expect(service.resolvePreview(project, 49000)).toEqual({ kind: 'port', port: 49000 });
+      }
+      const changed = structuredClone(saved.snapshot.saved!.definition);
+      changed.servers[0]!.previewUrl = 'https://held.test/changed';
+      const refused = service.save(project, changed, saved.snapshot.saved!.revision);
+      expect(refused).toMatchObject({ ok: false, reason: t('projectSetup.preview.conflict') });
+      expect(refused.snapshot.saved).toEqual(saved.snapshot.saved);
+      delete changed.servers[0]!.previewUrl;
+      const cleared = service.save(project, changed, saved.snapshot.saved!.revision);
+      expect(cleared.ok).toBe(true);
+      expect(cleared.snapshot.previews?.web).toBeUndefined();
+    } finally { await service.dispose(); }
+  });
+
   it('drops a conflicting detected address and still prepares, starts and reports its port', async () => {
     const project = makeDirWithFiles({});
     const root = makeDirWithFiles({});

@@ -173,6 +173,23 @@ describe('agent placement is computed inside the target page (ONL-2488)', () => 
 });
 
 describe('a moved dev-server port re-homes every page (ONL-2488)', () => {
+  it('uses the new preview for roots while preserving routes and unrelated homes', () => {
+    const doc = docOf([
+      frame('root', CHECKOUT, 0, 0, 'https://source.example.test:8443/'),
+      frame('route', SETTINGS, 0, 0, 'https://source.example.test:8443/cart?sort=new#details'),
+      frame('other', SETTINGS, 400, 1, 'https://other.example.test/'),
+    ]);
+    const before = structuredClone(doc);
+    expect(portFollowOps(doc,
+      { kind: 'manual', port: 3000, url: 'https://source.example.test:8443/' },
+      { kind: 'detected', port: 5173, url: 'http://destination.example.test/design?theme=dark#card' },
+    )).toEqual([
+      { type: 'set-home-url', id: 'root', homeUrl: 'http://destination.example.test/design?theme=dark#card' },
+      { type: 'set-home-url', id: 'route', homeUrl: 'http://destination.example.test/cart?sort=new#details' },
+    ]);
+    expect(doc).toEqual(before);
+  });
+
   it('follows the port on frames the user is not looking at', () => {
     const here = frame('here', CHECKOUT, 0, 0, 'http://localhost:3000/');
     const away = frame('away', SETTINGS, 0, 0, 'http://localhost:3000/cart');
