@@ -7,7 +7,7 @@ import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { isRailHidden, useCanvasStore } from '../canvas/store.js';
 import { SidebarFoot } from './SidebarFoot.js';
 import { isBlankWorkspace, useWorkspaceStore } from '../workspace/store.js';
-import { useProjectBranchName, useProjectName } from '../projects/useProjectName.js';
+import { useProjectBranchName, useProjectName, useProjectTitle } from '../projects/useProjectName.js';
 import { RenameField as NameField } from '../RenameField.js';
 import { ignoreRefusal } from '../refusal.js';
 import { t } from '@studio/i18n';
@@ -52,16 +52,12 @@ const BRANCH_LINE = {
 /* The glyph's drawing fills the middle two-thirds of its box, so a 1.5cap box draws a mark one cap tall (ONL-2744). */
 const BRANCH_GLYPH = { display: 'block', flex: 'none', width: 'calc(1cap * 1.5)', height: 'calc(1cap * 1.5)' } as const;
 
-/** A blank project's drawn name, not one the first prompt or the user gave; matches the tab's rule (ONL-2744). */
-function isDrawnName(name: string, branchName: string | undefined): boolean {
-  return typeof branchName === 'string' && name === branchName.slice(branchName.lastIndexOf('/') + 1);
-}
-
 /** Reserves its height before a project lands, so the list below never jumps. */
 function ProjectTitle(): React.JSX.Element {
   const workspace = useWorkspaceStore((state) => state.workspace);
   const [isRenaming, setIsRenaming] = useState(false);
   const title = useProjectName();
+  const displayTitle = useProjectTitle();
   const branchName = useProjectBranchName();
 
   const commit = (name: string): void => {
@@ -101,7 +97,7 @@ function ProjectTitle(): React.JSX.Element {
           onDoubleClick={title === undefined ? undefined : () => setIsRenaming(true)}
           style={{ cursor: 'default', userSelect: 'none' }}
         >
-          {title === undefined ? '\u00a0' : workspace !== null && isBlankWorkspace(workspace) && isDrawnName(title, branchName) ? t('sidebar.projectTitle.untitled') : title}
+          {displayTitle ?? '\u00a0'}
         </Text>
       )}
       {workspace && workspace.history !== 'none' && typeof branchName === 'string' && branchName !== '' ? (

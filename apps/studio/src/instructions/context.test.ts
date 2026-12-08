@@ -62,6 +62,7 @@ describe('structured project file removal', () => {
       expect(text).toContain('A multi-file call asks for one approval listing every path.');
       expect(text).toContain('Use `path` for a single file.');
       expect(text).toContain('A batch accepts at most 50 files; split larger batches.');
+      expect(text).toContain('A folder the deletion leaves empty is removed with its last file, so recreate it before writing there again.');
       expect(text).toContain('Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.');
     });
   }
