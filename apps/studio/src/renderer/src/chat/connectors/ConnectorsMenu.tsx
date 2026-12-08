@@ -79,11 +79,15 @@ function PathText({ text }: { text: string }): React.JSX.Element {
   return <>{text.split(/(\s+)/u).map((word, index) => /^\s+$/u.test(word) ? <Fragment key={index}>{word}</Fragment> : <span className="chat-project-connector-word" key={index}>{word.split(/(?<=[/\\])/u).map((part, partIndex) => <Fragment key={partIndex}>{part}<wbr /></Fragment>)}</span>)}</>;
 }
 
+function ProjectDefinitionBlock({ label, text, testId }: { label: StringKey; text: string; testId: string }): React.JSX.Element {
+  return <div className="chat-project-connector-field"><span>{t(label)}</span><pre data-testid={testId} style={{ ...COMMAND_PREVIEW_STYLE, fontSize: 'var(--text-supporting-size)', color: 'var(--color-on-dark)' }}><PathText text={text} /></pre></div>;
+}
+
 function ProjectDefinition({ project }: { project: NonNullable<AgentConnector['project']> }): React.JSX.Element {
   const definition = projectDefinition(project.definition);
   return <>{definition.kind === 'command' ? <>
-    <div className="chat-project-connector-field"><span>{t('chat.connectors.project.runs')}</span><pre data-testid="chat-project-command" style={{ ...COMMAND_PREVIEW_STYLE, fontSize: 'var(--text-supporting-size)' }}><PathText text={definition.command} /></pre></div>
-    {definition.environment.length > 0 && <div className="chat-project-connector-field"><span>{t('chat.connectors.project.environment')}</span><pre data-testid="chat-project-environment"><PathText text={definition.environment.join('\n')} /></pre></div>}
+    <ProjectDefinitionBlock label="chat.connectors.project.runs" text={definition.command} testId="chat-project-command" />
+    {definition.environment.length > 0 && <ProjectDefinitionBlock label="chat.connectors.project.environment" text={definition.environment.join('\n')} testId="chat-project-environment" />}
   </> : definition.kind === 'url' ? <>
     <div className="chat-project-connector-field"><span>{t('chat.connectors.project.connectsTo')}</span><strong data-testid="chat-project-connector-host" dir="ltr">{project.host}</strong><span className="chat-project-connector-value"><PathText text={definition.url} /></span></div>
     {definition.headers.length > 0 && <div className="chat-project-connector-field"><span>{t('chat.connectors.project.headers')}</span><pre>{definition.headers.join('\n')}</pre></div>}
@@ -105,7 +109,7 @@ function ProjectConnectorRow({ server, known, reviewed, onAct }: { server: Agent
     </span>} data-testid="chat-connectors-row" data-state={server.state} style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }} />
     <div className="chat-project-connector-secondary" style={DETAIL_TEXT}>
       <span>{t('chat.connectors.project.source')}</span>
-      {project.definition !== '' && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-disclosure" data-testid="chat-project-connector-disclosure" aria-expanded={open} aria-controls={detailsId} onClick={() => transition('toggle')}><Icon icon={ForwardIcon} color="inherit" style={{ width: 12, height: 12, transform: open ? 'rotate(90deg)' : undefined }} />{t('chat.connectors.project.details')}</button>}
+      {project.definition !== '' && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-disclosure" data-testid="chat-project-connector-disclosure" aria-expanded={open} aria-controls={detailsId} onClick={() => transition('toggle')}>{t('chat.connectors.project.details')}<span style={{ display: 'inline-flex', transform: open ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span></button>}
     </div>
     {open && project.definition !== '' && <div id={detailsId} role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={DETAIL_TEXT}>
       <ProjectDefinition project={project} />

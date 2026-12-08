@@ -22,6 +22,21 @@ function render(items: TranscriptItem[], isStreaming = false, notificationSlot?:
   return renderToStaticMarkup(<ChatPanel state={{ ...emptyState, items, isStreaming }} connection={{ status: 'ok' }} strings={strings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} onRetry={() => {}} chevronIcon={() => <span />} {...(notificationSlot ? { notificationSlot } : {})} />);
 }
 
+it('passes connector menu names into the transcript for both agents', () => {
+  const namedStrings = {
+    ...strings,
+    toolLines: Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: 'Using {name}', done: 'Used {name}' }])) as ToolLineStrings,
+    toolRows: { failedSuffix: ' — failed' },
+  } as ChatStrings;
+  for (const harnessId of ['claude', 'codex'] as const) {
+    const server = { id: 'project-a1b2c3', name: 'Palette tools', state: 'connected' as const };
+    const items: TranscriptItem[] = [{ kind: 'tools', id: 'palette-tools', calls: [{ toolCallId: 'palette-call', name: `mcp__${server.id}__palette`, kind: 'other', title: server.id, status: 'completed', displayStatus: 'completed', startedAt: 0 }] }];
+    const markup = renderToStaticMarkup(<ChatPanel state={{ ...emptyState, harnessId, items, connectors: { servers: [server] } }} connection={{ status: 'ok' }} strings={namedStrings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} />);
+    expect(markup).toContain('Used Palette tools');
+    expect(markup).not.toContain(server.id);
+  }
+});
+
 it('keeps finished-row paint containment in a class so focus can disable it', () => {
   const finished: TranscriptItem[] = [
     { kind: 'assistant-text', id: 'reply', text: 'Done.', isStreaming: false },

@@ -1,7 +1,9 @@
 import '../../testing/dom.js';
 import { describe, expect, it } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { COMMAND_PREVIEW_STYLE } from '@studio/chat-ui';
 import type { FeaturedConnector } from '@studio/events';
 import { ConnectorsMenu } from './ConnectorsMenu.js';
 import { ConnectorsNotice } from './ConnectorsNotice.js';
@@ -25,11 +27,76 @@ describe('connectors menu', () => {
       const disclosure = container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!;
       expect(disclosure?.textContent).toContain('Details');
       expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      const chevron = disclosure.lastElementChild as HTMLElement;
+      const icon = chevron.querySelector<SVGElement>('svg')!;
+      const otherIcon = container.querySelector<SVGElement>('[data-testid="chat-connectors-other"] svg')!;
+      expect(disclosure.firstChild?.textContent).toBe('Details');
+      expect(icon.innerHTML).toBe(otherIcon.innerHTML);
+      expect(icon.style.width).toBe(otherIcon.style.width);
+      expect(icon.style.height).toBe(otherIcon.style.height);
+      expect(chevron.style.transform).toBe('');
       await act(async () => disclosure.click());
       expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+      expect(chevron.style.transform).toBe('rotate(90deg)');
       expect(container.querySelector('[data-testid="chat-project-command"]')?.textContent).toBe('node tools/palette-server.cjs --theme=violet');
       expect(container.textContent).toContain('PALETTE=violet');
       expect(container.textContent).not.toContain('STDIO');
+      await act(async () => disclosure.click());
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      expect(chevron.style.transform).toBe('');
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('uses the same primary-strength command preview block for Runs and Environment', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'blocks', definition: 'STDIO\n"node" "tools/palette-server.cjs"\n"PATH"="/project/bin:/usr/bin"', enabled: false, supported: true } };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      const command = container.querySelector<HTMLElement>('[data-testid="chat-project-command"]')!;
+      const environment = container.querySelector<HTMLElement>('[data-testid="chat-project-environment"]')!;
+      expect(command.getAttribute('style')).toBe(environment.getAttribute('style'));
+      for (const block of [command, environment]) {
+        for (const [property, value] of Object.entries({ ...COMMAND_PREVIEW_STYLE, fontSize: 'var(--text-supporting-size)', color: 'var(--color-on-dark)' })) {
+          expect(block.style[property as keyof CSSStyleDeclaration]).toBe(value === 0 ? '0px' : value);
+        }
+        expect(block.parentElement?.className).toBe('chat-project-connector-field');
+        expect(block.querySelectorAll('wbr').length).toBeGreaterThan(0);
+      }
+      expect(command.previousElementSibling?.textContent).toBe('Runs');
+      expect(environment.previousElementSibling?.textContent).toBe('Environment');
+      expect(command.textContent).toBe('node tools/palette-server.cjs');
+      expect(environment.textContent).toBe('PATH=/project/bin:/usr/bin');
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('reserves unwrapped project controls and truncates the name at the narrow Showroom width', async () => {
+    const container = document.createElement('div');
+    container.style.width = '220px';
+    const root = createRoot(container);
+    const name = 'Palette tools with a long project-specific configuration';
+    const stylesheet = readFileSync(new URL('./connectors.css', import.meta.url), 'utf8');
+    const nameRules = stylesheet.match(/\.chat-project-connector-name\s*\{([^}]+)\}/u)?.[1] ?? '';
+    const actionRules = stylesheet.match(/\.chat-project-connector-actions\s*\{([^}]+)\}/u)?.[1] ?? '';
+    expect(nameRules).toContain('min-width: 0');
+    expect(nameRules).toContain('overflow: hidden');
+    expect(nameRules).toContain('text-overflow: ellipsis');
+    expect(nameRules).toContain('white-space: nowrap');
+    expect(actionRules).toContain('gap: var(--spacing-2)');
+    expect(actionRules).toContain('flex-shrink: 0');
+    expect(actionRules).toContain('white-space: nowrap');
+    try {
+      for (const state of ['off', 'connected', 'starting'] as const) {
+        const enabled = state !== 'off';
+        const server = { id: 'project-palette', name, state, project: { fingerprint: state, definition: 'STDIO\n"node"', enabled, supported: true } };
+        await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+        const menu = container.querySelector<HTMLElement>('[data-testid="chat-connectors-menu"]')!;
+        const row = container.querySelector<HTMLElement>('[data-testid="chat-project-connector"] [data-testid="chat-connectors-row"]')!;
+        expect(menu.style.maxWidth).toBe('100%');
+        expect(row.querySelector('.chat-project-connector-name')?.textContent).toBe(name);
+        expect(row.querySelector('.chat-project-connector-actions [data-testid="chat-connectors-state"]')?.textContent).toBe(state === 'off' ? 'Off' : state === 'connected' ? 'Connected' : 'Starting…');
+        expect(row.querySelector('.chat-project-connector-actions button.chat-project-connector-toggle')?.textContent).toBe(enabled ? 'Turn off' : 'Turn on');
+      }
     } finally { await act(async () => root.unmount()); }
   });
 

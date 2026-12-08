@@ -22,6 +22,40 @@ function call(toolCallId: string, name: string, extra: Partial<ToolCallView> = {
 
 const lookedOver = call('after', 'mcp__studio__list_frames');
 
+describe('project connector presentation names', () => {
+  const server = { id: 'project-a1b2c3', name: 'Palette tools', state: 'connected' as const };
+  const namedStrings = { ...strings, toolLines: { ...toolLines, connector: { running: 'Using {name}', done: 'Used {name}' }, other: { running: 'Using a tool', done: 'Used a tool' } } };
+
+  it('names transcript activities, expanded rows and failed rows without exposing tool ids in hover text', () => {
+    for (const displayStatus of ['in_progress', 'completed', 'failed', 'canceled'] as const) {
+      const connector = call('palette-call', `mcp__${server.id}__palette`, { displayStatus, title: server.id, errorMessage: server.id, result: 'Palette read.' });
+      const markup = renderToStaticMarkup(<ToolCalls calls={[connector]} strings={namedStrings} connectors={[server]} chevronIcon={() => <span />} onRespond={() => {}} />);
+      expect(markup).toContain('Palette tools');
+      expect(markup).not.toContain(server.id);
+    }
+  });
+
+  it('uses the same connector name on approval cards and their descriptions without changing approved arguments', () => {
+    const connector = call('palette-call', `mcp__${server.id}__palette`, {
+      displayStatus: 'awaiting_approval', status: 'pending',
+      input: { server: server.id, tool: 'palette', arguments: { theme: 'violet' } },
+      permission: { requestId: 'palette-permission', description: `Read from ${server.id}.`, options: [{ optionId: 'allow', label: 'Approve', kind: 'allow_once' }] },
+    });
+    const markup = renderToStaticMarkup(<ToolCalls calls={[connector]} strings={namedStrings} connectors={[server]} chevronIcon={() => <span />} onRespond={() => {}} />);
+    expect(markup).toContain('Using Palette tools');
+    expect(markup).toContain('Read from Palette tools.');
+    expect(markup).toContain('violet');
+    expect(markup).not.toContain(server.id);
+    const missing = renderToStaticMarkup(<ToolCalls calls={[connector]} strings={namedStrings} chevronIcon={() => <span />} onRespond={() => {}} />);
+    expect(missing).toContain('Using a tool');
+    expect(missing).not.toContain(server.id);
+    const literalName = renderToStaticMarkup(<ToolCalls calls={[connector]} strings={namedStrings} connectors={[{ ...server, name: 'Palette $$ tools' }]} chevronIcon={() => <span />} onRespond={() => {}} />);
+    expect(literalName).toContain('Using Palette $$ tools');
+    expect(literalName).toContain('Read from Palette $$ tools.');
+    expect(literalName).not.toContain(server.id);
+  });
+});
+
 function draw(calls: ToolCallView[]): string {
   return renderToStaticMarkup(<ToolCalls calls={calls} strings={strings} chevronIcon={() => <span />} onRespond={() => {}} />);
 }

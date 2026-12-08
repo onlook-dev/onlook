@@ -5,6 +5,7 @@ import {
   SERVER_RUNNING_TOOL_NAME,
   STUDIO_TOOL_SERVER,
   SUGGEST_NEXT_TASKS_TOOL_NAME,
+  type AgentConnector,
   type ToolCallView,
 } from '@studio/events';
 
@@ -261,12 +262,11 @@ function studioLeaf(name: string): string | undefined {
   return name in STUDIO_LINES ? name : undefined;
 }
 
-/**
- * The line for a call the register's file and command rows do not cover, or
- * `undefined` for one they do. Never the tool's own name: an unknown tool reads
- * as "Used a tool", and a connector by the name its server goes by.
- */
-export function toolLineFor(call: ToolCallView, nameOf: CanvasNameOf): ToolLine | undefined {
+export function connectorNameFor(server: string, connectors?: readonly AgentConnector[]): string | undefined {
+  return connectors?.find((candidate) => candidate.id === server)?.name ?? (server.startsWith('project-') ? undefined : server.replace(/_/g, ' '));
+}
+
+export function toolLineFor(call: ToolCallView, nameOf: CanvasNameOf, connectors?: readonly AgentConnector[]): ToolLine | undefined {
   const leaf = studioLeaf(call.name);
   if (leaf !== undefined) return STUDIO_LINES[leaf]?.(call, nameOf) ?? line('other');
   if (HIDDEN_BUILT_INS.has(call.name)) return HIDDEN;
@@ -274,7 +274,8 @@ export function toolLineFor(call: ToolCallView, nameOf: CanvasNameOf): ToolLine 
   if (builtIn !== undefined) return builtIn(call, nameOf);
   if (call.name.startsWith('mcp__')) {
     const server = call.name.split('__')[1];
-    return server ? line('connector', { name: server.replace(/_/g, ' ') }) : line('other');
+    const name = server ? connectorNameFor(server, connectors) : undefined;
+    return name ? line('connector', { name }) : line('other');
   }
   return undefined;
 }

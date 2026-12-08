@@ -29,7 +29,13 @@
   padding-bottom: var(--spacing-2);
 }
 
-.chat-project-connector-name,
+.chat-project-connector-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chat-project-connector-host {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -75,7 +81,7 @@
   align-items: center;
   gap: var(--spacing-1);
 }
-.chat-project-connector-actions { flex-shrink: 0; white-space: nowrap; }
+.chat-project-connector-actions { gap: var(--spacing-2); flex-shrink: 0; white-space: nowrap; }
 .chat-project-connector-secondary {
   justify-content: space-between;
   padding: 0 var(--spacing-2) var(--spacing-1);
