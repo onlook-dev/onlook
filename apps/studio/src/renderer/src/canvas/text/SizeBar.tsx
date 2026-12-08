@@ -6,6 +6,7 @@ import { CANVAS_TEXT_SIZES, isCanvasTextSize, type CanvasTextSize } from '@studi
 
 import { t, type StringKey } from '@studio/i18n';
 import { SURFACE as BLURRED_SURFACE } from '../../panels/rowGeometry.js';
+import type { FlowBox } from '../inlinePlacement.js';
 import { usePanelCover } from '../panelCover.js';
 import { boundingBox } from '../snapping.js';
 import { useCanvasStore } from '../store.js';
@@ -92,10 +93,6 @@ export function TextSizeBar(): React.JSX.Element | null {
   const size = useCanvasStore((state) => textSizeBar(state).size);
   const nodes = useCanvasStore((state) => state.nodes);
   const setSelectedTextSize = useCanvasStore((state) => state.setSelectedTextSize);
-  const transform = useFlowStore((state) => state.transform);
-  const width = useFlowStore((state) => state.width);
-  const height = useFlowStore((state) => state.height);
-  const cover = usePanelCover();
 
   const box = useMemo(() => {
     const held = new Set(ids);
@@ -116,6 +113,18 @@ export function TextSizeBar(): React.JSX.Element | null {
   }, [ids, nodes]);
 
   if (box === null) return null;
+  return <PositionedTextSizeBar box={box} size={size} onPick={setSelectedTextSize} />;
+}
+
+function PositionedTextSizeBar({ box, size, onPick }: {
+  box: FlowBox;
+  size: CanvasTextSize | null;
+  onPick: (size: CanvasTextSize) => void;
+}): React.JSX.Element {
+  const transform = useFlowStore((state) => state.transform);
+  const width = useFlowStore((state) => state.width);
+  const height = useFlowStore((state) => state.height);
+  const cover = usePanelCover();
   // Canvas content, never the top layer: the toolbar and the Right Rail paint over it as they do over a node (ONL-2521).
   return (
     <ViewportPortal>
@@ -128,7 +137,7 @@ export function TextSizeBar(): React.JSX.Element | null {
           zIndex: LAYER.canvasOverlay,
         }}
       >
-        <TextSizeBarSurface size={size} onPick={setSelectedTextSize} />
+        <TextSizeBarSurface size={size} onPick={onPick} />
       </div>
     </ViewportPortal>
   );
