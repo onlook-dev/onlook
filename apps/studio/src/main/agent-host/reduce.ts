@@ -9,6 +9,7 @@ import type {
 import {
   modelSelectionFor,
   isCredentialRefusalKind,
+  deleteProjectFilePaths,
   isBillingFailure,
   isSignInFixable,
   RETRY_ERROR_KINDS as RETRY_KIND_VALUES,
@@ -83,11 +84,13 @@ export function toolPresentation(
   name: string,
   input: unknown,
   cwd: string,
-): { title: string; target?: string } {
+): { title: string; target?: string; changedTargets?: string[] } {
   const i = (input ?? {}) as Record<string, unknown>;
   switch (name) {
-    case DELETE_PROJECT_FILE_TOOL:
-      return { title: 'Delete', target: rel(i.path, cwd) };
+    case DELETE_PROJECT_FILE_TOOL: {
+      const paths = (deleteProjectFilePaths(input).paths ?? []).map((path) => rel(path, cwd));
+      return { title: 'Delete', target: paths[0], changedTargets: paths };
+    }
     case 'Read':
       return { title: 'Read', target: rel(i.file_path, cwd) };
     case 'Write':
