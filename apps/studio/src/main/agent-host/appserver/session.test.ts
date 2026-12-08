@@ -7,6 +7,8 @@ import { foldSessionState } from '@studio/events';
 import type { AgentConnection, ElementEvidence, PromptOrigin, StudioEvent } from '@studio/events';
 import type { BackendState } from '../backend.js';
 import { ProjectConnectors } from '../project-connectors.js';
+import * as projectProcesses from '../project-connector-process.js';
+import * as stateFiles from '../../state/file.js';
 import { codexProjectConfig } from './project-connectors.js';
 import type { SessionEndSummary, TurnSummary } from '../event-log.js';
 import { t } from '@studio/i18n';
@@ -305,6 +307,61 @@ describe("where ChatGPT saves this chat (ONL-2903)", () => {
 });
 
 describe('warm connector inventory', () => {
+  it('delivers a message after an attributed project isolation failure without failing working or off rows', async () => {
+    const cwd = mkdtempSync(join(scratch, 'isolation-failure-'));
+    writeFileSync(join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { broken: { command: 'node' }, working: { type: 'http', url: 'https://tools.example.test/mcp' }, off: { command: 'unused' } } }));
+    const approvals = new ProjectConnectors(cwd, async () => {});
+    await approvals.synchronize();
+    const rows = approvals.inventory([]);
+    for (const row of rows.filter((row) => row.name !== 'off')) expect(approvals.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    approvals.close();
+    const working = rows.find((row) => row.name === 'working')!;
+    const isolate = projectProcesses.isolateProjectStdio;
+    const failure = jest.spyOn(projectProcesses, 'isolateProjectStdio').mockImplementation((server, directory) => {
+      if ('command' in server) throw new Error(t('chat.connectors.project.nodeRequired'));
+      return isolate(server, directory);
+    });
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: working.id, authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
+    const { emitted, onEvent, event } = observedEvents();
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'isolation-capture-')), connect: wire.connect, onEvent, onState: () => undefined, onConnection: () => undefined });
+    try {
+      session.open();
+      await event((entry) => entry.type === 'session.settings' && entry.connectors?.servers.some((row) => row.id === working.id && row.state === 'connected') === true);
+      const inventory = foldSessionState(emitted).connectors!;
+      expect(inventory.servers.find((row) => row.name === 'broken')).toMatchObject({ state: 'failed', error: t('chat.connectors.project.nodeRequired') });
+      expect(inventory.servers.find((row) => row.name === 'off')?.state).toBe('off');
+      expect(await session.needsConnectorRestart()).toBe(false);
+      expect(session.prompt('Keep this message')).toBe(true);
+      await wire.next('turn/start');
+      expect(emitted.some((entry) => entry.type === 'session.error')).toBe(false);
+    } finally { await session.close(); failure.mockRestore(); }
+  });
+
+  it('delivers a message after a failed approval write immediately before thread start', async () => {
+    const cwd = mkdtempSync(join(scratch, 'late-approval-write-'));
+    const path = join(cwd, '.mcp.json');
+    writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
+    const approvals = new ProjectConnectors(cwd, async () => {});
+    await approvals.synchronize();
+    const row = approvals.inventory([])[0]!;
+    expect(approvals.approve(row.id, { ...row.project!, enabled: true })).toBe(true);
+    approvals.close();
+    let writing: ReturnType<typeof jest.spyOn> | undefined;
+    const wire = fakeWire(HANDSHAKE);
+    const { emitted, onEvent, event } = observedEvents();
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'late-approval-capture-')), connect: wire.connect, onEvent, onState: () => undefined, onConnection: () => undefined, prepare: async () => {
+      writeFileSync(path, JSON.stringify({ mcpServers: {} }));
+      writing = jest.spyOn(stateFiles, 'writeStateFile').mockReturnValue(false);
+    } });
+    try {
+      session.open();
+      await wire.next('thread/start');
+      await event((entry) => entry.type === 'session.settings' && entry.connectors?.servers.some((server) => server.id === row.id && server.state === 'failed') === true);
+      expect(session.prompt('Keep this message too')).toBe(true);
+      await wire.next('turn/start');
+      expect(emitted.some((entry) => entry.type === 'session.error')).toBe(false);
+    } finally { writing?.mockRestore(); await session.close(); }
+  });
   it.each(['figma', 'mobbin'] as const)('sends current %s status on start and steer after external sign-in and an authentication failure', async (provider) => {
     const label = provider === 'figma' ? 'Figma' : 'Mobbin';
     const polls = interceptConnectorPolls();
@@ -706,7 +763,7 @@ describe('warm connector inventory', () => {
     });
   }
 
-  it.each(['edit', 'stop', 'close', 'fail'])('keeps a fallback message pending until final connector preflight and discards that same owner on %s', async (action) => {
+  it.each(['edit', 'stop', 'close', 'fail'])('keeps a fallback message pending until final connector preflight and settles that same owner on %s', async (action) => {
     const cwd = mkdtempSync(join(scratch, 'late-fallback-cwd-'));
     const path = join(cwd, '.mcp.json');
     writeFileSync(path, JSON.stringify({ mcpServers: { palette: { command: 'node' } } }));
@@ -751,10 +808,11 @@ describe('warm connector inventory', () => {
       }
       release.resolve();
       await event((entry) => entry.type === 'message.delivery' && entry.messageId === message.messageId);
-      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId).map((event) => event.outcome)).toEqual(['discarded']);
-      expect(wire.sent.filter((sent) => sent.method === 'turn/start')).toHaveLength(1);
+      const delivery = action === 'fail' ? 'delivered' : 'discarded';
+      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId).map((event) => event.outcome)).toEqual([delivery]);
+      expect(wire.sent.filter((sent) => sent.method === 'turn/start')).toHaveLength(action === 'fail' ? 2 : 1);
       await session.close();
-      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId).map((event) => event.outcome)).toEqual(['discarded']);
+      expect(ofType(emitted, 'message.delivery').filter((event) => event.messageId === message.messageId).map((event) => event.outcome)).toEqual([delivery]);
     } finally { release.resolve(); spy.mockRestore(); }
   });
   it('uses the active thread for every page and publishes before a prompt', async () => {

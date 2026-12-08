@@ -1110,7 +1110,9 @@ export class AgentHost {
     const key = projectKey(cwd);
     await this.idleProcesses.resume(key);
     const observed = this.sessions.get(cwd);
-    if (await observed?.needsConnectorRestart?.() && this.sessions.get(cwd) === observed) this.stale.add(key);
+    try {
+      if (await observed?.needsConnectorRestart?.() && this.sessions.get(cwd) === observed) this.stale.add(key);
+    } catch {}
     const inFlight = this.restarting.get(key);
     if (inFlight !== undefined) {
       await inFlight;

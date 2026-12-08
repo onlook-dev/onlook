@@ -138,7 +138,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { interruptHangs?: boolean; promptBackpressure?: Promise<void>; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; setProjectServers?: () => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { interruptHangs?: boolean; promptBackpressure?: Promise<void>; models?: unknown[]; modeRefused?: boolean; modelRefused?: string; setProjectServers?: () => Promise<void | Record<string, string>>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -225,9 +225,9 @@ function fakeSdk(
       mcpServerStatus: async () => { connectorReads += 1; return [...(options.connectors ?? []), ...Object.entries(dynamicServers).map(([name, config]) => ({ name, config, source: config.type === 'sdk' ? 'sdk' : 'dynamic', status: 'connected' }))]; },
       setMcpServers: async (servers: Record<string, McpServerConfig>) => {
         projectServerUpdates.push(servers);
-        await options.setProjectServers?.();
+        const errors = await options.setProjectServers?.() ?? {};
         dynamicServers = servers;
-        return { added: Object.keys(servers), removed: [], errors: {} };
+        return { added: Object.keys(servers), removed: [], errors };
       },
       mcpAuthenticate: async (name: string) => {
         authenticated.push(name);
@@ -508,6 +508,30 @@ it('delivers a queued message when project tool synchronization fails and retain
   } finally { await session.close(); sdk.end(); polls.restore(); }
 });
 
+it('attributes SDK spawn errors even when the failed server is also listed as added', async () => {
+  const polls = interceptConnectorPolls();
+  const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { broken: { command: 'missing-program' }, working: { command: 'node' }, off: { command: 'unused' } } }) } });
+  let brokenId = '';
+  const { session, sdk, emitted } = makeSession({ cwd, setProjectServers: async () => ({ [brokenId]: 'synthetic spawn failure' }) });
+  try {
+    session.open();
+    await polls.next();
+    const rows = foldSessionState(emitted).connectors!.servers;
+    brokenId = rows.find((row) => row.name === 'broken')!.id;
+    for (const row of rows.filter((row) => row.name !== 'off')) expect(session.actOnConnector(row.id, { ...row.project!, enabled: true })).toBe(true);
+    expect(session.prompt('Keep the working tools')).toBe(true);
+    await sdk.whenSent(1);
+    const poll = await polls.next();
+    poll();
+    await polls.next();
+    const inventory = foldSessionState(emitted).connectors!;
+    expect(inventory.servers.find((row) => row.name === 'broken')).toMatchObject({ state: 'failed', error: t('chat.connectors.project.applyFailed') });
+    expect(inventory.servers.find((row) => row.name === 'working')?.state).toBe('connected');
+    expect(inventory.servers.find((row) => row.name === 'off')?.state).toBe('off');
+    expect(inventory.projectError).toBeUndefined();
+  } finally { await session.close(); sdk.end(); polls.restore(); }
+});
+
 it('denies revoked project tools before permission modes even if runtime removal fails without losing a message', async () => {
   const polls = interceptConnectorPolls();
   const cwd = makeDirWithFiles({ files: { '.mcp.json': JSON.stringify({ mcpServers: { palette: { command: 'node' } } }) } });
@@ -620,7 +644,7 @@ function makeSession(
     permissionMode?: PermissionMode;
     modeRefused?: boolean;
     modelRefused?: string;
-    setProjectServers?: () => Promise<void>;
+    setProjectServers?: () => Promise<void | Record<string, string>>;
     commands?: { name: string; description: string; builtin?: boolean }[];
     connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[];
     cwd?: string;

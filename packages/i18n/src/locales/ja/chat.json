@@ -1,5 +1,8 @@
 {
   "chat.connectors.project.source": ".mcp.json で設定",
+  "chat.connectors.project.nodeRequired": "このサーバーを実行するには Node.js をインストールしてください。",
+  "chat.connectors.project.applyFailed": "このサーバーに接続できませんでした。",
+  "chat.connectors.project.syncFailed": "プロジェクトのツールを更新できませんでした。",
   "chat.connectors.project.host": "サーバーのホスト",
   "chat.connectors.project.definition": "サーバー設定",
   "chat.connectors.project.approval": "信頼できるサーバーのみオンにしてください。",

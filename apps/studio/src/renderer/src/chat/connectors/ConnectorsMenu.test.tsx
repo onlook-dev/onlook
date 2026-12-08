@@ -15,6 +15,30 @@ function spoken(node: Element | null | undefined): string | undefined {
 }
 
 describe('connectors menu', () => {
+  it('shows one project sync failure and retries without hiding or failing unrelated rows', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const calls: string[] = [];
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'project-working', name: 'Working tools', state: 'connected' }, { id: 'project-off', name: 'Off tools', state: 'off' }], projectError: { message: 'Couldn’t update project tools.', retryId: 'project-working' } }} defaultExpanded onAdd={() => {}} onAct={(id) => calls.push(id)} />));
+      expect(container.querySelectorAll('[data-testid="chat-project-sync-error"]')).toHaveLength(1);
+      expect(container.textContent).toContain('Working tools');
+      expect(container.textContent).toContain('Connected');
+      expect(container.textContent).toContain('Off');
+      const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!;
+      await act(async () => retry.click());
+      expect(calls).toEqual(['project-working']);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('shows a specific missing Node message only under its failed project server', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'project-node', name: 'Palette tools', state: 'failed', error: 'Install Node.js to run this server.', project: { definition: 'STDIO\n"node"', fingerprint: 'shown', enabled: true, supported: true } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      expect(container.querySelector('.chat-project-connector [role="status"]')?.textContent).toBe('Install Node.js to run this server.');
+    } finally { await act(async () => root.unmount()); }
+  });
   it('shows the exact project command and sends the displayed definition with an explicit enable action', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);

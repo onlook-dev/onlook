@@ -219,7 +219,6 @@ export class AppServerSession implements AgentBackend {
   private projectConfig: Record<string, unknown> = {};
   private startedProjectConfig = '{}';
   private projectRuntimeState: { phase: 'active' | 'stopped' } | { phase: 'stopping' | 'failed'; owner: SessionTransport | undefined; done: Promise<void>; servers: AgentConnector[] } = { phase: 'active' };
-  private projectInventorySnapshot: AgentConnector[] = [];
   private projectRuntime: import('@studio/events').AgentConnector[] = [];
   private connectorSignIn?: ConnectorSignIn;
   private connectorAdapter?: CodexConnectorSignIn;
@@ -915,7 +914,7 @@ export class AppServerSession implements AgentBackend {
 
   async needsConnectorRestart(): Promise<boolean> {
     if (!flagOn('connectors') || this.closed || this.isTurnLive || this.projectConnectors === undefined) return false;
-    await this.projectConnectors.synchronize();
+    try { await this.projectConnectors.synchronize(); } catch { this.publishProjectInventory(); }
     const desired = JSON.stringify(this.projectConfig);
     if (this.projectRuntimeState.phase === 'active' && desired === this.startedProjectConfig && (this.startup !== 'pending' || desired === '{}')) return false;
     await this.ready;
@@ -923,7 +922,7 @@ export class AppServerSession implements AgentBackend {
     if (this.projectRuntimeState.phase === 'failed') return false;
     if (this.projectRuntimeState.phase === 'stopped') return !this.closed;
     if (this.closed || this.isTurnLive || this.threadId === undefined) return false;
-    await this.projectConnectors.synchronize();
+    try { await this.projectConnectors.synchronize(); } catch { this.publishProjectInventory(); }
     return !this.closed && !this.projectRuntimeFailed && (this.projectRuntimeState.phase !== 'active' || JSON.stringify(this.projectConfig) !== this.startedProjectConfig);
   }
 
@@ -932,12 +931,13 @@ export class AppServerSession implements AgentBackend {
     if (this.projectRuntimeState.phase !== 'failed') return servers;
     const failed = new Map(this.projectRuntimeState.servers.map((server) => [server.id, server]));
     for (const server of servers) failed.set(server.id, server);
-    return [...failed.values()].map((server) => ({ ...server, state: 'failed' }));
+    const running = Object.keys(JSON.parse(this.startedProjectConfig) as Record<string, unknown>);
+    return [...failed.values()].map((server) => running.includes(`mcp_servers.${server.id}`) ? { ...server, state: 'failed', error: t('chat.connectors.project.applyFailed') } : server);
   }
 
   private publishProjectInventory(): void {
     if (this.closed || this.projectRuntimeState.phase === 'stopping') return;
-    this.log.push({ type: 'session.settings', connectors: { servers: this.projectInventory(), ...(this.projectRuntimeState.phase === 'failed' ? { unavailable: true } : {}) } });
+    this.log.push({ type: 'session.settings', connectors: { servers: this.projectInventory(), ...(this.projectRuntimeState.phase === 'failed' ? { unavailable: true } : {}), ...(this.projectConnectors?.failure === undefined ? {} : { projectError: this.projectConnectors.failure }) } });
   }
 
   private projectConnectorsChanged(): void {
@@ -955,8 +955,7 @@ export class AppServerSession implements AgentBackend {
       });
       return;
     }
-    this.projectInventorySnapshot = servers;
-    this.connectorSignIn?.update({ servers });
+    this.connectorSignIn?.update({ servers, ...(this.projectConnectors?.failure === undefined ? {} : { projectError: this.projectConnectors.failure }) });
   }
 
   private stopProjectRuntime(retry = false): Promise<void> {
@@ -965,7 +964,7 @@ export class AppServerSession implements AgentBackend {
     if (this.projectRuntimeState.phase === 'failed' && !retry) return this.projectRuntimeState.done;
     const stopped = Promise.withResolvers<void>();
     const owner = this.projectRuntimeState.phase === 'failed' ? this.projectRuntimeState.owner : this.transport;
-    const servers = this.projectRuntimeState.phase === 'failed' ? this.projectRuntimeState.servers : this.projectInventorySnapshot;
+    const servers = this.projectRuntimeState.phase === 'failed' ? this.projectRuntimeState.servers : this.projectInventory();
     const operation = { phase: 'stopping' as const, owner, done: stopped.promise, servers };
     this.projectRuntimeState = operation;
     this.transport = undefined;
@@ -1048,11 +1047,15 @@ export class AppServerSession implements AgentBackend {
 
   private async start(): Promise<void> {
     if (flagOn('connectors')) {
-      this.projectConnectors = new ProjectConnectors(this.cwd, async (servers) => { this.projectConfig = codexProjectConfig(servers, this.cwd); }, undefined, {
+      this.projectConnectors = new ProjectConnectors(this.cwd, async (servers) => {
+        const errors: Record<string, string> = {};
+        this.projectConfig = codexProjectConfig(servers, this.cwd, errors);
+        return errors;
+      }, undefined, {
         supports: (server) => server.type === 'http' || 'command' in server,
         changed: () => this.projectConnectorsChanged(),
       });
-      await this.projectConnectors.synchronize();
+      try { await this.projectConnectors.synchronize(); } catch { this.publishProjectInventory(); }
       if (this.abandoned()) return;
     }
     const preparation = await this.opts.prepare?.();
@@ -1242,7 +1245,7 @@ export class AppServerSession implements AgentBackend {
     });
 
     if (flagOn('connectors')) {
-      await this.projectConnectors?.synchronize();
+      try { await this.projectConnectors?.synchronize(); } catch { this.publishProjectInventory(); }
       if (this.abandoned()) return;
       this.startedProjectConfig = JSON.stringify(this.projectConfig);
     }
@@ -1332,14 +1335,13 @@ export class AppServerSession implements AgentBackend {
       this.connectorSignIn = new ConnectorSignIn(this.connectorAdapter, (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('appserver', activity));
       const projectConnectors = this.projectConnectors!;
       this.connectors = new ConnectorMonitor(async () => {
-        await projectConnectors.synchronize();
+        try { await projectConnectors.synchronize(); } catch {}
         if (this.projectRuntimeState.phase !== 'active') return this.projectInventory();
         const runtime = codexConnectors(await readServers());
         if (this.projectRuntimeState.phase === 'active') this.projectRuntime = runtime;
         return this.projectInventory();
       }, (connectors) => {
-        if (this.projectRuntimeState.phase === 'active') this.projectInventorySnapshot = connectors.servers;
-        this.connectorSignIn?.update(connectors);
+        this.connectorSignIn?.update({ ...connectors, ...(projectConnectors.failure === undefined ? {} : { projectError: projectConnectors.failure }) });
       });
       void this.connectors.refresh();
     }
@@ -1509,7 +1511,9 @@ export class AppServerSession implements AgentBackend {
       if (holding) this.log.holdTurnSilence();
       try {
         await this.ready;
-        if (flagOn('connectors')) await this.projectConnectors?.synchronize();
+        if (flagOn('connectors')) {
+          try { await this.projectConnectors?.synchronize(); } catch { this.publishProjectInventory(); }
+        }
       } finally {
         if (holding) this.log.releaseTurnSilence();
       }

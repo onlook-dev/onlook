@@ -23,6 +23,7 @@ child.on('exit', (code) => { process.exit(code ?? 1); });
 
 export function isolateProjectStdio(server: McpServerConfig, cwd?: string): McpServerConfig {
   if (!('command' in server)) return server;
+  if (server.command.includes('=')) throw new Error(t('chat.connectors.project.unsupported'));
   const wsl = cwd !== undefined && wslProject(cwd) !== undefined;
   const windows = hostPlatform() === 'win32' && !wsl;
   const systemRoot = process.env['SystemRoot'] ?? 'C:\\Windows';
@@ -34,6 +35,6 @@ export function isolateProjectStdio(server: McpServerConfig, cwd?: string): McpS
   };
   if (!windows) return { type: 'stdio', command: '/usr/bin/env', args: ['-i', '--', ...Object.entries(env).map(([name, value]) => `${name}=${value}`), server.command, ...(server.args ?? [])] };
   const executable = hostExecutable('node.exe', cwd ?? process.cwd(), userEnvSync() ?? mergeEnv(process.env));
-  if (executable === undefined) throw new Error(t('chat.error.sendFailed'));
+  if (executable === undefined) throw new Error(t('chat.connectors.project.nodeRequired'));
   return { type: 'stdio', command: executable, args: ['-e', LAUNCHER, JSON.stringify({ command: server.command, args: server.args ?? [], env })] };
 }

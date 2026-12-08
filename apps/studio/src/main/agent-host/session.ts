@@ -17,6 +17,7 @@ import {
   query,
   type EffortLevel as SdkEffortLevel,
   type Query,
+  type McpServerConfig,
   type SDKUserMessage,
 } from '@anthropic-ai/claude-agent-sdk';
 import {
@@ -495,10 +496,15 @@ export class AgentSession {
     const inventory = (): import('@studio/events').AgentConnector[] => projectConnectors.merge(runtime);
     const projectConnectors = new ProjectConnectors(this.cwd, async (servers) => {
       if (connectorQuery === undefined || studioMcp === undefined) throw new Error('Session not ready');
-      const isolated = Object.fromEntries(Object.entries(servers).map(([id, server]) => [id, isolateProjectStdio(server, this.cwd)]));
+      const isolated: Record<string, McpServerConfig> = {};
+      const errors: Record<string, string> = {};
+      for (const [id, server] of Object.entries(servers)) {
+        try { isolated[id] = isolateProjectStdio(server, this.cwd); }
+        catch (error) { errors[id] = error instanceof Error && error.message === t('chat.connectors.project.nodeRequired') ? error.message : t('chat.connectors.project.applyFailed'); }
+      }
       const result = await connectorQuery.setMcpServers({ ...isolated, [STUDIO_MCP_SERVER]: studioMcp });
-      if (Object.keys(result.errors).length > 0) throw new Error(t('chat.error.sendFailed'));
-    }, undefined, { changed: () => signIn?.update({ servers: inventory() }) });
+      return { ...errors, ...Object.fromEntries(Object.keys(result.errors).map((id) => [id, t('chat.connectors.project.applyFailed')])) };
+    }, undefined, { changed: () => signIn?.update({ servers: inventory(), ...(projectConnectors.failure === undefined ? {} : { projectError: projectConnectors.failure }) }) });
     this.projectConnectors = projectConnectors;
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
     signIn = this.connectorSignIn;
@@ -508,7 +514,7 @@ export class AgentSession {
       const statuses = await connectorQuery.mcpServerStatus();
       runtime = claudeConnectors(statuses.map((server) => ({ ...server, source: projectConnectors.owns(server.name) ? undefined : server.source })));
       return inventory();
-    }, (connectors) => signIn?.update(connectors));
+    }, (connectors) => signIn?.update({ ...connectors, ...(projectConnectors.failure === undefined ? {} : { projectError: projectConnectors.failure }) }));
     void this.connectors.refresh();
   }
 

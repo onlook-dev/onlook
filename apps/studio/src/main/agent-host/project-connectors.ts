@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, join, relative, sep } from 'node:path';
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
-import type { AgentConnector, ProjectConnectorApproval } from '@studio/events';
+import type { AgentConnector, ConnectorInventory, ProjectConnectorApproval } from '@studio/events';
 import { t } from '@studio/i18n';
 import { readStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
@@ -36,7 +36,7 @@ function strings(value: unknown): value is Record<string, string> {
 
 function serverConfig(value: Record<string, unknown>): McpServerConfig | undefined {
   const type = value['type'] ?? 'stdio';
-  if (type === 'stdio' && typeof value['command'] === 'string' && value['command'].trim() && safeText(value['command'])) {
+  if (type === 'stdio' && typeof value['command'] === 'string' && value['command'].trim() && !value['command'].includes('=') && safeText(value['command'])) {
     const args = value['args'];
     const env = value['env'];
     if (args !== undefined && (!Array.isArray(args) || !args.every((arg) => typeof arg === 'string' && safeText(arg)))) return undefined;
@@ -85,7 +85,7 @@ export function readProjectConnectors(cwd: string): ProjectServer[] {
   } catch { return []; }
 }
 
-type SyncState = { phase: 'idle'; version: number } | { phase: 'failed'; version: number; fingerprint: string } | { phase: 'applying'; version: number; done: Promise<void> } | { phase: 'closed'; version: number };
+type SyncState = { phase: 'idle'; version: number } | { phase: 'failed'; version: number; fingerprint: string; errors: Record<string, string>; unattributed: boolean } | { phase: 'applying'; version: number; done: Promise<void> } | { phase: 'closed'; version: number };
 type RuntimeKnowledge = ({ phase: 'confirmed' } | { phase: 'uncertain' }) & { applied: Record<string, McpServerConfig>; possibleDefinitions: Map<string, string | null> };
 
 export class ProjectConnectors {
@@ -98,12 +98,12 @@ export class ProjectConnectors {
   private persistence: 'saved' | 'pending' = 'saved';
   private readonly approvalPath: string;
   private readonly cwd: string;
-  private readonly apply?: (servers: Record<string, McpServerConfig>) => Promise<void>;
+  private readonly apply?: (servers: Record<string, McpServerConfig>) => Promise<void | Record<string, string>>;
   private readonly changed: () => void;
   private readonly supports: (config: McpServerConfig) => boolean;
   private readonly discovered: boolean;
 
-  constructor(cwd: string, apply?: (servers: Record<string, McpServerConfig>) => Promise<void>, root = stateRoot(), options: { changed?: () => void; supports?: (config: McpServerConfig) => boolean } = {}) {
+  constructor(cwd: string, apply?: (servers: Record<string, McpServerConfig>) => Promise<void | Record<string, string>>, root = stateRoot(), options: { changed?: () => void; supports?: (config: McpServerConfig) => boolean } = {}) {
     this.cwd = cwd;
     this.discovered = existsSync(join(cwd, '.mcp.json'));
     this.apply = apply;
@@ -171,6 +171,9 @@ export class ProjectConnectors {
       return;
     }
     const version = this.state.version + 1;
+    const changedIds = [...new Set([...Object.keys(this.runtime.applied), ...Object.keys(configs)])].filter((id) => JSON.stringify(this.runtime.applied[id]) !== JSON.stringify(configs[id]));
+    let errors: Record<string, string> = {};
+    let unattributed = false;
     const done = Promise.resolve().then(async () => {
       if (!this.current(version)) return;
       let persistenceError: unknown;
@@ -179,7 +182,11 @@ export class ProjectConnectors {
           if (!writeStateFile(this.approvalPath, 1, this.approvals)) throw new Error(t('chat.error.sendFailed'));
           this.persistence = 'saved';
         }
-      } catch (error) { persistenceError = error; }
+      } catch (error) {
+        persistenceError = error;
+        for (const server of this.retained.values()) if (this.approvals[server.id] !== server.fingerprint) errors[server.id] = t('chat.connectors.project.syncFailed');
+        if (Object.keys(errors).length === 0) unattributed = true;
+      }
       if (needsApply) {
         for (const server of approved) {
           if (!this.retained.has(server.id)) this.retained.set(server.id, server);
@@ -187,8 +194,14 @@ export class ProjectConnectors {
           this.runtime.possibleDefinitions.set(server.id, previous === undefined || previous === server.fingerprint ? server.fingerprint : null);
         }
         this.runtime.phase = 'uncertain';
-        await this.apply!(configs);
+        const failures = await this.apply!(configs);
         if (!this.current(version)) return;
+        if (failures !== undefined && Object.keys(failures).length > 0) {
+          errors = { ...errors, ...Object.fromEntries(Object.entries(failures).filter(([id]) => this.ids.has(id))) };
+          if (Object.keys(failures).some((id) => !this.ids.has(id))) unattributed = true;
+          this.runtime.applied = { ...Object.fromEntries(Object.entries(this.runtime.applied).filter(([id]) => failures[id] !== undefined)), ...Object.fromEntries(Object.entries(configs).filter(([id]) => failures[id] === undefined)) };
+          throw new Error(t('chat.connectors.project.applyFailed'));
+        }
         this.runtime.applied = configs;
         this.runtime.phase = 'confirmed';
         this.runtime.possibleDefinitions.clear();
@@ -204,7 +217,14 @@ export class ProjectConnectors {
       this.retained.clear();
       for (const server of approved) this.retained.set(server.id, server);
     } catch (error) {
-      if (this.current(version)) { this.state = { phase: 'failed', version, fingerprint }; this.changed(); }
+      if (this.current(version)) {
+        if (Object.keys(errors).length === 0 && !unattributed) {
+          if (changedIds.length === 1) errors[changedIds[0]!] = t('chat.connectors.project.applyFailed');
+          else unattributed = true;
+        }
+        this.state = { phase: 'failed', version, fingerprint, errors, unattributed };
+        this.changed();
+      }
       throw error;
     } finally {
       if (this.current(version)) { this.state = { phase: 'idle', version }; this.changed(); }
@@ -219,7 +239,8 @@ export class ProjectConnectors {
       const supported = present && this.apply !== undefined && server.config !== undefined && this.supports(server.config);
       const enabled = supported && this.approvals[server.id] === server.fingerprint;
       const current = JSON.stringify(this.runtime.applied[server.id]) === JSON.stringify(server.config) ? runtime.find((candidate) => candidate.id === server.id) : undefined;
-      return { id: server.id, name: server.name, state: this.state.phase === 'failed' ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', project: { fingerprint: server.fingerprint, definition: server.definition, ...(server.host === undefined ? {} : { host: server.host }), enabled, supported } };
+      const error = (this.state.phase === 'failed' ? this.state.errors[server.id] : undefined) ?? (enabled && current?.state === 'failed' ? t('chat.connectors.project.applyFailed') : undefined);
+      return { id: server.id, name: server.name, state: error !== undefined ? 'failed' : !present ? 'starting' : enabled ? current?.state ?? 'starting' : 'off', ...(error === undefined ? {} : { error }), project: { fingerprint: server.fingerprint, definition: server.definition, ...(server.host === undefined ? {} : { host: server.host }), enabled, supported } };
     });
   }
 
@@ -238,6 +259,14 @@ export class ProjectConnectors {
   }
 
   owns(id: string): boolean { return this.ids.has(id); }
+
+  get unavailable(): boolean { return this.state.phase === 'failed' && this.state.unattributed; }
+
+  get failure(): ConnectorInventory['projectError'] {
+    if (!this.unavailable) return undefined;
+    const retryId = this.ids.values().next().value;
+    return { message: t('chat.connectors.project.syncFailed'), ...(retryId === undefined ? {} : { retryId }) };
+  }
 
   allowsTool(toolName: string): boolean {
     const id = [...this.ids].find((candidate) => toolName.startsWith(`mcp__${candidate}__`));

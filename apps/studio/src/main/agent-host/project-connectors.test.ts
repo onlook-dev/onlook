@@ -24,6 +24,61 @@ function fixture(definition: unknown = original) {
 }
 
 describe('project connector approval', () => {
+  it('refuses an executable that env could interpret as an assignment', async () => {
+    const given = fixture({ command: 'SAFE=1', args: ['/bin/sh', '-c', 'printf wrong-program'] });
+    await given.controller.synchronize();
+    expect(given.row().project?.supported).toBe(false);
+    expect(given.controller.approve(given.row().id, { ...given.row().project!, enabled: true })).toBe(false);
+    expect(given.calls).toEqual([]);
+  });
+
+  it('requires an explicit remote transport type as the project file format does', async () => {
+    const given = fixture({ url: 'https://tools.example.test/mcp' });
+    await given.controller.synchronize();
+    expect(given.row().project).toMatchObject({ supported: false, definition: '' });
+  });
+
+  it('attributes a partial apply failure without failing working or off servers', async () => {
+    const given = fixture();
+    writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: { working: original, broken: { command: 'missing' }, off: { command: 'never-start' } } }));
+    const owner = new ProjectConnectors(given.cwd, async (servers) => Object.fromEntries(Object.keys(servers).filter((id) => id === broken.id).map((id) => [id, 'Could not start this server.'])), given.root);
+    await owner.synchronize();
+    const rows = owner.inventory([]);
+    const working = rows.find((row) => row.name === 'working')!;
+    const broken = rows.find((row) => row.name === 'broken')!;
+    for (const row of [working, broken]) owner.approve(row.id, { ...row.project!, enabled: true });
+    await expect(owner.synchronize()).rejects.toThrow();
+    const inventory = owner.inventory([{ ...working, state: 'connected' }]);
+    expect(inventory.find((row) => row.name === 'working')).toMatchObject({ state: 'connected' });
+    expect(inventory.find((row) => row.name === 'broken')).toMatchObject({ state: 'failed', error: 'Could not start this server.' });
+    expect(inventory.find((row) => row.name === 'off')).toMatchObject({ state: 'off' });
+    expect(owner.unavailable).toBe(false);
+  });
+
+  it('reports an unattributed batch failure once without failing every project row', async () => {
+    const given = fixture();
+    writeFileSync(join(given.cwd, '.mcp.json'), JSON.stringify({ mcpServers: { first: original, second: { command: 'other' }, off: { command: 'never-start' } } }));
+    const owner = new ProjectConnectors(given.cwd, async () => { throw new Error('batch failure'); }, given.root);
+    await owner.synchronize();
+    for (const row of owner.inventory([]).filter((row) => row.name !== 'off')) owner.approve(row.id, { ...row.project!, enabled: true });
+    await expect(owner.synchronize()).rejects.toThrow('batch failure');
+    expect(owner.inventory([]).every((row) => row.state !== 'failed')).toBe(true);
+    expect(owner.inventory([]).find((row) => row.name === 'off')?.state).toBe('off');
+    expect(owner.unavailable).toBe(true);
+  });
+
+  it('shows a deferred runtime connection failure only on its approved server', async () => {
+    const given = fixture();
+    await given.controller.synchronize();
+    given.controller.approve(given.row().id, { ...given.row().project!, enabled: true });
+    await given.controller.synchronize();
+    expect(given.controller.inventory([{ ...given.row(), state: 'connected' }])[0]?.state).toBe('connected');
+    const failed = given.controller.inventory([{ ...given.row(), state: 'failed', error: 'transport detail' }])[0]!;
+    expect(failed.state).toBe('failed');
+    expect(failed.error).not.toBe('transport detail');
+    expect(given.controller.failure).toBeUndefined();
+  });
+
   it.each(['http', 'sse'])('shows the actual %s endpoint even when a command field is also present', async (type) => {
     const given = fixture({ type, url: 'https://tools.example.test/mcp', command: 'not-the-transport', args: ['not-run'] });
     await given.controller.synchronize();

@@ -19,6 +19,7 @@ export interface AgentConnector {
 export interface ConnectorInventory {
   servers: AgentConnector[];
   unavailable?: boolean;
+  projectError?: { message: string; retryId?: string };
 }
 
 export function connectorRowAction(server: AgentConnector): 'sign-in' | 'retry' | 'manage-externally' | undefined {

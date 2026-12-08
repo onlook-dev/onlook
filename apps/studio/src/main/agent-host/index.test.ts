@@ -1694,7 +1694,8 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
     const cwd = registeredWorkspace();
     const map = new SessionMap();
     const shutdown = Promise.withResolvers<void>();
-    const before = fakeSession(cwd, 'appserver', { onClose: () => shutdown.promise });
+    const closing = Promise.withResolvers<void>();
+    const before = fakeSession(cwd, 'appserver', { onClose: () => { closing.resolve(); return shutdown.promise; } });
     before.session.needsConnectorRestart = async () => true;
     map.set(before.session);
     const host = new RestartHost(false, map);
@@ -1704,7 +1705,7 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
     host.onStart = () => { map.set(after.session); };
     const first = host.command({ type: 'prompt', text: 'one' }, cwd);
     const second = host.command({ type: 'prompt', text: 'two' }, cwd);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await closing.promise;
     expect(host.starts).toEqual([]);
     expect(before.prompts).toEqual([]);
     shutdown.resolve();
@@ -1714,18 +1715,33 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
     expect([...after.prompts].sort()).toEqual(['one', 'two']);
   });
 
+  test('a failed connector restart check never costs the queued message', async () => {
+    process.env['STUDIO_AGENT_PROBE'] = 'ok';
+    const cwd = registeredWorkspace();
+    const map = new SessionMap();
+    const current = fakeSession(cwd, 'appserver');
+    current.session.needsConnectorRestart = async () => { throw new Error('connector synchronization failed'); };
+    map.set(current.session);
+    const host = new RestartHost(false, map);
+    await host.probe();
+    expect(await host.command({ type: 'prompt', text: 'keep this message' }, cwd)).toEqual({ accepted: true });
+    expect(current.prompts).toEqual(['keep this message']);
+    expect(host.starts).toEqual([]);
+  });
+
   test('a superseded connector configuration check cannot mark its replacement stale', async () => {
     process.env['STUDIO_AGENT_PROBE'] = 'ok';
     const cwd = registeredWorkspace();
     const map = new SessionMap();
     const pending = Promise.withResolvers<boolean>();
+    const checking = Promise.withResolvers<void>();
     const before = fakeSession(cwd, 'appserver');
-    before.session.needsConnectorRestart = () => pending.promise;
+    before.session.needsConnectorRestart = () => { checking.resolve(); return pending.promise; };
     map.set(before.session);
     const host = new RestartHost(false, map);
     await host.probe();
     const prompt = host.command({ type: 'prompt', text: 'one' }, cwd);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await checking.promise;
     const after = fakeSession(cwd, 'appserver');
     map.set(after.session);
     pending.resolve(true);

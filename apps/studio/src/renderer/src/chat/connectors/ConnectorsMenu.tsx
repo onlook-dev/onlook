@@ -114,6 +114,10 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
           </Fragment>;
         })}
         <div style={{ margin: '10px var(--spacing-2)', height: 1, background: 'var(--color-overlay-pressed)' }} />
+        {inventory?.projectError !== undefined && <div style={{ ...DETAIL_TEXT, padding: 'var(--spacing-2)', color: GRAY }}>
+          <div role="status" data-testid="chat-project-sync-error">{inventory.projectError.message}</div>
+          {inventory.projectError.retryId !== undefined && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} onClick={() => onAct(inventory.projectError!.retryId!)}>{t('chat.error.retry')}</button>}
+        </div>}
         {inventory?.unavailable ? <div role="status" style={{ ...DETAIL_TEXT, padding: 'var(--spacing-2)', color: GRAY }}>{t('chat.connectors.unavailable')}</div> : (
           <Item as="div" {...(others.length > 0 ? { role: 'menuitem', tabIndex: -1, onClick: toggle, className: 'composer-menu-item', 'aria-expanded': expanded } : {})} label={<span ref={labelRef} data-testid="chat-connectors-other-label" style={{ ...NAME, ...(expanded ? { color: `var(--menu-detail-color, ${GRAY})` } : {}) }}>{t('chat.connectors.menu.other')}</span>} endContent={loading ? <span aria-label={t('chat.connectors.menu.loading')} data-testid="chat-connectors-loading"><Spinner size="sm" shade="subtle" /></span> : <span style={{ ...DETAIL_TEXT, display: 'flex', alignItems: 'center', gap: 2, color: `var(--menu-detail-color, ${GRAY})` }}>
             <span ref={summaryRef} aria-hidden={expanded || undefined} style={{ display: 'flex', alignItems: 'center', gap: 2, visibility: expanded ? 'hidden' : undefined }}><Fading data-testid="chat-connectors-hint" style={{ maxWidth: hintMax }}>{hint}</Fading>{more !== undefined && <span data-testid="chat-connectors-more" style={{ whiteSpace: 'nowrap', marginInlineStart: 2 }}>{more}</span>}</span>
@@ -145,6 +149,7 @@ export function ConnectorsMenu({ agent, inventory, recentIds, onAdd, onAct, onDi
             <strong data-testid="chat-project-connector-host" dir="ltr">{server.project.host}</strong>
           </div>}
           {server.project.definition !== '' && <div role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={{ ...DETAIL_TEXT, fontFamily: 'var(--font-family-code)' }}>{server.project.definition}</div>}
+          {server.state === 'failed' && server.error && <span role="status" style={{ ...DETAIL_TEXT, color: GRAY }}>{server.error}</span>}
           {server.project.supported && !server.project.enabled && <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.approval')}</span>}
           {server.project.supported ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: server.project!.fingerprint, enabled: !server.project!.enabled })}>{t(server.project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button> : <span style={{ ...DETAIL_TEXT, color: GRAY }}>{t('chat.connectors.project.unsupported')}</span>}
         </div>}<Handoff server={server} /></Fragment>;

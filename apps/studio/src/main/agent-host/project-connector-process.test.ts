@@ -1,8 +1,37 @@
 import { expect, it, spyOn } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { isolateProjectStdio } from './project-connector-process.js';
 import * as platform from '../env/platform.js';
 import * as executable from '../env/executable.js';
+
+it('runs the built stdio wrapper with literal assignment arguments and refuses assignment commands', () => {
+  const config = isolateProjectStdio({ command: process.execPath, args: ['-p', 'JSON.stringify(process.argv.slice(1))', 'SAFE=1', '/bin/sh', '-c', 'printf wrong-program'] });
+  if (!('command' in config)) throw new Error('Expected stdio');
+  const result = spawnSync(config.command, config.args, { encoding: 'utf8' });
+  expect(result.status).toBe(0);
+  expect(JSON.parse(result.stdout.toString())).toEqual(['SAFE=1', '/bin/sh', '-c', 'printf wrong-program']);
+  expect(() => isolateProjectStdio({ command: 'SAFE=1', args: ['/bin/sh', '-c', 'printf wrong-program'] })).toThrow();
+});
+
+it('runs the Windows launcher shape without shell assignment parsing', async () => {
+  const node = spawnSync('node', ['-p', 'process.execPath'], { encoding: 'utf8' }).stdout.trim();
+  const host = spyOn(platform, 'hostPlatform').mockReturnValue('win32');
+  const find = spyOn(executable, 'hostExecutable').mockReturnValue(node);
+  try {
+    const config = isolateProjectStdio({ command: node, args: ['-p', 'JSON.stringify(process.argv.slice(1))', 'SAFE=1', '&', 'echo wrong-program'] });
+    if (!('command' in config)) throw new Error('Expected stdio');
+    const child = spawn(config.command, config.args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const output: Buffer[] = [];
+    const errors: Buffer[] = [];
+    child.stdout.on('data', (chunk: Buffer) => output.push(chunk));
+    child.stderr.on('data', (chunk: Buffer) => errors.push(chunk));
+    const exit = new Promise<number | null>((resolve, reject) => { child.on('close', resolve); child.on('error', reject); });
+    expect(await exit).toBe(0);
+    expect(Buffer.concat(errors).toString()).toBe('');
+    expect(JSON.parse(Buffer.concat(output).toString())).toEqual(['SAFE=1', '&', 'echo wrong-program']);
+    expect(() => isolateProjectStdio({ command: 'SAFE=1', args: [process.execPath, '-p', '"wrong-program"'] })).toThrow();
+  } finally { find.mockRestore(); host.mockRestore(); }
+});
 
 it('builds project stdio environment without forwarding app secrets or expanding arguments', async () => {
   const previous = process.env['PROJECT_CONNECTOR_TEST_SECRET'];
