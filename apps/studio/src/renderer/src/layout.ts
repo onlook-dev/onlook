@@ -21,6 +21,7 @@ export const REGION = {
   code: 440,
   // Height only; the band's parent already spans the visible canvas (ONL-2563).
   modeBand: 56,
+  canvasToolbar: 64,
   /** What the switch RESERVES at the centre of the band; it is content-sized, so
    * labels longer than "Design" / "Interact" outgrow this — re-derive when
    * translations land. */

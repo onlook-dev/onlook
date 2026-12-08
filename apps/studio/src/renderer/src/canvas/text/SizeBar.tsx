@@ -6,12 +6,12 @@ import { CANVAS_TEXT_SIZES, isCanvasTextSize, type CanvasTextSize } from '@studi
 
 import { t, type StringKey } from '@studio/i18n';
 import { SURFACE as BLURRED_SURFACE } from '../../panels/rowGeometry.js';
-import { inlineAnchorPoint } from '../inlinePlacement.js';
-import { safeScale } from '../frame/geometry.js';
+import { usePanelCover } from '../panelCover.js';
 import { boundingBox } from '../snapping.js';
 import { useCanvasStore } from '../store.js';
 import { textSizeBar } from './actions.js';
 import { LAYER } from '../../overlay/layers.js';
+import { textSizeBarPosition } from './sizeBarPosition.js';
 
 const CANVAS_INERT = 'nodrag nopan nowheel';
 
@@ -23,6 +23,10 @@ const SURFACE = {
   borderRadius: 'var(--radius-container)',
   boxShadow: 'var(--shadow-med)',
   padding: 'var(--spacing-1)',
+  maxWidth: 'inherit',
+  maxHeight: 'inherit',
+  boxSizing: 'border-box',
+  overflow: 'auto',
 } as const;
 
 const SIZE_LABELS: Readonly<Record<CanvasTextSize, StringKey>> = {
@@ -82,16 +86,16 @@ export function TextSizeBarSurface({
   );
 }
 
-/** On top of the inline bubble's gap: the bar sits taller over the text and read as touching it. */
-const SIZE_BAR_EXTRA_GAP = 6;
-
 /** Above a text-only selection, and nowhere else: a size has no answer for a frame or a picture (ONL-2486). */
 export function TextSizeBar(): React.JSX.Element | null {
   const ids = useCanvasStore(useShallow((state) => textSizeBar(state).ids));
   const size = useCanvasStore((state) => textSizeBar(state).size);
   const nodes = useCanvasStore((state) => state.nodes);
   const setSelectedTextSize = useCanvasStore((state) => state.setSelectedTextSize);
-  const zoom = useFlowStore((state) => state.transform[2]);
+  const transform = useFlowStore((state) => state.transform);
+  const width = useFlowStore((state) => state.width);
+  const height = useFlowStore((state) => state.height);
+  const cover = usePanelCover();
 
   const box = useMemo(() => {
     const held = new Set(ids);
@@ -112,8 +116,6 @@ export function TextSizeBar(): React.JSX.Element | null {
   }, [ids, nodes]);
 
   if (box === null) return null;
-  const scale = safeScale(zoom);
-  const point = inlineAnchorPoint(box, 'above', zoom);
   // Canvas content, never the top layer: the toolbar and the Right Rail paint over it as they do over a node (ONL-2521).
   return (
     <ViewportPortal>
@@ -122,11 +124,8 @@ export function TextSizeBar(): React.JSX.Element | null {
         className={CANVAS_INERT}
         style={{
           position: 'absolute',
-          left: point.left,
-          top: point.top - SIZE_BAR_EXTRA_GAP / scale,
+          ...textSizeBarPosition(box, { x: transform[0], y: transform[1], zoom: transform[2] }, { width, height }, cover),
           zIndex: LAYER.canvasOverlay,
-          transform: `scale(${String(1 / scale)}) translate(-50%, -100%)`,
-          transformOrigin: '0 0',
         }}
       >
         <TextSizeBarSurface size={size} onPick={setSelectedTextSize} />
