@@ -1,9 +1,20 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CanvasToolbar } from './CanvasToolbar.js';
+import { CANVAS_TOOLBAR, REGION } from '../layout.js';
 
 const markup = (hasSectionTool: boolean): string =>
   renderToStaticMarkup(<CanvasToolbar hasSectionTool={hasSectionTool} />);
+
+it('reserves the same height and bottom offset that the toolbar draws', () => {
+  const toolbar = markup(true);
+  const border = toolbar.match(/border:([\d.]+)px solid/)?.[1];
+  const padding = toolbar.match(/;padding:([\d.]+)px/)?.[1];
+  const controlHeights = [...toolbar.matchAll(/<button[^>]*style="[^"]*height:([\d.]+)px/g)].map(match => Number(match[1]));
+  expect(controlHeights.length).toBeGreaterThan(0);
+  expect(Math.max(...controlHeights)).toBe(CANVAS_TOOLBAR.controlHeight);
+  expect(REGION.canvasToolbar).toBe(Math.max(...controlHeights) + 2 * (Number(padding) + Math.ceil(Number(border))) + CANVAS_TOOLBAR.bottom);
+});
 
 it('keeps the floating toolbar legible without filtering the live Canvas', () => {
   const toolbar = markup(false);
