@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { foldSessionState } from '@studio/events';
+import { foldSessionState, selectedModel } from '@studio/events';
 import type { StudioEvent } from '@studio/events';
 import type { AgentSessionOptions } from '../../apps/studio/src/main/agent-host/session.js';
 import { liveClaudeEnv } from '../apparatus/src/live-claude-env.js';
@@ -108,7 +108,7 @@ async function drive(options: {
     events,
     lastAssistantText: texts.at(-1)?.kind === 'assistant-text' ? (texts.at(-1) as { text: string }).text : '',
     sdkSessionId: started?.type === 'session.started' ? started.sdkSessionId : undefined,
-    model: started?.type === 'session.started' ? started.model : undefined,
+    model: selectedModel(state.modelSelection),
   };
 }
 

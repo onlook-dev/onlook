@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { StudioEvent } from '@studio/events';
+import { foldSessionState, type StudioEvent } from '@studio/events';
 import { replayedQuery } from './replayed-stream.js';
 import { AgentSession } from './session.js';
 import { join } from 'node:path';
@@ -14,22 +14,74 @@ const LIVE = 'answered by this run';
 
 const sessions: AgentSession[] = [];
 
+it('keeps Onlook Opus selected over the account Sonnet default through the first replayed turn', async () => {
+  const model = 'claude-opus-4-6';
+  const providerDefault = 'claude-sonnet-5';
+  const requested: (string | undefined)[] = [];
+  const discovered = Promise.withResolvers<void>();
+  const ended = Promise.withResolvers<void>();
+  const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request): Promise<Response> {
+    const { method, input } = await request.json() as { method: string; input: { model?: string } };
+    if (method !== 'supportedModels') return Response.json({});
+    requested.push(input.model);
+    return Response.json([
+      { value: 'default', resolvedModel: providerDefault, displayName: 'Default', description: 'Provider default' },
+      { value: 'sonnet', resolvedModel: providerDefault, displayName: 'Sonnet', description: 'Sonnet' },
+      { value: 'opus', resolvedModel: model, displayName: 'Opus', description: 'Opus' },
+    ]);
+  } });
+  const path = join(makeStateRoot({ name: 'replayed-model-default' }), 'turn.jsonl');
+  writeFileSync(path, [
+    { type: 'replay.controls', url: `http://127.0.0.1:${server.port}` },
+    { type: 'system', subtype: 'init', session_id: 'model-default-turn', model, cwd: '/replay', tools: [] },
+    { type: 'result', subtype: 'success', is_error: false, result: 'Done', usage: { input_tokens: 0, output_tokens: 0 }, duration_ms: 0, duration_api_ms: 0, num_turns: 1 },
+  ].map(row => JSON.stringify(row)).join('\n'));
+  const events: StudioEvent[] = [];
+  const session = new AgentSession({ cwd: '/replay', query: replayedQuery(path), onState: () => undefined, onConnection: () => undefined, onEvent: event => {
+    events.push(event);
+    if (event.type === 'session.settings' && event.models?.length) discovered.resolve();
+    if (event.type === 'turn.ended') ended.resolve();
+  } });
+  sessions.push(session);
+  try {
+    session.open();
+    await discovered.promise;
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'default', resolved: model });
+    expect(session.prompt('Describe the layout')).toBe(true);
+    await ended.promise;
+    expect(events).toContainEqual(expect.objectContaining({ type: 'session.started', modelSelection: { kind: 'default', resolved: model } }));
+    expect(foldSessionState(events).modelSelection).toEqual({ kind: 'default', resolved: model });
+    expect(requested).toEqual(['opus']);
+  } finally {
+    await session.close();
+    await server.stop(true);
+  }
+});
+
 it('replayed connector controls use only a loopback fixture and preserve the SDK control contract', async () => {
   const calls: string[] = [];
+  const requested: (string | undefined)[] = [];
+  const models = [{ value: 'default', resolvedModel: 'claude-sonnet-5', displayName: 'Default', description: 'Provider default' }];
   const server = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request): Promise<Response> {
-    const { method, input } = await request.json() as { method: string; input: { name?: string } };
+    const { method, input } = await request.json() as { method: string; input: { name?: string; model?: string } };
     calls.push(method);
+    if (method === 'supportedModels') {
+      requested.push(input.model);
+      return Response.json(models);
+    }
     return Response.json(method === 'mcpAuthenticate' ? { authUrl: `http://127.0.0.1:${server.port}/authorize/${input.name}`, requiresUserAction: true } : method === 'mcpServerStatus' ? [{ name: 'mobbin', status: 'needs-auth' }] : {});
   } });
   const path = join(makeStateRoot({ name: 'replayed-controls' }), 'controls.jsonl');
   writeFileSync(path, `${JSON.stringify({ type: 'replay.controls', url: `http://127.0.0.1:${server.port}` })}\n`);
   async function* silent(): AsyncGenerator<never> { yield* []; }
   try {
-    const replay = replayedQuery(path)({ prompt: silent() }) as ReturnType<ReturnType<typeof replayedQuery>> & { mcpAuthenticate(name: string): Promise<{ requiresUserAction: boolean }> };
+    const replay = replayedQuery(path)({ prompt: silent(), options: { model: 'default' } }) as ReturnType<ReturnType<typeof replayedQuery>> & { mcpAuthenticate(name: string): Promise<{ requiresUserAction: boolean }> };
     expect(await replay.mcpServerStatus()).toEqual([{ name: 'mobbin', status: 'needs-auth' }]);
     await replay.reloadPlugins();
     expect(await replay.mcpAuthenticate('mobbin')).toMatchObject({ requiresUserAction: true });
-    expect(calls).toEqual(['mcpServerStatus', 'reloadPlugins', 'mcpAuthenticate']);
+    expect(await replay.supportedModels()).toEqual(models);
+    expect(requested).toEqual(['default']);
+    expect(calls).toEqual(['mcpServerStatus', 'reloadPlugins', 'mcpAuthenticate', 'supportedModels']);
     writeFileSync(path, JSON.stringify({ type: 'replay.controls', url: 'https://provider.test' }));
     expect(() => replayedQuery(path)({ prompt: silent() })).toThrow('loopback');
   } finally { await server.stop(true); }
