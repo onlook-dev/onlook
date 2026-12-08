@@ -24,6 +24,7 @@ const bashCandidates = [
 const bash = bashCandidates.find((path) => spawnSync(path, ['--version'], { encoding: 'utf8', timeout: 5_000 }).stdout?.includes('GNU bash'));
 const programs = ['git', 'gh', 'pnpm', 'npm', 'yarn', 'bun', 'bash', 'sh', 'cmd', 'powershell', 'pwsh', 'wsl', 'env', 'command', 'timeout'];
 const windowsPowershellSupportedTimeout = 60_000;
+const pipelineModes = ['ignore-stdin', 'empty-stdin', 'output-line', 'windows-env', 'module-path', 'format-warmup', 'threadpool'] as const;
 
 let folder: string;
 
@@ -34,6 +35,8 @@ import { basename } from 'node:path';
 const args = process.argv.slice(2);
 const program = args[0]?.startsWith('--program=') ? args.shift().slice(10) : basename(process.execPath);
 appendFileSync(process.env.ARGV_OUTPUT, JSON.stringify({ program, args }) + '\\n');
+if (process.env.ARGV_TIMING_TRACE) appendFileSync(process.env.ARGV_OUTPUT + '.timing', args[0] + ' ' + Date.now() + '\\n');
+if (process.env.ARGV_TIMING_OUTPUT && args[0] === 'status') console.log('fixture pipeline input');
 process.exitCode = args.includes('--exit-one') ? 1 : 0;
 `,
   } });
@@ -177,23 +180,37 @@ function delivered(shell: Shell, executable: string, group: { id: string; kind: 
   const timing = shell === 'powershell' && group.kind === 'supported';
   const startTimer = '$argvTimer = [System.Diagnostics.Stopwatch]::StartNew(); ';
   const stopTimer = (name: string): string => `$argvTimer.Stop(); [Console]::WriteLine('ARGV_TIMING shell=${group.id} fixture=${variant} ${name} ms=' + $argvTimer.Elapsed.TotalMilliseconds.ToString([Globalization.CultureInfo]::InvariantCulture)); `;
+  const bootstrap = variant === 'module-path' ? '$env:PSModulePath = "$PSHOME\\Modules"\n'
+    : variant === 'format-warmup' ? `${startTimer}$null = 'fixture pipeline input' | Out-String -Stream; ${stopTimer('phase=format-warmup')}\n`
+    : variant === 'threadpool' ? '$null = [System.Threading.ThreadPool]::SetMinThreads(32, 32)\n' : '';
   writeFileSync(script, shell === 'powershell'
-    ? `\ufeff$env:PATH = '${join(folder, 'bin')}'\n$env:PATHEXT = '.EXE;.CMD;.BAT'\n` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `${timing ? startTimer : ''}$resolved = @(Get-Command ${program} -ErrorAction Stop)[0]; ${timing ? stopTimer(`lookup=${program}`) : ''}if ($resolved.CommandType -ne 'Application' -or $resolved.Path -ine '${join(folder, 'bin', `${program}.exe`)}') { [Console]::Error.WriteLine('fixture resolution: ${program} -> ' + $resolved.CommandType + ' ' + $resolved.Path); exit 90 }`).join('\n') + '\n' + commands.map((command, index) => {
+    ? `\ufeff$env:PATH = '${join(folder, 'bin')}'\n$env:PATHEXT = '.EXE;.CMD;.BAT'\n${bootstrap}` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `${timing ? startTimer : ''}$resolved = @(Get-Command ${program} -ErrorAction Stop)[0]; ${timing ? stopTimer(`lookup=${program}`) : ''}if ($resolved.CommandType -ne 'Application' -or $resolved.Path -ine '${join(folder, 'bin', `${program}.exe`)}') { [Console]::Error.WriteLine('fixture resolution: ${program} -> ' + $resolved.CommandType + ' ' + $resolved.Path); exit 90 }`).join('\n') + '\n' + commands.map((command, index) => {
       const invoke = group.kind === 'supported' && variant !== 'bun-scriptblock'
         ? `\n${command}\n`
         : `$command = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(command, 'utf8').toString('base64')}')); & ([scriptblock]::Create($command))`;
-      return `$env:ARGV_OUTPUT = '${outputs[index]}'; ${timing ? startTimer : ''}try { ${invoke} } catch { [System.IO.File]::WriteAllText('${outputs[index]}.error', $_.Exception.ToString()) }${timing ? ` finally { ${stopTimer(`case=${index}`)} }` : ''}`;
+      const trace = timing && command === 'git status | git diff';
+      const before = trace ? "$env:ARGV_TIMING_TRACE = '1'; [Console]::WriteLine('ARGV_TIMING pipeline-start=' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); " : '';
+      const after = trace ? "[Console]::WriteLine('ARGV_TIMING pipeline-end=' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()); $env:ARGV_TIMING_TRACE = $null; " : '';
+      return `$env:ARGV_OUTPUT = '${outputs[index]}'; ${before}${timing ? startTimer : ''}try { ${invoke} } catch { [System.IO.File]::WriteAllText('${outputs[index]}.error', $_.Exception.ToString()) }${timing ? ` finally { ${stopTimer(`case=${index}`)}${after} }` : ''}`;
     }).join('\n')
     : `export PATH=${quote(bashPath(join(folder, 'bin')))}\nhash -r\n` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `case "$(type -P ${program})" in "$PATH/"*) ;; *) exit 90 ;; esac`).join('\n') + '\n' + commands.map((command, index) => `export ARGV_OUTPUT=${quote(outputs[index]!)}\n${command}\n`).join('\n'));
   const systemRoot = process.env['SystemRoot'];
+  const windowsEnv = Object.fromEntries(['USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'ALLUSERSPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'TMP'].flatMap((key) => {
+    const value = process.env[key];
+    return value === undefined ? [] : [[key, value]];
+  }));
   const startedAt = performance.now();
   const result = spawnSync(executable, shell === 'powershell'
     ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script]
     : ['--noprofile', '--norc', script], {
     cwd: folder,
     encoding: 'utf8',
+    ...(variant === 'ignore-stdin' ? { stdio: ['ignore', 'pipe', 'pipe'] as const } : {}),
+    ...(variant === 'empty-stdin' ? { input: '' } : {}),
     timeout: group.id === 'windows-powershell' && group.kind === 'supported' ? windowsPowershellSupportedTimeout - 1_000 : 29_000,
     env: {
+      ...(variant === 'windows-env' ? windowsEnv : {}),
+      ...(variant === 'output-line' ? { ARGV_TIMING_OUTPUT: '1' } : {}),
       PATH: join(folder, 'bin'),
       PATHEXT: '.EXE;.CMD;.BAT',
       ...(systemRoot === undefined ? {} : { SystemRoot: systemRoot, WINDIR: systemRoot, ComSpec: join(systemRoot, 'System32', 'cmd.exe') }),
@@ -207,6 +224,9 @@ function delivered(shell: Shell, executable: string, group: { id: string; kind: 
       const command = index === undefined ? undefined : commands[Number(index)]?.replaceAll(new RegExp(folder.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu'), '<fixture>');
       console.info(command === undefined ? line : `${line} command=${JSON.stringify(command)}`);
     });
+    const pipeline = outputs[commands.indexOf('git status | git diff')];
+    const trace = pipeline === undefined ? undefined : readOptional(`${pipeline}.timing`);
+    if (trace !== undefined) console.info(`ARGV_TIMING fixture=${variant} child=${JSON.stringify(trace.trim())}`);
   }
   expect({ shell, error: result.error?.message, signal: result.signal }).toEqual({ shell, error: undefined, signal: null });
   if (result.status === 90) throw new Error(`${shell} fixture resolution audit failed: ${result.stderr}`);
@@ -229,8 +249,7 @@ describe('real Windows shell argv differential', () => {
       expect({ error: result.error?.message, status: result.status, stderr: result.stderr }).toEqual({ error: undefined, status: 0, stderr: '' });
       expect(result.stdout.trim()).toMatch(version);
     });
-    function checkSupported(fixtureFolder: string, variant: string): void {
-      const commands = supported(shell, fixtureFolder);
+    function checkSupported(fixtureFolder: string, variant: string, commands = supported(shell, fixtureFolder)): void {
       const observations = delivered(shell, executable!, { id, kind: 'supported' }, commands, fixtureFolder, variant);
       commands.forEach((command, index) => {
         const parsed = windowsCommandTokens(command, shell);
@@ -254,15 +273,11 @@ describe('real Windows shell argv differential', () => {
       checkSupported(folder, 'bun');
     }, id === 'windows-powershell' ? windowsPowershellSupportedTimeout : 30_000);
     if (id === 'windows-powershell') {
-      test.skipIf(executable === undefined)(`${name} compares a small argv fixture`, () => {
-        checkSupported(makeArgvFixture('small'), 'small');
-      }, windowsPowershellSupportedTimeout);
-      test.skipIf(executable === undefined)(`${name} compares a padded argv fixture`, () => {
-        checkSupported(makeArgvFixture('padded', statSync(join(folder, 'echo.exe')).size), 'padded');
-      }, windowsPowershellSupportedTimeout);
-      test.skipIf(executable === undefined)(`${name} compares per-command script blocks`, () => {
-        checkSupported(folder, 'bun-scriptblock');
-      }, windowsPowershellSupportedTimeout);
+      for (const mode of pipelineModes) {
+        test.skipIf(executable === undefined)(`${name} times native pipeline with ${mode}`, () => {
+          checkSupported(folder, mode, ['git status | git diff']);
+        }, windowsPowershellSupportedTimeout);
+      }
     }
     test.skipIf(executable === undefined)(`${name} cannot hide destructive argv behind a routine classification`, () => {
       const commands = adversarial();
