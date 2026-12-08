@@ -11,6 +11,7 @@ type Shell = WindowsShellCommand['shell'];
 type Delivered = { program: string; args: string[] };
 
 const windows = process.platform === 'win32';
+const bashPath = (path: string): string => path.replaceAll('\\', '/').replace(/^([A-Za-z]):/u, (_match, drive: string) => `/${drive.toLowerCase()}`);
 const powershell = windows ? Bun.which('pwsh.exe') : undefined;
 const bashCandidates = [
   windows ? join(process.env['ProgramFiles'] ?? 'C:\\Program Files', 'Git', 'bin', 'bash.exe') : undefined,
@@ -41,7 +42,7 @@ process.exitCode = args.includes('--exit-one') ? 1 : 0;
     if (!windows) linkSync(binary, join(folder, 'bin', program));
     for (const extension of ['cmd', 'bat']) {
       writeFileSync(join(folder, 'bin', `${program}.${extension}`), windows
-        ? `@"%~dp0..\\echo.exe" --program=${program}.${extension} %*\r\n`
+        ? `:; exec '${bashPath(binary)}' --program=${program}.${extension} "$@"\n@"%~dp0..\\echo.exe" --program=${program}.${extension} %*\r\n`
         : `#!/bin/sh\nexec '${binary}' --program=${program}.${extension} "$@"\n`, { mode: 0o755 });
     }
   }
@@ -119,8 +120,8 @@ function delivered(shell: Shell, executable: string, group: string, commands: re
   const outputs = commands.map((_command, index) => join(folder, `${shell}-${group}-${index}.jsonl`));
   const script = join(folder, shell === 'powershell' ? 'cases.ps1' : 'cases.sh');
   writeFileSync(script, shell === 'powershell'
-    ? '\ufeff' + commands.map((command, index) => `$env:ARGV_OUTPUT = '${outputs[index]}'; try { ${command}\n } catch { }`).join('\n')
-    : commands.map((command, index) => `export ARGV_OUTPUT=${quote(outputs[index]!)}\n${command}\n`).join('\n'));
+    ? '\ufeff' + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `if ((Get-Command ${program} -CommandType Application).Source -ine '${join(folder, 'bin', `${program}.exe`)}') { exit 90 }`).join('\n') + '\n' + commands.map((command, index) => `$env:ARGV_OUTPUT = '${outputs[index]}'; try { ${command}\n } catch { }`).join('\n')
+    : `export PATH=${quote(bashPath(join(folder, 'bin')))}\nhash -r\n` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `case "$(type -P ${program})" in "$PATH/"*) ;; *) exit 90 ;; esac`).join('\n') + '\n' + commands.map((command, index) => `export ARGV_OUTPUT=${quote(outputs[index]!)}\n${command}\n`).join('\n'));
   const systemRoot = process.env['SystemRoot'];
   const result = spawnSync(executable, shell === 'powershell'
     ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script]
@@ -136,6 +137,7 @@ function delivered(shell: Shell, executable: string, group: string, commands: re
     },
   });
   expect({ shell, error: result.error?.message, signal: result.signal }).toEqual({ shell, error: undefined, signal: null });
+  expect({ shell, fixtureResolution: result.status !== 90 }).toEqual({ shell, fixtureResolution: true });
   if (group === 'supported') expect({ shell, status: result.status, stderr: result.stderr }).toEqual({ shell, status: 0, stderr: '' });
   return outputs.map((output) => {
     try {
