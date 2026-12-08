@@ -19,6 +19,7 @@ import {
   failedOnService,
   foldSessionState,
   DEFAULT_DEV_PORT,
+  PROVIDER_DEFAULT_MODEL,
   IPC_EMIT,
   IPC_INVOKE,
   frameLinkMarkdown,
@@ -297,7 +298,7 @@ function probeIsInvited(): boolean {
 /** A stored `'default'` is no choice: older builds persisted it as a model. */
 export function startModel(requested: string | undefined, stored: string | undefined): string | undefined {
   const model = requested ?? stored;
-  return model === 'default' ? undefined : model;
+  return model === PROVIDER_DEFAULT_MODEL ? undefined : model;
 }
 
 export class AgentHost {

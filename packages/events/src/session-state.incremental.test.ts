@@ -149,12 +149,12 @@ it('preserves transcript arrays and placement when only session metadata changes
   const projection = createSessionProjection();
   const events = recording();
   const first = projection.append(events.slice(0, 56));
-  const next = projection.append([{ type: 'session.settings', model: 'model', sessionId: 'session', eventId: 'settings', seq: 57, ts: 1000 }]);
+  const next = projection.append([{ type: 'session.settings', modelSelection: { kind: 'picked', model: 'model' }, sessionId: 'session', eventId: 'settings', seq: 57, ts: 1000 }]);
   expect(next.items).toBe(first.items);
   expect(transcriptStructureOf(next.items)).toBe(transcriptStructureOf(first.items));
   expect(next.awaitingApproval).toBe(first.awaitingApproval);
   const beforeRows = createSessionProjection();
-  const settings = beforeRows.append([{ type: 'session.settings', model: 'model', sessionId: 'session', eventId: 'settings', seq: 1, ts: 1000 }]);
+  const settings = beforeRows.append([{ type: 'session.settings', modelSelection: { kind: 'picked', model: 'model' }, sessionId: 'session', eventId: 'settings', seq: 1, ts: 1000 }]);
   beforeRows.append(events.slice(0, 3));
   expect(settings.items).toEqual([]);
 });

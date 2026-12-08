@@ -88,7 +88,7 @@ function build(): StudioEvent[] {
   events.push({
     ...base(),
     type: 'session.settings',
-    model: 'sonnet',
+    modelSelection: { kind: 'picked', model: 'sonnet' },
     effort: 'medium',
     models: [
       {
