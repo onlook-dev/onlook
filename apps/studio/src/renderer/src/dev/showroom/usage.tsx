@@ -151,16 +151,16 @@ function TransitionStory(): React.JSX.Element {
     return { ...limit, percent: value, percentLabel: `${value}%` };
   });
   return (
-    <VStack gap={4} style={{ height: 480, justifyContent: 'flex-end' }} onKeyDown={(event) => {
+    <HStack gap={6} style={{ width: 560, height: 400, alignItems: 'flex-end', justifyContent: 'space-between', paddingBottom: 'var(--spacing-12)' }} onKeyDown={(event) => {
       if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
       event.preventDefault();
       setPercent((current) => event.key === 'ArrowRight' ? (current === 40 ? 78 : 92) : (current === 92 ? 78 : 40));
     }}>
-      <HStack gap={2}>
+      <VStack gap={2} style={{ alignSelf: 'flex-start' }}>
         {[40, 78, 92].map((value) => <Button key={value} label={`${value}%`} onClick={() => setPercent(value)} />)}
-      </HStack>
+      </VStack>
       <Ground><UsageMeter {...meter(percent, { limits })} /></Ground>
-    </VStack>
+    </HStack>
   );
 }
 

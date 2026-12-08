@@ -12,6 +12,10 @@ const UsageMotion = createContext(false);
 
 const MOTION = `
 [popover]:has([data-usage-surface]) {
+  --text-body-size: inherit;
+  --spacing-1: inherit;
+  --spacing-2: inherit;
+  --radius-container: inherit;
   max-width: none;
   animation: none;
   opacity: 0;
@@ -179,12 +183,14 @@ export function UsageTooltipBody({
   consequence?: string;
 }): React.JSX.Element {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', columnGap: 'var(--spacing-1-5)', rowGap: 'var(--spacing-2)', alignItems: 'center', textAlign: 'left', width: '100%' }}>
-      <StateDot />
-      <Text type="body" weight="medium" color="inherit">
-        <UsageFade>{title}</UsageFade>
-      </Text>
-      <div style={{ gridColumn: 2, fontVariantNumeric: 'tabular-nums' }}>
+    <VStack gap={2} style={{ textAlign: 'left', width: '100%', alignItems: 'stretch' }}>
+      <div style={{ position: 'relative' }}>
+        <span style={{ position: 'absolute', left: 'calc(-1 * var(--spacing-3))', top: '50%', transform: 'translateY(-50%)', display: 'flex' }}><StateDot /></span>
+        <Text type="body" weight="medium" color="inherit">
+          <UsageFade>{title}</UsageFade>
+        </Text>
+      </div>
+      <div style={{ fontVariantNumeric: 'tabular-nums' }}>
         <Text type="supporting" color="inherit">
           <UsageFade>{detail}</UsageFade>
         </Text>
@@ -196,7 +202,7 @@ export function UsageTooltipBody({
           </div>
         </div>
       </div>
-    </div>
+    </VStack>
   );
 }
 
