@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import * as fs from 'node:fs';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { appServerToolNames, appServerToolRunner, appServerToolSpecs, APPSERVER_APPROVAL_TOOLS, inertToolSinks } from './appserver/tools.js';
-import { deleteProjectFile, deleteProjectFileTool } from './delete-project-file.js';
+import { deleteProjectFileTool, deleteProjectFiles, validateDeleteProjectFiles } from './delete-project-file.js';
 import { studioToolDefinitions, type StudioToolSinks } from './studio-tools.js';
 import { DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME, STUDIO_AUTO_APPROVED_TOOLS } from './tool-names.js';
 
@@ -26,8 +27,74 @@ beforeEach(() => {
 afterEach(() => rmSync(fixture, { recursive: true, force: true }));
 
 describe('confined project file deletion', () => {
+  it('deletes a validated batch and reports every path', () => {
+    writeFileSync(join(worktree, 'src/other.ts'), 'other');
+    expect(deleteProjectFiles(worktree, ['src/old.ts', 'src/other.ts'])).toEqual({
+      ok: true, deleted: ['src/old.ts', 'src/other.ts'], notDeleted: [],
+    });
+    expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
+    expect(existsSync(join(worktree, 'src/other.ts'))).toBe(false);
+  });
+
+  it('refuses the whole batch before mutation when any path is invalid', () => {
+    expect(deleteProjectFiles(worktree, ['src/old.ts', '../outside/secret.ts'])).toMatchObject({
+      ok: false, deleted: [], notDeleted: [{ path: 'src/old.ts' }, { path: '../outside/secret.ts' }],
+    });
+    expect(existsSync(join(worktree, 'src/old.ts'))).toBe(true);
+    expect(existsSync(join(outside, 'secret.ts'))).toBe(true);
+  });
+
+  it('refuses empty, duplicate, ambiguous and oversized input before approval', () => {
+    for (const input of [{ paths: [] }, { paths: ['src/old.ts', 'src/old.ts'] }, { path: 'src/old.ts', paths: ['src/old.ts'] }, { paths: Array.from({ length: 51 }, (_, index) => `src/${index}.ts`) }]) {
+      expect(validateDeleteProjectFiles(worktree, input)).toMatchObject({ ok: false });
+    }
+  });
+
+  it('validates every batch path with the single-file exclusions', () => {
+    symlinkSync(join(worktree, 'src/old.ts'), join(worktree, 'linked.ts'));
+    for (const path of ['src', '.', '.git', 'linked.ts', 'node_modules/file.ts', 'missing.ts', '../outside/secret.ts']) {
+      expect(validateDeleteProjectFiles(worktree, { paths: ['src/old.ts', path] })).toMatchObject({ ok: false });
+      expect(existsSync(join(worktree, 'src/old.ts'))).toBe(true);
+    }
+  });
+
+  it('names a missing batch path without claiming it existed before', () => {
+    expect(validateDeleteProjectFiles(worktree, { paths: ['src/old.ts', 'src/missing.ts'] })).toEqual({
+      ok: false, reason: 'src/missing.ts: The file does not exist.',
+    });
+    expect(existsSync(join(worktree, 'src/old.ts'))).toBe(true);
+  });
+
+  it('accepts the maximum batch and refuses aliases of the same file', () => {
+    const paths = Array.from({ length: 50 }, (_, index) => `src/file-${index}.ts`);
+    for (const path of paths) writeFileSync(join(worktree, path), path);
+    expect(validateDeleteProjectFiles(worktree, { paths })).toEqual({ ok: true, paths });
+    expect(deleteProjectFiles(worktree, paths).deleted).toHaveLength(50);
+    symlinkSync(join(worktree, 'src'), join(worktree, 'alias'));
+    expect(validateDeleteProjectFiles(worktree, { paths: ['src/old.ts', 'alias/old.ts'] })).toMatchObject({ ok: false });
+  });
+
+  it('reports partial execution failures without hiding successful deletions', () => {
+    for (const name of ['other.ts', 'last.ts']) writeFileSync(join(worktree, 'src', name), name);
+    const unlink = fs.unlinkSync;
+    const failure = spyOn(fs, 'unlinkSync').mockImplementation((path) => {
+      if (path === join(worktree, 'src/other.ts')) throw Object.assign(new Error(`EACCES: ${path}`), { code: 'EACCES' });
+      unlink(path);
+    });
+    try {
+      expect(deleteProjectFiles(worktree, ['src/old.ts', 'src/other.ts', 'src/last.ts'])).toEqual({
+        ok: false, deleted: ['src/old.ts', 'src/last.ts'], notDeleted: [{ path: 'src/other.ts', reason: 'Permission to delete the file was denied.' }],
+      });
+    } finally {
+      failure.mockRestore();
+    }
+    expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
+    expect(existsSync(join(worktree, 'src/other.ts'))).toBe(true);
+    expect(existsSync(join(worktree, 'src/last.ts'))).toBe(false);
+  });
+
   it('unlinks a regular file and reports its relative path', () => {
-    expect(deleteProjectFile(worktree, 'src/old.ts')).toEqual({ ok: true, path: 'src/old.ts' });
+    expect(deleteProjectFiles(worktree, ['src/old.ts'])).toEqual({ ok: true, deleted: ['src/old.ts'], notDeleted: [] });
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
     expect(readFileSync(join(outside, 'secret.ts'), 'utf8')).toBe('outside project');
   });
@@ -35,13 +102,13 @@ describe('confined project file deletion', () => {
   it('accepts an absolute in-project path through a canonical worktree alias', () => {
     const alias = join(fixture, 'project-alias');
     symlinkSync(worktree, alias);
-    expect(deleteProjectFile(alias, join(worktree, 'src/old.ts'))).toEqual({ ok: true, path: 'src/old.ts' });
+    expect(deleteProjectFiles(alias, [join(worktree, 'src/old.ts')])).toEqual({ ok: true, deleted: ['src/old.ts'], notDeleted: [] });
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
   });
 
   it('resolves an in-project directory alias without deleting the directory', () => {
     symlinkSync(join(worktree, 'src'), join(worktree, 'inside'));
-    expect(deleteProjectFile(worktree, 'inside/old.ts')).toEqual({ ok: true, path: 'src/old.ts' });
+    expect(deleteProjectFiles(worktree, ['inside/old.ts'])).toEqual({ ok: true, deleted: ['src/old.ts'], notDeleted: [] });
     expect(lstatSync(join(worktree, 'inside')).isSymbolicLink()).toBe(true);
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
   });
@@ -50,14 +117,14 @@ describe('confined project file deletion', () => {
     symlinkSync(outside, join(worktree, 'escape'));
     symlinkSync(join(outside, 'secret.ts'), join(worktree, 'escaped-file.ts'));
     for (const path of [relative(worktree, join(outside, 'secret.ts')), join(outside, 'secret.ts'), 'escape/secret.ts', 'escaped-file.ts', 'src/\0old.ts']) {
-      expect(deleteProjectFile(worktree, path).ok).toBe(false);
+      expect(deleteProjectFiles(worktree, [path]).ok).toBe(false);
       expect(readFileSync(join(outside, 'secret.ts'), 'utf8')).toBe('outside project');
     }
   });
 
   it('refuses directories, the project root, and even an in-project leaf symlink', () => {
     symlinkSync(join(worktree, 'src/old.ts'), join(worktree, 'linked.ts'));
-    for (const path of ['src', '.', 'linked.ts']) expect(deleteProjectFile(worktree, path).ok).toBe(false);
+    for (const path of ['src', '.', 'linked.ts']) expect(deleteProjectFiles(worktree, [path]).ok).toBe(false);
     expect(lstatSync(join(worktree, 'src')).isDirectory()).toBe(true);
     expect(lstatSync(join(worktree, 'linked.ts')).isSymbolicLink()).toBe(true);
     expect(readFileSync(join(worktree, 'src/old.ts'), 'utf8')).toBe('old project file');
@@ -65,7 +132,7 @@ describe('confined project file deletion', () => {
 
   it('refuses the worktree git pointer and aliases to it', () => {
     symlinkSync(join(worktree, '.git'), join(worktree, 'gitlink'));
-    for (const path of ['.git', 'src/../.git', 'gitlink']) expect(deleteProjectFile(worktree, path).ok).toBe(false);
+    for (const path of ['.git', 'src/../.git', 'gitlink']) expect(deleteProjectFiles(worktree, [path]).ok).toBe(false);
     expect(readFileSync(join(worktree, '.git'), 'utf8')).toBe('gitdir: /somewhere/else');
   });
 
@@ -74,14 +141,14 @@ describe('confined project file deletion', () => {
     mkdirSync(join(nested, '.git'), { recursive: true });
     writeFileSync(join(nested, '.git/config'), 'keep');
     symlinkSync(join(nested, '.git'), join(worktree, 'gitdir'));
-    for (const path of ['nested/.git/config', 'gitdir/config']) expect(deleteProjectFile(worktree, path).ok).toBe(false);
+    for (const path of ['nested/.git/config', 'gitdir/config']) expect(deleteProjectFiles(worktree, [path]).ok).toBe(false);
     expect(readFileSync(join(nested, '.git/config'), 'utf8')).toBe('keep');
   });
 
   it('honors Stop before mutation', () => {
     const controller = new AbortController();
     controller.abort();
-    expect(() => deleteProjectFile(worktree, 'src/old.ts', controller.signal)).toThrow();
+    expect(deleteProjectFiles(worktree, ['src/old.ts'], controller.signal)).toMatchObject({ ok: false, deleted: [], notDeleted: [{ path: 'src/old.ts', reason: 'The deletion was stopped.' }] });
     expect(readFileSync(join(worktree, 'src/old.ts'), 'utf8')).toBe('old project file');
   });
 });
@@ -89,7 +156,7 @@ describe('confined project file deletion', () => {
 describe('the shared Studio tool lifecycle', () => {
   const configured = (): StudioToolSinks => ({
     ...inertToolSinks(),
-    onDeleteProjectFile: (path, signal) => deleteProjectFile(worktree, path, signal),
+    onDeleteProjectFile: (paths, signal) => deleteProjectFiles(worktree, paths, signal),
   });
 
   it('is absent from both SDK inventories without a project sink', () => {
@@ -109,7 +176,7 @@ describe('the shared Studio tool lifecycle', () => {
     expect(codex?.description).toContain('not Bash');
     expect(codex?.description).toContain('changed-files list');
     expect(codex?.inputSchema).toMatchObject({
-      type: 'object', required: ['path'], additionalProperties: false,
+      type: 'object', additionalProperties: false,
       properties: { path: { type: 'string' } },
     });
     expect(DELETE_PROJECT_FILE_TOOL).toBe('mcp__studio__delete_project_file');
@@ -120,12 +187,24 @@ describe('the shared Studio tool lifecycle', () => {
   it('really deletes through each SDK runner', async () => {
     const sinks = configured();
     const claude = deleteProjectFileTool(sinks.onDeleteProjectFile!);
-    const result = await claude.handler({ path: 'src/old.ts' }, {});
+    const result = await claude.handler({ path: 'src/old.ts', paths: undefined }, {});
     expect(result.isError).not.toBe(true);
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
     writeFileSync(join(worktree, 'src/codex.ts'), 'codex');
     expect(await appServerToolRunner(sinks)(DELETE_PROJECT_FILE_TOOL_NAME, { path: 'src/codex.ts' })).toMatchObject({ success: true });
     expect(existsSync(join(worktree, 'src/codex.ts'))).toBe(false);
+  });
+
+  it('accepts a list through both SDK runners and refuses an invalid batch without deleting its valid member', async () => {
+    for (const name of ['first.ts', 'second.ts', 'third.ts', 'fourth.ts']) writeFileSync(join(worktree, 'src', name), name);
+    const sinks = configured();
+    const claude = deleteProjectFileTool(sinks.onDeleteProjectFile!);
+    const codex = appServerToolRunner(sinks);
+    expect((await claude.handler({ path: undefined, paths: ['src/first.ts', 'src/second.ts'] }, {})).isError).not.toBe(true);
+    expect(await codex(DELETE_PROJECT_FILE_TOOL_NAME, { paths: ['src/third.ts', 'src/fourth.ts'] })).toMatchObject({ success: true });
+    expect(await codex(DELETE_PROJECT_FILE_TOOL_NAME, { paths: ['src/old.ts', 'missing.ts'] })).toMatchObject({ success: false });
+    expect(existsSync(join(worktree, 'src/old.ts'))).toBe(true);
+    for (const name of ['first.ts', 'second.ts', 'third.ts', 'fourth.ts']) expect(existsSync(join(worktree, 'src', name))).toBe(false);
   });
 
   it('returns isError for refusals, missing files, and malformed paths on both SDKs', async () => {
@@ -142,7 +221,7 @@ describe('the shared Studio tool lifecycle', () => {
 
   it('returns isError when the sink throws or rejects', async () => {
     for (const onDeleteProjectFile of [() => { throw new Error('permission denied'); }, async () => { throw new Error('permission denied'); }]) {
-      expect(await deleteProjectFileTool(onDeleteProjectFile).handler({ path: 'src/old.ts' }, {})).toMatchObject({ isError: true });
+      expect(await deleteProjectFileTool(onDeleteProjectFile).handler({ path: 'src/old.ts', paths: undefined }, {})).toMatchObject({ isError: true });
       expect(await appServerToolRunner({ ...configured(), onDeleteProjectFile })(DELETE_PROJECT_FILE_TOOL_NAME, { path: 'src/old.ts' })).toMatchObject({ success: false });
     }
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(true);
@@ -153,12 +232,12 @@ describe('the shared Studio tool lifecycle', () => {
     const signals: (AbortSignal | undefined)[] = [];
     const definition = deleteProjectFileTool((path, signal) => {
       signals.push(signal);
-      return deleteProjectFile(worktree, path, signal);
+      return deleteProjectFiles(worktree, path, signal);
     });
-    expect((await definition.handler({ path: 'src' }, { signal: controller.signal })).isError).toBe(true);
+    expect((await definition.handler({ path: 'src', paths: undefined }, { signal: controller.signal })).isError).toBe(true);
     expect(signals).toEqual([controller.signal]);
     controller.abort();
-    expect(await definition.handler({ path: 'src/old.ts' }, { signal: controller.signal })).toMatchObject({ isError: true });
+    expect(await definition.handler({ path: 'src/old.ts', paths: undefined }, { signal: controller.signal })).toMatchObject({ isError: true });
     expect(signals).toHaveLength(1);
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(true);
   });

@@ -109,7 +109,7 @@ export function UsageTooltipBody({
   consequence?: string;
 }): React.JSX.Element {
   return (
-    <VStack gap={0} style={{ alignItems: 'flex-start', textAlign: 'left' }}>
+    <VStack gap={0.5} style={{ alignItems: 'flex-start', textAlign: 'left' }}>
       <HStack vAlign="center" style={{ gap: 'var(--spacing-1-5)' }}>
         <StateDot percent={percent} />
         <Text type="body" color="inherit" style={{ lineHeight: 1.35 }}>
@@ -131,18 +131,29 @@ export function UsageTooltipBody({
 function LimitRow({ limit }: { limit: UsageLimit }): React.JSX.Element {
   return (
     <VStack gap={1} style={{ width: '100%' }}>
-      <VStack gap={0} style={{ width: '100%' }}>
+      <VStack gap={0.5} style={{ width: '100%' }}>
         <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
           <Text type="body" style={{ flex: 1, minWidth: 0 }}>
             {limit.label}
           </Text>
-          <Text type="supporting" color="secondary">
+          <Text type="supporting" color="secondary" style={{ fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
             {limit.percentLabel}
           </Text>
         </HStack>
         {limit.resetLabel === '' ? null : <Text type="supporting" color="secondary">{limit.resetLabel}</Text>}
       </VStack>
       {limit.percent === undefined ? null : <ProgressBar value={limit.percent} label={limit.label} isLabelHidden />}
+    </VStack>
+  );
+}
+
+function UsageLimits({ title, limits, color = 'secondary' }: { title: string; limits: UsageLimit[]; color?: 'secondary' | 'inherit' }): React.JSX.Element {
+  return (
+    <VStack gap={2} style={{ width: '100%' }}>
+      <Text type="supporting" color={color}>{title}</Text>
+      <VStack gap={4} style={{ width: '100%' }}>
+        {limits.map((limit) => <LimitRow key={limit.id} limit={limit} />)}
+      </VStack>
     </VStack>
   );
 }
@@ -162,10 +173,10 @@ export function UsageMeter({
 
   const panel = (
     <VStack
-      gap={2}
-      style={{ width: 216, padding: 'var(--spacing-1-5) var(--spacing-2)' }}
+      gap={3}
+      style={{ width: 216, padding: 'var(--spacing-2)' }}
     >
-      <VStack gap={0}>
+      <VStack gap={1}>
         <Text type="supporting" color="secondary">
           {contextTitle}
         </Text>
@@ -174,18 +185,7 @@ export function UsageMeter({
       {limits.length === 0 ? null : (
         <>
           <Divider />
-          <VStack gap={0} style={{ width: '100%' }}>
-            <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
-              <Text type="supporting" color="secondary" style={{ flex: 1, minWidth: 0 }}>
-                {limitsTitle}
-              </Text>
-            </HStack>
-            <VStack gap={2} style={{ width: '100%' }}>
-              {limits.map((limit) => (
-                <LimitRow key={limit.id} limit={limit} />
-              ))}
-            </VStack>
-          </VStack>
+          <UsageLimits title={limitsTitle} limits={limits} />
         </>
       )}
     </VStack>
@@ -219,15 +219,14 @@ export function UsageMeter({
       ) : (
         <Tooltip
           content={
-            <VStack gap={2} style={{ width: limits.length ? 216 : undefined }}>
+            <VStack gap={4} style={{ width: limits.length ? 216 : undefined, padding: 'var(--spacing-2)' }}>
               <UsageTooltipBody
                 percent={percent}
                 title={tooltipTitle}
                 detail={tooltipDetail}
                 {...(tooltipConsequence === undefined ? {} : { consequence: tooltipConsequence })}
               />
-              {limits.length ? <Text type="supporting" color="inherit">{limitsTitle}</Text> : null}
-              {limits.map((limit) => <LimitRow key={limit.id} limit={limit} />)}
+              {limits.length ? <UsageLimits title={limitsTitle} limits={limits} color="inherit" /> : null}
             </VStack>
           }
           placement="above"

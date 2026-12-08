@@ -12,6 +12,7 @@ export * from './codex.js';
 export * from './connectors.js';
 export * from './debug.js';
 export * from './drafts.js';
+export * from './delete-project-files.js';
 export * from './attachments.js';
 export * from './elements.js';
 export * from './events.js';

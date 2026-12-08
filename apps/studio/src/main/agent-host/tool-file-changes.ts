@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { isRecord, type ToolFileChange } from '@studio/events';
+import { deleteProjectFilePaths, isRecord, type ToolFileChange } from '@studio/events';
 import { inWorktree, writtenPath } from './written-paths.js';
+import { resolveInWorktree, worktreeRelative } from '../code/scope.js';
 import { DELETE_PROJECT_FILE_TOOL, DELETE_PROJECT_FILE_TOOL_NAME } from './tool-names.js';
 
 const MAX_LINE_DIFF_CELLS = 1_000_000;
@@ -64,11 +65,11 @@ export function toolFileChanges(name: string, input: unknown, cwd: string, exist
     const path = inWorktree(raw, cwd);
     if (path !== null) changes.push({ path, operation, ...counts });
   };
-  if (name === DELETE_PROJECT_FILE_TOOL || name === DELETE_PROJECT_FILE_TOOL_NAME) {
-    add(fields?.['path'], 'delete');
-  } else if (name === 'dynamicToolCall' && fields?.['tool'] === DELETE_PROJECT_FILE_TOOL_NAME) {
-    const argumentsBag = fields['arguments'] ?? fields['args'];
-    if (isRecord(argumentsBag)) add(argumentsBag['path'], 'delete');
+  if (name === DELETE_PROJECT_FILE_TOOL || name === DELETE_PROJECT_FILE_TOOL_NAME || (name === 'dynamicToolCall' && fields?.['tool'] === DELETE_PROJECT_FILE_TOOL_NAME)) {
+    for (const path of deleteProjectFilePaths(input).paths ?? []) {
+      const scope = resolveInWorktree(cwd, path);
+      if (scope.ok) add(worktreeRelative(cwd, scope.path), 'delete');
+    }
   } else if (name === 'fileChange' && Array.isArray(fields?.['changes'])) {
     for (const raw of fields['changes'] as unknown[]) {
       const change = isRecord(raw) ? raw : undefined;

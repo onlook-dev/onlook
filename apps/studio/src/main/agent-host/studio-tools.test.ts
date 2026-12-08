@@ -63,7 +63,7 @@ const freshNode: CanvasNode = {
 const landed = (): FrameUrlOutcome => ({ ok: true, node: freshNode });
 
 const noSinks = {
-  onDeleteProjectFile: () => ({ ok: false as const, reason: 'inert' }),
+  onDeleteProjectFile: (paths: string[]) => ({ ok: false, deleted: [], notDeleted: paths.map((path) => ({ path, reason: 'inert' })) }),
   onServerRunning: () => undefined,
   onFrameWorking: () => undefined,
   onWaitingOn: () => undefined,

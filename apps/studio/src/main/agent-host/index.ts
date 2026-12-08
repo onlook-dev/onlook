@@ -87,7 +87,7 @@ import { inspirationOpeningFor } from './inspiration.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { projectKey, type ProjectKey } from '../project/key.js';
 import { projectMap, projectSet } from '../project/state.js';
-import { deleteProjectFile } from './delete-project-file.js';
+import { deleteProjectFiles } from './delete-project-file.js';
 import { gitStatusHost } from '../git-status/index.js';
 import { createKeyedQueue } from '../lib/keyed-queue.js';
 import { log } from '../log/index.js';
@@ -1509,7 +1509,7 @@ export class AgentHost {
         run: (action) => projectSetupService().run(cwd, action),
       }),
       onSaveAttachment: (id, path) => saveAttachment(cwd, this.sessions.get(cwd)?.events ?? [], id, path),
-      onDeleteProjectFile: (path, signal) => deleteProjectFile(projectKey(cwd), path, signal),
+      onDeleteProjectFile: (paths, signal) => deleteProjectFiles(projectKey(cwd), paths, signal),
       onArtifact: createArtifactAccess({
         store: artifactStore(),
         givenIds: async () => {
