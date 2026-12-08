@@ -1,0 +1,8 @@
+{
+  "diag.title": "Среда выполнения",
+  "diag.pty.idle": "Терминал ещё не проверен",
+  "diag.pty.checking": "Проверяем терминал…",
+  "diag.pty.ok": "Терминал работает — pty вернул {output}",
+  "diag.pty.failed": "Сбой терминала — {error}",
+  "diag.pty.action": "Проверить терминал"
+}

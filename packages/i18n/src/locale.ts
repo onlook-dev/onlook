@@ -1,4 +1,4 @@
-export const LOCALES = ['en', 'ja', 'zh-CN', 'pseudo'] as const;
+export const LOCALES = ['en', 'ja', 'zh-CN', 'ru', 'pseudo'] as const;
 
 export type Locale = (typeof LOCALES)[number];
 
@@ -44,8 +44,8 @@ export function resolveLocale<L extends string>({ override, preferred, supported
   return undefined;
 }
 
-/** The languages a Mac's own setting opens Studio in; a language joins once a build in it has been walked (ONL-3136). */
-export const SYSTEM_LOCALES = ['en', 'ja'] as const satisfies readonly Locale[];
+/** The languages a system setting opens Studio in; a language joins once a build in it has been walked (ONL-3136). */
+export const SYSTEM_LOCALES = ['en', 'ja', 'ru'] as const satisfies readonly Locale[];
 
 /** English chooses nothing, so `Intl` keeps the system's regional formats. */
 export function systemLocale(preferred: readonly string[]): Locale | undefined {

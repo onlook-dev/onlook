@@ -1,0 +1,6 @@
+{
+  "quit.unsaved.message": "Есть несохранённый код.",
+  "quit.unsaved.detail": "Если выйти сейчас, он будет потерян.",
+  "quit.unsaved.quit": "Всё равно выйти",
+  "quit.unsaved.stay": "Отмена"
+}

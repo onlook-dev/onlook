@@ -2,12 +2,13 @@ import { edition } from './edition/cloud.js';
 import { ja } from './ja.js';
 import { isLocale, pseudoLocalize, type Locale } from './locale.js';
 import { placeholderMismatch } from './placeholders.js';
+import { ru } from './ru.js';
 import { en, type StringKey, type StringParams } from './strings.js';
 import { zhCN } from './zh-CN.js';
 
 type Table = Readonly<Partial<Record<StringKey, string>>>;
 
-const TRANSLATIONS: Readonly<Record<Exclude<Locale, 'en' | 'pseudo'>, Table>> = { ja, 'zh-CN': zhCN };
+const TRANSLATIONS: Readonly<Record<Exclude<Locale, 'en' | 'pseudo'>, Table>> = { ja, 'zh-CN': zhCN, ru };
 
 /** A translated value whose placeholders differ from English is stale until the next `bun run translate`, so it reads English (ONL-2665). */
 export function translatedTable(translated: Table, english: Table): Table {

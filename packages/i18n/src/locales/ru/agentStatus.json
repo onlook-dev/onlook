@@ -1,0 +1,16 @@
+{
+  "agentStatus.label": "Статус агента",
+  "agentStatus.change": "{verb} {what} {subject}",
+  "agentStatus.created": "{verb} {subject}",
+  "agentStatus.created.browser": "{verb} фрейм {subject}",
+  "agentStatus.created.artifact": "{verb} артефакт {subject}",
+  "agentStatus.created.image": "{verb} изображение {subject}",
+  "agentStatus.created.section": "{verb} секцию {subject}",
+  "agentStatus.created.text": "{verb} текст «{subject}»",
+  "agentStatus.possessive": "{name}",
+  "agentStatus.more": "и ещё {count}",
+  "agentStatus.waiting": "Ожидание {subject}",
+  "agentStatus.waiting.answer": "вашего ответа",
+  "agentStatus.waiting.answersTo": "Ожидание ваших ответов на {subject}",
+  "agentStatus.waiting.approval": "вашего подтверждения"
+}
