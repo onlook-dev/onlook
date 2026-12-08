@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import * as fs from 'node:fs';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { appServerToolNames, appServerToolRunner, appServerToolSpecs, APPSERVER_APPROVAL_TOOLS, inertToolSinks } from './appserver/tools.js';
 import { deleteProjectFileTool, deleteProjectFiles, validateDeleteProjectFiles } from './delete-project-file.js';
 import { studioToolDefinitions, type StudioToolSinks } from './studio-tools.js';
@@ -27,6 +27,54 @@ beforeEach(() => {
 afterEach(() => rmSync(fixture, { recursive: true, force: true }));
 
 describe('confined project file deletion', () => {
+  it('removes empty option folders after deleting their last files', () => {
+    const paths = ['options/first/index.html', 'options/second/index.html', 'options/third/index.html'];
+    for (const path of paths) {
+      mkdirSync(dirname(join(worktree, path)), { recursive: true });
+      writeFileSync(join(worktree, path), '<main>Option</main>');
+    }
+    writeFileSync(join(worktree, 'index.html'), '<main>Chosen option</main>');
+
+    expect(deleteProjectFiles(worktree, paths)).toEqual({ ok: true, deleted: paths, notDeleted: [] });
+    expect(existsSync(join(worktree, 'options'))).toBe(false);
+    expect(readFileSync(join(worktree, 'index.html'), 'utf8')).toBe('<main>Chosen option</main>');
+  });
+
+  it('keeps nonempty ancestors, hidden files and unrelated empty folders', () => {
+    mkdirSync(join(worktree, 'src/option'));
+    mkdirSync(join(worktree, 'src/unused'));
+    writeFileSync(join(worktree, 'src/option/index.html'), 'option');
+    writeFileSync(join(worktree, 'src/.keep'), '');
+
+    expect(deleteProjectFiles(worktree, ['src/option/index.html', 'src/old.ts']).ok).toBe(true);
+    expect(existsSync(join(worktree, 'src/option'))).toBe(false);
+    expect(lstatSync(join(worktree, 'src/unused')).isDirectory()).toBe(true);
+    expect(readFileSync(join(worktree, 'src/.keep'), 'utf8')).toBe('');
+  });
+
+  it('never removes the project root even when the last file is deleted', () => {
+    fs.unlinkSync(join(worktree, '.git'));
+    expect(deleteProjectFiles(worktree, ['src/old.ts']).ok).toBe(true);
+    expect(existsSync(join(worktree, 'src'))).toBe(false);
+    expect(lstatSync(worktree).isDirectory()).toBe(true);
+    writeFileSync(join(worktree, 'index.html'), 'page');
+    expect(deleteProjectFiles(worktree, ['index.html']).ok).toBe(true);
+    expect(lstatSync(worktree).isDirectory()).toBe(true);
+  });
+
+  it('still reports deleted files when empty folder cleanup is denied', () => {
+    const failure = spyOn(fs, 'rmdirSync').mockImplementation(() => {
+      throw Object.assign(new Error('Permission denied'), { code: 'EACCES' });
+    });
+    try {
+      expect(deleteProjectFiles(worktree, ['src/old.ts'])).toEqual({ ok: true, deleted: ['src/old.ts'], notDeleted: [] });
+      expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
+      expect(lstatSync(join(worktree, 'src')).isDirectory()).toBe(true);
+    } finally {
+      failure.mockRestore();
+    }
+  });
+
   it('deletes a validated batch and reports every path', () => {
     writeFileSync(join(worktree, 'src/other.ts'), 'other');
     expect(deleteProjectFiles(worktree, ['src/old.ts', 'src/other.ts'])).toEqual({
@@ -106,11 +154,12 @@ describe('confined project file deletion', () => {
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
   });
 
-  it('resolves an in-project directory alias without deleting the directory', () => {
+  it('cleans the canonical parent without deleting an in-project directory alias', () => {
     symlinkSync(join(worktree, 'src'), join(worktree, 'inside'));
     expect(deleteProjectFiles(worktree, ['inside/old.ts'])).toEqual({ ok: true, deleted: ['src/old.ts'], notDeleted: [] });
     expect(lstatSync(join(worktree, 'inside')).isSymbolicLink()).toBe(true);
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
+    expect(existsSync(join(worktree, 'src'))).toBe(false);
   });
 
   it('refuses traversal, absolute outside paths, and escaped symlinks', () => {
@@ -185,14 +234,15 @@ describe('the shared Studio tool lifecycle', () => {
   });
 
   it('really deletes through each SDK runner', async () => {
+    writeFileSync(join(worktree, 'src/codex.ts'), 'codex');
     const sinks = configured();
     const claude = deleteProjectFileTool(sinks.onDeleteProjectFile!);
     const result = await claude.handler({ path: 'src/old.ts', paths: undefined }, {});
     expect(result.isError).not.toBe(true);
     expect(existsSync(join(worktree, 'src/old.ts'))).toBe(false);
-    writeFileSync(join(worktree, 'src/codex.ts'), 'codex');
     expect(await appServerToolRunner(sinks)(DELETE_PROJECT_FILE_TOOL_NAME, { path: 'src/codex.ts' })).toMatchObject({ success: true });
     expect(existsSync(join(worktree, 'src/codex.ts'))).toBe(false);
+    expect(existsSync(join(worktree, 'src'))).toBe(false);
   });
 
   it('accepts a list through both SDK runners and refuses an invalid batch without deleting its valid member', async () => {

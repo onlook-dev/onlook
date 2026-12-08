@@ -1,5 +1,5 @@
-import { lstatSync, unlinkSync } from 'node:fs';
-import { relative, resolve, sep } from 'node:path';
+import { lstatSync, rmdirSync, unlinkSync } from 'node:fs';
+import { dirname, relative, resolve, sep } from 'node:path';
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { deleteProjectFilePaths, MAX_DELETE_PATHS, type DeleteProjectFilesOutcome } from '@studio/events';
@@ -58,6 +58,18 @@ function deleteFailureReason(error: unknown): string {
   return 'The file could not be deleted.';
 }
 
+function removeEmptyParents(root: string, file: string): void {
+  let directory = dirname(file);
+  while (directory !== root) {
+    try {
+      rmdirSync(directory);
+    } catch {
+      return;
+    }
+    directory = dirname(directory);
+  }
+}
+
 export function deleteProjectFiles(worktree: string, paths: string[], signal?: AbortSignal): DeleteProjectFilesOutcome {
   const checked = validateDeleteProjectFiles(worktree, { paths });
   if (!checked.ok) {
@@ -74,6 +86,7 @@ export function deleteProjectFiles(worktree: string, paths: string[], signal?: A
   const deleted: string[] = [];
   const notDeleted: DeleteProjectFilesOutcome['notDeleted'] = [];
   if (signal?.aborted) return { ok: false, deleted, notDeleted: checked.paths.map((path) => ({ path, reason: 'The deletion was stopped.' })) };
+  const root = canonicalPath(worktree);
   for (const path of checked.paths) {
     try {
       const result = projectFileToDelete(worktree, path);
@@ -81,6 +94,7 @@ export function deleteProjectFiles(worktree: string, paths: string[], signal?: A
       else {
         unlinkSync(result.path);
         deleted.push(path);
+        removeEmptyParents(root, result.path);
       }
     } catch (error) {
       notDeleted.push({ path, reason: deleteFailureReason(error) });
