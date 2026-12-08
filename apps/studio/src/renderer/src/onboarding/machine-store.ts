@@ -28,6 +28,12 @@ export function machineCreationBlocked(): boolean {
   return machineBlocked(useMachineStore.getState());
 }
 
+/** A Windows Git failure says nothing about Git inside the selected Linux distribution. Other failures still block. */
+export function machineAllowsWsl(state: MachineState): boolean {
+  return state.snapshot.platform === 'windows' && state.snapshot.canChooseWslFolder === true &&
+    !machineHasFailure(state.snapshot.checks.filter((check) => check.id !== 'git'));
+}
+
 export function blankMachineBlocked(state: MachineState): boolean {
   return machineHasFailure(state.snapshot.checks.filter((check) => !(check.id === 'git' && check.status === 'failed' &&
     (check.cause === 'git_not_found' || check.cause === 'developer_tools_missing'))));

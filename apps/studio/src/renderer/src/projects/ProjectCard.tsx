@@ -121,6 +121,8 @@ export interface ProjectCardProps {
   onMenu?: (event: React.MouseEvent<HTMLElement>) => void;
   onOpen?: () => void;
   isMissing?: boolean;
+  /** A temporarily unavailable WSL folder can be retried on demand. */
+  canRetryMissing?: boolean;
   /** Recedes like `isMissing` but stays OPENABLE — archive is a shelf, not a lock. */
   isArchived?: boolean;
   isRenaming?: boolean;
@@ -154,6 +156,7 @@ export function ProjectCard({
   onMenu,
   onOpen,
   isMissing = false,
+  canRetryMissing = false,
   isArchived = false,
   isRenaming = false,
   renameValue,
@@ -163,7 +166,7 @@ export function ProjectCard({
   gitPill,
 }: ProjectCardProps): React.JSX.Element {
   const [shownName, holdName] = usePendingName(name);
-  const isOpenable = onOpen !== undefined && !isMissing && !isRenaming;
+  const isOpenable = onOpen !== undefined && (!isMissing || canRetryMissing) && !isRenaming;
 
   const [loadedSrc, setLoadedSrc] = useState<string>();
 

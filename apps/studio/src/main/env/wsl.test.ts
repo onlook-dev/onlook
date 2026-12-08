@@ -3,7 +3,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { signalGroup, signalTree, startChild, startWslChild } from './child.js';
-import { WSL_EXEC_SCRIPT, rememberWslEnvironment, wslArgument, wslEnvironment, wslHostPath, wslLaunch, wslProject, wslStop, wslWorktreePath } from './wsl.js';
+import { WSL_EXEC_SCRIPT, isWslPath, rememberWslEnvironment, wslArgument, wslEnvironment, wslHostPath, wslLaunch, wslProject, wslStop, wslWorktreePath } from './wsl.js';
 
 const folder = '\\\\wsl$\\Ubuntu-24.04\\projects\\example\\my project';
 const project = wslProject(folder, 'win32', true)!;
@@ -16,6 +16,16 @@ afterEach(() => {
 });
 
 describe('WSL project paths', () => {
+  it('recognizes malformed WSL shares without throwing, regardless of the runtime flag', () => {
+    process.env['STUDIO_FLAGS'] = '-wsl-projects';
+    for (const path of ['\\\\wsl$', '\\\\wsl.localhost\\', '\\\\wsl$\\..\\app']) {
+      expect(isWslPath(path, 'win32')).toBe(true);
+      expect(wslProject(path, 'win32')).toBeUndefined();
+      expect(() => wslProject(path, 'win32', true)).toThrow('Invalid WSL project path');
+    }
+    expect(isWslPath('\\\\wsl.localhost.evil\\Ubuntu', 'win32')).toBe(false);
+    expect(isWslPath(folder, 'darwin')).toBe(false);
+  });
   it('keeps the existing Windows behavior when the flag is off', () => {
     process.env['STUDIO_FLAGS'] = '-wsl-projects';
     expect(wslProject(folder, 'win32')).toBeUndefined();

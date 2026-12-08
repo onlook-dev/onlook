@@ -1,4 +1,4 @@
-import { basename, join } from 'node:path';
+import { join } from 'node:path';
 import electron from 'electron';
 import { handle } from '../ipc/bridge.js';
 import {
@@ -25,6 +25,9 @@ import { frameCaptureAllows } from './capture.js';
 import { log } from '../log/index.js';
 import { createFramePicture, forgetFramePicture } from './picture.js';
 import { beginCreation, creationStarted } from '../github-import/telemetry.js';
+import { hostPlatform } from '../env/platform.js';
+import { flagOn } from '../flags/index.js';
+import { pickProjectFolder } from './folder-picker.js';
 import { invalidateRendererSharing } from './sharing.js';
 
 export function registerFrameHandlers(): void {
@@ -52,20 +55,13 @@ export function registerFrameHandlers(): void {
     async (event, req: PickFolderRequest): Promise<PickFolderResult> => {
       if (req.creationSource === 'folder') creationStarted('folder');
       const window = ownerOf(event.sender);
-      const options: Electron.OpenDialogOptions = {
-        title: req.title,
-        buttonLabel: req.buttonLabel,
-        properties: ['openDirectory', 'createDirectory'],
-      };
-
-      const result = window
-        ? await electron.dialog.showOpenDialog(window, options)
-        : await electron.dialog.showOpenDialog(options);
-
-      const [path] = result.filePaths;
-      if (result.canceled || !path) return { canceled: true };
-      if (req.creationSource === 'folder') beginCreation(path, 'folder', false);
-      return { canceled: false, folder: { path, name: basename(path) } };
+      const result = await pickProjectFolder(req, {
+        platform: hostPlatform(), wslEnabled: flagOn('wsl-projects'),
+        open: (options) => window ? electron.dialog.showOpenDialog(window, options) : electron.dialog.showOpenDialog(options),
+        message: (options) => window ? electron.dialog.showMessageBox(window, options) : electron.dialog.showMessageBox(options),
+      });
+      if (req.creationSource === 'folder' && result.folder) beginCreation(result.folder.path, 'folder', false);
+      return result;
     },
   );
 }
