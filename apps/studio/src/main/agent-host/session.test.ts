@@ -24,6 +24,7 @@ import { APPSERVER_APPROVAL_TOOLS } from './appserver/tools.js';
 import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER } from './tool-names.js';
 import { t } from '@studio/i18n';
 import { writeFileSync } from 'node:fs';
+import { WINDOWS_ADVERSARIAL_COMMANDS } from './windows-shell.test-cases.js';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
@@ -1627,69 +1628,7 @@ describe('Windows shell approval', () => {
   });
 
   for (const permissionMode of CLAUDE_PERMISSION_MODES) {
-    for (const command of [
-      'pnpm git.exe push --force',
-      'pnpm.exe git reset --hard',
-      'C:\\tools\\pnpm.exe git reset --hard',
-      'pnpm.exe bash -c "git push -f"',
-      'git branch ‚-D‚ x',
-      'git reset „--hard„',
-      'git reset ‛--hard‛',
-      'git reset HEAD\u0085--hard',
-      'pnpm run cmd /c git reset --hard',
-      'pnpm run pwsh -c git reset --hard',
-      'pnpm run wsl git push --force',
-      'pnpm build cmd /c git reset --hard',
-      'pnpm.exe run cmd.exe /c git reset --hard',
-      'bun run cmd /c git reset --hard',
-      'bun run git reset --hard',
-      'yarn.cmd git reset --hard',
-      'yarn git push --force',
-      'npm run -- git reset --hard',
-      'bun --cwd project run git reset --hard',
-      'npm --prefix project run git reset --hard',
-      'yarn --cwd project run git push --force',
-      'pnpm --dir project run git reset --hard',
-      'bun --unknown project run git reset --hard',
-      'pnpm --unknown project run build',
-      'bun --cwd=project run git reset --hard',
-      'npm --prefix=project run git reset --hard',
-      'yarn --cwd=project run git push --force',
-      'pnpm -C project run git reset --hard',
-      'pnpm --dir=project run git reset --hard',
-      'pnpm --dir',
-      'pnpm --dir=',
-      'bun --cwd',
-      'bun --cwd=',
-      'npm --prefix',
-      'npm --prefix=',
-      'yarn --cwd',
-      'yarn --cwd=',
-      'pnpm powershell -Command "git reset --hard"',
-      'pnpm cmd /c git reset --hard',
-      'pnpm git --config-env core.editor=COMSPEC reset --hard',
-      'pnpm run git --config-env core.editor=COMSPEC reset --hard',
-      'pnpm bash script.sh',
-      'pnpm bash -- script.sh -c "git status"',
-      'pnpm bash script.sh -c "git status"',
-      'pnpm bash --rcfile script.sh -c "git status"',
-      'pnpm bash -O extglob -c "git status"',
-      'pnpm env -u git status',
-      'pnpm command 123 git status',
-      'pnpm timeout git status',
-      'pnpm pnpm pnpm pnpm pnpm git reset --hard',
-      "git branch 'x'-D",
-      'git reset "HEAD~1"--hard',
-      "git branch x'-D'",
-      "git reset HEAD'~1'--hard",
-      'git branch –D topic',
-      'git branch —D topic',
-      'git branch ―D topic',
-      'git branch topic,-D',
-      'bun --eval=1',
-      'git.cmd reset --ha%EMPTY%rd',
-      'pnpm.cmd git reset --ha^rd',
-    ]) {
+    for (const command of WINDOWS_ADVERSARIAL_COMMANDS) {
       it(`asks both Windows shells in ${permissionMode} for ${JSON.stringify(command)}`, async () => {
         const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!;
         const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
