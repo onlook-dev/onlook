@@ -17,10 +17,9 @@
     display: grid;
     grid-template-rows: 0fr;
     opacity: 0;
-    visibility: hidden;
-    transition: grid-template-rows 200ms cubic-bezier(0.2, 0, 0.2, 1), opacity 140ms ease-out, visibility 200ms;
+    transition: grid-template-rows 200ms cubic-bezier(0.2, 0, 0.2, 1), opacity 140ms ease-out;
   }
-  .setup-preview > button[aria-expanded='true'] + .astryx-collapsible-content { grid-template-rows: 1fr; opacity: 1; visibility: visible; }
+  .setup-preview > button[aria-expanded='true'] + .astryx-collapsible-content { grid-template-rows: 1fr; opacity: 1; }
   .setup-preview-clip { min-height: 0; overflow: hidden; }
   .setup-preview-form { padding: var(--spacing-2) 2px 2px; }
   .setup-preview-field { flex: 1 1 14rem; min-width: 0; }
