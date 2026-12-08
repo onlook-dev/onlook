@@ -1,6 +1,5 @@
 import type { McpServerConfig } from '@anthropic-ai/claude-agent-sdk';
-import { isolateProjectStdio } from '../project-connector-process.js';
-import { t } from '@studio/i18n';
+import { isolateProjectStdio, projectConnectorErrorMessage } from '../project-connector-process.js';
 
 export function codexProjectConfig(servers: Record<string, McpServerConfig>, cwd?: string, errors: Record<string, string> = {}): Record<string, unknown> {
   const config: Record<string, unknown> = {};
@@ -8,7 +7,7 @@ export function codexProjectConfig(servers: Record<string, McpServerConfig>, cwd
     let server: McpServerConfig;
     try { server = isolateProjectStdio(approved, cwd); }
     catch (error) {
-      errors[id] = error instanceof Error && error.message === t('chat.connectors.project.nodeRequired') ? error.message : t('chat.connectors.project.applyFailed');
+      errors[id] = projectConnectorErrorMessage(error);
       continue;
     }
     if (server.type === 'http') config[`mcp_servers.${id}`] = { url: server.url, ...(server.headers === undefined ? {} : { http_headers: server.headers }) };

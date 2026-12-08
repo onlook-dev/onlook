@@ -6,11 +6,27 @@ import { wslProject } from '../env/wsl.js';
 import { hostExecutable } from '../env/executable.js';
 import { hostPlatform } from '../env/platform.js';
 import { mergeEnv, userEnvSync } from '../env/shell-env.js';
+import { executableCommand } from '../env/windows.js';
+
+const LAUNCH_ERROR_KEYS = {
+  nodeRequired: 'chat.connectors.project.nodeRequired',
+  commandNotFound: 'chat.connectors.project.commandNotFound',
+  batchArguments: 'chat.connectors.project.batchArguments',
+} as const;
+
+export class ProjectConnectorLaunchError extends Error {
+  readonly kind: keyof typeof LAUNCH_ERROR_KEYS;
+  constructor(kind: keyof typeof LAUNCH_ERROR_KEYS) { super(kind); this.kind = kind; }
+}
+
+export function projectConnectorErrorMessage(error: unknown): string {
+  return t(error instanceof ProjectConnectorLaunchError ? LAUNCH_ERROR_KEYS[error.kind] : 'chat.connectors.project.applyFailed');
+}
 
 const LAUNCHER = `
 const { spawn } = require('node:child_process');
 const config = JSON.parse(process.argv[1]);
-const child = spawn(config.command, config.args, { env: config.env, stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true });
+const child = spawn(config.command, config.args, { env: config.env, stdio: ['pipe', 'inherit', 'inherit'], windowsHide: true, windowsVerbatimArguments: config.windowsVerbatimArguments });
 process.stdin.pipe(child.stdin);
 child.stdin.on('error', () => {});
 const stop = () => { child.kill('SIGKILL'); };
@@ -34,7 +50,14 @@ export function isolateProjectStdio(server: McpServerConfig, cwd?: string): McpS
     ...server.env,
   };
   if (!windows) return { type: 'stdio', command: '/usr/bin/env', args: ['-i', '--', ...Object.entries(env).map(([name, value]) => `${name}=${value}`), server.command, ...(server.args ?? [])] };
-  const executable = hostExecutable('node.exe', cwd ?? process.cwd(), userEnvSync() ?? mergeEnv(process.env));
-  if (executable === undefined) throw new Error(t('chat.connectors.project.nodeRequired'));
-  return { type: 'stdio', command: executable, args: ['-e', LAUNCHER, JSON.stringify({ command: server.command, args: server.args ?? [], env })] };
+  const location = cwd ?? process.cwd();
+  const hostEnv = userEnvSync() ?? mergeEnv(process.env);
+  const resolved = /[/\\:]/.test(server.command) ? server.command : hostExecutable(server.command, location, hostEnv);
+  if (resolved === undefined) throw new ProjectConnectorLaunchError('commandNotFound');
+  let command: ReturnType<typeof executableCommand>;
+  try { command = executableCommand(resolved, server.args ?? [], 'win32'); }
+  catch { throw new ProjectConnectorLaunchError('batchArguments'); }
+  const executable = hostExecutable('node.exe', location, hostEnv);
+  if (executable === undefined) throw new ProjectConnectorLaunchError('nodeRequired');
+  return { type: 'stdio', command: executable, args: ['-e', LAUNCHER, JSON.stringify({ command: command.bin, args: command.args, env, windowsVerbatimArguments: command.windowsVerbatimArguments })] };
 }

@@ -1,4 +1,6 @@
 {
+  "chat.connectors.project.commandNotFound": "プロジェクトの外でこのコマンドが見つかりませんでした。フルパスを指定してください。",
+  "chat.connectors.project.batchArguments": "この Windows スクリプトのコマンドと引数から、%、二重引用符、改行を取り除いてください。",
   "chat.connectors.project.source": ".mcp.json で設定",
   "chat.connectors.project.nodeRequired": "このサーバーを実行するには Node.js をインストールしてください。",
   "chat.connectors.project.applyFailed": "このサーバーに接続できませんでした。",

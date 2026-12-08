@@ -1,4 +1,6 @@
 {
+  "chat.connectors.project.commandNotFound": "在项目之外找不到此命令。请使用完整路径。",
+  "chat.connectors.project.batchArguments": "请移除此 Windows 脚本的命令和参数中的 %、双引号和换行符。",
   "chat.connectors.project.source": "来自 .mcp.json",
   "chat.connectors.project.nodeRequired": "请安装 Node.js 以运行此服务器。",
   "chat.connectors.project.applyFailed": "无法连接到此服务器。",

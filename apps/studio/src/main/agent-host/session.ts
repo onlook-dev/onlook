@@ -7,7 +7,7 @@ import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { t } from '@studio/i18n';
 import { claudeConnectors, ConnectorMonitor } from './connectors.js';
 import { ProjectConnectors } from './project-connectors.js';
-import { isolateProjectStdio } from './project-connector-process.js';
+import { isolateProjectStdio, projectConnectorErrorMessage } from './project-connector-process.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
 import { recordConnectorActivity } from './connector-telemetry.js';
 import { claudeConnectorSignIn } from './claude-connector-sign-in.js';
@@ -500,7 +500,7 @@ export class AgentSession {
       const errors: Record<string, string> = {};
       for (const [id, server] of Object.entries(servers)) {
         try { isolated[id] = isolateProjectStdio(server, this.cwd); }
-        catch (error) { errors[id] = error instanceof Error && error.message === t('chat.connectors.project.nodeRequired') ? error.message : t('chat.connectors.project.applyFailed'); }
+        catch (error) { errors[id] = projectConnectorErrorMessage(error); }
       }
       const result = await connectorQuery.setMcpServers({ ...isolated, [STUDIO_MCP_SERVER]: studioMcp });
       return { ...errors, ...Object.fromEntries(Object.keys(result.errors).map((id) => [id, t('chat.connectors.project.applyFailed')])) };

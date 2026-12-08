@@ -318,7 +318,7 @@ describe('warm connector inventory', () => {
     const working = rows.find((row) => row.name === 'working')!;
     const isolate = projectProcesses.isolateProjectStdio;
     const failure = jest.spyOn(projectProcesses, 'isolateProjectStdio').mockImplementation((server, directory) => {
-      if ('command' in server) throw new Error(t('chat.connectors.project.nodeRequired'));
+      if ('command' in server) throw new projectProcesses.ProjectConnectorLaunchError('nodeRequired');
       return isolate(server, directory);
     });
     const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: working.id, authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));

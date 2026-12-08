@@ -1,4 +1,6 @@
 {
+  "chat.connectors.project.commandNotFound": "Couldn’t find this command outside the project. Use its full path.",
+  "chat.connectors.project.batchArguments": "Remove %, double quotes, and line breaks from this Windows script’s command and arguments.",
   "chat.connectors.project.source": "From .mcp.json",
   "chat.connectors.project.nodeRequired": "Install Node.js to run this server.",
   "chat.connectors.project.applyFailed": "Couldn’t connect to this server.",
