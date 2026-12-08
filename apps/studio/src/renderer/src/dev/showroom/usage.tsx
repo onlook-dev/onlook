@@ -151,7 +151,7 @@ function TransitionStory(): React.JSX.Element {
     return { ...limit, percent: value, percentLabel: `${value}%` };
   });
   return (
-    <VStack gap={4} onKeyDown={(event) => {
+    <VStack gap={4} style={{ height: 480, justifyContent: 'flex-end' }} onKeyDown={(event) => {
       if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
       event.preventDefault();
       setPercent((current) => event.key === 'ArrowRight' ? (current === 40 ? 78 : 92) : (current === 92 ? 78 : 40));
