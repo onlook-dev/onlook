@@ -52,6 +52,26 @@ it('a cleared Claude status never starts or restarts progress', () => {
   expect(foldSessionState(emitted).turnProgress).toEqual({ turnId, phase: 'responding' });
 });
 
+describe('the model selection reported by Claude init', () => {
+  it('resolves automatic display without declaring a deliberate pick', () => {
+    const { log, emitted } = makeLog();
+    handleSdkMessage(log, { type: 'system', subtype: 'init', model: 'runtime-model' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'runtime-model' });
+  });
+
+  it('keeps an explicit pick even if the runtime reports a different model', () => {
+    const { log, emitted } = makeLog();
+    handleSdkMessage(log, { type: 'system', subtype: 'init', model: 'runtime-model' }, { modelPick: 'chosen-model' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'picked', model: 'chosen-model' });
+  });
+
+  it('leaves automatic unresolved when init contains no model', () => {
+    const { log, emitted } = makeLog();
+    handleSdkMessage(log, { type: 'system', subtype: 'init' });
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default' });
+  });
+});
+
 describe('parseQuestions', () => {
   it('drops what cannot be answered and keeps what can, from the same payload', () => {
     // Every rejection beside one survivor: an all-malformed payload passes a validator that returns nothing.

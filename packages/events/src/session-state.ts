@@ -33,6 +33,7 @@ export const emptyState: SessionState = {
   items: [],
   touchedFiles: [],
   awaitingApproval: [],
+  modelSelection: { kind: 'default' },
   models: [],
   permissionModes: [],
   lastSeq: 0,
@@ -207,7 +208,7 @@ export function createSessionProjection(): SessionProjection {
       case 'session.started':
         state.sessionId = e.sessionId;
         state.cwd = e.cwd;
-        state.model = e.model;
+        if (e.modelSelection !== undefined) state.modelSelection = e.modelSelection;
         // Guarded: a re-announced session that omits these must not blank a value a prior event set.
         if (e.harnessId !== undefined) state.harnessId = e.harnessId;
         if (e.permissionMode !== undefined) state.permissionMode = e.permissionMode;
@@ -224,7 +225,7 @@ export function createSessionProjection(): SessionProjection {
         if (e.skills !== undefined) state.skills = e.skills;
         if (e.skillsUnavailable !== undefined) state.skillsUnavailable = e.skillsUnavailable;
         if (e.models !== undefined) state.models = e.models;
-        if (e.model !== undefined) state.model = e.model;
+        if (e.modelSelection !== undefined) state.modelSelection = e.modelSelection;
         // `effort: null` clears the level; `undefined` leaves it.
         if (e.effort !== undefined) state.effort = e.effort ?? undefined;
         if (e.permissionMode !== undefined) state.permissionMode = e.permissionMode;
@@ -502,6 +503,7 @@ export function createSessionProjection(): SessionProjection {
           title: e.title,
           description: e.description,
           decisionReason: e.decisionReason,
+          deletePaths: e.deletePaths,
           options: e.options,
           questions: e.questions,
           destructiveClass: e.destructiveClass,

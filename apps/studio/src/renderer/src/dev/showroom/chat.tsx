@@ -690,6 +690,23 @@ function covering(id: string, command: string): ToolCallView {
   });
 }
 
+const deletionApproval: Category = {
+  id: 'deletion-approval',
+  title: 'Delete files — one decision for a listed batch',
+  stories: (['default', 'hover', 'focus', 'long'] as const).map((mode) => ({
+    id: `chat-deletion-${mode}`,
+    title: mode,
+    render: () => {
+      const base = tool(`delete-${mode}`, 'delete', 'delete_project_file', '', 'awaiting_approval', true);
+      const paths = mode === 'long'
+        ? Array.from({ length: 24 }, (_, index) => `src/alternatives/section-${index}/a-long-variation-file-name.tsx`)
+        : ['src/alternatives/layout-a.html', 'src/alternatives/layout-a.css', 'src/alternatives/layout-b.html', 'src/alternatives/layout-b.css'];
+      const batch: ToolCallView = { ...base, input: { paths }, permission: { ...base.permission!, description: t('chat.permission.deleteFiles'), deletePaths: paths } };
+      return <Panel><Focused selector={mode === 'hover' || mode === 'focus' ? '[data-testid="permission-allow"]' : undefined} hover={mode === 'hover'}><ApprovalRequest call={batch} strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop} /></Focused></Panel>;
+    },
+  })),
+};
+
 const approval: Category = {
   id: 'approval',
   title: 'Approval — the permission round-trip',
@@ -1856,7 +1873,7 @@ export const CHAT_GALLERY: Gallery = {
         strings={STRINGS} chevronIcon={ForwardIcon} onRespond={noop}
       />,
     })),
-  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, stickyOpening, scrollIndicator],
+  }, runningClip, nextTasks, welcome, setupRow, setupSteps, noConnection, deletionApproval, approval, QUESTION_SHEET_CATEGORY, images, attachmentPreview, delivery, codexErrors, claudeTurnProgress, turnTimer, pen, providerNoticeRow, composerRow, inlineBubble, messageActions, streamingScroll, clampExchange, stickyOpening, scrollIndicator],
   frame: (children) => (
     <div className="chat-gallery-still">
       <style href="chat-gallery-still" precedence="high">
