@@ -198,8 +198,8 @@ it('tracks an agent GitHub push in the shared slot until turn-end measurement', 
   const store = useGitStatusStore.getState();
   const facts = measurement({ connectionMeasured: true, ahead: 1 });
   store.apply(change(row(facts, { measuredAt: at(0) })));
-  bridge.agentEvent({ type: 'tool.start', name: GITHUB_PROJECT_TOOL_NAME, cwd: WT, ts: T0 + 1, seq: 1,
-    eventId: 'push-start', sessionId: 'session', toolCallId: 'push', kind: 'other', title: 'GitHub', input: { operation: 'push' }, status: 'in_progress' });
+  bridge.agentEvent({ type: 'permission.requested', toolName: GITHUB_PROJECT_TOOL_NAME, cwd: WT, ts: T0 + 1, seq: 1,
+    eventId: 'push-start', sessionId: 'session', toolCallId: 'push', requestId: 'approval', input: { operation: 'push' }, options: [] });
   expect(useGitStatusStore.getState().working[WT]).toMatchObject({ route: 'agent', action: 'push' });
   expect(store.startNative(WT, 'create-pr', 'native')).toBe(false);
   store.apply(change(row(facts, { measuredAt: at(2), trigger: 'interval' })));

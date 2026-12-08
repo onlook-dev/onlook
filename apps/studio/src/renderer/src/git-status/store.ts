@@ -469,7 +469,9 @@ function notePrToolResult(event: StudioEvent): void {
   const cwd = event.cwd;
   const state = useGitStatusStore.getState();
   if (state.working[cwd]?.route === 'native') return;
-  if (event.type === 'tool.start' && (event.name === GITHUB_PROJECT_TOOL_NAME || event.name === `mcp__${STUDIO_TOOL_SERVER}__${GITHUB_PROJECT_TOOL_NAME}`)) {
+  const toolName = event.type === 'tool.start' ? event.name : event.type === 'permission.requested' ? event.toolName : undefined;
+  if ((event.type === 'tool.start' || event.type === 'permission.requested')
+    && (toolName === GITHUB_PROJECT_TOOL_NAME || toolName === `mcp__${STUDIO_TOOL_SERVER}__${GITHUB_PROJECT_TOOL_NAME}`)) {
     const input = event.input;
     const operation = input !== null && typeof input === 'object' && 'operation' in input ? input.operation : undefined;
     const action = operation === 'create-pr' ? 'create-pr' : operation === 'pull' ? 'download-changes' : operation === 'push' ? 'push' : undefined;
