@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import {
@@ -8,7 +9,7 @@ import {
   type UsageMeterProps,
 } from '@studio/chat-ui';
 
-import type { Category, Gallery } from './Showroom.js';
+import { Focused, isTargeted, type Category, type Gallery } from './Showroom.js';
 import { planLimits } from '../../chat/limitCopy.js';
 
 const LIMITS: UsageLimit[] = planLimits([
@@ -122,6 +123,25 @@ function TooltipStory({ percent }: { percent: number }): React.JSX.Element {
   );
 }
 
+function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; percent: number; count: number; surface?: 'panel' | 'hover' | 'focus' }): React.JSX.Element {
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!isTargeted(id)) return;
+    const trigger = root.current?.querySelector<HTMLButtonElement>('[data-testid="chat-usage-meter"]');
+    if (surface === 'panel') trigger?.click();
+    if (surface === 'hover') trigger?.dispatchEvent(new MouseEvent('mouseenter'));
+  }, [id, surface]);
+  return (
+    <div ref={root} style={{ width: 280, height: 480, display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end' }}>
+      <Focused {...(surface === 'focus' && isTargeted(id) ? { selector: '[data-testid="chat-usage-meter"]' } : {})}>
+        <Ground>
+          <UsageMeter {...meter(percent, { limits: LIMITS.slice(0, count) })} />
+        </Ground>
+      </Focused>
+    </div>
+  );
+}
+
 const CATEGORIES: Category[] = [
   {
     id: 'ring',
@@ -169,6 +189,15 @@ const CATEGORIES: Category[] = [
     id: 'panel',
     title: 'The panel',
     stories: [
+      ...[40, 78, 92].flatMap((percent) => [1, 4].map((count) => {
+        const id = `usage-panel-${usageSeverity(percent)}-${count}`;
+        return {
+          id,
+          title: `${percent}% context · ${count === 1 ? 'one limit' : 'four limits'}`,
+          note: 'The open menu at the 280px minimum Project Chat width. Select this story to open it.',
+          render: () => <PanelStory id={id} percent={percent} count={count} />,
+        };
+      })),
       {
         id: 'usage-panel-context-only',
         title: 'Context only',
@@ -208,6 +237,25 @@ const CATEGORIES: Category[] = [
             />
           </Ground>
         ),
+      },
+    ],
+  },
+  {
+    id: 'limits-hover',
+    title: 'Plan limits on hover and focus',
+    stories: [
+      ...[40, 78, 92].flatMap((percent) => [1, 4].map((count) => {
+        const id = `usage-hover-${usageSeverity(percent)}-${count}`;
+        return {
+          id,
+          title: `${percent}% context · ${count === 1 ? 'one limit' : 'four limits'} · hover`,
+          render: () => <PanelStory id={id} percent={percent} count={count} surface="hover" />,
+        };
+      })),
+      {
+        id: 'usage-focus-critical-4',
+        title: 'Keyboard focus · four limits',
+        render: () => <PanelStory id="usage-focus-critical-4" percent={92} count={4} surface="focus" />,
       },
     ],
   },
