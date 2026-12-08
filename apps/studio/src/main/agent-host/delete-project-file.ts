@@ -1,5 +1,5 @@
 import { lstatSync, rmdirSync, unlinkSync } from 'node:fs';
-import { dirname, relative, resolve, sep } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tool } from '@anthropic-ai/claude-agent-sdk';
 import { z } from 'zod';
 import { deleteProjectFilePaths, MAX_DELETE_PATHS, type DeleteProjectFilesOutcome } from '@studio/events';
@@ -58,15 +58,19 @@ function deleteFailureReason(error: unknown): string {
   return 'The file could not be deleted.';
 }
 
+/** Every removal is rebuilt under the root, so a parent whose spelling the root does not share cannot carry the walk past it (ONL-3568). */
 function removeEmptyParents(root: string, file: string): void {
-  let directory = dirname(file);
-  while (directory !== root) {
+  const inside = relative(root, dirname(file));
+  if (inside === '' || isAbsolute(inside)) return;
+  const segments = inside.split(sep);
+  if (segments.includes('..')) return;
+  for (let depth = segments.length; depth > 0; depth -= 1) {
     try {
-      rmdirSync(directory);
-    } catch {
-      return;
+      rmdirSync(join(root, ...segments.slice(0, depth)));
+    } catch (error) {
+      // A folder an outside writer removed first still leaves its parent to clean up.
+      if ((error as { code?: string } | null)?.code !== 'ENOENT') return;
     }
-    directory = dirname(directory);
   }
 }
 
@@ -111,7 +115,9 @@ export function deleteProjectFileTool(onDeleteProjectFile: DeleteProjectFileRepo
       'A multi-file call needs explicit approval of that list and no approval is remembered, including for files you created. ' +
       'Use delete_project_file for every project file removal, ' +
       'not Bash, rm, or another shell command, so Onlook can report the deletion in the changed-files list. ' +
-      'Directories, Git metadata, and paths outside the project are refused. Normal destructive permission approval applies.',
+      'Directories, Git metadata, and paths outside the project are refused. ' +
+      'A folder the deletion leaves empty is removed with its last file, so recreate it before writing there again. ' +
+      'Normal destructive permission approval applies.',
     schema,
     async (args, extra) => {
       try {

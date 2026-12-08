@@ -58,8 +58,30 @@ describe('confined project file deletion', () => {
     expect(existsSync(join(worktree, 'src'))).toBe(false);
     expect(lstatSync(worktree).isDirectory()).toBe(true);
     writeFileSync(join(worktree, 'index.html'), 'page');
-    expect(deleteProjectFiles(worktree, ['index.html']).ok).toBe(true);
+    const removals = spyOn(fs, 'rmdirSync');
+    try {
+      expect(deleteProjectFiles(worktree, ['index.html']).ok).toBe(true);
+      expect(removals).not.toHaveBeenCalled();
+    } finally {
+      removals.mockRestore();
+    }
     expect(lstatSync(worktree).isDirectory()).toBe(true);
+  });
+
+  it('keeps cleaning up when an outside writer removes a folder first', () => {
+    mkdirSync(join(worktree, 'options/first'), { recursive: true });
+    writeFileSync(join(worktree, 'options/first/index.html'), 'option');
+    const removeDirectory = fs.rmdirSync;
+    const raced = spyOn(fs, 'rmdirSync').mockImplementation((path) => {
+      removeDirectory(path);
+      if (String(path).endsWith(join('options', 'first'))) throw Object.assign(new Error('No such file or directory'), { code: 'ENOENT' });
+    });
+    try {
+      expect(deleteProjectFiles(worktree, ['options/first/index.html']).ok).toBe(true);
+      expect(existsSync(join(worktree, 'options'))).toBe(false);
+    } finally {
+      raced.mockRestore();
+    }
   });
 
   it('still reports deleted files when empty folder cleanup is denied', () => {
@@ -224,6 +246,7 @@ describe('the shared Studio tool lifecycle', () => {
     expect(codex?.description).toBe(claude?.description);
     expect(codex?.description).toContain('not Bash');
     expect(codex?.description).toContain('changed-files list');
+    expect(codex?.description).toContain('A folder the deletion leaves empty is removed with its last file');
     expect(codex?.inputSchema).toMatchObject({
       type: 'object', additionalProperties: false,
       properties: { path: { type: 'string' } },
