@@ -164,9 +164,15 @@ function replayable(row: StudioEvent): StudioEvent {
     const { untilTurnEnd: _live, ...settled } = row;
     return settled;
   }
-  if (row.type !== 'session.settings' || row.models === undefined) return row;
-  const { models: _catalog, ...rest } = row;
-  return rest;
+  if (row.type === 'session.started') {
+    const { modelSelection: _selection, ...rest } = row;
+    return rest;
+  }
+  if (row.type === 'session.settings') {
+    const { models: _catalog, modelSelection: _selection, ...rest } = row;
+    return rest;
+  }
+  return row;
 }
 
 export interface TurnObservationOptions {
