@@ -120,7 +120,7 @@ function delivered(shell: Shell, executable: string, group: string, commands: re
   const outputs = commands.map((_command, index) => join(folder, `${shell}-${group}-${index}.jsonl`));
   const script = join(folder, shell === 'powershell' ? 'cases.ps1' : 'cases.sh');
   writeFileSync(script, shell === 'powershell'
-    ? '\ufeff' + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `if ((Get-Command ${program} -CommandType Application).Source -ine '${join(folder, 'bin', `${program}.exe`)}') { exit 90 }`).join('\n') + '\n' + commands.map((command, index) => `$env:ARGV_OUTPUT = '${outputs[index]}'; try { ${command}\n } catch { }`).join('\n')
+    ? `\ufeff$env:PATH = '${join(folder, 'bin')}'\n$env:PATHEXT = '.EXE;.CMD;.BAT'\n` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `$resolved = @(Get-Command ${program} -ErrorAction Stop)[0]; if ($resolved.CommandType -ne 'Application' -or $resolved.Path -ine '${join(folder, 'bin', `${program}.exe`)}') { [Console]::Error.WriteLine('fixture resolution: ${program} -> ' + $resolved.CommandType + ' ' + $resolved.Path); exit 90 }`).join('\n') + '\n' + commands.map((command, index) => `$env:ARGV_OUTPUT = '${outputs[index]}'; try { ${command}\n } catch { }`).join('\n')
     : `export PATH=${quote(bashPath(join(folder, 'bin')))}\nhash -r\n` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `case "$(type -P ${program})" in "$PATH/"*) ;; *) exit 90 ;; esac`).join('\n') + '\n' + commands.map((command, index) => `export ARGV_OUTPUT=${quote(outputs[index]!)}\n${command}\n`).join('\n'));
   const systemRoot = process.env['SystemRoot'];
   const result = spawnSync(executable, shell === 'powershell'
@@ -137,7 +137,7 @@ function delivered(shell: Shell, executable: string, group: string, commands: re
     },
   });
   expect({ shell, error: result.error?.message, signal: result.signal }).toEqual({ shell, error: undefined, signal: null });
-  expect({ shell, fixtureResolution: result.status !== 90 }).toEqual({ shell, fixtureResolution: true });
+  if (result.status === 90) throw new Error(`${shell} fixture resolution audit failed: ${result.stderr}`);
   if (group === 'supported') expect({ shell, status: result.status, stderr: result.stderr }).toEqual({ shell, status: 0, stderr: '' });
   return outputs.map((output) => {
     try {
