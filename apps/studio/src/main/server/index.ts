@@ -842,7 +842,7 @@ export function createServerIntentHandler(deps: {
 }
 
 /** Registered before the agent host: a report seam captured as `undefined` drops the run's first report. */
-export function registerServerBook(options: { starter?: StarterControl } = {}): ServerHost {
+export function registerServerBook(options: { starter?: StarterControl; recoveryChanged?: (worktreePath: string) => void } = {}): ServerHost {
   host = createServerHost({
     selectedProject: () => {
       const contents = activeContents();
@@ -856,7 +856,10 @@ export function registerServerBook(options: { starter?: StarterControl } = {}): 
       ownsPort: (cwd, port) => projectSetupService().ownsPort(cwd, port),
       serverIdsForPorts: (cwd, ports) => projectSetupService().serverIdsForPorts(cwd, ports),
     },
-    emit: (worktreePath, state) => views.routeTo(worktreePath, IPC_EMIT.serverState, state),
+    emit: (worktreePath, state) => {
+      views.routeTo(worktreePath, IPC_EMIT.serverState, state);
+      options.recoveryChanged?.(worktreePath);
+    },
     ...(options.starter === undefined ? {} : { starter: options.starter }),
     createPortFollow: (worktreePath) => createServerPortFollow(applyCanvasOps, worktreePath),
     authorPortMove: createReverifyMoveAuthor(applyCanvasOps),

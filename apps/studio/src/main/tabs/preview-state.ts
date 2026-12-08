@@ -11,6 +11,7 @@ export interface PreviewSurface {
   attach(): void;
   focus(): void;
   layout(): void;
+  refreshRecovery(worktreePath: string): void;
   act(action: PreviewAction): void;
   dispose(): void;
 }

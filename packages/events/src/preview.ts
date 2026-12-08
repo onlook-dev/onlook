@@ -10,7 +10,9 @@ export interface PreviewOpenRequest {
 
 export type PreviewAction =
   | { kind: 'navigate'; url: string }
-  | { kind: 'back' | 'forward' | 'reload' | 'detach' | 'attach' | 'close' };
+  | { kind: 'back' | 'forward' | 'reload' | 'detach' | 'attach' | 'close' | 'start-app' };
+
+export type PreviewRecovery = 'reload' | 'start' | 'both';
 
 export interface PreviewState {
   id: string;
@@ -21,6 +23,7 @@ export interface PreviewState {
   placement: 'attached' | 'detached';
   canGoBack: boolean;
   canGoForward: boolean;
+  recovery?: PreviewRecovery;
 }
 
 export function previewUrl(value: unknown): string | undefined {

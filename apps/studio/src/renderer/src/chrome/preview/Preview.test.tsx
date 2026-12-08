@@ -4,6 +4,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { PreviewAction, PreviewState } from '@studio/events';
 import { Preview } from './Preview.js';
+import { Tab } from '../tabs/Tab.js';
+import { t } from '@studio/i18n';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
@@ -54,6 +56,49 @@ it('shows a recoverable error and offers return to tab in a detached window', as
   expect(container!.querySelector('[role="tab"]')?.textContent).toContain('Home');
   await act(async () => { container!.querySelector<HTMLButtonElement>('[data-testid="preview-transfer"]')!.click(); });
   expect(actions).toEqual([{ kind: 'attach' }]);
+});
+
+it('shows recovery actions in order and sends one immediate intent per press', async () => {
+  for (const [recovery, labels, kinds] of [
+    ['both', [t('frame.preview.startApp'), t('frame.nav.reload')], ['start-app', 'reload']],
+    ['start', [t('frame.preview.startApp')], ['start-app']],
+    ['reload', [t('frame.nav.reload')], ['reload']],
+  ] as const) {
+    if (root) { await act(async () => root?.unmount()); container?.remove(); }
+    const { actions } = await mount({ ...STATE, phase: 'failed', recovery });
+    const buttons = Array.from(container!.querySelectorAll<HTMLButtonElement>('[role="alert"] button'));
+    expect(buttons.map(button => button.textContent)).toEqual([...labels]);
+    await act(async () => {
+      buttons.forEach(button => button.click());
+      expect(actions.map(action => action.kind)).toEqual([...kinds]);
+    });
+  }
+});
+
+it('keeps loading accessible without a visible status or error actions', async () => {
+  await mount({ ...STATE, phase: 'loading' });
+  expect(container!.querySelector('nav')?.getAttribute('aria-busy')).toBe('true');
+  expect(container!.querySelector('nav output, [role="alert"]')).toBeNull();
+  expect(container!.querySelectorAll('nav button')).toHaveLength(4);
+});
+
+it('shares the attached play glyph and standard tab close glyph with detached Preview', async () => {
+  await mount({ ...STATE, placement: 'detached' });
+  const play = '[data-testid="tab-preview-play"]';
+  const close = '[data-testid="tab-close-glyph"]';
+  const detachedPlay = container!.querySelector(play)?.outerHTML;
+  const detachedClose = container!.querySelector(close)?.outerHTML;
+  expect(detachedPlay).toBeTruthy();
+  expect(detachedClose).toBeTruthy();
+  const noop = () => undefined;
+  await act(async () => root!.render(<Tab tab={{ id: STATE.id, name: STATE.name, isPreview: true }} phase={0} isActive isFirst isHovered={false} isEditing={false}
+    onSelect={noop} onClose={noop} onReload={noop} onBeginRename={noop} onCommitRename={noop} onCancelRename={noop} onHover={noop} />));
+  expect(container!.querySelector(play)?.outerHTML).toBe(detachedPlay);
+  expect(container!.querySelector(close)?.outerHTML).toBe(detachedClose);
+  await act(async () => root!.render(<Tab tab={{ id: 'project', name: 'Project' }} phase={0} isActive isFirst isHovered={false} isEditing={false}
+    onSelect={noop} onClose={noop} onReload={noop} onBeginRename={noop} onCommitRename={noop} onCancelRename={noop} onHover={noop} />));
+  expect(container!.querySelector(close)?.outerHTML).toBe(detachedClose);
+  expect(container!.querySelector(play)).toBeNull();
 });
 
 it('clears an invalid address on blur so the restored address can be submitted', async () => {

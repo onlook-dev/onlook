@@ -170,6 +170,10 @@ export class TabHost {
     if (record !== undefined) this.actOnPreview(record.id, action);
   }
 
+  refreshPreviewRecovery(worktreePath: string): void {
+    for (const record of this.pieces.book.previews.values()) record.surface.refreshRecovery(worktreePath);
+  }
+
   /** Armed once the window is up, and with it the warming of the Tabs a relaunch restored cold. */
   armSpare(): void {
     this.pieces.views.arm();

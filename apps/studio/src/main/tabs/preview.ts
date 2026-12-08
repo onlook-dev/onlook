@@ -7,13 +7,18 @@ import { framesSession } from '../frames/partition.js';
 import { hardenGuestPreferences } from '../frames/guest-policy.js';
 import { previewPageAllows, registerPreviewPage } from '../frames/preview-access.js';
 import { registerViewSender } from '../ipc/roles.js';
+import { projectKey } from '../project/key.js';
+import { setupState } from '../project-setup/state.js';
+import { serverHost } from '../server/index.js';
 import { capture } from '../telemetry/index.js';
 import { appViewPreferences } from '../window/preferences.js';
 import { auxiliaryWindowOptions, showAuxiliaryWindow } from '../window/auxiliary.js';
 import { markAuxiliaryWindow, protectAppContents } from '../window/host.js';
+import { projectShownInPlace, registeredProject } from '../workspace/store.js';
 import type { TabActivation } from './activation.js';
 import type { TabBook } from './book.js';
 import { loadAuxiliaryPage } from './load.js';
+import { previewRecovery } from './preview-recovery.js';
 import { placePreview, PreviewNavigation, type Placement, type PlacementEvent, type PreviewSurface } from './preview-state.js';
 import type { TabWindow } from './window.js';
 
@@ -24,7 +29,7 @@ export class PreviewViews implements PreviewSurface {
   private position: Placement<BaseWindow> = { kind: 'tab', shown: false };
   private revision = 0;
 
-  constructor(private readonly id: string, private readonly name: string, url: string, worktreePath: string, private readonly primary: TabWindow, private readonly closed: () => void) {
+  constructor(private readonly id: string, private readonly name: string, url: string, private readonly worktreePath: string, private readonly primary: TabWindow, private readonly closed: () => void) {
     this.navigation = new PreviewNavigation(url);
     this.toolbar = new electron.WebContentsView({ webPreferences: appViewPreferences(join(import.meta.dirname, '../preload/preview.cjs')) });
     this.toolbar.setBackgroundColor('#0a0a0a');
@@ -76,7 +81,20 @@ export class PreviewViews implements PreviewSurface {
     const current = this.navigation.state;
     if (current.phase === 'closed') throw new Error('Preview is closed');
     const history = this.page.webContents.navigationHistory;
-    return { id: this.id, name: this.name, revision: this.revision, phase: current.phase, url: current.url, placement: this.placement, canGoBack: history.canGoBack(), canGoForward: history.canGoForward() };
+    return { id: this.id, name: this.name, revision: this.revision, phase: current.phase, url: current.url, placement: this.placement, canGoBack: history.canGoBack(), canGoForward: history.canGoForward(),
+      ...(current.phase === 'failed' ? { recovery: this.recovery(current.url).actions } : {}),
+    };
+  }
+
+  private recovery(url: string): ReturnType<typeof previewRecovery> {
+    const host = serverHost();
+    if (host === undefined || !previewPageAllows(this.page.webContents, url) || !registeredProject(this.worktreePath)) return { actions: 'reload' };
+    const canStart = !projectShownInPlace(this.worktreePath) || (setupState.read(this.worktreePath).saved?.definition.servers.length ?? 0) > 0;
+    return previewRecovery(url, host.snapshotFor(this.worktreePath), canStart);
+  }
+
+  refreshRecovery(worktreePath: string): void {
+    if (this.navigation.state.phase === 'failed' && projectKey(worktreePath) === projectKey(this.worktreePath)) this.refresh();
   }
 
   private refresh(): void {
@@ -96,6 +114,13 @@ export class PreviewViews implements PreviewSurface {
 
   act(action: PreviewAction): void {
     if (this.position.kind === 'disposed') return;
+    if (action.kind === 'start-app') {
+      const current = this.navigation.state;
+      if (current.phase !== 'failed') return;
+      const { intent } = this.recovery(current.url);
+      if (intent !== undefined) serverHost()?.press(intent, this.worktreePath);
+      return;
+    }
     const history = this.page.webContents.navigationHistory;
     if (action.kind === 'navigate') this.navigate(action.url);
     else if (action.kind === 'reload') this.navigate(this.state().url);

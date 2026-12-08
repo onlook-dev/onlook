@@ -455,7 +455,7 @@ void app.whenReady().then(() => {
   // Before the agent host: a report into no book returns success to the model and drops silently. The starter is handed in, or every starter runs as `agent-started` (ONL-2152).
   // After `app` is ready, which `utilityProcess.fork` requires.
   registerProjectSetup();
-  registerServerBook({ starter: registerStarter() });
+  registerServerBook({ starter: registerStarter(), recoveryChanged: worktreePath => tabHost()?.refreshPreviewRecovery(worktreePath) });
   registerBlankCreateHandlers({
     begin: () => tabHost()?.beginDraftCreation() ?? false,
     finish: () => tabHost()?.setDraftCreating(false),

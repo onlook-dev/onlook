@@ -3,9 +3,10 @@ import { Icon } from '@astryxdesign/core/Icon';
 import { ShimmerText } from '@studio/chat-ui';
 import type { TabStatus } from '@studio/events';
 
-import { CloseSmallIcon, GlyphLoadingCircle, ReloadIcon, PlayGlyph } from '../../icons/glyphs.js';
+import { GlyphLoadingCircle, ReloadIcon } from '../../icons/glyphs.js';
 import { CHORD_HEIGHT, CHORD_WIDTH, ChordCap } from '../ChordCap.js';
 import { StatusDot } from '../StatusDot.js';
+import { PreviewPlay, TabCloseGlyph } from './TabGlyphs.js';
 import { t } from '@studio/i18n';
 import { RenameField, usePendingName } from '../../RenameField.js';
 import {
@@ -242,7 +243,7 @@ export function Tab({
       }}
     >
       {tab.isPreview === true
-        ? <Icon icon={PlayGlyph} size="sm" data-testid="tab-preview-play" style={{ color: 'var(--color-border-blue)', marginInlineEnd: 'var(--spacing-2)', flexShrink: 0 }} />
+        ? <span style={{ display: 'flex', marginInlineEnd: 'var(--spacing-2)' }}><PreviewPlay /></span>
         : <StatusDot testId="tab-status" phase={phase} {...(shownStatus === undefined ? {} : { status: shownStatus })} />}
 
       {isEditing ? (
@@ -309,7 +310,7 @@ export function Tab({
           onClick={(event) => event.stopPropagation()}
           style={CLOSE_BUTTON}
         >
-          {isDead ? <Icon icon={ReloadIcon} size="sm" color="inherit" /> : <Icon icon={CloseSmallIcon} size="lg" color="inherit" />}
+          {isDead ? <Icon icon={ReloadIcon} size="sm" color="inherit" /> : <TabCloseGlyph />}
         </button>
       </span>
 

@@ -27,6 +27,7 @@ function rig() {
         show: () => { log.push(`show:${id}`); }, hide: () => { log.push(`hide:${id}`); },
         detach: () => { placement = 'detached'; }, attach: () => { placement = 'attached'; },
         focus: () => { log.push(`focus:${id}`); }, layout: () => undefined,
+        refreshRecovery: () => undefined,
         act: action => { log.push(action.kind); }, dispose: () => { log.push(`dispose:${id}`); },
       };
       surfaces.push(surface);

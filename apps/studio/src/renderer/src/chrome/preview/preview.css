@@ -34,11 +34,6 @@
   outline-offset: -2px;
   color: var(--color-text-primary);
 }
-.preview-load-status {
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
-.preview-load-status:empty { display: none; }
 .preview-tab-bar {
   flex-shrink: 0;
   display: flex;
@@ -56,7 +51,6 @@
   background: var(--color-background-gray);
 }
 .preview-tab-name { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.preview-play { color: var(--color-border-blue); flex-shrink: 0; }
 .preview-error {
   display: flex;
   flex-direction: column;
@@ -69,3 +63,4 @@
 }
 .preview-error h1 { margin: 0; font-size: var(--text-body-size); font-weight: var(--font-weight-medium); }
 .preview-error p { margin: 0; color: var(--color-text-secondary); }
+.preview-error-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--spacing-2); }
