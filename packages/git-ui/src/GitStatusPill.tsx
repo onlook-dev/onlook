@@ -133,6 +133,9 @@ const CELL_HOVER_RULES = `
 }
 .${PUBLISH_LABEL} {
   display: inline-flex;
+  pointer-events: none;
+  overflow: clip;
+  overflow-clip-margin: 2px;
   transition: width ${PUBLISH_EASE};
 }
 .${PUBLISH_LABEL} > span {
