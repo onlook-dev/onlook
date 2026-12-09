@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { HStack } from '@astryxdesign/core/Layout';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -79,9 +79,10 @@ const REVEAL_CLASS = 'studio-git-reveal';
 
 /** The palette crosses over the same window the label takes to move. */
 const LOOK_EASE = '260ms cubic-bezier(0.24, 1, 0.4, 1)';
-const PUBLISH_EASE = 'var(--duration-medium-min, 225ms) cubic-bezier(0.24, 1, 0.4, 1)';
+const PUBLISH_EASE = 'var(--duration-medium-min, 225ms) ease-in-out';
 const PUBLISH_LABEL = 'studio-git-publish-label';
 const PUBLISH_PILL = 'studio-git-publish-pill';
+const PUBLISH_GLYPH = 'studio-git-publish-glyph';
 const CHEVRON_CLASS = 'studio-git-chevron';
 const CELL_HOVER_RULES = `
 .${CELL_CLASS} {
@@ -133,6 +134,7 @@ const CELL_HOVER_RULES = `
 }
 .${PUBLISH_LABEL} {
   display: inline-flex;
+  flex: none;
   pointer-events: none;
   overflow: clip;
   overflow-clip-margin: 2px;
@@ -149,12 +151,30 @@ const CELL_HOVER_RULES = `
   inset: 0 auto auto 0;
   opacity: 0;
   transform: translateY(-2px);
-  transition: opacity var(--duration-fast, 125ms) var(--ease-standard), transform var(--duration-fast, 125ms) var(--ease-standard);
+  transition: opacity ${PUBLISH_EASE}, transform ${PUBLISH_EASE};
 }
 .${PUBLISH_LABEL} [data-label-active] {
   position: relative;
   opacity: 1;
-  transform: none;
+  transform: translateY(0);
+}
+.${PUBLISH_GLYPH} {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  pointer-events: none;
+}
+.${PUBLISH_GLYPH} > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity ${PUBLISH_EASE};
+}
+.${PUBLISH_GLYPH} > [data-glyph-active] {
+  opacity: 1;
 }
 @starting-style {
   .${PUBLISH_LABEL} [data-label-active] { opacity: 0; transform: translateY(2px); }
@@ -163,6 +183,7 @@ const CELL_HOVER_RULES = `
   .${PUBLISH_PILL},
   .${PUBLISH_LABEL},
   .${PUBLISH_LABEL} [data-label-layer],
+  .${PUBLISH_GLYPH} > span,
   .${CELL_CLASS},
   .${REVEAL_CLASS},
   .${REVEAL_CLASS} > span,
@@ -291,23 +312,28 @@ const SQUIRCLE = { cornerShape: 'superellipse(1.5)' } as const;
 
 const TABULAR_NUMS = { fontVariantNumeric: 'tabular-nums' } as const;
 
-function useRevealWidth(): [React.RefCallback<HTMLSpanElement>, number | undefined] {
+function useRevealWidth(content?: string): [React.RefCallback<HTMLSpanElement>, number | undefined] {
   const [width, setWidth] = useState<number | undefined>(undefined);
+  const measureRef = useRef<(() => void) | undefined>(undefined);
   const ref = useCallback((node: HTMLSpanElement | null): (() => void) | undefined => {
     // The inner, not the reveal: the reveal's width is the transition's current frame.
     const inner = node?.firstElementChild;
     if (!(inner instanceof HTMLElement)) return undefined;
     // Ceil: the reveal clips, so a rounded-down subpixel takes the last glyph's edge.
     const measure = (): void => setWidth(Math.ceil(inner.getBoundingClientRect().width));
+    measureRef.current = measure;
     measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     /* The cleanup is the next line: React 19 calls a ref callback's returned
        function when the node detaches. The rule only recognises `useEffect`. */
     // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
-    observer.observe(inner);
-    return () => observer.disconnect();
+    observer?.observe(inner);
+    return () => {
+      observer?.disconnect();
+      measureRef.current = undefined;
+    };
   }, []);
+  useLayoutEffect(() => { measureRef.current?.(); }, [content]);
   return [ref, width];
 }
 
@@ -337,7 +363,7 @@ function Reveal({
 }
 
 function PublishingLabel({ label, labels, fontSize }: { label: string; labels: readonly string[]; fontSize: string }): React.JSX.Element {
-  const [ref, width] = useRevealWidth();
+  const [ref, width] = useRevealWidth(label);
   const [numberedLabel, setNumberedLabel] = useState<string>();
   if (!labels.includes(label) && numberedLabel !== label) setNumberedLabel(label);
   return (
@@ -349,6 +375,19 @@ function PublishingLabel({ label, labels, fontSize }: { label: string; labels: r
           </span>
         ))}
       </span>
+    </span>
+  );
+}
+
+function PublishingGlyph({ kind, glyphs, gap }: {
+  kind: NonNullable<GitStatusPillProps['publishing']>['kind']; glyphs: GitPillGlyphs; gap: number;
+}): React.JSX.Element {
+  const active = kind === 'working' ? 'working' : kind === 'open' ? 'open' : 'ready';
+  return (
+    <span className={PUBLISH_GLYPH} style={{ marginInlineEnd: gap }} aria-hidden="true">
+      <span data-glyph-active={active === 'ready' ? '' : undefined}>{glyphs.leading}</span>
+      <span data-glyph-active={active === 'working' ? '' : undefined}>{glyphs.working}</span>
+      <span data-glyph-active={active === 'open' ? '' : undefined}>{glyphs.openPr ?? glyphs.branch}</span>
     </span>
   );
 }
@@ -651,7 +690,6 @@ export function GitStatusPill({
   /** Identity is what the mark MEANS, so a state that keeps its mark does not re-fade it. */
   const leadingGlyph = (() => {
     if (isWorking) return glyphs.working == null ? undefined : { id: 'working', node: glyphs.working };
-    if (publishing?.kind === 'open' && glyphs.openPr != null) return { id: 'open-pr', node: glyphs.openPr };
     return glyphs.leading == null ? undefined : { id: `leading:${state.id}`, node: glyphs.leading };
   })();
 
@@ -668,9 +706,9 @@ export function GitStatusPill({
       style={{ ...cellStyle(action !== undefined, hasPrSegment ? prEnd : EDGE, hasPrSegment || dropdown ? DIVIDER : EDGE), position: 'relative' }}
     >
       {/* Keyed by the STATE: `leading` is a fresh element every render. */}
-      <MorphGlyph id={leadingGlyph?.id} size={14} gap={LEADING_GAP_PX} quick={publishing !== undefined}>
-        {leadingGlyph?.node}
-      </MorphGlyph>
+      {publishing === undefined ? (
+        <MorphGlyph id={leadingGlyph?.id} size={14} gap={LEADING_GAP_PX}>{leadingGlyph?.node}</MorphGlyph>
+      ) : <PublishingGlyph kind={publishing.kind} glyphs={glyphs} gap={LEADING_GAP_PX} />}
       {publishing === undefined || label === undefined ? labelNode : <PublishingLabel label={label} labels={publishing.transitionLabels} fontSize={fontSize} />}
       {explanation === undefined ? null : <span id={explanationId} hidden>{explanation}</span>}
       {(action === undefined && publishing === undefined) || label === undefined ? null : (
@@ -692,14 +730,14 @@ export function GitStatusPill({
   /** Not around the chevron: the menu's popover renders inside the subtree and mouseenter follows the DOM, so a wrapping tooltip fires on the open menu. */
   const withTooltip = (anchor: React.ReactNode, lines: readonly string[] | undefined, lead?: string): React.ReactNode => {
     const facts = lines && lines.length > 0 ? lines.join(` ${strings.separator} `) : undefined;
-    if (facts === undefined && lead === undefined) return anchor;
+    if (publishing === undefined && facts === undefined && lead === undefined) return anchor;
     return (
       <Tooltip
         content={lead === undefined ? facts : facts === undefined ? lead : <>{lead}<br />{facts}</>}
         placement="below"
         focusTrigger="always"
         hasHoverIndication={false}
-        isEnabled={!isMenuOpen}
+        isEnabled={!isMenuOpen && (facts !== undefined || lead !== undefined)}
         {...(onTooltipOpenChange ? { onOpenChange: onTooltipOpenChange } : {})}
         {...(forcedOpen === undefined ? {} : { isOpen: forcedOpen })}
       >

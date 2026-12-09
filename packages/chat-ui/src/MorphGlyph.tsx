@@ -44,10 +44,6 @@ const RULES = `
   animation: studio-morph-glyph-out ${FADE_MS}ms ${EASE} both;
   pointer-events: none;
 }
-.${CLASS}[data-quick] [data-glyph-entering],
-.${CLASS}[data-quick] [data-glyph-leaving]:not([data-glyph-collapsing]) {
-  animation-duration: var(--duration-fast, 125ms);
-}
 .${CLASS} [data-glyph-leaving][data-glyph-collapsing] {
   animation: studio-morph-glyph-collapse ${COLLAPSE_MS}ms ${EASE} both;
 }
@@ -74,11 +70,10 @@ export interface MorphGlyphProps {
   color?: string;
   /** The gap to the label, held here so it closes with the box. */
   gap?: number;
-  quick?: boolean;
   children: ReactNode;
 }
 
-export function MorphGlyph({ id, size, color, gap = 0, quick, children }: MorphGlyphProps): React.JSX.Element {
+export function MorphGlyph({ id, size, color, gap = 0, children }: MorphGlyphProps): React.JSX.Element {
   const [leaving, setLeaving] = useState<Held | undefined>(undefined);
   const heldRef = useRef<Held>({ id, node: children });
   const isFirstRef = useRef(true);
@@ -118,7 +113,7 @@ export function MorphGlyph({ id, size, color, gap = 0, quick, children }: MorphG
   };
 
   return (
-    <HStack vAlign="center" aria-hidden="true" className={CLASS} data-quick={quick || undefined} style={box}>
+    <HStack vAlign="center" aria-hidden="true" className={CLASS} style={box}>
       <style href={HREF} precedence="medium">
         {RULES}
       </style>
