@@ -31,7 +31,7 @@ export interface GitStatusPillProps {
   scale?: GitPillScale;
   tooltip?: readonly string[];
   failure?: { label: string; nextStep: string };
-  publishing?: { label: string; widthLabels: readonly string[]; actions: readonly GitDropdownOption[]; labels?: Partial<Record<GitDropdownOption, string>> } & (
+  publishing?: { label: string; transitionLabels: readonly string[]; actions: readonly GitDropdownOption[]; labels?: Partial<Record<GitDropdownOption, string>> } & (
     | { kind: 'ready' | 'working' }
     | { kind: 'nothing' | 'attention'; explanation: string }
     | { kind: 'open'; url: string }
@@ -79,6 +79,9 @@ const REVEAL_CLASS = 'studio-git-reveal';
 
 /** The palette crosses over the same window the label takes to move. */
 const LOOK_EASE = '260ms cubic-bezier(0.24, 1, 0.4, 1)';
+const PUBLISH_EASE = 'var(--duration-medium-min, 225ms) cubic-bezier(0.24, 1, 0.4, 1)';
+const PUBLISH_LABEL = 'studio-git-publish-label';
+const PUBLISH_PILL = 'studio-git-publish-pill';
 const CHEVRON_CLASS = 'studio-git-chevron';
 const CELL_HOVER_RULES = `
 .${CELL_CLASS} {
@@ -125,7 +128,38 @@ const CELL_HOVER_RULES = `
 .${CHEVRON_CLASS}[data-open='true'] {
   rotate: 180deg;
 }
+.${PUBLISH_PILL} {
+  transition: background-color ${PUBLISH_EASE}, box-shadow ${PUBLISH_EASE};
+}
+.${PUBLISH_LABEL} {
+  display: inline-flex;
+  transition: width ${PUBLISH_EASE};
+}
+.${PUBLISH_LABEL} > span {
+  position: relative;
+  width: max-content;
+  flex: none;
+  white-space: nowrap;
+}
+.${PUBLISH_LABEL} [data-label-layer] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity var(--duration-fast, 125ms) var(--ease-standard), transform var(--duration-fast, 125ms) var(--ease-standard);
+}
+.${PUBLISH_LABEL} [data-label-active] {
+  position: relative;
+  opacity: 1;
+  transform: none;
+}
+@starting-style {
+  .${PUBLISH_LABEL} [data-label-active] { opacity: 0; transform: translateY(2px); }
+}
 @media (prefers-reduced-motion: reduce) {
+  .${PUBLISH_PILL},
+  .${PUBLISH_LABEL},
+  .${PUBLISH_LABEL} [data-label-layer],
   .${CELL_CLASS},
   .${REVEAL_CLASS},
   .${REVEAL_CLASS} > span,
@@ -299,6 +333,23 @@ function Reveal({
   );
 }
 
+function PublishingLabel({ label, labels, fontSize }: { label: string; labels: readonly string[]; fontSize: string }): React.JSX.Element {
+  const [ref, width] = useRevealWidth();
+  const [numberedLabel, setNumberedLabel] = useState<string>();
+  if (!labels.includes(label) && numberedLabel !== label) setNumberedLabel(label);
+  return (
+    <span className={PUBLISH_LABEL} ref={ref} style={{ width, ...TABULAR_NUMS }} aria-hidden="true">
+      <span>
+        {[...new Set([...labels, ...(numberedLabel === undefined ? [] : [numberedLabel]), label])].map((text) => (
+          <span key={text} data-label-layer="" data-label-active={text === label ? '' : undefined} data-testid={text === label ? 'git-status-label' : undefined}>
+            <PillText fontSize={fontSize}>{text}</PillText>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
 /** The split button's second control: its own focusable button, so the keyboard reaches the dropdown without the body. */
 function DropdownControl({
   id,
@@ -464,7 +515,7 @@ export function GitStatusPill({
   /* Chrome-only, like the menu: the card pill carries no queue of its own. */
   // Never on the skeleton: it has no label, so a queued one would read as a tinted blank the pointer can still press.
   const showsQueued = isQueued && isChrome && !isWorking && state.id !== 'first-paint';
-  const look = lookOf(state, showsQueued);
+  const look = publishing?.kind === 'working' ? lookOf(state, true) : lookOf(state, showsQueued);
   const pr = prOf(state);
   const dropdown = publishing !== undefined ? 'create-pr' : menuFor(state, scale);
   /* Remembered in effects, not render: a ref written during render is overwritten by whichever commit lands last. */
@@ -511,7 +562,7 @@ export function GitStatusPill({
     />
   );
 
-  const shimmers = isWorking || state.id === 'checks-running';
+  const shimmers = publishing === undefined && (isWorking || state.id === 'checks-running');
 
   const labelNode =
     label === undefined ? (
@@ -614,19 +665,10 @@ export function GitStatusPill({
       style={{ ...cellStyle(action !== undefined, hasPrSegment ? prEnd : EDGE, hasPrSegment || dropdown ? DIVIDER : EDGE), position: 'relative' }}
     >
       {/* Keyed by the STATE: `leading` is a fresh element every render. */}
-      <MorphGlyph id={leadingGlyph?.id} size={14} gap={LEADING_GAP_PX}>
+      <MorphGlyph id={leadingGlyph?.id} size={14} gap={LEADING_GAP_PX} quick={publishing !== undefined}>
         {leadingGlyph?.node}
       </MorphGlyph>
-      {publishing === undefined ? labelNode : (
-        <span style={{ display: 'inline-grid', alignItems: 'center' }}>
-          {publishing.widthLabels.map((text) => (
-            <span key={text} aria-hidden="true" style={{ gridArea: '1 / 1', visibility: 'hidden', whiteSpace: 'nowrap' }}>
-              <PillText fontSize={fontSize}>{text}</PillText>
-            </span>
-          ))}
-          <span style={{ gridArea: '1 / 1', display: 'inline-flex', alignItems: 'center' }}>{labelNode}</span>
-        </span>
-      )}
+      {publishing === undefined || label === undefined ? labelNode : <PublishingLabel label={label} labels={publishing.transitionLabels} fontSize={fontSize} />}
       {explanation === undefined ? null : <span id={explanationId} hidden>{explanation}</span>}
       {(action === undefined && publishing === undefined) || label === undefined ? null : (
         /* Named by `aria-label`: the letters it covers are aria-hidden. */
@@ -668,7 +710,7 @@ export function GitStatusPill({
   return (
     <HStack
       vAlign="center"
-      className={className}
+      className={publishing === undefined ? className : [PUBLISH_PILL, className].filter(Boolean).join(' ')}
       data-testid={testId ?? 'git-status-pill'}
       data-git-state={state.id}
       data-failure={shownFailure !== undefined || publishing?.kind === 'attention' ? 'true' : undefined}
@@ -686,7 +728,7 @@ export function GitStatusPill({
         background: look.fill,
         color: look.ink,
         overflow: 'hidden',
-        transition: `background-color ${LOOK_EASE}, color ${LOOK_EASE}, box-shadow ${LOOK_EASE}`,
+        ...(publishing === undefined ? { transition: `background-color ${LOOK_EASE}, color ${LOOK_EASE}, box-shadow ${LOOK_EASE}` } : {}),
         ...({
           '--studio-git-cell-hover': cellHoverOf(state, look),
           '--studio-git-cell-hover-ink': cellHoverInkOf(state),

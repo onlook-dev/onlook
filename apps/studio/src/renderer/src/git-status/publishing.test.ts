@@ -19,14 +19,14 @@ describe('connected publishing button', () => {
     expect(publishingState(true, row(branch))).toEqual({ kind: 'ready' });
     expect(publishingState(true, row(measurement({ ...branch, ahead: 0 })))).toEqual({ kind: 'nothing' });
     expect(publishingState(true, row(open), 'push')).toEqual({ kind: 'working', action: 'push' });
-    expect(publishingState(true, row(open))).toEqual({ kind: 'open', url: open.pr!.url });
+    expect(publishingState(true, row(open))).toEqual({ kind: 'open', number: 42, url: open.pr!.url });
   });
 
   it('keeps a refusal across refreshes, not across attempts or changed facts', () => {
     const refusal = publishingRefusal({ code: 'sso_required', message: 'Sign in to your organization.' }, row(branch), 'create-pr');
     expect(publishingState(true, row(branch, { trigger: 'interval' }), undefined, refusal)).toEqual({ kind: 'attention', message: 'Sign in to your organization.', action: 'create-pr' });
     expect(publishingState(true, row(branch), 'create-pr', refusal)).toEqual({ kind: 'working', action: 'create-pr' });
-    expect(publishingState(true, row(open), undefined, refusal)).toEqual({ kind: 'open', url: open.pr!.url });
+    expect(publishingState(true, row(open), undefined, refusal)).toEqual({ kind: 'open', number: 42, url: open.pr!.url });
     expect(publishingRefusal({ code: 'cancelled', message: 'Cancelled' }, row(branch), 'create-pr')).toBeUndefined();
   });
 

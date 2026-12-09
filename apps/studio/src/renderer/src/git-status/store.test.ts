@@ -22,6 +22,7 @@ import {
   noteOpenWorktree,
   pillStateOf,
   primeGitStatus,
+  publishingAction,
   queuedActionFor,
   resetGitStatusPrimeForTests,
   takeBackFor,
@@ -81,6 +82,7 @@ function fakeBridge(): {
             },
             telemetryException(): void {},
             onAgentEvent(listener: (event: StudioEvent) => void): () => void { agentListener = listener; return () => {}; },
+            onGithubProjectProgress(): () => void { return () => {}; },
             listGitStatus(): Promise<GitStatusList> {
               listCalls += 1;
               const p = new Promise<GitStatusList>((resolve, reject) => {
@@ -232,6 +234,25 @@ describe('native GitHub working entries', () => {
     const entry = useGitStatusStore.getState().working[WT];
     return entry?.route === 'native' ? entry.phase : undefined;
   };
+
+  it('shows create progress only for its live request and retains it until settlement', () => {
+    const store = useGitStatusStore.getState();
+    const action = () => publishingAction(useGitStatusStore.getState().working[WT]);
+    const progress = { worktreePath: WT, id: 'owned', phase: 'creating' as const };
+    store.startNative(WT, 'create-pr', 'owned');
+    store.advanceNative({ ...progress, id: 'other' });
+    expect(action()).toBe('push');
+    store.advanceNative(progress);
+    expect(action()).toBe('create-pr');
+    store.apply(change(measured('owned')));
+    expect(action()).toBe('create-pr');
+    store.answerNative(WT, 'owned', result);
+    expect(action()).toBeUndefined();
+    store.startNative(WT, 'create-pr', 'new');
+    store.endNative(WT, 'new', 'cancelled');
+    store.advanceNative({ ...progress, id: 'new' });
+    expect(action()).toBeUndefined();
+  });
 
   for (const order of ['reply-first', 'row-first']) it.each([
     [result, 'advanced'],

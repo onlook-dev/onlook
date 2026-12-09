@@ -1,5 +1,11 @@
 export const GITHUB_PROJECT_TOOL_NAME = 'github_project';
 
+export interface GithubProjectProgress {
+  id: string;
+  worktreePath: string;
+  phase: 'creating';
+}
+
 export type GithubProjectCommand =
   | { kind: 'push' }
   | { kind: 'pull' | 'fetch'; branch?: string }

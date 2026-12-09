@@ -62,7 +62,7 @@
   "github.error.cleanup": "Onlook couldn’t remove the unfinished copy. It’s removed the next time you open Onlook.",
   "github.error.unknown": "The clone didn’t finish. Try again.",
   "github.project.created": "Pull request created.",
-  "github.project.open_pr": "Open PR",
+  "github.project.open_pr": "Open PR #{number}",
   "github.project.push_branch": "Push Branch",
   "github.project.nothing_to_publish": "Nothing to publish",
   "github.project.needs_attention": "Needs attention",

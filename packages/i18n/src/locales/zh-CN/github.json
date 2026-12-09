@@ -62,7 +62,7 @@
   "github.error.cleanup": "无法删除未完成的副本。下次打开 Onlook 时会删除它。",
   "github.error.unknown": "克隆未完成，请重试。",
   "github.project.created": "已创建拉取请求。",
-  "github.project.open_pr": "打开拉取请求",
+  "github.project.open_pr": "打开拉取请求 #{number}",
   "github.project.push_branch": "推送分支",
   "github.project.nothing_to_publish": "没有可发布的更改",
   "github.project.needs_attention": "需要处理",

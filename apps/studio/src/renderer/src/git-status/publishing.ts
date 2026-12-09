@@ -27,7 +27,7 @@ export type PublishingState =
   | { kind: 'nothing' }
   | { kind: 'working'; action: string }
   | { kind: 'attention'; message: string; action: string }
-  | { kind: 'open'; url: string };
+  | { kind: 'open'; number: number; url: string };
 
 export function publishingState(enabled: boolean, row: GitSnapshotRow | undefined, action?: string, refusal?: PublishingRefusal): PublishingState {
   if (!enabled) return { kind: 'legacy' };
@@ -36,7 +36,7 @@ export function publishingState(enabled: boolean, row: GitSnapshotRow | undefine
   if (action !== undefined && facts?.connectionMeasured === true) return { kind: 'working', action };
   if (refusal !== undefined && refusal.context === publishingContext(row)) return { kind: 'attention', message: refusal.message, action: refusal.action };
   if (facts?.connectionMeasured !== true || row?.invalidated || facts.head !== 'branch' || facts.origin !== 'github') return { kind: 'legacy' };
-  if (facts.pr?.state === 'OPEN') return { kind: 'open', url: facts.pr.url };
+  if (facts.pr?.state === 'OPEN') return { kind: 'open', number: facts.pr.number, url: facts.pr.url };
   if (facts.access !== 'granted' || facts.prUnknown || row?.stale || facts.pr !== undefined) return { kind: 'legacy' };
   if (facts.branch === facts.baseBranch || (facts.baseExists && facts.ahead === 0 && !facts.dirty)) return { kind: 'nothing' };
   return { kind: 'ready' };

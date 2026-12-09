@@ -95,8 +95,8 @@ export const GIT_STATUS_STRINGS: GitStatusStrings = {
 const glyph = (icon: IconType): React.ReactNode => <Icon icon={icon} size="sm" color="inherit" />;
 /** `size`, never `width`/`height` — the family ignores those and draws 24. */
 const spinnerAt = (size: number): React.ReactNode => (
-  <span style={{ display: 'flex', animation: 'frame-reload-turn 900ms linear infinite' }}>
-    <GlyphLoadingCircle size={size} />
+  <span className="setup-step-spin">
+    <GlyphLoadingCircle size={size} mode="raw" />
   </span>
 );
 const spinner = spinnerAt(16);

@@ -1,4 +1,4 @@
-import { IPC_INVOKE, UUID_SHAPE, verifiedSubject } from '@studio/events';
+import { IPC_EMIT, IPC_INVOKE, UUID_SHAPE, verifiedSubject } from '@studio/events';
 import { onAccountSessionChanged } from '../cloud/index.js';
 import { proofSwitchOn } from '../diagnostics/gate.js';
 import { flagOn } from '../flags/index.js';
@@ -6,6 +6,7 @@ import { githubImportBackend } from '../github-import/index.js';
 import { gitStatusHost } from '../git-status/index.js';
 import { readIdentity } from '../identity/store.js';
 import { handle } from '../ipc/bridge.js';
+import { sendToRenderer } from '../tabs/broadcast.js';
 import { knownProject } from '../workspace/store.js';
 import { createGithubProjectService, type GithubProjectDeps } from './service.js';
 import { githubProjectResult } from './messages.js';
@@ -48,7 +49,9 @@ export function registerGithubProjectHandlers(): void {
     const cancel = (): void => owner.cancel(project.root, request.id);
     event.sender.once('destroyed', cancel);
     try {
-      const result = await owner.run(project.root, request.command, undefined, request.id);
+      const result = await owner.run(project.root, request.command, undefined, request.id, () => {
+        sendToRenderer(event.sender, IPC_EMIT.githubProjectProgress, { id: request.id, worktreePath: project.root, phase: 'creating' });
+      });
       const status = gitStatusHost();
       if (status === undefined) throw new Error('Git status is unavailable');
       await status.turnEnded(project.root, request.id);

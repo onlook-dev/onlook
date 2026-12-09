@@ -72,7 +72,7 @@ test('the project reply preserves the request id and root and waits for refresh 
   let replied = false;
   const pending = flow.invoke(request).then((result) => { replied = true; return result; });
   expect(flow.run).toHaveBeenCalledTimes(1);
-  expect(flow.run).toHaveBeenCalledWith(flow.root, command, undefined, requestId);
+  expect(flow.run).toHaveBeenCalledWith(flow.root, command, undefined, requestId, expect.any(Function));
   expect(flow.once).toHaveBeenCalledTimes(1);
   expect(flow.once).toHaveBeenCalledWith('destroyed', expect.any(Function));
   await flush();

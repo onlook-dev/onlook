@@ -47,7 +47,9 @@ function setup() {
 
 test('app-run Create PR pushes successfully before calling optional provider creation', async () => {
   const fixture = setup();
-  const result = await fixture.service.run(cwd, { kind: 'create-pr' });
+  const stages: string[][] = [];
+  const result = await fixture.service.run(cwd, { kind: 'create-pr' }, undefined, undefined, () => stages.push([...fixture.calls]));
+  expect(stages).toEqual([['credential', 'push', 'local']]);
   expect(result).toMatchObject({ code: 'created', number: 7, url: 'https://github.com/example/design/pull/7' });
   expect(fixture.calls).toEqual(['credential', 'push', 'local', 'create']);
   expect(JSON.stringify(result)).not.toContain(credential.password);
@@ -56,7 +58,9 @@ test('app-run Create PR pushes successfully before calling optional provider cre
 test('app-run push refusal never calls pull request creation or exposes Git output', async () => {
   const fixture = setup();
   fixture.deps.transport = async () => ({ ...success, ok: false, err: credential.password });
-  const result = await createGithubProjectService(fixture.deps).run(cwd, { kind: 'create-pr' });
+  const onCreating = jest.fn();
+  const result = await createGithubProjectService(fixture.deps).run(cwd, { kind: 'create-pr' }, undefined, undefined, onCreating);
+  expect(onCreating).not.toHaveBeenCalled();
   expect(result.code).toBe('push_refused');
   expect(fixture.calls).toEqual(['credential']);
   expect(JSON.stringify(result)).not.toContain(credential.password);

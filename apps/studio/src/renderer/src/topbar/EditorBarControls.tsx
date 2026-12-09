@@ -13,7 +13,7 @@ import {
   promptKeyFor,
   type GitClickResult,
 } from '../git-status/press.js';
-import { noteBrowserOpen, noteNoActionPress, queuedActionFor, takeBackFor, useGitStatusStore, type GitPillAction } from '../git-status/store.js';
+import { noteBrowserOpen, noteNoActionPress, publishingAction, queuedActionFor, takeBackFor, useGitStatusStore, type GitPillAction } from '../git-status/store.js';
 import { t } from '@studio/i18n';
 import { abandonProject } from '../workspace/session.js';
 import { projectChatOff, sessionCovered, useIsInPlace, useWorkspaceStore } from '../workspace/store.js';
@@ -76,7 +76,7 @@ export function EditorBarSlot({
   const queuedAction = queuedActionFor(held, pen);
   const publishingRefusal = useGitStatusStore((state) => worktreePath === undefined ? undefined : state.publishingRefusals[worktreePath]);
   const { run: runGithubProject } = useGithubProject(!isSwitching && !isInPlace ? worktreePath : undefined);
-  const workingAction = working?.action;
+  const workingAction = publishingAction(working);
   const defaultState = pillStateOf(row, defaults, workingAction !== undefined, workingAction);
   const nativeAvailable = githubProjectRoute(githubImport, row, defaultState.id).kind === 'native';
 

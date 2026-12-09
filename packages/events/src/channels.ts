@@ -451,6 +451,7 @@ export const CHANNELS = {
     discoveredWorktreesChanged: { name: 'workspaces:discoveredChanged', payload: of<DiscoveredWorktree[]>(), tab: 'onDiscoveredWorktreesChanged' },
     settingsChanged: { name: 'settings:changed', payload: of<SettingsState>(), tab: 'onSettingsChanged' },
     gitStatusChanged: { name: 'git-status:changed', payload: of<GitStatusChange>(), tab: 'onGitStatusChanged' },
+    githubProjectProgress: { name: 'github:project-progress', payload: of<import('./github-project.js').GithubProjectProgress>(), tab: 'onGithubProjectProgress' },
     canvasUpdate: { name: 'canvas:update', payload: of<CanvasUpdate>(), tab: 'onCanvasUpdate' },
     canvasRejected: { name: 'canvas:rejected', payload: of<CanvasRejection>(), tab: 'onCanvasRejected' },
     canvasFrameQuotes: { name: 'canvas:frameQuotes', payload: of<CanvasFrameQuotes>(), tab: 'onCanvasFrameQuotes' },

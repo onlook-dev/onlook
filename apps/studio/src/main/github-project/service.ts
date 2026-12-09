@@ -23,7 +23,7 @@ const TRANSITIONS = {
 } as const;
 type Phase = keyof typeof TRANSITIONS;
 type Event = 'transfer' | 'apply' | 'create' | 'cancel' | 'finish' | 'timeout';
-interface Run { id: string; key: ProjectKey; subject: string; controller: AbortController; phase: Phase }
+interface Run { id: string; key: ProjectKey; subject: string; controller: AbortController; phase: Phase; onCreating?: () => void }
 
 export interface GithubProjectDeps {
   enabled(): boolean;
@@ -72,6 +72,7 @@ export function createGithubProjectService(deps: GithubProjectDeps) {
       throw new Error('Invalid Git operation transition');
     }
     run.phase = next;
+    if (next === 'creating') run.onCreating?.();
     if (next === 'cancelling') { runs.set(run.key, run); run.controller.abort(); }
     if (next === 'settled' || next === 'cancelled' || next === 'uncertain') {
       if (runs.get(run.key) === run) runs.delete(run.key);
@@ -170,7 +171,7 @@ export function createGithubProjectService(deps: GithubProjectDeps) {
   }
 
   return {
-    async run(cwd: string, command: unknown, signal?: AbortSignal, requestId: string = randomUUID()): Promise<GithubProjectResult> {
+    async run(cwd: string, command: unknown, signal?: AbortSignal, requestId: string = randomUUID(), onCreating?: () => void): Promise<GithubProjectResult> {
       if (!validGithubProjectCommand(command)) return githubProjectResult('invalid_request');
       if (!deps.enabled()) return githubProjectResult('not_offered');
       const key = projectKey(cwd);
@@ -180,7 +181,7 @@ export function createGithubProjectService(deps: GithubProjectDeps) {
       if (subject === undefined) return githubProjectResult('disconnected');
       const backend = deps.backend();
       if (backend === undefined) return githubProjectResult('not_configured');
-      const run: Run = { id: requestId, key, subject, controller: new AbortController(), phase: 'checking' };
+      const run: Run = { id: requestId, key, subject, controller: new AbortController(), phase: 'checking', ...(onCreating === undefined ? {} : { onCreating }) };
       runs.set(key, run);
       const cancel = (): void => transition(run, 'cancel');
       signal?.addEventListener('abort', cancel, { once: true });

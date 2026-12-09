@@ -8,6 +8,7 @@ import {
   type GitPillNoActionReason,
   type GitPillOutcome,
   type GithubProjectResult,
+  type GithubProjectProgress,
   type GitPrFailure,
   type StudioEvent,
   type GitSnapshotRow,
@@ -33,12 +34,17 @@ interface WorkingPress {
 }
 
 type NativeWorkingEntry = WorkingPress & { route: 'native'; id: string } & (
-  | { phase: 'running' }
-  | { phase: 'answered'; result: GithubProjectResult }
-  | { phase: 'measured'; row: GitSnapshotRow }
+  | { phase: 'running' | 'creating' }
+  | { phase: 'answered'; result: GithubProjectResult; wasCreating: boolean }
+  | { phase: 'measured'; row: GitSnapshotRow; wasCreating: boolean }
 );
 
 export type WorkingEntry = (WorkingPress & { route?: 'agent' }) | NativeWorkingEntry;
+
+export function publishingAction(entry: WorkingEntry | undefined): GitPillAction | undefined {
+  if (entry?.route !== 'native' || entry.action !== 'create-pr') return entry?.action;
+  return entry.phase === 'creating' || ('wasCreating' in entry && entry.wasCreating) ? 'create-pr' : 'push';
+}
 
 /** A press main's pen is holding. `text` is what it was sent as, which is how the pill knows the pen is still its own press (ONL-2379). */
 export interface HeldEntry {
@@ -62,6 +68,7 @@ interface GitStatusStore extends GitStatusState {
   applyAll: (rows: Record<string, GitSnapshotRow>) => void;
   click: (worktreePath: string, action: GitPillAction, text: string, pen?: PenView) => Promise<void>;
   startNative: (worktreePath: string, action: GitPillAction, id: string, fromState?: GitPillStateId) => boolean;
+  advanceNative: (progress: GithubProjectProgress) => void;
   answerNative: (worktreePath: string, id: string, result: GithubProjectResult) => boolean;
   endNative: (worktreePath: string, id: string, outcome: 'cancelled' | GithubProjectResult) => boolean;
   setDefault: (patch: GitPillDefaultsPatch) => Promise<void>;
@@ -238,10 +245,16 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
     return true;
   },
 
+  advanceNative: ({ worktreePath, id, phase }) => {
+    const entry = get().working[worktreePath];
+    if (entry?.route !== 'native' || entry.id !== id || entry.action !== 'create-pr' || entry.phase !== 'running') return;
+    set((state) => ({ working: { ...state.working, [worktreePath]: { ...entry, phase } } }));
+  },
+
   answerNative: (worktreePath, id, result) => {
     const entry = get().working[worktreePath];
     if (entry?.route !== 'native' || entry.id !== id || entry.phase === 'answered') return false;
-    set((state) => ({ working: { ...state.working, [worktreePath]: { ...entry, phase: 'answered' as const, result } } }));
+    set((state) => ({ working: { ...state.working, [worktreePath]: { ...entry, phase: 'answered' as const, wasCreating: publishingAction(entry) === 'create-pr', result } } }));
     const current = get().working[worktreePath];
     if (current?.route !== 'native' || current.id !== id) return false;
     if (entry.phase === 'measured') get().apply({ worktreePath, row: entry.row });
@@ -268,7 +281,7 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
       set((state) => {
         const rows = previous !== undefined && isNewer(previous, row) ? state.rows : { ...state.rows, [worktreePath]: row };
         const working = finished ? without(state.working, worktreePath)
-          : owned && native.phase === 'running' ? { ...state.working, [worktreePath]: { ...native, phase: 'measured' as const, row } } : state.working;
+          : owned && (native.phase === 'running' || native.phase === 'creating') ? { ...state.working, [worktreePath]: { ...native, phase: 'measured' as const, wasCreating: native.phase === 'creating', row } } : state.working;
         const refusal = owned && native.phase === 'answered' && rows[worktreePath] === row && !row.invalidated
           ? publishingRefusal(native.result, row, native.action) : undefined;
         if (rows === state.rows && working === state.working && refusal === undefined) return state;
@@ -419,9 +432,10 @@ let priming: Promise<void> | undefined;
 
 export function primeGitStatus(): Promise<void> {
   priming ??= (async () => {
-    const { apply, applyAll, applyDefaults } = useGitStatusStore.getState();
+    const { apply, applyAll, applyDefaults, advanceNative } = useGitStatusStore.getState();
 
     studio().onGitStatusChanged(apply);
+    studio().onGithubProjectProgress(advanceNative);
     studio().onAgentEvent(notePrToolResult);
 
     // A default chosen while the read is out moves the generation on, and the read's answer is then the older of the two.
