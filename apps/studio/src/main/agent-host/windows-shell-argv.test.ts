@@ -133,8 +133,17 @@ function delivered(shell: Shell, executable: string, group: { id: string; kind: 
   const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
   const outputs = commands.map((_command, index) => join(folder, `${group.id}-${group.kind}-${index}.jsonl`));
   const script = join(folder, shell === 'powershell' ? 'cases.ps1' : 'cases.sh');
+  const modulePath = group.id === 'windows-powershell' ? '$env:PSModulePath = "$PSHOME\\Modules"\n' : '';
   writeFileSync(script, shell === 'powershell'
-    ? `\ufeff$env:PATH = '${join(folder, 'bin')}'\n$env:PATHEXT = '.EXE;.CMD;.BAT'\n` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `$resolved = @(Get-Command ${program} -ErrorAction Stop)[0]; if ($resolved.CommandType -ne 'Application' -or $resolved.Path -ine '${join(folder, 'bin', `${program}.exe`)}') { [Console]::Error.WriteLine('fixture resolution: ${program} -> ' + $resolved.CommandType + ' ' + $resolved.Path); exit 90 }`).join('\n') + '\n' + commands.map((command, index) => `$env:ARGV_OUTPUT = '${outputs[index]}'; try { $command = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(command, 'utf8').toString('base64')}')); & ([scriptblock]::Create($command)) } catch { [System.IO.File]::WriteAllText('${outputs[index]}.error', $_.Exception.ToString()) }`).join('\n')
+    ? `\ufeff$env:PATH = '${join(folder, 'bin')}'\n$env:PATHEXT = '.EXE;.CMD;.BAT'\n${modulePath}` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `$resolved = @(Get-Command ${program} -ErrorAction Stop)[0]; if ($resolved.CommandType -ne 'Application' -or $resolved.Path -ine '${join(folder, 'bin', `${program}.exe`)}') { [Console]::Error.WriteLine('fixture resolution: ${program} -> ' + $resolved.CommandType + ' ' + $resolved.Path); exit 90 }`).join('\n') + '\n' + commands.map((command, index) => {
+      const invoke = group.kind === 'supported'
+        ? `\n${command}\n`
+        : `$command = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${Buffer.from(command, 'utf8').toString('base64')}')); & ([scriptblock]::Create($command))`;
+      const timePipeline = group.id === 'windows-powershell' && group.kind === 'supported' && command === 'git status | git diff';
+      const startTimer = timePipeline ? '$argvPipelineTimer = [System.Diagnostics.Stopwatch]::StartNew(); ' : '';
+      const stopTimer = timePipeline ? ' finally { [Console]::WriteLine("Native pipeline: " + $argvPipelineTimer.ElapsedMilliseconds + " ms") }' : '';
+      return `$env:ARGV_OUTPUT = '${outputs[index]}'; ${startTimer}try { ${invoke} } catch { [System.IO.File]::WriteAllText('${outputs[index]}.error', $_.Exception.ToString()) }${stopTimer}`;
+    }).join('\n')
     : `export PATH=${quote(bashPath(join(folder, 'bin')))}\nhash -r\n` + ['git', 'pnpm', 'npm', 'yarn', 'bun'].map((program) => `case "$(type -P ${program})" in "$PATH/"*) ;; *) exit 90 ;; esac`).join('\n') + '\n' + commands.map((command, index) => `export ARGV_OUTPUT=${quote(outputs[index]!)}\n${command}\n`).join('\n'));
   const systemRoot = process.env['SystemRoot'];
   const result = spawnSync(executable, shell === 'powershell'
@@ -150,6 +159,8 @@ function delivered(shell: Shell, executable: string, group: { id: string; kind: 
       ...(process.env['TEMP'] === undefined ? {} : { TEMP: process.env['TEMP'] }),
     },
   });
+  const pipelineTiming = result.stdout?.match(/^Native pipeline: \d+ ms$/mu)?.[0];
+  if (pipelineTiming !== undefined) console.info(`Windows PowerShell 5.1: ${pipelineTiming}`);
   expect({ shell, error: result.error?.message, signal: result.signal }).toEqual({ shell, error: undefined, signal: null });
   if (result.status === 90) throw new Error(`${shell} fixture resolution audit failed: ${result.stderr}`);
   if (group.kind === 'supported') expect({ shell, status: result.status, stderr: result.stderr }).toEqual({ shell, status: 0, stderr: '' });
