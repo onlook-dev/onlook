@@ -56,6 +56,7 @@ export interface OnlookClient {
   signOut(): Promise<void>;
   deleteAccount(): Promise<void>;
   answerSurvey?(answer: SurveyAnswer): Promise<void>;
+  claimWebAttribution?(token: string): Promise<boolean>;
   teamCommand(command: TeamCommand): Promise<TeamResult>;
   close(): Promise<void>;
 }
