@@ -52,6 +52,16 @@ afterEach(() => {
 });
 
 describe('a launch', () => {
+  it('never hands the launched Electron the flag that makes it run as Node', () => {
+    process.env['ELECTRON_RUN_AS_NODE'] = '1';
+    try {
+      expect(plan().launch.processEnv['ELECTRON_RUN_AS_NODE']).toBeUndefined();
+      expect(plan({ env: { ELECTRON_RUN_AS_NODE: '1' } }).launch.processEnv['ELECTRON_RUN_AS_NODE']).toBeUndefined();
+    } finally {
+      delete process.env['ELECTRON_RUN_AS_NODE'];
+    }
+  });
+
   for (const telemetryConsent of [undefined, 'unanswered'] as const) {
     it(`the agent launcher ${telemetryConsent === undefined ? 'defaults to refusal' : 'can leave consent unanswered'} before starting Electron`, async () => {
       const tree = mkdtempSync(join(tmpdir(), 'launch-consent-'));
