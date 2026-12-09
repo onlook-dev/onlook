@@ -10,7 +10,7 @@
   .setup-preview-edit { margin-inline-start: auto; flex-shrink: 0; }
   .setup-preview > button:hover .setup-preview-edit,
   .setup-preview > button:focus-visible .setup-preview-edit { text-decoration: underline; color: var(--color-text-primary); }
-  .setup-preview > button[aria-expanded='true'] .setup-preview-edit { visibility: hidden; }
+  .setup-preview > button[aria-expanded='true'] .setup-preview-summary { visibility: hidden; }
 
   .setup-preview > .astryx-collapsible-content {
     padding-block-start: 0;

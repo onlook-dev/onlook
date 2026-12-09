@@ -4,6 +4,7 @@ import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
+import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { originForPort, type VersionedProjectSetup } from '@studio/events';
 import { t } from '@studio/i18n';
 import { createPreviewUrlController, previewUrlInitialState, type PreviewUrlState, type SavePreviewUrl, type SetupPreview } from './previewUrlState.js';
@@ -76,17 +77,20 @@ export function PreviewUrlEditor({ saved, serverId, preview, onSave }: {
   return <Collapsible ref={root} className="setup-preview" isOpen={open}
     onOpenChange={(next) => { controller.dispatch({ type: next ? 'opened' : 'canceled' }); }}
     data-testid={`project-setup-preview-${serverId}`} data-phase={state.phase}
-    trigger={<span className="setup-preview-summary">
-      <span className="setup-preview-address" title={address} data-preview-source={state.preview.kind}>
-        <Text type="supporting" color="secondary">{t('projectSetup.preview.summary', { address, source })}</Text>
+    trigger={<>
+      {open ? <VisuallyHidden>{t('projectSetup.preview.label')}</VisuallyHidden> : null}
+      <span className="setup-preview-summary">
+        <span className="setup-preview-address" title={address} data-preview-source={state.preview.kind}>
+          <Text type="supporting" color="secondary">{t('projectSetup.preview.summary', { address, source })}</Text>
+        </span>
+        {detail === undefined ? null : <span className="setup-preview-detail" title={detail} data-testid={`project-setup-preview-conflict-${serverId}`}>
+          <Text type="supporting" color="secondary">{detail}</Text>
+        </span>}
+        <Text type="supporting" color="secondary" className="setup-preview-edit" data-testid={editId}>
+          {t('projectSetup.preview.edit')}
+        </Text>
       </span>
-      {detail === undefined ? null : <span className="setup-preview-detail" title={detail} data-testid={`project-setup-preview-conflict-${serverId}`}>
-        <Text type="supporting" color="secondary">{detail}</Text>
-      </span>}
-      <Text type="supporting" color="secondary" className="setup-preview-edit" data-testid={editId}>
-        {t('projectSetup.preview.edit')}
-      </Text>
-    </span>}>
+    </>}>
     <div className="setup-preview-clip" inert={!open} aria-hidden={!open}>
       <form className="setup-preview-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
         <VStack gap={1}>
