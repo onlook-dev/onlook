@@ -92,8 +92,8 @@ export function resetSetupTelemetryForTesting(): void {
   rememberSetupFailure('claude');
   rememberSetupFailure('codex');
   resetSetupCompletionCacheForTesting();
-  delete lastEntryPoint.claude;
-  delete lastEntryPoint.codex;
-  delete attempts.claude;
-  delete attempts.codex;
+  for (const provider of HARNESS_IDS) {
+    delete lastEntryPoint[provider];
+    delete attempts[provider];
+  }
 }

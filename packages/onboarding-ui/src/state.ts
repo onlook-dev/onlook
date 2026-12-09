@@ -132,7 +132,8 @@ export function isBusy(state: SetupStateId): boolean {
 export const CHAT_CARD_STATES = {
   claude: ['not-signed-in', 'signing-in', 'paste-code', 'signed-in'],
   codex: ['not-signed-in', 'signing-in', 'connected'],
-} as const satisfies { claude: readonly ClaudeSetupStateId[]; codex: readonly ChatGptSetupStateId[] };
+  openai: ['not-signed-in', 'signing-in', 'connected'],
+} as const satisfies { claude: readonly ClaudeSetupStateId[]; codex: readonly ChatGptSetupStateId[]; openai: readonly ChatGptSetupStateId[] };
 
 export type SignInCardHost = 'dialog' | 'chat';
 

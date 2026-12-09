@@ -81,10 +81,10 @@ const INITIAL: AgentSetupState = {
   codex: IDLE_CODEX_SETUP_STATE,
   code: '',
   codexSignInAttempted: false,
-  touched: { claude: false, codex: false },
+  touched: { claude: false, codex: false, openai: false },
   lastConnected: null,
-  requests: { claude: IDLE_REQUESTS, codex: IDLE_REQUESTS },
-  inFlight: { claude: IDLE_FLIGHT, codex: IDLE_FLIGHT },
+  requests: { claude: IDLE_REQUESTS, codex: IDLE_REQUESTS, openai: IDLE_REQUESTS },
+  inFlight: { claude: IDLE_FLIGHT, codex: IDLE_FLIGHT, openai: IDLE_FLIGHT },
 };
 
 function nextLastConnected(
@@ -281,7 +281,7 @@ export const useAgentSetupStore = create<AgentSetupStore>()((set, get) => {
     resetTouched: () => {
       invalidate('claude');
       invalidate('codex');
-      set({ touched: { claude: false, codex: false }, lastConnected: null, code: '', codexSignInAttempted: false });
+      set({ touched: { claude: false, codex: false, openai: false }, lastConnected: null, code: '', codexSignInAttempted: false });
     },
 
     prime: async () => {

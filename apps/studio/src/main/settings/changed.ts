@@ -44,7 +44,7 @@ function defaultsFor(id: HarnessId): HarnessDefaults {
 }
 
 export function settingsDefaults(): SettingsDefaults {
-  return { claude: defaultsFor('claude'), codex: defaultsFor('codex') };
+  return { claude: defaultsFor('claude'), codex: defaultsFor('codex'), openai: defaultsFor('openai') };
 }
 
 export function broadcastSettingsChanged(state: SettingsState = settingsState()): void {

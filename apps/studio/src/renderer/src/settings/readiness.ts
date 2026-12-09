@@ -64,12 +64,22 @@ export function codexReadiness(status: CodexSetupStatus): Readiness {
   }
 }
 
+/** An OpenAI-compatible provider has no sign-in to detect: either it is connected or it needs setting up. */
+function openAiReadiness(configured: boolean): Readiness {
+  return configured ? 'ready' : 'needs-attention';
+}
+
 export function readinessByHarness(
   claude: ClaudeSetupStatus,
   codex: CodexSetupStatus,
   claudeDetail?: ClaudeSetupDetail,
+  openAiConfigured = false,
 ): Record<HarnessId, Readiness> {
-  return { claude: claudeReadiness(claude, claudeDetail), codex: codexReadiness(codex) };
+  return {
+    claude: claudeReadiness(claude, claudeDetail),
+    codex: codexReadiness(codex),
+    openai: openAiReadiness(openAiConfigured),
+  };
 }
 
 export function offersSetUp(readiness: Readiness): boolean {

@@ -52,6 +52,7 @@ import { anyUnsavedCode } from './code/dirty.js';
 import { registerCodeHandlers } from './code/index.js';
 import { flushComposerDrafts, registerDraftsHandlers } from './drafts/index.js';
 import { registerSettingsHandlers } from './settings/index.js';
+import { registerOpenAiProviderIpc } from './agent-host/openai/ipc.js';
 import { stampTipsBaseline } from './settings/state.js';
 import { projectCount, refreshWorkspaceAvailability } from './workspace/store.js';
 import { broadcastWorkspacesChanged } from './workspace/workspaces-changed.js';
@@ -445,6 +446,7 @@ void app.whenReady().then(() => {
   registerCodeHandlers();
   stampTipsBaseline(projectCount);
   registerSettingsHandlers();
+  registerOpenAiProviderIpc();
   registerReportHandlers();
   // Before the agent host, whose tools write through the canvas host (ONL-1993).
   registerCanvasHandlers();

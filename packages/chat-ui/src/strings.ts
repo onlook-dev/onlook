@@ -195,6 +195,7 @@ export interface ChatStrings {
   connectionCodexUnauthedBody: string;
   connectionCodexUnauthedAction: string;
   connectionCodexErrorTitle: string;
+  connectionOpenAiTitle: string;
 
   /** Errors. */
   errorTitle: string;

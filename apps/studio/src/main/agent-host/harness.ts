@@ -46,13 +46,26 @@ export const HARNESSES = {
     grantsFollowProviderThread: true,
     skillsCarryPath: true,
   },
+  openai: {
+    id: 'openai',
+    stored: 'openai',
+    telemetry: 'openai',
+    // No child program runs: the backend speaks HTTP from the main process.
+    executable: '',
+    processClass: 'other',
+    pdfAttachments: false,
+    reportsPromptChars: false,
+    countsRetryAttempts: false,
+    grantsFollowProviderThread: false,
+    skillsCarryPath: false,
+  },
 } as const satisfies Record<HarnessId, HarnessFacts>;
 
 export type Harness = (typeof HARNESSES)[HarnessId];
 
-const ALL = [HARNESSES.claude, HARNESSES.codex] as const;
+const ALL = [HARNESSES.claude, HARNESSES.codex, HARNESSES.openai] as const;
 
-export const STORED_HARNESSES = [HARNESSES.claude.stored, HARNESSES.codex.stored] as const;
+export const STORED_HARNESSES = [HARNESSES.claude.stored, HARNESSES.codex.stored, HARNESSES.openai.stored] as const;
 
 /** A name no Harness answers to reads as Claude, as an absent choice does (ONL-2120). */
 export function harnessFor(id: HarnessId): Harness {

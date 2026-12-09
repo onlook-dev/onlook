@@ -41,6 +41,7 @@ const agentStateListeners = new Set<Parameters<StudioBridge['onAgentState']>[0]>
 const LAB_SETTINGS_DEFAULTS: SettingsDefaults = {
   claude: { models: [] },
   codex: { models: [] },
+  openai: { models: [] },
 };
 
 const noop = (): void => {};
@@ -369,6 +370,10 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   settingsDismissConnectorsNotice: async () => ({ connectorsNoticeDismissed: true }),
   settingsMarkTourSeen: async () => ({ tourSeen: true }),
   settingsResetTips: async () => ({}),
+  openAiProvider: async () => ({ baseUrl: '', model: '', models: [], hasApiKey: false }),
+  openAiProviderSave: async () => ({ baseUrl: '', model: '', models: [], hasApiKey: false }),
+  openAiProviderValidate: async () => ({ ok: false, code: 'not_configured', message: 'not configured' }),
+  openAiProviderClear: async () => ({ baseUrl: '', model: '', models: [], hasApiKey: false }),
   settingsDefaults: async () => LAB_SETTINGS_DEFAULTS,
   settingsSetDefault: async () => LAB_SETTINGS_DEFAULTS,
 

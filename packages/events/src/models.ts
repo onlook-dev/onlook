@@ -42,6 +42,10 @@ export function resolveDefaultModel(
     if (choices === undefined || choices.length === 0) return { model: 'opus' };
     const opus = findModelChoice(choices, 'opus');
     if (opus) return { model: 'opus', resolved: opus.resolvedModel ?? opus.value };
+  } else if (harness === 'openai') {
+    // The configured provider names its own default; with none, the first model it offers is the default.
+    const first = providerDefault ?? providerDefaultModel(choices ?? []) ?? choices?.[0]?.value;
+    if (first !== undefined) return { model: first, resolved: first };
   } else {
     const sol = choices?.filter((choice) => /^gpt-\d+(?:\.\d+)*-sol$/.test(choice.value))
       .sort((left, right) => {
@@ -119,9 +123,9 @@ export function findModelChoice(
   );
 }
 
-export type HarnessId = 'claude' | 'codex';
+export type HarnessId = 'claude' | 'codex' | 'openai';
 
-export const HARNESS_IDS = ['claude', 'codex'] as const satisfies readonly HarnessId[];
+export const HARNESS_IDS = ['claude', 'codex', 'openai'] as const satisfies readonly HarnessId[];
 
 export function isHarnessId(value: unknown): value is HarnessId {
   return HARNESS_IDS.some((id) => id === value);

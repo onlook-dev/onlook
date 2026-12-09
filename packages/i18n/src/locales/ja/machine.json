@@ -19,6 +19,7 @@
   "machine.unconfirmed": "未確認",
   "machine.unconfirmed.line": "確認できませんでした。このまま続けられます。",
   "machine.open.claude": "Claude を開く",
+  "machine.open.openai": "OpenAI 互換プロバイダーを開く",
   "machine.open.chatgpt": "ChatGPT を開く",
   "machine.install": "インストール",
   "machine.choose": "フォルダーを選択",

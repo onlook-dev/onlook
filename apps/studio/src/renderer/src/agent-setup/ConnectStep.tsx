@@ -119,14 +119,15 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
       if (skipsDetectedSetup(useAgentSetupStore.getState(), harness)) sendTelemetry({ event: 'agent_setup_skipped', properties: { provider: harness, entry_point: entryPoint } });
       setOpen(harness);
       const { tapClaude, tapCodex } = useAgentSetupStore.getState();
-      void (harness === 'claude' ? tapClaude(entryPoint) : tapCodex());
+      if (harness === 'claude') void tapClaude(entryPoint);
+      else if (harness === 'codex') void tapCodex();
     },
     [entryPoint],
   );
   const close = useCallback((): void => setOpen(null), []);
 
   const facts: ConnectFacts = { claude, claudeSettled, codex, codexSignInAttempted, touched };
-  const connected = (['claude', 'codex'] as const).filter((harness) => markFor(harness === 'claude' ? claudeTileState(facts) : codexTileState(facts)) === 'connected');
+  const connected: HarnessId[] = (['claude', 'codex'] as const).filter((harness) => markFor(harness === 'claude' ? claudeTileState(facts) : codexTileState(facts)) === 'connected');
   const firstConnected = connected[0];
   useEffect(() => {
     if (first === undefined && firstConnected !== undefined) setFirst(firstConnected);

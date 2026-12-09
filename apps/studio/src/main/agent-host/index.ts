@@ -189,7 +189,7 @@ import {
   seedPreference,
   usableAllowRules,
 } from './preferences.js';
-import { clearTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
+import { clearTranscript, readTranscript, releaseTranscript, restoredTranscript, writeTranscript } from './transcript.js';
 import {
   releaseAllPending,
   scheduleGc,
@@ -217,6 +217,7 @@ import { IdleProcesses } from './idle-process.js';
 import { invalidateImageGc } from '../images/gc-epoch.js';
 import { liveCanvasImageIds } from '../canvas/index.js';
 import { codexRoot, createAppServerSession, selectedHarness } from './appserver/index.js';
+import { createOpenAiSession, probeOpenAiConnection } from './openai/index.js';
 import { bindProjectHarness, onlyClaudeRuns, prefetchProjectHarness, projectHarness } from './project-harness.js';
 import { hasAgentAnswer } from './transcript-protocol.js';
 import { hasUserMessage } from './user-message.js';
@@ -925,7 +926,7 @@ export class AgentHost {
 
   /** `probed` may be codex's after a default flip; deriving Claude's banner from it stamps a codex miss `claude`. */
   private claudeProbe(): AgentConnection | undefined {
-    return this.probed?.harness === 'codex' ? undefined : this.probed;
+    return this.probed?.harness === 'claude' ? this.probed : undefined;
   }
 
   async probe(req: AgentProbeRequest = {}, cwd?: string): Promise<AgentConnection> {
@@ -935,11 +936,16 @@ export class AgentHost {
       await prefetchProjectHarness(cwd);
       const harness = projectHarness(cwd);
       let connection: AgentConnection;
-      try {
-        await checkWslTools(cwd, ['git', 'node', harness === 'codex' ? 'codex' : 'claude']);
-        connection = { status: 'ok', harness };
-      } catch (error) {
-        connection = { status: 'cli_missing', harness, detail: error instanceof Error ? error.message : undefined };
+      if (harness === 'openai') {
+        // No CLI runs inside WSL for this provider; the key and endpoint live in main.
+        connection = probeOpenAiConnection();
+      } else {
+        try {
+          await checkWslTools(cwd, ['git', 'node', harness === 'codex' ? 'codex' : 'claude']);
+          connection = { status: 'ok', harness };
+        } catch (error) {
+          connection = { status: 'cli_missing', harness, detail: error instanceof Error ? error.message : undefined };
+        }
       }
       this.own.set(projectKey(cwd), { cwd, harness: storedHarness(harness), connection });
       return connection;
@@ -965,7 +971,9 @@ export class AgentHost {
         const runtime = runtimeOfAsker ?? this.defaultHarness();
         const result = await (runtime === 'appserver'
           ? Promise.resolve(probeCodexConnection(codexSetupStatus(), codexRoot()))
-          : this.checkClaudeConnection(abort.signal));
+          : runtime === 'openai'
+            ? Promise.resolve(probeOpenAiConnection())
+            : this.checkClaudeConnection(abort.signal));
         if (this.probeRun !== run) return this.machine;
         this.probed = result;
         this.emitMachine(result, runtime);
@@ -994,6 +1002,16 @@ export class AgentHost {
     // A held Claude session error makes it a change: a recovery finds the machine already `ok`.
     if (sameConnection(derived, this.machine) && !this.holdsError('claude')) return;
     this.emitMachine(derived, 'claude');
+  }
+
+  /** Saving or clearing the provider changes every open OpenAI chat without a new chat or tab. */
+  noteOpenAiProviderChanged(): void {
+    const connection = probeOpenAiConnection();
+    for (const session of this.sessions.values()) {
+      if (session.harness !== 'openai') continue;
+      this.own.set(projectKey(session.cwd), { cwd: session.cwd, harness: 'openai', connection });
+      views.routeTo(session.cwd, IPC_EMIT.agentConnection, connection);
+    }
   }
 
   async noteHarnessDefaultChanged(): Promise<void> {
@@ -1438,17 +1456,28 @@ export class AgentHost {
     // Before the choice, so a Project from before the Harness field reads its history off this thread (ONL-3441).
     await prefetchProjectHarness(cwd);
     const harness = storedHarness(projectHarness(cwd));
-    await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
+    if (harness !== 'openai') {
+      await checkWslTools(cwd, ['git', 'node', harness === 'appserver' ? 'codex' : 'claude']);
+    }
 
     // A resume restores the conversation into the model only; the transcript is ours (ONL-1913).
-    const plan = harness === 'appserver' ? ({ kind: 'appserver' } as const) : await planSession(cwd);
+    const plan =
+      harness === 'appserver'
+        ? ({ kind: 'appserver' } as const)
+        : harness === 'openai'
+          ? ({ kind: 'openai' } as const)
+          : await planSession(cwd);
     await holdStartForProof(cwd);
     // The tab may have closed while this planned (ONL-2264).
     if (!this.isWanted(cwd)) return;
 
     // A resume keeps its own record; a read that fails starts on defaults (ONL-2183).
     const isResume =
-      plan.kind === 'appserver' ? storedAppServerThread(cwd) !== undefined : plan.kind === 'resume';
+      plan.kind === 'appserver'
+        ? storedAppServerThread(cwd) !== undefined
+        : plan.kind === 'openai'
+          ? readTranscript(cwd, 'openai').length > 0
+          : plan.kind === 'resume';
     const preference = ((): ChatPreference => {
       try {
         return (isResume ? preferenceFor(cwd, harness) : seedPreference(cwd, harness)) ?? {};
@@ -1472,6 +1501,9 @@ export class AgentHost {
     if (plan.kind === 'fresh') {
       clearTranscript(cwd, 'claude');
       // GC, not a workspace-wide delete: the other runtime's drawer may reference blobs here (ONL-2124).
+      scheduleGc();
+    } else if (plan.kind === 'openai' && !isResume) {
+      clearTranscript(cwd, 'openai');
       scheduleGc();
     }
 
@@ -1830,6 +1862,48 @@ export class AgentHost {
       return;
     }
 
+    if (plan.kind === 'openai') {
+      const restoredOpenAi = isResume ? await restoredTranscript(cwd, 'openai') : [];
+      if (!this.isWanted(cwd)) return;
+
+      const openai = createOpenAiSession({
+        cwd,
+        ...(model === undefined ? {} : { model }),
+        ...(restoredOpenAi.length > 0 ? { restoredEvents: restoredOpenAi } : {}),
+        workspace: names,
+        ...starter,
+        tools: studioSinks,
+        onEvent,
+        onState: emitState,
+        onConnection: emitConnection,
+        onTurnEnded: (summary) => {
+          recordAgentTurnEnded(openAiRef, summary);
+          recordAgentTurnSeen(openAiRef, cwd, summary);
+          recordSetupStepsEnded(openAiRef, summary, openai.events);
+        },
+        onTurnStarted: (turnId, origin) => recordAgentTurnStarted(openAiRef, { turnId, origin }),
+        onTurnStalled: (turnId, silentMs) => recordAgentTurnStalled(openAiRef, { turnId, silentMs }),
+        onEnded: (end) => {
+          recordAgentSessionEnded(openAiRef, end);
+        },
+        onError: (code, apiErrorStatus) => {
+          recordAgentError(openAiRef, { code, apiErrorStatus });
+        },
+      });
+      const openAiRef: AgentSessionRef = {
+        repoIdentity: workspace.repoIdentity,
+        sessionId: openai.id,
+        harness,
+      };
+      recordAgentSessionStarted(openAiRef, {
+        ...(model === undefined ? {} : { model }),
+        // The provider is asked on the first turn, so no session has proved a key yet.
+        isAuthenticated: null,
+      });
+      adopt(openai);
+      return;
+    }
+
     const session = new AgentSession({
       cwd,
       model,
@@ -2104,6 +2178,10 @@ export function noteClaudeSetupChanged(state: ClaudeSetupState, meta: { afterLog
 
 export function noteHarnessDefaultChanged(): Promise<void> {
   return host?.noteHarnessDefaultChanged() ?? Promise.resolve();
+}
+
+export function noteOpenAiProviderChanged(): void {
+  host?.noteOpenAiProviderChanged();
 }
 
 export function disposeAgentHost(): Promise<void> {

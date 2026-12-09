@@ -118,6 +118,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
   connectionCodexUnauthedBody: 'ChatGPT unauthed body',
   connectionCodexUnauthedAction: 'Sign in to ChatGPT',
   connectionCodexErrorTitle: 'ChatGPT error',
+  connectionOpenAiTitle: 'Your AI provider isn’t ready',
   errorTitle: 'Error',
   errorCutOffTitle: 'The reply was cut off. Retry sends the same message again.',
   failure: failureStrings('Claude', 'ChatGPT'),

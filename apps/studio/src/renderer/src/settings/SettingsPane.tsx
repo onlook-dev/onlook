@@ -2,6 +2,7 @@ import { Heading } from '@astryxdesign/core/Heading';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { HarnessId } from '@studio/events';
 import { GithubSettings } from '../github-import/GithubImport.js';
+import { OpenAiProviderSettings } from './OpenAiProviderSettings.js';
 import { t } from '@studio/i18n';
 import type { Readiness } from './readiness.js';
 import { NotificationSettingsRow, type NotificationControls } from '../notifications/NotificationSurfaces.js';
@@ -41,6 +42,7 @@ export interface SettingsSectionsProps {
   effort?: DefaultEffortRowProps;
   tips?: ResetTipsRowProps;
   agentApps?: AgentAppsRowsProps;
+  onOpenAiConfigured?: (ready: boolean) => void;
 }
 
 /** The sections alone, for a column whose header already carries the title (the projects view). */
@@ -56,6 +58,7 @@ export function SettingsSections({
   analytics,
   tips,
   agentApps,
+  onOpenAiConfigured,
 }: SettingsSectionsProps): React.JSX.Element {
   return (
     <VStack className="settings-pane" gap={8} style={{ ...COLUMN, ...PANE_LEADING }} data-testid={SETTINGS_TESTIDS.pane}>
@@ -68,6 +71,7 @@ export function SettingsSections({
       {notifications !== undefined && <SettingsSection label={t('notifications.title')} testId="settings-section-notifications"><NotificationSettingsRow {...notifications} /></SettingsSection>}
       {analytics !== undefined && <SettingsSection label={t(analytics.consent === undefined ? 'settings.analytics.title' : 'telemetry.settings.section')} testId="settings-section-analytics"><AnalyticsRow {...analytics} /></SettingsSection>}
       {tips !== undefined && <SettingsSection label={t('settings.tips.title')} testId="settings-section-tips"><ResetTipsRow {...tips} /></SettingsSection>}
+      <OpenAiProviderSettings onConfigured={onOpenAiConfigured} />
       <GithubSettings />
     </VStack>
   );
