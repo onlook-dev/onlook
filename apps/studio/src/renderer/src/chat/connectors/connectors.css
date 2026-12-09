@@ -142,3 +142,9 @@
   color: var(--color-text-disabled);
   cursor: default;
 }
+
+.chat-project-connector-review-action {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--spacing-1) var(--spacing-2) var(--spacing-2);
+}
