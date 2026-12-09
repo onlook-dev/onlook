@@ -46,7 +46,6 @@ const MOTION = `
 }
 .studio-usage-ring { transition: stroke-dashoffset var(--duration-fast-max) var(--ease-standard); }
 .studio-usage-context .studio-usage-fade > span { text-box: trim-both cap alphabetic; }
-.studio-usage-expand.studio-usage-advice > div { overflow: clip; overflow-clip-margin: 3px; }
 .studio-usage-fade { display: grid; position: relative; }
 .studio-usage-fade > span { grid-area: 1 / 1; }
 .studio-usage-fade [data-previous] { position: absolute; inset: 0; pointer-events: none; }
@@ -74,9 +73,8 @@ function useUsageTransition<Value>(
   value: Value,
   equal: (previous: Value, next: Value) => boolean = Object.is,
   retain?: (state: UsageTransition<Value>) => Value,
-  enabled = true,
 ) {
-  const animate = useContext(UsageMotion) && enabled;
+  const animate = useContext(UsageMotion);
   const [state, setState] = useState<UsageTransition<Value>>({ phase: 'settled', nextOwner: 1, current: value });
   if (!equal(value, state.current) || (!animate && state.phase === 'changing')) {
     setState(usageTransition(state, { type: 'replace', value, reduced: !animate, ...(retain ? { retain } : {}) }));
@@ -112,9 +110,6 @@ export interface UsageMeterProps {
   label: string;
   tooltipTitle: string;
   tooltipDetail: string;
-  tooltipConsequence?: string;
-  contextTitle: string;
-  contextDetail: string;
   limitsTitle: string;
   limits: UsageLimit[];
 }
@@ -175,53 +170,28 @@ function Ring({ percent, isLit = false }: { percent: number; isLit?: boolean }):
 export function UsageTooltipBody({
   title,
   detail,
-  consequence,
 }: {
   title: string;
   detail: string;
-  consequence?: string;
 }): React.JSX.Element {
-  const [advice, setAdvice] = useUsageTransition(consequence, Object.is, shownAdvice, consequence === undefined);
   return (
     <VStack className="studio-usage-context" gap={2} style={{ textAlign: 'left', width: '100%', alignItems: 'stretch' }}>
       <Text type="body" weight="medium">
         <UsageFade>{title}</UsageFade>
       </Text>
-      <div>
-        <Text type="supporting" color="secondary" hasTabularNumbers>
-          <UsageFade>{detail}</UsageFade>
-        </Text>
-        <div
-          className="studio-usage-expand studio-usage-advice"
-          data-empty={consequence === undefined ? '' : undefined}
-          aria-hidden={consequence === undefined}
-          onTransitionEnd={advice.phase === 'changing' ? (event) => {
-            if (event.target === event.currentTarget && event.propertyName === 'grid-template-rows') {
-              setAdvice((state) => usageTransition(state, { type: 'finish', owner: advice.owner }));
-            }
-          } : undefined}
-        >
-          <div>
-            <div style={{ paddingTop: 'var(--spacing-3)' }}>
-              <Text type="supporting" color="secondary" hasCapsize>{shownAdvice(advice)}</Text>
-            </div>
-          </div>
-        </div>
-      </div>
+      <Text type="supporting" color="secondary" hasTabularNumbers>
+        <UsageFade>{detail}</UsageFade>
+      </Text>
     </VStack>
   );
-}
-
-function shownAdvice(state: UsageTransition<string | undefined>): string | undefined {
-  return state.current ?? (state.phase === 'changing' ? state.previous : undefined);
 }
 
 function LimitRow({ limit }: { limit: UsageLimit }): React.JSX.Element {
   return (
     <VStack gap={1} style={{ width: '100%' }}>
-      <VStack gap={0.5} style={{ width: '100%' }}>
+      <VStack gap={0} style={{ width: '100%' }}>
         <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
-          <Text type="body" style={{ flex: 1, minWidth: 0 }}>
+          <Text type="supporting" style={{ flex: 1, minWidth: 0 }}>
             {limit.label}
           </Text>
           <Text type="supporting" color="secondary" hasTabularNumbers style={{ flexShrink: 0 }}>
@@ -302,16 +272,15 @@ function UsageLimits({ title, limits }: { title: string; limits: UsageLimit[] })
 type UsageBodyProps = Pick<UsageMeterProps, 'account' | 'limitsTitle' | 'limits'> & {
   title: string;
   detail: string;
-  consequence?: string;
   animate?: boolean;
 };
 
-export function UsageBody({ account, title, detail, consequence, limitsTitle, limits, animate = false }: UsageBodyProps): React.JSX.Element {
+export function UsageBody({ account, title, detail, limitsTitle, limits, animate = false }: UsageBodyProps): React.JSX.Element {
   return (
     <UsageMotion value={animate}>
       <style href="studio-usage-motion" precedence="default">{MOTION}</style>
       <VStack data-usage-surface={animate ? 'active' : 'rest'} data-replay-block="" gap={0} style={{ width: 216, padding: 'var(--spacing-4)', boxSizing: 'content-box' }}>
-        <UsageTooltipBody title={title} detail={detail} {...(consequence === undefined ? {} : { consequence })} />
+        <UsageTooltipBody title={title} detail={detail} />
         {account === null ? null : <UsageLimits title={limitsTitle} limits={limits} />}
       </VStack>
     </UsageMotion>
@@ -324,9 +293,6 @@ export function UsageMeter({
   label,
   tooltipTitle,
   tooltipDetail,
-  tooltipConsequence,
-  contextTitle,
-  contextDetail,
   limitsTitle,
   limits,
 }: UsageMeterProps): React.JSX.Element {
@@ -336,14 +302,13 @@ export function UsageMeter({
   const reduced = useSyncExternalStore(subscribeMotion, () => matchMedia('(prefers-reduced-motion: reduce)').matches, () => true);
   const accountKey = surface.account === undefined ? 'unscoped' : surface.account === null ? 'no-account' : `account:${surface.account}`;
 
-  const body = (kind: UsageSurface['phase'], title: string, detail: string): React.JSX.Element => {
+  const body = (kind: UsageSurface['phase']): React.JSX.Element => {
     const active = surface.phase === kind;
     const animate = active && !reduced;
     return (
       <UsageBody key={`${active}:${accountKey}`} animate={animate}
         {...(surface.account === undefined ? {} : { account: surface.account })}
-        title={title} detail={detail} limitsTitle={limitsTitle} limits={limits}
-        {...(tooltipConsequence === undefined ? {} : { consequence: tooltipConsequence })}
+        title={tooltipTitle} detail={tooltipDetail} limitsTitle={limitsTitle} limits={limits}
       />
     );
   };
@@ -363,7 +328,7 @@ export function UsageMeter({
     <>
       <style href="studio-usage-motion" precedence="default">{MOTION}</style>
       <Popover
-        content={body('pinned', tooltipConsequence === undefined ? contextTitle : tooltipTitle, contextDetail)}
+        content={body('pinned')}
         placement="above"
         alignment="end"
         isOpen={isOpen}
@@ -373,7 +338,7 @@ export function UsageMeter({
         label={label}
       >
         <Tooltip
-          content={body('hover', tooltipTitle, tooltipDetail)}
+          content={body('hover')}
           isEnabled={!isOpen}
           {...(isOpen ? { isOpen: false } : {})}
           onOpenChange={(open) => dispatch({ type: open ? 'hover-open' : 'hover-close' })}

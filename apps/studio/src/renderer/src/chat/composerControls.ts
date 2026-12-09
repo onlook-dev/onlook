@@ -230,17 +230,6 @@ export function usageMeter(input: {
           total: formatTokens(total),
         })
       : t('chat.usage.contextEmpty'),
-    ...(hasReading && severity !== 'calm'
-      ? { tooltipConsequence: t(CONSEQUENCE_KEYS[severity]) }
-      : {}),
-    contextTitle: t('chat.usage.contextTitle'),
-    contextDetail: hasReading
-      ? t('chat.usage.contextDetail', {
-          percent,
-          used: formatTokens(used),
-          total: formatTokens(total),
-        })
-      : t('chat.usage.contextEmpty'),
     limitsTitle: t('chat.usage.limitsTitle'),
     limits,
   };
@@ -250,11 +239,6 @@ const TITLE_KEYS = {
   calm: 'chat.usage.title.calm',
   warn: 'chat.usage.title.warn',
   critical: 'chat.usage.title.critical',
-} as const satisfies Record<string, StringKey>;
-
-const CONSEQUENCE_KEYS = {
-  warn: 'chat.usage.consequence.warn',
-  critical: 'chat.usage.consequence.critical',
 } as const satisfies Record<string, StringKey>;
 
 export function formatTokens(count: number): string {

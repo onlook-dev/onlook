@@ -4,7 +4,7 @@ import { UsageMeter, UsageTooltipBody, type UsageMeterProps } from './UsageMeter
 
 const PROPS: UsageMeterProps = {
   percent: 0, label: 'Context and plan usage', tooltipTitle: 'Context window', tooltipDetail: 'Context reading',
-  contextTitle: 'Context window', contextDetail: 'Context reading', limitsTitle: 'Plan usage limits', limits: [],
+  limitsTitle: 'Plan usage limits', limits: [],
 };
 const LIMITS = [{ id: 'session', label: 'Session quota', percentLabel: '32%', resetLabel: '', percent: 32 }];
 
@@ -16,13 +16,13 @@ describe('neutral context usage', () => {
     }
   });
   it('carries no status dot and no space reserved for one', () => {
-    const markup = renderToStaticMarkup(<UsageTooltipBody title="Context almost full" detail="92% used · 184k of 200k tokens" consequence="Advice" />);
+    const markup = renderToStaticMarkup(<UsageTooltipBody title="Context almost full" detail="92% used · 184k of 200k tokens" />);
     expect(markup).not.toContain('<svg');
     expect(markup).not.toContain('position:absolute');
     expect(markup).toContain('data-color="secondary"');
   });
   it('renders the initial usage surface without transition markers or entrance styles', () => {
-    const markup = renderToStaticMarkup(<UsageMeter {...PROPS} percent={92} tooltipConsequence="Advice" limits={LIMITS} />);
+    const markup = renderToStaticMarkup(<UsageMeter {...PROPS} percent={92} limits={LIMITS} />);
     expect(markup).toContain('studio-usage-context');
     expect(markup).toContain('.studio-usage-context .studio-usage-fade > span { text-box: trim-both cap alphabetic; }');
     expect(markup).not.toContain('data-entering=""');
@@ -44,6 +44,12 @@ describe('neutral context usage', () => {
   });
   it('leaves the context block dot-free', () => {
     expect(renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />)).not.toContain('<svg');
+  });
+  it('shows only a title and reading in the warning context block', () => {
+    const markup = renderToStaticMarkup(<UsageTooltipBody title="Context filling up" detail="78% used" />);
+    expect(markup.match(/data-type=/gu)).toHaveLength(2);
+    expect(markup).toContain('Context filling up');
+    expect(markup).toContain('78% used');
   });
   for (const percent of [0, 40, 70, 85, 90, 100]) {
     it(`keeps the ring neutral at ${percent}%`, () => {

@@ -24,14 +24,10 @@ const LIMITS: UsageLimit[] = planLimits([
 
 const WINDOW_K = 200;
 
-/** Mirrors the catalog's `chat.usage.title.*` / `chat.usage.consequence.*` split. */
-const COPY: Record<string, { title: string; consequence?: string }> = {
-  calm: { title: 'Context window' },
-  warn: { title: 'Context filling up', consequence: 'Start a new chat for higher quality responses.' },
-  critical: {
-    title: 'Context almost full',
-    consequence: 'Start a new chat for higher quality responses.',
-  },
+const TITLES = {
+  calm: 'Context window',
+  warn: 'Context filling up',
+  critical: 'Context almost full',
 };
 
 function reading(percent: number): string {
@@ -39,15 +35,11 @@ function reading(percent: number): string {
 }
 
 function meter(percent: number, extra?: Partial<UsageMeterProps>): UsageMeterProps {
-  const copy = COPY[usageSeverity(percent)] ?? COPY.calm;
   return {
     percent,
     label: 'Context and plan usage',
-    tooltipTitle: copy?.title ?? 'Context window',
+    tooltipTitle: TITLES[usageSeverity(percent)],
     tooltipDetail: reading(percent),
-    ...(copy?.consequence ? { tooltipConsequence: copy.consequence } : {}),
-    contextTitle: 'Context window',
-    contextDetail: reading(percent),
     limitsTitle: 'Plan usage limits',
     limits: [],
     ...extra,
@@ -113,7 +105,6 @@ function TooltipStory({ percent }: { percent: number }): React.JSX.Element {
         <UsageTooltipBody
           title={props.tooltipTitle}
           detail={props.tooltipDetail}
-          {...(props.tooltipConsequence ? { consequence: props.tooltipConsequence } : {})}
         />
       </TooltipSkin>
       <Ground>
@@ -159,8 +150,7 @@ function ProviderComparison({ percent }: { percent: number }): React.JSX.Element
         <VStack key={name} gap={2} style={{ alignItems: 'flex-start' }}>
           <Text type="body" weight="medium">{name}</Text>
           <div style={{ borderRadius: 'var(--radius-container)', background: 'var(--color-background-popover)' }}>
-            <UsageBody title={props.tooltipTitle} detail={props.contextDetail} limitsTitle={props.limitsTitle} limits={planLimits(windows)}
-              {...(props.tooltipConsequence === undefined ? {} : { consequence: props.tooltipConsequence })} />
+            <UsageBody title={props.tooltipTitle} detail={props.tooltipDetail} limitsTitle={props.limitsTitle} limits={planLimits(windows)} />
           </div>
         </VStack>
       ))}
@@ -252,7 +242,7 @@ const CATEGORIES: Category[] = [
       {
         id: 'usage-tooltip-warn',
         title: 'Filling — 70% and up',
-        note: 'The consequence line appears: what the runtime is about to do to the conversation.',
+        note: 'The title names the context state while the reading stays in place.',
         render: () => <TooltipStory percent={78} />,
       },
       {
@@ -269,11 +259,11 @@ const CATEGORIES: Category[] = [
     stories: [
       { id: 'usage-transitions', title: 'Context transitions', note: 'Open the menu, then use the arrow keys to change context and plan limits.', render: () => <TransitionStory /> },
       { id: 'usage-accounts', title: 'Plan usage when accounts change', note: 'Open the menu, then step forward to switch accounts and receive a new reading.', render: () => <AccountUsageStory /> },
-      ...[40, 78, 92].flatMap((percent) => [0, 1, 4].map((count) => {
+      ...[40, 78, 92].flatMap((percent) => [0, 1, 2, 4].map((count) => {
         const id = `usage-panel-${usageSeverity(percent)}-${count}`;
         return {
           id,
-          title: `${percent}% context · ${count === 0 ? 'context only' : count === 1 ? 'one limit' : 'four limits'}`,
+          title: `${percent}% context · ${count === 0 ? 'context only' : count === 1 ? 'one limit' : count === 2 ? 'two limits' : 'four limits'}`,
           note: 'The open menu at the 280px minimum Project Chat width. Select this story to open it.',
           render: () => <PanelStory id={id} percent={percent} count={count} />,
         };
