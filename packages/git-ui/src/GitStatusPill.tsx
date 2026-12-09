@@ -132,6 +132,9 @@ const CELL_HOVER_RULES = `
 .${PUBLISH_PILL} {
   transition: background-color ${PUBLISH_EASE}, box-shadow ${PUBLISH_EASE};
 }
+.${PUBLISH_PILL} [data-git-menu-divider] {
+  transition: background-color ${PUBLISH_EASE};
+}
 .${PUBLISH_LABEL} {
   display: inline-flex;
   flex: none;
@@ -181,6 +184,7 @@ const CELL_HOVER_RULES = `
 }
 @media (prefers-reduced-motion: reduce) {
   .${PUBLISH_PILL},
+  .${PUBLISH_PILL} [data-git-menu-divider],
   .${PUBLISH_LABEL},
   .${PUBLISH_LABEL} [data-label-layer],
   .${PUBLISH_GLYPH} > span,
@@ -593,13 +597,14 @@ export function GitStatusPill({
   const menuDivider = (
     <span
       aria-hidden="true"
+      data-git-menu-divider=""
       style={{
         alignSelf: 'center',
         width: '0.5px',
         height: '55%',
         background: look.border,
         opacity: 0.6,
-        transition: `background-color ${LOOK_EASE}`,
+        transition: publishing === undefined ? `background-color ${LOOK_EASE}` : undefined,
       }}
     />
   );

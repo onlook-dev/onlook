@@ -24,6 +24,8 @@ export async function sampleGitMotion(pill: Locator, destination: string, change
           frames.push(read());
           for (const animation of node.getAnimations({ subtree: true })) {
             if (animation instanceof CSSTransition && animation.effect) {
+              if (animation.transitionProperty === 'background-color' &&
+                animation.effect instanceof KeyframeEffect && animation.effect.target !== node) continue;
               durations[animation.transitionProperty] = Number(animation.effect.getTiming().duration);
             }
           }
