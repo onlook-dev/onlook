@@ -73,9 +73,9 @@ import { retryTelemetry } from '../../telemetry/retries.js';
 import { APPSERVER_PRESENTATION } from './presentation.js';
 import type { FrameCapture } from './capture.js';
 import { checkHealth, resolveCodex } from './resolve.js';
-import { createAppServerTurnState, handleAppServerFrame, mergeRateLimits, type AppServerAccountState } from './translate.js';
-import { obj } from '../coerce.js';
-import type { AppServerTurnState } from './translate.js';
+import { createAppServerTurnState, handleAppServerFrame, mergeRateLimits, publishRateLimits, type AppServerAccountState } from './translate.js';
+import { filledStr, obj } from '../coerce.js';
+import type { AppServerQuotaOwner, AppServerTurnState } from './translate.js';
 import { rememberAppServerThread, storedAppServerThread } from '../sessions.js';
 import { clearTranscript } from '../transcript.js';
 import { scheduleGc } from '../../images/store.js';
@@ -91,6 +91,14 @@ export type SessionTransport = Pick<
   AppServerTransport,
   'request' | 'notify' | 'respond' | 'respondError' | 'close'
 >;
+
+type PlanUsagePhase =
+  | { phase: 'booting' | 'unverified' | 'stopped' }
+  | { phase: 'verifying-account' }
+  | VerifyingQuota
+  | AppServerAccountState;
+
+type VerifyingQuota = { phase: 'verifying-quota'; owner: AppServerQuotaOwner; needsReread: boolean };
 
 export interface AppServerSessionOptions {
   readonly cwd: string;
@@ -190,8 +198,7 @@ export class AppServerSession implements AgentBackend {
   private readonly publishedSkills: PublishedSkills = { fingerprint: undefined };
   private capture: FrameCapture = NO_CAPTURE;
   private turn: AppServerTurnState = createAppServerTurnState();
-  /** Survives `run()`'s turn reset: the rate-limit snapshot is account-scoped (ONL-2197). */
-  private readonly account: AppServerAccountState = {};
+  private planUsage: PlanUsagePhase = { phase: 'booting' };
   private threadId?: string;
   private turnId?: string;
   private turnOrigin: PromptOrigin = 'user';
@@ -628,6 +635,7 @@ export class AppServerSession implements AgentBackend {
     if (this.closed) return;
     this.log.closeFileChanges();
     this.lifecycle.dispatch({ type: 'close' });
+    this.stopPlanUsage();
     this.cancelRunningTools();
     // A closed session arms nothing: a tool reaching the runner after it holds an aborted signal (ONL-3400).
     this.toolCancels.abort();
@@ -917,6 +925,59 @@ export class AppServerSession implements AgentBackend {
     return true;
   }
 
+  private stopPlanUsage(): void {
+    const hadOwner = this.planUsage.phase === 'current';
+    this.planUsage = { phase: 'stopped' };
+    if (hadOwner) this.log.push({ type: 'usage.account', account: null }, { liveQuota: true });
+  }
+
+  private async refreshPlanUsage(transport: SessionTransport): Promise<void> {
+    if (this.planUsage.phase === 'stopped') return;
+    const initial = this.planUsage.phase === 'booting';
+    const checkingAccount = { phase: 'verifying-account' } as const;
+    this.planUsage = checkingAccount;
+    if (!initial) this.log.push({ type: 'usage.account', account: null }, { liveQuota: true });
+
+    const identity = await transport.request('account/read', {}, 5000).then(obj, () => undefined);
+    if (this.planUsage !== checkingAccount) return;
+    if (obj(identity?.['account'])?.['type'] !== 'chatgpt') {
+      this.planUsage = { phase: 'unverified' };
+      return;
+    }
+
+    const owner = {
+      token: randomUUID(),
+      workspaceId: filledStr(obj(identity?.['workspaceRouting'])?.['chatgptAccountId']),
+    };
+    const checkingQuota: AppServerAccountState | VerifyingQuota = initial
+      ? { phase: 'priming', owner, rateLimits: {} }
+      : { phase: 'verifying-quota', owner, needsReread: false };
+    this.planUsage = checkingQuota;
+    const readSnapshot = () => transport.request('account/rateLimits/read', {}, 5000).then(obj, () => undefined);
+    let snapshot = await readSnapshot();
+    if (this.planUsage !== checkingQuota) return;
+    if (checkingQuota.phase === 'verifying-quota' && checkingQuota.needsReread) {
+      snapshot = await readSnapshot();
+      if (this.planUsage !== checkingQuota) return;
+    }
+
+    const snapshotAccountId = filledStr(snapshot?.['accountId']);
+    const rateLimits = obj(snapshot?.['rateLimits']);
+    if ((owner.workspaceId !== undefined && snapshotAccountId !== undefined && owner.workspaceId !== snapshotAccountId)
+      || (checkingQuota.phase === 'verifying-quota' && rateLimits === undefined)) {
+      this.planUsage = { phase: 'unverified' };
+      return;
+    }
+    const windows = mergeRateLimits(undefined, rateLimits);
+    if (checkingQuota.phase === 'priming') {
+      for (const [kind, window] of Object.entries(checkingQuota.rateLimits)) windows[kind] = { ...windows[kind], ...window };
+    }
+    const account = { phase: 'current', owner, rateLimits: windows } as const;
+    this.planUsage = account;
+    this.log.push({ type: 'usage.account', account: owner.token }, { liveQuota: true });
+    publishRateLimits(this.log, account);
+  }
+
   private async start(): Promise<void> {
     const preparation = await this.opts.prepare?.();
     if (this.closed) return;
@@ -949,7 +1010,10 @@ export class AppServerSession implements AgentBackend {
         // Not the exited phase: `exit` can beat the last of stdout, and those rows are the
         // agent's last words before the crash (ONL-3104).
         if (this.closed) return;
-        this.capture.write('in', frame);
+        const result = obj(frame.result);
+        if (!frame.method?.startsWith('account/') && result?.['requiresOpenaiAuth'] === undefined && result?.['rateLimits'] === undefined) {
+          this.capture.write('in', frame);
+        }
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
         const retries = frame.method === 'turn/completed' ? retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts) : undefined;
@@ -1000,12 +1064,20 @@ export class AppServerSession implements AgentBackend {
           this.settleTurn();
         }
         if (frame.method !== undefined && frame.id === undefined) {
+          if (frame.method === 'account/updated') {
+            if (this.planUsage.phase !== 'booting' && this.transport !== undefined) void this.refreshPlanUsage(this.transport);
+            return;
+          }
+          if (frame.method === 'account/rateLimits/updated' && this.planUsage.phase === 'verifying-quota') {
+            this.planUsage.needsReread = true;
+            return;
+          }
           if (frame.method === 'mcpServer/oauthLogin/completed') this.connectorAdapter?.completed(frame.params);
           if (frame.method === 'skills/changed') void this.publishSkills();
           handleAppServerFrame(this.log, bag, this.turn, {
             connectors: flagOn('connectors'),
             internalMcpServers: this.internalMcpServers,
-            account: this.account,
+            ...(this.planUsage.phase === 'priming' || this.planUsage.phase === 'current' ? { account: this.planUsage } : {}),
             onConnection: this.opts.onConnection,
             onTurnEnded: (summary) => {
               this.opts.onTurnEnded?.({ ...summary, origin: this.turnOrigin,
@@ -1032,6 +1104,7 @@ export class AppServerSession implements AgentBackend {
           this.stopStreaming();
           return;
         }
+        this.stopPlanUsage();
         this.log.push({ type: 'session.settings', connectors: { servers: [], unavailable: true } });
         // A dead child owes no answer: without this the card answers into a transport that drops it (ONL-2190).
         this.settleParked();
@@ -1077,17 +1150,7 @@ export class AppServerSession implements AgentBackend {
     });
     if (this.abandoned()) return;
     this.transport.notify('initialized');
-
-    try {
-      const snapshot = await this.transport.request('account/rateLimits/read', {}, 5000);
-      if (this.abandoned()) return;
-      const windows = mergeRateLimits(undefined, obj(obj(snapshot)?.['rateLimits']));
-      for (const [kind, window] of Object.entries(this.account.rateLimits ?? {})) {
-        windows[kind] = { ...windows[kind], ...window };
-      }
-      this.account.rateLimits = windows;
-      if (Object.keys(windows).length > 0) this.log.push({ type: 'usage.limits', windows: Object.values(windows), availability: 'available' });
-    } catch {}
+    void this.refreshPlanUsage(this.transport);
 
     await this.publishModels();
     await this.publishSkills();

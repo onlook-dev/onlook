@@ -2,8 +2,9 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
-import { foldSessionState, type StudioEvent } from '@studio/events';
+import { foldSessionState, type RateLimitWindow, type StudioEvent } from '@studio/events';
 import {
+  UsageBody,
   UsageMeter,
   UsageTooltipBody,
   usageSeverity,
@@ -144,6 +145,29 @@ function PanelStory({ id, percent, count, surface = 'panel' }: { id: string; per
   );
 }
 
+function ProviderComparison({ percent }: { percent: number }): React.JSX.Element {
+  const session = { usedPercent: percent - 7.4, resetsAt: Date.parse('2030-01-02T12:00:00Z') / 1000 };
+  const weekly = { usedPercent: percent - 10.6, resetsAt: Date.parse('2030-01-07T12:00:00Z') / 1000 };
+  const providers: { name: string; windows: RateLimitWindow[] }[] = [
+    { name: 'Claude', windows: [{ kind: 'five_hour', ...session }, { kind: 'seven_day', ...weekly }] },
+    { name: 'ChatGPT', windows: [{ kind: 'primary', windowDurationMins: 300, ...session }, { kind: 'secondary', windowDurationMins: 10080, ...weekly }] },
+  ];
+  const props = meter(percent);
+  return (
+    <HStack gap={6} vAlign="end">
+      {providers.map(({ name, windows }) => (
+        <VStack key={name} gap={2} style={{ alignItems: 'flex-start' }}>
+          <Text type="body" weight="medium">{name}</Text>
+          <div style={{ borderRadius: 'var(--radius-container)', background: 'var(--color-background-popover)' }}>
+            <UsageBody title={props.tooltipTitle} detail={props.contextDetail} limitsTitle={props.limitsTitle} limits={planLimits(windows)}
+              {...(props.tooltipConsequence === undefined ? {} : { consequence: props.tooltipConsequence })} />
+          </div>
+        </VStack>
+      ))}
+    </HStack>
+  );
+}
+
 function TransitionStory(): React.JSX.Element {
   const [percent, setPercent] = useState(40);
   const count = percent === 40 ? 0 : percent === 78 ? 1 : 4;
@@ -189,6 +213,14 @@ function AccountUsageStory(): React.JSX.Element {
 }
 
 const CATEGORIES: Category[] = [
+  {
+    id: 'providers',
+    title: 'Claude and ChatGPT',
+    stories: [40, 78, 92].map((percent) => {
+      const id = `usage-provider-${usageSeverity(percent)}`;
+      return { id, title: `${percent}% context · Claude and ChatGPT`, wide: true, render: () => <ProviderComparison percent={percent} /> };
+    }),
+  },
   {
     id: 'ring',
     title: 'The ring, as context fills',

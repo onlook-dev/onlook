@@ -75,6 +75,25 @@ describe('limit copy uses provider seconds and the designer’s clock', () => {
     expect(rows[0]?.label).toBe('Weekly · apps');
     expect(rows[0]?.percentLabel).toBe('12%');
   });
+  it('maps Claude and ChatGPT plan windows to the same labels, resets and rounding in the same order', () => {
+    const fiveHours = { usedPercent: 32.6, resetsAt: reset / 1000 };
+    const week = { usedPercent: 29.4, resetsAt: reset / 1000 + 86400 };
+    const display = (rows: ReturnType<typeof planLimits>) => rows.map(({ id: _id, ...row }) => row);
+    const codex = planLimits([
+      { kind: 'secondary', windowDurationMins: 10080, ...week },
+      { kind: 'primary', windowDurationMins: 300, ...fiveHours },
+    ], now, 'en-US');
+    const claude = planLimits([
+      { kind: 'five_hour', ...fiveHours },
+      { kind: 'seven_day', ...week },
+    ], now, 'en-US');
+
+    expect(display(codex)).toEqual(display(claude));
+    expect(codex.map(({ label, percentLabel }) => [label, percentLabel])).toEqual([
+      ['5-hour limit', '33%'], ['Weekly limit', '29%'],
+    ]);
+    expect(codex.map(({ resetLabel }) => resetLabel)).toEqual(['Resets 4:10 PM', 'Resets Wed 4:10 PM']);
+  });
   it('schedules only the next future reset, then advances without polling', () => {
     const windows = [{ kind: 'five_hour', resetsAt: reset / 1000 }, { kind: 'seven_day', resetsAt: reset / 1000 + 86400 }, { kind: 'overage' }];
     expect(nextLimitReset(windows, now)).toBe(reset);

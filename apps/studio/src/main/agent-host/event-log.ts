@@ -16,6 +16,7 @@ import { toolFileChanges } from './tool-file-changes.js';
 import { TurnFileChanges } from './turn-file-changes.js';
 import { TurnWatchdog } from './turn-watchdog.js';
 import { compactCompletedBlocks } from './transcript-journal.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { emptyToolKindCounts, emptyUnfinishedByKind, turnToolKind, type TurnToolKind, type TurnToolKindCounts, type UnfinishedByKind, type UnfinishedOutcome } from './turn-tool-kinds.js';
 
 const FRAME_INSPECTION_TOOLS: ReadonlySet<string> = new Set([CAPTURE_FRAME_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL]);
@@ -291,7 +292,7 @@ export class EventLog {
   /** Rows are restamped (a foreign sessionId wipes the renderer's buffer, a low seq reads as seen) and emitted (ONL-2124, ONL-2125). */
   restore(rows: readonly StudioEvent[]): void {
     this.restoring = true;
-    const folded = compactCompletedBlocks(rows);
+    const folded = compactCompletedBlocks(rows.filter((row) => !isQuotaEvent(row)));
     // Only a bare session whose rows came back as they were saved: anything else makes the leading rows
     // something other than the saved ones, and the save that follows has to rewrite (ONL-3441).
     this.stored = this.events.length === 0 && folded.length === rows.length ? rows.length : 0;

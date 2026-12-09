@@ -131,7 +131,8 @@ import { canvasHistorySinks } from './canvas-history-sinks.js';
 import { DISPOSE_SESSION_LIMIT_MS, settleWithin } from './close-limits.js';
 import { holdStartForProof, installLandingProofHook } from './landing-proof.js';
 import { deriveClaudeConnection, marksSessionsStale, sameConnection } from './claude-connection.js';
-import { claudeAccountKey, clearClaudeQuotaUnless, isClaudeQuotaEvent } from './claude-quota.js';
+import { claudeAccountKey, clearClaudeQuotaUnless } from './claude-quota.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { overlayMove, WorkingFrames, type FrameChangeWords } from './working-frames.js';
 import { probeCodexConnection } from './codex-connection.js';
 import { recordProjectOpened } from './project-opened.js';
@@ -447,12 +448,12 @@ export class AgentHost {
     // Into the restore's own sends while one is still crossing: a session pushes its first live row in the
     // same task as the restore, and the chat must not show it above the conversation it continues (ONL-3441).
     const restoring = own === undefined ? undefined : this.restorations.get(own);
-    if (own?.harness === 'claude' && isClaudeQuotaEvent(event)) {
+    if (isQuotaEvent(event)) {
       if (restoring === undefined) views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
       else {
         if (event.type === 'usage.account') {
           for (let index = restoring.length - 1; index >= 0; index -= 1) {
-            if (isClaudeQuotaEvent(restoring[index]!)) restoring.splice(index, 1);
+            if (isQuotaEvent(restoring[index]!)) restoring.splice(index, 1);
           }
         }
         restoring.push(event);

@@ -23,9 +23,18 @@ export interface AppServerTurnState {
 }
 
 /** Account-scoped, so it outlives the turn state `run()` replaces on every prompt (ONL-2197). */
-export interface AppServerAccountState {
-  rateLimits?: Record<string, RateLimitWindow>;
+export interface AppServerQuotaOwner {
+  token: string;
+  workspaceId: string | undefined;
 }
+
+interface OwnedQuota {
+  owner: AppServerQuotaOwner;
+  rateLimits: Record<string, RateLimitWindow>;
+}
+
+type CurrentQuota = OwnedQuota & { phase: 'current' };
+export type AppServerAccountState = (OwnedQuota & { phase: 'priming' }) | CurrentQuota;
 
 export function createAppServerTurnState(): AppServerTurnState {
   return { openToolCalls: new Set<string>(), openBlocks: new Map() };
@@ -143,6 +152,13 @@ export function mergeRateLimits(
     if (window !== undefined) merged[kind] = { ...merged[kind], ...window };
   }
   return merged;
+}
+
+export function publishRateLimits(log: EventLog, account: CurrentQuota): void {
+  const windows = Object.values(account.rateLimits);
+  if (windows.length > 0) {
+    log.push({ type: 'usage.limits', account: account.owner.token, windows, availability: 'available' }, { liveQuota: true });
+  }
 }
 
 /** codex sends a 401 it has no recovery left for as `other`, so only its message says so (ONL-2114). */
@@ -287,10 +303,8 @@ export function handleAppServerFrame(
     case 'account/rateLimits/updated': {
       const account = opts.account;
       if (account === undefined) return;
-      const merged = mergeRateLimits(account.rateLimits, obj(params['rateLimits']));
-      account.rateLimits = merged;
-      const windows = Object.values(merged);
-      if (windows.length > 0) log.push({ type: 'usage.limits', windows, availability: 'available' });
+      account.rateLimits = mergeRateLimits(account.rateLimits, obj(params['rateLimits']));
+      if (account.phase === 'current') publishRateLimits(log, account);
       return;
     }
 

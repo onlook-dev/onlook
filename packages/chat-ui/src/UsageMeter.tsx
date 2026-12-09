@@ -299,6 +299,25 @@ function UsageLimits({ title, limits }: { title: string; limits: UsageLimit[] })
   );
 }
 
+type UsageBodyProps = Pick<UsageMeterProps, 'account' | 'limitsTitle' | 'limits'> & {
+  title: string;
+  detail: string;
+  consequence?: string;
+  animate?: boolean;
+};
+
+export function UsageBody({ account, title, detail, consequence, limitsTitle, limits, animate = false }: UsageBodyProps): React.JSX.Element {
+  return (
+    <UsageMotion value={animate}>
+      <style href="studio-usage-motion" precedence="default">{MOTION}</style>
+      <VStack data-usage-surface={animate ? 'active' : 'rest'} data-replay-block="" gap={0} style={{ width: 216, padding: 'var(--spacing-4)', boxSizing: 'content-box' }}>
+        <UsageTooltipBody title={title} detail={detail} {...(consequence === undefined ? {} : { consequence })} />
+        {account === null ? null : <UsageLimits title={limitsTitle} limits={limits} />}
+      </VStack>
+    </UsageMotion>
+  );
+}
+
 export function UsageMeter({
   account,
   percent,
@@ -321,12 +340,11 @@ export function UsageMeter({
     const active = surface.phase === kind;
     const animate = active && !reduced;
     return (
-      <UsageMotion key={`${active}:${accountKey}`} value={animate}>
-        <VStack data-usage-surface={animate ? 'active' : 'rest'} gap={0} style={{ width: 216, padding: 'var(--spacing-4)', boxSizing: 'content-box' }}>
-          <UsageTooltipBody title={title} detail={detail} {...(tooltipConsequence === undefined ? {} : { consequence: tooltipConsequence })} />
-          {surface.account === null ? null : <UsageLimits title={limitsTitle} limits={limits} />}
-        </VStack>
-      </UsageMotion>
+      <UsageBody key={`${active}:${accountKey}`} animate={animate}
+        {...(surface.account === undefined ? {} : { account: surface.account })}
+        title={title} detail={detail} limitsTitle={limitsTitle} limits={limits}
+        {...(tooltipConsequence === undefined ? {} : { consequence: tooltipConsequence })}
+      />
     );
   };
 

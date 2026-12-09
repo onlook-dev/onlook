@@ -33,10 +33,14 @@ describe('neutral context usage', () => {
     expect(markup).toContain('grid-template-rows var(--duration-medium-min) var(--ease-standard)');
     expect(markup).toContain('padding-top var(--duration-medium-min) var(--ease-standard)');
   });
-  it('suppresses supplied limits when there is no Claude account, but not for unscoped usage', () => {
+  it('suppresses supplied limits when there is no signed-in account, but not for unscoped usage', () => {
     expect(renderToStaticMarkup(<UsageMeter {...PROPS} limits={LIMITS} />)).toContain('Session quota');
     expect(renderToStaticMarkup(<UsageMeter {...PROPS} account="first" limits={LIMITS} />)).toContain('Session quota');
     expect(renderToStaticMarkup(<UsageMeter {...PROPS} account={null} limits={LIMITS} />)).not.toContain('Session quota');
+  });
+  it('blocks replay of the panel that contains signed-in usage values', () => {
+    const markup = renderToStaticMarkup(<UsageMeter {...PROPS} account="first" limits={LIMITS} />);
+    expect(markup).toMatch(/data-usage-surface="rest"[^>]*data-replay-block=""/u);
   });
   it('leaves the context block dot-free', () => {
     expect(renderToStaticMarkup(<UsageTooltipBody title="Context window" detail="Context reading" />)).not.toContain('<svg');

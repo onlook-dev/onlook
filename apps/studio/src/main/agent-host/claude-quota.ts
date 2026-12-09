@@ -1,4 +1,4 @@
-import type { RateLimitWindow, StudioEvent } from '@studio/events';
+import type { RateLimitWindow } from '@studio/events';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { eraseStateFile, readStateFile, writeStateFile } from '../state/file.js';
@@ -12,10 +12,6 @@ const VERSION = 1;
 export function claudeAccountKey(email: unknown): string | undefined {
   const normalized = typeof email === 'string' ? email.trim().toLowerCase() : '';
   return normalized ? createHash('sha256').update(`claude-quota\0${normalized}`).digest('hex') : undefined;
-}
-
-export function isClaudeQuotaEvent(event: StudioEvent): boolean {
-  return event.type === 'usage.account' || event.type === 'usage.limits';
 }
 
 function quotaPath(): string {

@@ -207,6 +207,7 @@ export function createSessionProjection(): SessionProjection {
     }
     switch (e.type) {
       case 'session.started':
+        usageErrorId = undefined;
         state.sessionId = e.sessionId;
         state.cwd = e.cwd;
         if (e.modelSelection !== undefined) state.modelSelection = e.modelSelection;
@@ -565,10 +566,10 @@ export function createSessionProjection(): SessionProjection {
       }
       case 'usage.account':
         if (state.usageAccount === e.account) break;
+        if (state.usageAccount !== undefined || e.account === null) usageErrorId = undefined;
         state.usageAccount = e.account;
         state.limits = [];
         delete state.limitsAvailability;
-        usageErrorId = undefined;
         for (const [index, item] of items.entries()) {
           if (item.kind === 'error' && item.limit?.resetsAt !== undefined) {
             replaceItem(index, { ...item, limit: { window: item.limit.window } });

@@ -648,7 +648,6 @@ function driveCodexTurn(
   });
   const state = createAppServerTurnState();
   const opts = {
-    account: {},
     onTurnEnded: (summary: Parameters<typeof recordAgentTurnEnded>[1]) => {
       recordAgentTurnEnded(CODEX_REF, summary);
     },

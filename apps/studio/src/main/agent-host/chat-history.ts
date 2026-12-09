@@ -1,7 +1,7 @@
 import type { StudioEvent } from '@studio/events';
 import { imageIdsInEvents } from '../images/store.js';
 import { defineDomain } from '../state/store.js';
-import { isClaudeQuotaEvent } from './claude-quota.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { harnessKey, type SessionHarness } from './sessions.js';
 
 export interface ArchivedChat {
@@ -44,7 +44,7 @@ function sanitise(value: unknown): ArchivedChat | undefined {
   return {
     sessionId: chat.sessionId,
     archivedAt: chat.archivedAt,
-    events: chat.events,
+    events: chat.events.filter((row) => !isQuotaEvent(row)),
   };
 }
 
@@ -71,10 +71,7 @@ function chatsAt(state: ChatHistoryState | null, key: string): ArchivedChat[] {
   const usable: ArchivedChat[] = [];
   for (const entry of stored) {
     const chat = sanitise(entry);
-    if (chat !== undefined) {
-      if (key.endsWith('::claude')) chat.events = chat.events.filter((row) => !isClaudeQuotaEvent(row));
-      usable.push(chat);
-    }
+    if (chat !== undefined) usable.push(chat);
   }
   return usable;
 }
@@ -93,7 +90,7 @@ export function archiveChat(
   const entry: ArchivedChat = {
     sessionId: chat.sessionId,
     archivedAt: new Date().toISOString(),
-    events: harness === 'claude' ? chat.events.filter((row) => !isClaudeQuotaEvent(row)) : [...chat.events],
+    events: chat.events.filter((row) => !isQuotaEvent(row)),
   };
   domain.update((state) => {
     // Sanitised, never spread: an unguarded shape written back throws on every later read.

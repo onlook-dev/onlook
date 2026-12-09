@@ -1,5 +1,9 @@
-import type { RateLimitWindow } from '@studio/events';
+import type { RateLimitWindow, StudioEvent } from '@studio/events';
 import { num, str } from './coerce.js';
+
+export function isQuotaEvent(event: StudioEvent): boolean {
+  return event.type === 'usage.account' || event.type === 'usage.limits';
+}
 
 function resetInstant(value: unknown): number | undefined {
   if (typeof value === 'string') {

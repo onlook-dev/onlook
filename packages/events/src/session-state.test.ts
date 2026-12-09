@@ -1248,6 +1248,21 @@ describe('a usage.limits event is known, not drift (ONL-2197)', () => {
       .toMatchObject({ limit: { window: 'weekly' } });
   });
 
+  it('enriches a first live refusal without applying a new account reading to a restored refusal', () => {
+    const started = { type: 'session.started', cwd: '/project', harnessId: 'codex' } as const;
+    const refusal = { type: 'session.error', code: 'rate_limited', message: 'Allowance reached' } as const;
+    const account = { type: 'usage.account', account: 'current' } as const;
+    const quota: Input = { type: 'usage.limits', account: 'current', availability: 'available', windows: [
+      { kind: 'secondary', windowDurationMins: 10080, usedPercent: 100, resetsAt: 2_000_000_000 },
+    ] };
+    expect(foldSessionState(log(started, refusal, account, quota)).items.at(-1)).toMatchObject({
+      limit: { window: 'weekly', resetsAt: 2_000_000_000 },
+    });
+    expect(foldSessionState(log(refusal, started, account, quota)).items.at(-1)).toMatchObject({ limit: { window: 'unknown' } });
+    expect(foldSessionState(log(started, refusal, { type: 'usage.account', account: null }, account, quota)).items.at(-1))
+      .toMatchObject({ limit: { window: 'unknown' } });
+  });
+
   it('removes earlier account reset times from existing error cards', () => {
     const events = log(
       { type: 'usage.account', account: 'a' },
