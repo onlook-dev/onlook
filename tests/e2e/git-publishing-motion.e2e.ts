@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { closeStudio, editorPage, launchStudio, type Target } from './launch.js';
-import { sampleGitMotion } from './git-publishing-motion.js';
+import { sampleGitMotion } from '../support/git-publishing-motion.js';
 
 test('Git publishing paints intermediate colour, border and width', async () => {
   const app = await launchStudio((process.env['STUDIO_TARGET'] ?? 'build') as Target, {
