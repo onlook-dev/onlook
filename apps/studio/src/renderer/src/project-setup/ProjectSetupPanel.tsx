@@ -10,10 +10,11 @@ import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { StatusDot } from '../chrome/StatusDot.js';
 import { STATUS_DOT_SIZE } from '../chrome/tabs/geometry.js';
 import { t, type StringKey } from '@studio/i18n';
-import { setupFailure, setupHeader, setupSteps, type SetupHeader, type SetupStep } from './state.js';
+import { setupFailure, setupHeader, type SetupHeader } from './state.js';
 import type { AskState } from './store.js';
 import { PreviewUrlEditor } from './PreviewUrlEditor.js';
 import type { SavePreviewUrl } from './previewUrlState.js';
+import './preview-url.css';
 
 const ASK: Record<ProjectSetupAskKind | 'redo', { label: StringKey; status: Record<Exclude<AskState, 'idle'>, StringKey> }> = {
   redo: {
@@ -51,41 +52,19 @@ const SCRIPT_COLLAPSE_LINES = 14;
 /** Drops the dot onto the baseline of the line beside it, which the header and a step row set differently. */
 const HEADER_DOT_TOP = 7;
 
-function stepLabel(step: SetupStep): string {
-  if (step.kind === 'prepare') return t('projectSetup.preparation');
-  if (step.kind === 'install') return t('projectSetup.installation');
-  return t('projectSetup.server', { name: step.id });
-}
-
-function stepTestId(step: SetupStep): string {
-  if (step.kind === 'prepare') return 'project-setup-preparation';
-  if (step.kind === 'install') return 'project-setup-install';
-  return `project-setup-server-${step.id}`;
-}
-
-function Script({ label, code, testId }: { label: string; code: string; testId: string }): React.JSX.Element {
-  return <CodeBlock code={code} title={label} width="100%" isWrapped isCollapsible
+function Script({ label, code, testId }: { label?: string; code: string; testId: string }): React.JSX.Element {
+  const title = label ?? (code.trimEnd().split('\n').length >= SCRIPT_COLLAPSE_LINES ? '' : undefined);
+  return <CodeBlock code={code} {...(title === undefined ? {} : { title })} width="100%" isWrapped isCollapsible
     collapsibleThreshold={SCRIPT_COLLAPSE_LINES} data-testid={testId} />;
 }
 
-function ScriptBlock({ label, script, testId }: { label: string; script: string; testId: string }): React.JSX.Element {
-  if (script === '') {
-    return <VStack gap={1} style={{ minWidth: 0 }}>
-      <Text size="sm" weight="medium">{label}</Text>
-      <Text size="xsm" color="secondary" data-testid={testId}>{t('projectSetup.noCommand')}</Text>
-    </VStack>;
-  }
-  return <Script label={label} code={script} testId={testId} />;
-}
-
-function ChipRow({ label, paths, testId }: { label: string; paths: readonly string[]; testId: string }): React.JSX.Element {
+function ChipRow({ label, paths, testId }: { label: string; paths: readonly string[]; testId: string }): React.JSX.Element | null {
+  if (paths.length === 0) return null;
   return <VStack gap={1} style={{ minWidth: 0 }} data-testid={testId}>
     <Text size="xsm" color="secondary">{label}</Text>
-    {paths.length === 0
-      ? <Text size="xsm" color="secondary">{t('projectSetup.none')}</Text>
-      : <HStack gap={1} wrap="wrap" style={{ minWidth: 0 }}>
-        {paths.map((path) => <Token key={path} label={path} size="sm" />)}
-      </HStack>}
+    <HStack gap={1} wrap="wrap" style={{ minWidth: 0 }}>
+      {paths.map((path) => <Token key={path} label={path} size="sm" />)}
+    </HStack>
   </VStack>;
 }
 
@@ -135,10 +114,10 @@ const ROW: React.CSSProperties = { paddingBlock: 'var(--spacing-3)', paddingInli
 /** Plain text, never `DialogHeader`, which stamps the modal's title id onto a section (ONL-2499). */
 function StatusRow({ header, actions }: { header: SetupHeader; actions: React.ReactNode }): React.JSX.Element {
   return <HStack gap={4} vAlign="center" justify="between" style={ROW}>
-    <HStack gap={3} vAlign="start" style={{ flex: '1 1 auto', minWidth: 0 }}>
+    <HStack gap={2} vAlign="start" style={{ flex: '1 1 auto', minWidth: 0 }}>
       <HeaderDot header={header} />
       <VStack gap={0.5} style={{ minWidth: 0 }}>
-        <Text type="body">{t(header.headline)}</Text>
+        <Text type="body" weight="medium">{t(header.headline)}</Text>
         {header.detail === null ? null : <Text type="supporting">{t(header.detail)}</Text>}
       </VStack>
     </HStack>
@@ -149,8 +128,7 @@ function StatusRow({ header, actions }: { header: SetupHeader; actions: React.Re
 /** Running and stopping belong to the canvas run control; this section is the setup script alone. */
 export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', onAsk, onSavePreviewUrl }: ProjectSetupPanelProps): React.JSX.Element {
   const header = setupHeader(snapshot, readFailed);
-  const steps = snapshot === null ? [] : setupSteps(snapshot);
-  const install = snapshot?.saved?.definition.install;
+  const saved = snapshot?.saved;
   const failure = setupFailure(snapshot);
   const askKind = snapshot === null ? null : projectSetupAskKind(snapshot) ?? (canRedoProjectSetup(snapshot) ? 'redo' : null);
   const actions = askKind === null ? null : <Button label={t(ASK[askKind].label)} variant={askKind === 'redo' ? 'secondary' : 'primary'}
@@ -166,32 +144,47 @@ export function ProjectSetupBody({ snapshot, readFailed = false, ask = 'idle', o
       <Text type="supporting" role="status" data-testid="project-setup-port-moved">{t('projectSetup.portMoved', move)}</Text>
     </div>);
   }
-  for (const step of steps) {
-    rows.push(<VStack key={`${step.kind}-${step.id}`} gap={2} style={ROW}>
-      <ScriptBlock label={stepLabel(step)} script={step.script} testId={stepTestId(step)} />
-      {step.kind === 'install' && install !== undefined ? <HStack gap={6} wrap="wrap">
+  if (saved != null) {
+    const { prepare, install, servers } = saved.definition;
+    if (prepare !== '') rows.push(<VStack key="prepare" gap={2} style={ROW}>
+      <Text as="h3" type="body" weight="medium">{t('projectSetup.preparation')}</Text>
+      <Script code={prepare} testId="project-setup-preparation" />
+    </VStack>);
+    rows.push(<VStack key="install" gap={2} style={ROW}>
+      <Text as="h3" type="body" weight="medium">{t('projectSetup.installation')}</Text>
+      {install.script === ''
+        ? <Text type="supporting" color="secondary">{t('projectSetup.installSkipped')}</Text>
+        : <Script code={install.script} testId="project-setup-install" />}
+      {install.inputs.length === 0 && install.outputs.length === 0 ? null : <HStack gap={6} wrap="wrap">
         <ChipRow label={t('projectSetup.installInputs')} paths={install.inputs} testId="project-setup-install-inputs" />
         <ChipRow label={t('projectSetup.installOutputs')} paths={install.outputs} testId="project-setup-install-outputs" />
-      </HStack> : null}
-      {step.server === undefined ? null : <VStack gap={0.5}>
-        <Text type="supporting" color="secondary" style={{ overflowWrap: 'anywhere' }}>
-          {t('projectSetup.serverDetails', { cwd: step.server.cwd, port: String(step.server.port) })}
-        </Text>
-        {snapshot?.saved == null ? null
-          : <PreviewUrlEditor saved={snapshot.saved} serverId={step.id} preview={snapshot.previews?.[step.id]} onSave={onSavePreviewUrl} />}
-      </VStack>}
+      </HStack>}
+    </VStack>);
+    if (servers.length !== 0) rows.push(<VStack key="servers" gap={3} style={ROW} data-testid="project-setup-servers">
+      <Text as="h3" type="body" weight="medium">{t('projectSetup.servers')}</Text>
+      {servers.map((server) => <div key={server.id} className="setup-server">
+        <div role="heading" aria-level={4} className="setup-server-name"><Text type="body" weight="medium">{server.id}</Text></div>
+        <Script code={server.start} testId={`project-setup-server-${server.id}`} />
+        <dl className="setup-server-facts">
+          <div><dt>{t('projectSetup.folder')}</dt><dd>{server.cwd}</dd></div>
+          <div><dt>{t('projectSetup.port')}</dt><dd>{server.port}</dd></div>
+        </dl>
+        <PreviewUrlEditor saved={saved} serverId={server.id} preview={snapshot?.previews?.[server.id]} onSave={onSavePreviewUrl} />
+      </div>)}
     </VStack>);
   }
   if (failure !== null) rows.push(<div key="failure" style={ROW}><FailureBlock failure={failure} /></div>);
   return <VStack gap={2} style={PANE} data-testid="project-setup-panel" data-setup-state={header.state}>
-    <VStack gap={0.5}>
-      <Text type="body" size="lg" color="secondary">{t('projectSetup.section')}</Text>
-      <Text type="supporting">{t('projectSetup.section.description')}</Text>
-    </VStack>
     {/* A changed heading is not announced; this line is. */}
     <VisuallyHidden><Text role="status" data-testid="project-setup-status-text">{t(header.headline)}</Text></VisuallyHidden>
     <Card padding={0}>
-      <VStack gap={0}>{rows.flatMap((row, index) => index === 0 ? [row] : [<Divider key={`divider-${String(index)}`} />, row])}</VStack>
+      <VStack gap={0}>
+        <VStack gap={1} style={ROW}>
+          <Text as="h2" type="body" size="lg" weight="medium">{t('projectSetup.section')}</Text>
+          <Text type="supporting" color="secondary">{t(saved == null ? 'projectSetup.section.description' : 'projectSetup.section.savedDescription')}</Text>
+        </VStack>
+        {rows.flatMap((row, index) => [<Divider key={`divider-${String(index)}`} />, row])}
+      </VStack>
     </Card>
   </VStack>;
 }

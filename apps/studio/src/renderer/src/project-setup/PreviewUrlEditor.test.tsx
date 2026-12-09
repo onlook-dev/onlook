@@ -49,6 +49,12 @@ function phase(): string | undefined {
   return container!.querySelector<HTMLElement>('[data-testid="project-setup-preview-web"]')?.dataset.phase;
 }
 
+test('the editing field keeps its visible Preview URL label', async () => {
+  await render(setupSnapshot().saved!, async () => result(''));
+  await open();
+  expect(field().labels?.[0]?.textContent).toBe(t('projectSetup.preview.label'));
+});
+
 async function key(keyName: string): Promise<void> {
   await act(async () => { field().dispatchEvent(new KeyboardEvent('keydown', { key: keyName, bubbles: true, cancelable: true })); });
 }

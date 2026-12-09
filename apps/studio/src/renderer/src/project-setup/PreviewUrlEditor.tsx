@@ -4,7 +4,6 @@ import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { TextInput } from '@astryxdesign/core/TextInput';
-import { VisuallyHidden } from '@astryxdesign/core/VisuallyHidden';
 import { originForPort, type VersionedProjectSetup } from '@studio/events';
 import { t } from '@studio/i18n';
 import { createPreviewUrlController, previewUrlInitialState, type PreviewUrlState, type SavePreviewUrl, type SetupPreview } from './previewUrlState.js';
@@ -77,9 +76,8 @@ export function PreviewUrlEditor({ saved, serverId, preview, onSave }: {
   return <Collapsible ref={root} className="setup-preview" isOpen={open}
     onOpenChange={(next) => { controller.dispatch({ type: next ? 'opened' : 'canceled' }); }}
     data-testid={`project-setup-preview-${serverId}`} data-phase={state.phase}
-    trigger={<>
-      {open ? <VisuallyHidden>{t('projectSetup.preview.label')}</VisuallyHidden> : null}
-      <span className="setup-preview-summary">
+    trigger={<span className="setup-preview-summary">
+        <span className="setup-preview-label">{t('projectSetup.preview.label')}</span>
         <span className="setup-preview-address" title={address} data-preview-source={state.preview.kind}>
           <Text type="supporting" color="secondary">{t('projectSetup.preview.summary', { address, source })}</Text>
         </span>
@@ -89,14 +87,13 @@ export function PreviewUrlEditor({ saved, serverId, preview, onSave }: {
         <Text type="supporting" color="secondary" className="setup-preview-edit" data-testid={editId}>
           {t('projectSetup.preview.edit')}
         </Text>
-      </span>
-    </>}>
+      </span>}>
     <div className="setup-preview-clip" inert={!open} aria-hidden={!open}>
       <form className="setup-preview-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(); }}>
         <VStack gap={1}>
-          <HStack gap={2} wrap="wrap" vAlign="center">
+          <HStack gap={2} wrap="wrap" vAlign="end">
             <div className="setup-preview-field">
-              <TextInput ref={input} label={t('projectSetup.preview.label')} isLabelHidden width="100%"
+              <TextInput ref={input} label={t('projectSetup.preview.label')} width="100%"
                 description={t('projectSetup.preview.description')} aria-errormessage={error === null ? undefined : errorId}
                 value={state.phase === 'resting' ? '' : state.value}
                 isDisabled={saving} disabledMessage={t('projectSetup.preview.saving')} onChange={(value) => { controller.dispatch({ type: 'edited', value }); }}

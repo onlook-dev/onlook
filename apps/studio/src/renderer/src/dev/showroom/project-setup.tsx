@@ -197,7 +197,7 @@ function SectionStill({ id, snapshot: initialSnapshot, ask, readFailed }: (typeo
 }
 
 export const PROJECT_SETUP_GALLERY: Gallery = {
-  id: 'project-setup', title: 'Setup script', subtitle: 'Saved scripts, editable Preview URLs and explicit agent recovery, in the column Project settings gives them.',
+  id: 'project-setup', title: 'Project setup', subtitle: 'Preparation, installation, servers, and editable preview addresses.',
   categories: STATES.map((state) => ({
     id: state.id, title: state.id,
     stories: [{
