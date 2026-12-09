@@ -8,7 +8,6 @@ function makeDeps(overrides?: Partial<WebClaimDeps>) {
   const scheduled: Scheduled[] = [];
   const sessionListeners = new Set<() => void>();
   let signedIn = false;
-  let accountReady = false;
   let claimResult: boolean | Error = true;
   const claimCalls: string[] = [];
 
@@ -19,7 +18,6 @@ function makeDeps(overrides?: Partial<WebClaimDeps>) {
       return claimResult;
     },
     isSignedIn: () => signedIn,
-    isAccountReady: () => accountReady,
     onSessionChanged(listener) {
       sessionListeners.add(listener);
       return () => sessionListeners.delete(listener);
@@ -39,8 +37,6 @@ function makeDeps(overrides?: Partial<WebClaimDeps>) {
     set time(t: number) { time = t; },
     get signedIn() { return signedIn; },
     set signedIn(v: boolean) { signedIn = v; },
-    get accountReady() { return accountReady; },
-    set accountReady(v: boolean) { accountReady = v; },
     get claimResult() { return claimResult; },
     set claimResult(v: boolean | Error) { claimResult = v; },
     claimCalls,
@@ -71,10 +67,9 @@ function cloudError(code: string): Error {
 }
 
 describe('createWebClaimHandler', () => {
-  it('calls the cloud claim when signed in and the account is ready', async () => {
+  it('calls the cloud claim when signed in', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
     await Promise.resolve();
@@ -91,7 +86,6 @@ describe('createWebClaimHandler', () => {
     expect(ctx.claimCalls).toEqual([]);
 
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.fireSessionChange();
     await Promise.resolve();
     await Promise.resolve();
@@ -121,7 +115,6 @@ describe('createWebClaimHandler', () => {
     await Promise.resolve();
     expect(ctx.claimCalls).toHaveLength(1);
 
-    ctx.accountReady = true;
     ctx.claimResult = true;
     await ctx.runScheduled();
     expect(ctx.claimCalls).toHaveLength(2);
@@ -131,7 +124,6 @@ describe('createWebClaimHandler', () => {
   it('deduplicates the same value received twice', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
     handler.receive(FIXTURE);
@@ -143,7 +135,6 @@ describe('createWebClaimHandler', () => {
   it('ignores a second different value while the first is pending', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
     handler.receive('b'.repeat(64));
@@ -153,33 +144,52 @@ describe('createWebClaimHandler', () => {
     expect(handler._claimToken()).toBeUndefined();
   });
 
-  it('accepts a new value after the first completes and sign-out clears state', async () => {
+  it('clears the value on the signed-in to signed-out transition via the session callback', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
-    ctx.claimResult = false;
+    ctx.claimResult = cloudError('user_not_ready');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
     await Promise.resolve();
     await Promise.resolve();
-    expect(handler._phase()).toBe('done');
+    expect(ctx.claimCalls).toHaveLength(1);
 
-    handler.notifySignOut();
+    ctx.signedIn = false;
+    ctx.fireSessionChange();
     expect(handler._claimToken()).toBeUndefined();
     expect(handler._phase()).toBe('idle');
 
     const second = 'b'.repeat(64);
+    ctx.signedIn = true;
     ctx.claimResult = true;
     handler.receive(second);
     await Promise.resolve();
     await Promise.resolve();
     expect(ctx.claimCalls).toEqual([FIXTURE, second]);
+    expect(handler._phase()).toBe('done');
+  });
+
+  it('keeps the value when a not-signed-in event arrives before the first sign-in', async () => {
+    const ctx = makeDeps();
+    const handler = createWebClaimHandler(ctx.deps);
+    handler.receive(FIXTURE);
+    await Promise.resolve();
+
+    ctx.fireSessionChange();
+    expect(handler._claimToken()).toBe(FIXTURE);
+    expect(handler._phase()).toBe('idle');
+
+    ctx.signedIn = true;
+    ctx.fireSessionChange();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(ctx.claimCalls).toEqual([FIXTURE]);
+    expect(handler._phase()).toBe('done');
   });
 
   it('retries user_not_ready with backoff', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError('user_not_ready');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -199,7 +209,6 @@ describe('createWebClaimHandler', () => {
   it('retries unauthenticated with backoff', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError('unauthenticated');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -212,7 +221,6 @@ describe('createWebClaimHandler', () => {
   it('retries network errors with backoff', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = new Error('Network error');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -225,7 +233,6 @@ describe('createWebClaimHandler', () => {
   it('stops on false result', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = false;
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -239,7 +246,6 @@ describe('createWebClaimHandler', () => {
   it('stops on true result', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = true;
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -248,6 +254,18 @@ describe('createWebClaimHandler', () => {
     expect(ctx.claimCalls).toHaveLength(1);
     expect(handler._phase()).toBe('done');
     expect(handler._claimToken()).toBeUndefined();
+    expect(ctx.scheduled).toHaveLength(0);
+  });
+
+  it('stops when the cloud provider method is not configured', async () => {
+    const ctx = makeDeps();
+    ctx.signedIn = true;
+    ctx.claimResult = new Error('not configured');
+    const handler = createWebClaimHandler(ctx.deps);
+    handler.receive(FIXTURE);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(handler._phase()).toBe('done');
     expect(ctx.scheduled).toHaveLength(0);
   });
 
@@ -261,7 +279,6 @@ describe('createWebClaimHandler', () => {
   ])('stops on final error code: %s', async (code) => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError(code);
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -274,7 +291,6 @@ describe('createWebClaimHandler', () => {
   it('follows the backoff schedule: 1, 2, 4, 8, 16 seconds then 30-second ceiling', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError('user_not_ready');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -293,7 +309,6 @@ describe('createWebClaimHandler', () => {
   it('stops retrying when the value is about one hour old', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError('user_not_ready');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -309,7 +324,6 @@ describe('createWebClaimHandler', () => {
   it('never has more than one pending retry at a time', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError('user_not_ready');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -344,7 +358,6 @@ describe('createWebClaimHandler', () => {
   it('cancels scheduled retry on dispose', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError('user_not_ready');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -358,7 +371,6 @@ describe('createWebClaimHandler', () => {
   it('succeeds after retrying a transient error from the cloud', async () => {
     const ctx = makeDeps();
     ctx.signedIn = true;
-    ctx.accountReady = true;
     ctx.claimResult = cloudError('user_not_ready');
     const handler = createWebClaimHandler(ctx.deps);
     handler.receive(FIXTURE);
@@ -369,30 +381,6 @@ describe('createWebClaimHandler', () => {
     ctx.claimResult = true;
     await ctx.runScheduled();
     expect(ctx.claimCalls).toHaveLength(2);
-    expect(handler._phase()).toBe('done');
-  });
-
-  it('clears the value on sign-out so a later value for another account is accepted', async () => {
-    const ctx = makeDeps();
-    ctx.signedIn = true;
-    ctx.claimResult = cloudError('user_not_ready');
-    const handler = createWebClaimHandler(ctx.deps);
-    handler.receive(FIXTURE);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(ctx.claimCalls).toHaveLength(1);
-
-    handler.notifySignOut();
-    expect(handler._claimToken()).toBeUndefined();
-    expect(handler._phase()).toBe('idle');
-
-    const second = 'b'.repeat(64);
-    ctx.claimResult = true;
-    ctx.accountReady = true;
-    handler.receive(second);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(ctx.claimCalls).toEqual([FIXTURE, second]);
     expect(handler._phase()).toBe('done');
   });
 });

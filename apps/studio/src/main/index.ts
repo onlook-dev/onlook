@@ -28,7 +28,7 @@ import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
 import { runCli } from './env/cli.js';
 import { registerIdentityHandlers } from './identity/ipc.js';
-import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, webAttributionClaim, isSignedIn as cloudSignedIn, isAccountReady as cloudAccountReady } from './cloud/index.js';
+import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, webAttributionClaim, isSignedIn as cloudSignedIn } from './cloud/index.js';
 import { registerImageHandlers } from './images/index.js';
 import { identity as providerIdentity } from '@onlook/cloud-provider';
 import { capabilities } from './cloud/capabilities.js';
@@ -157,7 +157,6 @@ if (!hasSingleInstanceLock) {
         return send(claimToken);
       },
       isSignedIn: cloudSignedIn,
-      isAccountReady: cloudAccountReady,
       onSessionChanged: onAccountSessionChanged,
       now: () => Date.now(),
       schedule(delayMs, fn) {

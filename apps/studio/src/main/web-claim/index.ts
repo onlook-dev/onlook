@@ -14,7 +14,6 @@ const FINAL_CODES = new Set([
 export interface WebClaimDeps {
   claim(claimToken: string): Promise<boolean>;
   isSignedIn(): boolean;
-  isAccountReady(): boolean;
   onSessionChanged(listener: () => void): () => void;
   now(): number;
   schedule(delayMs: number, fn: () => void): { cancel(): void };
@@ -30,6 +29,7 @@ export function createWebClaimHandler(deps: WebClaimDeps) {
   let pending: { cancel(): void } | undefined;
   let unsubscribe: (() => void) | undefined;
   let disposed = false;
+  let wasSignedIn = false;
 
   function expired(): boolean {
     return receivedAt !== undefined && deps.now() - receivedAt >= TOKEN_MAX_AGE_MS;
@@ -44,8 +44,14 @@ export function createWebClaimHandler(deps: WebClaimDeps) {
     phase = 'done';
     claimToken = undefined;
     clearPending();
-    unsubscribe?.();
-    unsubscribe = undefined;
+  }
+
+  function resetForSignOut(): void {
+    claimToken = undefined;
+    clearPending();
+    phase = 'idle';
+    attempt = 0;
+    wasSignedIn = false;
   }
 
   function backoffMs(): number {
@@ -62,8 +68,12 @@ export function createWebClaimHandler(deps: WebClaimDeps) {
   }
 
   async function tryClaim(): Promise<void> {
-    if (disposed || phase === 'done' || claimToken === undefined || expired()) { finish(); return; }
+    if (disposed || phase === 'done' || phase === 'claiming' || claimToken === undefined || expired()) {
+      if (claimToken === undefined || expired()) finish();
+      return;
+    }
     if (!deps.isSignedIn()) return;
+    clearPending();
     phase = 'claiming';
     try {
       await deps.claim(claimToken);
@@ -71,19 +81,30 @@ export function createWebClaimHandler(deps: WebClaimDeps) {
       finish();
     } catch (error: unknown) {
       if (disposed) return;
-      phase = 'idle';
       const code = extractErrorCode(error);
       if (code !== undefined && FINAL_CODES.has(code)) {
         finish();
         return;
       }
+      if (isNotConfigured(error)) {
+        finish();
+        return;
+      }
+      phase = 'idle';
       scheduleRetry();
     }
   }
 
   function onSessionChange(): void {
-    if (disposed || phase === 'done' || phase === 'claiming') return;
-    if (!deps.isSignedIn()) return;
+    if (disposed || phase === 'done') return;
+    const signedIn = deps.isSignedIn();
+    if (wasSignedIn && !signedIn) {
+      wasSignedIn = false;
+      resetForSignOut();
+      return;
+    }
+    wasSignedIn = signedIn;
+    if (phase === 'claiming' || !signedIn) return;
     if (claimToken !== undefined) {
       void tryClaim();
     }
@@ -98,20 +119,16 @@ export function createWebClaimHandler(deps: WebClaimDeps) {
       receivedAt = deps.now();
       unsubscribe = deps.onSessionChanged(onSessionChange);
       if (deps.isSignedIn()) {
+        wasSignedIn = true;
         void tryClaim();
       }
-    },
-
-    notifySignOut(): void {
-      if (disposed) return;
-      claimToken = undefined;
-      clearPending();
-      phase = 'idle';
     },
 
     dispose(): void {
       disposed = true;
       finish();
+      unsubscribe?.();
+      unsubscribe = undefined;
     },
 
     _phase: () => phase,
@@ -128,4 +145,8 @@ function extractErrorCode(error: unknown): string | undefined {
     if (typeof code === 'string') return code;
   }
   return undefined;
+}
+
+function isNotConfigured(error: unknown): boolean {
+  return error instanceof Error && error.message === 'not configured';
 }

@@ -63,10 +63,6 @@ export function isSignedIn(): boolean {
   return client.snapshot().session === 'signed-in';
 }
 
-export function isAccountReady(): boolean {
-  const state = client.snapshot();
-  return state.session === 'signed-in' && state.me?.user !== undefined && state.me.user !== null;
-}
 let initialized = false;
 let picture: KeptPicture | null = null;
 let unsubscribeTokens: (() => void) | undefined;
