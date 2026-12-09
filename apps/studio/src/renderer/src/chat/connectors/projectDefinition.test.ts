@@ -91,8 +91,6 @@ describe('project connector definition presentation', () => {
 
 describe('project details transitions', () => {
   it.each([
-    ['review', 'toggle', 'collapsed'],
-    ['review', 'approved', 'collapsed'],
     ['collapsed', 'toggle', 'expanded'],
     ['collapsed', 'approved', 'collapsed'],
     ['expanded', 'toggle', 'collapsed'],

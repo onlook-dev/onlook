@@ -14,7 +14,7 @@ import { MenuHeading } from '../../menu/composerMenuRow.js';
 import { ConnectorMark } from './marks.js';
 import { connectorRows } from './model.js';
 import { useExpandMotion } from './useExpandMotion.js';
-import { projectDefinition, projectDetailsTransition, type ProjectDetailsPhase } from './projectDefinition.js';
+import { projectDefinition, projectDetailsTransition } from './projectDefinition.js';
 import './connectors.css';
 
 const STATE_KEYS: Record<ConnectorState, StringKey> = {
@@ -59,9 +59,9 @@ function Fading({ children, style, ...rest }: { children: React.ReactNode; style
 /** The external arrow and the gap before it, which come out of the status's share whether or not a row draws them (ONL-3181). */
 const ARROW_WIDTH = 18;
 
-function Status({ server, maxWidth, compact = false }: { server: AgentConnector; maxWidth: number; compact?: boolean }): React.JSX.Element {
+function Status({ server, maxWidth, compact = false, needsAttention = false }: { server: AgentConnector; maxWidth: number; compact?: boolean; needsAttention?: boolean }): React.JSX.Element {
   const color = `var(--menu-detail-color, ${QUIET})`;
-  const words = server.state === 'awaiting-sign-in'
+  const words = needsAttention ? t('chat.connectors.project.needsAttention') : server.state === 'awaiting-sign-in'
     ? <ShimmerText isActive type="supporting" weight="normal" base={QUIET} crest={GRAY} hasGlow={false} periodCh={30}>{t(STATE_KEYS[server.state])}</ShimmerText>
     : t(STATE_KEYS[server.state]);
   const label = <span role="status" data-testid="chat-connectors-state" style={{ ...DETAIL_TEXT, color, textAlign: 'end', maxWidth: maxWidth - ARROW_WIDTH }}>{words}</span>;
@@ -95,28 +95,32 @@ function ProjectDefinition({ project }: { project: NonNullable<AgentConnector['p
   </>}</>;
 }
 
-function ProjectConnectorRow({ server, known, reviewed, onAct }: { server: AgentConnector & { project: NonNullable<AgentConnector['project']> }; known: boolean; reviewed: boolean; onAct: (id: string, project?: ProjectConnectorApproval) => void }): React.JSX.Element {
+function ProjectConnectorRow({ server, known, changed, onAct }: { server: AgentConnector & { project: NonNullable<AgentConnector['project']> }; known: boolean; changed: boolean; onAct: (id: string, project?: ProjectConnectorApproval) => void }): React.JSX.Element {
   const { project } = server;
-  const initial: ProjectDetailsPhase = project.enabled || reviewed || server.state !== 'off' ? 'collapsed' : 'review';
-  const [phase, transition] = useReducer(projectDetailsTransition, initial);
+  const [phase, transition] = useReducer(projectDetailsTransition, 'collapsed');
   useLayoutEffect(() => { if (project.enabled) transition('approved'); }, [project.enabled]);
-  const open = phase !== 'collapsed';
+  const open = phase === 'expanded';
+  const { parts, capture } = useExpandMotion(open);
+  const { list: detailsRef, chevron: detailsChevronRef } = parts;
   const detailsId = useId();
-  const status = <Status server={server} maxWidth={CONNECTORS_MENU_WIDTH / 2} compact />;
+  const status = <Status server={server} maxWidth={CONNECTORS_MENU_WIDTH / 2} compact needsAttention={server.state === 'failed' || (project.supported && !project.enabled && changed)} />;
+  const toggle = (): void => { capture(); transition('toggle'); };
+  const intent = <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: project.fingerprint, enabled: !project.enabled })}>{t(project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button>;
   return <div className="chat-project-connector" data-testid="chat-project-connector">
     <Item as="div" className="chat-connector-row" label={<span className="chat-project-connector-name" data-testid="chat-connectors-name" style={NAME}>{server.name}</span>} endContent={<span className="chat-project-connector-actions">
       {known && connectorRowAction(server) ? <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-status" onClick={() => onAct(server.id)}>{status}</button> : status}
-      {project.supported && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-toggle" style={DETAIL_TEXT} disabled={!known} onClick={() => onAct(server.id, { fingerprint: project.fingerprint, enabled: !project.enabled })}>{t(project.enabled ? 'chat.connectors.project.turnOff' : 'chat.connectors.project.turnOn')}</button>}
+      {project.supported && intent}
     </span>} data-testid="chat-connectors-row" data-state={server.state} style={{ paddingInline: 'var(--spacing-2)', paddingBlock: 'var(--spacing-1-5)' }} />
     <div className="chat-project-connector-secondary" style={DETAIL_TEXT}>
       <span>{t('chat.connectors.project.source')}</span>
-      {project.definition !== undefined && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-disclosure" data-testid="chat-project-connector-disclosure" aria-expanded={open} aria-controls={detailsId} onClick={() => transition('toggle')}>{t('chat.connectors.project.details')}<span style={{ display: 'inline-flex', transform: open ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span></button>}
+      {project.definition !== undefined && <button type="button" role="menuitem" className="composer-menu-item chat-project-connector-disclosure" data-testid="chat-project-connector-disclosure" aria-expanded={open} aria-controls={detailsId} onClick={toggle}>{t('chat.connectors.project.details')}<span ref={detailsChevronRef} style={{ display: 'inline-flex', transform: open ? 'rotate(90deg)' : undefined }}><Icon icon={ForwardIcon} color="inherit" style={{ width: 14, height: 14 }} /></span></button>}
     </div>
-    {open && project.definition !== undefined && <div id={detailsId} role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={DETAIL_TEXT}>
-      <ProjectDefinition project={project} />
+    {project.definition !== undefined && <div ref={detailsRef} id={detailsId} inert={!open} style={open ? undefined : { height: 0, overflow: 'hidden', visibility: 'hidden' }}>
+      <div role="textbox" aria-readonly="true" aria-multiline="true" aria-label={t('chat.connectors.project.definition')} tabIndex={0} className="chat-project-connector-definition" data-testid="chat-project-connector-definition" dir="ltr" style={DETAIL_TEXT}>
+        <ProjectDefinition project={project} />
+      </div>
     </div>}
     {server.state === 'failed' && server.error && <span className="chat-project-connector-message" data-testid="chat-project-connector-error" role="status" style={DETAIL_TEXT}>{server.error}</span>}
-    {project.supported && !project.enabled && open && <span className="chat-project-connector-message" style={DETAIL_TEXT}>{t('chat.connectors.project.approval')}</span>}
     {!project.supported && <span className="chat-project-connector-message" style={DETAIL_TEXT}>{t('chat.connectors.project.unsupported')}</span>}
   </div>;
 }
@@ -174,7 +178,10 @@ export function ConnectorsMenu({ agent, inventory, recentIds, reviewedProjectDef
       </div>
       {/* Shut, the rows stay laid out at no height, so opening the list never changes the menu's width (ONL-3193). */}
       {others.length > 0 && <div ref={motionListRef} inert={!expanded} style={{ flex: '0 1 auto', minHeight: 0, ...(expanded ? { overflowY: 'auto' } : { height: 0, overflow: 'hidden', visibility: 'hidden' }) }} data-testid="chat-connectors-list" data-expanded={expanded ? 'true' : undefined}>{others.map((server) => {
-        if (server.project !== undefined) return <ProjectConnectorRow key={`${server.id}:${server.project.fingerprint}`} server={{ ...server, project: server.project }} known={known} reviewed={reviewedProjectDefinitions?.get(server.id) === server.project.fingerprint} onAct={onAct} />;
+        if (server.project !== undefined) {
+          const reviewed = reviewedProjectDefinitions?.get(server.id);
+          return <ProjectConnectorRow key={`${server.id}:${server.project.fingerprint}`} server={{ ...server, project: server.project }} known={known} changed={reviewed !== undefined && reviewed !== server.project.fingerprint} onAct={onAct} />;
+        }
         const interactive = known && connectorRowAction(server) !== undefined;
         const recent = recentIds?.has(server.id) === true;
         return <Fragment key={server.id}><Item

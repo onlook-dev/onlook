@@ -11,7 +11,7 @@
   "chat.connectors.project.connectsTo": "接続先",
   "chat.connectors.project.headers": "ヘッダー",
   "chat.connectors.project.definition": "サーバー設定",
-  "chat.connectors.project.approval": "信頼できるサーバーのみオンにしてください。",
+  "chat.connectors.project.needsAttention": "要確認",
   "chat.connectors.project.turnOn": "オンにする",
   "chat.connectors.project.turnOff": "オフにする",
   "chat.connectors.project.unsupported": "このサーバー設定には対応していません。",

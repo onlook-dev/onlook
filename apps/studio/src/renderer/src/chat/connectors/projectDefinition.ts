@@ -13,8 +13,12 @@ export function projectDefinition(definition: ProjectConnectorDefinition): { kin
   };
 }
 
-export type ProjectDetailsPhase = 'review' | 'collapsed' | 'expanded';
+export type ProjectDetailsPhase = 'collapsed' | 'expanded';
 
 export function projectDetailsTransition(phase: ProjectDetailsPhase, event: 'toggle' | 'approved'): ProjectDetailsPhase {
-  return event === 'approved' || phase !== 'collapsed' ? 'collapsed' : 'expanded';
+  if (event === 'approved') return 'collapsed';
+  switch (phase) {
+    case 'collapsed': return 'expanded';
+    case 'expanded': return 'collapsed';
+  }
 }

@@ -8,7 +8,9 @@ export function reviewedProjectConnectors(previous: ReviewedProjects, { scope, i
   if (previous.scope === scope && inventory === undefined) return previous;
   const definitions = new Map<string, string>();
   for (const server of inventory?.servers ?? []) {
-    if (server.project && (server.project.enabled || (previous.scope === scope && previous.definitions.get(server.id) === server.project.fingerprint))) definitions.set(server.id, server.project.fingerprint);
+    if (!server.project) continue;
+    const fingerprint = server.project.enabled ? server.project.fingerprint : previous.scope === scope ? previous.definitions.get(server.id) : undefined;
+    if (fingerprint !== undefined) definitions.set(server.id, fingerprint);
   }
   if (previous.scope === scope && previous.definitions.size === definitions.size && [...definitions].every(([id, fingerprint]) => previous.definitions.get(id) === fingerprint)) return previous;
   return { scope, definitions };

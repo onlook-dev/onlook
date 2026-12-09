@@ -11,7 +11,7 @@
   "chat.connectors.project.connectsTo": "Connects to",
   "chat.connectors.project.headers": "Headers",
   "chat.connectors.project.definition": "Server configuration",
-  "chat.connectors.project.approval": "Turn on only if you trust this server.",
+  "chat.connectors.project.needsAttention": "Needs attention",
   "chat.connectors.project.turnOn": "Turn on",
   "chat.connectors.project.turnOff": "Turn off",
   "chat.connectors.project.unsupported": "This server configuration isn’t supported.",

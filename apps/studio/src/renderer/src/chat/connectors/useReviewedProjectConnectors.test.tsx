@@ -37,12 +37,12 @@ describe('reviewed project connector memory', () => {
     expect(observe(off, inventory(projectServer(true)))).toBe(off);
   });
 
-  it('forgets a changed fingerprint until the new definition is approved', () => {
+  it('keeps the last approved fingerprint when the current definition changes', () => {
     const approved = observe(initial(), inventory(projectServer(true)));
     const changed = observe(approved, inventory(projectServer(false, 'definition-b')));
-    expect(changed.definitions.size).toBe(0);
+    expect(changed).toBe(approved);
     expect([...approved.definitions]).toEqual([['project-tools', 'definition-a']]);
-    expect(observe(changed, inventory(projectServer(false))).definitions.size).toBe(0);
+    expect(observe(changed, inventory(projectServer(false)))).toBe(approved);
     expect([...observe(changed, inventory(projectServer(true, 'definition-b'))).definitions]).toEqual([['project-tools', 'definition-b']]);
     expect([...observe(approved, inventory(projectServer(true, 'definition-b'))).definitions]).toEqual([['project-tools', 'definition-b']]);
   });
@@ -132,8 +132,8 @@ describe('useReviewedProjectConnectors', () => {
     try {
       await renderCurrent(inventory(projectServer(true)), [['project-tools', 'definition-a']]);
       await renderCurrent(undefined, [['project-tools', 'definition-a']]);
-      await renderCurrent(inventory(projectServer(false, 'definition-b')), []);
-      await renderCurrent(inventory(projectServer(false)), []);
+      await renderCurrent(inventory(projectServer(false, 'definition-b')), [['project-tools', 'definition-a']]);
+      await renderCurrent(inventory(projectServer(false)), [['project-tools', 'definition-a']]);
       await renderCurrent(inventory(projectServer(true)), [['project-tools', 'definition-a']]);
       await renderCurrent(inventory(projectServer(false)), [], 'workspace-b');
       await renderCurrent(inventory(projectServer(false)), []);

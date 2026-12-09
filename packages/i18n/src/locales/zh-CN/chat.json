@@ -11,7 +11,7 @@
   "chat.connectors.project.connectsTo": "连接到",
   "chat.connectors.project.headers": "请求头",
   "chat.connectors.project.definition": "服务器配置",
-  "chat.connectors.project.approval": "仅开启你信任的服务器。",
+  "chat.connectors.project.needsAttention": "需要关注",
   "chat.connectors.project.turnOn": "开启",
   "chat.connectors.project.turnOff": "关闭",
   "chat.connectors.project.unsupported": "不支持此服务器配置。",
