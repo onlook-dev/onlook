@@ -191,7 +191,7 @@ function LimitRow({ limit }: { limit: UsageLimit }): React.JSX.Element {
     <VStack gap={1} style={{ width: '100%' }}>
       <VStack gap={0} style={{ width: '100%' }}>
         <HStack vAlign="center" style={{ width: '100%', gap: 'var(--spacing-2)' }}>
-          <Text type="supporting" style={{ flex: 1, minWidth: 0 }}>
+          <Text type="supporting" color="primary" style={{ flex: 1, minWidth: 0 }}>
             {limit.label}
           </Text>
           <Text type="supporting" color="secondary" hasTabularNumbers style={{ flexShrink: 0 }}>
