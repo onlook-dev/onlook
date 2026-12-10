@@ -280,6 +280,9 @@ export interface TelemetryEventMap {
   sign_in_completed: {
     method: import('@studio/events').OnlookSignInMethod;
   };
+  flags_turned_on_after_sign_in: {
+    flags: import('@studio/events').FlagKey[];
+  };
   sign_in_failed: {
     method: import('@studio/events').OnlookSignInMethod;
     code: import('@studio/events').SignInFailureCode;
