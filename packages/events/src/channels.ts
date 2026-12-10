@@ -87,7 +87,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
-import type { AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppResult, AgentAppSignIn, AgentAppsSnapshot } from './agent-apps.js';
+import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppsSnapshot } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -223,11 +223,15 @@ export const CHANNELS = {
     machineOpenHelp: { name: 'machine:openHelp', from: TAB, request: one<MachineHelpId>(), response: of<boolean>(), tab: 'machineOpenHelp' },
     agentAppsList: { name: 'agentApps:list', from: TAB, request: none, response: of<AgentAppsSnapshot>(), tab: 'agentAppsList' },
     agentAppsConnect: { name: 'agentApps:connect', from: TAB, request: one<AgentAppConnectRequest>(), response: of<AgentAppResult>(), tab: 'agentAppsConnect' },
-    agentAppsRemove: { name: 'agentApps:remove', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsRemove' },
+    agentAppsRemove: { name: 'agentApps:remove', from: TAB, request: one<AgentAppRemoveRequest>(), response: of<AgentAppResult>(), tab: 'agentAppsRemove' },
     /** Runs the app's own sign-in check, which can reach the network. */
     agentAppsCheck: { name: 'agentApps:check', from: TAB, request: one<AgentAppId>(), response: of<AgentAppSignIn>(), tab: 'agentAppsCheck' },
     /** Answers once the sign-in has started, not finished. */
     agentAppsSignIn: { name: 'agentApps:signIn', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsSignIn' },
+    /** Rejects when the cloud could not answer. */
+    agentAccessList: { name: 'agentAccess:list', from: TAB, request: none, response: of<AgentAccessList>(), tab: 'agentAccessList' },
+    /** Takes a grant's `clientId`; resolves once the cloud has cut the app off. */
+    agentAccessRevoke: { name: 'agentAccess:revoke', from: TAB, request: one<string>(), response: of<void>(), tab: 'agentAccessRevoke' },
     /** Await it: a failed write otherwise reappears as the flow at next launch. */
     onboardingComplete: { name: 'onboarding:complete', from: TAB, request: optional<OnboardingCompletion>(), response: of<void>(), tab: 'onboardingComplete' },
     updateStatus: { name: 'update:status', from: ANY, request: none, response: of<UpdateState>(), tab: 'updateStatus', chrome: 'updateStatus' },

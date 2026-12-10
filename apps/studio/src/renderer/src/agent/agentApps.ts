@@ -15,8 +15,9 @@ import { studio } from '../bridge.js';
 import { useFlag } from '../flags/store.js';
 import { ignoreRefusal } from '../refusal.js';
 import { useSettingsStore } from '../settings/store.js';
+import { agentAppOf, loadAgentAccess, revokeAgentAccess, useAgentAccessStore, type AgentAccessState } from './agentAccess.js';
 
-export type AgentAppStatus = 'installed' | 'connected' | 'working' | 'signed-out' | 'signing-in' | 'stale' | 'not-installed' | 'leftover' | 'no-server' | 'failed' | 'taken';
+export type AgentAppStatus = 'installed' | 'connected' | 'working' | 'signed-out' | 'signing-in' | 'stale' | 'not-installed' | 'leftover' | 'no-server' | 'failed' | 'taken' | 'access-kept';
 export type AgentAppAction = 'connect' | 'remove' | 'reconnect' | 'retry' | 'replace' | 'sign-in' | 'sign-in-again' | 'get';
 type AgentAppMarkTone = 'live' | 'done' | 'attention';
 
@@ -40,6 +41,8 @@ export interface AgentAppsState {
   busy: AgentAppId[];
   /** Which of a busy row's buttons started its change, so the spinner lands on the one pressed; absent for the main one. */
   pressed: Partial<Record<AgentAppId, 'secondary'>>;
+  /** Grants with a sign-out running or waiting its turn, by client id. */
+  signingOut: string[];
   failures: Partial<Record<AgentAppId, AgentAppFailure>>;
   /** Absent until the app's check answers. */
   signIns: Partial<Record<AgentAppId, AgentAppSignIn>>;
@@ -53,23 +56,38 @@ export interface AgentAppsState {
   firstCaller: AgentAppId | null;
   /** Apps connected from this launch's dialog, latest last. */
   connectedHere: AgentAppId[];
+  /** Claude chat's connector lives in the person's Claude account, so its grant to their Onlook account is what says it is signed in; `unknown` until the account's list has loaded. */
+  claudeChatGrant: 'granted' | 'none' | 'unknown';
+  isClaudeChatRevokeFailed: boolean;
 }
 
-const INITIAL: AgentAppsState = { rows: [], connectionFile: undefined, hostedUrl: undefined, isPrimed: false, entryPoint: null, busy: [], pressed: {}, failures: {}, signIns: {}, reached: [], arrived: [], hasAnyCalled: false, firstCaller: null, connectedHere: [] };
+const INITIAL: AgentAppsState = { rows: [], connectionFile: undefined, hostedUrl: undefined, isPrimed: false, entryPoint: null, busy: [], pressed: {}, signingOut: [], failures: {}, signIns: {}, reached: [], arrived: [], hasAnyCalled: false, firstCaller: null, connectedHere: [], claudeChatGrant: 'unknown', isClaudeChatRevokeFailed: false };
 
 export const useAgentAppsStore = create<AgentAppsState>(() => INITIAL);
 
 const withLast = (list: readonly AgentAppId[], id: AgentAppId): AgentAppId[] => [...list.filter((item) => item !== id), id];
 
-const isSignedIn = (row: AgentAppRow, signIns: AgentAppsState['signIns']): boolean => row.entry === 'current' && signIns[row.id] === 'signed-in';
+type SignInFacts = Pick<AgentAppsState, 'signIns'> & Partial<Pick<AgentAppsState, 'claudeChatGrant'>>;
 
-export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'>): AgentAppView {
+const isAccountGranted = (row: AgentAppRow, facts: SignInFacts): boolean => row.id === 'claude-desktop' && facts.claudeChatGrant === 'granted';
+
+/** A loaded list without Claude chat's grant outranks this computer's record of having heard it: the grant was revoked here or on another computer. */
+function signInOf(row: AgentAppRow, facts: SignInFacts): AgentAppSignIn | undefined {
+  const signIn = facts.signIns[row.id];
+  return row.id === 'claude-desktop' && facts.claudeChatGrant === 'none' && signIn === 'signed-in' ? 'signed-out' : signIn;
+}
+
+const isSignedIn = (row: AgentAppRow, facts: SignInFacts): boolean => (row.entry === 'current' && signInOf(row, facts) === 'signed-in') || isAccountGranted(row, facts);
+
+export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> & Partial<Pick<AgentAppsState, 'claudeChatGrant' | 'isClaudeChatRevokeFailed'>>): AgentAppView {
   const base = { id: row.id, isBusy: state.busy.includes(row.id) };
   const failure = state.failures[row.id];
-  const signedIn = isSignedIn(row, state.signIns);
-  const signIn = state.signIns[row.id];
+  const signedIn = isSignedIn(row, state);
+  const signIn = signInOf(row, state);
   if (!row.isInstalled) return (row.entry === 'current' || row.entry === 'stale') && row.canRemove !== false ? { ...base, status: 'leftover', action: 'remove' } : { ...base, status: 'not-installed', action: 'get' };
   if (failure === 'foreign' || row.entry === 'foreign') return { ...base, status: 'taken', tone: 'attention', action: 'replace' };
+  if (isAccountGranted(row, state) && state.isClaudeChatRevokeFailed === true) return { ...base, status: 'access-kept', tone: 'attention', action: 'remove' };
+  if (isAccountGranted(row, state)) return { ...base, status: state.reached.includes(row.id) ? 'working' : 'connected', tone: state.arrived.includes(row.id) ? 'live' : 'done', action: 'remove' };
   if (row.entry === 'current' && signIn === 'signed-out') return { ...base, status: 'signed-out', tone: 'attention', ...(row.canSignIn === false ? { action: 'remove' as const } : { action: 'sign-in' as const, secondary: 'remove' as const }) };
   if (row.entry === 'current' && signIn === 'pending') return { ...base, status: 'signing-in', action: 'sign-in-again', secondary: 'remove' };
   if (row.entry === 'current') {
@@ -84,22 +102,22 @@ export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy
   return { ...base, status: 'installed', action: 'connect' };
 }
 
-export function setUpAgentApps(state: Pick<AgentAppsState, 'rows' | 'signIns'>): AgentAppId[] {
-  return state.rows.filter((row) => isSignedIn(row, state.signIns)).map((row) => row.id);
+export function setUpAgentApps(state: Pick<AgentAppsState, 'rows'> & SignInFacts): AgentAppId[] {
+  return state.rows.filter((row) => isSignedIn(row, state)).map((row) => row.id);
 }
 
-export function connectedAgentApps(state: Pick<AgentAppsState, 'rows' | 'signIns' | 'connectedHere'>): AgentAppId[] {
-  const current = setUpAgentApps({ rows: state.rows.filter((row) => row.isInstalled), signIns: state.signIns });
+export function connectedAgentApps(state: Pick<AgentAppsState, 'rows' | 'connectedHere'> & SignInFacts): AgentAppId[] {
+  const current = setUpAgentApps({ ...state, rows: state.rows.filter((row) => row.isInstalled) });
   return [...state.connectedHere.filter((id) => current.includes(id)).reverse(), ...current.filter((id) => !state.connectedHere.includes(id))];
 }
 
 /** An agent app is set up, or some agent has reached Onlook: what lets the agents step continue without a subscription. */
-export function hasAgentApp(state: Pick<AgentAppsState, 'rows' | 'signIns' | 'connectedHere' | 'arrived' | 'hasAnyCalled'>): boolean {
+export function hasAgentApp(state: Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
   return connectedAgentApps(state).length > 0 || state.arrived.length > 0 || state.hasAnyCalled;
 }
 
 /** "Ask your agent" stands in for the first project only with an agent app and no subscription. */
-export function showsAskYourAgent(facts: { isOn: boolean; hasSubscription: boolean } & Pick<AgentAppsState, 'rows' | 'signIns' | 'connectedHere' | 'arrived' | 'hasAnyCalled'>): boolean {
+export function showsAskYourAgent(facts: { isOn: boolean; hasSubscription: boolean } & Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
   return facts.isOn && !facts.hasSubscription && hasAgentApp(facts);
 }
 
@@ -141,6 +159,15 @@ async function checkAgentApp(id: AgentAppId): Promise<void> {
 let changes = 0;
 let lastRefresh = 0;
 const settledAt = new Map<AgentAppId, number>();
+
+function claudeChatGrantOf(access: Pick<AgentAccessState, 'phase' | 'grants'>): AgentAppsState['claudeChatGrant'] {
+  return access.phase !== 'ready' ? 'unknown' : access.grants.some((grant) => agentAppOf(grant.kind) === 'claude-desktop') ? 'granted' : 'none';
+}
+
+export function noteAccountGrants(access: Pick<AgentAccessState, 'phase' | 'grants'>): void {
+  const claudeChatGrant = claudeChatGrantOf(access);
+  if (useAgentAppsStore.getState().claudeChatGrant !== claudeChatGrant) useAgentAppsStore.setState({ claudeChatGrant, ...(claudeChatGrant === 'granted' ? {} : { isClaudeChatRevokeFailed: false }) });
+}
 
 /** A list read before a connect or remove settled keeps that row as the change left it. False when the read failed or a later read answered first. */
 async function listAgentApps(): Promise<boolean> {
@@ -194,15 +221,30 @@ export function notePress(id: AgentAppId, from: 'action' | 'secondary'): void {
   useAgentAppsStore.setState((state) => ({ pressed: from === 'secondary' ? { ...state.pressed, [id]: 'secondary' } : unpressed(state.pressed, id) }));
 }
 
-/** Changes run one at a time, since main keeps no lock around an app's records; a press on another row waits its turn. */
+/** Changes run one at a time, since main keeps no lock around an app's records and the cloud revokes one grant at a time; a press on another row waits its turn. */
+function serially<T>(work: () => Promise<T>): Promise<T> {
+  const turn = line.then(work);
+  line = turn.catch(() => undefined);
+  return turn;
+}
+
 function inTurn<T>(id: AgentAppId, work: () => Promise<T>): Promise<T | undefined> {
   if (useAgentAppsStore.getState().busy.includes(id)) return Promise.resolve(undefined);
   useAgentAppsStore.setState((state) => ({ busy: [...state.busy, id] }));
-  const turn = line.then(work).finally(() => {
+  return serially(work).finally(() => {
     useAgentAppsStore.setState((state) => ({ busy: state.busy.filter((item) => item !== id), pressed: unpressed(state.pressed, id) }));
   });
-  line = turn.catch(() => undefined);
-  return turn;
+}
+
+/** Signs one agent out of the account, on every computer it runs on; true once the cloud has revoked its grant. */
+export async function signOutAgent(clientId: string): Promise<boolean> {
+  if (useAgentAppsStore.getState().signingOut.includes(clientId)) return false;
+  useAgentAppsStore.setState((state) => ({ signingOut: [...state.signingOut, clientId] }));
+  try {
+    return await serially(() => revokeAgentAccess(clientId));
+  } finally {
+    useAgentAppsStore.setState((state) => ({ signingOut: state.signingOut.filter((item) => item !== clientId) }));
+  }
 }
 
 async function act(id: AgentAppId, call: () => Promise<AgentAppResult>): Promise<AgentAppResult> {
@@ -243,8 +285,37 @@ export async function signInAgentApp(id: AgentAppId): Promise<void> {
   await checkAgentApp(id);
 }
 
+async function revokeClaudeChatAccess(): Promise<boolean> {
+  const grants = useAgentAccessStore.getState().grants.filter((grant) => agentAppOf(grant.kind) === 'claude-desktop');
+  for (const grant of grants) {
+    if (!(await revokeAgentAccess(grant.clientId))) return false;
+  }
+  return true;
+}
+
+/** Claude chat's access to the account is revoked before anything here changes, so a failed revoke leaves the row as it was. An account list that can't be read leaves a Claude chat heard here as it was too, since its grant may outlive the remove. */
+async function revokeBeforeRemove(id: AgentAppId): Promise<'revoked' | 'none' | 'failed'> {
+  if (id !== 'claude-desktop') return 'none';
+  if (useAgentAppsStore.getState().claudeChatGrant === 'unknown') await loadAgentAccess();
+  const grant = claudeChatGrantOf(useAgentAccessStore.getState());
+  if (grant === 'unknown' && useAgentAppsStore.getState().signIns['claude-desktop'] === 'signed-in') {
+    reportSetupStep('remove_failed', { id, failure: 'not-kept' });
+    return 'failed';
+  }
+  if (grant !== 'granted') return 'none';
+  useAgentAppsStore.setState({ isClaudeChatRevokeFailed: false });
+  const isRevoked = await revokeClaudeChatAccess();
+  useAgentAppsStore.setState(isRevoked ? { claudeChatGrant: 'none' } : { isClaudeChatRevokeFailed: true });
+  if (!isRevoked) reportSetupStep('remove_failed', { id, failure: 'not-kept' });
+  return isRevoked ? 'revoked' : 'failed';
+}
+
 export async function removeAgentApp(id: AgentAppId): Promise<void> {
-  const result = await inTurn(id, () => act(id, () => studio().agentAppsRemove(id)));
+  const result = await inTurn(id, async () => {
+    const revoke = await revokeBeforeRemove(id);
+    if (revoke === 'failed') return undefined;
+    return act(id, () => studio().agentAppsRemove({ id, ...(revoke === 'revoked' ? { wasRevoked: true as const } : {}) }));
+  });
   if (result === undefined) return;
   if (!result.ok) {
     reportSetupStep('remove_failed', { id, failure: result.failure });
@@ -289,6 +360,7 @@ function noteAgentAppActivity(activity: AgentAppActivity): void {
   const isNew = !useAgentAppsStore.getState().arrived.includes(id);
   useAgentAppsStore.setState((state) => ({ arrived: withLast(state.arrived, id), ...(what === 'called' ? { reached: withLast(state.reached, id) } : {}) }));
   if (isNew) reportSetupStep('connected', { id });
+  if (id === 'claude-desktop' && useAgentAppsStore.getState().claudeChatGrant === 'none') void loadAgentAccess();
   const { rows, signIns } = useAgentAppsStore.getState();
   if (what === 'called' && signIns[id] !== 'signed-in' && rows.some((row) => row.id === id && row.entry === 'current')) void checkAgentApp(id);
 }
@@ -299,17 +371,18 @@ const RECHECK_GAP_MS = 10_000;
 let isRechecking = false;
 let lastRecheckAt = Number.NEGATIVE_INFINITY;
 
-/** Claude chat is left to its first hosted call, which no CLI can see. While a setup surface shows an app that isn't installed, the whole list is read again, so an app installed meanwhile offers Connect. */
+/** Claude chat is left to its first hosted call, which no CLI can see. While a setup surface shows an app that isn't installed, the whole list is read again, so an app installed meanwhile offers Connect, and the account's list is read again while it lacks Claude chat's grant. */
 export async function refreshOnReturn(now = Date.now()): Promise<void> {
   const state = useAgentAppsStore.getState();
   if (!state.isPrimed || isRechecking || now - lastRecheckAt < RECHECK_GAP_MS) return;
   const relists = state.entryPoint !== null && state.rows.some((row) => !row.isInstalled);
-  if (waitingOnSignIn(state).length === 0 && !relists) return;
+  const rereadsGrants = state.entryPoint !== null && state.claudeChatGrant === 'none';
+  if (waitingOnSignIn(state).length === 0 && !relists && !rereadsGrants) return;
   isRechecking = true;
   lastRecheckAt = now;
   try {
     if (relists) await listAgentApps();
-    await Promise.all(waitingOnSignIn(useAgentAppsStore.getState()).map((row) => checkAgentApp(row.id)));
+    await Promise.all([...waitingOnSignIn(useAgentAppsStore.getState()).map((row) => checkAgentApp(row.id)), ...(rereadsGrants ? [loadAgentAccess()] : [])]);
   } finally {
     isRechecking = false;
   }
@@ -326,10 +399,13 @@ function onFocus(): void {
 export function subscribeToAgentApps(): () => void {
   const stop = studio().onAgentAppActivity(noteAgentAppActivity);
   const stopEnded = studio().onAgentAppSignInEnded((id) => void noteSignInEnded(id));
+  noteAccountGrants(useAgentAccessStore.getState());
+  const stopGrants = useAgentAccessStore.subscribe(noteAccountGrants);
   window.addEventListener('focus', onFocus);
   return () => {
     stop();
     stopEnded();
+    stopGrants();
     window.removeEventListener('focus', onFocus);
   };
 }

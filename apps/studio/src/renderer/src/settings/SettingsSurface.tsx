@@ -123,4 +123,3 @@ export function SettingsSurface(): React.JSX.Element {
     </VStack>
   );
 }
-

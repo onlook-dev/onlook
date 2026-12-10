@@ -207,6 +207,7 @@
   "onboarding.agentApps.status.working": "Working",
   "onboarding.agentApps.status.signedOut": "Not signed in to Onlook",
   "onboarding.agentApps.status.failed": "Couldn’t read its settings",
+  "onboarding.agentApps.status.accessKept": "Couldn’t remove its access",
   "onboarding.agentApps.status.taken": "Has another “onlook” server",
   "onboarding.agentApps.status.leftover": "Removes Onlook from its leftover settings",
   "onboarding.agentApps.status.notInstalled": "Works with Onlook MCP once installed",

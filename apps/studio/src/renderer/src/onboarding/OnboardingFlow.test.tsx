@@ -100,7 +100,7 @@ test('after "Ask your agent" was shown, signing in to a subscription still leads
   let drafts = 0;
   let ready = 0;
   const row = { id: 'antigravity' as const, isInstalled: true, entry: 'current' as const };
-  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in' });
+  installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in' });
   useAgentAppsStore.setState({ rows: [row], signIns: { antigravity: 'signed-in' } });
   seedFlags({ outsideAgentSetup: true, cloudMcp: true });
   const view = await renderFirstProject(() => { drafts++; }, () => { ready++; });
@@ -131,7 +131,7 @@ const press = async (view: HTMLElement, testId: string): Promise<void> => {
 
 test('Connect on the agents screen moves onboarding to its agent apps step, and Back returns', async () => {
   const saved: string[] = [];
-  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
+  installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
   seedFlags({ outsideAgentSetup: true, cloudMcp: true });
   const view = await renderAt('agent');
   await press(view, 'agent-apps-open');
@@ -144,7 +144,7 @@ test('Connect on the agents screen moves onboarding to its agent apps step, and 
 
 test('the agent apps step continues to the first project only once an app is connected', async () => {
   const saved: string[] = [];
-  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
+  installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
   seedFlags({ outsideAgentSetup: true, cloudMcp: true });
   const view = await renderAt('agent-apps');
   expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);

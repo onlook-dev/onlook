@@ -651,7 +651,7 @@ function removeRules(host: AgentAppHost, id: AgentAppId, rules: readonly AddedRu
 const isSignedIn = async (host: AgentAppHost, id: AgentAppId): Promise<boolean> => (await checkAgentApp(host, id)) === 'signed-in';
 
 /** Claude's connector is taken out by the person, on the page Remove opens. */
-export async function removeAgentApp(host: AgentAppHost, id: AgentAppId): Promise<AgentAppResult> {
+export async function removeAgentApp(host: AgentAppHost, id: AgentAppId, options: { wasRevoked?: boolean } = {}): Promise<AgentAppResult> {
   const entry = entryFor(host, id);
   if (entry === 'unreadable') return failed(host, id, 'unreadable');
   const record = readRecord(host, id);
@@ -682,7 +682,7 @@ export async function removeAgentApp(host: AgentAppHost, id: AgentAppId): Promis
       case 'claude-desktop':
         clearDesktopBridge(host);
         updateRecord(host, id, dropConnector);
-        if (record.connector !== undefined || entry === 'none') await host.open({ url: CLAUDE_CONNECTORS });
+        if (record.connector !== undefined || entry === 'none' || options.wasRevoked === true) await host.open({ url: CLAUDE_CONNECTORS });
         break;
       case 'antigravity':
         if (!removeAntigravity(host, entry, record.replaced)) return failed(host, id, 'unreadable');
