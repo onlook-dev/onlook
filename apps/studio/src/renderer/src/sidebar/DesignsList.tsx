@@ -220,7 +220,7 @@ export function DesignRow({ id, facts, label, isSelected, isWorking, phase, dept
       width="100%"
       // The row reports the modifier, never the verb: shift gathers into the shared multi-selection (ONL-2043).
       onClick={(event) => {
-        selectFrame(id, event.shiftKey, facts.kind === 'browser' ? { reveal: true } : undefined);
+        selectFrame(id, event.shiftKey, !isRenaming && facts.kind === 'browser' ? { reveal: true } : undefined);
       }}
       // The store refuses non-document ids, so no per-row guard is needed here.
       onDoubleClick={() => {

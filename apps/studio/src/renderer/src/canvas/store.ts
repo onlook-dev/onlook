@@ -297,7 +297,7 @@ export interface CanvasState
   closedSectionIds: CanvasNodeId[];
 
   /** Sequenced: the same link clicked twice is two requests, and an effect keyed on the id alone drops the second (ONL-1995). */
-  flyTo: { id: string; seq: number; reveal?: boolean; panOnly?: true } | null;
+  flyTo: { id: string; seq: number; reveal?: boolean; panOnly?: true; source?: 'designs' } | null;
   /** A fit the canvas owes: what a document opens with, placed at once, and the first object onto an empty page, flown to. A label or a picture the user placed never raises it (ONL-2486). */
   fitRequest: { seq: number; animate?: true } | null;
   /** The opening fit is spent by the first document, whether or not it had anything to fit, so a resync never re-places the camera (ONL-2486). */
@@ -854,7 +854,7 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
         : [id];
       const next = recomposed(composable(state, { selectedNodeIds }), state.nodes);
       if (!gather && options?.reveal && next.nodes.some((node) => node.id === id)) {
-        return { ...next, flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, panOnly: true } };
+        return { ...next, flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, panOnly: true, source: 'designs' } };
       }
       return next;
     });
