@@ -1163,6 +1163,8 @@ export interface TelemetryEventMap {
     client_kind: OutsideAgentClientKind;
     tool: OutsideAgentTool;
     outcome: 'ok' | 'error';
+    /** `cloud`: relayed from Onlook's hosted MCP server (ONL-2765). */
+    via: 'cloud' | 'local';
   };
 
   tab_closed: {

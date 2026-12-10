@@ -254,6 +254,8 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   agentAppsList: async () => ({ rows: AGENT_APP_IDS.map((id) => ({ id, isInstalled: id !== 'antigravity', entry: 'none' as const, ...(id === 'antigravity' ? { blocker: 'not-installed' as const } : {}) })), connectionFile: '~/Library/Application Support/Onlook Studio/mcp.json' }),
   agentAppsConnect: async ({ id }) => ({ ok: true, row: { id, isInstalled: true, entry: 'current' } }),
   agentAppsRemove: async (id) => ({ ok: true, row: { id, isInstalled: true, entry: 'none' } }),
+  agentAppsCheck: async () => 'signed-in',
+  agentAppsSignIn: async (id) => ({ ok: true, row: { id, isInstalled: true, entry: 'current' } }),
   onboardingComplete: async () => {},
 
   updateStatus: async () => IDLE_UPDATE_STATE,

@@ -28,7 +28,7 @@ import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
 import { runCli } from './env/cli.js';
 import { registerIdentityHandlers } from './identity/ipc.js';
-import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged } from './cloud/index.js';
+import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay } from './cloud/index.js';
 import { registerImageHandlers } from './images/index.js';
 import { identity as providerIdentity } from '@onlook/cloud-provider';
 import { capabilities } from './cloud/capabilities.js';
@@ -434,7 +434,7 @@ void app.whenReady().then(() => {
   registerGithubImportHandlers();
   // The handlers the renderer asks at mount register before the window: a later registration races a fast load.
   registerOnboardingHandlers({ onCompleted: () => noteLaunchChecks() });
-  registerAgentAppHandlers();
+  registerAgentAppHandlers(agentRelay);
   registerIdentityHandlers();
   registerOnlookHandlers();
   registerLocationHandlers();
