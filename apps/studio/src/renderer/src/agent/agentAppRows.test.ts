@@ -1,10 +1,11 @@
 import '../testing/dom.js';
 import { afterEach, describe, expect, jest, test } from 'bun:test';
-import type { AgentAppRow, OutsideAgentSetupEntryPoint, RendererTelemetryEvent } from '@studio/events';
+import type { AgentAccessGrant, AgentAppRow, OutsideAgentSetupEntryPoint, RendererTelemetryEvent } from '@studio/events';
 import { t } from '@studio/i18n';
 import { installBridge } from '../testing/bridge.js';
 import { mountHook } from '../testing/mountHook.js';
-import { agentAppList, agentAppRowProps, COPIED_FOR_MS, isServerMissing, otherAgentsPrompt, usePromptRow, useAgentSetupSurface } from './agentAppRows.js';
+import { agentAppList, agentAppRowProps, COPIED_FOR_MS, isServerMissing, otherAgentGrants, otherAgentsPrompt, useOtherAgentRows, usePromptRow, useAgentSetupSurface } from './agentAppRows.js';
+import { hideAgentAccess, useAgentAccessStore } from './agentAccess.js';
 import { agentAppView, connectAgentApp, refreshAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
 
 afterEach(() => {
@@ -138,12 +139,36 @@ describe('the prompt for any other agent', () => {
 describe('where a setup surface reports from', () => {
   test('a surface reports opened from its entry point while it shows, and closed when it goes', async () => {
     const sent: RendererTelemetryEvent[] = [];
-    installBridge({ telemetryEvent: (event) => { sent.push(event); }, agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }) });
+    installBridge({ telemetryEvent: (event) => { sent.push(event); }, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }) });
     const hook = await mountHook((entry: OutsideAgentSetupEntryPoint | null) => useAgentSetupSurface(entry), 'settings' as OutsideAgentSetupEntryPoint | null);
     expect(useAgentAppsStore.getState().entryPoint).toBe('settings');
     await hook.unmount();
     expect(useAgentAppsStore.getState().entryPoint).toBeNull();
     expect(sent.map((event) => event.event === 'outside_agent_setup_step' ? event.properties.step : event.event)).toEqual(['opened', 'closed']);
+  });
+});
+
+describe('other signed-in agents', () => {
+  const grant = (clientId: string, kind: AgentAccessGrant['kind']): AgentAccessGrant => ({ clientId, kind, name: clientId, lastUsedAt: null });
+
+  test('lists every grant no row above accounts for: not Claude chat’s, not an app set up here', () => {
+    const grants = [grant('chat', 'claude-ai'), grant('code', 'claude-code'), grant('codex', 'codex'), grant('cursor', 'other'), grant('gpt', 'chatgpt')];
+    const rows = [app({ entry: 'current' }), app({ id: 'codex' }), app({ id: 'claude-desktop', entry: 'current' })];
+    expect(otherAgentGrants(grants, rows).map((item) => item.clientId)).toEqual(['codex', 'cursor', 'gpt']);
+    expect(otherAgentGrants(grants, [app({ entry: 'stale' })]).map((item) => item.clientId)).toEqual(['codex', 'cursor', 'gpt']);
+  });
+
+  test('a sign-out that failed says so on its row, and the list shows nothing until it has loaded', async () => {
+    useAgentAccessStore.setState({ phase: 'ready', grants: [grant('codex-client', 'codex')], loadedAt: 0, revoking: null, revokeFailed: 'codex-client' });
+    const hook = await mountHook(() => useOtherAgentRows(), undefined);
+    try {
+      expect(hook.current.map((row) => row.status)).toEqual([t('account.agentAccess.revokeFailed')]);
+      await hook.settle(() => { useAgentAccessStore.setState({ phase: 'loading' }); });
+      expect(hook.current).toEqual([]);
+    } finally {
+      await hook.unmount();
+      hideAgentAccess();
+    }
   });
 });
 
@@ -190,6 +215,8 @@ describe('Settings opened over the onboarding step', () => {
     const sent: RendererTelemetryEvent[] = [];
     installBridge({
       telemetryEvent: (event) => { sent.push(event); },
+      onOnlookState: () => () => {},
+      onlookState: () => new Promise(() => {}),
       agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }),
       agentAppsCheck: async () => 'unknown',
       agentAppsConnect: async ({ id }) => ({ ok: true, row: app({ id, entry: 'current' }) }),
@@ -205,6 +232,26 @@ describe('Settings opened over the onboarding step', () => {
     const steps = sent.flatMap((event) => event.event === 'outside_agent_setup_step' ? [`${event.properties.step}:${event.properties.entry_point}`] : []);
     expect(steps).toEqual(['opened:onboarding', 'opened:settings', 'closed:settings', 'client_chosen:onboarding', 'config_written:onboarding', 'closed:onboarding']);
   });
+});
+
+test('Settings closing over the onboarding step keeps the account’s grants the step reads Claude chat from', async () => {
+  const grant: AgentAccessGrant = { clientId: 'chat', kind: 'claude-ai', name: 'Claude', lastUsedAt: null };
+  installBridge({
+    telemetryEvent: () => {},
+    onOnlookState: () => () => {},
+    onlookState: async () => ({ revision: 1, session: 'signed-in', sessionEpoch: 1, connection: 'connected', me: null, profile: null }),
+    agentAccessList: async () => ({ status: 'ok', grants: [grant] }),
+    agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }),
+  });
+  const step = await mountHook(() => useAgentSetupSurface('onboarding'), undefined);
+  const settings = await mountHook(() => useAgentSetupSurface('settings'), undefined);
+  await step.settle(() => new Promise((resolve) => { setTimeout(resolve, 0); }));
+  expect(useAgentAccessStore.getState().grants).toEqual([grant]);
+  await settings.unmount();
+  expect(useAgentAccessStore.getState()).toMatchObject({ phase: 'ready', grants: [grant] });
+  await step.unmount();
+  expect(useAgentAccessStore.getState().phase).toBe('hidden');
+  useAgentAppsStore.setState({ entryPoint: null });
 });
 
 describe('which button a busy row spins on', () => {

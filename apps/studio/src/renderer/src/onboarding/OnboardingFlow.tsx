@@ -23,6 +23,7 @@ import { createOnboardingWalk } from './walk.js';
 import { TryItAside, TryItStep } from './TryItStep.js';
 import { AgentAppsStep } from './AgentAppsStep.js';
 import { refreshAgentApps, showsAskYourAgent, useAgentAppsStore, useAgentSetupOn } from '../agent/agentApps.js';
+import { watchAgentAccess } from '../agent/agentAccess.js';
 import { isConnected } from '../agents/mapping.js';
 import { HARNESSES } from '@studio/onboarding-ui';
 
@@ -64,6 +65,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   useEffect(() => {
     if (isAgentSetupOn) void refreshAgentApps();
   }, [isAgentSetupOn]);
+  useEffect(() => (isAgentSetupOn ? watchAgentAccess() : undefined), [isAgentSetupOn]);
   const hasHarness = useAgentSetupStore((state) => HARNESSES.some((id) => isConnected(state, id)));
   const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: hasHarness, ...state }));
   const blocked = useMachineStore(machineBlocked);

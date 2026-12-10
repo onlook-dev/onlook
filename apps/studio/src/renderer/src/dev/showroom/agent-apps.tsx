@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import type { AgentAppId, AgentAppRow, AgentAppSignIn } from '@studio/events';
+import type { AgentAccessGrant, AgentAppId, AgentAppRow, AgentAppSignIn } from '@studio/events';
 import { studio } from '../../bridge.js';
 import { seedFlags } from '../../flags/store.js';
 import { LoginAside } from '../../login/LoginAside.js';
@@ -12,7 +12,9 @@ type Scene = 'arrive' | 'later' | 'settings';
 
 const HOSTED_URL = 'https://mcp.example.com/mcp';
 
-const SCENES: Record<Scene, { rows: AgentAppRow[]; signIns: Partial<Record<AgentAppId, AgentAppSignIn>> }> = {
+const NOW = Date.now();
+
+const SCENES: Record<Scene, { rows: AgentAppRow[]; signIns: Partial<Record<AgentAppId, AgentAppSignIn>>; grants?: AgentAccessGrant[] }> = {
   arrive: {
     rows: [
       { id: 'claude-code', isInstalled: true, entry: 'none' },
@@ -39,16 +41,23 @@ const SCENES: Record<Scene, { rows: AgentAppRow[]; signIns: Partial<Record<Agent
       { id: 'antigravity', isInstalled: false, entry: 'current', blocker: 'not-installed' },
     ],
     signIns: { 'claude-code': 'signed-in', 'claude-desktop': 'signed-in' },
+    grants: [
+      { clientId: 'claude-ai', kind: 'claude-ai', name: 'Claude', lastUsedAt: NOW - 3_600_000 },
+      { clientId: 'claude-code', kind: 'claude-code', name: 'Claude Code', lastUsedAt: NOW - 600_000 },
+      { clientId: 'codex-elsewhere', kind: 'codex', name: 'Codex', lastUsedAt: NOW - 2 * 3_600_000 - 60_000 },
+    ],
   },
 };
 
 /** The lab's bridge answers for this scene, so the surface's own refresh reads it back instead of the lab's defaults. */
 function answerFor(scene: Scene): void {
-  const { rows, signIns } = SCENES[scene];
+  const { rows, signIns, grants = [] } = SCENES[scene];
   seedFlags({ outsideAgentSetup: true, cloudMcp: true });
   Object.assign(studio(), {
     agentAppsList: async () => ({ rows, connectionFile: 'mcp.json', hostedUrl: HOSTED_URL }),
     agentAppsCheck: async (id: AgentAppId) => signIns[id] ?? 'unknown',
+    agentAccessList: async () => ({ status: 'ok' as const, grants }),
+    onlookState: async () => ({ revision: 1, session: 'signed-in' as const, connection: 'connected' as const, me: { user: { id: 'user-example', subject: 'subject-example', email: 'designer@example.com', createdAt: 0 }, orgId: 'org_example', role: 'designer' as const }, profile: { name: 'Alex Designer', email: 'designer@example.com', picture: null } }),
   });
 }
 

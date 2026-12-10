@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
-import type { AgentAppId, AgentAppRow, OutsideAgentSetupEntryPoint } from '@studio/events';
+import type { AgentAccessGrant, AgentAccessKind, AgentAppId, AgentAppRow, OutsideAgentSetupEntryPoint } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import type { AgentAppPromptRowProps, AgentAppRowProps } from '@studio/onboarding-ui';
-import { AntigravityMarkIcon, CircleCheckIcon, ClaudeMarkIcon, CopyIcon, OpenAiMarkIcon, OpenExternalIcon, OtherAgentAppsIcon } from '../icons/glyphs.js';
+import { AiProvidersIcon, AntigravityMarkIcon, CircleCheckIcon, ClaudeMarkIcon, CopyIcon, OpenAiMarkIcon, OpenExternalIcon, OtherAgentAppsIcon } from '../icons/glyphs.js';
 import { openAccountLink } from '../agents/accountLinks.js';
 import {
   agentAppView,
@@ -13,6 +13,7 @@ import {
   removeAgentApp,
   reportSetupStep,
   signInAgentApp,
+  signOutAgent,
   subscribeToAgentApps,
   useAgentAppsStore,
   type AgentAppAction,
@@ -20,6 +21,7 @@ import {
   type AgentAppView,
   type AgentAppsState,
 } from './agentApps.js';
+import { agentAppOf, lastUsedText, useAgentAccessStore, watchAgentAccess } from './agentAccess.js';
 
 const MARK: Record<AgentAppId, IconType> = {
   'claude-code': ClaudeMarkIcon,
@@ -51,6 +53,7 @@ const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'no-server'>, StringK
   stale: 'onboarding.agentApps.status.stale',
   'not-installed': 'onboarding.agentApps.status.notInstalled',
   leftover: 'onboarding.agentApps.status.leftover',
+  'access-kept': 'onboarding.agentApps.status.accessKept',
   failed: 'onboarding.agentApps.status.failed',
   taken: 'onboarding.agentApps.status.taken',
 };
@@ -211,8 +214,51 @@ export function useAgentAppRows(): AgentAppRowProps[] {
   const reached = useAgentAppsStore((state) => state.reached);
   const arrived = useAgentAppsStore((state) => state.arrived);
   const signIns = useAgentAppsStore((state) => state.signIns);
+  const claudeChatGrant = useAgentAppsStore((state) => state.claudeChatGrant);
+  const isClaudeChatRevokeFailed = useAgentAppsStore((state) => state.isClaudeChatRevokeFailed);
   const hostedUrl = useAgentAppsStore((state) => state.hostedUrl);
-  return agentAppList(rows, { busy, pressed, failures, signIns, reached, arrived, hostedUrl });
+  return agentAppList(rows, { busy, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, hostedUrl });
+}
+
+/** Grants no row above accounts for: Claude chat's is its connector's, and an app set up here is taken to hold its own. */
+export function otherAgentGrants(grants: readonly AgentAccessGrant[], rows: readonly Pick<AgentAppRow, 'id' | 'entry'>[]): AgentAccessGrant[] {
+  const setUpHere = rows.filter((row) => row.entry === 'current' || row.entry === 'stale').map((row) => row.id);
+  return grants.filter((grant) => {
+    if (grant.kind === 'claude-ai') return false;
+    const app = agentAppOf(grant.kind);
+    return app === undefined || !setUpHere.includes(app);
+  });
+}
+
+const KIND_MARK: Partial<Record<AgentAccessKind, IconType>> = { 'claude-code': ClaudeMarkIcon, codex: OpenAiMarkIcon, chatgpt: OpenAiMarkIcon, antigravity: AntigravityMarkIcon };
+
+export function useOtherAgentRows(): AgentAppRowProps[] {
+  const phase = useAgentAccessStore((state) => state.phase);
+  const grants = useAgentAccessStore((state) => state.grants);
+  const loadedAt = useAgentAccessStore((state) => state.loadedAt);
+  const revoking = useAgentAccessStore((state) => state.revoking);
+  const revokeFailed = useAgentAccessStore((state) => state.revokeFailed);
+  const rows = useAgentAppsStore((state) => state.rows);
+  const signingOut = useAgentAppsStore((state) => state.signingOut);
+  if (phase !== 'ready') return [];
+  return otherAgentGrants(grants, rows).map((grant) => {
+    const app = agentAppOf(grant.kind);
+    const lastUsed = lastUsedText(grant.lastUsedAt, loadedAt);
+    return {
+      id: `grant-${grant.clientId}`,
+      name: app === undefined ? grant.name : agentAppName(app),
+      glyph: <Icon icon={KIND_MARK[grant.kind] ?? AiProvidersIcon} size="md" color="inherit" />,
+      status:
+        revokeFailed === grant.clientId
+          ? t('account.agentAccess.revokeFailed')
+          : app === undefined
+            ? t(lastUsed.key, lastUsed.params)
+            : t('account.agentAccess.notConnectedHere', { lastUsed: t(lastUsed.key, lastUsed.params) }),
+      isBusy: revoking === grant.clientId || signingOut.includes(grant.clientId),
+      busyStatus: t('account.agentAccess.busy.signingOut'),
+      action: { label: t('account.agentAccess.revoke'), onPress: () => void signOutAgent(grant.clientId) },
+    };
+  });
 }
 
 export function otherAgentsPrompt(where: { hostedUrl: string | undefined; connectionFile: string | undefined }): string {
@@ -294,4 +340,6 @@ export function useAgentSetupSurface(entryPoint: OutsideAgentSetupEntryPoint | n
     if (entryPoint === null) return undefined;
     return enterAgentSetup(entryPoint);
   }, [entryPoint]);
+  const isShowing = entryPoint !== null;
+  useEffect(() => (isShowing ? watchAgentAccess() : undefined), [isShowing]);
 }

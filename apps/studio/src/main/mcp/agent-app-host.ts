@@ -223,10 +223,11 @@ export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUr
     if (!isAgentAppId(id)) throw new Error('unknown agent app');
     return checkAgentApp(await agentAppHost(), id);
   });
-  handle(IPC_INVOKE.agentAppsRemove, async (_event, id) => {
+  handle(IPC_INVOKE.agentAppsRemove, async (_event, request) => {
+    const { id } = request;
     if (!isAgentAppId(id)) throw new Error('unknown agent app');
     if (id === 'claude-desktop') isConnectorHeard = false;
-    const result = await removeAgentApp(await agentAppHost(), id);
+    const result = await removeAgentApp(await agentAppHost(), id, { wasRevoked: request.wasRevoked === true });
     logger.info('agent app remove', { app: id, ok: result.ok, ...(result.ok ? {} : { failure: result.failure }) });
     return result;
   });

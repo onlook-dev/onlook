@@ -1,14 +1,16 @@
 import '../testing/dom.js';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { AgentAppResult, AgentAppRow, AgentAppsSnapshot, SettingsState } from '@studio/events';
-import { installBridge } from '../testing/bridge.js';
+import type { AgentAppResult, AgentAppRow, AgentAppsSnapshot, OnlookState, SettingsState } from '@studio/events';
+import { deferred, installBridge } from '../testing/bridge.js';
 import { resetSettingsPrimeForTests, useSettingsStore } from '../settings/store.js';
-import { agentAppView, connectAgentApp, connectedAgentApps, noteSignInEnded, refreshAgentApps, refreshOnReturn, removeAgentApp, showsAskYourAgent, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
+import { agentAppView, signOutAgent, connectAgentApp, connectedAgentApps, noteAccountGrants, noteSignInEnded, refreshAgentApps, refreshOnReturn, removeAgentApp, setUpAgentApps, showsAskYourAgent, subscribeToAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
+import { hideAgentAccess, loadAgentAccess, useAgentAccessStore, watchAgentAccess } from './agentAccess.js';
 
 const QUIET: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> = { busy: [], failures: {}, signIns: {}, reached: [], arrived: [] };
 const SIGNED_IN: AgentAppsState['signIns'] = { 'claude-code': 'signed-in', codex: 'signed-in', antigravity: 'signed-in' };
 const settle = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
 const row = (over: Partial<AgentAppRow> = {}): AgentAppRow => ({ id: 'claude-code', isInstalled: true, entry: 'none', ...over });
+const onlook = (over: Partial<OnlookState>): OnlookState => ({ revision: 1, session: 'signed-in', connection: 'connected', me: null, profile: null, ...over });
 
 describe('what a row offers', () => {
   test('an installed app not set up offers Connect, and one not installed offers Get', () => {
@@ -171,6 +173,22 @@ describe('the rows the dialog shows', () => {
     await third;
   });
 
+  test('coming back to Onlook while a setup surface shows rereads the account’s grants while the loaded list has none for Claude chat', async () => {
+    let lists = 0;
+    installBridge({ telemetryEvent: () => {}, agentAccessList: async () => { lists += 1; return { status: 'ok', grants: [] }; } });
+    useAgentAppsStore.setState({ isPrimed: true, entryPoint: null, rows: [row({ id: 'claude-desktop', entry: 'current' })], signIns: { 'claude-desktop': 'signed-in' }, claudeChatGrant: 'none' });
+    await refreshOnReturn(2_900_000);
+    expect(lists).toBe(0);
+    useAgentAppsStore.setState({ entryPoint: 'settings' });
+    await refreshOnReturn(3_000_000);
+    expect(lists).toBe(1);
+    useAgentAppsStore.setState({ claudeChatGrant: 'granted' });
+    await refreshOnReturn(3_100_000);
+    expect(lists).toBe(1);
+    useAgentAppsStore.setState({ claudeChatGrant: 'unknown', rows: [], signIns: {} });
+    hideAgentAccess();
+  });
+
   test('a sign-in that ended asks that app again, and asks nothing for an app with no current entry', async () => {
     const asked: string[] = [];
     installBridge({ telemetryEvent: () => {}, agentAppsCheck: async (id) => { asked.push(id); return 'signed-in'; } });
@@ -250,6 +268,213 @@ describe('the Projects screen card', () => {
   });
 });
 
+describe('Claude chat signed in through the account', () => {
+  const claudeAi = { clientId: 'https://claude.ai/oauth/client', kind: 'claude-ai' as const, name: 'Claude', lastUsedAt: null };
+  const chat = (over: Partial<AgentAppRow> = {}): AgentAppRow => row({ id: 'claude-desktop', ...over });
+
+  afterEach(() => {
+    useAgentAppsStore.setState({ claudeChatGrant: 'unknown', rows: [] });
+    useAgentAccessStore.setState({ phase: 'hidden', grants: [] });
+  });
+
+  test('a grant reads Connected with Remove, whatever this computer recorded', () => {
+    for (const entry of ['none', 'current', 'stale'] as const) {
+      expect(agentAppView(chat({ entry }), { ...QUIET, signIns: { 'claude-desktop': 'signed-out' }, claudeChatGrant: 'granted' })).toEqual({ id: 'claude-desktop', status: 'connected', tone: 'done', action: 'remove', isBusy: false });
+    }
+    expect(setUpAgentApps({ rows: [chat()], signIns: {}, claudeChatGrant: 'granted' })).toEqual(['claude-desktop']);
+  });
+
+  test('a grant speaks only for Claude chat, never for an app set up on this computer', () => {
+    expect(agentAppView(row(), { ...QUIET, claudeChatGrant: 'granted' })).toMatchObject({ status: 'installed', action: 'connect' });
+    noteAccountGrants({ phase: 'ready', grants: [{ ...claudeAi, kind: 'claude-code' }, { ...claudeAi, kind: 'codex' }] });
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('none');
+    noteAccountGrants({ phase: 'ready', grants: [claudeAi] });
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('granted');
+  });
+
+  test('once the account’s list has loaded without Claude chat’s grant, this computer having heard it no longer reads Connected', () => {
+    const heard = { ...QUIET, signIns: { 'claude-desktop': 'signed-in' as const } };
+    expect(agentAppView(chat({ entry: 'current' }), { ...heard, claudeChatGrant: 'unknown' })).toMatchObject({ status: 'connected', tone: 'done' });
+    expect(agentAppView(chat({ entry: 'current' }), { ...heard, claudeChatGrant: 'none' })).toMatchObject({ status: 'signed-out', action: 'sign-in', secondary: 'remove' });
+    expect(setUpAgentApps({ rows: [chat({ entry: 'current' })], ...heard, claudeChatGrant: 'none' })).toEqual([]);
+    noteAccountGrants({ phase: 'loading', grants: [] });
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('unknown');
+  });
+
+  test('Claude chat reaching Onlook rereads the account’s grants until one is there', async () => {
+    let lists = 0;
+    let activity: (event: { id: 'claude-desktop'; what: 'called' }) => void = () => {};
+    installBridge({
+      telemetryEvent: () => {},
+      agentAccessList: async () => { lists += 1; return { status: 'ok', grants: lists === 1 ? [] : [claudeAi] }; },
+      onAgentAppActivity: (listener) => { activity = listener; return () => {}; },
+      onAgentAppSignInEnded: () => () => {},
+    });
+    const stop = subscribeToAgentApps();
+    activity({ id: 'claude-desktop', what: 'called' });
+    await settle();
+    expect(lists).toBe(0);
+    await loadAgentAccess();
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('none');
+    activity({ id: 'claude-desktop', what: 'called' });
+    await settle();
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('granted');
+    activity({ id: 'claude-desktop', what: 'called' });
+    await settle();
+    expect(lists).toBe(2);
+    stop();
+  });
+
+  test('only a watch reads the account’s grants, and signing out of Onlook clears Claude chat’s', async () => {
+    let lists = 0;
+    let account: (state: OnlookState) => void = () => {};
+    installBridge({
+      telemetryEvent: () => {},
+      agentAppsList: async () => ({ rows: [chat({ entry: 'current' })], connectionFile: 'mcp.json' }),
+      agentAppsCheck: async () => 'signed-in',
+      agentAccessList: async () => {
+        lists += 1;
+        return { status: 'ok', grants: [claudeAi] };
+      },
+      onAgentAppActivity: () => () => {},
+      onAgentAppSignInEnded: () => () => {},
+      onOnlookState: (listener) => { account = listener; return () => {}; },
+      onlookState: async () => onlook({ revision: 1, session: 'signed-in' }),
+    });
+    const stop = subscribeToAgentApps();
+    await refreshAgentApps();
+    for (const at of [4_000_000, 4_100_000, 4_200_000]) await refreshOnReturn(at);
+    await settle();
+    expect(lists).toBe(0);
+    const unwatch = watchAgentAccess();
+    await settle();
+    expect(lists).toBe(1);
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('granted');
+    account(onlook({ revision: 2, session: 'signed-out' }));
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('unknown');
+    unwatch();
+    stop();
+  });
+});
+
+describe('removing Claude chat signed in through the account', () => {
+  const claudeAi = { clientId: 'https://claude.ai/oauth/client', kind: 'claude-ai' as const, name: 'Claude', lastUsedAt: null };
+  const codexGrant = { clientId: 'https://chatgpt.com/oauth/codex/client.json', kind: 'codex' as const, name: 'Codex', lastUsedAt: null };
+  const chat = row({ id: 'claude-desktop' });
+  const removed: AgentAppResult = { ok: true, row: chat };
+  const shown = (): ReturnType<typeof agentAppView> => agentAppView(chat, useAgentAppsStore.getState());
+
+  afterEach(() => {
+    useAgentAppsStore.setState({ rows: [], busy: [], failures: {}, signIns: {}, claudeChatGrant: 'unknown', isClaudeChatRevokeFailed: false, entryPoint: null });
+    useAgentAccessStore.setState({ phase: 'hidden', grants: [], revoking: null, revokeFailed: null });
+  });
+
+  function granted(): void {
+    useAgentAppsStore.setState({ rows: [chat], claudeChatGrant: 'granted' });
+    useAgentAccessStore.setState({ phase: 'ready', grants: [codexGrant, claudeAi] });
+  }
+
+  test('revokes Claude’s grant first, then removes here, and the row no longer reads connected', async () => {
+    const order: string[] = [];
+    installBridge({
+      telemetryEvent: () => {},
+      agentAccessRevoke: async (clientId) => {
+        order.push(`revoke ${String(clientId)}`);
+      },
+      agentAppsRemove: async (request) => {
+        order.push(`remove ${request.id}${request.wasRevoked === true ? ' after revoke' : ''}`);
+        return removed;
+      },
+    });
+    granted();
+    await removeAgentApp('claude-desktop');
+    expect(order).toEqual([`revoke ${claudeAi.clientId}`, 'remove claude-desktop after revoke']);
+    expect(useAgentAccessStore.getState().grants).toEqual([codexGrant]);
+    expect(shown()).toMatchObject({ status: 'installed', action: 'connect' });
+  });
+
+  test('a remove before the account’s list is read reads it first, and one that can’t be read leaves a Claude chat heard here as it was', async () => {
+    const order: string[] = [];
+    let isListDown = true;
+    installBridge({
+      telemetryEvent: () => {},
+      agentAccessList: async () => {
+        if (isListDown) throw new Error('offline');
+        return { status: 'ok', grants: [claudeAi] };
+      },
+      agentAccessRevoke: async (clientId) => {
+        order.push(`revoke ${String(clientId)}`);
+      },
+      agentAppsRemove: async (request) => {
+        order.push(`remove ${request.id}${request.wasRevoked === true ? ' after revoke' : ''}`);
+        return removed;
+      },
+    });
+    hideAgentAccess();
+    const heard = row({ id: 'claude-desktop', entry: 'current' });
+    useAgentAppsStore.setState({ rows: [heard], signIns: { 'claude-desktop': 'signed-in' } });
+    await removeAgentApp('claude-desktop');
+    expect(order).toEqual([]);
+    expect(agentAppView(heard, useAgentAppsStore.getState())).toMatchObject({ status: 'connected', action: 'remove' });
+    isListDown = false;
+    await removeAgentApp('claude-desktop');
+    expect(order).toEqual([`revoke ${claudeAi.clientId}`, 'remove claude-desktop after revoke']);
+  });
+
+  test('a revoke that fails removes nothing here, says so, and keeps Remove', async () => {
+    const order: string[] = [];
+    installBridge({
+      telemetryEvent: () => {},
+      agentAccessRevoke: async () => {
+        throw new Error('offline');
+      },
+      agentAppsRemove: async (request) => {
+        order.push(`remove ${request.id}`);
+        return removed;
+      },
+    });
+    granted();
+    await removeAgentApp('claude-desktop');
+    expect(order).toEqual([]);
+    expect(shown()).toEqual({ id: 'claude-desktop', status: 'access-kept', tone: 'attention', action: 'remove', isBusy: false });
+  });
+
+  test('a revoke the cloud finishes after the last surface closed still removes Claude chat here', async () => {
+    const answer = deferred<void>();
+    const removes: string[] = [];
+    installBridge({
+      telemetryEvent: () => {},
+      agentAccessRevoke: () => answer.promise,
+      agentAppsRemove: async (request) => {
+        removes.push(`${request.id}${request.wasRevoked === true ? ' after revoke' : ''}`);
+        return removed;
+      },
+    });
+    granted();
+    const removing = removeAgentApp('claude-desktop');
+    await settle();
+    hideAgentAccess();
+    answer.settle();
+    await removing;
+    expect(removes).toEqual(['claude-desktop after revoke']);
+    expect(useAgentAppsStore.getState().isClaudeChatRevokeFailed).toBe(false);
+  });
+
+  test('a revoke that succeeds and a remove here that fails leave Claude chat reading not connected', async () => {
+    installBridge({
+      telemetryEvent: () => {},
+      agentAccessRevoke: async () => {},
+      agentAppsRemove: async () => { throw new Error('ipc'); },
+      agentAppsCheck: async () => 'signed-in',
+    });
+    granted();
+    const left = { ...chat, entry: 'current' as const };
+    useAgentAppsStore.setState({ rows: [left], signIns: { 'claude-desktop': 'signed-in' } });
+    await removeAgentApp('claude-desktop');
+    expect(agentAppView(left, useAgentAppsStore.getState())).toMatchObject({ status: 'signed-out' });
+  });
+});
+
 describe('changes on more than one row', () => {
   afterEach(() => {
     useAgentAppsStore.setState({ rows: [], busy: [], failures: {}, connectedHere: [], entryPoint: null });
@@ -299,5 +524,38 @@ describe('changes on more than one row', () => {
     await Promise.all([connectAgentApp('codex'), connectAgentApp('claude-code')]);
     expect(useAgentAppsStore.getState().rows.find((item) => item.id === 'claude-code')?.entry).toBe('current');
     expect(useAgentAppsStore.getState().busy).toEqual([]);
+  });
+});
+
+describe('signing an agent out of the account', () => {
+  afterEach(() => {
+    useAgentAppsStore.setState({ rows: [], busy: [], signingOut: [], failures: {}, connectedHere: [], entryPoint: null });
+    useAgentAccessStore.setState({ grants: [], revoking: null, revokeFailed: null });
+  });
+
+  test('a Sign out pressed while an app is changing waits its turn, and a second press on it adds nothing', async () => {
+    const calls: string[] = [];
+    let finishConnect: () => void = () => {};
+    installBridge({
+      telemetryEvent: () => {},
+      agentAppsCheck: async () => 'signed-out',
+      agentAppsConnect: async ({ id }) => {
+        calls.push('connect');
+        await new Promise<void>((resolve) => { finishConnect = resolve; });
+        return { ok: true, row: row({ id, entry: 'current' }) };
+      },
+      agentAccessRevoke: async (clientId) => { calls.push(`revoke ${clientId}`); },
+    });
+    const connect = connectAgentApp('codex');
+    const signOut = signOutAgent('codex-elsewhere');
+    expect(await signOutAgent('codex-elsewhere')).toBe(false);
+    await settle();
+    expect(useAgentAppsStore.getState().signingOut).toEqual(['codex-elsewhere']);
+    expect(calls).toEqual(['connect']);
+    finishConnect();
+    await connect;
+    expect(await signOut).toBe(true);
+    expect(calls).toEqual(['connect', 'revoke codex-elsewhere']);
+    expect(useAgentAppsStore.getState().signingOut).toEqual([]);
   });
 });

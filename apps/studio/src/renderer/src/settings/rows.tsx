@@ -424,4 +424,3 @@ const READINESS_SEAT = {
   width: 'var(--studio-settings-readiness-width)',
   textAlign: 'right',
 } as const;
-
