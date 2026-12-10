@@ -2,6 +2,7 @@ import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSyn
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
+import { macFor } from './clients.js';
 import { isWindowsDeviceName } from '../workspace/naming.js';
 
 export const FILE_LIMIT_BYTES = 1_000_000;
@@ -60,7 +61,7 @@ function checkRelative(asked: string, file: boolean): Checked {
   return { ok: true, relative: parts.join('/') };
 }
 
-export function checkFirstPage(files: Readonly<Record<string, string>>): { ok: true; files: Record<string, string> } | { ok: false; reason: string } {
+export function checkFirstPage(files: Readonly<Record<string, string>>, mac = macFor('local')): { ok: true; files: Record<string, string> } | { ok: false; reason: string } {
   const names = Object.keys(files);
   if (names.length === 0 || names.length > FIRST_PAGE_FILE_LIMIT) {
     return { ok: false, reason: `files holds ${String(names.length)} files; a first page takes 1 to ${String(FIRST_PAGE_FILE_LIMIT)}.` };
@@ -74,7 +75,7 @@ export function checkFirstPage(files: Readonly<Record<string, string>>): { ok: t
     if (!checked.ok) return checked;
     const key = checked.relative.toLowerCase();
     const earlier = seen.get(key);
-    if (earlier !== undefined) return { ok: false, reason: `${earlier} and ${name} name the same file on this Mac; give each file once.` };
+    if (earlier !== undefined) return { ok: false, reason: `${earlier} and ${name} name the same file on ${mac}; give each file once.` };
     seen.set(key, name);
     checkedFiles[checked.relative] = files[name]!;
   }
