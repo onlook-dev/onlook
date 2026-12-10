@@ -101,6 +101,10 @@ export type ChatGptTileStateId = 'idle' | ChatGptSetupStateId;
 export const CLAUDE_TILE_STATES = ['idle', ...CLAUDE_SETUP_STATES] as const satisfies readonly ClaudeTileStateId[];
 export const CHATGPT_TILE_STATES = ['idle', ...CHATGPT_SETUP_STATES] as const satisfies readonly ChatGptTileStateId[];
 
+/** An OpenAI-compatible provider has no sign-in flow: it is configured or it is not. */
+export type OpenAiTileStateId = 'idle' | 'connected';
+export const OPENAI_TILE_STATES = ['idle', 'connected'] as const satisfies readonly OpenAiTileStateId[];
+
 export type ComingSoonId = 'opencode' | 'other';
 export const COMING_SOON = ['opencode', 'other'] as const satisfies readonly ComingSoonId[];
 
@@ -108,6 +112,7 @@ export type HarnessTileState =
   | { kind: 'harness'; harness: 'claude'; state: ClaudeTileStateId }
   | { kind: 'harness'; harness: 'codex'; state: Exclude<ChatGptTileStateId, 'downloading'> }
   | { kind: 'harness'; harness: 'codex'; state: 'downloading'; percent: number }
+  | { kind: 'harness'; harness: 'openai'; state: OpenAiTileStateId }
   | { kind: 'coming-soon'; id: ComingSoonId };
 
 export type TileMark = 'attention' | 'connected';

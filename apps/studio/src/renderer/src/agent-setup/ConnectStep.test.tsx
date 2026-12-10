@@ -54,3 +54,48 @@ test('a preferred agent is saved to Settings and passed to the next onboarding s
   await act(async () => { container!.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')!.click(); });
   expect(completed).toEqual(['codex', 'codex']);
 });
+test('an OpenAI-compatible provider on its own is a connected default the step can continue with', async () => {
+  const completed: Array<HarnessId | undefined> = [];
+  installBridge({
+    openAiProvider: async () => ({ baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-5.1', models: [], hasApiKey: true }),
+    settingsSetHarness: async ({ harness }) => ({ harness }),
+    chromeSlots: () => {},
+  });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  await act(async () => {
+    root = createRoot(container!);
+    root.render(<ConnectStep entryPoint="onboarding" aside={<div />} onContinue={(harness) => { completed.push(harness); }} />);
+  });
+  // Readiness arrives from main after the first paint.
+  await act(async () => {});
+  const openai = container.querySelector<HTMLElement>('[data-testid="onboarding-tile-openai"]')!;
+  expect(openai.textContent).toContain('Connected');
+  expect(openai.textContent).toContain('Default');
+  await act(async () => { container!.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')!.click(); });
+  expect(completed).toEqual(['openai']);
+});
+
+test('the provider can be made the default once another agent is connected', async () => {
+  const saved: HarnessId[] = [];
+  installBridge({
+    openAiProvider: async () => ({ baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-5.1', models: [], hasApiKey: true }),
+    settingsSetHarness: async ({ harness }) => { saved.push(harness); return { harness }; },
+    chromeSlots: () => {},
+  });
+  seedAgentSetupForShowroom({
+    claude: { status: 'signed-in', command: CLAUDE_LOGIN_COMMAND, email: 'designer@onlook.test' },
+    touched: { claude: true, codex: false, openai: false },
+  });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  await act(async () => {
+    root = createRoot(container!);
+    root.render(<ConnectStep entryPoint="onboarding" aside={<div />} onContinue={() => undefined} />);
+  });
+  await act(async () => {});
+  const openai = container.querySelector<HTMLElement>('[data-testid="onboarding-tile-openai"]')!;
+  await act(async () => { openai.querySelector<HTMLButtonElement>('[data-make-preferred]')!.click(); });
+  expect(saved).toEqual(['openai']);
+  expect(openai.querySelector('[data-preferred-star]')?.getAttribute('aria-pressed')).toBe('true');
+});

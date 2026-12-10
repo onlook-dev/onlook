@@ -210,6 +210,7 @@ const CONNECT_FACTS: Record<'none' | 'both', ConnectFacts> = {
     codex: { status: 'idle' },
     codexSignInAttempted: false,
     touched: { claude: false, codex: false, openai: false },
+    openai: false,
   },
   both: {
     claude: { status: 'signed-in', email: FIXTURE_EMAIL, plan: 'max', command: CLAUDE_LOGIN_COMMAND },
@@ -217,11 +218,12 @@ const CONNECT_FACTS: Record<'none' | 'both', ConnectFacts> = {
     codex: { status: 'ready', email: FIXTURE_EMAIL, plan: 'plus' },
     codexSignInAttempted: false,
     touched: { claude: true, codex: true, openai: true },
+    openai: true,
   },
 };
 
 function ConnectScreen({ facts }: { facts: ConnectFacts }): React.JSX.Element {
-  const isConnected = facts.touched.claude || facts.touched.codex;
+  const isConnected = facts.openai || facts.touched.claude || facts.touched.codex;
   return <ConnectStepView facts={facts} isContinueEnabled={isConnected} onTap={noop} onContinue={noop} />;
 }
 

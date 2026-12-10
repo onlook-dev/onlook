@@ -373,6 +373,11 @@ export function codexTileState(facts: Pick<SetupFacts, 'codex' | 'codexSignInAtt
   return { kind: 'harness', harness: 'codex', state: id };
 }
 
+/** Configured is the whole state: there is no sign-in to detect behind an OpenAI-compatible provider. */
+export function openAiTileState(configured: boolean): HarnessTileState {
+  return { kind: 'harness', harness: 'openai', state: configured ? 'connected' : 'idle' };
+}
+
 export function claudeMark(facts: Pick<SetupFacts, 'claude' | 'claudeSettled' | 'touched'>): TileMark | undefined {
   return markFor(claudeTileState(facts));
 }

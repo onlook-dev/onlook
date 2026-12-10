@@ -9,7 +9,7 @@ export function onboardingUiStrings(): OnboardingUiStrings {
     chooseBrowser: t('onboarding.browser.choose'),
     runtimeMissingTitle: t('chat.connection.missing.title'),
     runtimeMissingBody: t('chat.connection.missing.body'),
-    harnessName: { claude: t('onboarding.agents.claude'), codex: t('onboarding.agents.chatgpt'), openai: t('onboarding.agents.other') },
+    harnessName: { claude: t('onboarding.agents.claude'), codex: t('onboarding.agents.chatgpt'), openai: t('settings.openai.title') },
     setUp: {
       claude: t('onboarding.agents.claude.setUp'),
       codex: t('onboarding.agents.chatgpt.setUp'),

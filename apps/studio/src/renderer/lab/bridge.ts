@@ -374,7 +374,10 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   settingsDismissConnectorsNotice: async () => ({ connectorsNoticeDismissed: true }),
   settingsMarkTourSeen: async () => ({ tourSeen: true }),
   settingsResetTips: async () => ({}),
-  openAiProvider: async () => ({ baseUrl: '', model: '', models: [], hasApiKey: false }),
+  // `?openai` draws the provider already connected, so the agent step's default can be seen.
+  openAiProvider: async () => (new URLSearchParams(window.location.search).has('openai')
+    ? { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-5.1', models: [], hasApiKey: true }
+    : { baseUrl: '', model: '', models: [], hasApiKey: false }),
   openAiProviderSave: async () => ({ baseUrl: '', model: '', models: [], hasApiKey: false }),
   openAiProviderValidate: async () => ({ ok: false, code: 'not_configured', message: 'not configured' }),
   openAiProviderClear: async () => ({ baseUrl: '', model: '', models: [], hasApiKey: false }),

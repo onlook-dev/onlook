@@ -81,7 +81,8 @@ const ROW_HOVER_RULES = '[data-tile="provider"] button:not([aria-pressed]):hover
 
 function HarnessRow({ tile, strings, glyphs, onSelect, testId, hasDivider = false, isPreferred, onMakePreferred }: Omit<HarnessTileProps, 'layout'>): React.JSX.Element {
   const [isRowActive, setRowActive] = useState(false);
-  const rowStyle = { width: '100%', height: ROW_HEIGHT, paddingInline: 20, position: 'relative' } as const;
+  // A minimum, not a fixed height: a title that wraps in a narrow pane must push the row taller, never spill over the divider.
+  const rowStyle = { width: '100%', minHeight: ROW_HEIGHT, paddingInline: 20, position: 'relative' } as const;
   const divider = hasDivider ? <span aria-hidden="true" style={{ position: 'absolute', top: 0, left: 20, right: 20, borderTop: '0.5px solid var(--color-border)' }} /> : null;
   if (tile.kind === 'coming-soon') {
     return (
@@ -99,7 +100,7 @@ function HarnessRow({ tile, strings, glyphs, onSelect, testId, hasDivider = fals
   // Waiting for a pasted code is the person's move, not ours: no spinner.
   const busy = tile.state !== 'idle' && tile.state !== 'paste-code' && isBusy(tile.state);
   const action = isIdle || !mark
-    ? { label: strings.action['sign-in'], variant: 'primary' as const }
+    ? { label: tile.harness === 'openai' ? strings.setUp.openai : strings.action['sign-in'], variant: 'primary' as const }
     : mark === 'connected'
       ? { label: strings.manage, variant: 'secondary' as const }
       : { label: strings.action['try-again'], variant: 'primary' as const };
@@ -109,7 +110,7 @@ function HarnessRow({ tile, strings, glyphs, onSelect, testId, hasDivider = fals
       <style href="harness-row-hover" precedence="medium">{ROW_HOVER_RULES}</style>
       <Well>{glyphs[tile.harness]}</Well>
       <VStack gap={0} align="start" style={{ flex: 1, minWidth: 0 }}>
-        <Text type="large" weight="medium" color="primary">{strings.subscription[tile.harness]}</Text>
+        <Text type="large" weight="medium" color="primary">{tile.harness === 'openai' ? strings.harnessName.openai : strings.subscription[tile.harness]}</Text>
         {isIdle ? null : busy ? (
           <ShimmerText isActive type="supporting" hasGlow={false}>{line}</ShimmerText>
         ) : (
@@ -243,6 +244,7 @@ export function HarnessTile({ tile, strings, glyphs, onSelect, testId, layout = 
 
 function lineFor(tile: Extract<HarnessTileState, { kind: 'harness' }>, strings: OnboardingUiStrings): string {
   if (tile.state === 'idle') return '';
+  if (tile.harness === 'openai') return strings.mark.connected;
   if (tile.harness === 'claude') return pickCopy(strings.tileLine, { harness: 'claude', state: tile.state });
   if (tile.state === 'downloading') return fill(strings.tileLine.codex.downloading, { percent: tile.percent });
   return pickCopy(strings.tileLine, { harness: 'codex', state: tile.state });

@@ -37,6 +37,12 @@ describe('canContinue', () => {
     expect(canContinue({ claude: claude({ status: 'signing-in' }), codex: codex('downloading'), touched: { claude: true, codex: true , openai: false } })).toBe(false);
   });
 
+  it('is true with only the OpenAI-compatible provider configured', () => {
+    const idle = { claude: claude({ status: 'idle' }), codex: codex('idle'), touched: { claude: false, codex: false, openai: false } };
+    expect(canContinue(idle)).toBe(false);
+    expect(canContinue(idle, true)).toBe(true);
+  });
+
   it('is false for a primed signed-in Claude that was never tapped', () => {
     expect(canContinue({ claude: claude({ status: 'signed-in' }), codex: codex('ready'), touched: { claude: false, codex: false , openai: false } })).toBe(false);
   });

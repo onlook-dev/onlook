@@ -11,6 +11,7 @@ import type {
 } from '@studio/events';
 import { t } from '@studio/i18n';
 import { studio } from '../bridge.js';
+import { isOpenAiReady } from './openAiReady.js';
 import { SettingsRow, SettingsSection } from './rows.js';
 
 type Status =
@@ -18,10 +19,6 @@ type Status =
   | { kind: 'saving' | 'validating' | 'clearing' }
   | { kind: 'saved' | 'validated' }
   | { kind: 'failed'; message: string };
-
-function ready(view: OpenAiProviderView | undefined): boolean {
-  return view !== undefined && view.baseUrl !== '' && view.model !== '' && view.hasApiKey;
-}
 
 type Attempt<T> = { ok: true; value: T } | { ok: false; message: string };
 
@@ -61,7 +58,7 @@ export function OpenAiProviderSettings({ onConfigured }: { onConfigured?: (ready
     setView(next);
     setBaseUrl(next.baseUrl);
     setModel(next.model);
-    onConfigured?.(ready(next));
+    onConfigured?.(isOpenAiReady(next));
   }, [onConfigured]);
 
   useEffect(() => {

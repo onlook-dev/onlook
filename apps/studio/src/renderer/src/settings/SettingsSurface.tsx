@@ -8,6 +8,7 @@ import { agentSetupStrings } from '../agent-setup/strings.js';
 import { useNotificationControls } from '../notifications/NotificationSurfaces.js';
 import { useFlag } from '../flags/store.js';
 import { carriesEffort, offersTipsReset, selectedDefaults, type SelectedDefaults } from './derive.js';
+import { isOpenAiReady } from './openAiReady.js';
 import { readinessByHarness } from './readiness.js';
 import { SettingsSections } from './SettingsPane.js';
 import type { ResetTipsRowProps } from './rows.js';
@@ -60,7 +61,7 @@ export function SettingsSurface(): React.JSX.Element {
   useEffect(() => {
     let live = true;
     studio().openAiProvider()
-      .then((view) => { if (live) setOpenAiReady(view.baseUrl !== '' && view.model !== '' && view.hasApiKey); })
+      .then((view) => { if (live) setOpenAiReady(isOpenAiReady(view)); })
       .catch(() => { if (live) setOpenAiReady(false); });
     return () => { live = false; };
   }, []);
