@@ -42,6 +42,12 @@ import type {
   ArtifactPageState,
 } from './artifacts.js';
 import type { FrameFactsPush } from './frame-facts.js';
+import type {
+  VisualReviewCaptureBaselineRequest,
+  VisualReviewFrameRequest,
+  VisualReviewImageRequest,
+  VisualReviewOutcome,
+} from './visual-review.js';
 import type { AppCommand, AppCommandRequest, HelpAction } from './app-commands.js';
 import type { TabLinkTarget } from './frame-link.js';
 import type {
@@ -202,6 +208,14 @@ export const CHANNELS = {
     canvasExportImage: { name: 'canvas:export-image', from: TAB, scope: 'project', request: one<import('./artifacts.js').CanvasImageExportRequest>(), response: of<import('./artifacts.js').ArtifactExportResult>(), tab: 'canvasExportImage' },
     canvasFrameAttach: { name: 'canvas:frame-attach', from: TAB, scope: 'project', request: one<{ nodeId: string }>(), response: of<{ url: string } | null>(), tab: 'canvasFrameAttach' },
     canvasFrameReady: { name: 'canvas:frame-ready', from: TAB, scope: 'project', request: one<{ nodeId: string; webContentsId: number }>(), response: of<FrameDestinationReadiness>(), tab: 'canvasFrameReady' },
+    /** Visual Review: local evidence for one Frame of the sending view's Project. No request names a path; main takes the Project from the view. */
+    visualReviewState: { name: 'visualReview:state', from: TAB, scope: 'project', request: one<VisualReviewFrameRequest>(), response: of<VisualReviewOutcome>(), tab: 'visualReviewState' },
+    visualReviewCaptureBaseline: { name: 'visualReview:captureBaseline', from: TAB, scope: 'project', request: one<VisualReviewCaptureBaselineRequest>(), response: of<VisualReviewOutcome>(), tab: 'visualReviewCaptureBaseline' },
+    visualReviewCompare: { name: 'visualReview:compare', from: TAB, scope: 'project', request: one<VisualReviewFrameRequest>(), response: of<VisualReviewOutcome>(), tab: 'visualReviewCompare' },
+    visualReviewDeleteBaseline: { name: 'visualReview:deleteBaseline', from: TAB, scope: 'project', request: one<VisualReviewFrameRequest>(), response: of<VisualReviewOutcome>(), tab: 'visualReviewDeleteBaseline' },
+    /** Stops a capture already running for that Frame; the capture's own answer is `cancelled`. */
+    visualReviewCancel: { name: 'visualReview:cancel', from: TAB, scope: 'project', request: one<VisualReviewFrameRequest>(), response: of<void>(), tab: 'visualReviewCancel' },
+    visualReviewImage: { name: 'visualReview:image', from: TAB, scope: 'project', request: one<VisualReviewImageRequest>(), response: of<ImageBytes | null>(), tab: 'visualReviewImage' },
     /** Resolves on acceptance; effects arrive as events. Answers a view with no Project too: `session.start` is how a view enters one. */
     agentCommand: { name: 'agent:command', from: TAB, scope: 'project-or-none', request: one<ClientCommand>(), response: of<AgentCommandAcceptance>(), tab: 'agentCommand' },
     listGitStatus: { name: 'git-status:list', from: TAB, request: none, response: of<GitStatusList>(), tab: 'listGitStatus' },
