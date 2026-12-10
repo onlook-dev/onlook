@@ -10,6 +10,7 @@
   "frame.recovery.restart": "重新启动",
   "frame.recovery.prompt": "{url} 的预览无法正常工作：{reason}请找出原因并修复，好让我继续编辑。",
   "frame.recovery.sendFailed": "无法发送请求。请在项目对话中重试。",
+  "frame.recovery.sendFailedShort": "无法发送请求。",
   "frame.recovery.agentUnavailable": "在项目对话中连接智能体，即可请求修复。",
   "frame.health.failed.https": "页面在 {url} 跳转到了 https，但 {home} 上的开发服务器使用的是 http，因此无法载入。",
   "frame.health.failed.title": "重新打开页面",

@@ -30,6 +30,7 @@ function coverGrowth(width: number, height: number): number {
 
 const HEADING = { full: 2, plain: 3, short: 4 } as const;
 const COLUMN = 380;
+const STOPPED_STACK_MIN = { width: 88, height: 156 };
 
 /** A Frame's type icon, as the Designs list draws it, for every state (ONL-2960). */
 function SmallMark({ band }: { band: 'title' | 'art' }): React.JSX.Element {
@@ -120,14 +121,20 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
   const band = coverBand(width, height);
   const grow = coverGrowth(width, height);
   const isFull = band === 'full';
+  const isSmall = band === 'title' || band === 'art';
+  const stoppedStack = cover === 'stopped' && (isSmall || band === 'short') && width >= STOPPED_STACK_MIN.width && height >= STOPPED_STACK_MIN.height;
   const title = t(TITLE[cover], { port: String(localPort(url) ?? '') });
   const showsBody = isFull || band === 'plain';
   const body = showsBody && !askFailed ? bodyText(cover, url, homeUrl, failure) : undefined;
-  const shown = actions.slice(0, band === 'short' ? 1 : undefined);
-  const isSmall = band === 'title' || band === 'art';
   const compactAction = recoveryAction(actions);
+  const buttonOnly = isSmall && !stoppedStack;
+  const shown = buttonOnly
+    ? compactAction !== undefined && width >= COMPACT_ACTION_MIN.width && height >= COMPACT_ACTION_MIN.height ? [compactAction] : []
+    : band === 'short' && !stoppedStack ? actions.slice(0, 1) : actions;
+  const showAskError = askFailed && (showsBody || (stoppedStack && shown.includes('ask-agent')));
   const grown = grow === 1 ? {} : { zoom: grow };
-  const heading = <Heading level={HEADING[isSmall ? 'short' : band]} color="inherit" style={{ textWrap: 'balance' }}>{title}</Heading>;
+  const level = HEADING[isSmall ? 'short' : band];
+  const buttonSize = stoppedStack || buttonOnly ? 'sm' : 'md';
   return (
     <div
       data-testid="frame-cover"
@@ -135,53 +142,46 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
       data-band={band}
       style={{ position: 'absolute', inset: 0, overflow: 'hidden', pointerEvents: 'none', background: 'var(--color-background-card)' }}
     >
-      {isSmall ? (
-        compactAction !== undefined && width >= COMPACT_ACTION_MIN.width && height >= COMPACT_ACTION_MIN.height ? (
-          <div style={{ position: 'absolute', inset: 0, display: 'grid', placeItems: 'center' }}>
-            <Button className="nodrag nopan" style={{ pointerEvents: 'auto' }} variant="outline" size="sm" label={actionLabel(compactAction, homeUrl)} onClick={(event) => { event.stopPropagation(); onAction(compactAction); }} onKeyDown={stopActionKeys} data-action={compactAction} />
-          </div>
-        ) : <SmallMark band={band} />
-      ) : isStarting(cover) ? (
+      {buttonOnly && shown.length === 0 ? <SmallMark band={band} /> : isStarting(cover) && !isSmall ? (
         <BreathingGround
           width={width}
           pixel={1}
           isActive
-          words={<output style={{ ...grown, display: 'block', maxWidth: COLUMN, padding: isFull ? 32 : 20, boxSizing: 'border-box' }}>{heading}</output>}
+          words={<output style={{ ...grown, display: 'block', maxWidth: COLUMN, padding: isFull ? 32 : 20, boxSizing: 'border-box' }}><Heading level={level} color="inherit" style={{ textWrap: 'balance' }}>{title}</Heading></output>}
         />
       ) : (
         <div style={{ position: 'absolute', inset: 0, ...grown }}>
           <VStack
             align="center"
             justify="center"
-            gap={isFull ? 6 : 4}
-            padding={isFull ? 8 : 5}
+            gap={stoppedStack ? 2 : isFull ? 6 : 4}
+            padding={buttonOnly ? 0 : stoppedStack ? 1 : isFull ? 8 : 5}
             style={{ position: 'relative', height: '100%', width: '100%', boxSizing: 'border-box', textAlign: 'center' }}
           >
-            <VStack align="center" gap={isFull ? 3 : 2} style={{ maxWidth: COLUMN }}>
-              <Heading level={HEADING[band]} style={{ textWrap: 'balance' }}>{title}</Heading>
-              {showsBody && askFailed ? (
-                <Text color="secondary" maxLines={3} role="alert" style={{ lineHeight: 1.6, textWrap: 'pretty' }}>{t('frame.recovery.sendFailed')}</Text>
+            {buttonOnly ? null : <VStack align="center" gap={stoppedStack ? 1 : isFull ? 3 : 2} style={{ maxWidth: COLUMN }}>
+              <Heading level={level} style={{ textWrap: 'balance' }}>{title}</Heading>
+              {showAskError ? (
+                <Text color="secondary" {...(stoppedStack ? { size: 'sm' } : { maxLines: 3 })} role="alert" style={{ lineHeight: stoppedStack ? 1.2 : 1.6, textWrap: 'pretty' }}>{t(showsBody ? 'frame.recovery.sendFailed' : 'frame.recovery.sendFailedShort')}</Text>
               ) : body === undefined ? null : (
                 <Text color="secondary" maxLines={3} style={{ lineHeight: 1.6, textWrap: 'pretty', overflowWrap: 'anywhere' }}>{body}</Text>
               )}
-            </VStack>
+            </VStack>}
             {shown.length === 0 ? null : (
               <HStack
-                gap={2}
+                gap={stoppedStack ? 1 : 2}
                 align="center"
                 vAlign="center"
                 className="nodrag nopan"
-                style={{ maxWidth: COLUMN, pointerEvents: 'auto' }}
+                style={{ maxWidth: stoppedStack ? '100%' : COLUMN, pointerEvents: 'auto', ...(stoppedStack ? { flexDirection: 'column' } : {}) }}
                 onClick={(event) => event.stopPropagation()}
                 onKeyDown={stopActionKeys}
               >
-                {shown.map((action) =>
-                  action === 'ask-agent' ? (
-                    <Button key={action} variant="outline" size="md" label={actionLabel(action, homeUrl)} isDisabled={isAsking} onClick={() => onAction(action)} data-action={action} />
-                  ) : (
-                    <Button key={action} variant="outline" size="md" label={actionLabel(action, homeUrl)} onClick={() => onAction(action)} data-action={action} />
-                  ),
-                )}
+                {shown.map((action) => {
+                  const label = actionLabel(action, homeUrl);
+                  return <Button key={action} variant="outline" size={buttonSize} label={label} {...(stoppedStack ? { style: { maxWidth: '100%', padding: 'var(--spacing-1)', minHeight: 28, height: 'auto' } } : {})} isDisabled={action === 'ask-agent' && isAsking} onClick={() => onAction(action)} data-action={action}>
+                    {stoppedStack ? <span style={{ display: 'block', whiteSpace: 'normal', lineHeight: 1.2, overflowWrap: 'anywhere' }}>{label}</span> : undefined}
+                  </Button>;
+                })}
               </HStack>
             )}
           </VStack>
