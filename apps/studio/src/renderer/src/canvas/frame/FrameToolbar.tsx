@@ -16,7 +16,7 @@ import { displayUrl, normalizeDevUrl } from '@studio/events';
 import type { FrameNodeData } from '../model.js';
 import { useCanvasStore } from '../store.js';
 import { FRAME_PRESETS, presetDimensions } from './presets.js';
-import { leadingControlSurplus } from './geometry.js';
+import { CHROME_WRAP_HEIGHT, chromeBarHeight, leadingControlSurplus, restingLabel } from './geometry.js';
 import {
   BackIcon,
   ForwardIcon,
@@ -33,6 +33,7 @@ interface FrameToolbarProps {
   webviewRef: RefObject<WebviewTag | null>;
   isAddressOccluded: boolean;
   compact: boolean;
+  wrapsName?: boolean;
   /** The ring's own emphasis, so the URL takes the accent whenever the border does. */
   isAccented: boolean;
   /** Only the one selected frame carries controls; the rest show their name. */
@@ -82,6 +83,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   webviewRef,
   isAddressOccluded,
   compact,
+  wrapsName: wrapsNameWhenHeld,
   isAccented,
   hasControls,
   needsRecovery,
@@ -105,6 +107,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
   // The frame's durable name at rest, as the Designs panel shows it; a name that is only the default address yields to the page's title. The URL shows once the field opens, or when nothing else names the frame.
   const restingText = restingLabel(data);
+  const wrapsName = wrapsNameWhenHeld ?? (compact && restingText !== '');
   const isHovered = isPointerOver && !isEditing;
 
   function withWebview(fn: (view: WebviewTag) => void): boolean {
@@ -158,7 +161,7 @@ export const FrameToolbar = memo(function FrameToolbar({
       gap={2}
       vAlign="center"
       width="100%"
-      height="var(--spacing-6)"
+      height={chromeBarHeight(wrapsName)}
       aria-label={t('frame.label', { url: data.currentUrl })}
       data-testid="frame-toolbar"
     >
@@ -239,8 +242,8 @@ export const FrameToolbar = memo(function FrameToolbar({
           // The cursor is on `.frame-address` in styles.css; an inline one would beat the drag-from-pill `grabbing` rule.
           borderRadius: 'var(--radius-full)',
           background: isEditing || isHovered ? ADDRESS_FILL : undefined,
-          height: ADDRESS_HEIGHT,
-          paddingBlock: 'var(--spacing-1)',
+          height: wrapsName && !isEditing ? CHROME_WRAP_HEIGHT : ADDRESS_HEIGHT,
+          paddingBlock: wrapsName && !isEditing ? 0 : 'var(--spacing-1)',
           paddingInlineStart: isEditing ? 'var(--spacing-2)' : 'var(--spacing-1)',
           paddingInlineEnd: 'var(--spacing-1)',
           // Under the mode switch the pill slides beneath the frosted band and loses its hit target; it is not hidden (ONL-1904).
@@ -302,12 +305,13 @@ export const FrameToolbar = memo(function FrameToolbar({
               size="sm"
               color={isAccented ? 'inherit' : isHovered ? 'primary' : 'secondary'}
               {...(isAccented ? { base: ACCENT_LABEL } : {})}
-              maxLines={1}
+              maxLines={wrapsName ? 2 : 1}
               // The truncation `title` dumped a URL's whole query string over the page.
               hasTruncateTooltip={false}
               // Front ellipsis for a URL: `rtl` on the clipping box plus the LTR isolate inside, which keeps the URL's punctuation in order; `unicode-bidi: plaintext` reverts to LTR off the `l` of `localhost`. A title ellipsizes at its end.
               style={{
                 minWidth: 0,
+                ...(wrapsName ? { lineHeight: '16px', textAlign: 'center' as const } : {}),
                 ...(isAccented ? { color: ACCENT_LABEL } : {}),
                 paddingLeft: compact ? 'var(--spacing-1)' : URL_RESERVE,
                 // Physical, not logical: a URL's clipping box is `rtl`.
@@ -315,7 +319,7 @@ export const FrameToolbar = memo(function FrameToolbar({
                 ...(restingText === '' ? { direction: 'rtl' as const, textAlign: 'left' as const } : {}),
               }}
             >
-              <span style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
+              <span title={restingText || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate', ...(wrapsName ? { overflowWrap: 'anywhere' } : {}) }}>
                 {restingText === '' ? displayUrl(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
@@ -466,11 +470,4 @@ const INPUT_STYLE: React.CSSProperties = {
 function centringRightInset(data: FrameNodeData): string {
   const surplus = leadingControlSurplus(data);
   return surplus === 0 ? URL_RESERVE : `calc(${URL_RESERVE} + ${String(surplus)} * ${NAV_CONTROL.width})`;
-}
-
-function restingLabel(data: FrameNodeData): string {
-  const name = data.name.trim();
-  const isDefaultName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl);
-  if (name !== '' && !isDefaultName) return name;
-  return data.title.trim();
 }

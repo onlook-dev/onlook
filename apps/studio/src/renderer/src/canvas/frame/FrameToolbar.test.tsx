@@ -63,6 +63,14 @@ async function mount({ compact = false, hasControls = true, needsRecovery = fals
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
 
+it('lets the name wrap in a narrow Frame without changing its address field', async () => {
+  const pill = await mount({ compact: true });
+  expect(pill.querySelector('span[title="Home"]')).not.toBeNull();
+  expect(pill.querySelector('span[title="Home"]')?.parentElement?.style.lineHeight).toBe('16px');
+  await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(field()?.value).toBe(URL);
+});
+
 it('keeps Reload reachable in a selected compact Frame that needs recovery (ONL-3415)', async () => {
   let reloads = 0;
   await mount({ compact: true, needsRecovery: true, onRefresh: () => { reloads += 1; } });
