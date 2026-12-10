@@ -534,6 +534,16 @@ describe('announce-once', () => {
 });
 
 describe('provisional announce (ONL-2142)', () => {
+  it('marks a streamed scratch write for chat without losing its approval target', () => {
+    const { log, emitted } = makeLog();
+    log.ensureToolStart('scratch', 'Write', {}, 'pending', { source: 'stream', provisional: true });
+    log.openToolBlock('slot', 'scratch');
+    log.streamToolInput('slot', '{"file_path":"../scratch/helper.py"');
+    expect(ofType(emitted, 'tool.update')[0]).toMatchObject({ target: '../scratch/helper.py', fileActivity: 'outside-project' });
+    log.ensureToolStart('scratch', 'Write', { file_path: 'src/heading.ts' }, 'in_progress', { source: 'assistant' });
+    expect(ofType(emitted, 'tool.update')[1]).toMatchObject({ target: 'src/heading.ts', fileActivity: 'unchanged' });
+  });
+
   it('makes the row exist without owning its lifecycle or its clock', async () => {
     const { log, emitted } = makeLog();
     const path = `${CWD}/a.ts`;

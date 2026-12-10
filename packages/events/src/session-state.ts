@@ -431,6 +431,7 @@ export function createSessionProjection(): SessionProjection {
           kind: e.kind,
           title: e.title,
           target: e.target,
+          ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
           status: e.status,
           displayStatus: e.status,
           input: e.input,
@@ -443,6 +444,7 @@ export function createSessionProjection(): SessionProjection {
             kind: e.kind,
             title: e.title,
             target: e.target,
+            ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
           });
           break;
         }
@@ -472,6 +474,7 @@ export function createSessionProjection(): SessionProjection {
           ...(e.input !== undefined ? { input: e.input } : {}),
           ...(e.title ? { title: e.title } : {}),
           ...(e.target ? { target: e.target } : {}),
+          ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
         });
         break;
       }
