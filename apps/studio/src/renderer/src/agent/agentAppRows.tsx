@@ -1,0 +1,297 @@
+import { useEffect, useState } from 'react';
+import { Icon, type IconType } from '@astryxdesign/core/Icon';
+import type { AgentAppId, AgentAppRow, OutsideAgentSetupEntryPoint } from '@studio/events';
+import { t, type StringKey } from '@studio/i18n';
+import type { AgentAppPromptRowProps, AgentAppRowProps } from '@studio/onboarding-ui';
+import { AntigravityMarkIcon, CircleCheckIcon, ClaudeMarkIcon, CopyIcon, OpenAiMarkIcon, OpenExternalIcon, OtherAgentAppsIcon } from '../icons/glyphs.js';
+import { openAccountLink } from '../agents/accountLinks.js';
+import {
+  agentAppView,
+  connectAgentApp,
+  enterAgentSetup,
+  notePress,
+  removeAgentApp,
+  reportSetupStep,
+  signInAgentApp,
+  subscribeToAgentApps,
+  useAgentAppsStore,
+  type AgentAppAction,
+  type AgentAppStatus,
+  type AgentAppView,
+  type AgentAppsState,
+} from './agentApps.js';
+
+const MARK: Record<AgentAppId, IconType> = {
+  'claude-code': ClaudeMarkIcon,
+  codex: OpenAiMarkIcon,
+  'claude-desktop': ClaudeMarkIcon,
+  antigravity: AntigravityMarkIcon,
+};
+
+export function agentAppGlyph(id: AgentAppId): React.ReactNode {
+  return <Icon icon={MARK[id]} size="md" color="inherit" />;
+}
+
+const NAME: Record<AgentAppId, StringKey> = {
+  'claude-code': 'onboarding.agentApps.name.claude-code',
+  codex: 'onboarding.agentApps.name.codex',
+  'claude-desktop': 'onboarding.agentApps.name.claude-desktop',
+  antigravity: 'onboarding.agentApps.name.antigravity',
+};
+
+export function agentAppName(id: AgentAppId): string {
+  return t(NAME[id]);
+}
+
+const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'no-server'>, StringKey> = {
+  connected: 'onboarding.tile.connected',
+  working: 'onboarding.agentApps.status.working',
+  'signed-out': 'onboarding.agentApps.status.signedOut',
+  'signing-in': 'onboarding.agentApps.status.waiting',
+  stale: 'onboarding.agentApps.status.stale',
+  'not-installed': 'onboarding.agentApps.status.notInstalled',
+  leftover: 'onboarding.agentApps.status.leftover',
+  failed: 'onboarding.agentApps.status.failed',
+  taken: 'onboarding.agentApps.status.taken',
+};
+
+/** Before its button is pressed, a row says what the button will do. */
+function idleLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>): StringKey {
+  switch (row.id) {
+    case 'claude-desktop':
+      return 'onboarding.agentApps.idle.claude-desktop';
+    case 'antigravity':
+      return 'onboarding.agentApps.idle.antigravity';
+    case 'claude-code':
+      return row.canSignIn === false ? 'onboarding.agentApps.idle.claude-code' : 'onboarding.agentApps.idle.browserSignIn';
+    case 'codex':
+      return 'onboarding.agentApps.idle.browserSignIn';
+  }
+}
+
+const ACTION: Record<AgentAppAction, StringKey> = {
+  connect: 'onboarding.agentApps.connect',
+  remove: 'onboarding.agentApps.remove',
+  reconnect: 'onboarding.agentApps.reconnect',
+  retry: 'onboarding.action.retry',
+  replace: 'onboarding.agentApps.replace',
+  'sign-in': 'onboarding.action.signIn',
+  'sign-in-again': 'onboarding.action.signInAgain',
+  get: 'onboarding.agentApps.get',
+};
+
+/** Each app's own download or install page: Claude Code and Codex install from the command line, so theirs is the install docs. */
+const GET_PAGE: Record<AgentAppId, string> = {
+  'claude-code': 'https://code.claude.com/docs/en/quickstart',
+  codex: 'https://developers.openai.com/codex/cli',
+  'claude-desktop': 'https://claude.com/download',
+  antigravity: 'https://antigravity.google/download',
+};
+
+function actionLabel(id: AgentAppId, action: AgentAppAction): string {
+  return action === 'get' ? t('onboarding.agentApps.get', { app: agentAppName(id) }) : t(ACTION[action]);
+}
+
+function startAgentAppAction(id: AgentAppId, action: AgentAppAction): Promise<void> | undefined {
+  switch (action) {
+    case 'connect':
+    case 'reconnect':
+    case 'retry':
+      return connectAgentApp(id);
+    case 'replace':
+      return connectAgentApp(id, { replace: true });
+    case 'remove':
+      return removeAgentApp(id);
+    case 'sign-in':
+    case 'sign-in-again':
+      return signInAgentApp(id);
+    case 'get':
+      openAccountLink(GET_PAGE[id]);
+      return undefined;
+  }
+}
+
+function runAgentAppAction(id: AgentAppId, action: AgentAppAction, from: 'action' | 'secondary' = 'action'): void {
+  notePress(id, from);
+  void startAgentAppAction(id, action);
+}
+
+/** Claude's changes happen on claude.ai and Antigravity signs in inside Antigravity, so those rows name what opens rather than saying "Adding" or "sign-in". */
+function opensElsewhere(id: AgentAppId, running: AgentAppAction): string | undefined {
+  if (id === 'claude-desktop' && running !== 'remove' && running !== 'get') return t('onboarding.agentApps.busy.opening', { app: 'claude.ai' });
+  if (id === 'antigravity' && (running === 'sign-in' || running === 'sign-in-again')) return t('onboarding.agentApps.busy.opening', { app: agentAppName(id) });
+  return undefined;
+}
+
+/** What a busy row is doing, in place of its status line; the change running is the one its pressed button started. */
+function busyLine(id: AgentAppId, running: AgentAppAction): string | undefined {
+  const opening = opensElsewhere(id, running);
+  if (opening !== undefined) return opening;
+  switch (running) {
+    case 'connect':
+    case 'retry':
+      return t('onboarding.agentApps.busy.adding');
+    case 'reconnect':
+      return t('onboarding.agentApps.busy.updating');
+    case 'replace':
+      return t('onboarding.agentApps.busy.replacing');
+    case 'remove':
+      return t('onboarding.agentApps.busy.removing');
+    case 'sign-in':
+    case 'sign-in-again':
+      return t('onboarding.agentApps.busy.signingIn');
+    case 'get':
+      return undefined;
+  }
+}
+
+/** With no server the list says so once, above it; a row keeps only what is its own, so an old entry still reads out of date beside its Remove (not "Updates its old Onlook address": Reconnect can't run). */
+function statusLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppView): string {
+  if (view.status === 'no-server') return view.action === 'remove' ? t('onboarding.tile.outdated') : '';
+  return t(view.status === 'installed' ? idleLine(row) : STATUS[view.status]);
+}
+
+export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppView, pressed?: 'secondary'): AgentAppRowProps {
+  const { action, secondary } = view;
+  const isConnected = view.status === 'connected' || view.status === 'working';
+  const running = pressed === 'secondary' && secondary !== undefined ? secondary : action;
+  const busy = view.isBusy && running !== undefined ? busyLine(view.id, running) : undefined;
+  return {
+    id: view.id,
+    name: agentAppName(view.id),
+    glyph: agentAppGlyph(view.id),
+    status: statusLine(row, view),
+    ...(busy === undefined ? {} : { busyStatus: busy }),
+    isLive: isConnected && !view.isBusy && (view.tone === 'live' || view.tone === 'done'),
+    isMuted: view.status === 'not-installed' || view.status === 'leftover' || view.status === 'no-server',
+    isWaiting: view.status === 'signing-in',
+    isBusy: view.isBusy,
+    ...(view.isBusy && pressed !== undefined && secondary !== undefined ? { busyAction: pressed } : {}),
+    ...(action === undefined ? {} : { action: { label: actionLabel(view.id, action), ...(action === 'get' ? { icon: <OpenExternalIcon /> } : {}), onPress: () => runAgentAppAction(view.id, action) } }),
+    ...(secondary === undefined ? {} : { secondaryAction: { label: actionLabel(view.id, secondary), onPress: () => runAgentAppAction(view.id, secondary, 'secondary') } }),
+  };
+}
+
+const LIST_ORDER: readonly AgentAppId[] = ['claude-desktop', 'codex', 'claude-code', 'antigravity'];
+
+type RowFacts = Parameters<typeof agentAppView>[1];
+
+/**
+ * With no server, an app that isn't installed reads like the rest: name only, no Get. Installing it would still leave
+ * nothing to connect to, so a live Get would be the one path the list seems to offer around its own notice.
+ */
+const quietWithoutServer = ({ action: _get, ...props }: AgentAppRowProps): AgentAppRowProps => ({ ...props, status: '' });
+
+export function agentAppList(rows: readonly AgentAppRow[], facts: RowFacts & { pressed?: AgentAppsState['pressed']; hostedUrl?: string | undefined }): AgentAppRowProps[] {
+  const serverMissing = 'hostedUrl' in facts && isServerMissing(rows, { ...facts, hostedUrl: facts.hostedUrl });
+  return [...rows]
+    .sort((a, b) => LIST_ORDER.indexOf(a.id) - LIST_ORDER.indexOf(b.id))
+    .map((row) => {
+      const view = agentAppView(row, facts);
+      const props = agentAppRowProps(row, view, facts.pressed?.[row.id]);
+      return serverMissing && view.status === 'not-installed' ? quietWithoutServer(props) : props;
+    });
+}
+
+/** Onlook MCP is out of reach for the whole list: no server address, or a change just refused for want of one. */
+export function isServerMissing(rows: readonly AgentAppRow[], facts: RowFacts & { hostedUrl: string | undefined }): boolean {
+  if (rows.length === 0) return false;
+  return facts.hostedUrl === undefined || rows.some((row) => agentAppView(row, facts).status === 'no-server');
+}
+
+export function useServerMissing(): boolean {
+  return useAgentAppsStore((state) => isServerMissing(state.rows, state));
+}
+
+export function useAgentAppRows(): AgentAppRowProps[] {
+  const rows = useAgentAppsStore((state) => state.rows);
+  const busy = useAgentAppsStore((state) => state.busy);
+  const pressed = useAgentAppsStore((state) => state.pressed);
+  const failures = useAgentAppsStore((state) => state.failures);
+  const reached = useAgentAppsStore((state) => state.reached);
+  const arrived = useAgentAppsStore((state) => state.arrived);
+  const signIns = useAgentAppsStore((state) => state.signIns);
+  const hostedUrl = useAgentAppsStore((state) => state.hostedUrl);
+  return agentAppList(rows, { busy, pressed, failures, signIns, reached, arrived, hostedUrl });
+}
+
+export function otherAgentsPrompt(where: { hostedUrl: string | undefined; connectionFile: string | undefined }): string {
+  return where.hostedUrl === undefined
+    ? t('onboarding.agentApps.other.prompt', { path: where.connectionFile ?? 'mcp.json' })
+    : t('onboarding.agentApps.other.hostedPrompt', { url: where.hostedUrl });
+}
+
+export const COPIED_FOR_MS = 2_000;
+
+export interface PromptRowState {
+  isOpen: boolean;
+  isCopied: boolean;
+  show: () => void;
+  copy: () => Promise<void>;
+}
+
+/** Copied reads for two seconds after each copy, then the button offers the copy again. */
+export function usePromptRow(writeText: (text: string) => Promise<void>, prompt: string): PromptRowState {
+  const [isOpen, setOpen] = useState(false);
+  const [copied, setCopied] = useState<number | null>(null);
+  useEffect(() => {
+    if (copied === null) return undefined;
+    const timer = setTimeout(() => setCopied(null), COPIED_FOR_MS);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return {
+    isOpen,
+    isCopied: copied !== null,
+    show: () => setOpen(true),
+    copy: async () => {
+      try {
+        await writeText(prompt);
+      } catch {
+        return;
+      }
+      reportSetupStep('prompt_copied');
+      setCopied((count) => (count ?? 0) + 1);
+    },
+  };
+}
+
+export function usePromptRowProps(): AgentAppPromptRowProps {
+  const hostedUrl = useAgentAppsStore((state) => state.hostedUrl);
+  const connectionFile = useAgentAppsStore((state) => state.connectionFile);
+  const prompt = otherAgentsPrompt({ hostedUrl, connectionFile });
+  const row = usePromptRow((text) => navigator.clipboard.writeText(text), prompt);
+  return {
+    name: t('onboarding.agentApps.diy.name'),
+    line: t('onboarding.agentApps.diy.line'),
+    glyph: <Icon icon={OtherAgentAppsIcon} size="md" color="inherit" />,
+    prompt,
+    isOpen: row.isOpen,
+    isCopied: row.isCopied,
+    showLabel: t('onboarding.agentApps.showPrompt'),
+    copyLabel: t('onboarding.agentApps.copyPrompt'),
+    copiedLabel: t('onboarding.agentApps.copied'),
+    copyGlyph: <CopyIcon />,
+    copiedGlyph: <CircleCheckIcon width={16} height={16} aria-hidden="true" />,
+    onShow: row.show,
+    onCopy: () => void row.copy(),
+  };
+}
+
+/** The prompt row with no server: muted with the rest and offering nothing, since a pasted prompt can't reach a server that isn't there. */
+export function quietPromptRow(prompt: Pick<AgentAppPromptRowProps, 'name' | 'glyph'>): AgentAppRowProps {
+  return { id: 'diy-row', name: prompt.name, glyph: prompt.glyph, status: '', isMuted: true };
+}
+
+/** Keeps a view hearing agent activity and sign-ins whether or not a setup surface shows. */
+export function AgentAppsSubscription(): null {
+  useEffect(() => subscribeToAgentApps(), []);
+  return null;
+}
+
+/** While a setup surface shows, its changes report from where it was reached. */
+export function useAgentSetupSurface(entryPoint: OutsideAgentSetupEntryPoint | null): void {
+  useEffect(() => {
+    if (entryPoint === null) return undefined;
+    return enterAgentSetup(entryPoint);
+  }, [entryPoint]);
+}
