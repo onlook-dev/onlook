@@ -1620,6 +1620,21 @@ describe('⌥-drag pulls a copy (ONL-1994)', () => {
 });
 
 describe('selection is a set with one armed frame (ONL-2043)', () => {
+  it('can reveal a picked frame again without changing how selection works', async () => {
+    await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })]));
+
+    useCanvasStore.getState().selectFrame('a', false);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+    useCanvasStore.getState().selectFrame('a', false, { reveal: true });
+    expect(selection()).toEqual(['a']);
+    expect(useCanvasStore.getState().flyTo).toMatchObject({ id: 'a', panOnly: true });
+
+    useCanvasStore.getState().noteFlownTo();
+    useCanvasStore.getState().selectFrame('b', true, { reveal: true });
+    expect(selection()).toEqual(['a', 'b']);
+    expect(useCanvasStore.getState().flyTo).toBeNull();
+  });
+
   it('keeps the real selection when a batch duplicate is refused locally', async () => {
     const wire = await connect(docOf([browserNode('a'), browserNode('b', { order: 1 })], 2));
     useCanvasStore.getState().selectFrame('a', false);
@@ -3039,6 +3054,15 @@ describe('one load value owns what a Frame is doing (ONL-3407)', () => {
 
     expect(frameLoadOf('a')).toEqual({ phase: 'failed', navigation: before + 1 });
     expect(frameNodes()[0]?.data.loadFailure).toBeUndefined();
+  });
+
+  it('clears the previous page title when a Frame is reseated on a different address', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    useCanvasStore.getState().patchFrame('a', { currentUrl: 'http://localhost:3000/previous', title: 'Previous' });
+    failFrameLoad('a', {}, FAILURE);
+
+    expect(useCanvasStore.getState().rehomeDeadFrame('a', 'http://localhost:3000/next')).toBe(true);
+    expect(frameNodes()[0]?.data).toMatchObject({ currentUrl: 'http://localhost:3000/next', title: '' });
   });
 });
 

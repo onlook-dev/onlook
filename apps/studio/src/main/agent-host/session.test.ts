@@ -143,7 +143,7 @@ type PreToolUse = (
 ) => Promise<unknown>;
 
 function fakeSdk(
-  options: { inputReady?: Promise<void>; interruptHangs?: boolean; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; setProjectServers?: () => Promise<void | Record<string, string>>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { inputReady?: Promise<void>; interruptReady?: Promise<void>; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; setProjectServers?: () => Promise<void | Record<string, string>>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
@@ -223,7 +223,7 @@ function fakeSdk(
       },
       interrupt: async (): Promise<void> => {
         interrupts += 1;
-        if (options.interruptHangs) await new Promise<void>(() => undefined);
+        if (options.interruptReady) await options.interruptReady;
       },
       setModel: async (model: string): Promise<void> => {
         if (options.modelRefused !== undefined) throw new Error(options.modelRefused);
@@ -652,7 +652,7 @@ it('security preserves project conventions and selected skill text while excludi
 function makeSession(
   options: {
     inputReady?: Promise<void>;
-    interruptHangs?: boolean;
+    interruptReady?: Promise<void>;
     promptBackpressure?: Promise<void>;
     models?: unknown[] | Promise<unknown[]>;
     permissionMode?: PermissionMode;
@@ -1326,6 +1326,42 @@ describe('Stop means stop (ONL-2180)', () => {
     }
   });
 
+  it('ends the next turn successfully after Stop between turns', async () => {
+    const { sdk, session, emitted } = open();
+    session.prompt('First request');
+    await sdk.firstPrompt;
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+    expect(session.isTurnLive).toBe(false);
+
+    await session.interrupt();
+    expect(sdk.interrupts).toBe(1);
+    session.prompt('Another request');
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+
+    expect(ofType(emitted, 'turn.ended').map((event) => event.stopReason)).toEqual(['success', 'success']);
+  });
+
+  it('keeps a new turn streaming when an earlier Stop finishes late', async () => {
+    const interruptReady = Promise.withResolvers<void>();
+    const { sdk, session, emitted } = open({ interruptReady: interruptReady.promise });
+    session.prompt('First request');
+    await sdk.firstPrompt;
+    const stopped = session.interrupt();
+    sdk.push(RESULT_ABORTED);
+    await drain();
+    expect(session.isTurnLive).toBe(false);
+
+    session.prompt('Another request');
+    interruptReady.resolve();
+    await stopped;
+    expect(session.isStreaming).toBe(true);
+    sdk.push(INIT, MESSAGE_START(), RESULT_OK);
+    await drain();
+    expect(ofType(emitted, 'turn.ended').map((event) => event.stopReason)).toEqual(['interrupted', 'success']);
+  });
+
   it('settles an unhanded first prompt without interrupting the idle SDK, then starts a clean turn', async () => {
     const inputReady = Promise.withResolvers<void>();
     const completed = Promise.withResolvers<void>();
@@ -1528,7 +1564,7 @@ describe("close() bounds its interrupt (ONL-2254)", () => {
   });
 
   it('a hung SDK interrupt still ends the session within the limit: session.ended last, onEnded once, reason read from before the interrupt', async () => {
-    const { sdk, session, emitted, endings, states } = open({ interruptHangs: true });
+    const { sdk, session, emitted, endings, states } = open({ interruptReady: Promise.withResolvers<void>().promise });
     session.prompt('first');
     sdk.push(MESSAGE_START());
     await drain();
@@ -1547,7 +1583,7 @@ describe("close() bounds its interrupt (ONL-2254)", () => {
   });
 
   it('a result that lands after close() gave up on the interrupt pushes nothing behind session.ended', async () => {
-    const { sdk, session, emitted, turns, order } = open({ interruptHangs: true });
+    const { sdk, session, emitted, turns, order } = open({ interruptReady: Promise.withResolvers<void>().promise });
     session.prompt('first');
     sdk.push(MESSAGE_START());
     await drain();

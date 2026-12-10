@@ -49,7 +49,7 @@ import { hidePanelsIn, openProject } from './open-project.js';
 import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
-import type { ClientKind } from './clients.js';
+import type { ClientKind, Via } from './clients.js';
 import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
@@ -392,7 +392,7 @@ const LOSS_WORDS = {
   creation: 'a Project still being set up',
 } as const;
 
-function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHooks): void {
+function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hooks: ToolHooks): void {
   server.registerTool(
     'create_project',
     {
@@ -410,7 +410,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
       },
       annotations: outsideAnnotations('create_project', { title: 'Make a new Project' }),
     },
-    counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind, { hidePanels: args['hide_panels'] === true })) as never,
+    counted('create_project', hooks, (args) => blank.createProject(args['name'] as string, args['files'] as Record<string, string>, kind, { hidePanels: args['hide_panels'] === true, via })) as never,
   );
 
   server.registerTool(
@@ -419,7 +419,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, hooks: ToolHoo
       description: "Onlook's guidance for working on its canvas: how Projects, tabs, Frames and pages work, and how the person watches you. Worth one call before your first canvas work.",
       annotations: outsideAnnotations('get_onlook_guide', { title: 'Read the Onlook guide', readOnlyHint: true }),
     },
-    counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText(kind)))) as never,
+    counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText(kind, via)))) as never,
   );
 
   server.registerTool(
@@ -528,18 +528,18 @@ const PROJECT_FILE_ARG = z.string().min(1).describe('A path relative to the Proj
 
 type FileHandler<A> = (cwd: string, args: A) => Promise<ToolResult>;
 
-function inBlankProject<A extends Record<string, unknown>>(kind: ClientKind, run: FileHandler<A>): Handler {
+function inBlankProject<A extends Record<string, unknown>>(kind: ClientKind, via: Via, run: FileHandler<A>): Handler {
   return (args) => {
     const asked = args['project'] as string;
     const cwd = resolveProject(asked);
     if (cwd === undefined) return Promise.resolve(text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true));
-    return blank.withFiles(cwd, kind, () => run(cwd, args as A));
+    return blank.withFiles(cwd, kind, () => run(cwd, args as A), via);
   };
 }
 
 const reply = (result: FileReply): ToolResult => text(result.text, !result.ok);
 
-function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks): void {
+function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks: ToolHooks): void {
   server.registerTool(
     'list_project_files',
     {
@@ -551,7 +551,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks
       },
       annotations: outsideAnnotations('list_project_files', { title: 'List files', readOnlyHint: true }),
     },
-    counted('list_project_files', hooks, inBlankProject<{ path?: string; depth?: number }>(kind, (cwd, args) =>
+    counted('list_project_files', hooks, inBlankProject<{ path?: string; depth?: number }>(kind, via, (cwd, args) =>
       Promise.resolve(reply(listFiles(cwd, args.path ?? '.', args.depth ?? 2))))) as never,
   );
 
@@ -567,7 +567,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks
       },
       annotations: outsideAnnotations('read_project_file', { title: 'Read a file', readOnlyHint: true }),
     },
-    counted('read_project_file', hooks, inBlankProject<{ path: string; offset?: number; limit?: number }>(kind, (cwd, args) =>
+    counted('read_project_file', hooks, inBlankProject<{ path: string; offset?: number; limit?: number }>(kind, via, (cwd, args) =>
       Promise.resolve(reply(readFile(cwd, args.path, args.offset, args.limit))))) as never,
   );
 
@@ -582,7 +582,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks
       },
       annotations: outsideAnnotations('write_project_file', { title: 'Write a file', destructiveHint: true }),
     },
-    counted('write_project_file', hooks, inBlankProject<{ path: string; content: string }>(kind, (cwd, args) =>
+    counted('write_project_file', hooks, inBlankProject<{ path: string; content: string }>(kind, via, (cwd, args) =>
       blank.afterSave(cwd, writeFile(cwd, args.path, args.content)))) as never,
   );
 
@@ -599,7 +599,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks
       },
       annotations: outsideAnnotations('edit_project_file', { title: 'Edit a file', destructiveHint: true }),
     },
-    counted('edit_project_file', hooks, inBlankProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>(kind, (cwd, args) =>
+    counted('edit_project_file', hooks, inBlankProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>(kind, via, (cwd, args) =>
       blank.afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true)))) as never,
   );
 
@@ -610,7 +610,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, hooks: ToolHooks
       inputSchema: { project: PROJECT_ARG, path: PROJECT_FILE_ARG },
       annotations: outsideAnnotations('delete_project_file', { title: 'Delete a file', destructiveHint: true }),
     },
-    counted('delete_project_file', hooks, inBlankProject<{ path: string }>(kind, (cwd, args) => blank.afterSave(cwd, deleteFile(cwd, args.path)))) as never,
+    counted('delete_project_file', hooks, inBlankProject<{ path: string }>(kind, via, (cwd, args) => blank.afterSave(cwd, deleteFile(cwd, args.path)))) as never,
   );
 }
 
@@ -653,10 +653,10 @@ export function revealProject(cwd: string): void {
 }
 
 /** `seat` names this agent session's cursor; each session has its own. */
-export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat'>, agent: OutsideAgentName, seat = 'outside-agent'): void {
+export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via = 'local'): void {
   const hooks: ToolHooks = { ...given, agent, seat };
-  registerOnlookTools(server, kind, hooks);
-  registerFileTools(server, kind, hooks);
+  registerOnlookTools(server, kind, via, hooks);
+  registerFileTools(server, kind, via, hooks);
   registerCanvasTools(server, hooks, agent, seat);
   registerEmoteTool(server, agent, hooks);
   registerCursorTools(server, agent, seat, {
