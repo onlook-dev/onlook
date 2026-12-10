@@ -108,14 +108,15 @@ function filePath(call: ToolCallView): string | undefined {
   return input(call, 'file_path') ?? input(call, 'path') ?? call.target;
 }
 
-export function rowStatus(call: ToolCallView): ToolRowStatus {
+export function rowStatus(call: ToolCallView, line?: ToolLineId): ToolRowStatus {
   switch (call.displayStatus) {
     case 'pending':
     case 'in_progress':
     case 'awaiting_approval':
       return 'running';
-    case 'failed':
     case 'denied':
+      return line === 'deleteFileIncomplete' ? 'denied' : 'error';
+    case 'failed':
       return 'error';
     case 'canceled':
       return 'canceled';
@@ -125,7 +126,7 @@ export function rowStatus(call: ToolCallView): ToolRowStatus {
 }
 
 export function groupStatus(calls: ToolCallView[]): ToolRowStatus {
-  const statuses = calls.map(rowStatus);
+  const statuses = calls.map((call) => rowStatus(call));
   if (statuses.includes('running')) return 'running';
   if (statuses.includes('error')) return 'error';
   if (statuses.includes('canceled')) return 'canceled';
@@ -184,6 +185,7 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
 
   const written = toolLineFor(call, lines.nameOf);
   if (written?.kind === 'line') {
+    const status = rowStatus(call, written.id);
     return {
       kind: 'row',
       key,
@@ -196,7 +198,9 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
   }
   if (call.name === 'Delete') {
     const path = filePath(call);
-    return { kind: 'row', key, verb: 'use', ...said(lines, deleteFileLineId(call.displayStatus), status), ...(path ? { target: baseName(path) } : {}), status };
+    const id = deleteFileLineId(call.displayStatus);
+    const status = rowStatus(call, id);
+    return { kind: 'row', key, verb: 'use', ...said(lines, id, status), ...(path ? { target: baseName(path) } : {}), status };
   }
 
   if (call.name === 'Read' || call.name === 'NotebookRead') {
