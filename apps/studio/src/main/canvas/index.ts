@@ -14,6 +14,7 @@ export {
   liveCanvasImageIds,
   applyCanvasOps,
   frameShowsPage,
+  canvasFrameAddresses,
   frameShownOver,
   framePagesLive,
   canvasSnapshot,

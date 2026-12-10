@@ -127,7 +127,7 @@ beforeEach(() => {
   installTabFrames();
   const frame: BrowserNode = { id: FRAME_ID, pageId: 'pg_main', kind: 'browser', name: 'Frame', x: 0, y: 0, width: 640, height: 480, order: 0, content: { homeUrl: URL_A } };
   const doc: CanvasDoc = { schemaVersion: 1, docId: 'doc-idle', revision: 1, pages: { pg_main: { id: 'pg_main', name: 'Canvas', order: 0 }, pg_other: { id: 'pg_other', name: 'Other', order: 1 } }, nodes: { [FRAME_ID]: frame } };
-  useCanvasStore.setState({ doc, overlay: { [FRAME_ID]: defaultOverlay(frame) }, serverEntries: [{ entryId: 'server', folderName: 'app', ownership: 'studio-started', status: 'running', port: 3000, ports: [{ port: 3000, origin: 'http://localhost:3000', measured: 'live', everLive: true }], everMeasuredLive: true }] });
+  useCanvasStore.setState({ doc, overlay: { [FRAME_ID]: defaultOverlay(frame) }, serverEntries: [{ entryId: 'server', folderName: 'app', ownership: 'studio-started', status: 'running', port: 3000, ports: [{ port: 3000, origin: 'http://localhost:3000', preview: { kind: 'port', port: 3000 }, measured: 'live', everLive: true }], everMeasuredLive: true }] });
   startFrameLoad();
   container = document.createElement('div');
   document.body.appendChild(container);
@@ -194,6 +194,24 @@ it('does not rerender a live unselected Frame on every zoom tick', async () => {
   const before = toolbarRenders;
   for (const zoom of [0.95, 0.9, 0.85, 0.8]) {
     await act(async () => { flowStore.setState({ transform: [0, 0, zoom] }); });
+  }
+  expect(toolbarRenders).toBe(before);
+});
+
+it('does not rerender a live Frame for unrelated server book broadcasts', async () => {
+  await loaded(await mount());
+  const before = toolbarRenders;
+  for (const measured of ['live', 'dead', 'live'] as const) {
+    await act(async () => {
+      const state = useCanvasStore.getState();
+      const own = structuredClone(state.serverEntries[0]!);
+      state.applyServerBook([own, {
+        ...own,
+        entryId: 'other-server',
+        port: 4000,
+        ports: [{ port: 4000, origin: 'http://localhost:4000', preview: { kind: 'port', port: 4000 }, measured, everLive: true }],
+      }]);
+    });
   }
   expect(toolbarRenders).toBe(before);
 });
@@ -668,6 +686,61 @@ function deferFrameAttachments() {
   return pending;
 }
 
+for (const coversOn of [false, true]) {
+  for (const { url, title } of [
+    { url: URL_A, title: 'Port 3000 is in use' },
+    { url: 'https://preview.example.test/design', title: 'Another app is using preview.example.test' },
+    { url: 'http://preview.example.test:8080/design', title: 'Another app is using preview.example.test:8080' },
+  ]) it(`names the occupied address ${url} without an empty port (covers: ${String(coversOn)})`, async () => {
+    seedFlags({ 'frame-covers': coversOn });
+    const state = useCanvasStore.getState();
+    const doc = state.doc!;
+    const frame = doc.nodes[FRAME_ID];
+    if (frame?.kind !== 'browser') throw new Error('missing browser frame');
+    const initialFrame = { ...frame, content: { homeUrl: url } };
+    useCanvasStore.setState({ doc: { ...doc, nodes: { ...doc.nodes, [FRAME_ID]: initialFrame } }, overlay: { [FRAME_ID]: defaultOverlay(initialFrame) } });
+    startFrameLoad();
+    let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
+    window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
+    const pending = deferFrameAttachments();
+    await mount();
+    await act(async () => {
+      blocked!({ nodeId: FRAME_ID, url });
+      pending[0]!.resolve(null);
+    });
+    if (coversOn) expect(container.textContent).toContain(title);
+    expect(container.textContent).not.toContain('Port  is in use');
+    if (!coversOn) {
+      const cover = container.querySelector('[data-testid="frame-server-cover"]');
+      expect(cover?.textContent).not.toContain(title);
+      expect(cover?.textContent).toContain('Another process is using');
+      expect(container.querySelector('[data-testid="frame-recovery"]')).toBeNull();
+      expect(cover?.querySelector('button')).toBeNull();
+    }
+  });
+}
+
+for (const url of ['http://localhost/', 'https://127.0.0.1/']) it(`preserves main’s default-loopback-port cover wording for ${url}`, async () => {
+  seedFlags({ 'frame-covers': true });
+  const state = useCanvasStore.getState();
+  const doc = state.doc!;
+  const frame = doc.nodes[FRAME_ID] as BrowserNode;
+  const initialFrame = { ...frame, content: { homeUrl: url } };
+  useCanvasStore.setState({ doc: { ...doc, nodes: { ...doc.nodes, [FRAME_ID]: initialFrame } }, overlay: { [FRAME_ID]: defaultOverlay(initialFrame) } });
+  startFrameLoad();
+  let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
+  window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
+  const pending = deferFrameAttachments();
+  await mount();
+  await act(async () => {
+    blocked!({ nodeId: FRAME_ID, url });
+    pending[0]!.resolve(null);
+  });
+  expect(container.textContent).toContain(`Port ${new URL(url).protocol === 'https:' ? '443' : '80'} is in use`);
+  expect(container.textContent).not.toContain('Port  is in use');
+  expect(container.textContent).not.toContain('Another app is using');
+});
+
 for (const eventOrder of ['before-reply', 'after-reply'] as const) it(`covers a frame refused for another project with the block event ${eventOrder} and recovers on its own new port`, async () => {
   seedFlags({ 'frame-covers': true });
   let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
@@ -695,6 +768,87 @@ for (const eventOrder of ['before-reply', 'after-reply'] as const) it(`covers a 
   expect(guests.at(-1)!.element.getAttribute('src')).toBe('about:blank#studio-frame-attach=own');
 });
 
+for (const initiallyHeld of [false, true]) it(`recovers a refused Frame without a local server entry only when its foreign port is released (initially held: ${String(initiallyHeld)})`, async () => {
+  seedFlags({ 'frame-covers': true });
+  const own = useCanvasStore.getState().serverEntries[0]!;
+  const unrelated = {
+    ...own,
+    entryId: 'unrelated-server',
+    port: 4000,
+    ports: [{ port: 4000, origin: 'http://localhost:4000', preview: { kind: 'port' as const, port: 4000 }, measured: 'live' as const, everLive: true }],
+  };
+  useCanvasStore.getState().applyServerBook([], initiallyHeld ? [3000] : undefined);
+  let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
+  window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
+  const pending = deferFrameAttachments();
+  await mount();
+  await act(async () => {
+    blocked!({ nodeId: FRAME_ID, url: URL_A });
+    pending[0]!.resolve(null);
+  });
+  expect(frameLoad().phase).toBe('failed');
+  const refused = frameLoad().navigation;
+
+  await act(async () => { useCanvasStore.getState().applyServerBook([], [3000]); });
+  expect(pending).toHaveLength(1);
+  const before = toolbarRenders;
+  for (const otherPort of [4000, 4001, 4002]) {
+    await act(async () => {
+      useCanvasStore.getState().applyServerBook([structuredClone(unrelated)], [3000, otherPort]);
+    });
+    expect(pending).toHaveLength(1);
+    expect(frameLoad().navigation).toBe(refused);
+    expect(container.querySelector('[data-server-cover="occupied"]')).not.toBeNull();
+    expect(toolbarRenders).toBe(before);
+  }
+
+  await act(async () => { useCanvasStore.getState().applyServerBook([unrelated], [4002]); });
+  expect(pending).toHaveLength(2);
+  expect(frameLoad().phase).toBe('starting');
+  expect(frameLoad().navigation).toBeGreaterThan(refused);
+  expect(container.querySelector('[data-server-cover="occupied"]')).toBeNull();
+  expect(useCanvasStore.getState().serverEntries).toEqual([unrelated]);
+  expect((useCanvasStore.getState().doc!.nodes[FRAME_ID] as BrowserNode).content.homeUrl).toBe(URL_A);
+  await act(async () => { pending[1]!.resolve({ url: 'about:blank#studio-frame-attach=released' }); });
+  expect(container.querySelectorAll('webview')).toHaveLength(1);
+});
+
+for (const initiallyHeld of [false, true]) it(`retries a named Frame only when its relevant foreign origin releases (initially held: ${String(initiallyHeld)})`, async () => {
+  seedFlags({ 'frame-covers': true });
+  const url = 'https://preview.example.test/design?mode=dark';
+  const state = useCanvasStore.getState();
+  const doc = state.doc!;
+  const frame = doc.nodes[FRAME_ID] as BrowserNode;
+  const namedFrame = { ...frame, content: { homeUrl: url } };
+  useCanvasStore.setState({ doc: { ...doc, nodes: { ...doc.nodes, [FRAME_ID]: namedFrame } }, overlay: { [FRAME_ID]: defaultOverlay(namedFrame) } });
+  state.applyServerBook([], undefined, initiallyHeld ? [FRAME_ID] : undefined);
+  startFrameLoad();
+  let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
+  window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
+  const pending = deferFrameAttachments();
+  await mount();
+  await act(async () => {
+    blocked!({ nodeId: FRAME_ID, url });
+    pending[0]!.resolve(null);
+  });
+  const refused = frameLoad().navigation;
+  await act(async () => { state.applyServerBook([], undefined, [FRAME_ID]); });
+  expect(pending).toHaveLength(1);
+  const renders = toolbarRenders;
+  for (const other of ['other-frame', 'another-frame']) {
+    await act(async () => { state.applyServerBook([], [4000], [FRAME_ID, other]); });
+    expect(pending).toHaveLength(1);
+    expect(frameLoad().navigation).toBe(refused);
+    expect(toolbarRenders).toBe(renders);
+  }
+  await act(async () => { state.applyServerBook([], [4000], ['other-frame']); });
+  expect(pending).toHaveLength(2);
+  expect(container.querySelector('[data-server-cover="occupied"]')).toBeNull();
+  await act(async () => { pending[1]!.resolve({ url: 'about:blank#studio-frame-attach=released-origin' }); });
+  expect(container.querySelector('webview')?.getAttribute('src')).toBe('about:blank#studio-frame-attach=released-origin');
+  expect(useCanvasStore.getState().doc!.nodes[FRAME_ID]).toEqual(namedFrame);
+});
+
 it('keeps the measured occupied cover when an attachment block arrives after the server book', async () => {
   seedFlags({ 'frame-covers': true });
   let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
@@ -713,7 +867,7 @@ it('keeps the measured occupied cover when an attachment block arrives after the
   expect(container.querySelector('webview')).toBeNull();
 });
 
-for (const wasLive of [false, true]) it(`rechecks a refused port after the project server book changes without moving its saved address (was live: ${String(wasLive)})`, async () => {
+for (const wasLive of [false, true]) it(`keeps a refused port blocked until its server claim changes without moving its saved address (was live: ${String(wasLive)})`, async () => {
   seedFlags({ 'frame-covers': true });
   let blocked: Parameters<StudioBridge['onCanvasFrameBlocked']>[0] | undefined;
   window.studio = { ...window.studio, onCanvasFrameBlocked: listener => { blocked = listener; return () => { blocked = undefined; }; } };
@@ -729,9 +883,25 @@ for (const wasLive of [false, true]) it(`rechecks a refused port after the proje
   });
   expect(container.querySelector('[data-server-cover="occupied"]')).not.toBeNull();
   expect(container.querySelector('webview')).toBeNull();
+  const before = toolbarRenders;
+  for (const measured of ['live', 'dead', 'live'] as const) {
+    await act(async () => {
+      const state = useCanvasStore.getState();
+      const own = structuredClone(state.serverEntries[0]!);
+      state.applyServerBook([own, {
+        ...own,
+        entryId: 'other-server',
+        port: 4000,
+        ports: [{ port: 4000, origin: 'http://localhost:4000', preview: { kind: 'port', port: 4000 }, measured, everLive: true }],
+      }]);
+    });
+    expect(pending).toHaveLength(1);
+    expect(container.querySelector('[data-server-cover="occupied"]')).not.toBeNull();
+    expect(toolbarRenders).toBe(before);
+  }
   await act(async () => {
     const state = useCanvasStore.getState();
-    state.applyServerBook(state.serverEntries.map(entry => ({ ...entry, ports: entry.ports.map(port => ({ ...port })) })));
+    state.applyServerBook(state.serverEntries.map(entry => entry.entryId === 'server' ? { ...entry, entryId: 'restarted-server' } : entry));
   });
   expect(pending).toHaveLength(2);
   await act(async () => { pending[1]!.resolve({ url: 'about:blank#studio-frame-attach=restarted' }); });
@@ -754,7 +924,7 @@ it('fails the Frame when its attachment is refused and restarts it when the bloc
 
   await act(async () => {
     const state = useCanvasStore.getState();
-    state.applyServerBook(state.serverEntries.map(entry => ({ ...entry, ports: entry.ports.map(port => ({ ...port })) })));
+    state.applyServerBook(state.serverEntries.map(entry => ({ ...entry, entryId: 'restarted-server' })));
   });
   expect(frameLoad().phase).toBe('starting');
   expect(frameLoad().navigation).toBeGreaterThan(refused);
@@ -1975,7 +2145,7 @@ it('recovers the page the guest reached, not a target it already finished loadin
     ownership: 'studio-started' as const,
     status: measured === 'live' ? ('running' as const) : ('stopped' as const),
     port,
-    ports: [{ port, origin: `http://localhost:${String(port)}`, measured, everLive: true }],
+    ports: [{ port, origin: `http://localhost:${String(port)}`, preview: { kind: 'port' as const, port }, measured, everLive: true }],
     everMeasuredLive: true,
   });
   const intents: unknown[] = [];
@@ -2056,7 +2226,7 @@ it('retries the page whose navigation failed, not the one the guest is still sho
 
 it('starts the server that owns the page that failed rather than remounting a guest at a dead port', async () => {
   hoverFrame();
-  const entries = [{ entryId: 'other-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
+  const entries = [{ entryId: 'other-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', preview: { kind: 'port' as const, port: 3001 }, measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
   const intents: unknown[] = [];
   window.studio = { ...window.studio, serverIntent: (intent) => { intents.push(intent); } };
   useCanvasStore.setState({ serverEntries: entries });
@@ -2083,7 +2253,7 @@ it('starts the server that owns the page that failed rather than remounting a gu
 it('targets the server at the pending navigation address rather than the previous page', async () => {
   hoverFrame();
   const targetUrl = 'http://localhost:3001/next';
-  const entries = [{ entryId: 'target-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
+  const entries = [{ entryId: 'target-server', folderName: 'app', ownership: 'studio-started' as const, status: 'stopped' as const, port: 3001, ports: [{ port: 3001, origin: 'http://localhost:3001', preview: { kind: 'port' as const, port: 3001 }, measured: 'dead' as const, everLive: true }], everMeasuredLive: true }];
   const intents: unknown[] = [];
   useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: {
     saved: { revision: 'r1', definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 3001 }] } },

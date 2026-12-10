@@ -123,5 +123,7 @@
   "canvas.node.menu.delete": "Delete",
   "canvas.reload.one": "Frame reloaded",
   "canvas.reload.many": "{count} Frames reloaded",
-  "canvas.agentEmote.yourAgent": "Your agent"
+  "canvas.agentEmote.yourAgent": "Your agent",
+  "canvas.frameCover.hostTaken.title": "Another app is using {host}",
+  "canvas.frameCover.hostTaken.body": "This address isn’t serving this project’s app."
 }

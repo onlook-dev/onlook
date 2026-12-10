@@ -73,7 +73,7 @@ function isStarting(cover: CoverState): boolean {
   return cover === 'agent-starting' || cover === 'studio-starting';
 }
 
-function hostOf(url: string): string {
+export function hostOf(url: string): string {
   try {
     return new URL(url).host;
   } catch {
@@ -81,7 +81,16 @@ function hostOf(url: string): string {
   }
 }
 
+export function urlPort(url: string): string {
+  try {
+    return new URL(url).port;
+  } catch {
+    return '';
+  }
+}
+
 function bodyText(cover: CoverState, url: string, homeUrl: string, failure: FrameLoadFailure | undefined): string | undefined {
+  if (cover === 'port-taken' && localPort(url) === null) return t('canvas.frameCover.hostTaken.body');
   if (cover === 'page-failed') {
     if (failure === undefined) return undefined;
     const copy = loadFailureCopy(failure, homeUrl);
@@ -120,7 +129,10 @@ export function FrameCover({ cover, actions, width, height, url, homeUrl, failur
   const band = coverBand(width, height);
   const grow = coverGrowth(width, height);
   const isFull = band === 'full';
-  const title = t(TITLE[cover], { port: String(localPort(url) ?? '') });
+  const port = localPort(url);
+  const title = cover === 'port-taken' && port === null
+    ? t('canvas.frameCover.hostTaken.title', { host: hostOf(url) })
+    : t(TITLE[cover], { port: port === null ? urlPort(url) : String(port) });
   const showsBody = isFull || band === 'plain';
   const body = showsBody && !askFailed ? bodyText(cover, url, homeUrl, failure) : undefined;
   const shown = actions.slice(0, band === 'short' ? 1 : undefined);

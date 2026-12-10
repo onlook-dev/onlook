@@ -34,7 +34,7 @@ export function createSetupPortMove(apply: ApplyCanvasOps) {
         return resolve(doc);
       }, cwd), (doc) => {
         const ops: CanvasOp[] = [];
-        for (const op of portFollowOps(doc, from, to)) {
+        for (const op of portFollowOps(doc, { kind: 'port', port: from }, { kind: 'port', port: to })) {
           if (op.type !== 'set-home-url') continue;
           const node = doc.nodes[op.id];
           if (node?.kind !== 'browser') continue;

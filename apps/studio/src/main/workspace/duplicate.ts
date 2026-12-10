@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { cp, mkdir, rm } from 'node:fs/promises';
-import { workspaceDisplayName, type CanvasDoc, type HeldOrigin, type WorkspaceCreateResult, type WorkspacePlan } from '@studio/events';
+import { workspaceDisplayName, type CanvasDoc, type HeldOrigin, type PreviewClaim, type WorkspaceCreateResult, type WorkspacePlan } from '@studio/events';
 import { t } from '@studio/i18n';
 import { pathSpellings } from '../lib/canonical-path.js';
 import { readCanvasPageCameras, readStoredCurrentPage, writeCanvasCamera, writeCurrentPage, forgetCanvasCamera } from '../canvas/camera.js';
@@ -12,19 +12,19 @@ import { createFsDocumentStore, deleteCanvasDocFiles, readExistingCanvasDoc } fr
 import { canvasSnapshotFor } from '../canvas/index.js';
 import { knownCanvasDocId, rebindCanvasDoc, forgetCanvasDoc } from '../canvas/registry.js';
 import { clearWorkspaceImages, settlePending } from '../images/store.js';
-import { entryForFolder, serverBookEntries } from '../server/book.js';
+import { serverBookEntries } from '../server/book.js';
 import { copyEnvFiles } from './env-files.js';
 import { addWorktree, branchExists, captureDiskSnapshot, git, materializeDiskSnapshot, removeWorktree, type DiskSnapshot } from './git.js';
 import type { ReadyWorkspacePlan } from './index.js';
 import { nextCopyName } from './naming.js';
-import { knownProject, projectsOfRepo, setWorkspaceArchived, workspaceHeldOrigin, workspacePathFor, type ProjectRecord } from './store.js';
+import { knownProject, normalizePath, projectsOfRepo, setWorkspaceArchived, workspaceHeldOrigin, workspacePathFor, type ProjectRecord } from './store.js';
 
 interface DuplicateCut {
   history?: 'none';
   source: ProjectRecord;
   heldOrigin?: HeldOrigin;
   name: string;
-  sourcePort?: number;
+  sourcePreview?: PreviewClaim;
   snapshot?: DiskSnapshot;
   doc?: CanvasDoc;
   docId: string;
@@ -46,12 +46,13 @@ export async function planDuplicate(sourcePath: string): Promise<WorkspacePlan> 
   const workspacePath = workspacePathFor(source.repoIdentity, workspaceName, source.sourceRepoRoot);
   const sourceDocId = knownCanvasDocId(source.workspacePath);
   const servers = serverBookEntries(source.workspacePath);
-  const server = entryForFolder(source.workspacePath, source.workspacePath) ?? (servers.length === 1 ? servers[0] : undefined);
+  const server = servers.find((entry) => entry.folder === normalizePath(source.workspacePath)) ?? (servers.length === 1 ? servers[0] : undefined);
+  const sourcePort = server?.ports.find((port) => port.measured === 'live') ?? server?.ports[0];
   const heldOrigin = workspaceHeldOrigin(source);
   const cut: DuplicateCut = {
     ...(source.history === 'none' && heldOrigin === 'blank' ? { history: 'none' as const } : {}),
     source: structuredClone(source), name, docId: randomUUID(), ownsWorktree: false, imageIds: [],
-    sourcePort: server?.ports.find((port) => port.measured === 'live')?.port ?? server?.ports[0]?.port,
+    sourcePreview: sourcePort?.preview,
     heldOrigin,
     cameras: sourceDocId === undefined ? {} : readCanvasPageCameras(sourceDocId),
     currentPageId: sourceDocId === undefined ? undefined : readStoredCurrentPage(sourceDocId),
@@ -99,7 +100,7 @@ export async function fabricateDuplicate(plan: ReadyWorkspacePlan): Promise<Work
       await materializeDiskSnapshot(plan.workspacePath, snapshot);
       copiedEnvFiles = await copyEnvFiles({ repoRoot: cut.source.workspacePath, workspacePath: plan.workspacePath, untracked: 'all' });
     }
-    const { doc, pageIds } = await cloneCanvasDocument(cut.doc, cut.docId, plan.workspacePath, cut.sourcePort);
+    const { doc, pageIds } = await cloneCanvasDocument(cut.doc, cut.docId, plan.workspacePath, cut.sourcePreview);
     cut.imageIds = Object.values(doc.nodes).flatMap((node) => node.kind === 'image' ? [node.content.imageId] : []);
     await createFsDocumentStore().persist(doc);
     for (const [pageId, camera] of Object.entries(cut.cameras)) {

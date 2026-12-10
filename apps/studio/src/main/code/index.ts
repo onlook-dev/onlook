@@ -24,6 +24,7 @@ import { frameMirror } from '../canvas/mirror.js';
 import { identifyComponent, readComponentMap } from './mapper/identify.js';
 import { mapSelection } from './mapper/pipeline.js';
 import { fetchTextFromFrame } from './mapper/sources.js';
+import { projectOwnsPage } from '../server/book.js';
 
 function identify(req: CodeIdentifyRequest): Promise<CodeIdentifyResult> {
   return identifyComponent(
@@ -64,6 +65,7 @@ export function registerCodeHandlers(): void {
         worktree: project.root,
         identify,
         fetchText: fetchTextFromFrame,
+        ownsPage: (url) => projectOwnsPage(project.root, url),
         search: (query) => searchCode(project.root, { query }),
       },
       req,

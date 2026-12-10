@@ -1,12 +1,27 @@
+import type { PreviewClaim } from './server.js';
+
+export type PreviewSetting = { kind: 'manual'; url: string } | { kind: 'port' };
+
 export interface ProjectSetupDefinition {
   prepare: string;
   install: { script: string; inputs: string[]; outputs: string[] };
-  servers: { id: string; cwd: string; start: string; port: number }[];
+  servers: { id: string; cwd: string; start: string; port: number; previewUrl?: string }[];
 }
 
 export interface VersionedProjectSetup {
   revision: string;
   definition: ProjectSetupDefinition;
+}
+
+export function replacePreviewUrl(definition: ProjectSetupDefinition, serverId: string, previewUrl: string | null): ProjectSetupDefinition {
+  return {
+    ...definition,
+    servers: definition.servers.map((server) => {
+      if (server.id !== serverId) return server;
+      const { previewUrl: _previous, ...rest } = server;
+      return previewUrl === null ? rest : { ...rest, previewUrl };
+    }),
+  };
 }
 
 export interface ProjectSetupFailure {
@@ -27,6 +42,7 @@ export interface ProjectSetupSnapshot {
   state: 'idle' | 'preparing' | 'installing' | 'starting' | 'running' | 'stopping' | 'failed';
   failure: ProjectSetupFailure | null;
   portMoves?: { from: number; to: number }[];
+  previews?: Record<string, PreviewClaim | { kind: 'conflict'; port: number; url: string; heldBy: string }>;
 }
 
 export interface ProjectSetupAction {

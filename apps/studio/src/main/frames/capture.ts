@@ -1,4 +1,4 @@
-import { portHeldByOtherProject } from '../server/book.js';
+import { portHeldByOtherProject, projectClaimsPage } from '../server/book.js';
 
 const captures = new WeakMap<Electron.WebContents, { id: string; worktreePath: string; signal: AbortSignal }>();
 
@@ -12,6 +12,6 @@ export function frameCaptureAllows(contents: Electron.WebContents, url: string):
   if (!owner || owner.signal.aborted || contents.isDestroyed()) return false;
   try {
     const protocol = new URL(url).protocol;
-    return (protocol === 'http:' || protocol === 'https:') && !portHeldByOtherProject(owner.worktreePath, url);
+    return (protocol === 'http:' || protocol === 'https:') && (!projectClaimsPage(owner.worktreePath, url) || !portHeldByOtherProject(owner.worktreePath, url));
   } catch { return false; }
 }

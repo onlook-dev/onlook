@@ -17,7 +17,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { t, type StringKey } from '@studio/i18n';
 import { GlyphLoadingCircle, WindowGlyph } from '../../icons/glyphs.js';
 import { REGION } from '../../layout.js';
-import { DEFAULT_FRAME_SIZE, displayUrl, frameServerCover, frameUnderQuote, isStartableCover, matchServerPort, shownOverFrame, type FrameServerCover } from '@studio/events';
+import { DEFAULT_FRAME_SIZE, displayUrl, frameServerCover, frameUnderQuote, isStartableCover, localPort, matchServerPort, shownOverFrame, type FrameServerCover } from '@studio/events';
 import {
   frameRecoveryUrl,
   frameShownFacts,
@@ -36,7 +36,7 @@ import { NodeResizeHandles } from '../NodeResizeHandles.jsx';
 import { FrameQuote } from './FrameQuote.js';
 import { frameCover, isAskableCover, olderCover, recoveryAction, type CoverAction } from './coverState.js';
 import { coverAsk } from './coverAsk.js';
-import { FrameCover } from './FrameCover.js';
+import { FrameCover, hostOf, urlPort } from './FrameCover.js';
 import { useHeldCover } from './useHeldCover.js';
 import { useFlag } from '../../flags/store.js';
 import { canSubmitPrompt, useAgentStore } from '../../agent/store.js';
@@ -87,6 +87,16 @@ function shownInlineChat(
   const record = shownRecord(state);
   if (record?.anchor === 'node') return record.anchorId === id ? record : null;
   return focusedFrameId(state) === id ? record : null;
+}
+
+type AttachmentState = { phase: 'ready' } | { phase: 'refused'; key: string; ownership: string };
+
+function attachmentOwnership(state: ReturnType<typeof useCanvasStore.getState>, id: string, url: string): string {
+  const port = localPort(url);
+  if (port !== null && state.blockedServerPorts?.includes(port)) return 'foreign';
+  if (port === null && state.blockedPreviewFrames?.includes(id)) return 'foreign';
+  const match = matchServerPort(state.serverEntries, url);
+  return match === undefined ? 'unclaimed' : JSON.stringify([match.entry.entryId, match.entry.ownership, match.entry.status, match.port]);
 }
 
 // The node box is the page's viewport box: the chrome hangs outside the flow, counter-scaled, since an in-flow bar resizes the page on every zoom step (ONL-1862).
@@ -193,19 +203,28 @@ export function FrameNode({
   // What the guest keeps across an idle release: both its picture and its recovery attempt survive one (ONL-3414).
   const acrossRelease = `${mountNonce}:${guestEpoch}`;
   const attachmentKey = JSON.stringify([mountUrl, attempt]);
-  const [blockedAttachment, setBlockedAttachment] = useState<{ key: string; entries: ReturnType<typeof useCanvasStore.getState>['serverEntries'] } | null>(null);
-  const serverEntries = useCanvasStore((state) => blockedAttachment === null ? null : state.serverEntries);
+  const [attachment, setAttachment] = useState<AttachmentState>({ phase: 'ready' });
+  const ownership = useCanvasStore((state) => attachment.phase === 'refused' ? attachmentOwnership(state, id, mountUrl) : 'unclaimed');
   const onAttachRefused = useCallback((reason: 'blocked' | 'unavailable') => {
-    if (reason === 'blocked') setBlockedAttachment({ key: attachmentKey, entries: useCanvasStore.getState().serverEntries });
+    if (reason === 'blocked') {
+      setAttachment({ phase: 'refused', key: attachmentKey, ownership: attachmentOwnership(useCanvasStore.getState(), id, mountUrl) });
+    }
     useCanvasStore.getState().noteFrameLoad(id, { kind: 'attachment-refused' });
-  }, [attachmentKey, id]);
+  }, [attachmentKey, mountUrl, id]);
   useEffect(() => {
-    if (blockedAttachment === null || (blockedAttachment.key === attachmentKey && blockedAttachment.entries === serverEntries)) return;
-    setBlockedAttachment(null);
+    if (attachment.phase === 'ready') return;
+    if (attachment.key === attachmentKey) {
+      if (attachment.ownership === ownership) return;
+      if (ownership === 'foreign') {
+        setAttachment({ phase: 'refused', key: attachmentKey, ownership });
+        return;
+      }
+    }
+    setAttachment({ phase: 'ready' });
     useCanvasStore.getState().noteFrameLoad(id, { kind: 'restart' });
-  }, [blockedAttachment, attachmentKey, serverEntries, id]);
-  const serverCover = blockedAttachment?.key === attachmentKey && blockedAttachment.entries === serverEntries ? 'occupied' : data.serverCover;
-  const recoveryUrl = frameRecoveryUrl(data);
+  }, [attachment, attachmentKey, ownership, id]);
+  const serverCover = attachment.phase === 'refused' && attachment.key === attachmentKey ? 'occupied' : data.serverCover;
+  const recoveryUrl = useCanvasStore((state) => frameRecoveryUrl(data, state.serverEntries));
   const effectiveHealth = serverCover !== undefined ? 'unreachable' : data.health;
   const startUnderWay = useStartUnderWay();
   const shownFacts = { ...frameShownFacts(data), cover: serverCover, serverStarting: data.serverStarting === true || startUnderWay !== null };
@@ -216,7 +235,10 @@ export function FrameNode({
   const isInPlace = useIsInPlace();
   const canAsk = useAgentStore(canSubmitPrompt) && !isInPlace;
   const pageCrashed = under.kind === 'crashed';
-  const recoveryTitle = t(pageCrashed ? 'frame.covers.pageCrashed.title' : serverCover === undefined ? 'frame.covers.nothing.title' : SERVER_COVER_TITLE[serverCover], { port: urlPort(recoveryUrl) });
+  const recoveryPort = localPort(recoveryUrl);
+  const recoveryTitle = !pageCrashed && serverCover === 'occupied' && recoveryPort === null
+    ? t('canvas.frameCover.hostTaken.title', { host: hostOf(recoveryUrl) })
+    : t(pageCrashed ? 'frame.covers.pageCrashed.title' : serverCover === undefined ? 'frame.covers.nothing.title' : SERVER_COVER_TITLE[serverCover], { port: urlPort(recoveryUrl) });
   const recoveryDetail = t(pageCrashed ? 'frame.covers.pageCrashed.body' : serverCover === undefined ? 'frame.health.unreachable.tooltip' : SERVER_COVER_COPY[serverCover], { url: displayUrl(recoveryUrl) });
   const recoveryAsk = useRecoveryAsk(id);
 
@@ -764,12 +786,4 @@ export function FrameLoadingLabel({ scale = 1 }: { scale?: number }): React.JSX.
       </div>
     </Center>
   );
-}
-
-function urlPort(url: string): string {
-  try {
-    return new URL(url).port;
-  } catch {
-    return '';
-  }
 }

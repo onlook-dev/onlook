@@ -1,5 +1,6 @@
 import { tool, type SdkMcpToolDefinition } from '@anthropic-ai/claude-agent-sdk';
 import type { ProjectSetupAction, ProjectSetupResult, ProjectSetupSnapshot } from '@studio/events';
+import { normalizePreviewUrl } from '@studio/events';
 import { z } from 'zod';
 import { PROJECT_SETUP_TOOL_NAMES } from './tool-names.js';
 import { serverWasStopped } from '../server/user-stop.js';
@@ -31,7 +32,7 @@ export function respectServerStop(cwd: string, sinks: ProjectSetupToolSinks): Pr
 const definition = z.object({
   prepare: z.string().max(65536),
   install: z.object({ script: z.string().max(65536), inputs: z.array(z.string()), outputs: z.array(z.string()) }).strict(),
-  servers: z.array(z.object({ id: z.string().min(1), cwd: z.string().min(1), start: z.string().min(1).max(65536), port: z.number().int().min(1).max(65535) }).strict()).min(1).max(32),
+  servers: z.array(z.object({ id: z.string().min(1), cwd: z.string().min(1), start: z.string().min(1).max(65536), port: z.number().int().min(1).max(65535), previewUrl: z.string().refine((value) => normalizePreviewUrl(value) !== null).optional().describe('Full HTTP(S) Preview URL, including any path and query. Omit to use automatic detection. No credentials.') }).strict()).min(1).max(32),
 }).strict();
 const runAction = z.object({ action: z.enum(['start', 'stop', 'restart']), serverIds: z.array(z.string()).optional() }).strict();
 const respond = (value: ProjectSetupSnapshot | ProjectSetupResult) => ({ content: [{ type: 'text' as const, text: JSON.stringify(value) }], ...('ok' in value && !value.ok ? { isError: true } : {}) });

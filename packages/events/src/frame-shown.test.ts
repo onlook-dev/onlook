@@ -53,13 +53,27 @@ describe('a frame’s server facts (ONL-2960)', () => {
     folderName: 'shop',
     ownership: 'agent-started',
     status: 'running',
-    ports: [{ port: 3000, origin: originForPort(3000), measured, everLive: true }],
+    ports: [{ port: 3000, origin: originForPort(3000), preview: { kind: 'port', port: 3000 }, measured, everLive: true }],
     everMeasuredLive: true,
   });
 
   it('reads the server at the address the frame points to', () => {
     expect(frameServerFacts([entry('dead')], { pointedUrl: 'http://localhost:3000/', pendingHome: false })).toEqual({ cover: 'dead', serverLive: false, serverStarting: false });
     expect(frameServerFacts([entry('live')], { pointedUrl: 'http://localhost:3000/', pendingHome: false })).toEqual({ cover: undefined, serverLive: true, serverStarting: false });
+  });
+
+  it.each([
+    ['an encoded multiline query', 'http://localhost:3000/search?q=first%0Asecond'],
+    ['a query longer than the Preview URL limit', `http://localhost:3000/search?q=${'query'.repeat(2048)}`],
+  ])('keeps port-only server association for %s', (_case, pointedUrl) => {
+    const frame = { pointedUrl, pendingHome: false };
+    expect(frameServerFacts([entry('dead')], frame)).toEqual({ cover: 'dead', serverLive: false, serverStarting: false });
+    expect(frameServerFacts([entry('live')], frame)).toEqual({ cover: undefined, serverLive: true, serverStarting: false });
+  });
+
+  it('does not associate a file URL with a port-only server', () => {
+    const server = { ...entry('live'), ports: [{ port: 80, origin: originForPort(80), preview: { kind: 'port', port: 80 }, measured: 'live', everLive: true } as const] };
+    expect(frameServerFacts([server], { pointedUrl: 'file://localhost/etc/passwd', pendingHome: false })).toEqual({ cover: undefined, serverLive: false, serverStarting: false });
   });
 
   it('covers a frame waiting on its home as a server not yet started, even with a live server at its address', () => {

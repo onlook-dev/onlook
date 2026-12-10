@@ -1,10 +1,11 @@
 import type { ChildProcess } from 'node:child_process';
-import { resolve } from 'node:path';
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
+import type { PreviewClaim, ProjectSetupAction, ProjectSetupFailure, ProjectSetupResult, ProjectSetupSnapshot, ServerOwnership, VersionedProjectSetup } from '@studio/events';
+import { serverUrlMatches } from '@studio/events';
 import { t } from '@studio/i18n';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { userEnv } from '../env/shell-env.js';
+import { userEnv, userEnvSync } from '../env/shell-env.js';
 import { log } from '../log/index.js';
 import { identifyListener, isAlive, verifiesFor, type IdentifyListener, type ListenerIdentity } from '../server/owner.js';
 import { probePort } from '../server/probe.js';
@@ -22,6 +23,8 @@ import { signalWslListener } from '../env/wsl-processes.js';
 import { ensureWslEnvironment } from '../env/wsl-env.js';
 import { restoreRetiredStarterServerFile } from '../starter/retire.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
+import { createPreviewResolver, previewDetectionCandidate } from './preview-url.js';
+import { substitutePort } from './command.js';
 
 type Server = VersionedProjectSetup['definition']['servers'][number];
 interface RuntimeEndpoint {
@@ -74,6 +77,8 @@ export interface ProjectSetupDeps {
   shell?: (cwd: string, env: NodeJS.ProcessEnv) => string | undefined;
   allowed?: (cwd: string) => boolean;
   changed?: (cwd: string, snapshot: ProjectSetupSnapshot) => void;
+  previewChanged?: (cwd: string) => void;
+  previewBlocked?: (cwd: string, url: string) => boolean;
   runCompleted?: (cwd: string, measurement: Omit<TelemetryProperties<'project_setup_run_completed'>, 'project_id'>) => void;
   installationChecked?: (cwd: string, reused: boolean) => void;
   diagnostics?: (cwd: string, measurement: Partial<PreviewDiagnostics>, reset?: boolean) => void;
@@ -112,6 +117,79 @@ function groupAlive(handle: ProcessHandle): boolean {
 
 export function createProjectSetupService(deps: ProjectSetupDeps) {
   const store = deps.state ?? setupState;
+  const previewResolver = createPreviewResolver();
+  const environments = new Map<string, NodeJS.ProcessEnv>();
+  const previewEnvironment = (cwd: string): NodeJS.ProcessEnv | undefined => environments.get(cwd) ?? (deps.env === undefined ? userEnvSync() : undefined);
+  type PreviewResolution = { kind: 'port' } | { kind: 'manual'; url: string } | { kind: 'detected'; url: string } | { kind: 'conflict'; url: string; heldBy: string };
+  type ResolvedServer = { id: string; port: number; folder: string; sourceFolder: string; preview: PreviewResolution };
+  type ResolvedPreviews = { revision: string | null; servers: ResolvedServer[] };
+  const resolutions = new Map<string, ResolvedPreviews>();
+  const claimOf = (resolution: ResolvedPreviews | undefined, server: ResolvedServer | undefined, revision: string | null, port: number): NonNullable<ProjectSetupSnapshot['previews']>[string] => {
+    const preview = resolution?.revision === revision ? server?.preview : undefined;
+    return preview !== undefined && preview.kind !== 'port' ? { ...preview, port } : { kind: 'port', port };
+  };
+  const exposedPreviews = (resolution: ResolvedPreviews | undefined): string => JSON.stringify((resolution?.servers ?? []).flatMap((server) => {
+    const claim = claimOf(resolution, server, resolution?.revision ?? null, server.port);
+    return claim.kind === 'port' || claim.kind === 'conflict' ? [] : [{ id: server.id, folder: server.folder, claim }];
+  }));
+  const notifyPreviews = (cwd: string, previous: string): void => {
+    if (previous !== exposedPreviews(resolutions.get(cwd))) deps.previewChanged?.(cwd);
+  };
+  const refreshPreviews = (cwd: string): void => {
+    cwd = store.key(cwd);
+    const saved = store.read(cwd).saved;
+    const servers = (saved?.definition.servers ?? []).map((server): ResolvedServer => {
+      const claim: PreviewClaim = server.previewUrl === undefined && !previewDetectionCandidate(server) ? { kind: 'port', port: server.port }
+        : previewResolver.resolve(cwd, saved, server.port, server.previewUrl === undefined ? previewEnvironment(cwd) : undefined, resolve(cwd, server.cwd));
+      const sourceFolder = resolve(cwd, server.cwd);
+      return { id: server.id, port: server.port, sourceFolder, folder: claim.kind === 'port' ? sourceFolder : canonicalPath(sourceFolder), preview: claim.kind === 'port' ? { kind: 'port' } : { kind: claim.kind, url: claim.url } };
+    });
+    const resolved = servers.map((server, index): ResolvedServer => {
+      if (server.preview.kind === 'port') return server;
+      const url = server.preview.url;
+      const heldBy = deps.previewBlocked?.(cwd, url) ? 'another-project' : servers.find((other, otherIndex) => other.id !== server.id && serverUrlMatches(url,
+        other.preview.kind !== 'port' && (other.preview.kind === 'manual' || (server.preview.kind === 'detected' && otherIndex < index))
+          ? { kind: 'manual', port: other.port, url: other.preview.url }
+          : { kind: 'port', port: other.port },
+      ))?.id;
+      return heldBy === undefined ? server : { ...server, preview: { kind: 'conflict', url, heldBy } };
+    });
+    if (resolved.every((server) => server.preview.kind === 'port')) resolutions.delete(cwd);
+    else resolutions.set(cwd, { revision: saved?.revision ?? null, servers: resolved });
+  };
+  const resolvePreview = (cwd: string, port: number, folder = cwd): PreviewClaim => {
+    const key = store.knownKey(cwd);
+    const resolution = resolutions.get(key);
+    if (resolution === undefined) return { kind: 'port', port };
+    const requested = resolve(cwd, folder);
+    const fromProject = relative(resolve(cwd), requested);
+    const absolute = fromProject === '..' || fromProject.startsWith(`..${sep}`) || isAbsolute(fromProject) ? requested : resolve(key, fromProject);
+    const server = resolution.servers.find((server) => server.port === port && (server.folder === absolute || server.sourceFolder === absolute));
+    const claim = claimOf(resolution, server, store.savedRevision(key), port);
+    return claim.kind === 'conflict' ? { kind: 'port', port } : claim;
+  };
+  const admitPreview = (cwd: string, port: number, folder: string): void => {
+    const preview = resolvePreview(cwd, port, folder);
+    if (preview.kind === 'port' || !deps.previewBlocked?.(cwd, preview.url)) return;
+    cwd = store.knownKey(cwd);
+    const resolution = resolutions.get(cwd);
+    if (resolution) {
+      const previous = exposedPreviews(resolution);
+      resolutions.set(cwd, { ...resolution, servers: resolution.servers.map((server) => server.port === port ? { ...server, preview: { kind: 'conflict', url: preview.url, heldBy: 'another-project' } } : server) });
+      notifyPreviews(cwd, previous);
+      deps.changed?.(cwd, snapshot(cwd));
+    }
+  };
+  const claimsPreview = (cwd: string, url: string): boolean => {
+    const key = store.knownKey(cwd);
+    const resolution = resolutions.get(key);
+    if (resolution === undefined) return false;
+    const revision = store.savedRevision(key);
+    return resolution.servers.some((server) => {
+      const claim = claimOf(resolution, server, revision, server.port);
+      return claim.kind !== 'port' && serverUrlMatches(url, { ...claim, kind: 'manual' });
+    });
+  };
   const probe = deps.probe ?? probePort;
   const identify = deps.identify ?? identifyListener;
   const identityOf = async (port: number, folder: string, signal: AbortSignal): Promise<ListenerIdentity | undefined> => {
@@ -147,7 +225,12 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const record = store.read(cwd);
     const phase = phases.get(cwd);
     const failure = phase?.state === 'failed' ? phase.failure : retainedFailures.get(cwd) ?? record.failure;
-    return structuredClone({ ...snapshotOf({ ...record, failure }, phase?.state), ...(portMoves.has(cwd) ? { portMoves: portMoves.get(cwd) } : {}) });
+    const resolution = resolutions.get(cwd);
+    const previews = Object.fromEntries((record.saved?.definition.servers ?? []).map((server) => {
+      const claim = claimOf(resolution, resolution?.servers.find((claim) => claim.id === server.id), record.saved?.revision ?? null, server.port);
+      return [server.id, claim] as const;
+    }).filter(([, claim]) => claim.kind !== 'port'));
+    return structuredClone({ ...snapshotOf({ ...record, failure }, phase?.state), ...(portMoves.has(cwd) ? { portMoves: portMoves.get(cwd) } : {}), ...(Object.keys(previews).length === 0 ? {} : { previews }) });
   };
   const read = (cwd: string): ProjectSetupSnapshot => {
     allowed(cwd);
@@ -307,6 +390,11 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       const project = wslProject(cwd);
       if (project !== undefined) env = wslEnvironment(project, env);
       check();
+      if (version.definition.servers.some(previewDetectionCandidate)) environments.set(cwd, { ...env });
+      else environments.delete(cwd);
+      const previous = exposedPreviews(resolutions.get(cwd));
+      refreshPreviews(cwd);
+      notifyPreviews(cwd, previous);
       validatePaths(cwd, version.definition);
       const commands = [version.definition.prepare, version.definition.install.script, ...version.definition.servers.map((server) => server.start)];
       if (commands.some((command) => command.includes(STARTER_SERVER_FILE))) {
@@ -376,7 +464,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         check();
         const folder = containedPath(cwd, server.cwd);
         measure({ ...previewProjectTools(folder), expected_port: server.port, actual_port: null, reported_port: null, port_occupied: null, port_owner: null });
-        command = `${version.definition.prepare}\ncd ${quote(wslProject(folder)?.linuxPath ?? folder)}\n${server.start.replaceAll('{{port}}', String(server.port))}`;
+        command = `${version.definition.prepare}\ncd ${quote(wslProject(folder)?.linuxPath ?? folder)}\n${substitutePort(server.start, server.port)}`;
         const owned = ownedForServer([...live, ...endpoints], cwd, server, version.definition.servers);
         if (owned.length > 1) throw new Error(t('projectSetup.failure.ambiguousServer'));
         const existing = owned.find((handle): handle is ProcessHandle => 'child' in handle && !handle.exit && !handle.error);
@@ -496,6 +584,15 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         const failure = previousFailure?.revision === originalVersion.revision ? { ...previousFailure, revision: version.revision } : previousFailure;
         store.write(cwd, { ...record, saved: version, failure });
         committed = true;
+        const previousPreviews = exposedPreviews(resolutions.get(cwd));
+        const resolution = resolutions.get(cwd);
+        if (resolution?.revision === originalVersion.revision) {
+          resolutions.set(cwd, { revision: version.revision, servers: resolution.servers.map((resolved) => {
+            const server = version.definition.servers.find((candidate) => candidate.id === resolved.id);
+            return server ? { ...resolved, port: server.port } : resolved;
+          }) });
+          notifyPreviews(cwd, previousPreviews);
+        }
         failureVersion = version;
         if (failure && retainedFailures.has(cwd)) retainedFailures.set(cwd, failure);
         for (const endpoint of [...live, ...endpoints]) {
@@ -505,7 +602,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           check();
           currentServer = server;
           currentHandle = requestedHandles.get(server.id);
-          command = server.start.replaceAll('{{port}}', String(server.port));
+          command = substitutePort(server.start, server.port);
           stage = 'ready';
           const folder = containedPath(cwd, server.cwd);
           await untilAborted(deps.report(cwd, folder, server.port, controller.signal), controller.signal);
@@ -694,6 +791,11 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
   };
   return {
     read,
+    resolvePreview,
+    claimsPreview,
+    hasPreview: (cwd: string): boolean => resolutions.has(store.knownKey(cwd)),
+    admitPreview,
+    refreshPreviews,
     onExit(listener: (cwd: string, port: number) => void): () => void { exitListeners.add(listener); return () => { exitListeners.delete(listener); }; },
     watchesPort(cwd: string, port: number): boolean {
       return [...handles.get(store.key(cwd)) ?? []].some(handle => handle.server?.port === port && handle.exit === undefined && handle.error === undefined);
@@ -724,7 +826,13 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       try {
         const saved = versionDefinition(definition);
         validatePaths(cwd, saved.definition);
+        if (saved.definition.servers.some((server) => server.previewUrl !== undefined &&
+          server.previewUrl !== record.saved?.definition.servers.find((previous) => previous.id === server.id)?.previewUrl &&
+          deps.previewBlocked?.(cwd, server.previewUrl))) throw new Error(t('projectSetup.preview.conflict'));
+        const previous = exposedPreviews(resolutions.get(cwd));
         store.write(cwd, { ...record, saved });
+        refreshPreviews(cwd);
+        notifyPreviews(cwd, previous);
         deps.changed?.(cwd, read(cwd));
         return result(cwd);
       } catch (error) { return result(cwd, error instanceof Error ? error.message : String(error)); }
@@ -807,6 +915,8 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       portMoves.delete(cwd);
       handles.delete(cwd);
       reconnected.delete(cwd);
+      environments.delete(cwd);
+      resolutions.delete(cwd);
     },
     async dispose() {
       exitListeners.clear();
@@ -814,9 +924,13 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
         return stop(cwd, undefined, false).then(() => { reconnected.delete(cwd); });
       }));
+      environments.clear();
+      resolutions.clear();
     },
     disposeNow() {
       exitListeners.clear();
+      environments.clear();
+      resolutions.clear();
       for (const cwd of new Set([...handles.keys(), ...reconnected.keys(), ...phases.keys()])) cancellations.set(cwd, (cancellations.get(cwd) ?? 0) + 1);
       for (const phase of phases.values()) pendingRun(phase)?.controller.abort();
       reconnected.clear();

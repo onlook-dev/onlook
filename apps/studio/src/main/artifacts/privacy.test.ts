@@ -62,6 +62,12 @@ describe('portable artifacts do not reveal machine-local addresses', () => {
       expect(scan(`<a href="http://${host}/private">Link</a>`), host).toContain('local-url');
     }
   });
+  it('keeps nested named localhost and WebSocket URLs private without matching a public suffix', () => {
+    for (const scheme of ['http', 'https', 'ws', 'wss']) {
+      expect(scan(`<a href="${scheme}://api.app.localhost:1355/private">Link</a>`)).toContain('local-url');
+      expect(scan(`<a href="${scheme}://api.app.localhost.example.test/public">Link</a>`)).not.toContain('local-url');
+    }
+  });
   it('flags project names in references and comments but not a user-written heading', () => {
     expect(scan('<a href="https://example.invalid/private-project/page">Link</a>', ['private-project'])).toContain('project-name');
     expect(scan('<!-- private-project -->', ['private-project'])).toContain('project-name');

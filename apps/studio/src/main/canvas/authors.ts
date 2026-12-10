@@ -16,16 +16,18 @@ import {
   isBrowserNode,
   isDividerPage,
   isLastNonDividerPage,
-  localPort,
   nextPageOrder,
   nextPosition,
   nodesOnPage,
   normalizeDevUrl,
   overlapsOf,
   placeBeside,
+  previewClaimUrl,
   resolveNodePageId,
   resolveStackOps,
+  rewritePreviewUrl,
   sectionMembersOnPage,
+  serverUrlMatches,
   withSectionContentsOnPage,
   type CanvasDoc,
   type CanvasDocId,
@@ -37,6 +39,7 @@ import {
   type CanvasPageId,
   type CanvasTextSize,
   type PlacementSide,
+  type PreviewClaim,
   type Rect,
   type ServerState,
   type StackPosition,
@@ -54,20 +57,25 @@ export type ApplyCanvasOps = (
   worktreePath?: string,
 ) => Promise<unknown>;
 
-function followHomeUrl(homeUrl: string, fromPort: number, toPort: number): string | null {
-  if (localPort(homeUrl) !== fromPort) return null;
-  const url = new URL(homeUrl);
-  url.port = String(toPort);
-  return url.toString();
+function followHomeUrl(homeUrl: string, from: PreviewClaim, to: PreviewClaim): string | null {
+  if (!serverUrlMatches(homeUrl, from)) return null;
+  if (from.kind === 'port' && to.kind === 'port') {
+    const url = new URL(homeUrl);
+    url.port = String(to.port);
+    url.username = '';
+    url.password = '';
+    return url.toString();
+  }
+  return rewritePreviewUrl(homeUrl, to);
 }
 
-export function portFollowOps(doc: CanvasDoc, fromPort: number, toPort: number): CanvasOp[] {
-  if (fromPort === toPort) return [];
+export function portFollowOps(doc: CanvasDoc, from: PreviewClaim, to: PreviewClaim): CanvasOp[] {
+  if (previewClaimUrl(from) === previewClaimUrl(to)) return [];
   const ops: CanvasOp[] = [];
   for (const node of Object.values(doc.nodes)) {
     if (!isBrowserNode(node) || node.content.pendingHomeUrl !== undefined) continue;
-    const homeUrl = followHomeUrl(node.content.homeUrl, fromPort, toPort);
-    if (homeUrl !== null) ops.push({ type: 'set-home-url', id: node.id, homeUrl });
+    const homeUrl = followHomeUrl(node.content.homeUrl, from, to);
+    if (homeUrl !== null && homeUrl !== node.content.homeUrl) ops.push({ type: 'set-home-url', id: node.id, homeUrl });
     if (ops.length === MAX_CANVAS_OPS_PER_REQUEST) break;
   }
   return ops;
@@ -88,15 +96,19 @@ export interface ServerPortFollow {
 /** `refused` means no frame moved, so whatever still points at the old port is still pointing there. */
 export type PortMoveOutcome = 'moved' | 'refused';
 
-export function createServerPortFollow(apply: ApplyCanvasOps, worktreePath?: string): ServerPortFollow {
+export function createServerPortFollow(
+  apply: ApplyCanvasOps,
+  worktreePath?: string,
+  previewForPort: (port: number) => PreviewClaim = (port) => ({ kind: 'port', port }),
+): ServerPortFollow {
   let sequence = 0;
-  let latest: { sequence: number; port: number } | undefined;
-  const documents = new Map<CanvasDocId, { sequence: number; port: number; fromPorts: Set<number> }>();
+  let latest: { sequence: number; preview: PreviewClaim } | undefined;
+  const documents = new Map<CanvasDocId, { sequence: number; preview: PreviewClaim; fromPreviews: Map<string, PreviewClaim> }>();
   return {
     observed(state) {
       if (state.status !== 'running' || state.port === undefined) return;
       const port = state.port;
-      const observation = { sequence: ++sequence, port };
+      const observation = { sequence: ++sequence, preview: previewForPort(port) };
       latest = observation;
       void drainCanvasOps(
         (resolve) => apply('system', resolve, worktreePath),
@@ -104,23 +116,23 @@ export function createServerPortFollow(apply: ApplyCanvasOps, worktreePath?: str
           const wanted = latest ?? observation;
           let followed = documents.get(doc.docId);
           if (followed === undefined) {
-            followed = { ...wanted, fromPorts: new Set<number>() };
+            followed = { ...wanted, fromPreviews: new Map<string, PreviewClaim>() };
             documents.set(doc.docId, followed);
           }
           if (wanted.sequence > followed.sequence) {
-            followed.fromPorts.add(followed.port);
-            followed.port = wanted.port;
+            followed.fromPreviews.set(previewClaimUrl(followed.preview), followed.preview);
+            followed.preview = wanted.preview;
             followed.sequence = wanted.sequence;
           }
-          const ops = duplicateFrameRebindOps(doc, followed.port);
+          const ops = duplicateFrameRebindOps(doc, followed.preview);
           if (ops.length === MAX_CANVAS_OPS_PER_REQUEST) return ops;
-          for (const fromPort of followed.fromPorts) {
-            for (const op of portFollowOps(doc, fromPort, followed.port)) {
+          for (const from of followed.fromPreviews.values()) {
+            for (const op of portFollowOps(doc, from, followed.preview)) {
               ops.push(op);
               if (ops.length === MAX_CANVAS_OPS_PER_REQUEST) return ops;
             }
           }
-          if (ops.length === 0) followed.fromPorts.clear();
+          if (ops.length === 0) followed.fromPreviews.clear();
           return ops;
         },
       )
@@ -143,7 +155,7 @@ export function createReverifyMoveAuthor(
     if (fromPort === toPort) return 'moved';
     return drainCanvasOps(
       (resolve) => apply('system', resolve, worktreePath),
-      (doc) => portFollowOps(doc, fromPort, toPort),
+      (doc) => portFollowOps(doc, { kind: 'port', port: fromPort }, { kind: 'port', port: toPort }),
     )
       .then((result): PortMoveOutcome => {
         const reason = refusedReason(result);

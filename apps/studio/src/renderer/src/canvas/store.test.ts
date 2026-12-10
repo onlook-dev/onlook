@@ -2893,17 +2893,57 @@ describe('the undo/redo dispatch seam (ONL-2042)', () => {
 });
 
 describe('following the measured port (momentary — the durable follow is main’s)', () => {
+  it.each([
+    ['an encoded multiline query', 'http://localhost:3000/search?q=first%0Asecond'],
+    ['a query longer than the Preview URL limit', `http://localhost:3000/search?q=${'query'.repeat(2048)}`],
+  ])('retries an unreachable port-only Frame with %s without changing its route', async (_case, destination) => {
+    const wire = await connect(docOf([
+      browserNode('legacy', { content: { homeUrl: destination } }),
+      browserNode('other', { order: 1, content: { homeUrl: 'http://localhost:3001/search' } }),
+      browserNode('healthy', { order: 2, content: { homeUrl: destination } }),
+    ], 1));
+    failFrameLoad('legacy');
+    failFrameLoad('other');
+    settleFrameLoad('healthy');
+    useCanvasStore.getState().applyServerBook([serverEntry(3000, { everLive: true })]);
+    expect(covers()).toEqual(['dead', undefined, 'dead']);
+
+    useCanvasStore.getState().applyServerBook([serverEntry(3000, { measured: 'live', everLive: true, status: 'running' })]);
+    expect(covers()).toEqual([undefined, undefined, undefined]);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
+
+    expect(targets()).toEqual([destination, undefined, undefined]);
+    expect(frameNodes().find((frame) => frame.id === 'legacy')?.data.target?.seq).toBe(1);
+    expect(homeUrlOf(useCanvasStore.getState().doc, 'legacy')).toBe(destination);
+    expect(wire.sent).toEqual([]);
+  });
+
+  it('retries only unreachable Frames at the named preview and preserves their routes', async () => {
+    await connect(docOf([
+      browserNode('named', { content: { homeUrl: 'https://web.localhost/design?theme=dark' } }),
+      browserNode('other', { order: 1, content: { homeUrl: 'https://api.localhost/' } }),
+      browserNode('healthy', { order: 2, content: { homeUrl: 'https://web.localhost/healthy' } }),
+    ], 1));
+    failFrameLoad('named');
+    failFrameLoad('other');
+    settleFrameLoad('healthy');
+    useCanvasStore.getState().followServerPort({ kind: 'detected', port: 3000, url: 'https://web.localhost/' });
+    expect(frameNodes().find((frame) => frame.id === 'named')?.data.target?.url).toBe('https://web.localhost/design?theme=dark');
+    expect(frameNodes().find((frame) => frame.id === 'other')?.data.target).toBeUndefined();
+    expect(frameNodes().find((frame) => frame.id === 'healthy')?.data.target).toBeUndefined();
+  });
+
   it('never moves a frame off its port — the port change is the system author’s op, not this measurement’s', async () => {
     const wire = await connect(docOf([browserNode('a')], 1));
 
-    useCanvasStore.getState().followServerPort(5173);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 5173 });
     expect(targets()).toEqual([undefined]);
     expect(wire.sent).toEqual([]);
   });
 
   it('never adds a frame for a measurement, where an agent request would', async () => {
     const wire = await connect(docOf([], 1));
-    useCanvasStore.getState().followServerPort(5173);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 5173 });
     expect(canvasNodes()).toEqual([]);
     expect(wire.sent).toEqual([]);
   });
@@ -2912,7 +2952,7 @@ describe('following the measured port (momentary — the durable follow is main�
     await connect(docOf([browserNode('a')], 1));
     failFrameLoad('a');
 
-    useCanvasStore.getState().followServerPort(3000);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
 
     expect(targets()).toEqual(['http://localhost:3000/a']);
     expect(frameNodes()[0]?.data.target?.seq).toBe(1);
@@ -2921,7 +2961,7 @@ describe('following the measured port (momentary — the durable follow is main�
   it('leaves a frame that is LIVE on that port alone', async () => {
     await connect(docOf([browserNode('a')], 1));
     settleFrameLoad('a');
-    useCanvasStore.getState().followServerPort(3000);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
     expect(targets()).toEqual([undefined]);
   });
 
@@ -2943,7 +2983,7 @@ describe('following the measured port (momentary — the durable follow is main�
     failFrameLoad('mobile');
     failFrameLoad('elsewhere');
 
-    useCanvasStore.getState().followServerPort(3000);
+    useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
 
     expect(targets()).toEqual([
       'http://localhost:3000/desktop',
@@ -2958,13 +2998,13 @@ describe('following the measured port (momentary — the durable follow is main�
     for (const phase of ['failed', 'gone'] as const) {
       useCanvasStore.getState().patchFrame('a', { load: { phase, navigation: frameLoadOf('a').navigation } });
       const before = frameNodes()[0]?.data.target?.seq ?? 0;
-      useCanvasStore.getState().followServerPort(3000);
+      useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
       expect(frameNodes()[0]?.data.target?.seq).toBe(before + 1);
     }
     for (const phase of ['starting', 'loading', 'ready'] as const) {
       useCanvasStore.getState().patchFrame('a', { load: { phase, navigation: frameLoadOf('a').navigation } });
       const before = frameNodes()[0]?.data.target?.seq;
-      useCanvasStore.getState().followServerPort(3000);
+      useCanvasStore.getState().followServerPort({ kind: 'port', port: 3000 });
       expect(frameNodes()[0]?.data.target?.seq).toBe(before);
     }
   });
@@ -3052,7 +3092,7 @@ function serverEntry(
     folderName: 'shop',
     ownership: 'agent-started',
     status: 'stopped',
-    ports: [{ port, origin: originForPort(port), measured, everLive }],
+    ports: [{ port, origin: originForPort(port), preview: { kind: 'port', port }, measured, everLive }],
     everMeasuredLive: everLive,
     ...rest,
   };

@@ -176,6 +176,7 @@ export function derivePageError(outcome: GuestReadOutcome): FramePageError | und
 
 export interface PageErrorsOptions {
   settle?: (ms: number) => Promise<void>;
+  ownsPage?: (url: string) => boolean;
   /**
    * Frames a previous call already confirmed blank. The page is still read every
    * call; only the confirm wait is skipped, since a page blank across two calls
@@ -204,8 +205,8 @@ export async function readPageErrors(
   await Promise.all(
     frames.map(async (frame) => {
       if (frame.health !== 'live' || frame.webContentsId === undefined) return;
-      // The same origin judgement the agent's other page reads take (`gate.ts`): a wandered-off page is not ours to describe.
-      if (localPort(frame.currentUrl) === null) return;
+      // A page outside this project's loopback addresses and preview claims is not ours to describe.
+      if (!(options.ownsPage?.(frame.currentUrl) ?? (localPort(frame.currentUrl) !== null))) return;
       readable.add(frame.id);
       let outcome = await read(frame);
       if (outcome.read && outcome.reading.blank === true && !confirmedBlank.has(frame.id)) {

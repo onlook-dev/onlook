@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import type { CanvasDoc, CanvasOp } from '@studio/events';
-import { localPort, MAX_CANVAS_OPS_PER_REQUEST, originForPort } from '@studio/events';
+import type { CanvasDoc, CanvasOp, PreviewClaim } from '@studio/events';
+import { localPort, MAX_CANVAS_OPS_PER_REQUEST, rewritePreviewUrl, serverUrlMatches, urlOrigin } from '@studio/events';
 import { readImage, registerImage } from '../images/store.js';
 import { t } from '@studio/i18n';
 
@@ -8,7 +8,7 @@ export async function cloneCanvasDocument(
   source: CanvasDoc,
   docId: string,
   destinationCwd: string,
-  sourcePort: number | undefined,
+  sourcePreview: PreviewClaim | undefined,
 ): Promise<{ doc: CanvasDoc; pageIds: Record<string, string> }> {
   const doc = structuredClone(source);
   doc.docId = docId;
@@ -42,9 +42,9 @@ export async function cloneCanvasDocument(
       node.content.imageId = imageId;
     } else if (node.kind === 'browser') {
       const original = node.content.pendingHomeUrl ?? node.content.homeUrl;
-      const parked = sourcePort === undefined
-        ? node.content.pendingHomeUrl !== undefined
-        : localPort(original) === sourcePort;
+      const alreadyParked = node.content.pendingHomeUrl !== undefined;
+      const parked = (sourcePreview !== undefined && serverUrlMatches(original, sourcePreview)) ||
+        (alreadyParked && (sourcePreview === undefined || (localPort(original) === null && urlOrigin(original) !== null)));
       if (parked) {
         node.content.pendingHomeUrl = original;
         node.content.homeUrl = 'about:blank';
@@ -58,20 +58,13 @@ export async function cloneCanvasDocument(
   return { doc, pageIds };
 }
 
-export function duplicateFrameRebindOps(doc: CanvasDoc, port: number): CanvasOp[] {
+export function duplicateFrameRebindOps(doc: CanvasDoc, preview: PreviewClaim): CanvasOp[] {
   const ops: CanvasOp[] = [];
   for (const node of Object.values(doc.nodes)) {
     if (node.kind !== 'browser' || node.content.pendingHomeUrl === undefined) continue;
     const original = node.content.pendingHomeUrl;
-    if (localPort(original) !== null) {
-      const home = new URL(original);
-      const destination = new URL(originForPort(port));
-      home.protocol = destination.protocol;
-      home.host = destination.host;
-      ops.push({ type: 'set-home-url', id: node.id, homeUrl: home.toString() });
-    } else {
-      ops.push({ type: 'set-home-url', id: node.id, homeUrl: original });
-    }
+    const homeUrl = urlOrigin(original) === null ? original : rewritePreviewUrl(original, preview, true);
+    ops.push({ type: 'set-home-url', id: node.id, homeUrl });
     if (ops.length === MAX_CANVAS_OPS_PER_REQUEST) break;
   }
   return ops;
@@ -97,12 +90,12 @@ export async function drainCanvasOps<Result>(
 
 export async function drainCopiedFrameRebinds<Result>(
   apply: (resolve: (doc: CanvasDoc) => CanvasOp[] | { reason: string }) => Promise<Result>,
-  port: number,
+  preview: PreviewClaim,
   resolveInitial: (doc: CanvasDoc, pending: CanvasOp[]) => CanvasOp[] | { reason: string } = (_doc, pending) => pending,
 ): Promise<Result> {
   let initial = true;
   return drainCanvasOps(apply, (doc) => {
-    const pending = duplicateFrameRebindOps(doc, port);
+    const pending = duplicateFrameRebindOps(doc, preview);
     const ops = initial ? resolveInitial(doc, pending) : pending;
     initial = false;
     return ops;

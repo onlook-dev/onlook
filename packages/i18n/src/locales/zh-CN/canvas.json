@@ -123,5 +123,7 @@
   "canvas.node.menu.delete": "删除",
   "canvas.reload.one": "已重新加载框架",
   "canvas.reload.many": "已重新加载 {count} 个框架",
-  "canvas.agentEmote.yourAgent": "你的智能体"
+  "canvas.agentEmote.yourAgent": "你的智能体",
+  "canvas.frameCover.hostTaken.title": "另一个应用正在使用 {host}",
+  "canvas.frameCover.hostTaken.body": "此地址运行的不是这个项目的应用。"
 }

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { FRAME_ATTACH_PREFIX as ATTACH_PREFIX, FRAME_BIRTH_PREFIX as BIRTH_PREFIX, IPC_EMIT, localPort, urlOrigin, type CanvasDoc, type CanvasDocId, type CanvasNode, type CanvasOp, type CanvasOpAuthor, type FrameDestinationReadiness } from '@studio/events';
-import { portHeldByOtherProject } from '../server/book.js';
+import { portHeldByOtherProject, projectClaimsPage } from '../server/book.js';
 import { views, workspaceOf } from '../tabs/views.js';
 
 type Owner = Pick<Electron.WebContents, 'id'>;
@@ -249,9 +249,8 @@ export function createFrameBindings(now = Date.now, policy?: {
 
 export const frameBindings = createFrameBindings(Date.now, {
   allows(owner, url) {
-    if (localPort(url) === null) return true;
     const cwd = workspaceOf(owner.id);
-    return cwd !== undefined && !portHeldByOtherProject(cwd, url);
+    return cwd === undefined ? localPort(url) === null : !projectClaimsPage(cwd, url) || !portHeldByOtherProject(cwd, url);
   },
   blocked(owner, nodeId, url) {
     const cwd = workspaceOf(owner.id);

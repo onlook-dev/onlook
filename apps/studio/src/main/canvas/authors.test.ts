@@ -173,14 +173,50 @@ describe('agent placement is computed inside the target page (ONL-2488)', () => 
 });
 
 describe('a moved dev-server port re-homes every page (ONL-2488)', () => {
+  it('uses the new preview for roots while preserving routes and unrelated homes', () => {
+    const doc = docOf([
+      frame('root', CHECKOUT, 0, 0, 'https://source.example.test:8443/'),
+      frame('route', SETTINGS, 0, 0, 'https://source.example.test:8443/cart?sort=new#details'),
+      frame('other', SETTINGS, 400, 1, 'https://other.example.test/'),
+    ]);
+    const before = structuredClone(doc);
+    expect(portFollowOps(doc,
+      { kind: 'manual', port: 3000, url: 'https://source.example.test:8443/' },
+      { kind: 'detected', port: 5173, url: 'http://destination.example.test/design?theme=dark#card' },
+    )).toEqual([
+      { type: 'set-home-url', id: 'root', homeUrl: 'http://destination.example.test/design?theme=dark#card' },
+      { type: 'set-home-url', id: 'route', homeUrl: 'http://destination.example.test/cart?sort=new#details' },
+    ]);
+    expect(doc).toEqual(before);
+  });
+
   it('follows the port on frames the user is not looking at', () => {
     const here = frame('here', CHECKOUT, 0, 0, 'http://localhost:3000/');
     const away = frame('away', SETTINGS, 0, 0, 'http://localhost:3000/cart');
     const other = frame('other', SETTINGS, 0, 1, 'http://localhost:4000/');
 
-    expect(portFollowOps(docOf([here, away, other]), 3000, 5173).map((op) => ('id' in op ? op.id : ''))).toEqual([
+    expect(portFollowOps(docOf([here, away, other]), { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 }).map((op) => ('id' in op ? op.id : ''))).toEqual([
       'here',
       'away',
+    ]);
+  });
+
+  it('uses the default local address when the new preview has no claim for a different origin', () => {
+    const doc = docOf([
+      frame('named', CHECKOUT, 0, 0, 'https://source.example.test/cart?sort=new#details'),
+      frame('loopback', SETTINGS, 0, 0, 'http://user:secret@127.0.0.1:3000/cart?sort=new#details'),
+      frame('destination', SETTINGS, 400, 1, 'http://localhost:5173/cart?sort=new#details'),
+      frame('other', SETTINGS, 800, 2, 'https://other.example.test/cart?sort=new#details'),
+    ]);
+    expect(portFollowOps(doc,
+      { kind: 'manual', port: 3000, url: 'https://source.example.test/design' },
+      { kind: 'port', port: 5173 },
+    )).toEqual([
+      { type: 'set-home-url', id: 'named', homeUrl: 'http://localhost:5173/' },
+      { type: 'set-home-url', id: 'loopback', homeUrl: 'http://localhost:5173/' },
+    ]);
+    expect(portFollowOps(doc, { kind: 'port', port: 3000 }, { kind: 'port', port: 5173 })).toEqual([
+      { type: 'set-home-url', id: 'loopback', homeUrl: 'http://127.0.0.1:5173/cart?sort=new#details' },
     ]);
   });
 });

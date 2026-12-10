@@ -1,5 +1,6 @@
 import { takeComplaints } from '../../testing/dom.js';
 import { afterEach, expect, it } from 'bun:test';
+import { activeLocale, setLocale } from '@studio/i18n';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { FrameCover, type FrameCoverProps } from './FrameCover.js';
@@ -7,10 +8,12 @@ import type { CoverAction } from './coverState.js';
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
+const initialLocale = activeLocale();
 
 afterEach(async () => {
   await act(async () => root?.unmount());
   container?.remove();
+  setLocale(initialLocale);
   expect(takeComplaints()).toEqual([]);
 });
 
@@ -93,4 +96,53 @@ for (const actions of [[], ['ask-agent'], ['start'], ['back']] as const) {
     expect(container!.querySelector('button')).toBeNull();
     expect(container!.querySelector('[data-action]')).toBeNull();
   });
+}
+
+for (const { locale, title, body, portTitle } of [
+  { locale: 'en', title: 'Another app is using {host}', body: 'This address isn’t serving this project’s app.', portTitle: 'Port {port} is in use' },
+  { locale: 'ja', title: '別のアプリが {host} を使用しています', body: 'このアドレスで動いているのは、このプロジェクトのアプリではありません。', portTitle: 'ポート {port} は使用中です' },
+  { locale: 'zh-CN', title: '另一个应用正在使用 {host}', body: '此地址运行的不是这个项目的应用。', portTitle: '端口 {port} 已被占用' },
+] as const) {
+  for (const { width, height, band } of [
+    { width: 718, height: 466, band: 'full' },
+    { width: 400, height: 300, band: 'plain' },
+    { width: 240, height: 200, band: 'short' },
+  ]) {
+    for (const { url, host } of [
+      { url: 'http://preview.example/page', host: 'preview.example' },
+      { url: 'https://preview.example/page', host: 'preview.example' },
+      { url: 'https://preview.example:8443/page', host: 'preview.example:8443' },
+      { url: 'http://preview.localhost:3000/page', host: 'preview.localhost:3000' },
+    ]) {
+      it(`names the host for an occupied address in ${locale} at ${band}: ${url} (ONL-3394)`, async () => {
+        setLocale(locale);
+        const pressed: CoverAction[] = [];
+        await mount({ cover: 'port-taken', actions: ['ask-agent'], url, homeUrl: url, width, height, onAction: (action) => pressed.push(action) });
+        expect(container!.querySelector('[data-testid="frame-cover"]')?.getAttribute('data-band')).toBe(band);
+        expect(container!.querySelector('h2, h3, h4')?.textContent).toBe(title.replace('{host}', host));
+        expect(container!.textContent?.includes(body)).toBe(band !== 'short');
+        const button = container!.querySelector<HTMLButtonElement>('button[data-action="ask-agent"]')!;
+        expect(button.disabled).toBe(false);
+        await act(async () => button.click());
+        expect(pressed).toEqual(['ask-agent']);
+      });
+    }
+  }
+
+  for (const { url, port } of [
+    { url: 'http://localhost:3000/page', port: '3000' },
+    { url: 'http://127.0.0.1/page', port: '80' },
+    { url: 'https://[::1]/page', port: '443' },
+    { url: 'http://localhost:80/page', port: '80' },
+    { url: 'https://localhost:443/page', port: '443' },
+    { url: 'https://localhost:80/page', port: '80' },
+    { url: 'http://localhost:443/page', port: '443' },
+  ]) {
+    it(`names the effective loopback port in ${locale}: ${url}`, async () => {
+      setLocale(locale);
+      await mount({ cover: 'port-taken', actions: ['ask-agent'], url, width: 718, height: 466 });
+      expect(container!.querySelector('h2')?.textContent).toBe(portTitle.replace('{port}', port));
+      expect(container!.textContent).not.toContain(body);
+    });
+  }
 }

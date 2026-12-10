@@ -1,41 +1,51 @@
 import { useEffect } from 'react';
-import type { ServerEntryState } from '@studio/events';
+import type { PreviewClaim, ServerEntryState } from '@studio/events';
 import { useServerStore } from '../server/store.js';
 import { useCanvasStore } from './store.js';
 
-export function newlyLiveServerPorts(
+export function newlyLiveServerClaims(
   previous: readonly ServerEntryState[],
   current: readonly ServerEntryState[],
-): number[] {
+): PreviewClaim[] {
   const previousByEntryId = new Map<string, ServerEntryState>();
   for (const entry of previous) {
     if (!previousByEntryId.has(entry.entryId)) previousByEntryId.set(entry.entryId, entry);
   }
-  const live: number[] = [];
+  const live: PreviewClaim[] = [];
   for (const entry of current) {
-    const previousMeasuredByPort = new Map<number, ServerEntryState['ports'][number]['measured']>();
+    const previousByPort = new Map<number, ServerEntryState['ports'][number]>();
     for (const port of previousByEntryId.get(entry.entryId)?.ports ?? []) {
-      if (!previousMeasuredByPort.has(port.port)) {
-        previousMeasuredByPort.set(port.port, port.measured);
+      if (!previousByPort.has(port.port)) {
+        previousByPort.set(port.port, port);
       }
     }
     for (const port of entry.ports) {
-      if (port.measured === 'live' && previousMeasuredByPort.get(port.port) !== 'live') {
-        live.push(port.port);
+      const previousPort = previousByPort.get(port.port);
+      const previousClaim = previousPort?.preview;
+      const claim = port.preview;
+      if (port.measured === 'live' && (
+        previousPort?.measured !== 'live' ||
+        previousClaim === undefined ||
+        previousClaim.kind !== claim.kind ||
+        previousClaim.port !== claim.port ||
+        (claim.kind !== 'port' && previousClaim.kind !== 'port' && previousClaim.url !== claim.url)
+      )) {
+        live.push(claim);
       }
     }
   }
   return live;
 }
 
-export function useCanvasServerBook(followServerPort: (port: number) => void): void {
+export function useCanvasServerBook(followServerPort: (preview: PreviewClaim) => void): void {
   useEffect(() => {
     const applyServerBook = useCanvasStore.getState().applyServerBook;
-    applyServerBook(useServerStore.getState().entries);
+    const initial = useServerStore.getState();
+    applyServerBook(initial.entries, initial.blockedPorts, initial.blockedPreviewFrames);
     return useServerStore.subscribe((state, previous) => {
-      applyServerBook(state.entries);
-      for (const port of newlyLiveServerPorts(previous.entries, state.entries)) {
-        followServerPort(port);
+      applyServerBook(state.entries, state.blockedPorts, state.blockedPreviewFrames);
+      for (const claim of newlyLiveServerClaims(previous.entries, state.entries)) {
+        followServerPort(claim);
       }
     });
   }, [followServerPort]);

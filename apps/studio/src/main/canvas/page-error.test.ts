@@ -365,9 +365,27 @@ describe('the reading every list_frames takes', () => {
     expect(unaddressable.size).toBe(0);
   });
 
-  it('says nothing about a page that has wandered off this machine', async () => {
+  it('reads page diagnostics at claimed preview addresses', async () => {
+    for (const currentUrl of ['https://preview.example.test/design', 'https://web.localhost/design?theme=dark', 'http://api.web.localhost:1355/design']) {
+      const ownsPage = (url: string): boolean => new URL(url).origin === new URL(currentUrl).origin;
+      const found = await readPageErrors([frame({ currentUrl })], read({ read: true, reading: { blank: true } }), { settle: atOnce, ownsPage });
+      expect(found.has('frame-1')).toBe(true);
+    }
+  });
+
+  it('does not read unclaimed named hosts, even under localhost', async () => {
+    let readings = 0;
+    const read = async (): Promise<GuestReadOutcome> => { readings += 1; return { read: true, reading: {} }; };
+    for (const currentUrl of ['https://preview.example.test/', 'https://web.localhost/', 'http://api.web.localhost:1355/']) {
+      expect((await readPageErrors([frame({ currentUrl })], read)).size).toBe(0);
+      expect((await readPageErrors([frame({ currentUrl })], read, { ownsPage: () => false })).size).toBe(0);
+    }
+    expect(readings).toBe(0);
+  });
+
+  it.each(['https://example.com/pricing', 'https://web.localhost.evil.test/', 'file://localhost/etc/passwd', 'ftp://web.localhost/'])('says nothing about a non-local HTTP page at %s', async (currentUrl) => {
     const remote = await readPageErrors(
-      [frame({ currentUrl: 'https://example.com/pricing' })],
+      [frame({ currentUrl })],
       read({ read: true, reading: { blank: true } }),
       { settle: atOnce },
     );

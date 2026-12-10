@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterAll, afterEach, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import { afterAll, afterEach, beforeEach, describe, expect, it, setDefaultTimeout, spyOn } from 'bun:test';
 import { cleanupTempFixtures, gitOutput as sh, makeGitRepo, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import type { CanvasDoc, HeldOrigin, ProjectCreateState, WorkspaceCreated } from '@studio/events';
 import { workspaceHash } from '../lib/canonical-path.js';
@@ -14,6 +14,8 @@ import { createCanvasHost } from '../canvas/index.js';
 import { knownCanvasDocId, rebindCanvasDoc, resetCanvasRegistryCache } from '../canvas/registry.js';
 import { readImage, registerImage, resetImagesStore } from '../images/store.js';
 import { createServerEntry, entryForFolder, moveServerEntryPort, removeServerEntry, serverBookEntries } from '../server/book.js';
+import { setupState } from '../project-setup/state.js';
+import { initializeProjectSetup, projectSetupService, resetProjectSetupForTesting } from '../project-setup/service.js';
 import { createCancelToken } from './cancel.js';
 import { createProject, placeFirstFrame, type ProjectCreateDeps, type ProjectCreateResume } from './create-project.js';
 import { completeDuplicateRegistration, fabricateDuplicate, planDuplicate, rollbackDuplicate } from './duplicate.js';
@@ -30,13 +32,20 @@ import { removeConfirmFor, workspaceRemoveConfirmFor } from './remove-confirm.js
 setDefaultTimeout(30_000);
 const previousStateRoot = process.env['STUDIO_STATE_ROOT'];
 
+beforeEach(() => {
+  resetProjectSetupForTesting();
+  initializeProjectSetup({ env: async () => ({}), report: async () => undefined });
+});
+
 afterEach(() => {
+  resetProjectSetupForTesting();
   resetWorkspaceCache();
   resetCanvasRegistryCache();
   resetCanvasCameraCache();
   resetTranscriptCache();
   resetImagesStore();
   resetSetupSignals();
+  setupState.reset();
   if (previousStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = previousStateRoot;
   restoreWorkspaceRoot();
@@ -196,8 +205,8 @@ function creationRecorder() {
     detect: async () => ({ asks: [] }),
     awaitOpen: async () => 'open',
     awaitStart: awaitStartOutcome,
-    sendStartIntent: async (cwd) => { calls.push(`start:${cwd}`); await noteSetupReport(cwd, 5182); return true; },
-    authorFrame: (cwd, port) => placeFirstFrame((resolve) => canvas.apply('system', resolve, cwd), port),
+    sendStartIntent: async (cwd) => { calls.push(`start:${cwd}`); await noteSetupReport(cwd, { kind: 'port', port: 5182 }); return true; },
+    authorFrame: (cwd, preview) => placeFirstFrame((resolve) => canvas.apply('system', resolve, cwd), preview),
     awaitRunning: async () => 'running',
     emit: (state) => { if (state !== null) states.push(state); },
   };
@@ -210,6 +219,96 @@ function createdWorkspace(state: ProjectCreateState): WorkspaceCreated {
 }
 
 describe('Make a copy creation lifecycle (ONL-2515)', () => {
+  it('captures detected source ownership from the setup service with the project root and server folder', async () => {
+    const source = await sourceProject('resolved-source', 'design');
+    const sourceDoc = readExistingCanvasDoc('source-doc');
+    const home = sourceDoc.nodes.home;
+    if (home?.kind !== 'browser') throw new Error('expected a source Frame');
+    home.content.homeUrl = 'https://source.localhost/products?sort=new#details';
+    await createFsDocumentStore().persist(sourceDoc);
+    const server = entryForFolder(source.workspacePath, source.workspacePath)!;
+    const resolve = spyOn(projectSetupService(), 'resolvePreview').mockReturnValue({
+      kind: 'detected', port: 4317, url: 'https://source.localhost/design?theme=dark#canvas',
+    });
+    try {
+      const plan = await planDuplicate(source.workspacePath);
+      expect(resolve).toHaveBeenCalledWith(source.workspacePath, 4317, server.folder);
+      if (plan.kind !== 'ready') throw new Error('expected a duplicate plan');
+      resolve.mockReturnValue({ kind: 'port', port: 4999 });
+      try {
+        const copied = await fabricateDuplicate(plan);
+        expect(copied.ok).toBe(true);
+        const doc = readExistingCanvasDoc(knownCanvasDocId(plan.workspacePath)!);
+        expect(Object.values(doc.nodes).find((node) => node.name === home.name)?.content).toEqual({
+          homeUrl: 'about:blank', pendingHomeUrl: 'https://source.localhost/products?sort=new#details',
+        });
+      } finally { await rollbackDuplicate(plan); }
+    } finally { resolve.mockRestore(); }
+  });
+
+  it.each([
+    ['https://source.localhost:8443/', 'https://copy.preview.test:9443/design?theme=dark#canvas'],
+    ['https://source.preview.test:8443/', 'https://copy.localhost/design?theme=dark#canvas'],
+  ])('freezes the source preview %s and binds every owned copied Frame to %s', async (sourcePreviewUrl, destinationPreviewUrl) => {
+    const source = await sourceProject('preview-origin', 'design');
+    const sourceDoc = readExistingCanvasDoc('source-doc');
+    const home = sourceDoc.nodes.home;
+    const details = sourceDoc.nodes.details;
+    if (home?.kind !== 'browser' || details?.kind !== 'browser') throw new Error('expected source app Frames');
+    home.content.homeUrl = sourcePreviewUrl;
+    details.content.homeUrl = new URL('/products?sort=new#details', sourcePreviewUrl).toString();
+    sourceDoc.nodes.pending = {
+      ...details, id: 'pending', name: 'Pending',
+      content: { homeUrl: 'about:blank', pendingHomeUrl: new URL('/pricing', sourcePreviewUrl).toString() },
+    };
+    sourceDoc.nodes.reference = {
+      ...details, id: 'reference', name: 'Reference', content: { homeUrl: 'https://reference.preview.test/guide' },
+    };
+    await createFsDocumentStore().persist(sourceDoc);
+    const definition = {
+      prepare: '', install: { script: '', inputs: [], outputs: [] },
+      servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 4317, previewUrl: sourcePreviewUrl }],
+    };
+    const service = projectSetupService();
+    expect(service.save(source.workspacePath, definition, service.read(source.workspacePath).saved?.revision ?? null).ok).toBe(true);
+    const plan = await planDuplicate(source.workspacePath);
+    if (plan.kind !== 'ready') throw new Error('expected preview copy plan');
+    expect(service.save(source.workspacePath, {
+      ...definition, servers: [{ ...definition.servers[0]!, port: 4999, previewUrl: 'https://changed.localhost/' }],
+    }, service.read(source.workspacePath).saved!.revision).ok).toBe(true);
+    const claim = entryForFolder(source.workspacePath, source.workspacePath);
+    if (claim === undefined) throw new Error('expected source claim');
+    moveServerEntryPort(source.workspacePath, claim.id, { from: 4317, to: 4999 });
+
+    const canvas = createCanvasHost({ store: createFsDocumentStore(), emitUpdate: () => {}, emitRejection: () => {}, markDirty: () => {} });
+    try {
+      const result = await fabricateDuplicate(plan);
+      if (!result.ok) throw new Error(result.reason);
+      const docId = knownCanvasDocId(plan.workspacePath);
+      if (docId === undefined) throw new Error('expected copied Canvas');
+      const parked = Object.values(readExistingCanvasDoc(docId).nodes);
+      expect(parked.filter((node) => node.kind === 'browser' && node.content.homeUrl === 'about:blank')).toHaveLength(3);
+      expect(parked.find((node) => node.name === 'Reference')?.content).toEqual(sourceDoc.nodes.reference.content);
+      await canvas.open(plan.workspacePath);
+      const placed = await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), { kind: 'manual', port: 5182, url: destinationPreviewUrl });
+      expect(placed.kind).toBe('placed');
+      const snapshot = await canvas.snapshotFor(plan.workspacePath);
+      if (snapshot.doc === null) throw new Error('expected rebound Canvas');
+      expect(Object.values(snapshot.doc.nodes).map((node) => node.content)).toEqual([
+        { homeUrl: destinationPreviewUrl },
+        { homeUrl: new URL('/products?sort=new#details', destinationPreviewUrl).toString() },
+        { homeUrl: new URL('/pricing', destinationPreviewUrl).toString() },
+        { homeUrl: 'https://reference.preview.test/guide' },
+      ]);
+      expect((await placeFirstFrame((resolve) => canvas.apply('system', resolve, plan.workspacePath), { kind: 'manual', port: 5182, url: destinationPreviewUrl })).kind).toBe('already-shown');
+      expect(readExistingCanvasDoc('source-doc')).toEqual(sourceDoc);
+    } finally {
+      await canvas.flushAll();
+      canvas.discard();
+      await rollbackDuplicate(plan);
+    }
+  });
+
   it('copies a project whose saved branch name is missing', async () => {
     const source = await sourceProject('missing-branch', 'design');
     const { branchName: _branchName, ...withoutBranch } = source;
