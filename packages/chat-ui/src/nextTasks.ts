@@ -39,7 +39,6 @@ interface PlacedCard {
   /** The suggestion row that sent it; set only once the card is sent. */
   promptId?: string;
   card: NextTasksCard;
-  isRepeat?: true;
   completed?: true;
 }
 
@@ -60,7 +59,7 @@ function placeCards(items: readonly TranscriptItem[], isStreaming: boolean): Pla
       placed.push(placement);
       if (state.kind === 'sent') lastSent = placement;
     } else if (next !== undefined && lastSent !== undefined && repeats(next, lastSent.card)) {
-      placed.push({ anchorId: lastSent.anchorId, card: lastSent.card, promptId: next.id, isRepeat: true, ...(completed ? { completed } : {}) });
+      placed.push({ anchorId: lastSent.anchorId, card: lastSent.card, promptId: next.id, ...(completed ? { completed } : {}) });
     }
     start = end;
   }
@@ -74,10 +73,10 @@ function repeats(row: TranscriptItem, sent: NextTasksCard): boolean {
 
 /** Keyed by the transcript item the card renders inside: the turn's last reply, or the tool group when the turn wrote none (ONL-2899). */
 export function placeNextTasks(items: readonly TranscriptItem[], isStreaming: boolean): Map<string, NextTasksCard> {
-  return new Map(placeCards(items, isStreaming).flatMap(({ anchorId, card, isRepeat, completed }) => (isRepeat || completed ? [] : [[anchorId, card] as const])));
+  return new Map(placeCards(items, isStreaming).flatMap(({ anchorId, card, completed }) => (completed ? [] : [[anchorId, card] as const])));
 }
 
-export type SentTask = { kind: 'history'; reply?: never; card?: never } | {
+export type SentTask = { kind: 'history'; reply?: never; card: NextTasksCard } | {
   kind: 'pinned';
   card: NextTasksCard;
   /** The reply that offered the card, whose footer then draws under the chosen task; absent when the turn wrote none. */
@@ -89,7 +88,7 @@ export function placeSentTasks(items: readonly TranscriptItem[], isStreaming: bo
   return new Map<string, SentTask>(
     placeCards(items, isStreaming).flatMap(({ promptId, anchorId, card, completed }): [string, SentTask][] => {
       if (promptId === undefined) return [];
-      if (completed) return [[promptId, { kind: 'history' }]];
+      if (completed) return [[promptId, { kind: 'history', card }]];
       const reply = items.find((item): item is Extract<TranscriptItem, { kind: 'assistant-text' }> => item.id === anchorId && item.kind === 'assistant-text');
       return [[promptId, { kind: 'pinned', card, ...(reply === undefined ? {} : { reply }) }]];
     }),

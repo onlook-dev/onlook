@@ -317,7 +317,8 @@ describe('a confirmed next task pins while the agent works on it (ONL-2901)', ()
     const markup = drawAttempt(end(reason));
     expect(markup).not.toContain('data-chat-pin="next-task"');
     expect(markup.match(/data-testid="chat-user-actions"/g)).toHaveLength(2);
-    expect(markup.split('Push the remix further')).toHaveLength(2);
+    expect(markup).toContain('data-suggestion-exit="" inert=""');
+    expect(markup).toMatch(/data-suggestion-outcome="succeeded"[\s\S]*?>Push the remix further</);
     expect(markup).toContain('data-testid="chat-response-meta"');
   });
 
@@ -338,6 +339,19 @@ describe('a confirmed next task pins while the agent works on it (ONL-2901)', ()
     );
     expect(markup.match(/data-chat-pin="next-task"/g)).toHaveLength(1);
     expect(markup.match(/data-suggestion-outcome="succeeded"/g)).toHaveLength(1);
+  });
+
+  it('pins a retry of completed work without duplicating its offering reply’s footer', () => {
+    const [prompt] = suggestion;
+    if (prompt?.type !== 'message.user') throw new Error('Expected the suggestion prompt');
+    const markup = drawAttempt(
+      end('completed'),
+      { ...prompt, eventId: 'retry', turnId: 'retry-turn' },
+      { ...stamp, type: 'turn.started', turnId: 'retry-turn' },
+    );
+    expect(markup.match(/data-chat-pin="next-task"/g)).toHaveLength(1);
+    expect(markup.match(/data-testid="chat-response-meta"/g)).toHaveLength(1);
+    expect(markup).toContain('data-testid="chat-next-task-footer"');
   });
 
   it('leaves a successful suggestion prompt that matched no card in its existing presentation', () => {

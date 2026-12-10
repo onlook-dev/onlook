@@ -575,7 +575,27 @@
     margin-block-start: calc((var(--studio-attachment-pill-height) - var(--studio-prompt-actions-size)) / 2);
   }
 
+  .chat-chosen-card {
+    position: relative;
+    margin-block-start: calc(var(--spacing-3) - var(--spacing-2));
+  }
+
+  .chat-chosen-card[data-suggestion-exit] {
+    display: none;
+    opacity: 0;
+  }
+
   @media (prefers-reduced-motion: no-preference) {
+    .chat-chosen-card {
+      transition: opacity var(--duration-fast) var(--ease-standard), display var(--duration-fast) allow-discrete;
+    }
+
+    .chat-chosen-card[data-suggestion-exit] {
+      block-size: 0;
+      margin-block-start: 0;
+      pointer-events: none;
+    }
+
     .chat-action-message[data-suggestion-outcome='succeeded'] > * {
       transition: opacity var(--duration-fast) var(--ease-standard), translate var(--duration-fast) var(--ease-standard);
 
