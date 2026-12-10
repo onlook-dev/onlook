@@ -9,6 +9,7 @@ import {
   agentAppView,
   connectAgentApp,
   enterAgentSetup,
+  noteCopied,
   notePress,
   removeAgentApp,
   reportSetupStep,
@@ -45,11 +46,9 @@ export function agentAppName(id: AgentAppId): string {
   return t(NAME[id]);
 }
 
-const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'no-server'>, StringKey> = {
+const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'no-server' | 'signed-out' | 'signing-in' | 'sign-in-failed'>, StringKey> = {
   connected: 'onboarding.tile.connected',
   working: 'onboarding.agentApps.status.working',
-  'signed-out': 'onboarding.agentApps.status.signedOut',
-  'signing-in': 'onboarding.agentApps.status.waiting',
   stale: 'onboarding.agentApps.status.stale',
   'not-installed': 'onboarding.agentApps.status.notInstalled',
   leftover: 'onboarding.agentApps.status.leftover',
@@ -57,6 +56,20 @@ const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'no-server'>, StringK
   failed: 'onboarding.agentApps.status.failed',
   taken: 'onboarding.agentApps.status.taken',
 };
+
+/** A row set up but not signed in gives its app's own way to sign in: /mcp in Claude Code, Authenticate in Antigravity, the browser for the rest. */
+function signInLine(row: Pick<AgentAppRow, 'id'>, status: 'signed-out' | 'signing-in' | 'sign-in-failed'): StringKey {
+  if (row.id === 'antigravity') return 'onboarding.agentApps.status.signedOut.antigravity';
+  const isClaudeCode = row.id === 'claude-code';
+  switch (status) {
+    case 'signed-out':
+      return isClaudeCode ? 'onboarding.agentApps.status.signedOut.claude-code' : 'onboarding.agentApps.status.signedOut.browser';
+    case 'signing-in':
+      return isClaudeCode ? 'onboarding.agentApps.status.waiting.claude-code' : 'onboarding.agentApps.status.waiting.browser';
+    case 'sign-in-failed':
+      return isClaudeCode ? 'onboarding.agentApps.status.signInFailed.claude-code' : 'onboarding.agentApps.status.signInFailed.browser';
+  }
+}
 
 /** Before its button is pressed, a row says what the button will do. */
 function idleLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>): StringKey {
@@ -81,7 +94,11 @@ const ACTION: Record<AgentAppAction, StringKey> = {
   'sign-in': 'onboarding.action.signIn',
   'sign-in-again': 'onboarding.action.signInAgain',
   get: 'onboarding.agentApps.get',
+  'copy-prompt': 'onboarding.agentApps.copyPrompt',
+  help: 'onboarding.agentApps.help',
 };
+
+const AGENT_APPS_HELP = 'https://docs.onlook.com/setup/agent-apps';
 
 /** Each app's own download or install page: Claude Code and Codex install from the command line, so theirs is the install docs. */
 const GET_PAGE: Record<AgentAppId, string> = {
@@ -111,7 +128,23 @@ function startAgentAppAction(id: AgentAppId, action: AgentAppAction): Promise<vo
     case 'get':
       openAccountLink(GET_PAGE[id]);
       return undefined;
+    case 'copy-prompt':
+      return copyRowPrompt(id);
+    case 'help':
+      reportSetupStep('help_opened', { id });
+      openAccountLink(AGENT_APPS_HELP);
+      return undefined;
   }
+}
+
+async function copyRowPrompt(id: AgentAppId): Promise<void> {
+  const { hostedUrl, connectionFile } = useAgentAppsStore.getState();
+  try {
+    await navigator.clipboard.writeText(otherAgentsPrompt({ hostedUrl, connectionFile }));
+  } catch {
+    return;
+  }
+  noteCopied(id, COPIED_FOR_MS);
 }
 
 function runAgentAppAction(id: AgentAppId, action: AgentAppAction, from: 'action' | 'secondary' = 'action'): void {
@@ -119,10 +152,9 @@ function runAgentAppAction(id: AgentAppId, action: AgentAppAction, from: 'action
   void startAgentAppAction(id, action);
 }
 
-/** Claude's changes happen on claude.ai and Antigravity signs in inside Antigravity, so those rows name what opens rather than saying "Adding" or "sign-in". */
+/** Claude's changes happen on claude.ai, so its row names what opens rather than saying "Adding" or "sign-in". */
 function opensElsewhere(id: AgentAppId, running: AgentAppAction): string | undefined {
   if (id === 'claude-desktop' && running !== 'remove' && running !== 'get') return t('onboarding.agentApps.busy.opening', { app: 'claude.ai' });
-  if (id === 'antigravity' && (running === 'sign-in' || running === 'sign-in-again')) return t('onboarding.agentApps.busy.opening', { app: agentAppName(id) });
   return undefined;
 }
 
@@ -144,6 +176,8 @@ function busyLine(id: AgentAppId, running: AgentAppAction): string | undefined {
     case 'sign-in-again':
       return t('onboarding.agentApps.busy.signingIn');
     case 'get':
+    case 'copy-prompt':
+    case 'help':
       return undefined;
   }
 }
@@ -151,7 +185,10 @@ function busyLine(id: AgentAppId, running: AgentAppAction): string | undefined {
 /** With no server the list says so once, above it; a row keeps only what is its own, so an old entry still reads out of date beside its Remove (not "Updates its old Onlook address": Reconnect can't run). */
 function statusLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppView): string {
   if (view.status === 'no-server') return view.action === 'remove' ? t('onboarding.tile.outdated') : '';
-  return t(view.status === 'installed' ? idleLine(row) : STATUS[view.status]);
+  if (view.isCopied === true) return t('onboarding.agentApps.status.copied', { app: agentAppName(row.id) });
+  const { status } = view;
+  const line = status === 'installed' ? idleLine(row) : status === 'signed-out' || status === 'signing-in' || status === 'sign-in-failed' ? signInLine(row, status) : STATUS[status];
+  return t(line, { app: agentAppName(row.id) });
 }
 
 export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppView, pressed?: 'secondary'): AgentAppRowProps {
@@ -170,7 +207,7 @@ export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, vie
     isWaiting: view.status === 'signing-in',
     isBusy: view.isBusy,
     ...(view.isBusy && pressed !== undefined && secondary !== undefined ? { busyAction: pressed } : {}),
-    ...(action === undefined ? {} : { action: { label: actionLabel(view.id, action), ...(action === 'get' ? { icon: <OpenExternalIcon /> } : {}), onPress: () => runAgentAppAction(view.id, action) } }),
+    ...(action === undefined ? {} : { action: { label: actionLabel(view.id, action), ...(action === 'get' || action === 'help' ? { icon: <OpenExternalIcon /> } : {}), onPress: () => runAgentAppAction(view.id, action) } }),
     ...(secondary === undefined ? {} : { secondaryAction: { label: actionLabel(view.id, secondary), onPress: () => runAgentAppAction(view.id, secondary, 'secondary') } }),
   };
 }
@@ -217,7 +254,8 @@ export function useAgentAppRows(): AgentAppRowProps[] {
   const claudeChatGrant = useAgentAppsStore((state) => state.claudeChatGrant);
   const isClaudeChatRevokeFailed = useAgentAppsStore((state) => state.isClaudeChatRevokeFailed);
   const hostedUrl = useAgentAppsStore((state) => state.hostedUrl);
-  return agentAppList(rows, { busy, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, hostedUrl });
+  const copied = useAgentAppsStore((state) => state.copied);
+  return agentAppList(rows, { busy, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, hostedUrl, copied });
 }
 
 /** Grants no row above accounts for: Claude chat's is its connector's, and an app set up here is taken to hold its own. */

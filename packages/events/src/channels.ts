@@ -87,7 +87,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
-import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppsSnapshot } from './agent-apps.js';
+import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppSignInEnd, AgentAppsSnapshot } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -432,7 +432,7 @@ export const CHANNELS = {
     /** Measured by main: a renderer fetch to localhost is cross-origin from `file://` and reports "down" for an up server (ONL-1832). */
     serverState: { name: 'server:state', payload: of<ServerBookState>(), tab: 'onServerState' },
     agentAppActivity: { name: 'agentApps:activity', payload: of<AgentAppActivity>(), tab: 'onAgentAppActivity' },
-    agentAppSignInEnded: { name: 'agentApps:signInEnded', payload: of<AgentAppId>(), tab: 'onAgentAppSignInEnded' },
+    agentAppSignInEnded: { name: 'agentApps:signInEnded', payload: of<AgentAppSignInEnd>(), tab: 'onAgentAppSignInEnded' },
     canvasFrameBlocked: { name: 'canvas:frame-blocked', payload: of<{ nodeId: string; url: string }>(), tab: 'onCanvasFrameBlocked' },
     /** From main: a focused guest delivers no key events to the host document (ONL-1989). */
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },

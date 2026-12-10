@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef, useState } from 'react';
-import type { AgentAccessGrant, AgentAppId, AgentAppRow, AgentAppSignIn } from '@studio/events';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { AgentAccessGrant, AgentAppFailure, AgentAppId, AgentAppRow, AgentAppSignIn } from '@studio/events';
+import { useAgentAppsStore } from '../../agent/agentApps.js';
 import { studio } from '../../bridge.js';
 import { seedFlags } from '../../flags/store.js';
 import { LoginAside } from '../../login/LoginAside.js';
@@ -8,13 +9,22 @@ import { SettingsDialogView } from '../../settings/SettingsDialog.js';
 import { useSettingsDialogStore } from '../../settings/settingsDialogStore.js';
 import { noop, type Gallery } from './Showroom.js';
 
-type Scene = 'arrive' | 'later' | 'settings';
+type Scene = 'arrive' | 'later' | 'settings' | 'sign-in' | 'sign-in-settings';
 
 const HOSTED_URL = 'https://mcp.example.com/mcp';
 
 const NOW = Date.now();
 
-const SCENES: Record<Scene, { rows: AgentAppRow[]; signIns: Partial<Record<AgentAppId, AgentAppSignIn>>; grants?: AgentAccessGrant[] }> = {
+interface SceneFacts {
+  rows: AgentAppRow[];
+  signIns: Partial<Record<AgentAppId, AgentAppSignIn>>;
+  grants?: AgentAccessGrant[];
+  /** Set once the surface's own refresh has read the rows, since opening it clears failures. */
+  failures?: Partial<Record<AgentAppId, AgentAppFailure>>;
+  copied?: AgentAppId;
+}
+
+const SCENES: Record<Scene, SceneFacts> = {
   arrive: {
     rows: [
       { id: 'claude-code', isInstalled: true, entry: 'none' },
@@ -47,6 +57,27 @@ const SCENES: Record<Scene, { rows: AgentAppRow[]; signIns: Partial<Record<Agent
       { clientId: 'codex-elsewhere', kind: 'codex', name: 'Codex', lastUsedAt: NOW - 2 * 3_600_000 - 60_000 },
     ],
   },
+  'sign-in': {
+    rows: [
+      { id: 'claude-code', isInstalled: true, entry: 'current' },
+      { id: 'codex', isInstalled: true, entry: 'current' },
+      { id: 'claude-desktop', isInstalled: true, entry: 'current' },
+      { id: 'antigravity', isInstalled: true, entry: 'current', canSignIn: false },
+    ],
+    signIns: { 'claude-code': 'signed-out', codex: 'signed-out', 'claude-desktop': 'signed-in', antigravity: 'signed-out' },
+    failures: { codex: 'sign-in' },
+  },
+  'sign-in-settings': {
+    rows: [
+      { id: 'claude-code', isInstalled: true, entry: 'current' },
+      { id: 'codex', isInstalled: true, entry: 'current' },
+      { id: 'claude-desktop', isInstalled: true, entry: 'current' },
+      { id: 'antigravity', isInstalled: true, entry: 'none' },
+    ],
+    signIns: { 'claude-code': 'signed-out', codex: 'pending', 'claude-desktop': 'signed-in' },
+    failures: { 'claude-code': 'sign-in', antigravity: 'cli-failed' },
+    copied: 'antigravity',
+  },
 };
 
 /** The lab's bridge answers for this scene, so the surface's own refresh reads it back instead of the lab's defaults. */
@@ -61,20 +92,32 @@ function answerFor(scene: Scene): void {
   });
 }
 
+/** Failures and a copied prompt are the store's own, set once the surface has read its rows. */
+function useSceneStore(scene: Scene): void {
+  const isPrimed = useAgentAppsStore((state) => state.isPrimed && state.rows.length > 0);
+  useEffect(() => {
+    const { failures, copied } = SCENES[scene];
+    if (isPrimed && (failures !== undefined || copied !== undefined)) useAgentAppsStore.setState({ ...(failures === undefined ? {} : { failures }), ...(copied === undefined ? {} : { copied }) });
+  }, [isPrimed, scene]);
+}
+
+const IN_SETTINGS: readonly Scene[] = ['settings', 'sign-in-settings'];
+
 function AgentAppsStill({ scene, isIsolated }: { scene: Scene; isIsolated: boolean }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null);
   useState(() => {
     answerFor(scene);
-    if (scene === 'settings') useSettingsDialogStore.setState({ source: 'menu', focus: 'agent-apps' });
+    if (IN_SETTINGS.includes(scene)) useSettingsDialogStore.setState({ source: 'menu', focus: 'agent-apps' });
     return null;
   });
+  useSceneStore(scene);
   useLayoutEffect(() => {
     if (scene === 'later') root.current?.querySelector<HTMLButtonElement>('[data-testid="agent-app-diy-show"]')?.click();
   }, [scene]);
   const frame = isIsolated ? { position: 'fixed', inset: 0, zIndex: 2 } as const : { width: 1440, height: 864 };
   return (
     <div ref={root} data-agent-apps-still={scene} style={{ ...frame, display: 'flex', background: 'var(--studio-ground)' }}>
-      {scene === 'settings' ? (
+      {IN_SETTINGS.includes(scene) ? (
         <div style={{ flex: 1, display: 'grid', placeItems: 'center' }}>
           <SettingsDialogView isOpen isInline area="global" hasProject={false} onClose={noop} onArea={noop} />
         </div>
@@ -91,7 +134,7 @@ export const AGENT_APPS_GALLERY: Gallery = {
   categories: [{
     id: 'agent-apps',
     title: 'Connecting agent apps, in onboarding and Settings',
-    stories: (['arrive', 'later', 'settings'] as const).map((scene) => ({
+    stories: (['arrive', 'later', 'settings', 'sign-in', 'sign-in-settings'] as const).map((scene) => ({
       id: `agent-apps-${scene}`,
       title: scene,
       wide: true,

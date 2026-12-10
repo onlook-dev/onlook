@@ -70,9 +70,19 @@ describe('what a row says and offers', () => {
   test('a row whose change happens in another app names what opens', () => {
     const claude: AgentAppRow = { id: 'claude-desktop', isInstalled: true, entry: 'none' };
     expect(props(claude, { busy: ['claude-desktop'] }).busyStatus).toBe(t('onboarding.agentApps.busy.opening', { app: 'claude.ai' }));
-    const antigravity: AgentAppRow = { id: 'antigravity', isInstalled: true, entry: 'current' };
-    expect(props(antigravity, { busy: ['antigravity'], signIns: { antigravity: 'signed-out' } }).busyStatus).toBe(t('onboarding.agentApps.busy.opening', { app: t('onboarding.agentApps.name.antigravity') }));
-    expect(props({ ...antigravity, entry: 'none' }, { busy: ['antigravity'] }).busyStatus).toBe(t('onboarding.agentApps.busy.adding'));
+    expect(props({ id: 'antigravity', isInstalled: true, entry: 'none' }, { busy: ['antigravity'] }).busyStatus).toBe(t('onboarding.agentApps.busy.adding'));
+  });
+
+  test('a row set up but not signed in gives its own app’s way to sign in, whichever button it offers', () => {
+    const line = (over: Partial<AgentAppRow>, signIn: 'signed-out' | 'pending', failures = {}): string => props({ id: 'claude-code', isInstalled: true, entry: 'current', ...over }, { signIns: { [over.id ?? 'claude-code']: signIn }, failures }).status;
+    expect(line({}, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.claude-code'));
+    expect(line({ canSignIn: false }, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.claude-code'));
+    expect(line({}, 'pending')).toBe(t('onboarding.agentApps.status.waiting.claude-code'));
+    expect(line({}, 'signed-out', { 'claude-code': 'sign-in' })).toBe(t('onboarding.agentApps.status.signInFailed.claude-code'));
+    expect(line({ id: 'codex' }, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.browser', { app: t('onboarding.agentApps.name.codex') }));
+    expect(line({ id: 'codex' }, 'pending')).toBe(t('onboarding.agentApps.status.waiting.browser'));
+    expect(line({ id: 'codex' }, 'signed-out', { codex: 'sign-in' })).toBe(t('onboarding.agentApps.status.signInFailed.browser'));
+    expect(line({ id: 'antigravity', canSignIn: false }, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.antigravity'));
   });
 
   test('a connected app being removed drops its dot: the line no longer says Connected', () => {
