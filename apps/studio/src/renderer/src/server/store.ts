@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { runFeedback } from './runFeedbackStore.js';
 import {
-  localPort,
+  matchServerPort,
   type ServerBookState,
   type ServerEntryState,
 } from '@studio/events';
@@ -76,21 +76,13 @@ export function hasLiveEntry(entries: readonly ServerEntryState[]): boolean {
   return entries.some((entry) => entry.ownership !== 'users-own' && entryMeasuresLive(entry));
 }
 
-function claimsFrameUrl(entry: ServerEntryState, frameUrls: readonly string[]): boolean {
-  return frameUrls.some((url) => {
-    const port = localPort(url);
-    return port !== null && entry.ports.some((p) => p.port === port);
-  });
-}
-
 /** A users-own entry never enters, live or dead: the agent cannot start a server in the user's checkout. */
 export function promptedEntries(
   entries: readonly ServerEntryState[],
   frameUrls: readonly string[],
 ): ServerEntryState[] {
-  return entries.filter(
-    (entry) => entry.ownership !== 'users-own' && claimsFrameUrl(entry, frameUrls),
-  );
+  const matched = new Set(frameUrls.map((url) => matchServerPort(entries, url)?.entry));
+  return entries.filter((entry) => entry.ownership !== 'users-own' && matched.has(entry));
 }
 
 function runStateOf(

@@ -483,6 +483,11 @@ export interface TelemetryEventMap {
     project_id?: string;
   };
 
+  project_setup_preview_url_changed: {
+    project_id?: string;
+    configured: boolean;
+  };
+
   project_setup_installation_checked: {
     project_id?: string;
     reused: boolean;

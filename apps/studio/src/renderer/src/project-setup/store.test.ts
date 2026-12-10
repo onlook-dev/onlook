@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import type { ProjectSetupSnapshot, RunIntent, ServerEntryState, StudioBridge, WorkspaceCreated } from '@studio/events';
+import type { ProjectSetupResult, ProjectSetupSnapshot, RunIntent, ServerEntryState, StudioBridge, WorkspaceCreated } from '@studio/events';
+import { t } from '@studio/i18n';
 import { deferred } from '../testing/bridge.js';
 import { useWorkspaceStore } from '../workspace/store.js';
 import { deriveRunControl, useServerStore } from '../server/store.js';
 import { useRunFeedbackStore } from '../server/runFeedbackStore.js';
 import { reportProjectRunIntent } from './runControl.js';
-import { askProjectSetup, connectProjectSetup, resetProjectSetup, selectProjectSetupReadFailed, selectProjectSetupSnapshot, useProjectSetupStore, type SnapshotRead } from './store.js';
+import { askProjectSetup, clearPreviewUrlError, connectProjectSetup, resetProjectSetup, saveProjectSetupPreviewUrl, selectProjectSetupReadFailed, selectProjectSetupSnapshot, useProjectSetupStore, type SnapshotRead } from './store.js';
 import { setupSnapshot } from './fixtures.test-support.js';
 
 const WORKSPACE: WorkspaceCreated = {
@@ -28,6 +29,66 @@ afterEach(() => {
   dispose = undefined;
   resetProjectSetup();
   useServerStore.getState().clearStopPressed();
+});
+
+describe('saving a server preview URL', () => {
+  it('validates, normalizes, saves and resets a URL through main', async () => {
+    const snapshot = setupSnapshot();
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot } });
+    const requests: { serverId: string; previewUrl: string }[] = [];
+    const bridge = { projectSetupSetPreviewUrl: async (request: { serverId: string; previewUrl: string }): Promise<ProjectSetupResult> => {
+      requests.push(request);
+      const next = setupSnapshot();
+      if (request.previewUrl !== '') next.saved!.definition.servers[0]!.previewUrl = request.previewUrl;
+      return { ok: true, snapshot: next };
+    } };
+    for (const invalid of ['example.test', 'ftp://example.test', 'https://user:secret@example.test']) {
+      await saveProjectSetupPreviewUrl('web', invalid, bridge);
+      expect(useProjectSetupStore.getState().previewUrlSave).toEqual({ kind: 'failed', serverId: 'web', reason: t('projectSetup.previewUrl.invalid') });
+    }
+    expect(requests).toEqual([]);
+    clearPreviewUrlError('web');
+    expect(useProjectSetupStore.getState().previewUrlSave).toEqual({ kind: 'idle' });
+    await saveProjectSetupPreviewUrl('web', ' https://example.test ', bridge);
+    expect(requests).toEqual([{ serverId: 'web', previewUrl: 'https://example.test/' }]);
+    expect(selectProjectSetupSnapshot(useProjectSetupStore.getState())?.saved?.definition.servers[0]?.previewUrl).toBe('https://example.test/');
+    await saveProjectSetupPreviewUrl('web', '   ', bridge);
+    expect(requests[1]).toEqual({ serverId: 'web', previewUrl: '' });
+    expect(selectProjectSetupSnapshot(useProjectSetupStore.getState())?.saved?.definition.servers[0]?.previewUrl).toBeUndefined();
+  });
+
+  it('blocks duplicate saves, retains the newer broadcast, and leaves main refusals visible', async () => {
+    const snapshot = setupSnapshot();
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot } });
+    const result = deferred<ProjectSetupResult>();
+    let calls = 0;
+    const bridge = { projectSetupSetPreviewUrl: () => { calls += 1; return result.promise; } };
+    const pending = saveProjectSetupPreviewUrl('web', 'https://example.test', bridge);
+    await saveProjectSetupPreviewUrl('web', 'https://example.test/other', bridge);
+    expect(calls).toBe(1);
+    const newer = setupSnapshot('running');
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: newer } });
+    result.settle({ ok: false, snapshot, reason: 'Refused' });
+    await pending;
+    expect(selectProjectSetupSnapshot(useProjectSetupStore.getState())).toBe(newer);
+    expect(useProjectSetupStore.getState().previewUrlSave).toEqual({ kind: 'failed', serverId: 'web', reason: 'Refused' });
+    await saveProjectSetupPreviewUrl('web', 'https://example.test', bridge);
+    expect(calls).toBe(1);
+  });
+
+  it('ignores a response after the project has changed', async () => {
+    const snapshot = setupSnapshot();
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot } });
+    const result = deferred<ProjectSetupResult>();
+    const pending = saveProjectSetupPreviewUrl('web', 'https://example.test', { projectSetupSetPreviewUrl: () => result.promise });
+    resetProjectSetup();
+    const next = setupSnapshot('failed');
+    useProjectSetupStore.setState({ read: { kind: 'ready', snapshot: next } });
+    result.settle({ ok: false, snapshot, reason: 'Refused' });
+    await pending;
+    expect(selectProjectSetupSnapshot(useProjectSetupStore.getState())).toBe(next);
+    expect(useProjectSetupStore.getState().previewUrlSave).toEqual({ kind: 'idle' });
+  });
 });
 
 describe('project setup snapshot read lifecycle', () => {

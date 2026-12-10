@@ -9,7 +9,7 @@ import type { FrameStateChange } from '../server/machine.js';
 import { resetServerBookCache, serverBookEntries } from '../server/book.js';
 import { createCancelToken } from '../workspace/cancel.js';
 import { placeFirstFrame } from '../workspace/create-project.js';
-import { awaitStartOutcome, noteSetupReport, resetSetupSignals } from '../workspace/setup-signals.js';
+import { awaitStartOutcome, noteSetupReport, resetSetupSignals, type PreviewFrameAddress } from '../workspace/setup-signals.js';
 import { createProjectSetupReport } from './report.js';
 import { createProjectSetupService } from './runner.js';
 import { createSetupState } from './state.js';
@@ -39,7 +39,7 @@ function fixture(name: string, measuredLive = true, frameFails = false) {
     timing: { waitingAttempts: 1, runningFailures: 1 },
     onFrameState: (change) => frameStates.push(change),
   });
-  const place = async (port: number) => {
+  const place = async (port: number, preview?: PreviewFrameAddress) => {
     calls.push('frame');
     return placeFirstFrame(async (resolve) => {
       if (frameFails) return { ok: false, reason: 'canvas refused the write' };
@@ -53,13 +53,13 @@ function fixture(name: string, measuredLive = true, frameFails = false) {
         entries.push(applied.entry);
       }
       return { ok: true, doc, entries };
-    }, port);
+    }, port, preview);
   };
   const report = createProjectSetupReport({
     host: () => host,
     telemetryProperties: (project) => project === cwd ? { project_id: 'workspace-hash', workspace_instance_id: 'workspace-instance-hash' } : undefined,
-    noteReport: async (project, port, signal) => { calls.push('setup-report'); return noteSetupReport(project, port, signal); },
-    placeFrame: (_project, port) => place(port),
+    noteReport: async (project, port, signal, preview) => { calls.push('setup-report'); return noteSetupReport(project, port, signal, preview); },
+    placeFrame: (_project, port, _signal, preview) => place(port, preview),
     failure: (kind, reason) => `localized:${kind}${reason ? `:${reason}` : ''}`,
   });
   return { cwd, host, report, place, calls, frameStates, doc: () => doc };
@@ -80,6 +80,41 @@ describe('main setup reporting composition', () => {
       expect(Object.values(item.doc().nodes).filter(isBrowserNode)).toHaveLength(1);
       expect(item.calls).toEqual(['setup-report', 'frame', 'setup-report', 'frame']);
     } finally { item.host.dispose(); }
+  });
+
+  it('uses the full preview URL, keeps existing Frame ids, and resets the address to the default', async () => {
+    const item = fixture('custom-preview');
+    const signal = new AbortController().signal;
+    const url = 'https://my-app.localhost/design?theme=dark&mode=edit#card';
+    const next = 'https://my-app.localhost/design?theme=light';
+    try {
+      await item.host.openProject(item.cwd);
+      await item.report(item.cwd, item.cwd, 49000, signal);
+      await item.place(49001);
+      const original = Object.values(item.doc().nodes).filter(isBrowserNode).find((frame) => frame.content.homeUrl.includes(':49000'))!;
+      const other = Object.values(item.doc().nodes).filter(isBrowserNode).find((frame) => frame.content.homeUrl.includes(':49001'))!;
+      for (const target of [url, url, next, undefined]) {
+        await item.report(item.cwd, item.cwd, 49000, signal, target);
+        const frames = Object.values(item.doc().nodes).filter(isBrowserNode);
+        expect(frames).toHaveLength(2);
+        expect(frames.find((frame) => frame.id === original.id)?.content.homeUrl).toBe(target ?? 'http://localhost:49000/');
+        expect(frames.find((frame) => frame.id === other.id)?.content.homeUrl).toBe('http://localhost:49001/');
+        expect(item.host.snapshotFor(item.cwd).entries[0]?.ports[0]?.previewUrl).toBe(target);
+      }
+    } finally { item.host.dispose(); }
+  });
+
+  it('places the custom address when the canvas has no Frame yet, including a creation waiter', async () => {
+    const item = fixture('custom-first-frame');
+    const token = createCancelToken();
+    const waiting = awaitStartOutcome(item.cwd, token, (port, _signal, preview) => item.place(port, preview));
+    const url = 'https://my-app.localhost/preview?q=1';
+    try {
+      await item.host.openProject(item.cwd);
+      await item.report(item.cwd, item.cwd, 49000, new AbortController().signal, url);
+      expect(await waiting).toMatchObject({ kind: 'reported', frame: { kind: 'placed', node: { content: { homeUrl: url } } } });
+      expect(Object.values(item.doc().nodes).filter(isBrowserNode)).toHaveLength(1);
+    } finally { token.cancel(); item.host.dispose(); }
   });
 
   it('records the started server\'s frame states under the project\'s telemetry id', async () => {

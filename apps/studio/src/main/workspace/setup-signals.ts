@@ -24,7 +24,12 @@ export type StartOutcome =
 // The turn going quiet is the Start wait's deadline; the grace is the window the verdict that names why has to land in, because both backends drop streaming before pushing it (ONL-2294).
 const START_VERDICT_GRACE_MS = 2_000;
 
-export type FirstFramePlacer = (port: number, signal?: AbortSignal) => Promise<FirstFrameAnswer>;
+export interface PreviewFrameAddress {
+  url: string | undefined;
+  previous: readonly string[];
+}
+
+export type FirstFramePlacer = (port: number, signal?: AbortSignal, preview?: PreviewFrameAddress) => Promise<FirstFrameAnswer>;
 
 interface StartWaiter {
   resolve(outcome: StartOutcome): void;
@@ -81,7 +86,7 @@ function armGrace(record: SetupRecord): void {
 }
 
 // Placed here, not by the machine after it wakes: the agent's tool result waits on this, and the machine may be waiting on that turn to end (ONL-2424).
-export async function noteSetupReport(cwd: string, port: number, signal?: AbortSignal): Promise<FirstFrameAnswer> {
+export async function noteSetupReport(cwd: string, port: number, signal?: AbortSignal, preview?: PreviewFrameAddress): Promise<FirstFrameAnswer> {
   if (signal?.aborted) return { kind: 'not-placed', reason: t('projectSetup.failure.canceled') };
   const record = recordFor(cwd);
   const waiters = [...record.waiters];
@@ -91,7 +96,7 @@ export async function noteSetupReport(cwd: string, port: number, signal?: AbortS
   record.waiters.clear();
   let frame: FirstFrameAnswer;
   try {
-    frame = await first.place(port, signal);
+    frame = await first.place(port, signal, preview);
   } catch (err) {
     logger.warn('first frame not authored', { error: err });
     frame = { kind: 'not-placed', reason: 'Onlook hit an error placing it' };

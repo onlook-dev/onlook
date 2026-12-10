@@ -45,6 +45,7 @@ import {
   removeServerEntry,
   serverBookEntries,
   setServerEntryOwnership,
+  setServerPreviewUrl,
   type PortListener,
   type ServerBookEntry,
 } from './book.js';
@@ -141,6 +142,7 @@ export interface ServerHost {
     port: number | undefined,
     workspaceTelemetry?: WorkspaceTelemetryProperties,
     signal?: AbortSignal,
+    preview?: { url: string | undefined },
   ): Promise<void>;
   press(intent: RunIntent, worktree?: string): void;
   /** Spawns Studio's starter and reports its port, with the book reading `starterSpawning` until the report lands. */
@@ -238,6 +240,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       ports: entry.ports.map((p) => ({
         port: p.port,
         origin: originForPort(p.port),
+        ...(p.previewUrl === undefined ? {} : { previewUrl: p.previewUrl }),
         measured: p.measured,
         everLive: p.everLive,
         ...(p.listener === undefined ? {} : { listener: p.listener }),
@@ -432,6 +435,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     port: number | undefined,
     workspaceTelemetry?: WorkspaceTelemetryProperties,
     signal?: AbortSignal,
+    preview?: { url: string | undefined },
   ): Promise<void> {
     return chain(worktreePath, async () => {
       if (signal?.aborted) return;
@@ -498,6 +502,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       }
 
       if (signal?.aborted || seatsAtStart === undefined || seatsFor(worktreePath) !== seatsAtStart) return;
+      if (preview !== undefined) setServerPreviewUrl(worktreePath, entry.id, reported, preview.url);
       seatFor(worktreePath, seatsAtStart, entry).watch(reported, workspaceTelemetry);
       pendingIfAny(worktreePath)?.reset(false);
       broadcastFor(worktreePath);
