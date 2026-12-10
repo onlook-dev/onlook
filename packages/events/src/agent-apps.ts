@@ -31,7 +31,13 @@ export interface AgentAppsSnapshot {
   hostedUrl?: string;
 }
 
-export type AgentAppFailure = AgentAppBlocker | 'unreadable' | 'foreign' | 'cli-failed' | 'not-kept' | 'permission';
+/** `sign-in`: the app's sign-in that Onlook started ended without signing in. */
+export type AgentAppFailure = AgentAppBlocker | 'unreadable' | 'foreign' | 'cli-failed' | 'not-kept' | 'permission' | 'sign-in';
+
+/** `exited`: the CLI quit, often within moments; `timed-out`: Onlook stopped it after waiting for the browser. */
+export type AgentAppSignInEndCause = 'exited' | 'timed-out';
+
+export type AgentAppSignInEnd = { id: AgentAppId; isSignedIn: true } | { id: AgentAppId; isSignedIn: false; cause: AgentAppSignInEndCause };
 
 export type AgentAppResult = { ok: true; row: AgentAppRow } | { ok: false; failure: AgentAppFailure; row: AgentAppRow };
 

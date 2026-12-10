@@ -19,7 +19,6 @@ import {
   removeAgentApp,
   signInAgentApp,
   type AgentAppHost,
-  type OpenTarget,
 } from './agent-apps.js';
 
 const HOSTED = 'https://onlook.example/mcp';
@@ -48,7 +47,7 @@ interface Fake {
   paths: ReturnType<typeof agentAppPaths>;
   calls: string[];
   signIns: string[];
-  opened: OpenTarget[];
+  opened: string[];
   installed: Set<string>;
   /** Apps whose CLI holds a sign-in to the hosted server. */
   signedIn: Set<'claude' | 'codex'>;
@@ -356,7 +355,7 @@ describe('Claude chat', () => {
   test('connect opens Claude’s add-connector page for the hosted server and reads set up but not signed in until a hosted call arrives', async () => {
     const app = fake();
     expect(await connectAgentApp(app.host, { id: 'claude-desktop' })).toMatchObject({ ok: true, row: { entry: 'current' } });
-    expect(app.opened).toEqual([{ url: claudeConnectorLink(HOSTED) }]);
+    expect(app.opened).toEqual([claudeConnectorLink(HOSTED)]);
     expect(new URL(claudeConnectorLink(HOSTED)).searchParams.get('connectorUrl')).toBe(HOSTED);
     expect(await checkAgentApp(app.host, 'claude-desktop')).toBe('signed-out');
     noteClaudeConnectorHeard(app.host, HOSTED);
@@ -369,7 +368,7 @@ describe('Claude chat', () => {
     app.opened.length = 0;
     expect((await connectAgentApp(app.host, { id: 'claude-desktop' })).ok).toBe(true);
     expect((await signInAgentApp(app.host, 'claude-desktop')).ok).toBe(true);
-    expect(app.opened).toEqual([{ url: CLAUDE_CONNECTORS }, { url: CLAUDE_CONNECTORS }]);
+    expect(app.opened).toEqual([CLAUDE_CONNECTORS, CLAUDE_CONNECTORS]);
   });
 
   test('a connector asked for at another address reads out of date, and reconnect asks for the current one', async () => {
@@ -378,7 +377,7 @@ describe('Claude chat', () => {
     expect(agentAppRow(app.host, 'claude-desktop').entry).toBe('stale');
     expect(await checkAgentApp(app.host, 'claude-desktop')).toBe('signed-out');
     expect(await connectAgentApp(app.host, { id: 'claude-desktop' })).toMatchObject({ ok: true, row: { entry: 'current' } });
-    expect(app.opened).toEqual([{ url: claudeConnectorLink(HOSTED) }]);
+    expect(app.opened).toEqual([claudeConnectorLink(HOSTED)]);
     expect(await checkAgentApp(app.host, 'claude-desktop')).toBe('signed-out');
   });
 
@@ -399,14 +398,14 @@ describe('Claude chat', () => {
   test('remove with nothing recorded on this computer still opens Claude’s connectors page', async () => {
     const app = fake();
     expect(await removeAgentApp(app.host, 'claude-desktop')).toMatchObject({ ok: true, row: { entry: 'none' } });
-    expect(app.opened).toEqual([{ url: CLAUDE_CONNECTORS }]);
+    expect(app.opened).toEqual([CLAUDE_CONNECTORS]);
   });
 
   test('remove right after a revoke opens Claude’s connectors page, even with only the old desktop bridge here', async () => {
     const app = fake();
     write(app.paths.desktopConfig, { mcpServers: { onlook: BRIDGE } });
     expect(await removeAgentApp(app.host, 'claude-desktop', { wasRevoked: true })).toMatchObject({ ok: true, row: { entry: 'none' } });
-    expect(app.opened).toEqual([{ url: CLAUDE_CONNECTORS }]);
+    expect(app.opened).toEqual([CLAUDE_CONNECTORS]);
   });
 
   test('remove of only the old desktop bridge opens no Claude page', async () => {
@@ -443,7 +442,7 @@ describe('Claude chat', () => {
     noteClaudeConnectorHeard(app.host, HOSTED);
     app.opened.length = 0;
     expect(await removeAgentApp(app.host, 'claude-desktop')).toMatchObject({ ok: true, row: { entry: 'none' } });
-    expect(app.opened).toEqual([{ url: CLAUDE_CONNECTORS }]);
+    expect(app.opened).toEqual([CLAUDE_CONNECTORS]);
   });
 });
 
@@ -487,11 +486,12 @@ describe('Antigravity', () => {
     }
   });
 
-  test('sign-in opens the app, where the person authenticates', async () => {
+  test('signs in only inside Antigravity: Onlook neither offers a sign-in nor opens the app', async () => {
     const app = fake();
     await connectAgentApp(app.host, { id: 'antigravity' });
-    expect((await signInAgentApp(app.host, 'antigravity')).ok).toBe(true);
-    expect(app.opened).toEqual([{ app: 'Antigravity.app' }]);
+    expect(agentAppRow(app.host, 'antigravity').canSignIn).toBe(false);
+    expect(await signInAgentApp(app.host, 'antigravity')).toMatchObject({ ok: false });
+    expect(app.opened).toEqual([]);
   });
 
   test('remove takes out the server, both grants and the hosted server’s sign-in from both stores, keeping other servers’ sign-ins', async () => {
@@ -567,7 +567,7 @@ describe('rows', () => {
     app.installed.clear();
     expect(agentAppRow(app.host, 'claude-desktop')).toMatchObject({ isInstalled: true });
     expect(await connectAgentApp(app.host, { id: 'claude-desktop' })).toMatchObject({ ok: true, row: { entry: 'current' } });
-    expect(app.opened).toEqual([{ url: claudeConnectorLink(HOSTED) }]);
+    expect(app.opened).toEqual([claudeConnectorLink(HOSTED)]);
   });
 
   test('while hosted MCP is off, nothing is written, nothing reads signed in, and an old local entry still reads stale', async () => {
