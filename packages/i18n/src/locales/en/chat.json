@@ -288,6 +288,7 @@
   "chat.pen.take": "Edit",
   "chat.pen.discard": "Discard",
   "chat.permission.approve": "Approve",
+  "chat.permission.approveAlways": "Always allow",
   "chat.permission.deleteFiles": "Delete these files?",
   "chat.permission.deny": "Deny",
   "chat.permission.alwaysAllow": "Always allow",
@@ -497,6 +498,8 @@
   "chat.connection.codex.unauthed.action": "Sign in to ChatGPT",
   "chat.connection.codex.error.title": "Onlook cannot reach ChatGPT",
   "chat.codex.notLocated": "ChatGPT is selected but the ChatGPT agent could not be found. Run setup again from onboarding.",
+  "chat.openai.notConfigured": "Connect an OpenAI-compatible provider in Settings to use it here.",
+  "chat.openai.requestFailed": "The provider sent an error Onlook could not read.",
   "chat.codex.unusable": "The ChatGPT agent on this computer is unusable.",
   "chat.codex.notRunning": "ChatGPT is not running.",
   "chat.codex.cannotContinue": "ChatGPT can’t continue this conversation. Your next message starts a new one.",
@@ -511,5 +514,6 @@
   "chat.workingRow.doneGeneric": "Done",
   "chat.workingRow.done": "Done — look at {frame}",
   "chat.workingRow.doneMany": "Done — look at {frames}",
-  "chat.workingRow.separator": ", "
+  "chat.workingRow.separator": ", ",
+  "chat.connection.openai.title": "Your AI provider isn’t ready"
 }

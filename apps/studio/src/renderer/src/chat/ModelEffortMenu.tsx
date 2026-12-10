@@ -129,7 +129,7 @@ export function ModelEffortMenu({
           {agentAction === undefined ? null : (
             <div role="group" style={modelRows.length > 0 ? { borderBlockStart: 'var(--border-width) solid var(--color-border)', marginBlockStart: 'var(--spacing-1)', paddingBlockStart: 'var(--spacing-1)' } : undefined}>
               <MenuRow
-                label={t(agentAction.ready ? 'chat.error.useOther' : 'chat.error.setUpOther', { other: t(agentAction.harness === 'codex' ? 'agent.name.codex' : 'agent.name.claude') })}
+                label={t(agentAction.ready ? 'chat.error.useOther' : 'chat.error.setUpOther', { other: t(agentAction.harness === 'claude' ? 'agent.name.claude' : agentAction.harness === 'codex' ? 'agent.name.codex' : 'agent.name.openai') })}
                 {...(agentAction.ready ? { description: t('chat.composer.agent.consequence') } : {})}
                 icon={modelMarkIcon(agentAction.harness)}
                 style={{ ...MENU_ITEM_STYLE, cursor: agentAction.isDisabled ? 'default' : 'pointer' }}

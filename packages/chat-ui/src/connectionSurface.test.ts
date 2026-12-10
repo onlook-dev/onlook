@@ -22,6 +22,8 @@ describe('what answers a connection (ONL-2187)', () => {
   test('codex signed out keeps the banner — the card drives Claude’s sign-in only', () => {
     expect(isSignInShaped({ status: 'unauthenticated', harness: 'codex' })).toBe(false);
     expect(connectionSurface({ status: 'unauthenticated', harness: 'codex' }, true, undefined)).toBe('banner');
+    expect(isSignInShaped({ status: 'unauthenticated', harness: 'openai' })).toBe(false);
+    expect(connectionSurface({ status: 'unauthenticated', harness: 'openai' }, true, undefined)).toBe('banner');
   });
 
   test('states a sign-in cannot fix keep the banner, and keep their dismissal', () => {

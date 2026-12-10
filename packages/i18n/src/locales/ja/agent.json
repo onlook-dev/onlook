@@ -1,5 +1,6 @@
 {
   "agent.card.comingSoon": "対応予定",
   "agent.name.claude": "Claude",
+  "agent.name.openai": "OpenAI 互換",
   "agent.name.codex": "ChatGPT"
 }

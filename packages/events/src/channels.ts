@@ -97,6 +97,12 @@ import type {
   SettingsState,
 } from './settings.js';
 import type {
+  OpenAiProviderValidation,
+  OpenAiProviderView,
+  SaveOpenAiProviderRequest,
+  ValidateOpenAiProviderRequest,
+} from './openai-provider.js';
+import type {
   DiscoveredWorktree,
   OpenProjectRequest,
   OpenProjectResult,
@@ -300,6 +306,11 @@ export const CHANNELS = {
     settingsResetTips: { name: 'settings:resetTips', from: TAB, request: none, response: of<SettingsState>(), tab: 'settingsResetTips' },
     settingsDefaults: { name: 'settings:defaults', from: TAB, request: none, response: of<SettingsDefaults>(), tab: 'settingsDefaults' },
     settingsSetDefault: { name: 'settings:setDefault', from: TAB, request: one<SetDefaultRequest>(), response: of<SettingsDefaults>(), tab: 'settingsSetDefault' },
+    /** The key travels in on save and is never asked for back; `hasApiKey` is all the renderer knows. */
+    openAiProvider: { name: 'openai:provider', from: TAB, request: none, response: of<OpenAiProviderView>(), tab: 'openAiProvider' },
+    openAiProviderSave: { name: 'openai:saveProvider', from: TAB, request: one<SaveOpenAiProviderRequest>(), response: of<OpenAiProviderView>(), tab: 'openAiProviderSave' },
+    openAiProviderValidate: { name: 'openai:validateProvider', from: TAB, request: one<ValidateOpenAiProviderRequest>(), response: of<OpenAiProviderValidation>(), tab: 'openAiProviderValidate' },
+    openAiProviderClear: { name: 'openai:clearProvider', from: TAB, request: none, response: of<OpenAiProviderView>(), tab: 'openAiProviderClear' },
     /** The same key and off-switch as main's pipeline; the renderer reads no env var and mints no id. */
     telemetryConfig: { name: 'telemetry:config', from: ANY, request: none, response: of<TelemetryConfig>(), tab: 'telemetryConfig', chrome: 'telemetryConfig' },
     telemetryConsent: { name: 'telemetry:consent', from: TAB, request: none, response: of<boolean | null>(), tab: 'telemetryConsent' },

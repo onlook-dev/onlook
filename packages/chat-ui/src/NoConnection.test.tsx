@@ -10,6 +10,7 @@ const strings = {
   connectionCodexUnauthedTitle: 'Sign in to ChatGPT',
   connectionCodexUnauthedBody: 'Sign in to continue.',
   connectionCodexUnauthedAction: 'Sign in',
+  connectionOpenAiTitle: 'Your AI provider isn’t ready',
 } as ChatStrings;
 
 describe('the connection remedy', () => {
@@ -18,6 +19,14 @@ describe('the connection remedy', () => {
     expect(html).toContain('chat-connection-remedy');
     expect(html).not.toContain('disabled=""');
     expect(html).toContain(strings.connectionCodexMissingBody);
+  });
+
+  test('an unconfigured OpenAI provider names itself and shows the reason', () => {
+    const detail = 'Connect an OpenAI-compatible provider in Settings to use it here.';
+    const html = renderToStaticMarkup(<NoConnection connection={{ status: 'unauthenticated', harness: 'openai', detail }} strings={strings} onRemedy={() => {}} />);
+    expect(html).toContain(strings.connectionOpenAiTitle);
+    expect(html).toContain(detail);
+    expect(html).not.toContain('chat-connection-remedy');
   });
 
   test('a failed restore keeps setup available alongside its safe reason', () => {

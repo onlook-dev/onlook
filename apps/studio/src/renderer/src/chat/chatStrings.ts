@@ -87,6 +87,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
     connectionCodexUnauthedBody: t('chat.connection.codex.unauthed.body'),
     connectionCodexUnauthedAction: t('chat.connection.codex.unauthed.action'),
     connectionCodexErrorTitle: t('chat.connection.codex.error.title'),
+    connectionOpenAiTitle: t('chat.connection.openai.title'),
     errorTitle: t('chat.error.title'),
     errorCutOffTitle: t('chat.error.cutOff.title'),
     failure: failureStrings(agent, harnessId === 'codex' ? t('agent.name.claude') : t('agent.name.codex')),

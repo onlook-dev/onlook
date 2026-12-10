@@ -288,6 +288,7 @@
   "chat.pen.take": "编辑",
   "chat.pen.discard": "放弃",
   "chat.permission.approve": "批准",
+  "chat.permission.approveAlways": "始终允许",
   "chat.permission.deleteFiles": "删除这些文件？",
   "chat.permission.deny": "拒绝",
   "chat.permission.alwaysAllow": "始终允许",
@@ -497,6 +498,8 @@
   "chat.connection.codex.unauthed.action": "登录 ChatGPT",
   "chat.connection.codex.error.title": "Onlook 无法连接 ChatGPT",
   "chat.codex.notLocated": "已选择 ChatGPT，但找不到 ChatGPT 智能体。请从新手引导中重新运行配置。",
+  "chat.openai.notConfigured": "在设置中连接 OpenAI 兼容提供商后即可在此使用。",
+  "chat.openai.requestFailed": "提供商返回了错误，Onlook 无法读取其内容。",
   "chat.codex.unusable": "这台电脑上的 ChatGPT 智能体无法使用。",
   "chat.codex.notRunning": "ChatGPT 未在运行。",
   "chat.codex.cannotContinue": "ChatGPT 无法继续这段对话。下一条消息将开始新对话。",
@@ -511,5 +514,6 @@
   "chat.workingRow.doneGeneric": "完成",
   "chat.workingRow.done": "完成，请查看 {frame}",
   "chat.workingRow.doneMany": "完成，请查看 {frames}",
-  "chat.workingRow.separator": "、"
+  "chat.workingRow.separator": "、",
+  "chat.connection.openai.title": "AI 提供商尚未就绪"
 }

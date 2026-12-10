@@ -3,7 +3,6 @@ import { takeComplaints } from '../testing/dom.js';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { LayerProvider } from '@astryxdesign/core/Layer';
-import type { HarnessId } from '@studio/events';
 import { t } from '@studio/i18n';
 import { makeSetupController, SetupDialogHost, useTerminalFailureToast } from './SetupDialogHost.js';
 import { resetAgentSetupForTesting, useAgentSetupStore } from './store.js';
@@ -42,7 +41,7 @@ test('a terminal launch failure stays inside a setup modal opened after the toas
   expect(document.querySelectorAll('[role="alert"]')).toHaveLength(1);
 });
 
-function TerminalAction({ harness }: { harness: HarnessId }): React.JSX.Element {
+function TerminalAction({ harness }: { harness: 'claude' | 'codex' }): React.JSX.Element {
   const terminalFailed = useTerminalFailureToast();
   const [controller] = useState(() => makeSetupController({ harness, entryPoint: 'onboarding', onClose: () => undefined, terminalFailed }));
   return <button onClick={() => { void controller.act('open-terminal', { harness, state: 'fallback', command: 'agent login' }); }}>Open Terminal</button>;

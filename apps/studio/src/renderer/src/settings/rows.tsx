@@ -10,7 +10,7 @@ import { VStack } from '@astryxdesign/core/VStack';
 import { HARNESS_IDS, findModelChoice, modelLabel, type EffortLevel, type HarnessId, type ModelChoice, type SettingsState } from '@studio/events';
 import { effortLabel } from '../chat/composerControls.js';
 import { t } from '@studio/i18n';
-import { ClaudeMarkIcon, OpenAiMarkIcon, modelMarkIcon } from '../icons/glyphs.js';
+import { modelMarkIcon } from '../icons/glyphs.js';
 import { offersSetUp, type Readiness } from './readiness.js';
 
 export const SETTINGS_TESTIDS = {
@@ -210,6 +210,8 @@ function agentName(harness: HarnessId): string {
       return t('agent.name.claude');
     case 'codex':
       return t('agent.name.codex');
+    case 'openai':
+      return t('agent.name.openai');
   }
 }
 
@@ -243,7 +245,7 @@ export function DefaultAgentRow({ value, readiness, onChange, onSetUp, billingLa
   const options = HARNESS_IDS.map((harness) => ({
     value: harness,
     label: agentName(harness),
-    icon: harness === 'codex' ? OpenAiMarkIcon : ClaudeMarkIcon,
+    icon: modelMarkIcon(harness),
   }));
   const control = (
     /* Stacked, not inline: inline narrows the label column enough to wrap the
@@ -270,7 +272,7 @@ export function DefaultAgentRow({ value, readiness, onChange, onSetUp, billingLa
           button — Ready to Not installed — is shoved left by the button's whole
           width while the eye is on it, which is the jump this row had. */}
       <HStack gap={2} vAlign="center" justify="end" style={STATUS_LINE}>
-        {current !== 'ready' && (
+        {current !== 'ready' && value !== 'openai' && (
           <Button
             size="sm"
             variant="secondary"

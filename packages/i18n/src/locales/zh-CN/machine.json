@@ -19,6 +19,7 @@
   "machine.unconfirmed": "未确认",
   "machine.unconfirmed.line": "未能确认，但仍然可以继续。",
   "machine.open.claude": "打开 Claude",
+  "machine.open.openai": "打开 OpenAI 兼容提供商",
   "machine.open.chatgpt": "打开 ChatGPT",
   "machine.install": "安装",
   "machine.choose": "选择文件夹",

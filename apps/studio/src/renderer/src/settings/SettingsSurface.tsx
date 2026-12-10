@@ -15,9 +15,11 @@ import { t } from '@studio/i18n';
 import { agentAppView, openAgentSetup, refreshAgentApps, useAgentAppsStore } from '../agent/agentApps.js';
 import { actionLabel, agentAppName, runAgentAppAction, statusText } from '../agent/AgentAppsDialogHost.js';
 import { useSettingsStore } from './store.js';
+import { studio } from '../bridge.js';
 import { ExperimentalPane, SettingsNavigation, type SettingsPaneId } from './ExperimentalPane.js';
 
 export function redetectForSetup(harness: HarnessId): void {
+  if (harness === 'openai') return;
   const { claude, tapClaude, tapCodex } = useAgentSetupStore.getState();
   if (harness === 'claude' && (claude.status === 'signing-in' || claude.status === 'awaiting-code')) return;
   void (harness === 'claude' ? tapClaude('settings') : tapCodex());
@@ -55,12 +57,20 @@ export function SettingsSurface(): React.JSX.Element {
   const claudeDetail = useAgentSetupStore((s) => s.claude.detail);
   const claudePlan = useAgentSetupStore((s) => s.claude.plan ?? s.claudeSettled?.plan);
   const codexStatus = useAgentSetupStore((s) => s.codex.status);
+  const [openAiReady, setOpenAiReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    studio().openAiProvider()
+      .then((view) => { if (live) setOpenAiReady(view.baseUrl !== '' && view.model !== '' && view.hasApiKey); })
+      .catch(() => { if (live) setOpenAiReady(false); });
+    return () => { live = false; };
+  }, []);
   const readiness = useMemo(
-    () => readinessByHarness(claudeStatus, codexStatus, claudeDetail),
-    [claudeStatus, codexStatus, claudeDetail],
+    () => readinessByHarness(claudeStatus, codexStatus, claudeDetail, openAiReady),
+    [claudeStatus, codexStatus, claudeDetail, openAiReady],
   );
   const selected = useMemo(() => selectedDefaults(defaults, harness), [defaults, harness]);
-  const [open, setOpen] = useState<HarnessId | null>(null);
+  const [open, setOpen] = useState<'claude' | 'codex' | null>(null);
   const resetTips = useSettingsStore((s) => s.resetTips);
   const isTipsResetOffered = offersTipsReset({ promptTip: useFlag('prompt-tip'), inviteTip: useFlag('invite-tip'), blankFirstMoment: useFlag('blank-first-moment') });
   const [tipsState, setTipsState] = useState<ResetTipsRowProps['state']>('idle');
@@ -76,6 +86,7 @@ export function SettingsSurface(): React.JSX.Element {
     [setHarness],
   );
   const onSetUp = useCallback((harness: HarnessId): void => {
+    if (harness === 'openai') return;
     setOpen(harness);
     redetectForSetup(harness);
   }, []);
@@ -108,6 +119,7 @@ export function SettingsSurface(): React.JSX.Element {
         billingLabel={claudePlan === undefined ? undefined : claudeBillingLabel(claudePlan, agentSetupStrings())}
         onAgentChange={onAgentChange}
         onSetUp={onSetUp}
+        onOpenAiConfigured={setOpenAiReady}
         models={models}
         effort={effort}
         {...(isTipsResetOffered ? { tips: { state: tipsState, onReset: onResetTips } } : {})}

@@ -69,6 +69,7 @@ export * from './touched-files.js';
 export * from './update.js';
 export * from './workspace.js';
 export * from './notifications.js';
+export * from './openai-provider.js';
 export * from './project-setup.js';
 export * from './setup-steps.js';
 export * from './import-setup-steps.js';

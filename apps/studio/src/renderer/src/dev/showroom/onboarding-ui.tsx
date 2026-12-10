@@ -36,7 +36,7 @@ import { Focused, isTargeted, noop, type Category, type Gallery, type Story } fr
 
 const STRINGS = onboardingUiStrings();
 
-function TerminalFailureStill({ harness }: { harness: HarnessId }): React.JSX.Element {
+function TerminalFailureStill({ harness }: { harness: 'claude' | 'codex' }): React.JSX.Element {
   const targeted = isTargeted(`terminal-failure-${harness}`);
   const state: SetupState = { harness, state: 'fallback', command: harness === 'claude' ? CLAUDE_LOGIN_COMMAND : 'codex login' };
   return <SetupDialog state={state} isOpen isInline={!targeted} actionError={t('onboarding.setup.terminalOpenFailed')} onOpenChange={noop} onAction={noop} strings={STRINGS} glyphs={CARD_GLYPHS} />;
@@ -209,14 +209,14 @@ const CONNECT_FACTS: Record<'none' | 'both', ConnectFacts> = {
     claudeSettled: undefined,
     codex: { status: 'idle' },
     codexSignInAttempted: false,
-    touched: { claude: false, codex: false },
+    touched: { claude: false, codex: false, openai: false },
   },
   both: {
     claude: { status: 'signed-in', email: FIXTURE_EMAIL, plan: 'max', command: CLAUDE_LOGIN_COMMAND },
     claudeSettled: undefined,
     codex: { status: 'ready', email: FIXTURE_EMAIL, plan: 'plus' },
     codexSignInAttempted: false,
-    touched: { claude: true, codex: true },
+    touched: { claude: true, codex: true, openai: true },
   },
 };
 
@@ -228,7 +228,7 @@ function ConnectScreen({ facts }: { facts: ConnectFacts }): React.JSX.Element {
 /** Seeded before the step mounts, so the first render is already over the store. */
 function LiveConnectStep(): React.JSX.Element {
   useState(() => {
-    seedAgentSetupForShowroom({ ...CONNECT_FACTS.both, touched: { claude: false, codex: false } });
+    seedAgentSetupForShowroom({ ...CONNECT_FACTS.both, touched: { claude: false, codex: false, openai: false } });
     return true;
   });
   return <ConnectStep entryPoint="onboarding" onContinue={noop} />;

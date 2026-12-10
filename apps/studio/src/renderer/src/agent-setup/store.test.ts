@@ -213,7 +213,7 @@ describe('the boot prime', () => {
     await bridge.answerCodex({ status: 'ready' });
     await primed;
     const state = store();
-    expect(state.touched).toEqual({ claude: false, codex: false });
+    expect(state.touched).toEqual({ claude: false, codex: false, openai: false });
     expect(state.lastConnected).toBeNull();
     expect(claudeMark(state)).toBeUndefined();
     expect(canContinue(state)).toBe(false);
@@ -657,7 +657,7 @@ describe('resetTouched', () => {
     expect(store().lastConnected).toBe('claude');
 
     store().resetTouched();
-    expect(store().touched).toEqual({ claude: false, codex: false });
+    expect(store().touched).toEqual({ claude: false, codex: false, openai: false });
     expect(store().lastConnected).toBeNull();
     expect(store().code).toBe('');
     expect(store().claude.status).toBe('signed-in');

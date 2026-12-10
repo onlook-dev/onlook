@@ -27,6 +27,7 @@
   "machine.copyFailed": "Couldn’t copy the prompt. Select it and copy it instead.",
   "machine.helpUnavailable": "Couldn’t open that. Open it yourself, then check again.",
   "machine.open.claude": "Open Claude",
+  "machine.open.openai": "Open OpenAI-compatible provider",
   "machine.open.chatgpt": "Open ChatGPT",
   "machine.help.developerTools": "Install them yourself",
   "machine.help.activityMonitor": "Open Activity Monitor",

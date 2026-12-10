@@ -129,8 +129,8 @@ describe('offersSetUp', () => {
 
 describe('readinessByHarness', () => {
   it('maps both harnesses at once', () => {
-    expect(readinessByHarness('signed-in', 'checking')).toEqual({ claude: 'ready', codex: 'checking' });
-    expect(readinessByHarness('signed-out', 'unsupported')).toEqual({ claude: 'not-signed-in', codex: 'not-installed' });
-    expect(readinessByHarness('awaiting-code', 'signing-in')).toEqual({ claude: 'sign-in-incomplete', codex: 'checking' });
+    expect(readinessByHarness('signed-in', 'checking')).toEqual({ claude: 'ready', codex: 'checking', openai: 'needs-attention' });
+    expect(readinessByHarness('signed-out', 'unsupported')).toEqual({ claude: 'not-signed-in', codex: 'not-installed', openai: 'needs-attention' });
+    expect(readinessByHarness('awaiting-code', 'signing-in')).toEqual({ claude: 'sign-in-incomplete', codex: 'checking', openai: 'needs-attention' });
   });
 });

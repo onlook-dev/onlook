@@ -1,5 +1,6 @@
 {
   "agent.card.comingSoon": "Coming soon",
   "agent.name.claude": "Claude",
+  "agent.name.openai": "OpenAI-compatible",
   "agent.name.codex": "ChatGPT"
 }
