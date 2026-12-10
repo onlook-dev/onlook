@@ -22,8 +22,8 @@ function call(toolCallId: string, name: string, extra: Partial<ToolCallView> = {
 
 const lookedOver = call('after', 'mcp__studio__list_frames');
 
-function draw(calls: ToolCallView[]): string {
-  return renderToStaticMarkup(<ToolCalls calls={calls} strings={strings} chevronIcon={() => <span />} onRespond={() => {}} />);
+function draw(calls: ToolCallView[], turnSucceeded = false): string {
+  return renderToStaticMarkup(<ToolCalls calls={calls} turnSucceeded={turnSucceeded} strings={strings} chevronIcon={() => <span />} onRespond={() => {}} />);
 }
 
 function sitsAbove(markup: string, record: string): boolean {
@@ -46,6 +46,17 @@ describe('a settled question sits where it was asked, above the tools that ran a
 });
 
 describe('runs of steps condense into their own activity', () => {
+  it('keeps the attempted step count when a successful turn recovered from a grouped command failure', () => {
+    const markup = draw([
+      call('failed', 'Bash', { status: 'failed', displayStatus: 'failed', input: { command: 'exit 1' } }),
+      call('retry', 'Bash', { input: { command: 'echo ready' } }),
+      call('check', 'Bash', { input: { command: 'echo done' } }),
+    ], true);
+    expect(markup).toContain('Ran 3 steps');
+    expect(markup).not.toContain('1 failed');
+    expect(markup).toContain('data-status="completed"');
+  });
+
   it('counts a grouped run as the one step it shows', () => {
     const commands = Array.from({ length: 3 }, (_, index) => call(`command-${String(index)}`, 'Bash', { input: { command: `echo ${String(index)}` } }));
     const markup = draw([...commands, lookedOver]);
