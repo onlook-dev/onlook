@@ -339,7 +339,7 @@ export interface CanvasState
   /** Authors no ops: it runs on a project switch, and an op here would edit the outgoing document. */
   clearFrames: () => void;
   /** The caller reports what the user did: a plain pick replaces, `gather` toggles membership. */
-  selectFrame: (id: string, gather: boolean) => void;
+  selectFrame: (id: string, gather: boolean, options?: { reveal: true }) => void;
   deselectFrames: () => void;
   hoverNode: (id: CanvasNodeId | null) => void;
   toggleSectionClosed: (id: CanvasNodeId) => void;
@@ -845,14 +845,18 @@ export const useCanvasStore = create<CanvasState>()((set, get, api) => ({
     }));
   },
 
-  selectFrame: (id, gather) => {
+  selectFrame: (id, gather, options) => {
     set((state) => {
       const selectedNodeIds = gather
         ? state.selectedNodeIds.includes(id)
           ? state.selectedNodeIds.filter((held) => held !== id)
           : [...state.selectedNodeIds, id]
         : [id];
-      return recomposed(composable(state, { selectedNodeIds }), state.nodes);
+      const next = recomposed(composable(state, { selectedNodeIds }), state.nodes);
+      if (!gather && options?.reveal && next.nodes.some((node) => node.id === id)) {
+        return { ...next, flyTo: { id, seq: (state.flyTo?.seq ?? 0) + 1, panOnly: true } };
+      }
+      return next;
     });
   },
 
