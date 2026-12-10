@@ -396,6 +396,19 @@ describe('Claude chat', () => {
     expect(await checkAgentApp(app.host, 'claude-desktop')).toBe('signed-in');
   });
 
+  test('remove with nothing recorded on this computer still opens Claude’s connectors page', async () => {
+    const app = fake();
+    expect(await removeAgentApp(app.host, 'claude-desktop')).toMatchObject({ ok: true, row: { entry: 'none' } });
+    expect(app.opened).toEqual([{ url: CLAUDE_CONNECTORS }]);
+  });
+
+  test('remove right after a revoke opens Claude’s connectors page, even with only the old desktop bridge here', async () => {
+    const app = fake();
+    write(app.paths.desktopConfig, { mcpServers: { onlook: BRIDGE } });
+    expect(await removeAgentApp(app.host, 'claude-desktop', { wasRevoked: true })).toMatchObject({ ok: true, row: { entry: 'none' } });
+    expect(app.opened).toEqual([{ url: CLAUDE_CONNECTORS }]);
+  });
+
   test('remove of only the old desktop bridge opens no Claude page', async () => {
     const app = fake();
     write(app.paths.desktopConfig, { mcpServers: { onlook: BRIDGE } });

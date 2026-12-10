@@ -207,6 +207,7 @@
   "onboarding.agentApps.status.working": "作業中",
   "onboarding.agentApps.status.signedOut": "Onlook に未サインイン",
   "onboarding.agentApps.status.failed": "設定を読み込めませんでした",
+  "onboarding.agentApps.status.accessKept": "アクセスを削除できませんでした",
   "onboarding.agentApps.status.taken": "別の「onlook」サーバーがあります",
   "onboarding.agentApps.status.leftover": "残っている設定から Onlook を削除",
   "onboarding.agentApps.status.notInstalled": "インストールすると Onlook MCP で使えます",

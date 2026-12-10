@@ -207,6 +207,7 @@
   "onboarding.agentApps.status.working": "工作中",
   "onboarding.agentApps.status.signedOut": "未登录 Onlook",
   "onboarding.agentApps.status.failed": "无法读取其设置",
+  "onboarding.agentApps.status.accessKept": "无法移除其访问权限",
   "onboarding.agentApps.status.taken": "已有另一个“onlook”服务器",
   "onboarding.agentApps.status.leftover": "从残留的设置中移除 Onlook",
   "onboarding.agentApps.status.notInstalled": "安装后即可使用 Onlook MCP",

@@ -13,6 +13,7 @@ import { requireStudioTabSender } from '../tabs/sender.js';
 import type { AgentRelayDevice, AgentRelayExecutor, CloudIdentity, OnlookClient, SessionChange } from './client.js';
 import { log } from '../log/index.js';
 import { createAccountActions } from './account-actions.js';
+import { agentAccess } from './agent-access.js';
 import { createSessionEpoch } from './session-epoch.js';
 import { holdRelay } from './relay-holder.js';
 import { noteOnlookSession } from './access.js';
@@ -254,6 +255,25 @@ async function ensureAccountConfigured(): Promise<boolean> {
 }
 
 export function registerOnlookHandlers(): void {
+  const access = agentAccess({
+    relay: agentRelay,
+    isSignedIn: () => accountSnapshot().session === 'signed-in',
+    revoked: (kind, outcome) => capture('outside_agent_access_revoked', { client_kind: kind, outcome }),
+  });
+  handle(IPC_INVOKE.agentAccessList, async (event) => {
+    requireStudioTabSender(event, everyRenderer());
+    return access.list().catch((error: unknown) => {
+      log('cloud').warn('agent access list failed', { code: error instanceof Error ? error.name : 'unknown' });
+      throw error;
+    });
+  });
+  handle(IPC_INVOKE.agentAccessRevoke, async (event, clientId: unknown) => {
+    requireStudioTabSender(event, everyRenderer());
+    return access.revoke(clientId).catch((error: unknown) => {
+      log('cloud').warn('agent access revoke failed', { code: error instanceof Error ? error.name : 'unknown' });
+      throw error;
+    });
+  });
   handle(IPC_INVOKE.onlookTeamCommand, async (event, command: unknown) => {
     requireStudioTabSender(event, everyRenderer());
     if (!isTeamCommand(command)) return { ok: false, error: 'invalid-request' };
