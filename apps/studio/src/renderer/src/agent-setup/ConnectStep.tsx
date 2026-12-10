@@ -134,12 +134,13 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
   const isAgentSetupOn = useAgentSetupOn();
   const appRows = useAgentAppsStore((s) => s.rows);
   const signIns = useAgentAppsStore((s) => s.signIns);
+  const claudeChatGrant = useAgentAppsStore((s) => s.claudeChatGrant);
   const arrived = useAgentAppsStore((s) => s.arrived);
   const hasApp = useAgentAppsStore((s) => hasAgentApp(s));
   useEffect(() => {
     if (isAgentSetupOn) void refreshAgentApps();
   }, [isAgentSetupOn]);
-  const apps = setUpAgentApps({ rows: appRows, signIns });
+  const apps = setUpAgentApps({ rows: appRows, signIns, claudeChatGrant });
   const agentApps = isAgentSetupOn && onOpenAgentApps !== undefined
     ? {
         marks: MARK_GROUPS.map((group) => ({ glyph: agentAppGlyph(group[0]), isLive: group.some((id) => arrived.includes(id) || apps.includes(id)) })),

@@ -1167,6 +1167,12 @@ export interface TelemetryEventMap {
     via: 'cloud' | 'local';
   };
 
+  /** The person cut an agent app off from their Onlook account in Settings; `error` left it signed in (ONL-3564). */
+  outside_agent_access_revoked: {
+    client_kind: OutsideAgentClientKind;
+    outcome: 'ok' | 'error';
+  };
+
   tab_closed: {
     method: 'close_button' | 'hotkey' | 'agent' | 'switch' | 'remove';
     open_count: number;
