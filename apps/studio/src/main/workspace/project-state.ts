@@ -15,6 +15,8 @@ import { pathSpellings } from '../lib/canonical-path.js';
 import { forgetComposerDraft, reopenComposerDraft } from '../drafts/state.js';
 import { forgetGitStatusRow, reopenGitStatusRow } from '../git-status/store.js';
 import { clearWorkspaceImages, reopenWorkspaceImages } from '../images/store.js';
+import { clearVisualReview } from '../visual-review/store.js';
+import { cancelFlightsFor } from '../visual-review/flights.js';
 import { forgetProjectLocation, reopenProjectLocation } from '../location/state.js';
 import { forgetServerBookProject, reopenServerBookProject } from '../server/book.js';
 import { forgetSidebarLayout, reopenSidebarLayout } from '../sidebar-layout/state.js';
@@ -67,6 +69,8 @@ export function canForgetProjectState(cwd: string, spellings = pathSpellings(cwd
 
 export function forgetProjectState(cwd: string, spellings = pathSpellings(cwd)): void {
   if (!canForgetProjectState(cwd, spellings)) throw new Error('Project state belongs to a newer Onlook build or cannot be read');
+  cancelFlightsFor(cwd);
+  for (const spelling of spellings) clearVisualReview(spelling);
   rememberRemovedState(spellings, () => reopenProjectState(cwd, spellings));
   const docId = knownCanvasDocId(cwd);
   forgetProjectLocation(cwd, spellings);
