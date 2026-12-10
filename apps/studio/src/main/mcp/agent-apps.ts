@@ -23,8 +23,6 @@ interface SignInRun {
   exited: Promise<number>;
 }
 
-export type OpenTarget = { url: string } | { app: 'Antigravity.app' };
-
 export interface AgentAppHost {
   places: AgentAppPlaces;
   /** Undefined while hosted MCP is off. */
@@ -37,7 +35,7 @@ export interface AgentAppHost {
   startSignIn: (id: AgentAppId, bin: 'claude' | 'codex', args: readonly string[], options: { terminal: boolean }) => SignInRun;
   stopSignIn: (id: AgentAppId) => void;
   isSigningIn: (id: AgentAppId) => boolean;
-  open: (target: OpenTarget) => Promise<boolean>;
+  open: (url: string) => Promise<boolean>;
   wait: (ms: number) => Promise<void>;
   records: string;
 }
@@ -304,10 +302,10 @@ function isInstalled(host: AgentAppHost, id: AgentAppId): boolean {
   }
 }
 
+/** Antigravity signs in only from its own MCP servers list. */
 function canSignIn(host: AgentAppHost, id: AgentAppId): boolean {
   if (id === 'claude-code') return host.hasTerminal;
-  if (id === 'antigravity') return host.hasApp('Antigravity.app');
-  return true;
+  return id !== 'antigravity';
 }
 
 const removesThroughCli = (id: AgentAppId): boolean => id === 'claude-code' || id === 'codex';
@@ -479,7 +477,7 @@ function clearDesktopBridge(host: AgentAppHost): void {
 async function connectClaudeChat(host: AgentAppHost, url: string): Promise<AgentAppResult> {
   clearDesktopBridge(host);
   const isAsked = claudeConnectorEntry(host) === 'current';
-  if (!(await host.open({ url: isAsked ? CLAUDE_CONNECTORS : claudeConnectorLink(url) }))) return failed(host, 'claude-desktop', 'not-kept');
+  if (!(await host.open(isAsked ? CLAUDE_CONNECTORS : claudeConnectorLink(url)))) return failed(host, 'claude-desktop', 'not-kept');
   if (!isAsked) updateRecord(host, 'claude-desktop', (record) => ({ ...record, connector: 'added', connectorUrl: url }));
   return done(host, 'claude-desktop');
 }
@@ -529,18 +527,12 @@ export async function signInAgentApp(host: AgentAppHost, id: AgentAppId): Promis
   const url = host.hostedUrl;
   if (url === undefined) return failed(host, id, 'no-server');
   if (entryFor(host, id) !== 'current') return failed(host, id, 'not-kept');
-  if (!canSignIn(host, id)) return failed(host, id, id === 'antigravity' ? 'not-installed' : 'cli-failed');
-  switch (id) {
-    case 'claude-code':
-    case 'codex':
-      if (host.find(id === 'codex' ? 'codex' : 'claude') === undefined) return failed(host, id, 'not-installed');
-      host.startSignIn(id, id === 'codex' ? 'codex' : 'claude', LOGIN, { terminal: id === 'claude-code' });
-      return done(host, id);
-    case 'claude-desktop':
-      return (await host.open({ url: CLAUDE_CONNECTORS })) ? done(host, id) : failed(host, id, 'not-kept');
-    case 'antigravity':
-      return (await host.open({ app: 'Antigravity.app' })) ? done(host, id) : failed(host, id, 'not-kept');
-  }
+  if (id === 'antigravity' || !canSignIn(host, id)) return failed(host, id, 'cli-failed');
+  if (id === 'claude-desktop') return (await host.open(CLAUDE_CONNECTORS)) ? done(host, id) : failed(host, id, 'not-kept');
+  const bin = id === 'codex' ? 'codex' : 'claude';
+  if (host.find(bin) === undefined) return failed(host, id, 'not-installed');
+  host.startSignIn(id, bin, LOGIN, { terminal: id === 'claude-code' });
+  return done(host, id);
 }
 
 const CLAUDE_STATUS = /^\s*Status:\s*(.*)$/m;
@@ -682,7 +674,7 @@ export async function removeAgentApp(host: AgentAppHost, id: AgentAppId, options
       case 'claude-desktop':
         clearDesktopBridge(host);
         updateRecord(host, id, dropConnector);
-        if (record.connector !== undefined || entry === 'none' || options.wasRevoked === true) await host.open({ url: CLAUDE_CONNECTORS });
+        if (record.connector !== undefined || entry === 'none' || options.wasRevoked === true) await host.open(CLAUDE_CONNECTORS);
         break;
       case 'antigravity':
         if (!removeAntigravity(host, entry, record.replaced)) return failed(host, id, 'unreadable');

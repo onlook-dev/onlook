@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { AgentAppResult, AgentAppRow, AgentAppsSnapshot, OnlookState, SettingsState } from '@studio/events';
 import { deferred, installBridge } from '../testing/bridge.js';
 import { resetSettingsPrimeForTests, useSettingsStore } from '../settings/store.js';
-import { agentAppView, signOutAgent, connectAgentApp, connectedAgentApps, noteAccountGrants, noteSignInEnded, refreshAgentApps, refreshOnReturn, removeAgentApp, setUpAgentApps, showsAskYourAgent, subscribeToAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
+import { agentAppView, signOutAgent, connectAgentApp, connectedAgentApps, noteAccountGrants, noteCopied, noteSignInEnded, signInAgentApp, refreshAgentApps, refreshOnReturn, removeAgentApp, setUpAgentApps, showsAskYourAgent, subscribeToAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
 import { hideAgentAccess, loadAgentAccess, useAgentAccessStore, watchAgentAccess } from './agentAccess.js';
 
 const QUIET: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> = { busy: [], failures: {}, signIns: {}, reached: [], arrived: [] };
@@ -25,7 +25,7 @@ describe('what a row offers', () => {
     expect(agentAppView(row({ entry: 'current' }), { ...QUIET, arrived: ['claude-code'], reached: ['claude-code'] })).toMatchObject({ status: 'working', tone: 'live' });
   });
 
-  test('an app set up but not signed in offers Sign in, and one whose check has not answered carries no mark', () => {
+  test('an app set up but not signed in offers Sign in and Remove, and one whose check has not answered carries no mark', () => {
     expect(agentAppView(row({ entry: 'current' }), { ...QUIET, signIns: { 'claude-code': 'signed-out' } })).toMatchObject({ status: 'signed-out', tone: 'attention', action: 'sign-in', secondary: 'remove' });
     expect(agentAppView(row({ entry: 'current' }), QUIET)).toEqual({ id: 'claude-code', status: 'connected', action: 'remove', isBusy: false });
     expect(agentAppView(row({ entry: 'current' }), { ...QUIET, signIns: { 'claude-code': 'unknown' } }).tone).toBeUndefined();
@@ -35,8 +35,9 @@ describe('what a row offers', () => {
     expect(agentAppView(row({ entry: 'current' }), { ...QUIET, signIns: { 'claude-code': 'pending' } })).toMatchObject({ status: 'signing-in', action: 'sign-in-again', secondary: 'remove' });
   });
 
-  test('where its sign-in cannot start from Onlook, an app not signed in offers no Sign in', () => {
-    expect(agentAppView(row({ entry: 'current', canSignIn: false }), { ...QUIET, signIns: { 'claude-code': 'signed-out' } })).toEqual({ id: 'claude-code', status: 'signed-out', tone: 'attention', action: 'remove', isBusy: false });
+  test('where its sign-in cannot start from Onlook, an app not signed in offers the setup help and Remove, never Sign in or the prompt', () => {
+    expect(agentAppView(row({ entry: 'current', canSignIn: false }), { ...QUIET, signIns: { 'claude-code': 'signed-out' } })).toEqual({ id: 'claude-code', status: 'signed-out', tone: 'attention', action: 'help', secondary: 'remove', isBusy: false });
+    expect(agentAppView(row({ id: 'antigravity', entry: 'current', canSignIn: false }), { ...QUIET, signIns: { antigravity: 'signed-out' } })).toMatchObject({ action: 'help', secondary: 'remove' });
   });
 
   test('with no hosted server, an app says so and offers no Try again; an old entry can still be removed', () => {
@@ -64,8 +65,22 @@ describe('what a row offers', () => {
     }
   });
 
-  test('a failed change offers Try again', () => {
-    expect(agentAppView(row(), { ...QUIET, failures: { 'claude-code': 'cli-failed' } })).toMatchObject({ status: 'failed', action: 'retry' });
+  test('a sign-in that ended without signing in offers the setup help in Claude Code, another sign-in in ChatGPT Codex, and Remove in both', () => {
+    const failed = { ...QUIET, failures: { 'claude-code': 'sign-in' as const, codex: 'sign-in' as const }, signIns: { 'claude-code': 'signed-out' as const, codex: 'signed-out' as const } };
+    expect(agentAppView(row({ entry: 'current' }), failed)).toMatchObject({ status: 'sign-in-failed', tone: 'attention', action: 'help', secondary: 'remove' });
+    expect(agentAppView(row({ id: 'codex', entry: 'current' }), failed)).toMatchObject({ status: 'sign-in-failed', tone: 'attention', action: 'sign-in-again', secondary: 'remove' });
+    expect(agentAppView(row({ entry: 'current' }), { ...failed, signIns: { 'claude-code': 'signed-in' } })).toMatchObject({ status: 'connected' });
+  });
+
+  test('a row whose prompt was just copied says so, and no other row does', () => {
+    expect(agentAppView(row({ entry: 'current' }), { ...QUIET, copied: 'claude-code' }).isCopied).toBe(true);
+    expect(agentAppView(row({ id: 'codex', entry: 'current' }), { ...QUIET, copied: 'claude-code' }).isCopied).toBeUndefined();
+  });
+
+  test('a failed change offers Try again, and the prompt where the server is not set up', () => {
+    expect(agentAppView(row(), { ...QUIET, failures: { 'claude-code': 'cli-failed' } })).toMatchObject({ status: 'failed', action: 'retry', secondary: 'copy-prompt' });
+    expect(agentAppView(row({ entry: 'stale' }), { ...QUIET, failures: { 'claude-code': 'cli-failed' } })).toMatchObject({ status: 'failed', action: 'retry', secondary: 'remove' });
+    expect(agentAppView(row({ id: 'claude-desktop' }), { ...QUIET, failures: { 'claude-desktop': 'not-kept' } }).secondary).toBeUndefined();
     expect(agentAppView(row({ entry: 'unreadable' }), QUIET)).toMatchObject({ status: 'failed', action: 'retry' });
   });
 });
@@ -193,10 +208,79 @@ describe('the rows the dialog shows', () => {
     const asked: string[] = [];
     installBridge({ telemetryEvent: () => {}, agentAppsCheck: async (id) => { asked.push(id); return 'signed-in'; } });
     useAgentAppsStore.setState({ rows: [row({ entry: 'current' }), row({ id: 'codex' })], signIns: { 'claude-code': 'pending' } });
-    await noteSignInEnded('claude-code');
-    await noteSignInEnded('codex');
+    await noteSignInEnded({ id: 'claude-code', isSignedIn: true });
+    await noteSignInEnded({ id: 'codex', isSignedIn: false, cause: 'exited' });
     expect(asked).toEqual(['claude-code']);
     expect(useAgentAppsStore.getState().signIns['claude-code']).toBe('signed-in');
+    expect(useAgentAppsStore.getState().failures).toEqual({});
+  });
+
+  test('a sign-in that ended without signing in says so, and one that signs in later clears it', async () => {
+    const steps: unknown[] = [];
+    installBridge({ telemetryEvent: (event) => { steps.push(event.properties); }, agentAppsCheck: async () => 'signed-out' });
+    useAgentAppsStore.setState({ rows: [row({ entry: 'current' })], entryPoint: 'settings' });
+    await noteSignInEnded({ id: 'claude-code', isSignedIn: false, cause: 'exited' });
+    expect(useAgentAppsStore.getState().failures['claude-code']).toBe('sign-in');
+    expect(steps).toContainEqual(expect.objectContaining({ step: 'sign_in_failed', client_kind: 'claude-code', error_class: 'sign_in_exited' }));
+    await noteSignInEnded({ id: 'claude-code', isSignedIn: true });
+    expect(useAgentAppsStore.getState().failures['claude-code']).toBeUndefined();
+  });
+
+  test('a sign-in heard failing before its own Sign in answered still reads failed', async () => {
+    const answer = deferred<AgentAppResult>();
+    installBridge({ telemetryEvent: () => {}, agentAppsSignIn: () => answer.promise, agentAppsCheck: async () => 'signed-out' });
+    useAgentAppsStore.setState({ rows: [row({ entry: 'current' })], failures: { 'claude-code': 'sign-in' } });
+    const pressed = signInAgentApp('claude-code');
+    await settle();
+    await noteSignInEnded({ id: 'claude-code', isSignedIn: false, cause: 'exited' });
+    answer.settle({ ok: true, row: row({ entry: 'current' }) });
+    await pressed;
+    expect(useAgentAppsStore.getState().failures['claude-code']).toBe('sign-in');
+  });
+
+  test('a sign-in heard failing before its Sign in answered is reported after it started, with why it ended', async () => {
+    const answer = deferred<AgentAppResult>();
+    const steps: unknown[] = [];
+    installBridge({ telemetryEvent: (event) => { steps.push(event.properties); }, agentAppsSignIn: () => answer.promise, agentAppsCheck: async () => 'signed-out' });
+    useAgentAppsStore.setState({ rows: [row({ entry: 'current' })], entryPoint: 'settings' });
+    const pressed = signInAgentApp('claude-code');
+    await settle();
+    await noteSignInEnded({ id: 'claude-code', isSignedIn: false, cause: 'timed-out' });
+    answer.settle({ ok: true, row: row({ entry: 'current' }) });
+    await pressed;
+    await settle();
+    expect(steps.map((step) => (step as { step: string; error_class?: string })).filter((step) => step.step.startsWith('sign_in'))).toEqual([
+      expect.objectContaining({ step: 'sign_in_started' }),
+      expect.objectContaining({ step: 'sign_in_failed', error_class: 'sign_in_timed_out' }),
+    ]);
+  });
+
+  test('a failed sign-in is forgotten once the list reads its app no longer set up', async () => {
+    let listed = [row({ entry: 'current' })];
+    installBridge({ telemetryEvent: () => {}, agentAppsCheck: async () => 'signed-out', agentAppsList: async () => ({ rows: listed, connectionFile: 'mcp.json' }) });
+    await refreshAgentApps();
+    await noteSignInEnded({ id: 'claude-code', isSignedIn: false, cause: 'exited' });
+    expect(useAgentAppsStore.getState().failures['claude-code']).toBe('sign-in');
+    listed = [row({ entry: 'stale' })];
+    await refreshAgentApps();
+    expect(useAgentAppsStore.getState().failures['claude-code']).toBeUndefined();
+    expect(agentAppView(useAgentAppsStore.getState().rows[0]!, useAgentAppsStore.getState()).status).toBe('stale');
+  });
+
+  test('a failure from before Sign in was pressed is cleared by it', async () => {
+    installBridge({ telemetryEvent: () => {}, agentAppsSignIn: async () => ({ ok: true, row: row({ entry: 'current' }) }), agentAppsCheck: async () => 'pending' });
+    useAgentAppsStore.setState({ rows: [row({ entry: 'current' })] });
+    await noteSignInEnded({ id: 'claude-code', isSignedIn: false, cause: 'exited' });
+    await signInAgentApp('claude-code');
+    expect(useAgentAppsStore.getState().failures['claude-code']).toBeUndefined();
+  });
+
+  test('a copied prompt reads as copied, then as before', async () => {
+    installBridge({ telemetryEvent: () => {} });
+    noteCopied('codex', 5);
+    expect(useAgentAppsStore.getState().copied).toBe('codex');
+    await new Promise((resolve) => { setTimeout(resolve, 10); });
+    expect(useAgentAppsStore.getState().copied).toBeNull();
   });
 
   test('a remove that failed asks the app again, since it may have signed out before failing', async () => {

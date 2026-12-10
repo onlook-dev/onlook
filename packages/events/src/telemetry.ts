@@ -520,13 +520,14 @@ export const OUTSIDE_AGENT_CLIENT_KINDS = ['claude-code', 'codex', 'claude-deskt
 export type OutsideAgentClientKind = (typeof OUTSIDE_AGENT_CLIENT_KINDS)[number];
 
 /** `connected` is Onlook seeing the chosen app connect while setup is open; `prompt_copied` hands setup to the person's own agent (ONL-3472). */
-export const OUTSIDE_AGENT_SETUP_STEPS = ['opened', 'client_chosen', 'config_written', 'config_failed', 'prompt_copied', 'connected', 'sign_in_started', 'sign_in_failed', 'removed', 'remove_failed', 'closed'] as const;
+export const OUTSIDE_AGENT_SETUP_STEPS = ['opened', 'client_chosen', 'config_written', 'config_failed', 'prompt_copied', 'help_opened', 'connected', 'sign_in_started', 'sign_in_failed', 'removed', 'remove_failed', 'closed'] as const;
 export type OutsideAgentSetupStep = (typeof OUTSIDE_AGENT_SETUP_STEPS)[number];
 
 export const OUTSIDE_AGENT_SETUP_ENTRY_POINTS = ['onboarding', 'projects', 'settings'] as const;
 export type OutsideAgentSetupEntryPoint = (typeof OUTSIDE_AGENT_SETUP_ENTRY_POINTS)[number];
 
-export const OUTSIDE_AGENT_SETUP_ERRORS = ['permission', 'not_installed', 'unreadable_config', 'other'] as const;
+/** `sign_in_exited` and `sign_in_timed_out` tell a sign-in whose CLI quit from one Onlook stopped after waiting. */
+export const OUTSIDE_AGENT_SETUP_ERRORS = ['permission', 'not_installed', 'unreadable_config', 'sign_in_exited', 'sign_in_timed_out', 'other'] as const;
 export type OutsideAgentSetupError = (typeof OUTSIDE_AGENT_SETUP_ERRORS)[number];
 
 export const ARTIFACT_EXPORT_BATCH_OUTCOMES = ['saved', 'cancelled', 'refused', 'closed', 'failed'] as const;

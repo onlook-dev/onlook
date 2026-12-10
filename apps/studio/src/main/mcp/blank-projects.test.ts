@@ -188,6 +188,13 @@ describe("which Projects the file tools refuse", () => {
     expect(await said('claude-desktop-folder')).toContain('with your own tools');
   });
 
+  it('tell an agent relayed through Onlook Cloud nothing about what its own tools reach (ONL-3607)', async () => {
+    const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => 'in-place' }).tools.withFiles(cwd, 'claude-desktop', () => Promise.reject(new Error('ran')), 'cloud');
+    const said = refused.content[0]?.text ?? '';
+    expect(said).toContain('If your own tools reach');
+    expect(said).not.toContain("can't reach this Mac");
+  });
+
   it('refuse a write once the Project stops being a plain page mid-session, and start nothing for it', async () => {
     let plain = true;
     const { tools, calls } = fakeApp({ fileToolsReach: () => plain });
