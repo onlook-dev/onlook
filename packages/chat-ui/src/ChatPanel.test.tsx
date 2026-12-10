@@ -316,6 +316,7 @@ describe('a confirmed next task pins while the agent works on it (ONL-2901)', ()
   it.each(['success', 'completed', 'end_turn'])('draws a suggestion as the original sent prompt after %s', (reason) => {
     const markup = drawAttempt(end(reason));
     expect(markup).not.toContain('data-chat-pin="next-task"');
+    expect(markup).not.toContain('join key');
     expect(markup.match(/data-testid="chat-user-actions"/g)).toHaveLength(2);
     expect(markup).toContain('data-suggestion-exit="" inert=""');
     expect(markup).toMatch(/data-suggestion-outcome="succeeded"[\s\S]*?>Push the remix further</);

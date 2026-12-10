@@ -1419,11 +1419,7 @@ const TranscriptRow = memo(function TranscriptRow({
           </>
         );
       }
-      return (
-        <>
-        {chosenCard}
-        /* `data-role` is the harness's join key — asserted on instead of
-           rendered text, which is translatable. */
+      const message = (
         <ChatMessage sender="user" data-testid="chat-message" data-role="user" {...(item.origin === 'studio' ? { 'data-origin': 'studio' } : {})} data-suggestion-outcome={sentTask?.kind === 'history' ? 'succeeded' : undefined} className="chat-action-message">
           {/* Behind this row's own bubble, lit only while pinned. */}
           <StickyScrim />
@@ -1495,8 +1491,8 @@ const TranscriptRow = memo(function TranscriptRow({
             </HStack>
           )}
         </ChatMessage>
-        </>
       );
+      return <>{chosenCard}{message}</>;
 
     case 'assistant-text':
       return (
