@@ -344,7 +344,7 @@
   "chat.tool.line.deleteFile.running": "Deleting {target}",
   "chat.tool.line.deleteFile.done": "Deleted {target}",
   "chat.tool.line.deleteFileIncomplete.running": "Deleting {target}",
-  "chat.tool.line.deleteFileIncomplete.done": "Delete {target}",
+  "chat.tool.line.deleteFileIncomplete.done": "Didn’t delete {target}",
   "chat.tool.line.deleteFiles.running": "Deleting {count} files",
   "chat.tool.line.deleteFiles.done": "Deleted {count} files",
   "chat.tool.line.deleteFilesIncomplete.running": "Deleting {count} files",
