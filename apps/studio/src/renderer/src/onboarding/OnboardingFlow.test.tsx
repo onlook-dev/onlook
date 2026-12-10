@@ -100,9 +100,9 @@ test('after "Ask your agent" was shown, signing in to a subscription still leads
   let drafts = 0;
   let ready = 0;
   const row = { id: 'antigravity' as const, isInstalled: true, entry: 'current' as const };
-  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }) });
-  useAgentAppsStore.setState({ rows: [row] });
-  seedFlags({ outsideAgentSetup: true });
+  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in' });
+  useAgentAppsStore.setState({ rows: [row], signIns: { antigravity: 'signed-in' } });
+  seedFlags({ outsideAgentSetup: true, cloudMcp: true });
   const view = await renderFirstProject(() => { drafts++; }, () => { ready++; });
   expect(view.querySelector('[data-testid="onboarding-try-it"]')).not.toBeNull();
   expect(ready).toBe(1);
@@ -111,5 +111,53 @@ test('after "Ask your agent" was shown, signing in to a subscription still leads
   expect(view.querySelector('[data-testid="onboarding-try-it"]')).toBeNull();
   await act(async () => { view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-blank"]')?.click(); });
   expect(drafts).toBe(1);
-  await act(async () => { useAgentSetupStore.setState({ claude: signedOut }); useAgentAppsStore.setState({ rows: [] }); });
+  await act(async () => { useAgentSetupStore.setState({ claude: signedOut }); useAgentAppsStore.setState({ rows: [], signIns: {} }); });
+});
+
+async function renderAt(startAt: 'agent' | 'agent-apps'): Promise<HTMLDivElement> {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  await act(async () => {
+    root = createRoot(container!);
+    root.render(<OnboardingFlow startAt={startAt} aside={<div />} onComplete={noop} onCreateBlank={noop} />);
+  });
+  return container;
+}
+
+const shows = (view: HTMLElement, testId: string): boolean => view.querySelector(`[data-testid="${testId}"]`) !== null;
+const press = async (view: HTMLElement, testId: string): Promise<void> => {
+  await act(async () => { view.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)?.click(); });
+};
+
+test('Connect on the agents screen moves onboarding to its agent apps step, and Back returns', async () => {
+  const saved: string[] = [];
+  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
+  seedFlags({ outsideAgentSetup: true, cloudMcp: true });
+  const view = await renderAt('agent');
+  await press(view, 'agent-apps-open');
+  expect(shows(view, 'onboarding-agent-apps')).toBe(true);
+  expect(shows(view, 'onboarding-agents')).toBe(false);
+  expect(saved).toEqual(['agent-apps']);
+  await press(view, 'onboarding-back');
+  expect(shows(view, 'onboarding-agents')).toBe(true);
+});
+
+test('the agent apps step continues to the first project only once an app is connected', async () => {
+  const saved: string[] = [];
+  installBridge({ telemetryEvent: () => {}, agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
+  seedFlags({ outsideAgentSetup: true, cloudMcp: true });
+  const view = await renderAt('agent-apps');
+  expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
+  await act(async () => { useAgentAppsStore.setState({ hasAnyCalled: true }); });
+  await press(view, 'onboarding-continue');
+  expect(shows(view, 'onboarding-agent-apps')).toBe(false);
+  expect(saved).toEqual(['import']);
+  await act(async () => { useAgentAppsStore.setState({ hasAnyCalled: false, rows: [] }); });
+});
+
+test('a resume at the agent apps step with agent setup off lands on the agents screen', async () => {
+  installBridge({ telemetryEvent: () => {} });
+  const view = await renderAt('agent-apps');
+  expect(shows(view, 'onboarding-agents')).toBe(true);
+  expect(shows(view, 'onboarding-agent-apps')).toBe(false);
 });

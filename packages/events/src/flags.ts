@@ -101,6 +101,7 @@ export const FLAGS = {
   'cloud-mcp': {
     default: false,
     removeWhen: 'Agents connected through Onlook’s hosted MCP server have held up with users (ONL-2765)',
+    renderer: 'cloudMcp',
   },
   /** Setting up the person's own coding agent, from onboarding and from a card on the Projects screen (ONL-3466, ONL-3480). */
   'outside-agent-setup': {

@@ -23,7 +23,7 @@ import { useGitStatusStore } from '../git-status/store.js';
 import { ignoreRefusal } from '../refusal.js';
 import { agentSetupCardVisible, projectsFootCard } from './agentSetupCta.js';
 import { discoverCardVisible } from './discoverCta.js';
-import { useFlag } from '../flags/store.js';
+import { useAgentSetupOn } from '../agent/agentApps.js';
 import { gitCardPropsFor } from './gitCardProps.js';
 import { discoveredMetaFor, type DiscoveredWorktreeItem } from './DiscoveredWorktrees.js';
 import { ImportRefusalDialog } from './ImportRefusalBody.js';
@@ -109,7 +109,7 @@ export function ProjectsScreen({
   const isSettingsPrimed = useSettingsStore((state) => state.isPrimed);
   const isDiscoverResolved = useSettingsStore((state) => state.discoverCtaResolved);
   const isDiscoverResolvedInSession = useSettingsStore((state) => state.isDiscoverResolvedInSession);
-  const isAgentSetupEnabled = useFlag('outsideAgentSetup');
+  const isAgentSetupEnabled = useAgentSetupOn();
   const isAgentSetupResolved = useSettingsStore((state) => state.agentSetupCardResolved);
   const isAgentSetupResolvedInSession = useSettingsStore((state) => state.isAgentSetupResolvedInSession);
   const [renaming, setRenaming] = useState<Renaming | undefined>(undefined);

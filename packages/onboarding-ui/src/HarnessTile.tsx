@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { cloneElement, isValidElement, useState, type ReactNode } from 'react';
 import { Button } from '@astryxdesign/core/Button';
 import { Card } from '@astryxdesign/core/Card';
 import { ClickableCard } from '@astryxdesign/core/ClickableCard';
+import { Icon, type IconProps } from '@astryxdesign/core/Icon';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Text } from '@astryxdesign/core/Text';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -60,10 +61,17 @@ function Mark({ mark, label, small = false }: { mark: TileMark; label: string; s
   );
 }
 
-export function Well({ children, isMuted = false, size = WELL_SIZE }: { children: ReactNode; isMuted?: boolean; size?: number }): React.JSX.Element {
+/** An Icon is drawn at the well's glyph size; anything else is centred on both axes as it comes. */
+function sizedGlyph(children: ReactNode, glyph: number): ReactNode {
+  return isValidElement<IconProps>(children) && children.type === Icon ? cloneElement(children, { size: glyph <= 16 ? 'sm' : 'md' }) : children;
+}
+
+/** `isMuted` is the coming-soon mark, two steps down; `ink` sets any other glyph colour. */
+export function Well({ children, isMuted = false, ink, size = WELL_SIZE, radius = 10, glyph = 20, glyphScale = 1 }: { children: ReactNode; isMuted?: boolean; ink?: string; size?: number; radius?: number; glyph?: number; glyphScale?: number }): React.JSX.Element {
+  const color = ink ?? (isMuted ? 'var(--color-text-disabled)' : undefined);
   return (
-    <span data-tile-well="" style={{ width: size, height: size, flex: '0 0 auto', display: 'grid', placeItems: 'center', borderRadius: 10, background: 'color-mix(in srgb, var(--color-text-primary) 10%, transparent)' }}>
-      <GlyphSlot size={20} {...(isMuted ? { color: 'var(--color-text-disabled)' } : {})}>{children}</GlyphSlot>
+    <span data-tile-well="" style={{ width: size, height: size, flex: '0 0 auto', display: 'grid', placeItems: 'center', borderRadius: radius, background: 'color-mix(in srgb, var(--color-text-primary) 10%, transparent)' }}>
+      <span aria-hidden="true" style={{ width: glyph, height: glyph, display: 'grid', placeItems: 'center', ...(glyphScale === 1 ? {} : { transform: `scale(${String(glyphScale)})` }), ...(color === undefined ? {} : { color }) }}>{sizedGlyph(children, glyph)}</span>
     </span>
   );
 }

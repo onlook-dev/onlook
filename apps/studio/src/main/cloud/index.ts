@@ -61,7 +61,6 @@ export function offerAgentRelay(executor: AgentRelayExecutor, device: AgentRelay
   relayHolder.offer(executor, device);
 }
 
-/** @parked ONL-2765 */
 export function agentRelay(): OnlookClient['agentRelay'] {
   return flagOn('cloud-mcp') ? client.agentRelay : undefined;
 }
