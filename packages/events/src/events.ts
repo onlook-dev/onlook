@@ -721,6 +721,7 @@ export type TranscriptItem =
       text: string;
       /** Absent means the user typed it; `studio` marks a prompt the app sent on their behalf. */
       origin?: PromptOrigin;
+      suggestionOutcome?: 'succeeded';
       hidden?: true;
       attachments?: PromptAttachment[];
       context?: string;

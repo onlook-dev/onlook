@@ -575,6 +575,17 @@
     margin-block-start: calc((var(--studio-attachment-pill-height) - var(--studio-prompt-actions-size)) / 2);
   }
 
+  @media (prefers-reduced-motion: no-preference) {
+    .chat-action-message[data-suggestion-outcome='succeeded'] > * {
+      transition: opacity var(--duration-fast) var(--ease-standard), translate var(--duration-fast) var(--ease-standard);
+
+      @starting-style {
+        opacity: 0.55;
+        translate: 0 -4px;
+      }
+    }
+  }
+
   .chat-action-message:hover .chat-message-actions,
   .chat-action-message:focus-within .chat-message-actions {
     opacity: 1;

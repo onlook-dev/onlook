@@ -769,7 +769,7 @@ export function ChatPanel({
                 nextTaskPicked={pickedTask(nextTasks.get(item.id), nextTaskPicks)}
                 {...(onNextTask ? { onNextTask } : {})}
                 {...(onNextTaskPick ? { onNextTaskPick } : {})}
-                {...(nextTaskPictures && (nextTasks.has(item.id) || sentTasks.has(item.id)) ? { nextTaskPictures } : {})}
+                {...(nextTaskPictures && (nextTasks.has(item.id) || sentTask?.kind === 'pinned') ? { nextTaskPictures } : {})}
                 hasTurnFooter={turnFooters.has(item.id)}
                 sentReplyHasTurnFooter={turnFooters.has(sentTasks.get(item.id)?.reply?.id ?? '')}
                 {...(setupRepo === undefined ? {} : { setupRepo })}
@@ -1343,7 +1343,7 @@ const TranscriptRow = memo(function TranscriptRow({
     />
   );
   const movesChosenTask = nextTasks?.state.kind === 'sent';
-  const chosenTask = sentTask === undefined ? null : pickCard(sentTask.card, 'chosen');
+  const chosenTask = sentTask?.kind === 'pinned' ? pickCard(sentTask.card, 'chosen') : null;
   const sentReply = sentTask?.reply;
   const footerMoves = movesChosenTask && nextTasks !== undefined && !(nextTaskPictures !== undefined && isAwaitingPictures(nextTasks, nextTaskPictures.isSettled));
   const card = nextTasks === undefined || movesChosenTask ? null : pickCard(nextTasks, 'all');
@@ -1356,7 +1356,7 @@ const TranscriptRow = memo(function TranscriptRow({
       if (item.hidden === true) return null;
       // The resume prompt is matched by its exact English text, so it never goes through the catalog or a translation (ONL-2665).
       if (item.origin === 'studio' && item.text === 'continue') return <HStack className={ROW_CLASS} data-testid="turn-resumed"><ToolRowStyles /><ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnResumed}</ShimmerText></HStack>;
-      if (item.origin === 'suggestion' && sentTask !== undefined) {
+      if (item.origin === 'suggestion' && sentTask?.kind === 'pinned') {
         return chosenTask === null ? null : (
           <>
             <div data-chat-pin="next-task" data-testid="chat-next-task-pin" style={PIN_AFTER_REPLY}>
@@ -1374,7 +1374,7 @@ const TranscriptRow = memo(function TranscriptRow({
           </>
         );
       }
-      if (item.origin === 'suggestion') {
+      if (item.origin === 'suggestion' && sentTask?.kind !== 'history') {
         return (
           <ChatMessage sender="user" data-role="user" data-origin="suggestion" className="chat-suggestion-pin">
             <div className="chat-suggestion-pin-body">
@@ -1413,7 +1413,7 @@ const TranscriptRow = memo(function TranscriptRow({
       return (
         /* `data-role` is the harness's join key — asserted on instead of
            rendered text, which is translatable. */
-        <ChatMessage sender="user" data-testid="chat-message" data-role="user" {...(item.origin === 'studio' ? { 'data-origin': 'studio' } : {})} className="chat-action-message">
+        <ChatMessage sender="user" data-testid="chat-message" data-role="user" {...(item.origin === 'studio' ? { 'data-origin': 'studio' } : {})} data-suggestion-outcome={sentTask?.kind === 'history' ? 'succeeded' : undefined} className="chat-action-message">
           {/* Behind this row's own bubble, lit only while pinned. */}
           <StickyScrim />
           <ChatMessageBubble>

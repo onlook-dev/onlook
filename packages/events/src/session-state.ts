@@ -141,6 +141,7 @@ export function createSessionProjection(): SessionProjection {
   let turnHasPrompt = false;
   let turnPromptId: string | undefined;
   let turnHasErrorRow = false;
+  let pendingSuggestion: { turnId: string; rowIndex: number } | undefined;
   /** Kept past `turn.ended`: a failed result's `session.error` follows the end (ONL-2187). */
   let currentTurnId: string | undefined;
   let lastUserTurnId: string | undefined;
@@ -233,6 +234,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.ended':
+        pendingSuggestion = undefined;
         if (e.reason === 'interrupted') state.interrupted = !dismissedSinceUser;
         else if (e.reason === 'error') state.interrupted = false;
         else state.interrupted ??= false;
@@ -242,6 +244,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.boundary':
+        pendingSuggestion = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         appendItem({ kind: 'boundary', id: e.eventId, message: e.message });
@@ -255,6 +258,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.error':
+        pendingSuggestion = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         // The sign-in card, or codex's banner, renders a failure a sign-in can fix (ONL-2187, ONL-2114, ONL-2491); one Claude death raises two errors, one card.
@@ -280,6 +284,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'turn.started':
+        if (pendingSuggestion?.turnId !== e.turnId) pendingSuggestion = undefined;
         state.interrupted = false;
         dismissedSinceUser = false;
         state.error = undefined;
@@ -324,6 +329,9 @@ export function createSessionProjection(): SessionProjection {
           closeToolGroup();
           settleThinking(undefined, true);
           if (e.messageId !== undefined) userRows.set(e.messageId, items.length);
+          if (row.origin === 'suggestion' && !joinsTurn && !row.hidden && row.delivery === undefined) {
+            pendingSuggestion = { turnId: e.turnId, rowIndex: items.length };
+          }
           appendItem(row);
         }
         turnPrompt = resendOf(row);
@@ -524,6 +532,14 @@ export function createSessionProjection(): SessionProjection {
       }
 
       case 'turn.ended': {
+        if (pendingSuggestion?.turnId === e.turnId) {
+          const { rowIndex } = pendingSuggestion;
+          pendingSuggestion = undefined;
+          const row = items[rowIndex];
+          if (row?.kind === 'user' && row.delivery === undefined && !e.isError && (e.stopReason === 'success' || e.stopReason === 'completed' || e.stopReason === 'end_turn')) {
+            replaceItem(rowIndex, { ...row, suggestionOutcome: 'succeeded' });
+          }
+        }
         state.interrupted = (e.stopReason === 'interrupted' || e.stopReason === 'aborted') && !dismissedSinceUser;
         // No cumulative cost is projected: the SDK's `total_cost_usd` restarts on a resumed session.
         state.isStreaming = false;
