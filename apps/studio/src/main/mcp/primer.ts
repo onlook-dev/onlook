@@ -1,8 +1,8 @@
 import { MAX_PROJECT_TABS } from '@studio/events';
-import type { ClientKind } from './clients.js';
+import { macFor, type ClientKind, type Via } from './clients.js';
 import { PAGE_FILE_TYPES } from './files.js';
 
-const PRIMER = `Onlook is a desktop app on this Mac. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
+const primer = (mac: string) => `Onlook is a desktop app on ${mac}. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
 
 How it works:
 - A Project is a folder shown on its own canvas, and its path is the \`project\` argument every canvas tool takes. list_projects lists the ones Onlook holds. To work on the folder you are in, call open_folder with its absolute path: Onlook shows it in place, and its reply names anything it changed. In a new, empty folder, call it before writing any file: Onlook starts a git repository only in an empty folder.
@@ -50,23 +50,28 @@ const WHERE_YOU_ARE: Record<ClientKind, string> = {
   other: 'Your client was not recognised: before you choose between your own file tools and Onlook\'s, check which folders you can write to.',
 };
 
+const RELAYED_WHERE = "You may not run on the person's Mac, so your own tools may not reach its files or its localhost. Onlook Cloud's instructions for this connection say which.";
+
 export function primerFor(kind: ClientKind): string {
-  return `${PRIMER}\n\nWhere you are:\n${WHERE_YOU_ARE[kind]}`;
+  return `${primer(macFor('local'))}\n\nWhere you are:\n${WHERE_YOU_ARE[kind]}`;
 }
 
-export function guideText(kind: ClientKind): string {
-  return `${primerFor(kind)}\n\n${DETAILS}`;
+export function guideText(kind: ClientKind, via: Via = 'local'): string {
+  const opening = via === 'cloud' ? `${primer(macFor('cloud'))}\n\nWhere you are:\n${RELAYED_WHERE}` : primerFor(kind);
+  return `${opening}\n\n${DETAILS}`;
 }
+
+const ONLOOK_FILE_TOOLS_REACH = "Onlook's file tools reach this folder from here.";
 
 const REACH: Record<ClientKind, (folder: string) => string> = {
   'claude-code': (folder) => `${folder} is outside the folder you started in: your own tools reach it by absolute path, and Claude Code may ask the person before each write there. Onlook's file tools reach it from here.`,
   codex: (folder) => `${folder} is outside your working directory, so a write there with your own tools asks the person in the ChatGPT app and needs their approval in the Codex CLI. Onlook's file tools reach it from here.`,
   gemini: (folder) => `${folder} is outside the folder you started in: the agy CLI reaches it by absolute path, though it may ask the person first, and the desktop app asks them before reading a file there. Onlook's file tools reach it from here.`,
-  'claude-desktop': () => "Onlook's file tools reach this folder from here.",
+  'claude-desktop': () => ONLOOK_FILE_TOOLS_REACH,
   'claude-desktop-folder': (folder) => `${folder} is outside the folder you work in: Onlook's file tools reach it from here.`,
   other: (folder) => `${folder} may be outside the folders you can write to. Onlook's file tools reach it from here.`,
 };
 
-export function reachFor(kind: ClientKind, folder: string): string {
-  return REACH[kind](folder);
+export function reachFor(kind: ClientKind, folder: string, via: Via = 'local'): string {
+  return via === 'cloud' ? ONLOOK_FILE_TOOLS_REACH : REACH[kind](folder);
 }

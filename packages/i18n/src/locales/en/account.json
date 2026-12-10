@@ -52,5 +52,19 @@
   "account.gallery.default": "Default",
   "account.gallery.hover": "Hover",
   "account.gallery.focus": "Keyboard focus",
-  "account.gallery.longEmail": "Long email address"
+  "account.gallery.longEmail": "Long email address",
+  "account.agentAccess.revoke": "Sign out",
+  "account.agentAccess.otherGroup": "Signed-in apps",
+  "account.agentAccess.otherGroupDescription": "These apps can use your Onlook account from this or another computer until you sign them out.",
+  "account.agentAccess.notConnectedHere": "Not connected here · {lastUsed}",
+  "account.agentAccess.failed": "Couldn’t check which apps are signed in",
+  "account.agentAccess.revokeFailed": "Couldn’t sign out",
+  "account.agentAccess.lastUsed.never": "Not used yet",
+  "account.agentAccess.lastUsed.justNow": "Last used just now",
+  "account.agentAccess.lastUsed.minutes": "Last used {n}m ago",
+  "account.agentAccess.lastUsed.hours": "Last used {n}h ago",
+  "account.agentAccess.lastUsed.days": "Last used {n}d ago",
+  "account.agentAccess.lastUsed.weeks": "Last used {n}w ago",
+  "account.agentAccess.lastUsed.years": "Last used {n}y ago",
+  "account.agentAccess.busy.signingOut": "Signing out…"
 }
