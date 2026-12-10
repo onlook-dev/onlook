@@ -60,7 +60,7 @@ test('a denied file deletion appears once without error styling, but a failed de
       displayStatus: status, startedAt: 0, input: { path: 'draft.css' }, ...(result === undefined ? {} : { result }),
     };
     const calls = nextStep ? [call, { ...call, toolCallId: 'next', name: 'read_artifact', status: 'completed' as const, displayStatus: 'completed' as const, input: {} }] : [call];
-    await act(async () => root!.render(<ToolCalls calls={calls} strings={chatStrings('ChatGPT', 'codex', false)} chevronIcon={ForwardIcon} onRespond={() => undefined} />));
+    await act(async () => root!.render(<ToolCalls calls={calls} strings={chatStrings('ChatGPT', 'codex', false)} chevronIcon={ForwardIcon} onRespond={() => undefined} resolveImage={async () => null} />));
   };
   const sentences = (): string[] => [...container!.querySelectorAll('[data-row-sentence]')].map((element) => element.textContent ?? '');
 
@@ -79,6 +79,7 @@ test('a denied file deletion appears once without error styling, but a failed de
   await draw('denied', 'The deletion was declined.', true);
   expect(details.getAttribute('aria-expanded')).toBe('true');
   expect(sentences().filter((sentence) => sentence.includes('Didn’t delete draft.css'))).toEqual(['Didn’t delete draft.css']);
+  expect(container.textContent).toContain('The deletion was declined.');
   expect(container.querySelector('[data-status="error"]')).toBeNull();
 
   await draw('failed', 'The file is read-only.');

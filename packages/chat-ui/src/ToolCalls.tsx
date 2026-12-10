@@ -105,7 +105,8 @@ export function ToolCalls({
   const activity = (steps: (typeof nodes)[number][], rows: ReactNode[]): ReactNode => {
     const first = steps[0]!;
     const denied = steps.length === 1 && first.kind === 'row' && first.status === 'denied' ? first : undefined;
-    const deniedImages = denied === undefined ? null : thumbnails(imagesByCall.get(denied.key) ?? []);
+    const images = denied === undefined ? undefined : imagesByCall.get(denied.key);
+    const deniedImages = images === undefined ? null : thumbnails(images);
     const details = denied === undefined ? rows : denied.detail !== undefined || deniedImages !== null ? (
       <>
         {denied.detail !== undefined && <ToolRowDetailView detail={denied.detail} strings={rowStrings} />}
@@ -188,6 +189,7 @@ export function ToolCalls({
               {...(node.target != null && (node.sentence == null || node.line != null) ? { target: node.target } : {})}
               status={node.status}
               {...(node.detail != null ? { detail: node.detail } : {})}
+              defaultOpen={node.status === 'denied'}
               chevronIcon={chevronIcon}
               strings={rowStrings}
               {...(node.frameLink !== undefined && frameLinks !== undefined ? { frameLink: node.frameLink, frameLinks } : {})}
