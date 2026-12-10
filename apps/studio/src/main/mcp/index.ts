@@ -9,7 +9,7 @@ import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
 import { reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, kindOf, kindOfSession, sessionPolicy, telemetryKind, type ClientKind } from './clients.js';
+import { agentNameOfSession, appOf, kindOf, kindOfSession, sessionPolicy, telemetryKind, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -23,7 +23,7 @@ const logger = log('mcp');
 const bridgeSources = import.meta.glob<string>('./bridge.mjs', { query: '?raw', import: 'default', eager: true });
 
 /** @parked ONL-2765 */
-export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: 'cloud' | 'local', seat?: string): McpServer {
+export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: Via, seat?: string): McpServer {
   const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
   registerTools(
     server,
@@ -36,6 +36,7 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: '
     },
     from,
     seat,
+    via,
   );
   return server;
 }
