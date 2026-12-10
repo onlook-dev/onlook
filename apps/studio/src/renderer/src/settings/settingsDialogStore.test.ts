@@ -42,4 +42,14 @@ describe('the Settings modal store (ONL-2499)', () => {
     openSettings('menu');
     expect(useSettingsDialogStore.getState()).toMatchObject({ isOpen: true, area: 'project', source: 'menu' });
   });
+
+  it('opened from the Projects screen card, lands on Global with Agent apps to bring into view, whatever area was last read', () => {
+    openSettings('menu');
+    setSettingsArea('project');
+    closeSettings();
+    openSettings('agent-setup-card', 'agent-apps');
+    expect(useSettingsDialogStore.getState()).toMatchObject({ isOpen: true, area: 'global', source: 'agent-setup-card', focus: 'agent-apps' });
+    closeSettings();
+    expect(useSettingsDialogStore.getState().focus).toBeNull();
+  });
 });

@@ -4,6 +4,12 @@ import type { OutsideAgentClientApp, OutsideAgentClientKind } from '../telemetry
 
 export type ClientKind = OutsideAgentClientKind | 'claude-desktop-folder';
 
+export type Via = 'cloud' | 'local';
+
+export function macFor(via: Via): string {
+  return via === 'cloud' ? "the person's Mac" : 'this Mac';
+}
+
 export function telemetryKind(kind: ClientKind): OutsideAgentClientKind {
   return kind === 'claude-desktop-folder' ? 'claude-desktop' : kind;
 }
