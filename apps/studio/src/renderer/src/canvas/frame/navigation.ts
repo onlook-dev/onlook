@@ -129,7 +129,7 @@ export const createFrameNavigationActions: StateCreator<CanvasState, [], [], Fra
         currentUrl: homeUrl,
         load: frameLoadReseated(facts.load),
         guestEpoch: Math.max(facts.guestEpoch ?? 0, node?.data.guestEpoch ?? 0) + 1,
-        title: facts.title,
+        title: facts.currentUrl === homeUrl ? facts.title : '',
         canGoBack: facts.canGoBack,
         canGoForward: facts.canGoForward,
       };

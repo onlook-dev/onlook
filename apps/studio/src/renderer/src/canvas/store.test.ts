@@ -3055,6 +3055,15 @@ describe('one load value owns what a Frame is doing (ONL-3407)', () => {
     expect(frameLoadOf('a')).toEqual({ phase: 'failed', navigation: before + 1 });
     expect(frameNodes()[0]?.data.loadFailure).toBeUndefined();
   });
+
+  it('clears the previous page title when a Frame is reseated on a different address', async () => {
+    await connect(docOf([browserNode('a')], 1));
+    useCanvasStore.getState().patchFrame('a', { currentUrl: 'http://localhost:3000/previous', title: 'Previous' });
+    failFrameLoad('a', {}, FAILURE);
+
+    expect(useCanvasStore.getState().rehomeDeadFrame('a', 'http://localhost:3000/next')).toBe(true);
+    expect(frameNodes()[0]?.data).toMatchObject({ currentUrl: 'http://localhost:3000/next', title: '' });
+  });
 });
 
 function serverEntry(
