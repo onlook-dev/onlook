@@ -21,7 +21,8 @@ import { capable } from '../capabilities.js';
 import { BlockedWindowBarContext } from '../topbar/slots.js';
 import { createOnboardingWalk } from './walk.js';
 import { TryItAside, TryItStep } from './TryItStep.js';
-import { refreshAgentApps, showsAskYourAgent, useAgentAppsStore } from '../agent/agentApps.js';
+import { AgentAppsStep } from './AgentAppsStep.js';
+import { refreshAgentApps, showsAskYourAgent, useAgentAppsStore, useAgentSetupOn } from '../agent/agentApps.js';
 import { isConnected } from '../agents/mapping.js';
 import { HARNESSES } from '@studio/onboarding-ui';
 
@@ -59,7 +60,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   useEffect(() => {
     void refreshMachineChecks();
   }, [isMachineCheckOn]);
-  const isAgentSetupOn = useFlag('outsideAgentSetup');
+  const isAgentSetupOn = useAgentSetupOn();
   useEffect(() => {
     if (isAgentSetupOn) void refreshAgentApps();
   }, [isAgentSetupOn]);
@@ -71,7 +72,8 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   // A last check recovering would otherwise replace the checklist before the person saw it turn ready (ONL-3111).
   const [machineShown, setMachineShown] = useState(false);
   const [machineTold, setMachineTold] = useState(false);
-  const [step, setStep] = useState<Step>(first);
+  const [savedStep, setStep] = useState<Step>(first);
+  const step: Step = savedStep === 'agent-apps' && !isAgentSetupOn ? 'agent' : savedStep;
   // Back can leave the import step while a plan is in flight; the late answer must not create.
   const stepRef = useRef<Step>(first);
   useEffect(() => {
@@ -135,6 +137,14 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     onAgentAppReady?.();
   }, [isTryItShown, onAgentAppReady]);
 
+  const preferredHarness = useRef<HarnessId | undefined>(undefined);
+  // A starred default wins: completing onboarding writes this harness to Settings › Agent.
+  const continueToImport = (preferred: HarnessId | undefined): void => {
+    harness.current = hasHarness ? preferred ?? harnessToRecord(useAgentSetupStore.getState()) : undefined;
+    void studio().onboardingProgress({ resumeAt: 'import', ...(harness.current === undefined ? {} : { harness: harness.current }) }).catch(ignoreRefusal('onboarding', 'save-progress'));
+    setStep('import');
+  };
+
   const createBlank = (): void => {
     const status = useBlankCreateStore.getState().status.kind;
     if (isCompleted.current || status === 'creating' || status === 'canceling' || blankMachineBlocked(useMachineStore.getState())) return;
@@ -182,11 +192,22 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
       {...(asksSurvey ? { hasBack: true, onBack: () => { setStep('found'); } } : {})}
       entryPoint="onboarding"
       onContinue={(preferred) => {
-        // A starred default wins: completing onboarding writes this harness to Settings › Agent.
-        harness.current = hasHarness ? preferred ?? harnessToRecord(useAgentSetupStore.getState()) : undefined;
-        void studio().onboardingProgress({ resumeAt: 'import', ...(harness.current === undefined ? {} : { harness: harness.current }) }).catch(ignoreRefusal('onboarding', 'save-progress'));
         reportPassed('agent');
-        setStep('import');
+        continueToImport(preferred);
+      }}
+      onOpenAgentApps={(preferred) => {
+        preferredHarness.current = preferred;
+        void studio().onboardingProgress({ resumeAt: 'agent-apps' }).catch(ignoreRefusal('onboarding', 'save-progress'));
+        setStep('agent-apps');
+      }}
+    />
+  ) : step === 'agent-apps' ? (
+    <AgentAppsStep
+      aside={aside}
+      onBack={() => { setStep('agent'); }}
+      onContinue={() => {
+        reportPassed('agent-apps');
+        continueToImport(preferredHarness.current);
       }}
     />
   ) : isTryItShown ? (
