@@ -171,6 +171,7 @@ export function ToolCalls({
             <ToolGroupedCommands
               verb={say(node.verb, running)}
               items={node.items}
+              failedCount={node.failedCount}
               status={node.status}
               chevronIcon={chevronIcon}
               strings={rowStrings}

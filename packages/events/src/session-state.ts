@@ -535,7 +535,7 @@ export function createSessionProjection(): SessionProjection {
           if (e.isError !== true && (e.stopReason === 'completed' || e.stopReason === 'success' || e.stopReason === 'end_turn')) {
             for (const index of activeToolTurn.groups) {
               const group = items[index];
-              if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true });
+              if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true }, false);
               if (openToolGroup === index) closeToolGroup();
             }
           }

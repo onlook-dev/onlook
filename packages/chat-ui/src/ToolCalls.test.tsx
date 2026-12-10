@@ -9,7 +9,7 @@ const asked = [{ question: 'Which fix?', header: 'Fix', options: [{ label: 'Skip
 const toolLines = Object.fromEntries(TOOL_LINE_IDS.map((id) => [id, { running: id, done: id }])) as ToolLineStrings;
 const strings = {
   toolVerbs: new Proxy({}, { get: () => ({ running: 'x', done: 'x' }) }),
-  toolRows: { stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', failedSuffix: ' — failed', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' } },
+  toolRows: { stepsDone: 'Ran {count} steps', stepsFailed: 'Ran {count} steps, {failed} failed', stepsRunningFailed: 'Running {count} steps, {failed} failed', failedSuffix: ' — failed', commandCount: '{count} commands', commandsVerb: { running: 'Running {target}', done: 'Ran {target}' }, commandsFailed: 'Ran {count} commands, {failed} failed' },
   toolLines,
   responseDuration: '{seconds}s',
   responseDurationLong: '{minutes}m {seconds}s',
