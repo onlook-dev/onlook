@@ -157,6 +157,14 @@ describe('the canvas node menu', () => {
     }
   });
 
+  it('offers Visual Review on exactly one Frame', () => {
+    expect(verbsFor(docOf([browser('n'), browser('other', 1)]), ['n'], 'n')).toContain('visual-review');
+    expect(verbsFor(docOf([browser('n'), browser('other', 1)]), ['n', 'other'], 'n')).not.toContain('visual-review');
+    for (const node of [label('n'), picture('n'), sketch('n')]) {
+      expect(verbsFor(docOf([node, browser('other', 1)]), ['n'], 'n'), node.kind).not.toContain('visual-review');
+    }
+  });
+
   it('offers duplicate (another placement of the same sketch), persistent chat attachment and export on an artifact', () => {
     expect(verbsFor(docOf([sketch('n'), browser('other', 1)]), ['n'], 'n')).toContain(
       'duplicate',

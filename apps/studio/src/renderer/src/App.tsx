@@ -37,6 +37,7 @@ import { Sidebar } from './sidebar/Sidebar.js';
 import { ArtifactSidebar } from './canvas/artifact/ArtifactSidebar.js';
 import { EditorBarSlot } from './topbar/EditorBarControls.js';
 import { TipsToast } from './tips/TipsToast.js';
+import { VisualReviewDialog } from './canvas/visual-review/VisualReviewDialog.js';
 import { TipsDialog } from './tips/TipsDialog.js';
 import { TourHost } from './tour/TourHost.js';
 import { useTipsShortcut } from './tips/TipsButton.js';
@@ -267,6 +268,7 @@ export function App({
 
         <CanvasCorner cover={covered} />
         <TipsDialog />
+        <VisualReviewDialog />
         <TourHost />
 
         <Stack
