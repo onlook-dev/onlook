@@ -97,6 +97,11 @@ export const FLAGS = {
     default: true,
     removeWhen: 'The local MCP server for outside agents no longer needs a remote off-switch (ONL-2720)',
   },
+  /** Agents signed in to Onlook's hosted MCP server reach this app's tools through the cloud; off, the relay is never offered (ONL-2765). */
+  'cloud-mcp': {
+    default: false,
+    removeWhen: 'Agents connected through Onlook’s hosted MCP server have held up with users (ONL-2765)',
+  },
   /** Setting up the person's own coding agent, from onboarding and from a card on the Projects screen (ONL-3466, ONL-3480). */
   'outside-agent-setup': {
     default: false,
