@@ -343,6 +343,8 @@
   "chat.tool.line.searchWeb.done": "已在网上搜索 {target}",
   "chat.tool.line.deleteFile.running": "正在删除 {target}",
   "chat.tool.line.deleteFile.done": "已删除 {target}",
+  "chat.tool.line.deleteFileIncomplete.running": "正在删除 {target}",
+  "chat.tool.line.deleteFileIncomplete.done": "删除 {target}",
   "chat.tool.line.deleteFiles.running": "正在删除 {count} 个文件",
   "chat.tool.line.deleteFiles.done": "已删除 {count} 个文件",
   "chat.tool.line.deleteFilesIncomplete.running": "正在删除 {count} 个文件",

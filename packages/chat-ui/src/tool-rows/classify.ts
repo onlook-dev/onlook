@@ -1,7 +1,7 @@
 /** Verbs come from `name` before `kind` — the register is finer than the reducer's buckets — and the `kind` fallback is what keeps an unnamed MCP tool from rendering as a blank (ONL-1939). */
 import { RENAME_PROJECT_TOOL, type Question, type QuestionAnswers, type ToolCallView } from '@studio/events';
 import { fill, withoutSlot } from '../fill.js';
-import { toolLineFor, type CanvasNameOf, type ToolLineId, type ToolLineStrings } from './lines.js';
+import { deleteFileLineId, toolLineFor, type CanvasNameOf, type ToolLineId, type ToolLineStrings } from './lines.js';
 import type { ToolRowDetail, ToolRowStatus } from './types.js';
 
 /** Every line from `lines.ts`, and the canvas names it fills in. */
@@ -196,7 +196,7 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
   }
   if (call.name === 'Delete') {
     const path = filePath(call);
-    return { kind: 'row', key, verb: 'use', ...said(lines, 'deleteFile', status), ...(path ? { target: baseName(path) } : {}), status };
+    return { kind: 'row', key, verb: 'use', ...said(lines, deleteFileLineId(call.displayStatus), status), ...(path ? { target: baseName(path) } : {}), status };
   }
 
   if (call.name === 'Read' || call.name === 'NotebookRead') {

@@ -343,6 +343,8 @@
   "chat.tool.line.searchWeb.done": "Web で {target} を検索しました",
   "chat.tool.line.deleteFile.running": "{target} を削除中",
   "chat.tool.line.deleteFile.done": "{target} を削除しました",
+  "chat.tool.line.deleteFileIncomplete.running": "{target} を削除中",
+  "chat.tool.line.deleteFileIncomplete.done": "{target} の削除",
   "chat.tool.line.deleteFiles.running": "{count} 個のファイルを削除中",
   "chat.tool.line.deleteFiles.done": "{count} 個のファイルを削除しました",
   "chat.tool.line.deleteFilesIncomplete.running": "{count} 個のファイルを削除中",
