@@ -87,7 +87,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
-import type { AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppResult, AgentAppsSnapshot } from './agent-apps.js';
+import type { AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppResult, AgentAppSignIn, AgentAppsSnapshot } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -224,6 +224,10 @@ export const CHANNELS = {
     agentAppsList: { name: 'agentApps:list', from: TAB, request: none, response: of<AgentAppsSnapshot>(), tab: 'agentAppsList' },
     agentAppsConnect: { name: 'agentApps:connect', from: TAB, request: one<AgentAppConnectRequest>(), response: of<AgentAppResult>(), tab: 'agentAppsConnect' },
     agentAppsRemove: { name: 'agentApps:remove', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsRemove' },
+    /** Runs the app's own sign-in check, which can reach the network. */
+    agentAppsCheck: { name: 'agentApps:check', from: TAB, request: one<AgentAppId>(), response: of<AgentAppSignIn>(), tab: 'agentAppsCheck' },
+    /** Answers once the sign-in has started, not finished. */
+    agentAppsSignIn: { name: 'agentApps:signIn', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsSignIn' },
     /** Await it: a failed write otherwise reappears as the flow at next launch. */
     onboardingComplete: { name: 'onboarding:complete', from: TAB, request: optional<OnboardingCompletion>(), response: of<void>(), tab: 'onboardingComplete' },
     updateStatus: { name: 'update:status', from: ANY, request: none, response: of<UpdateState>(), tab: 'updateStatus', chrome: 'updateStatus' },
@@ -424,6 +428,7 @@ export const CHANNELS = {
     /** Measured by main: a renderer fetch to localhost is cross-origin from `file://` and reports "down" for an up server (ONL-1832). */
     serverState: { name: 'server:state', payload: of<ServerBookState>(), tab: 'onServerState' },
     agentAppActivity: { name: 'agentApps:activity', payload: of<AgentAppActivity>(), tab: 'onAgentAppActivity' },
+    agentAppSignInEnded: { name: 'agentApps:signInEnded', payload: of<AgentAppId>(), tab: 'onAgentAppSignInEnded' },
     canvasFrameBlocked: { name: 'canvas:frame-blocked', payload: of<{ nodeId: string; url: string }>(), tab: 'onCanvasFrameBlocked' },
     /** From main: a focused guest delivers no key events to the host document (ONL-1989). */
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },
