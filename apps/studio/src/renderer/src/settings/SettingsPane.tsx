@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Heading } from '@astryxdesign/core/Heading';
 import { VStack } from '@astryxdesign/core/VStack';
 import type { HarnessId } from '@studio/events';
@@ -19,8 +20,6 @@ import {
   type DefaultModelRowProps,
   type AnalyticsRowProps,
   type ResetTipsRowProps,
-  agentAppsRows,
-  type AgentAppsRowsProps,
 } from './rows.js';
 
 /** The design's General page column; a number like `PROJECT_CARD_WIDTH`, since the grid it sits beside is sized the same way. */
@@ -41,7 +40,7 @@ export interface SettingsSectionsProps {
   /** The Thinking effort row, under Model. */
   effort?: DefaultEffortRowProps;
   tips?: ResetTipsRowProps;
-  agentApps?: AgentAppsRowsProps;
+  agentApps?: ReactNode;
   onOpenAiConfigured?: (ready: boolean) => void;
 }
 
@@ -67,7 +66,7 @@ export function SettingsSections({
         {models !== undefined && <DefaultModelRow {...models} />}
         {effort !== undefined && <DefaultEffortRow {...effort} />}
       </SettingsSection>
-      {agentApps !== undefined && <SettingsSection label={t('settings.agentApps.title')} testId="settings-section-agent-apps">{agentAppsRows(agentApps)}</SettingsSection>}
+      {agentApps}
       {notifications !== undefined && <SettingsSection label={t('notifications.title')} testId="settings-section-notifications"><NotificationSettingsRow {...notifications} /></SettingsSection>}
       {analytics !== undefined && <SettingsSection label={t(analytics.consent === undefined ? 'settings.analytics.title' : 'telemetry.settings.section')} testId="settings-section-analytics"><AnalyticsRow {...analytics} /></SettingsSection>}
       {tips !== undefined && <SettingsSection label={t('settings.tips.title')} testId="settings-section-tips"><ResetTipsRow {...tips} /></SettingsSection>}

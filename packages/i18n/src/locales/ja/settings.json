@@ -59,5 +59,6 @@
   "settings.defaultEffort.label": "思考の深さ",
   "settings.defaultEffort.none": "このモデルでは利用できません。",
   "settings.agentApps.title": "エージェントアプリ",
-  "settings.agentApps.connect": "エージェントアプリを接続"
+  "settings.agentApps.description": "Onlook MCP でアプリを接続すると、そのアプリからデザインできます。",
+  "settings.agentApps.noServer": "この Onlook には Onlook MCP が含まれていません。"
 }

@@ -59,5 +59,6 @@
   "settings.defaultEffort.label": "Thinking effort",
   "settings.defaultEffort.none": "Not available for this model.",
   "settings.agentApps.title": "Agent apps",
-  "settings.agentApps.connect": "Connect an agent app"
+  "settings.agentApps.description": "Connect an app through Onlook MCP to design from it.",
+  "settings.agentApps.noServer": "This copy of Onlook doesn’t include Onlook MCP."
 }

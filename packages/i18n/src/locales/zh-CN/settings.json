@@ -59,5 +59,6 @@
   "settings.defaultEffort.label": "思考强度",
   "settings.defaultEffort.none": "此模型不支持。",
   "settings.agentApps.title": "智能体应用",
-  "settings.agentApps.connect": "连接智能体应用"
+  "settings.agentApps.description": "通过 Onlook MCP 连接应用，即可用它来设计。",
+  "settings.agentApps.noServer": "当前的 Onlook 不包含 Onlook MCP。"
 }

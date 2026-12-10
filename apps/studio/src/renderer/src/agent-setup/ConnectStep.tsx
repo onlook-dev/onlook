@@ -1,4 +1,3 @@
-import { Icon } from '@astryxdesign/core/Icon';
 import { useCallback, useEffect, useState } from 'react';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
 import type { HarnessId, SetupEntryPoint } from '@studio/events';
@@ -15,10 +14,8 @@ import { claudeTileState, codexTileState } from '../agents/mapping.js';
 import { SetupDialogHost, setupStrings } from './SetupDialogHost.js';
 import { useAgentSetupStore, type AgentSetupState } from './store.js';
 import { useSettingsStore } from '../settings/store.js';
-import { useFlag } from '../flags/store.js';
-import { hasAgentApp, openAgentSetup, refreshAgentApps, setUpAgentApps, useAgentAppsStore } from '../agent/agentApps.js';
-import { CheckIcon } from '../icons/glyphs.js';
-import { agentAppGlyph } from '../agent/AgentAppsDialogHost.js';
+import { hasAgentApp, refreshAgentApps, setUpAgentApps, useAgentAppsStore, useAgentSetupOn } from '../agent/agentApps.js';
+import { agentAppGlyph } from '../agent/agentAppRows.js';
 import type { AgentAppId } from '@studio/events';
 
 const MARK_GROUPS: readonly (readonly [AgentAppId, ...AgentAppId[]])[] = [['claude-code', 'claude-desktop'], ['codex'], ['antigravity']];
@@ -101,9 +98,11 @@ export interface ConnectStepProps extends ConnectFooterProps {
   entryPoint: SetupEntryPoint;
   onContinue: (preferred?: HarnessId) => void;
   aside?: React.ReactNode;
+  /** Connect on the agent apps row; absent, the step offers subscriptions alone. */
+  onOpenAgentApps?: (preferred?: HarnessId) => void;
 }
 
-export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, aside }: ConnectStepProps): React.JSX.Element {
+export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, aside, onOpenAgentApps }: ConnectStepProps): React.JSX.Element {
   const claude = useAgentSetupStore((s) => s.claude);
   const claudeSettled = useAgentSetupStore((s) => s.claudeSettled);
   const codex = useAgentSetupStore((s) => s.codex);
@@ -133,23 +132,21 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
     if (first === undefined && firstConnected !== undefined) setFirst(firstConnected);
   }, [first, firstConnected]);
   const preferred = savedPreferred !== undefined && connected.includes(savedPreferred) ? savedPreferred : first !== undefined && connected.includes(first) ? first : firstConnected;
-  const isAgentSetupOn = useFlag('outsideAgentSetup');
+  const isAgentSetupOn = useAgentSetupOn();
   const appRows = useAgentAppsStore((s) => s.rows);
+  const signIns = useAgentAppsStore((s) => s.signIns);
+  const claudeChatGrant = useAgentAppsStore((s) => s.claudeChatGrant);
   const arrived = useAgentAppsStore((s) => s.arrived);
   const hasApp = useAgentAppsStore((s) => hasAgentApp(s));
   useEffect(() => {
     if (isAgentSetupOn) void refreshAgentApps();
   }, [isAgentSetupOn]);
-  const apps = setUpAgentApps(appRows);
-  const agentApps = isAgentSetupOn
+  const apps = setUpAgentApps({ rows: appRows, signIns, claudeChatGrant });
+  const agentApps = isAgentSetupOn && onOpenAgentApps !== undefined
     ? {
-        marks: MARK_GROUPS.map((group) => {
-          const tone = group.some((id) => arrived.includes(id)) ? 'live' as const : group.some((id) => apps.includes(id)) ? 'done' as const : undefined;
-          return { glyph: agentAppGlyph(group[0]), ...(tone === undefined ? {} : { tone }) };
-        }),
+        marks: MARK_GROUPS.map((group) => ({ glyph: agentAppGlyph(group[0]), isLive: group.some((id) => arrived.includes(id) || apps.includes(id)) })),
         isConnected: apps.length > 0,
-        onPress: () => openAgentSetup({ entryPoint: 'onboarding' }),
-        doneGlyph: <Icon icon={CheckIcon} size="sm" color="inherit" />,
+        onPress: () => onOpenAgentApps(preferred),
       }
     : undefined;
   return (

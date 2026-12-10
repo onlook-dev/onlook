@@ -10,10 +10,9 @@ import { useFlag } from '../flags/store.js';
 import { carriesEffort, offersTipsReset, selectedDefaults, type SelectedDefaults } from './derive.js';
 import { readinessByHarness } from './readiness.js';
 import { SettingsSections } from './SettingsPane.js';
-import type { AgentAppsRowsProps, ResetTipsRowProps } from './rows.js';
-import { t } from '@studio/i18n';
-import { agentAppView, openAgentSetup, refreshAgentApps, useAgentAppsStore } from '../agent/agentApps.js';
-import { actionLabel, agentAppName, runAgentAppAction, statusText } from '../agent/AgentAppsDialogHost.js';
+import type { ResetTipsRowProps } from './rows.js';
+import { useAgentSetupOn } from '../agent/agentApps.js';
+import { AgentAppsSettings } from './AgentAppsSettings.js';
 import { useSettingsStore } from './store.js';
 import { studio } from '../bridge.js';
 import { ExperimentalPane, SettingsNavigation, type SettingsPaneId } from './ExperimentalPane.js';
@@ -92,8 +91,7 @@ export function SettingsSurface(): React.JSX.Element {
   }, []);
   const close = useCallback((): void => setOpen(null), []);
 
-  const isAgentSetupOn = useFlag('outsideAgentSetup');
-  const agentApps = useAgentAppsSettings(isAgentSetupOn);
+  const isAgentSetupOn = useAgentSetupOn();
 
   const models = {
     value: selected.model,
@@ -123,7 +121,7 @@ export function SettingsSurface(): React.JSX.Element {
         models={models}
         effort={effort}
         {...(isTipsResetOffered ? { tips: { state: tipsState, onReset: onResetTips } } : {})}
-        {...(agentApps === undefined ? {} : { agentApps })}
+        {...(isAgentSetupOn ? { agentApps: <AgentAppsSettings /> } : {})}
       />}
       {open === null ? null : (
         <SetupDialogHost
@@ -136,29 +134,4 @@ export function SettingsSurface(): React.JSX.Element {
       )}
     </VStack>
   );
-}
-
-function useAgentAppsSettings(isOn: boolean): AgentAppsRowsProps | undefined {
-  const rows = useAgentAppsStore((state) => state.rows);
-  const busy = useAgentAppsStore((state) => state.busy);
-  const failures = useAgentAppsStore((state) => state.failures);
-  const reached = useAgentAppsStore((state) => state.reached);
-  const arrived = useAgentAppsStore((state) => state.arrived);
-  const connectedHere = useAgentAppsStore((state) => state.connectedHere);
-  useEffect(() => {
-    if (isOn) void refreshAgentApps();
-  }, [isOn]);
-  if (!isOn) return undefined;
-  const shown = rows.filter((row) => row.entry !== 'none' || failures[row.id] !== undefined).map((row) => agentAppView(row, { busy, failures, reached, arrived, connectedHere }));
-  return {
-    rows: shown.map((view) => ({
-      id: view.id,
-      name: agentAppName(view.id),
-      status: statusText(view.status),
-      ...(view.action === undefined ? {} : { action: { label: actionLabel(view.action), isBusy: view.isBusy, onPress: () => runAgentAppAction(view) } }),
-    })),
-    connectLabel: t('settings.agentApps.connect'),
-    connectButton: t('onboarding.agentApps.connect'),
-    onConnect: () => openAgentSetup({ entryPoint: 'settings' }),
-  };
 }

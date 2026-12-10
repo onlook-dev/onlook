@@ -193,7 +193,8 @@ export function briefing(
       '`rm`, or another shell command. Onlook needs this structured tool lifecycle to report the ' +
       'deletion in the changed-files list. A multi-file call asks for one approval listing every path. Use `path` for a single file. ' +
       `A batch accepts at most ${MAX_DELETE_PATHS} files; split larger batches. Delete only existing regular project files, ` +
-      'not directories or Git metadata. Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.',
+      'not directories or Git metadata. A folder the deletion leaves empty is removed with its last file, so recreate it before writing there again. ' +
+      'Multi-file calls need explicit approval, even for files you created. No batch approval is remembered.',
     '',
     inPlace
       ? 'Start no dev server here: the agent that opened this folder runs its server, and Onlook serves a ' +

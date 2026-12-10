@@ -41,6 +41,7 @@ import {
 import { useCameraControls, useCameraFollowsLeftPanel } from './camera.js';
 import { usePanelCover, type PanelCover } from './panelCover.js';
 import { CanvasToolbar } from './CanvasToolbar.jsx';
+import { CANVAS_TOOLBAR } from '../layout.js';
 import { selectProjectSetupSnapshot, useProjectSetupStore } from '../project-setup/store.js';
 import { projectRunUrls, reportProjectRunIntent, reportRunIntent } from '../project-setup/runControl.js';
 import { CANVAS_CLIPBOARD_TYPE, classifyPaste } from './clipboard/clipboard.js';
@@ -908,7 +909,7 @@ export function Canvas({
       <CanvasCenter
         style={{
           insetBlockStart: 'auto',
-          bottom: 'var(--spacing-4)',
+          bottom: CANVAS_TOOLBAR.bottom,
           pointerEvents: 'none',
           /* Hidden, not unmounted: the run control keeps its subscription, so a server that starts meanwhile is still measured. */
           ...(chromeHidden ? { display: 'none' } : {}),
