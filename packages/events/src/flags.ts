@@ -3,6 +3,8 @@ interface FlagDef {
   removeWhen: string;
   /** `true` answers the renderer under the flag's own key; a name answers under that name, and only while the flag is on. Absent, the flag stays in main. */
   renderer?: true | string;
+  /** Left unanswered at launch, it may turn on at the first signed-in read; main must read it live or wait on `whenFlagOn` (ONL-3608). */
+  onAtFirstSignIn?: true;
 }
 
 export const FLAGS = {
@@ -102,12 +104,14 @@ export const FLAGS = {
     default: false,
     removeWhen: 'Agents connected through Onlook’s hosted MCP server have held up with users (ONL-2765)',
     renderer: 'cloudMcp',
+    onAtFirstSignIn: true,
   },
   /** Setting up the person's own coding agent, from onboarding and from a card on the Projects screen (ONL-3466, ONL-3480). */
   'outside-agent-setup': {
     default: false,
     removeWhen: 'Setting up your own coding agent from onboarding and the Projects screen has held up with users (ONL-3466)',
     renderer: 'outsideAgentSetup',
+    onAtFirstSignIn: true,
   },
   'wsl-projects': {
     default: false,
