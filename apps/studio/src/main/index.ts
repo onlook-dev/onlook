@@ -31,6 +31,7 @@ import { runCli } from './env/cli.js';
 import { registerIdentityHandlers } from './identity/ipc.js';
 import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay } from './cloud/index.js';
 import { registerImageHandlers } from './images/index.js';
+import { registerVisualReviewHandlers } from './visual-review/index.js';
 import { identity as providerIdentity } from '@onlook/cloud-provider';
 import { capabilities } from './cloud/capabilities.js';
 import { diagnosticsPort } from './diagnostics/gate.js';
@@ -484,6 +485,8 @@ void app.whenReady().then(() => {
   registerDevErrorHook();
   // Before the agent host, which writes captures into the image store (ONL-1881).
   registerImageHandlers();
+  // Reads Frames through the canvas host, so it comes after `registerCanvasHandlers`.
+  registerVisualReviewHandlers();
   // Before the agent host: a seam holding `undefined` drops the measurement silently (ONL-2173).
   const gitStatus = registerGitStatusHost({
     backend: githubImportBackend,

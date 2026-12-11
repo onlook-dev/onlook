@@ -37,11 +37,12 @@ import tips from './locales/zh-CN/tips.json' with { type: 'json' };
 import topbar from './locales/zh-CN/topbar.json' with { type: 'json' };
 import tour from './locales/zh-CN/tour.json' with { type: 'json' };
 import update from './locales/zh-CN/update.json' with { type: 'json' };
+import visualReview from './locales/zh-CN/visualReview.json' with { type: 'json' };
 import workspace from './locales/zh-CN/workspace.json' with { type: 'json' };
 import { edition } from './edition/cloud.js';
 import type { StringKey } from './strings.js';
 
 export const zhCN: Readonly<Partial<Record<StringKey, string>>> = {
-  ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...workspace,
+  ...agent, ...agentStatus, ...app, ...appRun, ...artifact, ...astryx, ...blank, ...canvas, ...chat, ...cloudUpdate, ...code, ...codebase, ...diag, ...errorBoundary, ...firstRun, ...frame, ...github, ...gitStatus, ...machine, ...menu, ...notifications, ...onboarding, ...project, ...projects, ...projectSetup, ...quit, ...rail, ...report, ...reset, ...settings, ...setup, ...sidebar, ...tabs, ...taskManager, ...telemetry, ...tips, ...topbar, ...tour, ...update, ...visualReview, ...workspace,
   ...edition['zh-CN'],
 };

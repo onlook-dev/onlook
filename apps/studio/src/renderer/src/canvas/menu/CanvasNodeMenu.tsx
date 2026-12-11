@@ -18,6 +18,7 @@ import { isCodePanelVisible, noteCodeOpened, useSelectionMappingRequest } from '
 import { useCodeStore } from '../../code/store.js';
 import { useSettingsStore } from '../../settings/store.js';
 import { useCanvasStore } from '../store.js';
+import { openVisualReview } from '../visual-review/state.js';
 import { correctedAnchorPoint } from './anchorPoint.js';
 import { useCanvasMenuDismissal } from './useCanvasMenuDismissal.js';
 import {
@@ -54,6 +55,9 @@ function runVerb(
   if (target === undefined) return;
   const store = useCanvasStore.getState();
   switch (verb) {
+    case 'visual-review':
+      openVisualReview(target.id);
+      return;
     case 'duplicate':
       store.duplicateSelectedFrame();
       return;

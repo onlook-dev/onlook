@@ -14,6 +14,7 @@ type CanvasNodeKind = CanvasNode['kind'];
 export type CanvasMenuVerb =
   | 'open-element'
   | 'open-component'
+  | 'visual-review'
   | 'duplicate'
   | 'restore-aspect-ratio'
   | 'bring-to-front'
@@ -82,6 +83,7 @@ interface Entry {
 
 /** The order the canvas node and the Designs row both draw, so the two cannot drift (ONL-2486). */
 const ENTRIES: readonly Entry[] = [
+  { verb: 'visual-review', labelKey: 'visualReview.open', kinds: ['browser'], needsOneNode: true, opensGroup: true },
   { verb: 'duplicate', labelKey: 'canvas.node.menu.duplicate' },
   { verb: 'attach-artifact', labelKey: 'artifact.chat.attach', kinds: ['artifact'], needsOneNode: true, needsChat: true },
   { verb: 'handoff-artifact', labelKey: 'artifact.chat.handoff', kinds: ['artifact'], needsOneNode: true, needsChat: true },
