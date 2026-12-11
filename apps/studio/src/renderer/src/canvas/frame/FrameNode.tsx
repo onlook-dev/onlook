@@ -479,6 +479,7 @@ export function FrameNode({
             webviewRef={webviewRef}
             isAddressOccluded={isAddressOccluded}
             compact={isChromeCompactNow}
+            below={barBelow}
             wrapsName={wrapsName}
             isAccented={selected || isHovered || isFocused}
             hasControls={isArmed}

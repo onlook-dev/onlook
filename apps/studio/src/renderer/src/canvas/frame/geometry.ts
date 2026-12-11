@@ -65,10 +65,11 @@ export const CHROME_GAP = 6;
 /** Screen px from the frame's top edge to the top of its chrome. */
 export const FRAME_CHROME_ABOVE = CHROME_BAR_HEIGHT + CHROME_GAP;
 
-export function restingLabel(data: FrameNodeData): string {
+export function restingLabel(data: FrameNodeData, preferFrameName = false): string {
   const name = data.name.trim();
   const customName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl) ? '' : name;
   const atHome = labelAddress(data.homeUrl) === labelAddress(data.currentUrl);
+  if (preferFrameName && atHome && customName !== '') return customName;
   const title = data.health === 'live' && data.serverCover === undefined ? data.title.trim() : '';
   if (title === '' || (!atHome && title === customName)) return atHome ? customName : '';
   return customName === '' || title === customName ? title : `${title} · ${customName}`;

@@ -33,6 +33,7 @@ interface FrameToolbarProps {
   webviewRef: RefObject<WebviewTag | null>;
   isAddressOccluded: boolean;
   compact: boolean;
+  below?: boolean;
   wrapsName?: boolean;
   /** The ring's own emphasis, so the URL takes the accent whenever the border does. */
   isAccented: boolean;
@@ -83,6 +84,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   webviewRef,
   isAddressOccluded,
   compact,
+  below,
   wrapsName: wrapsNameWhenHeld,
   isAccented,
   hasControls,
@@ -105,7 +107,8 @@ export const FrameToolbar = memo(function FrameToolbar({
   const isEditing = edit.phase === 'editing';
   // The bar unmounts under the Frame it would cover, which abandons an edit nobody ended.
   useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
-  const restingText = restingLabel(data);
+  const fullLabel = restingLabel(data);
+  const restingText = compact || below ? restingLabel(data, true) : fullLabel;
   const wrapsName = wrapsNameWhenHeld ?? (compact && restingText !== '');
   const isHovered = isPointerOver && !isEditing;
 
@@ -318,7 +321,7 @@ export const FrameToolbar = memo(function FrameToolbar({
                 ...(restingText === '' ? { direction: 'rtl' as const, textAlign: 'left' as const } : {}),
               }}
             >
-              <span title={restingText || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate', ...(wrapsName ? { overflowWrap: 'anywhere' } : {}) }}>
+              <span title={fullLabel || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate', ...(wrapsName ? { overflowWrap: 'anywhere' } : {}) }}>
                 {restingText === '' ? labelAddress(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
