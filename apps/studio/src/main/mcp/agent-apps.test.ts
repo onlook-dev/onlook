@@ -123,7 +123,7 @@ function fake(options: { hostedUrl?: string | undefined; localUrl?: string | und
     hasTerminal: options.hasTerminal ?? true,
     find: (bin) => (state.installed.has(bin) ? `/bin/${bin}` : undefined),
     hasApp: (bundle) => state.installed.has(bundle),
-    shownCommand: (bin) => state.shownAs[bin] ?? bin,
+    shownCommand: (bin, args) => [state.shownAs[bin] ?? bin, ...args],
     records: join(home, '.onlook-records'),
     run: (bin, args) => {
       state.calls.push([bin, ...args.slice(0, 2)].join(' '));
@@ -363,40 +363,44 @@ describe('Codex', () => {
       await connectAgentApp(app.host, { id: 'codex' });
       app.signIns.length = 0;
       app.expected.length = 0;
+      app.calls.length = 0;
       expect((await signInAgentApp(app.host, 'codex')).ok).toBe(true);
+      expect(app.calls).toEqual(['codex mcp logout']);
       expect(app.signIns).toEqual([hasTerminal ? 'codex: codex mcp login onlook --no-browser (answered)' : 'codex: codex mcp login onlook']);
       expect(app.expected).toEqual(hasTerminal ? [] : ['codex']);
     }
   });
 
-  test('remove signs Codex out only when its check says it is signed in', async () => {
+  test('remove signs Codex out of every store whatever its check says, since an older sign-in in the Keychain reads as signed out', async () => {
     for (const signedIn of [true, false]) {
       const app = fake();
       await connectAgentApp(app.host, { id: 'codex' });
       if (signedIn) app.signedIn.add('codex');
       app.calls.length = 0;
       expect((await removeAgentApp(app.host, 'codex')).ok).toBe(true);
-      expect(app.calls).toEqual(signedIn ? ['codex mcp list', 'codex mcp logout', 'codex mcp remove'] : ['codex mcp list', 'codex mcp remove']);
+      expect(app.calls).toEqual(['codex mcp logout', 'codex mcp remove']);
+      expect(app.signedIn.has('codex')).toBe(false);
       expect(readFileSync(app.paths.codexConfig, 'utf8')).not.toContain('onlook');
       expect(app.revoked).toEqual(['codex']);
     }
   });
 
-  test('a logout that fails stops the remove with the entry still there', async () => {
+  test('a Codex logout that fails still takes the entry out', async () => {
     const app = fake();
     await connectAgentApp(app.host, { id: 'codex' });
     app.signedIn.add('codex');
     const host: AgentAppHost = { ...app.host, run: (bin, args) => (args[1] === 'logout' ? Promise.resolve({ code: 1, out: '' }) : app.host.run(bin, args)) };
-    expect(await removeAgentApp(host, 'codex')).toMatchObject({ ok: false, failure: 'cli-failed', row: { entry: 'current' } });
+    expect(await removeAgentApp(host, 'codex')).toMatchObject({ ok: true, row: { entry: 'none' } });
+    expect(readFileSync(app.paths.codexConfig, 'utf8')).not.toContain('onlook');
   });
 
-  test('a check that cannot answer runs no logout', async () => {
+  test('a Codex sign-in whose logout fails still signs in', async () => {
     const app = fake();
     await connectAgentApp(app.host, { id: 'codex' });
-    const host: AgentAppHost = { ...app.host, run: (bin, args) => (args[1] === 'list' ? Promise.resolve({ code: 0, out: '[{"name":"onlook","auth_status":"unsupported"}]' }) : app.host.run(bin, args)) };
-    app.calls.length = 0;
-    expect((await removeAgentApp(host, 'codex')).ok).toBe(true);
-    expect(app.calls).toEqual(['codex mcp remove']);
+    app.signIns.length = 0;
+    const host: AgentAppHost = { ...app.host, run: (bin, args) => (args[1] === 'logout' ? Promise.resolve({ code: 1, out: '' }) : app.host.run(bin, args)) };
+    expect((await signInAgentApp(host, 'codex')).ok).toBe(true);
+    expect(app.signIns).toEqual(['codex: codex mcp login onlook --no-browser (answered)']);
   });
 
   test('while its add is still waiting on the browser, Codex reads as signing in', async () => {

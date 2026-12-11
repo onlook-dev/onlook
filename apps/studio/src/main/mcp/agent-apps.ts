@@ -42,7 +42,7 @@ export interface AgentAppHost {
   hasTerminal: boolean;
   find: (bin: 'claude' | 'codex' | 'agy') => string | undefined;
   /** How Connect names a CLI it runs: its bare name when the login shell's PATH finds it, else its full path. */
-  shownCommand: (bin: 'claude' | 'codex') => string;
+  shownCommand: (bin: 'claude' | 'codex', args: readonly string[]) => string[];
   hasApp: (bundle: 'Antigravity.app') => boolean;
   run: (bin: 'claude' | 'codex', args: readonly string[]) => Promise<{ code: number; out: string }>;
   /** One per app: a new one ends the last. `answers`: Onlook answers the sign-in the CLI prints, so no browser opens. */
@@ -363,7 +363,7 @@ function connectPlan(host: AgentAppHost, id: AgentAppId): AgentAppConnectPlan | 
   const url = targetOf(host, id);
   if (url === undefined) return undefined;
   const paths = agentAppPaths(host.places);
-  const command = (bin: 'claude' | 'codex', args: readonly string[]): string => [host.shownCommand(bin), ...args].map(shellWord).join(' ');
+  const command = (bin: 'claude' | 'codex', args: readonly string[]): string => host.shownCommand(bin, args).map(shellWord).join(' ');
   switch (id) {
     case 'claude-code':
       return { command: command('claude', claudeAdd(url)), files: [shownPath(host.places, paths.claudeSettings)], ...(host.hasTerminal ? { after: 'signs-in' as const } : {}) };
@@ -606,6 +606,7 @@ export async function signInAgentApp(host: AgentAppHost, id: AgentAppId): Promis
   if (id === 'antigravity' || !canSignIn(host, id)) return failed(host, id, 'cli-failed');
   if (id === 'claude-desktop') return (await host.open(CLAUDE_CONNECTORS)) ? done(host, id) : failed(host, id, 'not-kept');
   if (host.find(id === 'codex' ? 'codex' : 'claude') === undefined) return failed(host, id, 'not-installed');
+  if (id === 'codex') await host.run('codex', ['mcp', 'logout', SERVER_NAME]);
   startLocalSignIn(host, id);
   return done(host, id);
 }
@@ -743,7 +744,7 @@ export async function removeAgentApp(host: AgentAppHost, id: AgentAppId, options
       case 'codex': {
         if (isOurs(entry)) {
           if (host.find('codex') === undefined) return failed(host, id, 'not-installed');
-          if (entry === 'current' && (await isSignedIn(host, id)) && (await host.run('codex', ['mcp', 'logout', SERVER_NAME])).code !== 0) return failed(host, id, 'cli-failed');
+          if (entry === 'current') await host.run('codex', ['mcp', 'logout', SERVER_NAME]);
           if ((await host.run('codex', ['mcp', 'remove', SERVER_NAME])).code !== 0) return failed(host, id, 'cli-failed');
         }
         restoreCodex(host, agentAppPaths(host.places).codexConfig);
