@@ -161,7 +161,7 @@ export function subjectRowFor(call: ToolCallView, lines: ToolLineContext, verbs:
 
 /** The call's own line as it would read once approved and running; the card is where it parks, so the row above it is gone. */
 function spokenSubject(call: ToolCallView, lines: ToolLineContext, verbs: ChatStrings['toolVerbs']): { verb: string; target?: string } {
-  const running: ToolCallView = { ...call, displayStatus: 'in_progress' };
+  const running: ToolCallView = { ...call, displayStatus: 'in_progress', fileActivity: undefined };
   const node = classifyToolCalls([running], lines)[0];
   if (node === undefined || node.kind === 'answered' || node.kind === 'dismissed') return { verb: lines.strings.other.running };
   if (node.kind === 'row') {
