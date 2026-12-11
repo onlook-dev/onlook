@@ -12,11 +12,11 @@ import { Submenu } from '../../menu/Submenu.jsx';
 import { t } from '@studio/i18n';
 import { MENU_SURFACE, MenuKeyHint } from '../../menu/surface.js';
 import { shortcutGlyph } from '../../shortcuts/glyphs.js';
-import { displayUrl, normalizeDevUrl } from '@studio/events';
+import { normalizeDevUrl } from '@studio/events';
 import type { FrameNodeData } from '../model.js';
 import { useCanvasStore } from '../store.js';
 import { FRAME_PRESETS, presetDimensions } from './presets.js';
-import { CHROME_WRAP_HEIGHT, chromeBarHeight, leadingControlSurplus, restingLabel } from './geometry.js';
+import { CHROME_WRAP_HEIGHT, chromeBarHeight, labelAddress, leadingControlSurplus, restingLabel } from './geometry.js';
 import {
   BackIcon,
   ForwardIcon,
@@ -105,7 +105,6 @@ export const FrameToolbar = memo(function FrameToolbar({
   const isEditing = edit.phase === 'editing';
   // The bar unmounts under the Frame it would cover, which abandons an edit nobody ended.
   useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
-  // The frame's durable name at rest, as the Designs panel shows it; a name that is only the default address yields to the page's title. The URL shows once the field opens, or when nothing else names the frame.
   const restingText = restingLabel(data);
   const wrapsName = wrapsNameWhenHeld ?? (compact && restingText !== '');
   const isHovered = isPointerOver && !isEditing;
@@ -320,7 +319,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             >
               <span title={restingText || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate', ...(wrapsName ? { overflowWrap: 'anywhere' } : {}) }}>
-                {restingText === '' ? displayUrl(data.currentUrl) : restingText}
+                {restingText === '' ? labelAddress(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
             {isHovered && !compact && hasControls && (

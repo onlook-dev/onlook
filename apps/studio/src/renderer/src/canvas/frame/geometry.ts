@@ -67,9 +67,17 @@ export const FRAME_CHROME_ABOVE = CHROME_BAR_HEIGHT + CHROME_GAP;
 
 export function restingLabel(data: FrameNodeData): string {
   const name = data.name.trim();
-  const isDefaultName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl);
-  if (name !== '' && !isDefaultName) return name;
-  return data.title.trim();
+  const customName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl) ? '' : name;
+  const atHome = labelAddress(data.homeUrl) === labelAddress(data.currentUrl);
+  const title = data.health === 'live' && data.serverCover === undefined ? data.title.trim() : '';
+  if (title === '' || (!atHome && title === customName)) return atHome ? customName : '';
+  return customName === '' || title === customName ? title : `${title} · ${customName}`;
+}
+
+export function labelAddress(url: string): string {
+  const fragment = url.indexOf('#');
+  const hashRoute = fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
+  return `${displayUrl(url)}${hashRoute}`;
 }
 
 export function chromeBarHeight(wrapsName: boolean): number {

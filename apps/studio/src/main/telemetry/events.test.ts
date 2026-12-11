@@ -108,6 +108,7 @@ const PERMITTED: Record<string, string> = {
   'onboarding_survey_answered.question': 'an enumerated survey question key',
   'onboarding_survey_answered.answer': 'an enumerated survey option key, never the words typed for other (ONL-3259)',
   has_detail: 'a flag: words were typed for other, which never ride',
+  'flags_turned_on_after_sign_in.flags': 'enumerated flag keys (ONL-3608)',
 };
 
 // A property whose name carries any of these is content or a measure of it.
@@ -200,6 +201,7 @@ const MAIN_EVENTS: Record<string, readonly string[]> = {
   onboarding_screen_shown: ['screen', 'visit', 'is_first_launch'],
   onboarding_screen_passed: ['screen', 'choice', 'is_first_launch'],
   onboarding_survey_answered: ['question', 'answer', 'has_detail'],
+  flags_turned_on_after_sign_in: ['flags'],
 };
 
 const RENDERER_EVENTS: Record<string, readonly string[]> = {

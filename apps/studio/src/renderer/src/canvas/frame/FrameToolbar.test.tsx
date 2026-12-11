@@ -29,7 +29,8 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount({ compact = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+async function mount({ data = DATA, compact = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+  data?: FrameNodeData;
   compact?: boolean;
   hasControls?: boolean;
   needsRecovery?: boolean;
@@ -42,7 +43,7 @@ async function mount({ compact = false, hasControls = true, needsRecovery = fals
     root!.render(
       <FrameToolbar
         frameId="frame-a"
-        data={DATA}
+        data={data}
         webviewRef={{ current: null }}
         isAddressOccluded={false}
         compact={compact}
@@ -64,11 +65,37 @@ async function mount({ compact = false, hasControls = true, needsRecovery = fals
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
 
 it('lets the name wrap in a narrow Frame without changing its address field', async () => {
-  const pill = await mount({ compact: true });
-  expect(pill.querySelector('span[title="Home"]')).not.toBeNull();
-  expect(pill.querySelector('span[title="Home"]')?.parentElement?.style.lineHeight).toBe('16px');
+  const pill = await mount({ compact: true, data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
+  const name = pill.querySelector('span[title="Pricing · Home"]');
+  expect(name?.textContent).toBe('Pricing · Home');
+  expect(name?.parentElement?.style.lineHeight).toBe('16px');
   await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
-  expect(field()?.value).toBe(URL);
+  expect(field()?.value).toBe(`${URL}pricing`);
+});
+
+it('shows the page on screen without losing the saved Frame name', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
+  expect(pill.textContent?.trim()).toBe('Pricing · Home');
+});
+
+it('shows the current address when the destination has no useful title', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing` } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000/pricing');
+});
+
+it('leaves the saved name in place before the configured page reports a title', async () => {
+  const pill = await mount({ data: { ...DATA, title: '' } });
+  expect(pill.textContent?.trim()).toBe('Home');
+});
+
+it('does not promote the previous page title while a new page loads', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Welcome', health: 'loading' } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000/pricing');
+});
+
+it('includes the hash route in the address fallback', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}#/pricing` } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000#/pricing');
 });
 
 it('keeps Reload reachable in a selected compact Frame that needs recovery (ONL-3415)', async () => {

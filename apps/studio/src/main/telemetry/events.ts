@@ -280,6 +280,9 @@ export interface TelemetryEventMap {
   sign_in_completed: {
     method: import('@studio/events').OnlookSignInMethod;
   };
+  flags_turned_on_after_sign_in: {
+    flags: import('@studio/events').FlagKey[];
+  };
   sign_in_failed: {
     method: import('@studio/events').OnlookSignInMethod;
     code: import('@studio/events').SignInFailureCode;
@@ -1162,6 +1165,14 @@ export interface TelemetryEventMap {
   outside_agent_tool_called: {
     client_kind: OutsideAgentClientKind;
     tool: OutsideAgentTool;
+    outcome: 'ok' | 'error';
+    /** `cloud`: relayed from Onlook's hosted MCP server (ONL-2765). */
+    via: 'cloud' | 'local';
+  };
+
+  /** The person cut an agent app off from their Onlook account in Settings; `error` left it signed in (ONL-3564). */
+  outside_agent_access_revoked: {
+    client_kind: OutsideAgentClientKind;
     outcome: 'ok' | 'error';
   };
 
