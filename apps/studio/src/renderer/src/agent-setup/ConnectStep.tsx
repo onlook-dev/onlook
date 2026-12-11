@@ -19,7 +19,7 @@ import { hasAgentApp, isLocalApp, refreshAgentApps, setUpAgentApps, useAgentApps
 import { agentAppGlyph } from '../agent/agentAppRows.js';
 import type { AgentAppId } from '@studio/events';
 
-const MARK_GROUPS: readonly (readonly [AgentAppId, ...AgentAppId[]])[] = [['claude-code', 'claude-desktop'], ['codex'], ['antigravity']];
+const MARK_GROUPS: readonly (readonly [AgentAppId, ...AgentAppId[]])[] = [['claude-code'], ['codex'], ['claude-desktop']];
 
 export type ConnectFacts = Pick<AgentSetupState, 'claude' | 'claudeSettled' | 'codex' | 'codexSignInAttempted' | 'touched'>;
 

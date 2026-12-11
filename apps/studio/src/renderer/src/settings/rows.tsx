@@ -150,6 +150,10 @@ const ROW_CONTROL = { flex: '0 0 auto' } as const;
 
 export interface SettingsSectionProps {
   label: string;
+  /** Beside the label, such as a tag. */
+  labelNote?: ReactNode;
+  /** At the label line's far end, such as a link. */
+  labelEnd?: ReactNode;
   description?: string;
   testId?: string;
   /** Rows. Pass several as an array, not a fragment: a fragment is one child and gets one divider. */
@@ -161,14 +165,25 @@ function dividerKey(row: ReactNode, position: number): string {
   return `divider-${isValidElement(row) && row.key !== null ? row.key : position}`;
 }
 
-export function SettingsSection({ label, description, testId, children }: SettingsSectionProps): React.JSX.Element {
+export function SettingsSection({ label, labelNote, labelEnd, description, testId, children }: SettingsSectionProps): React.JSX.Element {
   const rows = Children.toArray(children);
+  const title = (
+    <Text type="body" size="lg" color="secondary">
+      {label}
+    </Text>
+  );
   return (
     <VStack gap={2} data-testid={testId}>
       <VStack gap={0.5}>
-        <Text type="body" size="lg" color="secondary">
-          {label}
-        </Text>
+        {labelNote === undefined && labelEnd === undefined ? title : (
+          <HStack gap={2} vAlign="center" justify="between">
+            <HStack gap={2} vAlign="center">
+              {title}
+              {labelNote}
+            </HStack>
+            {labelEnd}
+          </HStack>
+        )}
         {description !== undefined && <Text type="supporting">{description}</Text>}
       </VStack>
       <Card padding={0}>

@@ -252,7 +252,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   machineChooseFolder: async () => 'unavailable',
   machineInstallTools: async () => 'unsupported',
   machineOpenHelp: async () => false,
-  agentAppsList: async () => ({ rows: AGENT_APP_IDS.map((id) => ({ id, isInstalled: id !== 'antigravity', entry: 'none' as const, ...(id === 'antigravity' ? { blocker: 'not-installed' as const } : {}) })), connectionFile: '~/Library/Application Support/Onlook Studio/mcp.json', localUrl: 'http://127.0.0.1:47820/mcp' }),
+  agentAppsList: async () => ({ rows: AGENT_APP_IDS.map((id) => ({ id, isInstalled: true, entry: 'none' as const, ...(id === 'antigravity' ? { canConnect: false as const } : {}) })), connectionFile: '~/Library/Application Support/Onlook Studio/mcp.json', localUrl: 'http://127.0.0.1:47820/mcp' }),
   agentAppsConnect: async ({ id }) => ({ ok: true, row: { id, isInstalled: true, entry: 'current' } }),
   agentAppsRemove: async ({ id }) => ({ ok: true, row: { id, isInstalled: true, entry: 'none' } }),
   agentAppsCheck: async () => 'signed-in',

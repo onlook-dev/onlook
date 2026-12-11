@@ -57,6 +57,7 @@ import { IconAiTokens } from '@central-icons-react/round-outlined-radius-1-strok
 import { IconClaudeai } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconClaudeai';
 import { IconFileSparkle } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconFileSparkle';
 import { IconOpenai } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconOpenai';
+import { IconOpenaiCodex } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconOpenaiCodex';
 import { IconOpencode } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconOpencode';
 import { IconAntigravity } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconAntigravity';
 import { IconSquareArrowTopRight } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconSquareArrowTopRight';
@@ -209,7 +210,10 @@ export const ElementPickerIcon = glyph(IconCursorClick, 'ElementPickerIcon');
 
 // ONBOARDING — the agent row, in the design's own order, and the import-source row.
 export const ClaudeMarkIcon = glyph(IconClaudeai, 'ClaudeMarkIcon');
+/** Claude Code is a terminal app, so its row shows a console window rather than Claude's own mark. */
+export const ClaudeCodeMarkIcon = glyph(IconConsole, 'ClaudeCodeMarkIcon');
 export const OpenAiMarkIcon = glyph(IconOpenai, 'OpenAiMarkIcon');
+export const OpenAiCodexMarkIcon = glyph(IconOpenaiCodex, 'OpenAiCodexMarkIcon');
 export const OpenCodeMarkIcon = glyph(IconOpencode, 'OpenCodeMarkIcon');
 /** Antigravity's own arch, from the icon family's brand marks, drawn in one ink like the Claude and OpenAI marks beside it. */
 export const AntigravityMarkIcon = glyph(IconAntigravity, 'AntigravityMarkIcon');

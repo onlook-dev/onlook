@@ -5,11 +5,11 @@ import { deferred, installBridge } from '../testing/bridge.js';
 import { resetSettingsPrimeForTests, useSettingsStore } from '../settings/store.js';
 import { mountHook } from '../testing/mountHook.js';
 import { seedFlags } from '../flags/store.js';
-import { agentAppView, hasAgentApp, loadLocalSignIns, removeLocalSignIn, useAgentSetupOn, signOutAgent, connectAgentApp, connectedAgentApps, noteAccountGrants, noteCopied, noteSignInEnded, signInAgentApp, refreshAgentApps, refreshOnReturn, removeAgentApp, setUpAgentApps, showsAskYourAgent, subscribeToAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
+import { agentAppView, hasAgentApp, shownAgentApps, loadLocalSignIns, removeLocalSignIn, useAgentSetupOn, signOutAgent, connectAgentApp, connectedAgentApps, noteAccountGrants, noteCopied, noteSignInEnded, signInAgentApp, refreshAgentApps, refreshOnReturn, removeAgentApp, setUpAgentApps, showsAskYourAgent, subscribeToAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
 import { hideAgentAccess, loadAgentAccess, useAgentAccessStore, watchAgentAccess } from './agentAccess.js';
 
 const QUIET: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> = { busy: [], failures: {}, signIns: {}, reached: [], arrived: [] };
-const SIGNED_IN: AgentAppsState['signIns'] = { 'claude-code': 'signed-in', codex: 'signed-in', antigravity: 'signed-in' };
+const SIGNED_IN: AgentAppsState['signIns'] = { 'claude-code': 'signed-in', codex: 'signed-in', 'claude-desktop': 'signed-in' };
 const settle = (): Promise<void> => new Promise((resolve) => { setTimeout(resolve, 0); });
 const row = (over: Partial<AgentAppRow> = {}): AgentAppRow => ({ id: 'claude-code', isInstalled: true, entry: 'none', ...over });
 const onlook = (over: Partial<OnlookState>): OnlookState => ({ revision: 1, session: 'signed-in', connection: 'connected', me: null, profile: null, ...over });
@@ -39,7 +39,6 @@ describe('what a row offers', () => {
 
   test('where its sign-in cannot start from Onlook, an app not signed in offers the setup help and Remove, never Sign in or the prompt', () => {
     expect(agentAppView(row({ entry: 'current', canSignIn: false }), { ...QUIET, signIns: { 'claude-code': 'signed-out' } })).toEqual({ id: 'claude-code', status: 'signed-out', tone: 'attention', action: 'help', secondary: 'remove', isBusy: false });
-    expect(agentAppView(row({ id: 'antigravity', entry: 'current', canSignIn: false }), { ...QUIET, signIns: { antigravity: 'signed-out' } })).toMatchObject({ action: 'help', secondary: 'remove' });
   });
 
   test('with no hosted server, an app says so and offers no Try again; an old entry can still be removed', () => {
@@ -50,7 +49,7 @@ describe('what a row offers', () => {
 
   test('an app not installed never offers Replace, which would need the app, and offers Get instead', () => {
     expect(agentAppView(row({ entry: 'foreign', isInstalled: false, blocker: 'not-installed' }), QUIET)).toEqual({ id: 'claude-code', status: 'not-installed', action: 'get', isBusy: false });
-    expect(agentAppView(row({ id: 'antigravity', isInstalled: false, blocker: 'not-installed' }), { ...QUIET, failures: { antigravity: 'foreign' } })).toEqual({ id: 'antigravity', status: 'not-installed', action: 'get', isBusy: false });
+    expect(agentAppView(row({ id: 'codex', isInstalled: false, blocker: 'not-installed' }), { ...QUIET, failures: { codex: 'foreign' } })).toEqual({ id: 'codex', status: 'not-installed', action: 'get', isBusy: false });
   });
 
   test('an entry for an old address offers Reconnect, and one Onlook did not write offers Replace', () => {
@@ -61,8 +60,8 @@ describe('what a row offers', () => {
 
   test('an app uninstalled with Onlook still in its settings offers Remove, never Connected, unless Remove needs the app', () => {
     for (const entry of ['current', 'stale'] as const) {
-      const left = row({ id: 'antigravity', entry, isInstalled: false, blocker: 'not-installed' });
-      expect(agentAppView(left, { ...QUIET, signIns: SIGNED_IN })).toEqual({ id: 'antigravity', status: 'leftover', action: 'remove', isBusy: false });
+      const left = row({ id: 'codex', entry, isInstalled: false, blocker: 'not-installed' });
+      expect(agentAppView(left, { ...QUIET, signIns: SIGNED_IN })).toEqual({ id: 'codex', status: 'leftover', action: 'remove', isBusy: false });
       expect(agentAppView({ ...left, id: 'claude-code', canRemove: false }, { ...QUIET, signIns: SIGNED_IN })).toEqual({ id: 'claude-code', status: 'not-installed', action: 'get', isBusy: false });
     }
   });
@@ -88,8 +87,8 @@ describe('what a row offers', () => {
 });
 
 test('the app connected here last leads, before apps that were connected already', () => {
-  const rows = [row({ id: 'claude-code', entry: 'current' }), row({ id: 'codex', entry: 'current' }), row({ id: 'antigravity', entry: 'current' })];
-  expect(connectedAgentApps({ isCloudOn: true, rows, signIns: SIGNED_IN, connectedHere: ['codex', 'antigravity'] })).toEqual(['antigravity', 'codex', 'claude-code']);
+  const rows = [row({ id: 'claude-code', entry: 'current' }), row({ id: 'codex', entry: 'current' }), row({ id: 'claude-desktop', entry: 'current' })];
+  expect(connectedAgentApps({ isCloudOn: true, rows, signIns: SIGNED_IN, connectedHere: ['codex', 'claude-desktop'] })).toEqual(['claude-desktop', 'codex', 'claude-code']);
   expect(connectedAgentApps({ isCloudOn: true, rows: [row({ entry: 'stale' })], signIns: SIGNED_IN, connectedHere: ['claude-code'] })).toEqual([]);
 });
 
@@ -98,6 +97,31 @@ test('an app set up but not signed in is not connected', () => {
   expect(connectedAgentApps({ isCloudOn: true, rows, signIns: {}, connectedHere: ['claude-code'] })).toEqual([]);
   expect(connectedAgentApps({ isCloudOn: true, rows, signIns: { 'claude-code': 'signed-out' }, connectedHere: [] })).toEqual([]);
   expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, rows, signIns: { 'claude-code': 'signed-out' }, connectedHere: [], arrived: [], hasAnyCalled: false })).toBe(false);
+});
+
+describe('Antigravity, which Onlook no longer sets up', () => {
+  const antigravity = (over: Partial<AgentAppRow> = {}): AgentAppRow => row({ id: 'antigravity', canConnect: false, ...over });
+
+  test('shows only while an earlier setup’s entry is there to remove', () => {
+    expect(shownAgentApps([antigravity()], true)).toEqual([]);
+    expect(shownAgentApps([antigravity({ entry: 'foreign' })], true)).toEqual([]);
+    expect(shownAgentApps([antigravity({ entry: 'current' }), antigravity({ entry: 'stale' })], true)).toHaveLength(2);
+    expect(shownAgentApps([antigravity({ entry: 'current' })], false)).toEqual([]);
+  });
+
+  test('offers Remove alone: connected while it is signed in, leftover otherwise, never Sign in, Reconnect or Retry', () => {
+    expect(agentAppView(antigravity({ entry: 'current' }), { ...QUIET, signIns: { antigravity: 'signed-in' } })).toEqual({ id: 'antigravity', status: 'connected', tone: 'done', action: 'remove', isBusy: false });
+    expect(agentAppView(antigravity({ entry: 'current' }), { ...QUIET, signIns: { antigravity: 'signed-out' } })).toEqual({ id: 'antigravity', status: 'leftover', action: 'remove', isBusy: false });
+    expect(agentAppView(antigravity({ entry: 'stale' }), QUIET)).toEqual({ id: 'antigravity', status: 'leftover', action: 'remove', isBusy: false });
+    expect(agentAppView(antigravity({ entry: 'current' }), { ...QUIET, failures: { antigravity: 'unreadable' } })).toMatchObject({ action: 'remove' });
+    expect(agentAppView(antigravity({ entry: 'current' }), { ...QUIET, failures: { antigravity: 'unreadable' } }).secondary).toBeUndefined();
+  });
+
+  test('signed in, it still lets the agents step continue while hosted MCP is on', () => {
+    const facts = { rows: [antigravity({ entry: 'current' })], signIns: { antigravity: 'signed-in' as const }, connectedHere: [], arrived: [], hasAnyCalled: false };
+    expect(hasAgentApp({ ...facts, isCloudOn: true })).toBe(true);
+    expect(hasAgentApp({ ...facts, isCloudOn: false })).toBe(false);
+  });
 });
 
 describe('"Ask your agent" in place of the first project', () => {
@@ -115,9 +139,9 @@ describe('"Ask your agent" in place of the first project', () => {
 });
 
 test('an app set up but not installed unlocks neither Continue nor "Ask your agent"', () => {
-  const later = [row({ id: 'antigravity', entry: 'current', isInstalled: false })];
-  expect(connectedAgentApps({ isCloudOn: true, rows: later, signIns: SIGNED_IN, connectedHere: ['antigravity'] })).toEqual([]);
-  expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, rows: later, signIns: SIGNED_IN, connectedHere: ['antigravity'], arrived: [], hasAnyCalled: false })).toBe(false);
+  const later = [row({ id: 'claude-desktop', entry: 'current', isInstalled: false })];
+  expect(connectedAgentApps({ isCloudOn: true, rows: later, signIns: SIGNED_IN, connectedHere: ['claude-desktop'] })).toEqual([]);
+  expect(showsAskYourAgent({ isCloudOn: true, isOn: true, hasSubscription: false, rows: later, signIns: SIGNED_IN, connectedHere: ['claude-desktop'], arrived: [], hasAnyCalled: false })).toBe(false);
 });
 
 describe('the rows the dialog shows', () => {
@@ -172,7 +196,7 @@ describe('the rows the dialog shows', () => {
   test('coming back to Onlook asks only the apps set up and not signed in, and never Claude chat', async () => {
     const asked: string[] = [];
     installBridge({ telemetryEvent: () => {}, agentAppsCheck: async (id) => { asked.push(id); return 'signed-out'; } });
-    const rows = [row({ entry: 'current' }), row({ id: 'codex', entry: 'current' }), row({ id: 'claude-desktop', entry: 'current' }), row({ id: 'antigravity' })];
+    const rows = [row({ entry: 'current' }), row({ id: 'codex', entry: 'current' }), row({ id: 'claude-desktop', entry: 'current' })];
     useAgentAppsStore.setState({ isPrimed: true, rows, signIns: { 'claude-code': 'signed-in' } });
     await refreshOnReturn(1_000_000);
     expect(asked).toEqual(['codex']);
@@ -180,19 +204,19 @@ describe('the rows the dialog shows', () => {
 
   test('coming back to Onlook while a setup surface shows an app not installed reads the list again, so an app installed meanwhile offers Connect', async () => {
     let installed = false;
-    installBridge({ telemetryEvent: () => {}, agentAppsCheck: async () => 'unknown', agentAppsList: async () => ({ rows: [row({ id: 'antigravity', isInstalled: installed, ...(installed ? {} : { blocker: 'not-installed' as const }) })], connectionFile: 'mcp.json' }) });
-    useAgentAppsStore.setState({ isPrimed: true, entryPoint: 'settings', rows: [row({ id: 'antigravity', isInstalled: false, blocker: 'not-installed' })], signIns: {} });
+    installBridge({ telemetryEvent: () => {}, agentAppsCheck: async () => 'unknown', agentAppsList: async () => ({ rows: [row({ id: 'codex', isInstalled: installed, ...(installed ? {} : { blocker: 'not-installed' as const }) })], connectionFile: 'mcp.json' }) });
+    useAgentAppsStore.setState({ isPrimed: true, entryPoint: 'settings', rows: [row({ id: 'codex', isInstalled: false, blocker: 'not-installed' })], signIns: {} });
     installed = true;
     await refreshOnReturn(1_500_000);
-    const [antigravity] = useAgentAppsStore.getState().rows;
-    expect(agentAppView(antigravity!, QUIET)).toMatchObject({ status: 'installed', action: 'connect' });
+    const [codex] = useAgentAppsStore.getState().rows;
+    expect(agentAppView(codex!, QUIET)).toMatchObject({ status: 'installed', action: 'connect' });
     useAgentAppsStore.setState({ entryPoint: null, rows: [] });
   });
 
   test('reading the list again on return asks only the apps set up and not signed in, as any return does', async () => {
     const asked: string[] = [];
     let lists = 0;
-    const listed = [row({ entry: 'current' }), row({ id: 'codex', entry: 'current' }), row({ id: 'claude-desktop', entry: 'current' }), row({ id: 'antigravity', isInstalled: false, blocker: 'not-installed' })];
+    const listed = [row({ entry: 'current', isInstalled: false, blocker: 'not-installed' }), row({ id: 'codex', entry: 'current' }), row({ id: 'claude-desktop', entry: 'current' })];
     installBridge({ telemetryEvent: () => {}, agentAppsCheck: async (id) => { asked.push(id); return 'signed-out'; }, agentAppsList: async () => { lists += 1; return { rows: listed, connectionFile: 'mcp.json' }; } });
     useAgentAppsStore.setState({ isPrimed: true, entryPoint: 'settings', rows: listed, signIns: { 'claude-code': 'signed-in', 'claude-desktop': 'signed-in' } });
     await refreshOnReturn(1_600_000);
@@ -325,8 +349,8 @@ describe('the rows the dialog shows', () => {
   });
 
   test('a list read before a connect settled does not put the old row back', async () => {
-    const before = row({ id: 'antigravity' });
-    const after = row({ id: 'antigravity', entry: 'current' });
+    const before = row({ id: 'codex' });
+    const after = row({ id: 'codex', entry: 'current' });
     let answerList: (snapshot: AgentAppsSnapshot) => void = () => undefined;
     installBridge({
       telemetryEvent: () => {},
@@ -335,7 +359,7 @@ describe('the rows the dialog shows', () => {
     });
     useAgentAppsStore.setState({ rows: [before] });
     const listed = refreshAgentApps();
-    await connectAgentApp('antigravity');
+    await connectAgentApp('codex');
     answerList({ rows: [before], connectionFile: 'mcp.json' });
     await listed;
     expect(useAgentAppsStore.getState().rows).toEqual([after]);
@@ -366,17 +390,17 @@ describe('the Projects screen card', () => {
 
   test('connecting an app, from onboarding or anywhere, resolves the card; a refused connect leaves it', async () => {
     let resolves = 0;
-    let answer: AgentAppResult = { ok: false, failure: 'unreadable', row: row({ id: 'antigravity', entry: 'unreadable' }) };
+    let answer: AgentAppResult = { ok: false, failure: 'unreadable', row: row({ id: 'codex', entry: 'unreadable' }) };
     installBridge({
       telemetryEvent: () => {},
       agentAppsConnect: async () => answer,
       settingsResolveAgentSetupCard: async (): Promise<SettingsState> => { resolves += 1; return { agentSetupCardResolved: true }; },
     });
     useAgentAppsStore.setState({ entryPoint: 'onboarding' });
-    await connectAgentApp('antigravity');
+    await connectAgentApp('codex');
     expect(resolves).toBe(0);
-    answer = { ok: true, row: row({ id: 'antigravity', entry: 'current' }) };
-    await connectAgentApp('antigravity');
+    answer = { ok: true, row: row({ id: 'codex', entry: 'current' }) };
+    await connectAgentApp('codex');
     expect(resolves).toBe(1);
     expect(useSettingsStore.getState().agentSetupCardResolved).toBe(true);
   });

@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
-import type { AgentAccessGrant, AgentAccessKind, AgentAppId, AgentAppRow, AgentSignIn, OutsideAgentSetupEntryPoint } from '@studio/events';
+import type { AgentAccessGrant, AgentAccessKind, AgentAppConnectPlan, AgentAppId, AgentAppRow, AgentSignIn, OutsideAgentSetupEntryPoint } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
-import type { AgentAppPromptRowProps, AgentAppRowProps } from '@studio/onboarding-ui';
-import { AiProvidersIcon, AntigravityMarkIcon, CircleCheckIcon, ClaudeMarkIcon, CopyIcon, OpenAiMarkIcon, OpenExternalIcon, OtherAgentAppsIcon } from '../icons/glyphs.js';
+import type { AgentAppActionHover, AgentAppGroupLink, AgentAppPromptRowProps, AgentAppRowProps } from '@studio/onboarding-ui';
+import { AiProvidersIcon, AntigravityMarkIcon, CircleCheckIcon, ClaudeCodeMarkIcon, ClaudeMarkIcon, CopyIcon, OpenAiCodexMarkIcon, OpenAiMarkIcon, OpenExternalIcon, OtherAgentAppsIcon } from '../icons/glyphs.js';
 import { openAccountLink } from '../agents/accountLinks.js';
 import { useFlag } from '../flags/store.js';
 import {
@@ -21,16 +21,18 @@ import {
   subscribeToAgentApps,
   useAgentAppsStore,
   type AgentAppAction,
+  type AgentAppPlace,
   type AgentAppStatus,
   type AgentAppView,
   type AgentAppsState,
   isLocalApp,
+  placeOf,
 } from './agentApps.js';
 import { agentAppOf, lastUsedText, useAgentAccessStore, watchAgentAccess } from './agentAccess.js';
 
 const MARK: Record<AgentAppId, IconType> = {
-  'claude-code': ClaudeMarkIcon,
-  codex: OpenAiMarkIcon,
+  'claude-code': ClaudeCodeMarkIcon,
+  codex: OpenAiCodexMarkIcon,
   'claude-desktop': ClaudeMarkIcon,
   antigravity: AntigravityMarkIcon,
 };
@@ -61,9 +63,8 @@ const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'no-server' | 'signed
   taken: 'onboarding.agentApps.status.taken',
 };
 
-/** A row set up but not signed in gives its app's own way to sign in: /mcp in Claude Code, Authenticate in Antigravity, the browser for the rest. */
+/** A row set up but not signed in gives its app's own way to sign in: /mcp in Claude Code, the browser for the rest. */
 function signInLine(row: Pick<AgentAppRow, 'id'>, status: 'signed-out' | 'signing-in' | 'sign-in-failed'): StringKey {
-  if (row.id === 'antigravity') return 'onboarding.agentApps.status.signedOut.antigravity';
   const isClaudeCode = row.id === 'claude-code';
   switch (status) {
     case 'signed-out':
@@ -75,19 +76,13 @@ function signInLine(row: Pick<AgentAppRow, 'id'>, status: 'signed-out' | 'signin
   }
 }
 
-/** Before its button is pressed, a row says what the button will do. */
-function idleLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>): StringKey {
-  switch (row.id) {
-    case 'claude-desktop':
-      return 'onboarding.agentApps.idle.claude-desktop';
-    case 'antigravity':
-      return 'onboarding.agentApps.idle.antigravity';
-    case 'claude-code':
-      return row.canSignIn === false ? 'onboarding.agentApps.idle.claude-code' : 'onboarding.agentApps.idle.signsIn';
-    case 'codex':
-      return 'onboarding.agentApps.idle.signsIn';
-  }
-}
+/** Before its button is pressed, a row says what the button will do; a row Onlook can't connect never reads idle. */
+const IDLE: Record<AgentAppId, StringKey> = {
+  'claude-code': 'onboarding.agentApps.idle.claude-code',
+  codex: 'onboarding.agentApps.idle.codex',
+  'claude-desktop': 'onboarding.agentApps.idle.claude-desktop',
+  antigravity: 'onboarding.agentApps.status.leftover',
+};
 
 const ACTION: Record<AgentAppAction, StringKey> = {
   connect: 'onboarding.agentApps.connect',
@@ -192,12 +187,28 @@ function statusLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppVi
   if (view.status === 'no-server') return view.action === 'remove' ? t('onboarding.tile.outdated') : '';
   if (view.isCopied === true) return t('onboarding.agentApps.status.copied', { app: agentAppName(row.id) });
   const { status } = view;
-  const line = status === 'installed' ? idleLine(row) : status === 'signed-out' || status === 'signing-in' || status === 'sign-in-failed' ? signInLine(row, status) : STATUS[status];
+  const line = status === 'installed' ? IDLE[row.id] : status === 'signed-out' || status === 'signing-in' || status === 'sign-in-failed' ? signInLine(row, status) : STATUS[status];
   return t(line, { app: agentAppName(row.id) });
 }
 
-export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppView, pressed?: 'secondary'): AgentAppRowProps {
+const AFTER: Record<NonNullable<AgentAppConnectPlan['after']>, StringKey> = {
+  'signs-in': 'onboarding.agentApps.does.signsIn',
+  'opens-browser': 'onboarding.agentApps.does.opensBrowser',
+};
+
+/** Connect's command, the file it changes besides and what follows, word for word from main's own plan. */
+function connectHover(id: AgentAppId, plan: AgentAppConnectPlan): AgentAppActionHover {
+  return {
+    label: t('onboarding.agentApps.does.runs'),
+    ...(plan.command === undefined ? {} : { command: plan.command }),
+    notes: plan.files.map((file) => ({ template: t('onboarding.agentApps.does.alsoChanges'), file })),
+    ...(plan.after === undefined ? {} : { after: t(AFTER[plan.after], { app: agentAppName(id) }) }),
+  };
+}
+
+export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn' | 'connects'>, view: AgentAppView, pressed?: 'secondary'): AgentAppRowProps {
   const { action, secondary } = view;
+  const hover = action === 'connect' && row.connects?.command !== undefined ? connectHover(row.id, row.connects) : undefined;
   const isConnected = view.status === 'connected' || view.status === 'working';
   const running = pressed === 'secondary' && secondary !== undefined ? secondary : action;
   const busy = view.isBusy && running !== undefined ? busyLine(view.id, running) : undefined;
@@ -212,12 +223,12 @@ export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, vie
     isWaiting: view.status === 'signing-in',
     isBusy: view.isBusy,
     ...(view.isBusy && pressed !== undefined && secondary !== undefined ? { busyAction: pressed } : {}),
-    ...(action === undefined ? {} : { action: { label: actionLabel(view.id, action), ...(action === 'get' || action === 'help' ? { icon: <OpenExternalIcon /> } : {}), onPress: () => runAgentAppAction(view.id, action) } }),
+    ...(action === undefined ? {} : { action: { label: actionLabel(view.id, action), ...(action === 'get' || action === 'help' ? { icon: <OpenExternalIcon /> } : {}), ...(hover === undefined ? {} : { hover }), onPress: () => runAgentAppAction(view.id, action) } }),
     ...(secondary === undefined ? {} : { secondaryAction: { label: actionLabel(view.id, secondary), onPress: () => runAgentAppAction(view.id, secondary, 'secondary') } }),
   };
 }
 
-const LIST_ORDER: readonly AgentAppId[] = ['claude-desktop', 'codex', 'claude-code', 'antigravity'];
+const LIST_ORDER: readonly AgentAppId[] = ['claude-code', 'codex', 'claude-desktop', 'antigravity'];
 
 type RowFacts = Parameters<typeof agentAppView>[1];
 
@@ -227,10 +238,11 @@ type RowFacts = Parameters<typeof agentAppView>[1];
  */
 const quietWithoutServer = ({ action: _get, ...props }: AgentAppRowProps): AgentAppRowProps => ({ ...props, status: '' });
 
-export function agentAppList(rows: readonly AgentAppRow[], facts: RowFacts & { pressed?: AgentAppsState['pressed']; localUrl?: string | undefined; isCloudOn?: boolean }): AgentAppRowProps[] {
+export function agentAppList(rows: readonly AgentAppRow[], facts: RowFacts & { pressed?: AgentAppsState['pressed']; localUrl?: string | undefined; isCloudOn?: boolean; place?: AgentAppPlace }): AgentAppRowProps[] {
   const shown = shownAgentApps(rows, facts.isCloudOn === true);
   const serverMissing = 'localUrl' in facts && isServerMissing(shown, { ...facts, localUrl: facts.localUrl });
-  return [...shown]
+  return shown
+    .filter((row) => facts.place === undefined || placeOf(row.id) === facts.place)
     .sort((a, b) => LIST_ORDER.indexOf(a.id) - LIST_ORDER.indexOf(b.id))
     .map((row) => {
       const view = agentAppView(row, facts);
@@ -249,7 +261,7 @@ export function useServerMissing(): boolean {
   return useAgentAppsStore((state) => isServerMissing(state.rows, state));
 }
 
-export function useAgentAppRows(): AgentAppRowProps[] {
+export function useAgentAppRows(place: AgentAppPlace): AgentAppRowProps[] {
   const rows = useAgentAppsStore((state) => state.rows);
   const busy = useAgentAppsStore((state) => state.busy);
   const connecting = useAgentAppsStore((state) => state.connecting);
@@ -263,7 +275,19 @@ export function useAgentAppRows(): AgentAppRowProps[] {
   const localUrl = useAgentAppsStore((state) => state.localUrl);
   const copied = useAgentAppsStore((state) => state.copied);
   const isCloudOn = useFlag('cloudMcp');
-  return agentAppList(rows, { busy, connecting, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, localUrl, copied, isCloudOn });
+  return agentAppList(rows, { busy, connecting, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, localUrl, copied, isCloudOn, place });
+}
+
+/** The local section's link to the setup docs. */
+export function setupGuideLink(): AgentAppGroupLink {
+  return {
+    label: t('onboarding.agentApps.setupGuide'),
+    icon: <OpenExternalIcon />,
+    onPress: () => {
+      reportSetupStep('help_opened');
+      openAccountLink(AGENT_APPS_HELP);
+    },
+  };
 }
 
 /** Approvals no row accounts for: Claude Code's and Codex's belong to their rows once those are set up here. */
@@ -297,7 +321,7 @@ export function otherAgentGrants(grants: readonly AgentAccessGrant[], rows: read
   });
 }
 
-const KIND_MARK: Partial<Record<AgentAccessKind, IconType>> = { 'claude-code': ClaudeMarkIcon, codex: OpenAiMarkIcon, chatgpt: OpenAiMarkIcon, antigravity: AntigravityMarkIcon };
+const KIND_MARK: Partial<Record<AgentAccessKind, IconType>> = { 'claude-code': ClaudeCodeMarkIcon, codex: OpenAiCodexMarkIcon, chatgpt: OpenAiMarkIcon, antigravity: AntigravityMarkIcon };
 
 export function useOtherAgentRows(): AgentAppRowProps[] {
   const phase = useAgentAccessStore((state) => state.phase);
@@ -330,7 +354,7 @@ export function useOtherAgentRows(): AgentAppRowProps[] {
 
 /** The plain local address, which the person approves in Onlook; an app that can't sign in or only starts a command reads the connection file instead. */
 export function otherAgentsPrompt(where: { localUrl: string; connectionFile: string | undefined }): string {
-  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json' });
+  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json', guide: AGENT_APPS_HELP });
 }
 
 export const COPIED_FOR_MS = 2_000;
