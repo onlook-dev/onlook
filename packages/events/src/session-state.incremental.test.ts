@@ -158,3 +158,17 @@ it('preserves transcript arrays and placement when only session metadata changes
   beforeRows.append(events.slice(0, 3));
   expect(settings.items).toEqual([]);
 });
+
+it('publishes a successful tool-only turn without invalidating transcript placement', () => {
+  const projection = createSessionProjection();
+  const base = { sessionId: 'session', ts: 1000 };
+  const before = projection.append([
+    { ...base, seq: 1, eventId: 'start-turn', type: 'turn.started', turnId: 'turn' },
+    { ...base, seq: 2, eventId: 'start-tool', type: 'tool.start', toolCallId: 'command', name: 'Bash', kind: 'other', title: 'Run command', status: 'in_progress' },
+    { ...base, seq: 3, eventId: 'end-tool', type: 'tool.end', toolCallId: 'command', status: 'failed', result: 'Failed' },
+  ]);
+  const after = projection.append([{ ...base, seq: 4, eventId: 'end-turn', type: 'turn.ended', turnId: 'turn', stopReason: 'completed' }]);
+  expect(before.items[0]).not.toHaveProperty('turnSucceeded');
+  expect(after.items[0]).toMatchObject({ kind: 'tools', turnSucceeded: true });
+  expect(transcriptStructureOf(after.items)).toBe(transcriptStructureOf(before.items));
+});

@@ -60,6 +60,7 @@ const ROW_RULES = `
   text-overflow: ellipsis;
 }
 .${ROW_CLASS} *:has(> [${SENTENCE_ATTR}]) { min-width: 0; overflow: hidden; }
+.${ROW_CLASS}[data-wrap-sentence] [${SENTENCE_ATTR}] { white-space: normal; overflow-wrap: anywhere; }
 
 /* A sentence whose words follow its target (Japanese puts the verb last) shortens the target, so the verb stays on screen. */
 .${ROW_CLASS} .${SENTENCE_CLIP_CLASS}[${KEEPS_TAIL_ATTR}] { display: flex; }
