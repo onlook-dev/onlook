@@ -18,7 +18,6 @@ import {
   type PermissionOption,
   type Question,
   type QuestionOption,
-  type RateLimitWindow,
   type SessionErrorCode,
   type ToolKind,
   type TurnTokens,
@@ -450,33 +449,6 @@ function forgetCredentialVerdict(log: EventLog): void {
 }
 
 /**
- * codex documents its `resetsAt` as epoch seconds and Claude leaves its unit unstated, so a
- * millisecond-scale value is normalised rather than pinned to a guess (ONL-2197).
- */
-function resetInstant(value: unknown): number | undefined {
-  const at = num(value);
-  if (at === undefined) return undefined;
-  return at >= 1e11 ? Math.floor(at / 1_000) : at;
-}
-
-/** Every figure optional: an absent count is absent, never zero (ONL-2197). */
-export function rateLimitWindow(info: Record<string, unknown>): RateLimitWindow | undefined {
-  const kind = str(info['rateLimitType']);
-  if (kind === undefined) return undefined;
-  const status = str(info['status']);
-  const usedPercent = num(info['utilization']);
-  const resetsAt = resetInstant(info['resetsAt']);
-  return {
-    kind,
-    ...(usedPercent === undefined ? {} : { usedPercent }),
-    ...(resetsAt === undefined ? {} : { resetsAt }),
-    ...(status === 'allowed' || status === 'allowed_warning' || status === 'rejected'
-      ? { status }
-      : {}),
-  };
-}
-
-/**
  * The turn's own model, not the first key: a turn that ran a subagent has two `modelUsage`
  * entries and insertion order is not the main model, so an unresolvable pair reports no
  * window rather than another model's (ONL-2197).
@@ -582,13 +554,8 @@ export function handleSdkMessage(
   opts: HandleOptions = {},
 ): void {
   switch (msg.type) {
-    // Account-scoped: it arrives between turns as well as inside one (ONL-2197).
-    case 'rate_limit_event': {
-      const window = rateLimitWindow(obj(msg.rate_limit_info) ?? {});
-      if (window !== undefined) log.push({ type: 'usage.limits', windows: [window], raw: msg });
+    case 'rate_limit_event':
       return;
-    }
-
     case 'system': {
       if (msg.subtype === 'init') {
         if (Array.isArray(msg.mcp_servers)) {

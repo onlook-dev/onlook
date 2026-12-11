@@ -151,6 +151,24 @@ describe('the archive round-trip', () => {
     expect(readArchivedChats(a, 'appserver').map((chat) => chat.sessionId)).toEqual(['codex-1']);
     expect(readArchivedChats(b, 'claude')).toEqual([]);
   });
+
+  it('strips Codex quota both from legacy archives and on new archive writes', () => {
+    const base = { sessionId: 's1', ts: 2 };
+    const events: StudioEvent[] = [
+      row(1),
+      { ...base, type: 'usage.account', account: 'old-token', seq: 2, eventId: 'e2' },
+      { ...base, type: 'usage.limits', windows: [{ kind: 'primary', usedPercent: 96 }], availability: 'available', seq: 3, eventId: 'e3' },
+    ];
+    plant({ byWorkspace: { [harnessKey(a, 'appserver')]: [{ sessionId: 's1', events, archivedAt: 'x' }] } });
+    expect(readArchivedChats(a, 'appserver')[0]?.events).toEqual([row(1)]);
+
+    archiveChat(a, 'appserver', { sessionId: 's2', events });
+    const written = readFileSync(join(stateRoot, 'chat-history.json'), 'utf8');
+    expect(written).not.toContain('usage.account');
+    expect(written).not.toContain('usage.limits');
+    resetChatHistoryCache();
+    expect(readArchivedChats(a, 'appserver').map((chat) => chat.events)).toEqual([[row(1)], [row(1)]]);
+  });
 });
 
 describe('reading a shape we did not write', () => {

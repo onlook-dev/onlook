@@ -15,29 +15,35 @@ const WINDOW_LABELS: Readonly<Record<string, StringKey>> = {
   seven_day: 'chat.usage.limit.weekly',
   seven_day_opus: 'chat.usage.limit.opus',
   seven_day_sonnet: 'chat.usage.limit.sonnet',
+  seven_day_oauth_apps: 'chat.usage.limit.apps',
   seven_day_overage_included: 'chat.usage.limit.included',
   overage: 'chat.usage.limit.overage',
 };
 
-function windowLabel(window: RateLimitWindow): string {
+function windowLabelKey(window: RateLimitWindow): StringKey | undefined {
   const key = WINDOW_LABELS[window.kind];
-  if (key) return t(key);
-  if (window.windowDurationMins === 300) return t('chat.usage.limit.session');
-  if (window.windowDurationMins === 10080) return t('chat.usage.limit.weekly');
-  return window.label ?? window.kind;
+  if (key) return key;
+  if (window.windowDurationMins === 300) return 'chat.usage.limit.session';
+  if (window.windowDurationMins === 10080) return 'chat.usage.limit.weekly';
+  return undefined;
+}
+
+function windowPriority(key: StringKey | undefined): number {
+  return key === 'chat.usage.limit.session' ? 0 : key === 'chat.usage.limit.weekly' ? 1 : 2;
 }
 
 export function planLimits(windows: readonly RateLimitWindow[], now = Date.now(), locale?: string) {
-  return windows.flatMap((window) => {
-    if (window.resetsAt !== undefined && window.resetsAt * 1000 <= now) return [];
-    return [{
-    id: window.kind,
-    label: windowLabel(window),
-    resetLabel: window.resetsAt === undefined ? '' : t('chat.usage.limit.reset', { when: formatReset(window.resetsAt * 1000, now, locale) }),
-    percentLabel: window.usedPercent === undefined ? '' : `${Math.round(window.usedPercent)}%`,
-    ...(window.usedPercent === undefined ? {} : { percent: window.usedPercent }),
-    }];
-  });
+  return windows
+    .filter((window) => window.resetsAt === undefined || window.resetsAt * 1000 > now)
+    .map((window) => ({ window, key: windowLabelKey(window) }))
+    .sort((left, right) => windowPriority(left.key) - windowPriority(right.key))
+    .map(({ window, key }) => ({
+      id: window.kind,
+      label: key ? t(key) : window.label ?? window.kind,
+      resetLabel: window.resetsAt === undefined ? '' : t('chat.usage.limit.reset', { when: formatReset(window.resetsAt * 1000, now, locale) }),
+      percentLabel: window.usedPercent === undefined ? '' : `${Math.round(window.usedPercent)}%`,
+      ...(window.usedPercent === undefined ? {} : { percent: window.usedPercent }),
+    }));
 }
 
 export function nextLimitReset(windows: readonly RateLimitWindow[], now = Date.now()): number | undefined {

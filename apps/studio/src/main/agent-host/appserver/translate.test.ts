@@ -34,7 +34,7 @@ function drive(
     },
     ...(presentation === undefined ? {} : { presentation }),
   });
-  const account = {};
+  const account = { phase: 'current', owner: { token: 'test-account', workspaceId: undefined }, rateLimits: {} } as const;
   let state = createAppServerTurnState();
   for (const frame of frames) {
     // `NEW_TURN` is what `run()` does on every prompt: a fresh turn state, the same account state.
@@ -484,6 +484,8 @@ describe("the codex rate limit the translate used to drop (ONL-2197)", () => {
     expect(limits).toHaveLength(1);
     const [event] = limits;
     if (event?.type !== 'usage.limits') throw new Error('shape');
+    expect(event.availability).toBe('available');
+    expect(event.account).toBe('test-account');
     expect(event.windows).toEqual([
       { kind: 'primary', usedPercent: 41, resetsAt: 1_790_000_000, windowDurationMins: 300 },
       { kind: 'secondary', usedPercent: 7 },
@@ -501,6 +503,7 @@ describe("the codex rate limit the translate used to drop (ONL-2197)", () => {
 
     const last = events.filter((event) => event.type === 'usage.limits').at(-1);
     if (last?.type !== 'usage.limits') throw new Error('shape');
+    expect(last.availability).toBe('available');
     expect(last.windows).toEqual([
       { kind: 'primary', usedPercent: 55 },
       { kind: 'secondary', usedPercent: 7 },
@@ -733,7 +736,6 @@ describe('a codex failure reports a codex reason (ONL-2463)', () => {
     let code: string | undefined;
     let status: number | null | undefined;
     const opts = {
-      account: {},
       onError: (c: string, s: number | null) => {
         code = c;
         status = s;
@@ -754,7 +756,7 @@ describe('a codex failure reports a codex reason (ONL-2463)', () => {
     const log = new EventLog({ sessionId: 'test', cwd: '/tmp/test', emit: (e) => events.push(e) });
     const state = createAppServerTurnState();
     const codes: string[] = [];
-    const opts = { account: {}, onError: (code: string) => codes.push(code) };
+    const opts = { onError: (code: string) => codes.push(code) };
     handleAppServerFrame(log, turnStarted, state, opts);
     handleAppServerFrame(log, { method: 'turn/completed', params: { turn: { id: 't1', status: 'failed' } } }, state, opts);
     expect(events.filter((event) => event.type === 'session.error').map((event) => event.type === 'session.error' && event.code)).toEqual(['unknown']);
@@ -808,7 +810,10 @@ describe('a codex failure reports a codex reason (ONL-2463)', () => {
       { method: 'account/rateLimits/updated', params: { rateLimits: { secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt } } } },
       turnCompleted({ status: 'failed', error: { message: 'Limit reached', codexErrorInfo: 'usageLimitExceeded' } }),
     ]);
-    const state = foldSessionState(events);
+    const state = foldSessionState([
+      { type: 'usage.account', account: 'test-account', sessionId: 'test', eventId: 'e0', seq: 0, ts: 0 },
+      ...events,
+    ]);
     const row = state.items.find((item) => item.kind === 'error');
     expect(row?.kind === 'error' ? row.limit : undefined).toEqual({ window: 'weekly', resetsAt });
     expect(state.limits?.[0]?.usedPercent).toBe(100);
