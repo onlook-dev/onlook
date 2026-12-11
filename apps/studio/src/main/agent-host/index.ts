@@ -104,7 +104,7 @@ import { previousChatInstruction } from '../../instructions/handoff.js';
 import { dismissedQuestionsContext } from '../../instructions/dismissed-questions.js';
 import { starterBriefingFor } from '../starter/adapter.js';
 import { starterHost } from '../starter/index.js';
-import { resolveReportedFolder } from '../server/owner.js';
+import { reportRunningServer } from '../server/report-running.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
 import { observeTabClosed } from '../tabs/closed.js';
 import { observeSessionResumable } from '../tabs/resumable.js';
@@ -114,7 +114,6 @@ import { registerView, views } from '../tabs/views.js';
 import type { HeldPromptOutcome } from '../telemetry/events.js';
 import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryProperties, recordAgentCost } from '../telemetry/index.js';
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
-import { rememberReportedApp } from '../workspace/detect.js';
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
@@ -1555,21 +1554,9 @@ export class AgentHost {
       }),
       onServerRunning: async (port, reportedCwd) => {
         if (own.current !== undefined && this.sessions.get(cwd) !== own.current) return;
-        const folder = resolveReportedFolder(cwd, reportedCwd);
-        // Read BEFORE the report: the report is the thing that retires it.
-        const starterPortAtReport = starterHost()?.portFor(cwd);
-        const reported = serverHost()?.report(cwd, folder, port, workspaceTelemetryProperties(workspace.repoIdentity));
-        void rememberReportedApp({ worktree: cwd, repoIdentity: workspace.repoIdentity, folder, port }).catch(
-          (err: unknown) => {
-            logger.warn('app choice not remembered', { error: err });
-          },
-        );
+        const { seated, starterPortAtReport } = reportRunningServer(cwd, workspace.repoIdentity, port, reportedCwd);
         // After the report has seated the server: the machine's next move is `awaitRunning`.
-        const frame = await (reported ?? Promise.resolve())
-          .catch((err: unknown) => {
-            logger.error('server_running report failed', { error: err });
-          })
-          .then(() => noteSetupReport(cwd, port ?? DEFAULT_DEV_PORT));
+        const frame = await seated.then(() => noteSetupReport(cwd, port ?? DEFAULT_DEV_PORT));
         return starterPortAtReport === undefined || starterPortAtReport === port
           ? { frame }
           : { retiringStarterPort: starterPortAtReport, frame };

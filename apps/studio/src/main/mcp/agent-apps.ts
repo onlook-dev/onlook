@@ -23,16 +23,29 @@ interface SignInRun {
   exited: Promise<number>;
 }
 
+export type LocalAppId = Extract<AgentAppId, 'claude-code' | 'codex'>;
+
+/** What Onlook's own local server knows about the apps it signed in. */
+export interface LocalSignIns {
+  isApproved: (id: LocalAppId) => boolean;
+  revoke: (id: LocalAppId) => void;
+  expectConnect: (id: LocalAppId) => void;
+}
+
 export interface AgentAppHost {
   places: AgentAppPlaces;
   /** Undefined while hosted MCP is off. */
   hostedUrl: string | undefined;
+  /** The local server's address with no token in it; undefined while it isn't listening. */
+  localUrl: string | undefined;
+  signIns: LocalSignIns;
+  /** Whether Onlook can run an app's sign-in in a terminal of its own and answer it there. */
   hasTerminal: boolean;
   find: (bin: 'claude' | 'codex' | 'agy') => string | undefined;
   hasApp: (bundle: 'Antigravity.app') => boolean;
   run: (bin: 'claude' | 'codex', args: readonly string[]) => Promise<{ code: number; out: string }>;
-  /** One per app: a new one ends the last. */
-  startSignIn: (id: AgentAppId, bin: 'claude' | 'codex', args: readonly string[], options: { terminal: boolean }) => SignInRun;
+  /** One per app: a new one ends the last. `answers`: Onlook answers the sign-in the CLI prints, so no browser opens. */
+  startSignIn: (id: AgentAppId, bin: 'claude' | 'codex', args: readonly string[], options: { answers: boolean }) => SignInRun;
   stopSignIn: (id: AgentAppId) => void;
   isSigningIn: (id: AgentAppId) => boolean;
   open: (url: string) => Promise<boolean>;
@@ -60,7 +73,15 @@ export function claudeConnectorLink(hostedUrl: string): string {
   return `${CLAUDE_CONNECTORS}?modal=add-custom-connector&connectorName=${encodeURIComponent(CONNECTOR_NAME)}&connectorUrl=${encodeURIComponent(hostedUrl)}`;
 }
 
-const LOCAL_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}\/mcp\/[A-Za-z0-9_-]+$/;
+const LOCAL_URL = /^http:\/\/(?:127\.0\.0\.1|localhost):\d{1,5}\/mcp(?:\/[A-Za-z0-9_-]+)?$/;
+export const HOSTED_ORIGIN = 'https://mcp.onlook.com';
+
+const isLocalApp = (id: AgentAppId): id is LocalAppId => id === 'claude-code' || id === 'codex';
+
+/** Claude Code and Codex reach the local server; Claude chat and Antigravity only the hosted one. */
+function targetOf(host: Pick<AgentAppHost, 'hostedUrl' | 'localUrl'>, id: AgentAppId): string | undefined {
+  return isLocalApp(id) ? host.localUrl : host.hostedUrl;
+}
 
 interface EntryFields {
   url?: unknown;
@@ -76,8 +97,12 @@ function isOnOrigin(url: string, of: string | undefined): boolean {
   }
 }
 
-function judge(fields: EntryFields, hostedUrl: string | undefined): AgentAppEntry {
-  if (typeof fields.url === 'string') return fields.url === hostedUrl ? 'current' : LOCAL_URL.test(fields.url) || isOnOrigin(fields.url, hostedUrl) ? 'stale' : 'foreign';
+/** Any address Onlook ever wrote, local or hosted, other than `target` is an older setup of Onlook's. */
+function judge(fields: EntryFields, target: string | undefined, hostedUrl: string | undefined): AgentAppEntry {
+  if (typeof fields.url === 'string') {
+    if (fields.url === target) return 'current';
+    return LOCAL_URL.test(fields.url) || isOnOrigin(fields.url, hostedUrl) || isOnOrigin(fields.url, HOSTED_ORIGIN) ? 'stale' : 'foreign';
+  }
   const last = Array.isArray(fields.args) ? fields.args.at(-1) : undefined;
   return typeof last === 'string' && basename(last) === BRIDGE_FILE ? 'stale' : 'foreign';
 }
@@ -92,14 +117,14 @@ interface JsonRead {
   value?: unknown;
 }
 
-function readEntry(path: string, hostedUrl: string | undefined): JsonRead {
+function readEntry(path: string, target: string | undefined, hostedUrl: string | undefined): JsonRead {
   const read = readJsonObject(path);
   if (!read.ok) return { entry: 'unreadable' };
   const root = read.value ?? {};
   const servers = root['mcpServers'];
   const value = isJsonObject(servers) ? servers[SERVER_NAME] : undefined;
   if (value === undefined) return { entry: 'none', root };
-  return { entry: isJsonObject(value) ? judge(jsonFields(value), hostedUrl) : 'foreign', root, value };
+  return { entry: isJsonObject(value) ? judge(jsonFields(value), target, hostedUrl) : 'foreign', root, value };
 }
 
 interface CodexTable {
@@ -144,12 +169,12 @@ function tomlStrings(raw: string | undefined): unknown {
   }
 }
 
-function codexEntry(text: string, hostedUrl: string | undefined): AgentAppEntry {
+function codexEntry(text: string, target: string | undefined, hostedUrl: string | undefined): AgentAppEntry {
   const table = codexTable(text);
   if (table === undefined) return 'none';
   const body = table.lines.slice(table.start + 1, table.end);
   const url = tomlString(tomlValue(body, 'url'));
-  return judge(url !== undefined ? { url } : { args: tomlStrings(tomlValue(body, 'args')) }, hostedUrl);
+  return judge(url !== undefined ? { url } : { args: tomlStrings(tomlValue(body, 'args')) }, target, hostedUrl);
 }
 
 function codexBlock(text: string): string | undefined {
@@ -270,22 +295,22 @@ function claudeConnectorEntry(host: AgentAppHost): AgentAppEntry | undefined {
 }
 
 function desktopBridgeEntry(host: AgentAppHost): AgentAppEntry {
-  return readEntry(agentAppPaths(host.places).desktopConfig, host.hostedUrl).entry === 'stale' ? 'stale' : 'none';
+  return readEntry(agentAppPaths(host.places).desktopConfig, host.hostedUrl, host.hostedUrl).entry === 'stale' ? 'stale' : 'none';
 }
 
 function entryFor(host: AgentAppHost, id: AgentAppId): AgentAppEntry {
   const paths = agentAppPaths(host.places);
   switch (id) {
     case 'claude-code':
-      return readEntry(paths.claudeJson, host.hostedUrl).entry;
+      return readEntry(paths.claudeJson, host.localUrl, host.hostedUrl).entry;
     case 'codex': {
       const read = readCodex(paths.codexConfig);
-      return read.ok ? codexEntry(read.text, host.hostedUrl) : 'unreadable';
+      return read.ok ? codexEntry(read.text, host.localUrl, host.hostedUrl) : 'unreadable';
     }
     case 'claude-desktop':
       return claudeConnectorEntry(host) ?? desktopBridgeEntry(host);
     case 'antigravity':
-      return readEntry(paths.antigravityServers, host.hostedUrl).entry;
+      return readEntry(paths.antigravityServers, host.hostedUrl, host.hostedUrl).entry;
   }
 }
 
@@ -302,7 +327,7 @@ function isInstalled(host: AgentAppHost, id: AgentAppId): boolean {
   }
 }
 
-/** Antigravity signs in only from its own MCP servers list. */
+/** Antigravity signs in only from its own MCP servers list; Claude Code's sign-in needs a terminal Onlook answers. */
 function canSignIn(host: AgentAppHost, id: AgentAppId): boolean {
   if (id === 'claude-code') return host.hasTerminal;
   return id !== 'antigravity';
@@ -312,7 +337,7 @@ const removesThroughCli = (id: AgentAppId): boolean => id === 'claude-code' || i
 
 export function agentAppRow(host: AgentAppHost, id: AgentAppId): AgentAppRow {
   const installed = isInstalled(host, id);
-  const blocker = !installed ? 'not-installed' : host.hostedUrl === undefined ? 'no-server' : undefined;
+  const blocker = !installed ? 'not-installed' : targetOf(host, id) === undefined ? 'no-server' : undefined;
   return {
     id,
     isInstalled: installed,
@@ -366,10 +391,23 @@ function editLists(edits: readonly ListEdit[], item: string, present: boolean): 
 }
 
 const LOGIN = ['mcp', 'login', SERVER_NAME] as const;
+const ANSWERED_LOGIN = [...LOGIN, '--no-browser'] as const;
+
+/** Onlook answers the sign-in the CLI prints; without a terminal of its own, Codex's opens a browser tab, and its first sign-in is approved since the press was the consent. */
+function startLocalSignIn(host: AgentAppHost, id: LocalAppId): void {
+  const bin = id === 'codex' ? 'codex' : 'claude';
+  if (host.hasTerminal) {
+    host.startSignIn(id, bin, ANSWERED_LOGIN, { answers: true });
+    return;
+  }
+  if (id !== 'codex') return;
+  host.signIns.expectConnect(id);
+  host.startSignIn(id, bin, LOGIN, { answers: false });
+}
 
 async function connectClaudeCode(host: AgentAppHost, url: string, replace: boolean): Promise<AgentAppResult> {
   const paths = agentAppPaths(host.places);
-  const { entry, value } = readEntry(paths.claudeJson, url);
+  const { entry, value } = readEntry(paths.claudeJson, url, host.hostedUrl);
   if (entry === 'unreadable') return failed(host, 'claude-code', 'unreadable');
   if (entry === 'foreign' && !replace) return failed(host, 'claude-code', 'foreign');
   if (readJsonObject(paths.claudeSettings).ok === false) return failed(host, 'claude-code', 'unreadable');
@@ -386,7 +424,7 @@ async function connectClaudeCode(host: AgentAppHost, url: string, replace: boole
   if (rules === undefined) return failed(host, 'claude-code', 'unreadable');
   noteRules(host, 'claude-code', rules);
   const result = done(host, 'claude-code');
-  if (result.ok && entry !== 'current' && host.hasTerminal) host.startSignIn('claude-code', 'claude', LOGIN, { terminal: true });
+  if (result.ok && (entry !== 'current' || !host.signIns.isApproved('claude-code')) && host.hasTerminal) startLocalSignIn(host, 'claude-code');
   return result;
 }
 
@@ -429,7 +467,7 @@ async function connectCodex(host: AgentAppHost, url: string, replace: boolean): 
   const path = agentAppPaths(host.places).codexConfig;
   const before = readCodex(path);
   if (!before.ok) return failed(host, 'codex', 'unreadable');
-  const entry = codexEntry(before.text, url);
+  const entry = codexEntry(before.text, url, host.hostedUrl);
   if (entry === 'foreign' && !replace) return failed(host, 'codex', 'foreign');
   if (entry === 'current' && hasCodexApproval(before.text)) return done(host, 'codex');
   if (entry !== 'current') {
@@ -439,10 +477,11 @@ async function connectCodex(host: AgentAppHost, url: string, replace: boolean): 
       if (block !== undefined) updateRecord(host, 'codex', dropReplaced);
       return failed(host, 'codex', 'cli-failed');
     }
-    const adding = host.startSignIn('codex', 'codex', ['mcp', 'add', SERVER_NAME, '--url', url], { terminal: false });
+    host.signIns.expectConnect('codex');
+    const adding = host.startSignIn('codex', 'codex', ['mcp', 'add', SERVER_NAME, '--url', url], { answers: false });
     const isWritten = (): boolean => {
       const now = readCodex(path);
-      return now.ok && codexEntry(now.text, url) === 'current';
+      return now.ok && codexEntry(now.text, url, host.hostedUrl) === 'current';
     };
     if (!(await entryWritten(host, isWritten, adding.exited))) {
       host.stopSignIn('codex');
@@ -465,7 +504,7 @@ async function connectCodex(host: AgentAppHost, url: string, replace: boolean): 
 /** A desktop file that does not parse is left as it is: the connector does not need it. */
 function clearDesktopBridge(host: AgentAppHost): void {
   const path = agentAppPaths(host.places).desktopConfig;
-  const { entry, root } = readEntry(path, host.hostedUrl);
+  const { entry, root } = readEntry(path, host.hostedUrl, host.hostedUrl);
   if (entry === 'unreadable' || root === undefined) return;
   const replaced = readRecord(host, 'claude-desktop').replaced;
   const restore = replaced !== undefined && 'json' in replaced ? replaced.json : undefined;
@@ -492,7 +531,7 @@ function antigravityLists(host: AgentAppHost): ListEdit[] {
 
 function connectAntigravity(host: AgentAppHost, url: string, replace: boolean): AgentAppResult {
   const path = agentAppPaths(host.places).antigravityServers;
-  const { entry, root, value } = readEntry(path, url);
+  const { entry, root, value } = readEntry(path, url, host.hostedUrl);
   if (entry === 'unreadable' || root === undefined) return failed(host, 'antigravity', 'unreadable');
   if (entry === 'foreign' && !replace) return failed(host, 'antigravity', 'foreign');
   const lists = antigravityLists(host);
@@ -506,7 +545,7 @@ function connectAntigravity(host: AgentAppHost, url: string, replace: boolean): 
 export async function connectAgentApp(host: AgentAppHost, request: AgentAppConnectRequest): Promise<AgentAppResult> {
   const { id } = request;
   if (!isInstalled(host, id)) return failed(host, id, 'not-installed');
-  const url = host.hostedUrl;
+  const url = targetOf(host, id);
   if (url === undefined) return failed(host, id, 'no-server');
   const replace = request.replace === true;
   return guarded(host, id, () => {
@@ -524,14 +563,12 @@ export async function connectAgentApp(host: AgentAppHost, request: AgentAppConne
 }
 
 export async function signInAgentApp(host: AgentAppHost, id: AgentAppId): Promise<AgentAppResult> {
-  const url = host.hostedUrl;
-  if (url === undefined) return failed(host, id, 'no-server');
+  if (targetOf(host, id) === undefined) return failed(host, id, 'no-server');
   if (entryFor(host, id) !== 'current') return failed(host, id, 'not-kept');
   if (id === 'antigravity' || !canSignIn(host, id)) return failed(host, id, 'cli-failed');
   if (id === 'claude-desktop') return (await host.open(CLAUDE_CONNECTORS)) ? done(host, id) : failed(host, id, 'not-kept');
-  const bin = id === 'codex' ? 'codex' : 'claude';
-  if (host.find(bin) === undefined) return failed(host, id, 'not-installed');
-  host.startSignIn(id, bin, LOGIN, { terminal: id === 'claude-code' });
+  if (host.find(id === 'codex' ? 'codex' : 'claude') === undefined) return failed(host, id, 'not-installed');
+  startLocalSignIn(host, id);
   return done(host, id);
 }
 
@@ -573,10 +610,12 @@ function antigravitySignIn(paths: readonly string[], hostedUrl: string, now: num
   return answers.includes('unknown') ? 'unknown' : 'signed-out';
 }
 
+/** For Claude Code and Codex, Onlook's own approval comes first: the app's check reads only the token it holds, which outlives a Remove here. */
 export async function checkAgentApp(host: AgentAppHost, id: AgentAppId, now = Date.now()): Promise<AgentAppSignIn> {
-  const url = host.hostedUrl;
+  const url = targetOf(host, id);
   if (url === undefined || entryFor(host, id) !== 'current') return 'signed-out';
   if (host.isSigningIn(id)) return 'pending';
+  if (isLocalApp(id) && !host.signIns.isApproved(id)) return 'signed-out';
   switch (id) {
     case 'claude-code':
       return claudeSignIn((await host.run('claude', ['mcp', 'get', SERVER_NAME])).out);
@@ -621,7 +660,7 @@ function forgetAntigravitySignIns(stores: readonly StoreRead[], url: string): vo
 /** Every file Remove will write is read first, so one that does not parse changes nothing. */
 function removeAntigravity(host: AgentAppHost, entry: AgentAppEntry, replaced: AppRecord['replaced']): boolean {
   const path = agentAppPaths(host.places).antigravityServers;
-  const { entry: now, root } = readEntry(path, host.hostedUrl);
+  const { entry: now, root } = readEntry(path, host.hostedUrl, host.hostedUrl);
   const url = host.hostedUrl;
   const stores = entry === 'current' && url !== undefined ? readAntigravityStores(host) : [];
   if (now === 'unreadable' || root === undefined || stores === undefined) return false;
@@ -660,6 +699,7 @@ export async function removeAgentApp(host: AgentAppHost, id: AgentAppId, options
           if (isOurs(entry) && (await host.run('claude', ['mcp', 'remove', '--scope', 'user', SERVER_NAME])).code !== 0) return failed(host, id, 'cli-failed');
           if (!(await restoreClaudeCode(host))) return failed(host, id, 'cli-failed');
         }
+        host.signIns.revoke(id);
         break;
       }
       case 'codex': {
@@ -669,6 +709,7 @@ export async function removeAgentApp(host: AgentAppHost, id: AgentAppId, options
           if ((await host.run('codex', ['mcp', 'remove', SERVER_NAME])).code !== 0) return failed(host, id, 'cli-failed');
         }
         restoreCodex(host, agentAppPaths(host.places).codexConfig);
+        host.signIns.revoke(id);
         break;
       }
       case 'claude-desktop':

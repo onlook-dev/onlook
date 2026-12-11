@@ -41,5 +41,10 @@
   "settings.defaultEffort.none": "このモデルでは利用できません。",
   "settings.agentApps.title": "エージェントアプリ",
   "settings.agentApps.description": "Onlook MCP でアプリを接続すると、そのアプリからデザインできます。",
-  "settings.agentApps.noServer": "この Onlook には Onlook MCP が含まれていません。"
+  "settings.agentApps.noServer": "この Onlook には Onlook MCP が含まれていません。",
+  "settings.agentApps.approved.title": "許可したアプリ",
+  "settings.agentApps.approved.description": "このコンピューターで Onlook MCP の使用を許可したアプリです。削除すると、もう一度許可するまでそのアプリは使えなくなります。",
+  "settings.agentApps.approved.line": "Onlook MCP を使用できます",
+  "settings.agentApps.approved.selfNamed": "Onlook ではこの名前を確認できません",
+  "settings.agentApps.approved.removing": "アクセスを削除中…"
 }

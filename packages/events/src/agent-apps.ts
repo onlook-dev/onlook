@@ -29,6 +29,18 @@ export interface AgentAppsSnapshot {
   connectionFile: string;
   /** Absent while hosted MCP is off. */
   hostedUrl?: string;
+  /** The local server's address, with no token in it; absent while it isn't listening. */
+  localUrl?: string;
+}
+
+/** An app Onlook's local server approved on this computer. `app` is set for the apps that have a row. */
+export interface AgentSignIn {
+  clientId: string;
+  name: string;
+  /** The name is the one the app gave itself. */
+  isSelfNamed: boolean;
+  approvedAt: number;
+  app?: AgentAppId;
 }
 
 /** `sign-in`: the app's sign-in that Onlook started ended without signing in. */

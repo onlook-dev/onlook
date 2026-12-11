@@ -1,0 +1,659 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { Listener } from './listener.js';
+import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, codexServerClient, createLocalAuth, type LocalAuth, type LocalAuthOptions, type SignInAnswer } from './local-auth.js';
+import { startMcpServer, type RunningMcpServer } from './server.js';
+
+const running: RunningMcpServer[] = [];
+const roots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((server) => server.close()));
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const CALLBACK = 'http://127.0.0.1:9/callback';
+const VERIFIER = 'v'.repeat(64);
+const CHALLENGE = createHash('sha256').update(VERIFIER).digest('base64url');
+
+function build(): McpServer {
+  const server = new McpServer({ name: 'test', version: '0' });
+  server.registerTool('ping', { description: 'Answers pong.' }, () => Promise.resolve({ content: [{ type: 'text' as const, text: 'pong' }] }));
+  return server;
+}
+
+interface Rig {
+  base: string;
+  store: string;
+  auth: LocalAuth;
+  asked: string[];
+  answers: SignInAnswer[];
+  called: string[];
+  /** The socket each callback was delivered to. */
+  addresses: (string | undefined)[];
+  clock: { now: number };
+  lookups: number[];
+}
+
+const rigs = new Map<string, Rig>();
+
+/** The app's own process, listening on its callback port. */
+const APP: Listener = { pid: 4242, name: 'claude', executable: '/srv/agent/.local/share/claude/versions/2.1.337', address: '127.0.0.1' };
+const CODEX_APP: Listener = { pid: 4343, name: 'codex', executable: '/opt/homebrew/bin/codex', address: '127.0.0.1' };
+
+async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; isOn?: () => boolean; listener?: (port: number) => Listener | undefined } = {}): Promise<Rig> {
+  const root = options.root ?? mkdtempSync(join(tmpdir(), 'local-auth-'));
+  if (options.root === undefined) roots.push(root);
+  const store = join(root, 'mcp-sign-ins.json');
+  const clock = options.clock ?? { now: 1_000_000 };
+  const asked: string[] = [];
+  const answers: SignInAnswer[] = [];
+  const called: string[] = [];
+  const addresses: (string | undefined)[] = [];
+  const lookups: number[] = [];
+  const authOptions: LocalAuthOptions = {
+    store,
+    now: () => clock.now,
+    ask: (request, signal) => {
+      asked.push(`${request.label}${request.isSelfNamed ? ' (self-named)' : ''}${request.process === APP.name || request.process === CODEX_APP.name ? '' : ` [${request.process}]`}`);
+      return options.answer?.(signal) ?? Promise.resolve(true);
+    },
+    findListener: (port) => {
+      lookups.push(port);
+      return Promise.resolve(options.listener === undefined ? APP : options.listener(port));
+    },
+    callback: (url, address) => {
+      called.push(url);
+      addresses.push(address);
+      return options.callback?.(url) ?? Promise.resolve(200);
+    },
+    onAnswer: (answer) => answers.push(answer),
+    ...(options.decideTimeoutMs === undefined ? {} : { decideTimeoutMs: options.decideTimeoutMs }),
+  };
+  const auth = createLocalAuth(authOptions);
+  const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: () => (options.isOn?.() ?? true ? auth : undefined) });
+  if (server === undefined) throw new Error('the server did not listen');
+  running.push(server);
+  const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, answers, called, addresses, clock, lookups };
+  rigs.set(made.base, made);
+  return made;
+}
+
+function authorizeUrl(base: string, clientId = CLAUDE_CODE_CLIENT, state = 's1', redirect = CALLBACK): string {
+  const q = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: redirect, code_challenge: CHALLENGE, code_challenge_method: 'S256', state, resource: `${base}/mcp` });
+  return `${base}/authorize?${q.toString()}`;
+}
+
+/** The waiting page's own address for the answer. */
+async function waitPath(base: string, url: string): Promise<string> {
+  const waiting = await fetch(url, { redirect: 'manual', headers: { 'sec-fetch-site': 'none' } });
+  const html = await waiting.text();
+  const next = /url=([^"]+)"/.exec(html)?.[1];
+  if (next === undefined) throw new Error(`no answer page: ${String(waiting.status)} ${html}`);
+  return `${base}${next.replaceAll('&amp;', '&')}`;
+}
+
+const answerAt = (url: string): Promise<Response> => fetch(url, { redirect: 'manual', headers: { 'sec-fetch-site': 'same-origin' } });
+
+/** The browser's walk: the waiting page, then its refresh to the answer; an Allow's answer is what reached the app's callback. */
+async function browse(base: string, clientId = CLAUDE_CODE_CLIENT): Promise<URL> {
+  const answered = await answerAt(await waitPath(base, authorizeUrl(base, clientId)));
+  const location = answered.headers.get('location');
+  return new URL(location ?? rigs.get(base)!.called.at(-1) ?? '');
+}
+
+const codeFor = async (r: Rig, code: string, redirect = CALLBACK, clientId = CLAUDE_CODE_CLIENT) => token(r.base, { grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: redirect, code_verifier: VERIFIER });
+
+async function token(base: string, form: Record<string, string>): Promise<{ status: number; body: Record<string, string> }> {
+  const reply = await fetch(`${base}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() });
+  return { status: reply.status, body: (await reply.json()) as Record<string, string> };
+}
+
+async function signIn(r: Rig, clientId = CLAUDE_CODE_CLIENT): Promise<Record<string, string>> {
+  const code = (await browse(r.base, clientId)).searchParams.get('code') ?? '';
+  const { body } = await token(r.base, { grant_type: 'authorization_code', code, client_id: clientId, redirect_uri: CALLBACK, code_verifier: VERIFIER });
+  return body;
+}
+
+const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } };
+
+function callMcp(base: string, accessToken?: string): Promise<Response> {
+  return fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', ...(accessToken === undefined ? {} : { authorization: `Bearer ${accessToken}` }) },
+    body: JSON.stringify(initialize),
+  });
+}
+
+describe('an app that comes without the token', () => {
+  test('is told where to sign in', async () => {
+    const r = await rig();
+    const reply = await callMcp(r.base);
+    expect(reply.status).toBe(401);
+    expect(reply.headers.get('www-authenticate')).toBe(`Bearer resource_metadata="${r.base}/.well-known/oauth-protected-resource/mcp"`);
+    const metadata = (await (await fetch(`${r.base}/.well-known/oauth-protected-resource/mcp`)).json()) as { authorization_servers: string[] };
+    expect(metadata.authorization_servers).toEqual([r.base]);
+  });
+
+  test('signs in once the person approves, and its token opens /mcp', async () => {
+    const r = await rig();
+    const tokens = await signIn(r);
+    expect(r.asked).toEqual(['Claude Code']);
+    expect(r.answers).toEqual([{ clientId: CLAUDE_CODE_CLIENT, outcome: 'approved', via: 'dialog' }]);
+    expect((await callMcp(r.base, tokens['access_token'])).status).toBe(200);
+    expect(r.auth.approvals().map((approval) => approval.label)).toEqual(['Claude Code']);
+  });
+
+  test('the token address from mcp.json keeps working', async () => {
+    const r = await rig();
+    const { token: stored } = JSON.parse(readFileSync(join(r.store, '..', 'mcp.json'), 'utf8')) as { token: string };
+    const reply = await fetch(`${r.base}/mcp/${stored}`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify(initialize) });
+    expect(reply.status).toBe(200);
+  });
+
+  test('a web page cannot post to the sign-in, and another host name is not answered', async () => {
+    const r = await rig();
+    const posted = await fetch(`${r.base}/token`, { method: 'POST', headers: { origin: 'https://example.com', 'content-type': 'application/x-www-form-urlencoded' }, body: 'grant_type=refresh_token' });
+    expect(posted.status).toBe(403);
+    const rebound = await fetch(authorizeUrl(r.base), { headers: { host: 'attacker.example:80' }, redirect: 'manual' });
+    expect(rebound.status).toBe(404);
+    expect(r.asked).toEqual([]);
+  });
+
+  test('a token Onlook never issued is told to sign in again', async () => {
+    const r = await rig();
+    const reply = await callMcp(r.base, 'x'.repeat(43));
+    expect(reply.status).toBe(401);
+    expect(reply.headers.get('www-authenticate')).toContain('error="invalid_token"');
+  });
+});
+
+describe('what Onlook keeps', () => {
+  test('an approval and its tokens survive a restart, stored only as hashes in a file only the person can read', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    const first = await rig({ root });
+    const tokens = await signIn(first);
+    const text = readFileSync(first.store, 'utf8');
+    expect(text).not.toContain(tokens['access_token']!);
+    expect(text).not.toContain(tokens['refresh_token']!);
+    expect(statSync(first.store).mode & 0o777).toBe(0o600);
+    await Promise.all(running.splice(0).map((server) => server.close()));
+    const second = await rig({ root });
+    expect((await callMcp(second.base, tokens['access_token'])).status).toBe(200);
+    const refreshed = await token(second.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']!, client_id: CLAUDE_CODE_CLIENT });
+    expect(refreshed.status).toBe(200);
+    expect(second.asked).toEqual([]);
+  });
+
+  test('a refresh token works once', async () => {
+    const r = await rig();
+    const tokens = await signIn(r);
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']! })).status).toBe(200);
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']! })).body['error']).toBe('invalid_grant');
+  });
+
+  test('a file that does not parse starts empty', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    await Bun.write(join(root, 'mcp-sign-ins.json'), '{ "approvals": ');
+    const r = await rig({ root });
+    expect(r.auth.approvals()).toEqual([]);
+  });
+});
+
+describe('removing an app’s access', () => {
+  test('stops its token and its refresh at once, and stays removed after a restart', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    const r = await rig({ root });
+    const tokens = await signIn(r);
+    expect(r.auth.revoke(CLAUDE_CODE_CLIENT)).toBe(true);
+    expect((await callMcp(r.base, tokens['access_token'])).status).toBe(401);
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']! })).body['error']).toBe('invalid_grant');
+    await Promise.all(running.splice(0).map((server) => server.close()));
+    const again = await rig({ root });
+    expect(again.auth.approvals()).toEqual([]);
+    expect((await callMcp(again.base, tokens['access_token'])).status).toBe(401);
+  });
+});
+
+describe('the person’s answer', () => {
+  test('Deny sends the app away, and its retry a moment later is refused without asking again', async () => {
+    const r = await rig({ listener: () => CODEX_APP, answer: () => Promise.resolve(false) });
+    const first = await browse(r.base, CODEX_CLIENT);
+    expect(first.searchParams.get('error')).toBe('access_denied');
+    const retry = await fetch(authorizeUrl(r.base, CODEX_CLIENT, 's2'), { redirect: 'manual' });
+    expect(retry.status).toBe(302);
+    expect(new URL(retry.headers.get('location') ?? '').searchParams.get('error')).toBe('access_denied');
+    expect(r.asked).toEqual(['Codex']);
+  });
+
+  test('one Allow approves one sign-in: a second one from the same app while the dialog shows is refused, and gets no code', async () => {
+    let approve: (value: boolean) => void = () => undefined;
+    const r = await rig({ answer: () => new Promise<boolean>((resolve) => { approve = resolve; }) });
+    const mine = await waitPath(r.base, authorizeUrl(r.base));
+    const theirs = await fetch(authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's2', 'http://127.0.0.1:7/theirs'), { redirect: 'manual' });
+    expect(theirs.status).toBe(409);
+    approve(true);
+    expect((await answerAt(mine)).status).toBe(200);
+    const answered = new URL(r.called[0]!);
+    expect(r.called).toHaveLength(1);
+    expect(`${answered.origin}${answered.pathname}`).toBe(CALLBACK);
+    expect(answered.searchParams.get('state')).toBe('s1');
+    expect(r.asked).toEqual(['Claude Code']);
+  });
+
+  test('a sign-in after the person answered is asked about on its own', async () => {
+    const r = await rig();
+    await browse(r.base);
+    await browse(r.base);
+    expect(r.asked).toEqual(['Claude Code', 'Claude Code']);
+  });
+
+  test('no answer in time is a deny, and the dialog is told to close', async () => {
+    let signalOf: AbortSignal | undefined;
+    const r = await rig({ decideTimeoutMs: 20, answer: (signal) => { signalOf = signal; return new Promise<boolean>((resolve) => signal.addEventListener('abort', () => resolve(false))); } });
+    expect((await browse(r.base)).searchParams.get('error')).toBe('access_denied');
+    expect(signalOf?.aborted).toBe(true);
+    expect(r.answers.map((answer) => answer.outcome)).toEqual(['timed-out']);
+  });
+
+  test('an app that names itself is asked about as its own claim, and its name never becomes markup', async () => {
+    const r = await rig();
+    const registered = await fetch(`${r.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: '<img src=x>', redirect_uris: [CALLBACK] }) });
+    const { client_id: clientId } = (await registered.json()) as { client_id: string };
+    const page = await (await fetch(authorizeUrl(r.base, clientId), { redirect: 'manual' })).text();
+    expect(page).not.toContain('<img');
+    expect(r.asked).toEqual(['<img src=x> (self-named)']);
+  });
+
+  test('a redirect off this computer is refused before anyone is asked', async () => {
+    const r = await rig();
+    const url = authorizeUrl(r.base).replace(encodeURIComponent(CALLBACK), encodeURIComponent('https://example.com/cb'));
+    expect((await fetch(url, { redirect: 'manual' })).status).toBe(400);
+    expect(r.asked).toEqual([]);
+  });
+});
+
+describe('a sign-in Connect started', () => {
+  test('approves only the first sign-in after it with no dialog, completes the app’s callback, and the tab says so; the next one is asked about', async () => {
+    const r = await rig({ listener: () => CODEX_APP });
+    r.auth.expectConnect(CODEX_CLIENT);
+    const reply = await fetch(authorizeUrl(r.base, CODEX_CLIENT, 's1'), { redirect: 'manual' });
+    expect(reply.status).toBe(200);
+    expect(await reply.text()).toContain('Codex');
+    expect(r.asked).toEqual([]);
+    expect(r.called.map((url) => new URL(url).searchParams.get('state'))).toEqual(['s1']);
+    expect(r.answers.map((answer) => answer.via)).toEqual(['connect']);
+    expect((await fetch(authorizeUrl(r.base, CODEX_CLIENT, 's2'), { redirect: 'manual' })).status).toBe(200);
+    expect(r.asked).toEqual(['Codex']);
+  });
+
+  test('takes Codex’s per-server address only for this server, and refuses any other under Codex’s name', async () => {
+    const r = await rig({ listener: () => CODEX_APP });
+    expect(r.auth.approvals()).toEqual([]);
+    expect((await fetch(authorizeUrl(r.base, 'https://chatgpt.com/oauth/codex/server/abc.json'), { redirect: 'manual' })).status).toBe(400);
+    expect((await fetch(authorizeUrl(r.base, codexServerClient('http://127.0.0.1:1/mcp')), { redirect: 'manual' })).status).toBe(400);
+    expect((await browse(r.base, codexServerClient(`${r.base}/mcp`))).searchParams.get('code')).toBeString();
+    expect(r.asked).toEqual(['Codex']);
+  });
+
+  test('is asked about again once its moment has passed', async () => {
+    const r = await rig({ listener: () => CODEX_APP });
+    r.auth.expectConnect(CODEX_CLIENT);
+    r.clock.now += 3 * 60_000;
+    await browse(r.base, CODEX_CLIENT);
+    expect(r.asked).toEqual(['Codex']);
+  });
+
+  test('a printed sign-in is answered directly, and only for this server’s own address', async () => {
+    const r = await rig();
+    expect(await r.auth.completeDirect(authorizeUrl(r.base), r.base)).toEqual({ ok: true, delivered: 'callback' });
+    expect(new URL(r.called[0]!).searchParams.get('code')).toBeString();
+    expect((await r.auth.completeDirect(authorizeUrl('http://127.0.0.1:1'), r.base)).ok).toBe(false);
+    expect(r.asked).toEqual([]);
+    expect(r.called).toHaveLength(1);
+  });
+
+  test('answering a printed sign-in leaves nothing open: the next sign-in from that app is asked about', async () => {
+    const r = await rig();
+    await r.auth.completeDirect(authorizeUrl(r.base), r.base);
+    await browse(r.base);
+    expect(r.asked).toEqual(['Claude Code']);
+  });
+
+  test('when the app’s callback doesn’t answer, the code is typed where the app reads it, and it signs in', async () => {
+    const r = await rig({ callback: () => Promise.reject(new Error('refused')) });
+    const typed: string[] = [];
+    expect(await r.auth.completeDirect(authorizeUrl(r.base), r.base, (answer) => typed.push(answer))).toEqual({ ok: true, delivered: 'terminal' });
+    const answer = new URL(typed[0]!);
+    expect(answer.searchParams.get('state')).toBe('s1');
+    expect((await codeFor(r, answer.searchParams.get('code') ?? '')).status).toBe(200);
+  });
+
+  test('a callback that never answers gives up, so the sign-in moves on', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    const silent: Server = createServer(() => undefined);
+    await new Promise<void>((resolve) => silent.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (silent.address() as { port: number }).port;
+      const auth = createLocalAuth({ store: join(root, 's.json'), ask: () => Promise.resolve(true), callbackTimeoutMs: 50 });
+      const issuer = 'http://127.0.0.1:47820';
+      const typed: string[] = [];
+      const result = await auth.completeDirect(authorizeUrl(issuer, CLAUDE_CODE_CLIENT, 's1', `http://127.0.0.1:${String(port)}/callback`), issuer, (answer) => typed.push(answer));
+      expect(result).toEqual({ ok: true, delivered: 'terminal' });
+      expect(typed).toHaveLength(1);
+    } finally {
+      silent.closeAllConnections();
+      await new Promise((resolve) => silent.close(resolve));
+    }
+  });
+});
+
+describe('Remove', () => {
+  test('sticks: an answered sign-in whose code wasn’t exchanged can’t bring the access back', async () => {
+    const r = await rig();
+    await signIn(r);
+    const answer = await waitPath(r.base, authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's2'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const code = new URL(r.called.at(-1)!).searchParams.get('code') ?? '';
+    expect(r.auth.revoke(CLAUDE_CODE_CLIENT)).toBe(true);
+    expect((await answerAt(answer)).status).toBe(400);
+    expect((await codeFor(r, code)).body['error']).toBe('invalid_grant');
+    expect(r.auth.approvals()).toEqual([]);
+  });
+
+  test('an Allow whose code the app never exchanges leaves no approval', async () => {
+    const r = await rig();
+    await browse(r.base);
+    expect(r.called).toHaveLength(1);
+    expect(r.auth.approvals()).toEqual([]);
+  });
+
+  test('a code handed out before Remove no longer signs in', async () => {
+    const r = await rig();
+    const code = (await browse(r.base)).searchParams.get('code') ?? '';
+    r.auth.revoke(CLAUDE_CODE_CLIENT);
+    expect((await codeFor(r, code)).body['error']).toBe('invalid_grant');
+    expect(r.auth.approvals()).toEqual([]);
+  });
+
+  test('a waiting page left open too long has ended', async () => {
+    const r = await rig();
+    const answer = await waitPath(r.base, authorizeUrl(r.base));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    r.clock.now += 10 * 60_000;
+    expect((await answerAt(answer)).status).toBe(400);
+  });
+});
+
+describe('a web page', () => {
+  test('can’t open the sign-in, so no dialog shows', async () => {
+    const r = await rig();
+    for (const site of ['cross-site', 'same-site', 'same-origin']) {
+      const reply = await fetch(authorizeUrl(r.base), { redirect: 'manual', headers: { 'sec-fetch-site': site } });
+      expect(reply.status).toBe(403);
+    }
+    expect(r.asked).toEqual([]);
+  });
+
+  test('can’t collect an answer from elsewhere', async () => {
+    let approve: (value: boolean) => void = () => undefined;
+    const r = await rig({ answer: () => new Promise<boolean>((resolve) => { approve = resolve; }) });
+    const answer = await waitPath(r.base, authorizeUrl(r.base));
+    expect((await fetch(answer, { redirect: 'manual', headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403);
+    approve(true);
+    expect((await answerAt(answer)).status).toBe(200);
+  });
+});
+
+describe('with agent app setup off', () => {
+  test('there is no sign-in: an app without the token is not pointed anywhere, and the token address still works', async () => {
+    const r = await rig({ isOn: () => false });
+    expect((await callMcp(r.base)).status).toBe(404);
+    expect((await fetch(authorizeUrl(r.base), { redirect: 'manual' })).status).toBe(404);
+    expect((await fetch(`${r.base}/.well-known/oauth-authorization-server`)).status).toBe(404);
+    const { token: stored } = JSON.parse(readFileSync(join(r.store, '..', 'mcp.json'), 'utf8')) as { token: string };
+    const reply = await fetch(`${r.base}/mcp/${stored}`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify(initialize) });
+    expect(reply.status).toBe(200);
+    expect(r.asked).toEqual([]);
+  });
+});
+
+describe('what Onlook keeps, when it goes wrong', () => {
+  test('a refresh token ends after thirty days', async () => {
+    const r = await rig();
+    const tokens = await signIn(r);
+    r.clock.now += 31 * 24 * 3_600_000;
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']! })).body['error']).toBe('invalid_grant');
+  });
+
+  test('an entry that doesn’t fit is dropped, and the rest still works', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    const first = await rig({ root });
+    const tokens = await signIn(first);
+    await Promise.all(running.splice(0).map((server) => server.close()));
+    const kept = JSON.parse(readFileSync(first.store, 'utf8')) as Record<string, Record<string, unknown> | unknown[]>;
+    (kept['access'] as Record<string, unknown>)['broken'] = null;
+    (kept['refresh'] as Record<string, unknown>)['broken'] = 'an older shape';
+    (kept['approvals'] as unknown[]).push({ clientId: 7 });
+    await Bun.write(first.store, JSON.stringify(kept));
+    const again = await rig({ root });
+    expect((await callMcp(again.base, 'y'.repeat(43))).status).toBe(401);
+    expect((await callMcp(again.base, tokens['access_token'])).status).toBe(200);
+    expect(again.auth.approvals().map((approval) => approval.clientId)).toEqual([CLAUDE_CODE_CLIENT]);
+    expect((await token(again.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']! })).status).toBe(200);
+  });
+
+  test('a file it can’t read is never overwritten', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    const store = join(root, 'mcp-sign-ins.json');
+    const before = `${JSON.stringify({ approvals: [{ clientId: 'local-x', label: 'Zed', isSelfNamed: true, approvedAt: 1 }], registered: {}, access: {}, refresh: {} })}\n`;
+    await Bun.write(store, before);
+    chmodSync(store, 0o000);
+    try {
+      const r = await rig({ root });
+      await signIn(r);
+    } finally {
+      chmodSync(store, 0o600);
+    }
+    expect(readFileSync(store, 'utf8')).toBe(before);
+  });
+});
+
+describe('a name an app gives itself', () => {
+  test('is shown without the characters that hide or reorder it', async () => {
+    const r = await rig();
+    const registered = await fetch(`${r.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Zed‮edoc​ ⁦Code⁩­', redirect_uris: [CALLBACK] }) });
+    const { client_id: clientId, client_name: name } = (await registered.json()) as { client_id: string; client_name: string };
+    expect(name).toBe('Zededoc Code');
+    await browse(r.base, clientId);
+    expect(r.asked).toEqual(['Zededoc Code (self-named)']);
+  });
+});
+
+describe('the app waiting for the answer', () => {
+  test('must be this user’s process on the redirect’s port, or no dialog shows and no code is made', async () => {
+    const r = await rig({ listener: () => undefined });
+    const reply = await fetch(authorizeUrl(r.base), { redirect: 'manual', headers: { 'sec-fetch-site': 'none' } });
+    expect(reply.status).toBe(403);
+    expect(r.asked).toEqual([]);
+    expect(r.called).toEqual([]);
+  });
+
+  test('gets the code at its own socket; the page that asked never sees it', async () => {
+    const r = await rig({ listener: () => ({ ...APP, address: '::1' }) });
+    const waiting = await fetch(authorizeUrl(r.base), { redirect: 'manual', headers: { 'sec-fetch-site': 'none' } });
+    const answer = await answerAt(`${r.base}${(/url=([^"]+)"/.exec(await waiting.text())?.[1] ?? '').replaceAll('&amp;', '&')}`);
+    const shown = `${JSON.stringify([...answer.headers])}${await answer.text()}`;
+    const code = new URL(r.called[0]!).searchParams.get('code') ?? '';
+    expect(code).not.toBe('');
+    expect(shown).not.toContain(code);
+    expect(answer.headers.get('location')).toBeNull();
+    expect(r.addresses).toEqual(['::1']);
+  });
+
+  test('that is gone or changed by the time the person answers gets nothing', async () => {
+    let approve: (value: boolean) => void = () => undefined;
+    let current: Listener | undefined = APP;
+    const r = await rig({ answer: () => new Promise<boolean>((resolve) => { approve = resolve; }), listener: () => current });
+    const answer = await waitPath(r.base, authorizeUrl(r.base));
+    current = { ...APP, pid: 999 };
+    approve(true);
+    expect((await answerAt(answer)).status).toBe(400);
+    expect(r.called).toEqual([]);
+  });
+
+  test('is named in the dialog, and one that doesn’t look like the app named is asked about as a claim', async () => {
+    const r = await rig({ listener: () => ({ ...APP, name: 'OrbStack Helper', executable: '/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper' }) });
+    await browse(r.base);
+    expect(r.asked).toEqual(['Claude Code (self-named) [OrbStack Helper]']);
+  });
+
+  test('a caller that isn’t one holds no place in line and sets no hold', async () => {
+    let isReal = false;
+    const r = await rig({ answer: () => Promise.resolve(false), listener: () => (isReal ? APP : undefined) });
+    for (const id of [CODEX_CLIENT, 'https://antigravity.google/oauth/client-metadata.json', 'https://opencode.ai/oauth/opencode/client.json', CLAUDE_CODE_CLIENT]) {
+      expect((await fetch(authorizeUrl(r.base, id), { redirect: 'manual', headers: { 'sec-fetch-site': 'none' } })).status).toBe(403);
+    }
+    isReal = true;
+    expect((await fetch(authorizeUrl(r.base), { redirect: 'manual', headers: { 'sec-fetch-site': 'none' } })).status).toBe(200);
+  });
+});
+
+describe('a Connect that opens a browser tab', () => {
+  test('is spent only by a sign-in whose callback is the app’s own process', async () => {
+    let isReal = false;
+    const r = await rig({ listener: () => (isReal ? CODEX_APP : undefined) });
+    r.auth.expectConnect(CODEX_CLIENT);
+    expect((await fetch(authorizeUrl(r.base, CODEX_CLIENT, 'evil'), { redirect: 'manual' })).status).toBe(403);
+    isReal = true;
+    expect((await fetch(authorizeUrl(r.base, CODEX_CLIENT, 's1'), { redirect: 'manual' })).status).toBe(200);
+    expect(r.asked).toEqual([]);
+    expect(r.called.map((url) => new URL(url).searchParams.get('state'))).toEqual(['s1']);
+  });
+
+  test('asks the person when the process waiting isn’t the app', async () => {
+    const r = await rig({ listener: () => ({ ...APP, name: 'node', executable: '/usr/local/bin/node' }) });
+    r.auth.expectConnect(CODEX_CLIENT);
+    await browse(r.base, CODEX_CLIENT);
+    expect(r.asked).toEqual(['Codex (self-named) [node]']);
+  });
+});
+
+describe('registering', () => {
+  test('a flood can’t push out an app that is signing in', async () => {
+    let approve: (value: boolean) => void = () => undefined;
+    const r = await rig({ answer: () => new Promise<boolean>((resolve) => { approve = resolve; }) });
+    const register = async (name: string): Promise<Response> => fetch(`${r.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: name, redirect_uris: [CALLBACK] }) });
+    const { client_id: clientId } = (await (await register('Zed')).json()) as { client_id: string };
+    const answer = await waitPath(r.base, authorizeUrl(r.base, clientId));
+    for (let i = 0; i < 40; i++) await register(`spam${String(i)}`);
+    expect((await fetch(authorizeUrl(r.base, clientId, 's2'), { redirect: 'manual' })).status).toBe(409);
+    approve(true);
+    expect((await answerAt(answer)).status).toBe(200);
+    expect((await codeFor(r, new URL(r.called[0]!).searchParams.get('code') ?? '', CALLBACK, clientId)).status).toBe(200);
+  });
+});
+
+describe('a printed sign-in whose terminal can’t be written', () => {
+  test('ends as not answered instead of throwing', async () => {
+    const r = await rig({ callback: () => Promise.resolve(400) });
+    const result = await r.auth.completeDirect(authorizeUrl(r.base), r.base, () => {
+      throw new Error('EIO');
+    });
+    expect(result).toEqual({ ok: false, reason: 'terminal' });
+  });
+});
+
+describe.if(process.platform === 'darwin')('on this Mac, with no stand-ins', () => {
+  test('a browser sign-in finds the app’s listener and delivers the code to it, with the host it named', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    const heard: { url: string; host: string }[] = [];
+    const app: Server = createServer((req, res) => {
+      heard.push({ url: req.url ?? '', host: req.headers.host ?? '' });
+      res.end('ok');
+    });
+    await new Promise<void>((resolve) => app.listen(0, '127.0.0.1', resolve));
+    const port = (app.address() as { port: number }).port;
+    const asked: string[] = [];
+    const auth = createLocalAuth({ store: join(root, 's.json'), ask: (request) => { asked.push(request.process); return Promise.resolve(true); } });
+    const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: () => auth });
+    running.push(server!);
+    const base = `http://127.0.0.1:${String(server!.port)}`;
+    try {
+      const answer = await answerAt(await waitPath(base, authorizeUrl(base, CLAUDE_CODE_CLIENT, 's1', `http://localhost:${String(port)}/callback`)));
+      expect(answer.status).toBe(200);
+      expect(asked).toHaveLength(1);
+      expect(heard).toHaveLength(1);
+      expect(heard[0]!.host).toBe(`localhost:${String(port)}`);
+      expect(new URL(heard[0]!.url, 'http://x').searchParams.get('code')).toBeString();
+    } finally {
+      await new Promise((resolve) => app.close(resolve));
+    }
+  });
+});
+
+describe('a Connect and a stranger', () => {
+  test('a forwarder’s sign-in doesn’t spend the Connect, and Codex then signs in without a dialog', async () => {
+    const r = await rig({ answer: () => new Promise<boolean>(() => undefined), listener: (port) => (port === 5000 ? { ...APP, name: 'Docker', executable: '/Applications/Docker.app/Contents/MacOS/com.docker.backend' } : CODEX_APP) });
+    r.auth.expectConnect(CODEX_CLIENT);
+    expect((await fetch(authorizeUrl(r.base, CODEX_CLIENT, 'theirs', 'http://127.0.0.1:5000/cb'), { redirect: 'manual' })).status).toBe(200);
+    expect((await fetch(authorizeUrl(r.base, CODEX_CLIENT, 's1', 'http://127.0.0.1:6000/cb'), { redirect: 'manual' })).status).toBe(200);
+    expect(r.asked).toEqual(['Codex (self-named) [Docker]']);
+    expect(r.called.map((url) => new URL(url).searchParams.get('state'))).toEqual(['s1']);
+  });
+
+  test('a process whose own executable isn’t the app is asked about as a claim, whatever its path holds', async () => {
+    const r = await rig({ listener: () => ({ ...APP, name: 'bun', executable: '/srv/claude/tools/bun' }) });
+    await browse(r.base);
+    expect(r.asked).toEqual(['Claude Code (self-named) [bun]']);
+  });
+});
+
+describe('what is refused before looking for the app', () => {
+  test('a second sign-in while the dialog shows, one past the waiting limit, and one in a Deny’s hold start no lookup', async () => {
+    const answers: ((value: boolean) => void)[] = [];
+    const r = await rig({ answer: () => new Promise<boolean>((resolve) => answers.push(resolve)) });
+    await waitPath(r.base, authorizeUrl(r.base));
+    await waitPath(r.base, authorizeUrl(r.base, CODEX_CLIENT));
+    await waitPath(r.base, authorizeUrl(r.base, 'https://opencode.ai/oauth/opencode/client.json'));
+    const looked = r.lookups.length;
+    expect((await fetch(authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's2'), { redirect: 'manual' })).status).toBe(409);
+    expect((await fetch(authorizeUrl(r.base, 'https://antigravity.google/oauth/client-metadata.json'), { redirect: 'manual' })).status).toBe(429);
+    expect(r.lookups).toHaveLength(looked);
+    answers[0]!(false);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const held = r.lookups.length;
+    expect((await fetch(authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's3'), { redirect: 'manual' })).status).toBe(302);
+    expect(r.lookups).toHaveLength(held);
+  });
+});
+
+describe('Remove while the dialog shows', () => {
+  test('closes it, and a later Allow delivers nothing and allows nothing', async () => {
+    let approve: (value: boolean) => void = () => undefined;
+    let signalOf: AbortSignal | undefined;
+    const r = await rig({ answer: (signal) => { signalOf = signal; return new Promise<boolean>((resolve) => { approve = resolve; }); } });
+    const answer = await waitPath(r.base, authorizeUrl(r.base));
+    r.auth.revoke(CLAUDE_CODE_CLIENT);
+    expect(signalOf?.aborted).toBe(true);
+    approve(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await answerAt(answer)).status).toBe(400);
+    expect(r.called).toEqual([]);
+    expect(r.auth.approvals()).toEqual([]);
+    expect(r.answers.map((outcome) => outcome.outcome)).toEqual(['cancelled']);
+    expect((await fetch(authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's2'), { redirect: 'manual' })).status).toBe(200);
+  });
+});

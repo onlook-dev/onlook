@@ -1,17 +1,22 @@
 import { afterAll, describe, expect, it } from 'bun:test';
 import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { cleanupTempFixtures, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
+import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
+import { canonicalPath } from '../lib/canonical-path.js';
 import { blankWithoutHistory, claimBlankBucket } from '../workspace/blank.js';
-import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
-import type { Via } from './clients.js';
+import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
+import type { ClientKind, Via } from './clients.js';
+import { NOT_IN_PLACE } from './run-tools.js';
 import { registerTools } from './tools.js';
 
-async function listed(): Promise<{ name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean } }[]> {
+type Listed = { name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean } };
+
+async function listed(kind: ClientKind, via: Via | undefined): Promise<Listed[]> {
   const server = new McpServer({ name: 'onlook', version: '0' });
-  registerTools(server, 'claude-code', { called: () => undefined }, 'claude-code');
+  registerTools(server, kind, { called: () => undefined }, 'claude-code', 'outside-agent', via as Via);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: 'test', version: '0' });
@@ -24,15 +29,57 @@ async function listed(): Promise<{ name: string; description?: string; inputSche
   }
 }
 
+const RUN_TOOLS = ['get_project_setup', 'run_project_setup', 'save_project_setup', 'server_running'];
+const runToolsIn = (tools: Listed[]): string[] => tools.map((tool) => tool.name).filter((name) => RUN_TOOLS.includes(name)).sort();
+
+describe('the run tools', () => {
+  it('are listed to an agent on this Mac, each taking a project', async () => {
+    const tools = await listed('claude-code', 'local');
+    expect(runToolsIn(tools)).toEqual(RUN_TOOLS);
+    for (const name of RUN_TOOLS) expect(tools.find((tool) => tool.name === name)?.inputSchema.required).toContain('project');
+  });
+
+  it('are listed to no relayed agent, and to none whose call does not say it is local, as the hosted catalog reads them', async () => {
+    expect(runToolsIn(await listed('claude-code', 'cloud'))).toEqual([]);
+    expect(runToolsIn(await listed('claude-code', undefined))).toEqual([]);
+  });
+
+  it("are not listed to Claude Desktop's chat, which has no shell on this Mac", async () => {
+    expect(runToolsIn(await listed('claude-desktop', 'local'))).toEqual([]);
+    expect(runToolsIn(await listed('claude-desktop-folder', 'local'))).toEqual(RUN_TOOLS);
+  });
+
+  it('mark saving and running a setup destructive, and reading it read-only', async () => {
+    const tools = await listed('codex', 'local');
+    const hints = (name: string) => tools.find((tool) => tool.name === name)?.annotations;
+    expect(hints('save_project_setup')?.destructiveHint).toBe(true);
+    expect(hints('run_project_setup')?.destructiveHint).toBe(true);
+    expect(hints('get_project_setup')?.readOnlyHint).toBe(true);
+    expect(hints('server_running')?.readOnlyHint).toBe(true);
+  });
+
+  it('describe every argument, and name no tool the agent is not offered', async () => {
+    const tools = await listed('claude-code', 'local');
+    const names = new Set(tools.map((tool) => tool.name));
+    for (const name of RUN_TOOLS) {
+      const tool = tools.find((candidate) => candidate.name === name)!;
+      const properties = (tool.inputSchema.properties ?? {}) as Record<string, { description?: string }>;
+      expect({ name, undescribed: Object.keys(properties).filter((arg) => properties[arg]?.description === undefined) }).toEqual({ name, undescribed: [] });
+      const named = (tool.description ?? '').match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? [];
+      expect({ name, unoffered: named.filter((word) => word.endsWith('_setup') || word === 'server_running').filter((word) => !names.has(word)) }).toEqual({ name, unoffered: [] });
+    }
+  });
+});
+
 describe('the tools an outside agent lists', () => {
   it('offers resize_frame by name, taking a Frame and its new size (ONL-3463)', async () => {
-    const resize = (await listed()).find((tool) => tool.name === 'resize_frame');
+    const resize = (await listed('claude-code', 'local')).find((tool) => tool.name === 'resize_frame');
     expect(resize?.description).toContain('move_frame');
     expect(Object.keys(resize?.inputSchema.properties ?? {}).sort()).toEqual(['frame_id', 'height', 'project', 'width']);
   });
 
   it('offers delete_project_file, marked destructive (ONL-3463)', async () => {
-    const remove = (await listed()).find((tool) => tool.name === 'delete_project_file');
+    const remove = (await listed('claude-code', 'local')).find((tool) => tool.name === 'delete_project_file');
     expect(remove?.annotations?.destructiveHint).toBe(true);
     expect(Object.keys(remove?.inputSchema.properties ?? {}).sort()).toEqual(['path', 'project']);
   });
@@ -101,5 +148,70 @@ describe('what a relayed agent is told about where it runs (ONL-3607)', () => {
     expect(relayed).toContain('If your own tools reach');
     expect(relayed).not.toContain('this Mac');
     expect(await said('local', 'write_project_file', args)).toContain("can't reach this Mac");
+  });
+});
+
+async function call(kind: ClientKind, via: Via, tool: string, args: Record<string, unknown> = {}): Promise<{ text: string; isError: boolean }> {
+  const server = new McpServer({ name: 'onlook', version: '0' });
+  registerTools(server, kind, { called: () => undefined }, 'claude-code', `${kind}.test`, via);
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  const client = new Client({ name: 'test', version: '0' });
+  await client.connect(clientSide);
+  try {
+    const result = (await client.callTool({ name: tool, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    return { text: result.content.map((part) => part.text).join('\n'), isError: result.isError === true };
+  } finally {
+    await client.close();
+    await server.close();
+  }
+}
+
+describe("a person's checkout and Onlook's Projects of it", () => {
+  const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];
+  let checkout = '';
+  let copy = '';
+  let outside = '';
+
+  function seed(): void {
+    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: 'mcp-tools-where' });
+    process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'mcp-tools-where-state' });
+    resetWorkspaceCache();
+    checkout = makeDirWithFiles({ name: 'mcp-tools-checkout' });
+    copy = join(workspaceRoot(), 'github.com-a-site', 'site-a1');
+    outside = makeDirWithFiles({ name: 'mcp-tools-outside' });
+    mkdirSync(copy, { recursive: true });
+    const record = { workspaceName: 'site', baseBranch: 'main', sourceRepoName: 'site', sourcePath: checkout, sourceRepoRoot: checkout, repoIdentity: 'github.com/a/site', copiedEnvFiles: [] };
+    rememberProject({ ...record, workspacePath: checkout, branchName: 'main', placement: 'in-place' });
+    rememberProject({ ...record, workspacePath: copy, workspaceName: 'site-a1', branchName: 'onlook/site', origin: 'imported' });
+    rememberProject({ ...record, workspacePath: outside, workspaceName: 'feature', branchName: 'feature' });
+  }
+
+  afterAll(() => {
+    restoreWorkspaceRoot();
+    if (enteringStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
+    else process.env['STUDIO_STATE_ROOT'] = enteringStateRoot;
+    cleanupTempFixtures();
+  });
+
+  it('refuses to save or run a setup in a folder shown in place', async () => {
+    seed();
+    const definition = { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 3000 }] };
+    expect(await call('codex', 'local', 'save_project_setup', { project: checkout, definition, expectedRevision: null })).toEqual({ text: NOT_IN_PLACE, isError: true });
+    expect(await call('codex', 'local', 'run_project_setup', { project: checkout, action: 'start' })).toEqual({ text: NOT_IN_PLACE, isError: true });
+  });
+
+  it("lists each Project's kind, and the folder a copy or a worktree came from only to an agent on this Mac", async () => {
+    seed();
+    type Row = { project: string; kind?: string; copyOf?: string; worktreeOf?: string };
+    const rows = async (via: Via): Promise<Row[]> => (JSON.parse((await call('claude-code', via, 'list_projects')).text) as { projects: Row[] }[]).flatMap((workspace) => workspace.projects);
+    const local = await rows('local');
+    const row = (path: string, from: Row[]) => from.find((candidate) => canonicalPath(candidate.project) === canonicalPath(path));
+    expect(row(checkout, local)).toMatchObject({ kind: 'in-place' });
+    expect(row(copy, local)).toMatchObject({ kind: 'copy', copyOf: canonicalPath(checkout) });
+    expect(row(outside, local)).toMatchObject({ kind: 'worktree', worktreeOf: canonicalPath(checkout) });
+    const relayed = await rows('cloud');
+    expect(row(copy, relayed)?.kind).toBe('copy');
+    expect(relayed.filter((candidate) => candidate.copyOf !== undefined || candidate.worktreeOf !== undefined)).toEqual([]);
   });
 });

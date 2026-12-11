@@ -1,49 +1,90 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { appFolders, childEnv, cliArgs, placesFor, scratchClaude, signInBook, signInCommand, signInOutputTail, spawnSignIn } from './agent-app-host.js';
+import { agentSignIns, answerPrinted, appFolders, authorizeUrlIn, childEnv, cliArgs, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn } from './agent-app-host.js';
+import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval } from './local-auth.js';
 
-describe('a sign-in that needs a terminal', () => {
-  test('runs under script on macOS, so the CLI gets one with nobody typing into it', () => {
-    expect(signInCommand('/bin/claude', ['mcp', 'login', 'onlook'], true, 'darwin')).toEqual(['/usr/bin/script', ['-q', '/dev/null', '/bin/claude', 'mcp', 'login', 'onlook']]);
+describe('a sign-in that waits on the browser', () => {
+  test('keeps its input open, so the CLI never reads an end of input while it waits', () => {
+    const child = spawnSignIn(process.execPath, ['-e', ''], { cwd: tmpdir(), env: { HOME: homedir() } }) as ChildProcess;
+    expect(child.stdin).not.toBeNull();
+    child.kill();
+  });
+});
+
+describe('the sign-in address a CLI printed', () => {
+  const origin = 'http://127.0.0.1:47820';
+  const url = `${origin}/authorize?response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fclaude-code-client-metadata&state=s1`;
+
+  test('is found once printed in full, inside a terminal link or on its own line', () => {
+    expect(authorizeUrlIn(`Open this link:\r\n${url}\r\nPaste the URL:`, origin)).toBe(url);
+    expect(authorizeUrlIn(`\u001b]8;;${url}\u0007Open\u001b]8;;\u0007`, origin)).toBe(url);
   });
 
-  test('runs as itself where it needs none, or where script is not macOS’s', () => {
-    expect(signInCommand('/bin/codex', ['mcp', 'login', 'onlook'], false, 'darwin')).toEqual(['/bin/codex', ['mcp', 'login', 'onlook']]);
-    expect(signInCommand('/bin/claude', ['mcp', 'login', 'onlook'], true, 'win32')).toEqual(['/bin/claude', ['mcp', 'login', 'onlook']]);
+  test('is not read while it is still arriving, or when it is another server’s', () => {
+    expect(authorizeUrlIn(`Open this link:\r\n${url}`, origin)).toBeUndefined();
+    expect(authorizeUrlIn(`${url.replace('47820', '47821')}\n`, origin)).toBeUndefined();
+  });
+});
+
+describe('answering a printed sign-in', () => {
+  test('types the answer at the CLI’s prompt in the terminal Onlook holds, once', async () => {
+    const typed: string[] = [];
+    const asked: string[] = [];
+    const auth = {
+      completeDirect: (url: string, _origin: string, type?: (answer: string) => void) => {
+        asked.push(url);
+        type?.('http://127.0.0.1:5555/callback?code=c&state=s1');
+        return Promise.resolve({ ok: true, delivered: 'terminal' as const });
+      },
+    };
+    const watch = answerPrinted('codex', { url: 'http://127.0.0.1:47820/mcp', auth }, { write: (data) => typed.push(data) });
+    const printed = 'Open:\r\nhttp://127.0.0.1:47820/authorize?client_id=x&state=s1\r\nCallback URL (input hidden): ';
+    watch(printed);
+    watch(`${printed}more`);
+    await Promise.resolve();
+    expect(asked).toEqual(['http://127.0.0.1:47820/authorize?client_id=x&state=s1']);
+    expect(typed).toEqual(['http://127.0.0.1:5555/callback?code=c&state=s1\r']);
+  });
+});
+
+describe('what the local server approved, as agent apps read it', () => {
+  const approval = (clientId: string, label: string): Approval => ({ clientId, label, isSelfNamed: false, approvedAt: 1 });
+  const auth = (approvals: Approval[]) => {
+    const revoked: string[] = [];
+    const expected: string[] = [];
+    return {
+      approvals: () => approvals.filter((item) => !revoked.includes(item.clientId)),
+      revoke: (clientId: string) => {
+        revoked.push(clientId);
+        return true;
+      },
+      expectConnect: (clientId: string) => {
+        expected.push(clientId);
+      },
+      revoked,
+      expected,
+    };
+  };
+
+  test('an app is approved through its own client, and revoking it revokes only that client', () => {
+    const local = auth([approval(CLAUDE_CODE_CLIENT, 'Claude Code'), approval('local-abc', 'Zed')]);
+    const signIns = localSignInsOf(local);
+    expect([signIns.isApproved('claude-code'), signIns.isApproved('codex')]).toEqual([true, false]);
+    signIns.revoke('claude-code');
+    expect(local.revoked).toEqual([CLAUDE_CODE_CLIENT]);
+    signIns.expectConnect('codex');
+    expect(local.expected).toEqual([CODEX_CLIENT]);
   });
 
-  test('starts the CLI and keeps it running while it waits on the browser, with a terminal on macOS', async () => {
-    const waiting = "process.stdout.write('waiting tty:' + process.stdin.isTTY + '\\n'); setTimeout(() => {}, 10000);";
-    const child = spawnSignIn(process.execPath, ['-e', waiting], { terminal: true, platform: process.platform, cwd: tmpdir(), env: { HOME: homedir() } });
-    try {
-      const first = await new Promise<string>((resolve) => {
-        let output = '';
-        child.stdout?.on('data', (chunk) => {
-          output += String(chunk);
-          if (output.includes('\n')) resolve(output);
-        });
-        child.once('exit', (code) => resolve(`exited ${String(code)}: ${output}`));
-      });
-      expect(first).toContain('waiting');
-      if (process.platform === 'darwin') expect(first).toContain('tty:true');
-      expect(child.exitCode).toBeNull();
-    } finally {
-      child.kill();
-    }
-  });
-
-  test('gives a terminal sign-in no input, since macOS script quits at once on a pipe', () => {
-    for (const platform of ['linux', 'win32'] as const) {
-      const child = spawnSignIn(process.execPath, ['-e', ''], { terminal: true, platform, cwd: tmpdir(), env: { HOME: homedir() } });
-      expect(child.stdin).toBeNull();
-      child.kill();
-    }
-    const piped = spawnSignIn(process.execPath, ['-e', ''], { terminal: false, platform: 'linux', cwd: tmpdir(), env: { HOME: homedir() } });
-    expect(piped.stdin).not.toBeNull();
-    piped.kill();
+  test('Settings hears each approval with the app it belongs to, when it has a row', () => {
+    expect(agentSignIns(auth([approval(CODEX_CLIENT, 'Codex'), { ...approval('local-abc', 'Zed'), isSelfNamed: true }]))).toEqual([
+      { clientId: CODEX_CLIENT, name: 'Codex', isSelfNamed: false, approvedAt: 1, app: 'codex' },
+      { clientId: 'local-abc', name: 'Zed', isSelfNamed: true, approvedAt: 1 },
+    ]);
+    expect(agentSignIns(undefined)).toEqual([]);
   });
 });
 

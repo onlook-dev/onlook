@@ -88,7 +88,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
-import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppSignInEnd, AgentAppsSnapshot } from './agent-apps.js';
+import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppSignInEnd, AgentAppsSnapshot, AgentSignIn } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -231,6 +231,10 @@ export const CHANNELS = {
     agentAppsCheck: { name: 'agentApps:check', from: TAB, request: one<AgentAppId>(), response: of<AgentAppSignIn>(), tab: 'agentAppsCheck' },
     /** Answers once the sign-in has started, not finished. */
     agentAppsSignIn: { name: 'agentApps:signIn', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsSignIn' },
+    /** The apps Onlook's local server approved on this computer. */
+    agentSignInsList: { name: 'agentSignIns:list', from: TAB, request: none, response: of<AgentSignIn[]>(), tab: 'agentSignInsList' },
+    /** Takes an approval's `clientId`; false when there was none. */
+    agentSignInsRevoke: { name: 'agentSignIns:revoke', from: TAB, request: one<string>(), response: of<boolean>(), tab: 'agentSignInsRevoke' },
     /** Rejects when the cloud could not answer. */
     agentAccessList: { name: 'agentAccess:list', from: TAB, request: none, response: of<AgentAccessList>(), tab: 'agentAccessList' },
     /** Takes a grant's `clientId`; resolves once the cloud has cut the app off. */
@@ -440,6 +444,7 @@ export const CHANNELS = {
     flagsChanged: { name: 'app:flagsChanged', payload: of<StudioFlags>(), tab: 'onFlagsChanged' },
     agentAppActivity: { name: 'agentApps:activity', payload: of<AgentAppActivity>(), tab: 'onAgentAppActivity' },
     agentAppSignInEnded: { name: 'agentApps:signInEnded', payload: of<AgentAppSignInEnd>(), tab: 'onAgentAppSignInEnded' },
+    agentSignInsChanged: { name: 'agentSignIns:changed', payload: of<void>(), tab: 'onAgentSignInsChanged' },
     canvasFrameBlocked: { name: 'canvas:frame-blocked', payload: of<{ nodeId: string; url: string }>(), tab: 'onCanvasFrameBlocked' },
     /** From main: a focused guest delivers no key events to the host document (ONL-1989). */
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },
