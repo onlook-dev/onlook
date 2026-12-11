@@ -197,14 +197,14 @@ export interface Served {
   made: boolean;
 }
 
-export type ServingFacts = { kind: 'in-place'; isPlain: boolean; served?: Served; chat?: boolean } | { kind: 'onlook'; isStarter: boolean };
+export type ServingFacts = { kind: 'in-place'; isPlain: boolean; served?: Served; chat?: boolean; runTools?: boolean } | { kind: 'onlook'; isStarter: boolean; runTools?: boolean };
 
 export function servingWords(facts: ServingFacts): string[] {
   if (facts.kind === 'onlook') {
     return [
       facts.isStarter
         ? 'This Project is a folder Onlook made, not one shown in place. Onlook runs its server itself, so start no other; list_frames gives the url its Frames show.'
-        : "This Project is a git worktree Onlook made from the person's repository, with a branch of its own, not a folder shown in place. The person starts its dev server with Start; list_frames gives the url its Frames show.",
+        : `This Project is a git worktree Onlook made from the person's repository, with a branch of its own, not a folder shown in place. The person starts its dev server with Start${facts.runTools === true ? ', and run_project_setup starts it from here' : ''}; list_frames gives the url its Frames show.`,
       "Onlook's own agent works in it too, through Project Chat, and its edits land on the same canvas.",
     ];
   }
@@ -214,7 +214,7 @@ export function servingWords(facts: ServingFacts): string[] {
         `${facts.served.made ? '' : ' (it was already on the canvas)'}. The Frame shows a waiting page until index.html exists, then reloads on every save.`
       : facts.isPlain
         ? 'Onlook could not start its server for this folder. Run one yourself and show it with create_frame.'
-        : "Onlook does not run this folder's app. Start its dev server yourself, in this folder, then show it with create_frame by its url.";
+        : `Onlook does not run this folder's app. Start its dev server yourself, in this folder, then ${facts.runTools === true ? 'tell Onlook its port with server_running, so it tracks it, and ' : ''}show it with create_frame by its url.`;
   const start =
     facts.served !== undefined
       ? "The person can stop Onlook's server for this folder with Stop on the canvas and start it again with Start."

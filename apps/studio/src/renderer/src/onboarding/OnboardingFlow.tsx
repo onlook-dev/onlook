@@ -67,7 +67,8 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   }, [isAgentSetupOn]);
   useEffect(() => (isAgentSetupOn ? watchAgentAccess() : undefined), [isAgentSetupOn]);
   const hasHarness = useAgentSetupStore((state) => HARNESSES.some((id) => isConnected(state, id)));
-  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: hasHarness, ...state }));
+  const isCloudOn = useFlag('cloudMcp');
+  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: hasHarness, isCloudOn, ...state }));
   const blocked = useMachineStore(machineBlocked);
   const isCreatingBlank = useBlankCreateStore((state) => state.status.kind === 'creating' || state.status.kind === 'canceling');
   const needsMachine = useMachineStore(machineNeedsAttention);

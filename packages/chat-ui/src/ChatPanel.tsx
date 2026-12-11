@@ -283,7 +283,6 @@ export interface ChatPanelProps {
 const FULL_WIDTH_GHOST = { maxWidth: '100%' } as const;
 const FINISHED_ROW = { containIntrinsicSize: 'auto 100px' } as const;
 const FINISHED_REPLY = { ...FULL_WIDTH_GHOST, ...FINISHED_ROW } as const;
-const PIN_AFTER_REPLY = { position: 'relative', marginBlockStart: 'calc(var(--spacing-3) - var(--spacing-2))' } as const;
 const FOOTER_AFTER_CARD = { marginBlockStart: 'calc(var(--spacing-1) / -2)' } as const;
 
 const COMPOSER_EDITABLE = { minHeight: 80, width: '100%', minWidth: 0 } as React.CSSProperties;
@@ -769,7 +768,7 @@ export function ChatPanel({
                 nextTaskPicked={pickedTask(nextTasks.get(item.id), nextTaskPicks)}
                 {...(onNextTask ? { onNextTask } : {})}
                 {...(onNextTaskPick ? { onNextTaskPick } : {})}
-                {...(nextTaskPictures && (nextTasks.has(item.id) || sentTasks.has(item.id)) ? { nextTaskPictures } : {})}
+                {...(nextTaskPictures && (nextTasks.has(item.id) || sentTask?.kind === 'pinned') ? { nextTaskPictures } : {})}
                 hasTurnFooter={turnFooters.has(item.id)}
                 sentReplyHasTurnFooter={turnFooters.has(sentTasks.get(item.id)?.reply?.id ?? '')}
                 {...(setupRepo === undefined ? {} : { setupRepo })}
@@ -1354,18 +1353,28 @@ const TranscriptRow = memo(function TranscriptRow({
 
     case 'user':
       if (item.hidden === true) return null;
+      const chosenCard = chosenTask === null || sentTask === undefined ? null : (
+        <div
+          key="chosen-card"
+          className="chat-chosen-card"
+          data-chat-pin={sentTask.kind === 'pinned' ? 'next-task' : undefined}
+          data-testid={sentTask.kind === 'pinned' ? 'chat-next-task-pin' : undefined}
+          data-suggestion-exit={sentTask.kind === 'history' ? '' : undefined}
+          inert={sentTask.kind === 'history' ? true : undefined}
+        >
+          <div aria-hidden="true" style={PIN_BACKING} />
+          <StickyScrim />
+          <ChatMessage sender="assistant" data-role="assistant">
+            {chosenTask}
+          </ChatMessage>
+        </div>
+      );
       // The resume prompt is matched by its exact English text, so it never goes through the catalog or a translation (ONL-2665).
       if (item.origin === 'studio' && item.text === 'continue') return <HStack className={ROW_CLASS} data-testid="turn-resumed"><ToolRowStyles /><ShimmerText isActive={false} weight="normal" base={SHIMMER_BASE} crest={SHIMMER_CREST}>{strings.turnResumed}</ShimmerText></HStack>;
-      if (item.origin === 'suggestion' && sentTask !== undefined) {
+      if (item.origin === 'suggestion' && sentTask?.kind === 'pinned') {
         return chosenTask === null ? null : (
           <>
-            <div data-chat-pin="next-task" data-testid="chat-next-task-pin" style={PIN_AFTER_REPLY}>
-              <div aria-hidden="true" style={PIN_BACKING} />
-              <StickyScrim />
-              <ChatMessage sender="assistant" data-role="assistant">
-                {chosenTask}
-              </ChatMessage>
-            </div>
+            {chosenCard}
             {sentReply === undefined || !sentReplyHasTurnFooter ? null : (
               <div data-role="assistant" data-testid="chat-next-task-footer" style={FOOTER_AFTER_CARD}>
                 {replyFooter(sentReply)}
@@ -1374,7 +1383,7 @@ const TranscriptRow = memo(function TranscriptRow({
           </>
         );
       }
-      if (item.origin === 'suggestion') {
+      if (item.origin === 'suggestion' && sentTask?.kind !== 'history') {
         return (
           <ChatMessage sender="user" data-role="user" data-origin="suggestion" className="chat-suggestion-pin">
             <div className="chat-suggestion-pin-body">
@@ -1410,10 +1419,8 @@ const TranscriptRow = memo(function TranscriptRow({
           </>
         );
       }
-      return (
-        /* `data-role` is the harness's join key — asserted on instead of
-           rendered text, which is translatable. */
-        <ChatMessage sender="user" data-testid="chat-message" data-role="user" {...(item.origin === 'studio' ? { 'data-origin': 'studio' } : {})} className="chat-action-message">
+      const message = (
+        <ChatMessage sender="user" data-testid="chat-message" data-role="user" {...(item.origin === 'studio' ? { 'data-origin': 'studio' } : {})} data-suggestion-outcome={sentTask?.kind === 'history' ? 'succeeded' : undefined} className="chat-action-message">
           {/* Behind this row's own bubble, lit only while pinned. */}
           <StickyScrim />
           <ChatMessageBubble>
@@ -1485,6 +1492,7 @@ const TranscriptRow = memo(function TranscriptRow({
           )}
         </ChatMessage>
       );
+      return <>{chosenCard}{message}</>;
 
     case 'assistant-text':
       return (
@@ -1568,6 +1576,7 @@ const TranscriptRow = memo(function TranscriptRow({
           {calls.length > 0 ? (
             <ToolCalls
               calls={calls}
+              turnSucceeded={item.turnSucceeded === true}
               strings={strings}
               chevronIcon={chevronIcon}
               onRespond={onRespond}

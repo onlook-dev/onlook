@@ -1,8 +1,9 @@
-import type { ToolKind } from '@studio/events';
+import { isRecord, type FileActivity, type ToolKind } from '@studio/events';
 
 import { filledStr as str } from '../coerce.js';
 import { QUESTION_TOOL, toolKind, toolPresentation } from '../reduce.js';
 import { STUDIO_MCP_SERVER, STUDIO_TOOL_NAMES, STUDIO_TOOLS } from '../tool-names.js';
+import { inWorktree } from '../written-paths.js';
 
 const DYNAMIC_TOOL_ITEM = 'dynamicToolCall';
 const FILE_CHANGE_ITEM = 'fileChange';
@@ -19,18 +20,36 @@ export interface ToolPresentation {
   title: string;
   target?: string;
   changedTargets?: string[];
+  fileActivity?: FileActivity;
 }
 
 function field(input: unknown, key: string): string | undefined {
   return str((input as Record<string, unknown> | undefined)?.[key]);
 }
 
-const EDIT_ROW = { name: 'Edit', kind: 'edit' as ToolKind, title: 'Edit' };
-const FILE_CHANGE_ROWS: Readonly<Record<string, { name: string; kind: ToolKind; title: string }>> = {
+const EDIT_ROW = { name: 'Edit', kind: 'edit', title: 'Edit' } as const;
+const FILE_CHANGE_ROWS: Readonly<Record<string, { name: 'Write' | 'Edit' | 'Delete'; kind: ToolKind; title: string }>> = {
   add: { name: 'Write', kind: 'edit', title: 'Write' },
   update: EDIT_ROW,
   delete: { name: 'Delete', kind: 'delete', title: 'Delete' },
 };
+
+function projectFileActivity(item: unknown, cwd: string): FileActivity | undefined {
+  const changes = isRecord(item) ? item['changes'] : undefined;
+  if (!Array.isArray(changes)) return undefined;
+  let hasPath = false;
+  for (const change of changes as unknown[]) {
+    if (!isRecord(change)) continue;
+    const path = str(change['path']);
+    if (path === undefined) continue;
+    hasPath = true;
+    const kind = isRecord(change['kind']) ? change['kind'] : undefined;
+    const row = FILE_CHANGE_ROWS[str(kind?.['type']) ?? 'update'] ?? EDIT_ROW;
+    const target = inWorktree(path, cwd) ?? inWorktree(kind?.['move_path'], cwd);
+    if (target !== null) return { name: row.name, target };
+  }
+  return hasPath ? 'outside-project' : undefined;
+}
 
 function firstChange(item: unknown): Record<string, unknown> | undefined {
   const changes = (item as Record<string, unknown> | undefined)?.['changes'];
@@ -79,10 +98,12 @@ export function appServerToolPresentation(name: string, input: unknown, cwd: str
     const row = FILE_CHANGE_ROWS[type ?? 'update'] ?? EDIT_ROW;
     const path = str(change?.['path']);
     const changedTargets = changedPaths(input).map((changed) => relative(changed, cwd));
+    const fileActivity = projectFileActivity(input, cwd);
     return {
       ...row,
       ...(path ? { target: relative(path, cwd) } : {}),
       ...(changedTargets.length > 0 ? { changedTargets } : {}),
+      ...(fileActivity !== undefined ? { fileActivity } : {}),
     };
   }
 

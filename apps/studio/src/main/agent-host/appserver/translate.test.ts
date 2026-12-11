@@ -368,6 +368,21 @@ describe('a file change announces a tool row', () => {
     expect(foldSessionState(events).touchedFiles).toEqual([{ path: 'new.ts', status: 'created', hasSuccessfulChange: true }]);
   });
 
+  it('refreshes project activity from the latest patch without changing its approval subject', () => {
+    const scratch = { path: '/tmp/helper.py', kind: { type: 'add' } };
+    const edit = { path: '/tmp/test/a.ts', kind: { type: 'update' } };
+    const move = { path: '/tmp/test/b.ts', kind: { type: 'update', move_path: '/tmp/test/c.ts' } };
+    const { events } = drive([
+      turnStarted,
+      started({ type: 'fileChange', id: 'patch', changes: [scratch] }),
+      { method: 'item/fileChange/patchUpdated', params: { itemId: 'patch', changes: [scratch, edit] } },
+      completed({ type: 'fileChange', id: 'patch', status: 'completed', changes: [scratch, move, edit] }),
+    ], APPSERVER_PRESENTATION);
+    expect(events[1]).toMatchObject({ type: 'tool.start', name: 'Write', target: '/tmp/helper.py', fileActivity: 'outside-project' });
+    expect(events[2]).toMatchObject({ type: 'tool.update', target: '/tmp/helper.py', fileActivity: { name: 'Edit', target: 'a.ts' } });
+    expect(events[3]).toMatchObject({ type: 'tool.update', target: '/tmp/helper.py', fileActivity: { name: 'Edit', target: 'b.ts' } });
+  });
+
   it.each(['delete', 'move'] as const)('uses the revised %s operation for an already announced path', (operation) => {
     const initial = [{ path: '/tmp/test/a.ts', kind: { type: 'update' } }];
     const revised = [{ path: '/tmp/test/a.ts', kind: operation === 'delete' ? { type: 'delete' } : { type: 'update', move_path: '/tmp/test/b.ts' } }];

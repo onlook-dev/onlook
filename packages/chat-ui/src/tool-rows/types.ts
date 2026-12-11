@@ -11,7 +11,7 @@ import type { IconType } from '@astryxdesign/core/Icon';
  * approval box beneath it carries that. `canceled` is its own arm, not `error`:
  * a stop is not a failure, so it keeps the quiet ink and says so (ONL-2231).
  */
-export type ToolRowStatus = 'running' | 'completed' | 'error' | 'canceled';
+export type ToolRowStatus = 'running' | 'completed' | 'error' | 'canceled' | 'denied';
 
 /**
  * What a row reveals when expanded. A row with no detail does not expand and
@@ -37,6 +37,7 @@ export interface ToolRowsStrings {
   commandCount: string;
   /** `{target}` is `commandCount`, a phrase in the reader's language rather than a name, so its spacing is its own. */
   commandsVerb: { running: string; done: string };
+  commandsFailed: string;
   /** `{count}` — how many steps a condensed run of tool calls took, e.g. `5 steps`. */
   stepsDone: string;
   /** `{count}` and `{failed}` — a finished run where something failed, never fewer than two steps. */

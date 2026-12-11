@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { emptyState, PROJECT_SETUP_REPAIR_PROMPT, SETUP_REPAIR_CONTEXT_OPENING, SUGGEST_NEXT_TASKS_TOOL, type TranscriptItem } from '@studio/events';
+import { emptyState, foldSessionState, PROJECT_SETUP_REPAIR_PROMPT, SETUP_REPAIR_CONTEXT_OPENING, SUGGEST_NEXT_TASKS_TOOL, type StudioEvent, type TranscriptItem } from '@studio/events';
 import { VStack } from '@astryxdesign/core/Layout';
 import { ChatPanel, type ChatPanelProps } from './ChatPanel.js';
 import type { ChatStrings } from './strings.js';
@@ -302,6 +302,65 @@ describe('a confirmed next task pins while the agent works on it (ONL-2901)', ()
     { kind: 'user', id: 'u3', text: 'Show it on mobile', origin: 'suggestion' },
   ];
   const lineStrings = { ...strings, errorTitle: 'Failed', errorCutOffTitle: 'Cut off', failure: { line: { cutOff: 'Cut off.' } } } as ChatStrings;
+  const stamp = { sessionId: 'session', eventId: 'event', seq: 1, ts: 0, cwd: '/project' };
+  const suggestion: StudioEvent[] = [
+    { ...stamp, type: 'message.user', eventId: 'chosen', turnId: 'chosen-turn', text: 'Push the remix further', origin: 'suggestion' },
+    { ...stamp, type: 'turn.started', turnId: 'chosen-turn' },
+  ];
+  const end = (stopReason: string, turnId = 'chosen-turn'): StudioEvent => ({ ...stamp, type: 'turn.ended', turnId, stopReason });
+  const drawAttempt = (...events: StudioEvent[]): string => {
+    const state = foldSessionState([...suggestion, ...events]);
+    return render([...firstTap.slice(0, -1), ...state.items], state.isStreaming);
+  };
+
+  it.each(['success', 'completed', 'end_turn'])('draws a suggestion as the original sent prompt after %s', (reason) => {
+    const markup = drawAttempt(end(reason));
+    expect(markup).not.toContain('data-chat-pin="next-task"');
+    expect(markup).not.toContain('join key');
+    expect(markup.match(/data-testid="chat-user-actions"/g)).toHaveLength(2);
+    expect(markup).toContain('data-suggestion-exit="" inert=""');
+    expect(markup).toMatch(/data-suggestion-outcome="succeeded"[\s\S]*?>Push the remix further</);
+    expect(markup).toContain('data-testid="chat-response-meta"');
+  });
+
+  it('keeps the chosen card while pending, after failure or stop, and when another turn succeeds', () => {
+    for (const events of [[], [end('failed')], [end('interrupted')], [end('completed', 'other-turn')], [end('interrupted'), end('completed', 'chosen-turn')]]) {
+      expect(drawAttempt(...events)).toContain('data-chat-pin="next-task"');
+    }
+  });
+
+  it('settles a successful retry without changing the stopped card it repeated', () => {
+    const [prompt] = suggestion;
+    if (prompt?.type !== 'message.user') throw new Error('Expected the suggestion prompt');
+    const markup = drawAttempt(
+      end('interrupted'),
+      { ...prompt, eventId: 'retry', turnId: 'retry-turn' },
+      { ...stamp, type: 'turn.started', turnId: 'retry-turn' },
+      end('completed', 'retry-turn'),
+    );
+    expect(markup.match(/data-chat-pin="next-task"/g)).toHaveLength(1);
+    expect(markup.match(/data-suggestion-outcome="succeeded"/g)).toHaveLength(1);
+  });
+
+  it('pins a retry of completed work without duplicating its offering reply’s footer', () => {
+    const [prompt] = suggestion;
+    if (prompt?.type !== 'message.user') throw new Error('Expected the suggestion prompt');
+    const markup = drawAttempt(
+      end('completed'),
+      { ...prompt, eventId: 'retry', turnId: 'retry-turn' },
+      { ...stamp, type: 'turn.started', turnId: 'retry-turn' },
+    );
+    expect(markup.match(/data-chat-pin="next-task"/g)).toHaveLength(1);
+    expect(markup.match(/data-testid="chat-response-meta"/g)).toHaveLength(1);
+    expect(markup).toContain('data-testid="chat-next-task-footer"');
+  });
+
+  it('leaves a successful suggestion prompt that matched no card in its existing presentation', () => {
+    const markup = render([{ kind: 'user', id: 'unmatched', text: 'A different task', origin: 'suggestion', suggestionOutcome: 'succeeded' }]);
+    expect(markup).toContain('class="chat-suggestion-pin');
+    expect(markup).not.toContain('data-suggestion-outcome="succeeded"');
+  });
+
   const drawn = (items: TranscriptItem[]): string => renderToStaticMarkup(
     <ChatPanel state={{ ...emptyState, items: [...items, { kind: 'assistant-text', id: 'working', text: 'Working on it', isStreaming: true }], isStreaming: true }} connection={{ status: 'ok' }} strings={lineStrings} composerValue="" onComposerChange={() => {}} onSend={() => {}} onInterrupt={() => {}} onRespond={() => {}} onCopy={() => {}} chevronIcon={() => <span />} />,
   );

@@ -8,6 +8,11 @@ interface FlagDef {
 }
 
 export const FLAGS = {
+  'preview-window': {
+    default: false,
+    removeWhen: 'Preview tabs and windows are available to everyone (ONL-2595)',
+    renderer: true,
+  },
   'web-attribution-link': {
     default: false,
     removeWhen: 'Website attribution links are available to everyone (ONL-3080)',

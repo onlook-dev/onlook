@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { DevSwitch } from '../env/dev-switches.js';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
+import { AUTH_PATHS, type LocalAuth } from './local-auth.js';
 
 export const DEFAULT_MCP_PORT = 47820;
 export const MAX_REQUEST_BYTES = 1024 * 1024;
@@ -45,6 +46,8 @@ export interface McpServerOptions {
   /** False when what the session's client was shown has changed since: a 404 sends it back to initialize. */
   isCurrentSession?: (sessionId: string) => boolean | Promise<boolean>;
   onSessionEnd?: (sessionId: string) => void;
+  /** Signs in an app that came without the token: `/mcp` alone answers 401 and points it here. Asked per request; undefined leaves only the token address. */
+  localAuth?: () => LocalAuth | undefined;
 }
 
 export interface RunningMcpServer {
@@ -100,13 +103,43 @@ function presentedToken(req: IncomingMessage): string | undefined {
 
 type Refusal = { status: 403 | 404; reason: 'origin' | 'no-token' | 'wrong-token' | 'host' };
 
+function isOurHost(req: IncomingMessage, port: number): boolean {
+  return req.headers.host === `127.0.0.1:${String(port)}` || req.headers.host === `localhost:${String(port)}`;
+}
+
 function refusal(req: IncomingMessage, token: string, port: number): Refusal | undefined {
   if (req.headers.origin !== undefined) return { status: 403, reason: 'origin' };
   const given = presentedToken(req);
   if (given === undefined) return { status: 404, reason: 'no-token' };
   if (!sameToken(given, token)) return { status: 404, reason: 'wrong-token' };
-  if (req.headers.host !== `127.0.0.1:${String(port)}` && req.headers.host !== `localhost:${String(port)}`) return { status: 404, reason: 'host' };
+  if (!isOurHost(req, port)) return { status: 404, reason: 'host' };
   return undefined;
+}
+
+/** Undefined once the request may go on to the tools; otherwise it has been answered. */
+async function signInGate(req: IncomingMessage, res: ServerResponse, token: string, port: number, auth: LocalAuth | undefined, noteRefused: Refused): Promise<'served' | undefined> {
+  const path = new URL(req.url ?? '/', 'http://localhost').pathname;
+  if (auth !== undefined && AUTH_PATHS.has(path)) {
+    if (!isOurHost(req, port)) {
+      noteRefused('host', 404);
+      res.writeHead(404).end();
+      return 'served';
+    }
+    if (req.headers.origin !== undefined && req.method !== 'GET') {
+      noteRefused('origin', 403);
+      res.writeHead(403).end();
+      return 'served';
+    }
+    if (await auth.handle(req, res)) return 'served';
+  }
+  const refused = refusal(req, token, port);
+  if (refused === undefined) return undefined;
+  const isSignInPath = auth !== undefined && path === '/mcp' && (refused.reason === 'no-token' || refused.reason === 'wrong-token') && isOurHost(req, port);
+  if (isSignInPath && auth.approvalFor(req.headers.authorization) !== undefined) return undefined;
+  noteRefused(refused.reason, isSignInPath ? 401 : refused.status);
+  if (isSignInPath) auth.challenge(req, res, refused.reason === 'wrong-token');
+  else res.writeHead(refused.status).end();
+  return 'served';
 }
 
 type Body = { ok: true; value: unknown } | { ok: false; status: 400 | 413; reason: 'too-large' | 'not-json' };
@@ -157,12 +190,7 @@ function refusalLog(): Refused {
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, token: string, port: number, options: McpServerOptions, noteRefused: Refused): Promise<void> {
-  const refused = refusal(req, token, port);
-  if (refused !== undefined) {
-    noteRefused(refused.reason, refused.status);
-    res.writeHead(refused.status).end();
-    return;
-  }
+  if ((await signInGate(req, res, token, port, options.localAuth?.(), noteRefused)) === 'served') return;
   if (req.method === 'DELETE') {
     const sessionId = req.headers['mcp-session-id'];
     if (typeof sessionId !== 'string' || sessionId === '') {

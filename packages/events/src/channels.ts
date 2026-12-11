@@ -1,4 +1,5 @@
-import { ANY, CHROME, TAB, TASK_MANAGER, fields, ignored, none, of, one, optional, optionalOrNull, type ChannelTable } from './channel.js';
+import { ANY, CHROME, TAB, TASK_MANAGER, PREVIEW, fields, ignored, none, of, one, optional, optionalOrNull, type ChannelTable } from './channel.js';
+import type { PreviewAction, PreviewOpenRequest, PreviewState } from './preview.js';
 import type { StudioFlags } from './flags.js';
 import type { NotificationSoundPreference } from './notification-sounds.js';
 import type { OnlookActionResult, OnlookSignInMethod, OnlookState, TeamCommand, TeamResult } from './onlook.js';
@@ -87,7 +88,7 @@ import type {
 import type { LaunchLocation, StudioLocation } from './location.js';
 import type { OnboardingCompletion, OnboardingState, OnboardingProgress, SurveyAnswer } from './onboarding.js';
 import type { MachineHelpId, MachineInstallResult, MachineSnapshot } from './machine.js';
-import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppSignInEnd, AgentAppsSnapshot } from './agent-apps.js';
+import type { AgentAccessList, AgentAppActivity, AgentAppConnectRequest, AgentAppId, AgentAppRemoveRequest, AgentAppResult, AgentAppSignIn, AgentAppSignInEnd, AgentAppsSnapshot, AgentSignIn } from './agent-apps.js';
 import type { PanelsState } from './panels.js';
 import type { SidebarLayout } from './sidebar-layout.js';
 import type {
@@ -160,6 +161,8 @@ import type {
  */
 export const CHANNELS = {
   invoke: {
+    previewOpen: { name: 'preview:open', from: TAB, scope: 'project', request: one<PreviewOpenRequest>(), response: of<boolean>(), tab: 'openPreview' },
+    previewState: { name: 'preview:state', from: PREVIEW, request: none, response: of<PreviewState | null>(), preview: 'state' },
     projectSetupRead: { name: 'projectSetup:read', from: TAB, scope: 'project', request: none, response: of<ProjectSetupSnapshot>(), tab: 'projectSetupRead' },
     projectSetupAsk: { name: 'projectSetup:ask', from: TAB, scope: 'project', request: none, response: of<ProjectSetupAskResult>(), tab: 'projectSetupAsk' },
     onlookState: { name: 'onlook:state', from: TAB, request: none, response: of<OnlookState>(), tab: 'onlookState' },
@@ -230,6 +233,10 @@ export const CHANNELS = {
     agentAppsCheck: { name: 'agentApps:check', from: TAB, request: one<AgentAppId>(), response: of<AgentAppSignIn>(), tab: 'agentAppsCheck' },
     /** Answers once the sign-in has started, not finished. */
     agentAppsSignIn: { name: 'agentApps:signIn', from: TAB, request: one<AgentAppId>(), response: of<AgentAppResult>(), tab: 'agentAppsSignIn' },
+    /** The apps Onlook's local server approved on this computer. */
+    agentSignInsList: { name: 'agentSignIns:list', from: TAB, request: none, response: of<AgentSignIn[]>(), tab: 'agentSignInsList' },
+    /** Takes an approval's `clientId`; false when there was none. */
+    agentSignInsRevoke: { name: 'agentSignIns:revoke', from: TAB, request: one<string>(), response: of<boolean>(), tab: 'agentSignInsRevoke' },
     /** Rejects when the cloud could not answer. */
     agentAccessList: { name: 'agentAccess:list', from: TAB, request: none, response: of<AgentAccessList>(), tab: 'agentAccessList' },
     /** Takes a grant's `clientId`; resolves once the cloud has cut the app off. */
@@ -346,6 +353,8 @@ export const CHANNELS = {
     taskManagerSnapshot: { name: 'taskManager:snapshot', from: TASK_MANAGER, request: none, response: of<TaskManagerSnapshot | null>(), taskManager: 'snapshot' },
   },
   send: {
+    previewAction: { name: 'preview:action', from: PREVIEW, request: one<PreviewAction>(), preview: 'act' },
+    previewMenu: { name: 'preview:menu', from: CHROME, request: fields<{ tabId: string }>()('tabId'), chrome: 'previewMenu' },
     /** Main shows the window on a timer if this never arrives (ONL-1948). */
     uiReady: { name: 'ui:ready', from: ANY, request: none, tab: 'uiReady', chrome: 'uiReady' },
     uiInteractive: { name: 'ui:interactive', from: TAB, request: one<'loading' | 'ready'>(), tab: 'uiInteractive' },
@@ -364,9 +373,9 @@ export const CHANNELS = {
     telemetryEvent: { name: 'telemetry:event', from: ANY, request: one<RendererTelemetryEvent>(), tab: 'telemetryEvent', chrome: 'telemetryEvent' },
     telemetrySession: { name: 'telemetry:session', from: TAB, request: one<ReplaySessionReport>(), tab: 'telemetrySession' },
     /** `renderer/src/log.ts` is the caller; it scrubs first. */
-    logLine: { name: 'log:line', from: [...ANY, ...TASK_MANAGER], request: one<RendererLogLine>(), tab: 'log', chrome: 'log', taskManager: 'log' },
+    logLine: { name: 'log:line', from: [...ANY, ...TASK_MANAGER, ...PREVIEW], request: one<RendererLogLine>(), tab: 'log', chrome: 'log', taskManager: 'log', preview: 'log' },
     /** `renderer/src/errors.ts` is the caller; it scrubs first. */
-    telemetryException: { name: 'telemetry:exception', from: [...ANY, ...TASK_MANAGER], request: one<RendererExceptionReport>(), tab: 'telemetryException', chrome: 'telemetryException', taskManager: 'telemetryException' },
+    telemetryException: { name: 'telemetry:exception', from: [...ANY, ...TASK_MANAGER, ...PREVIEW], request: one<RendererExceptionReport>(), tab: 'telemetryException', chrome: 'telemetryException', taskManager: 'telemetryException', preview: 'telemetryException' },
     taskManagerRefresh: { name: 'taskManager:refresh', from: TASK_MANAGER, request: none, taskManager: 'refresh' },
     taskManagerShowTab: { name: 'taskManager:showTab', from: TASK_MANAGER, request: fields<{ tabId: string }>()('tabId'), taskManager: 'showTab' },
     taskManagerNoted: { name: 'taskManager:noted', from: TASK_MANAGER, request: one<TaskManagerAction>(), taskManager: 'noted' },
@@ -415,6 +424,7 @@ export const CHANNELS = {
     chromeAction: { name: 'chrome:action', from: CHROME, request: one<ChromeSlotAction>(), chrome: 'action' },
   },
   emit: {
+    previewChanged: { name: 'preview:changed', payload: of<PreviewState>(), preview: 'onState' },
     frameIdleChanged: { name: 'frame:idle-changed', payload: of<FrameIdleChanged>(), tab: 'onFrameIdleChanged' },
     draftFlushRequested: { name: 'drafts:flushRequested', payload: of<{ requestId: number }>(), tab: 'onDraftFlushRequested' },
     projectSetupChanged: { name: 'projectSetup:changed', payload: of<ProjectSetupSnapshot>(), tab: 'onProjectSetupChanged' },
@@ -436,6 +446,7 @@ export const CHANNELS = {
     flagsChanged: { name: 'app:flagsChanged', payload: of<StudioFlags>(), tab: 'onFlagsChanged' },
     agentAppActivity: { name: 'agentApps:activity', payload: of<AgentAppActivity>(), tab: 'onAgentAppActivity' },
     agentAppSignInEnded: { name: 'agentApps:signInEnded', payload: of<AgentAppSignInEnd>(), tab: 'onAgentAppSignInEnded' },
+    agentSignInsChanged: { name: 'agentSignIns:changed', payload: of<void>(), tab: 'onAgentSignInsChanged' },
     canvasFrameBlocked: { name: 'canvas:frame-blocked', payload: of<{ nodeId: string; url: string }>(), tab: 'onCanvasFrameBlocked' },
     /** From main: a focused guest delivers no key events to the host document (ONL-1989). */
     canvasZoom: { name: 'canvas:zoom', payload: of<CanvasZoomCommand>(), tab: 'onCanvasZoom' },

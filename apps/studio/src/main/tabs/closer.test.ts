@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { IPC_EMIT } from '@studio/events';
 import { TabBook } from './book.js';
+import { testSelection } from './selection.test-support.js';
 import { TabCloser, type TabCloserPort } from './closer.js';
 import type { TabPresentation } from './presentation.js';
 import type { Tab } from './tab.js';
@@ -11,7 +12,7 @@ import { TabViewLifecycle } from './view-lifecycle.js';
 function rig(options: { confirm?: boolean; confirmClose?: TabCloserPort['confirmClose']; flushDraft?: TabCloserPort['flushDraft'] } = {}) {
   const log: string[] = [];
   let shownId: string | undefined;
-  const book = new TabBook(undefined);
+  const book = new TabBook(undefined, testSelection());
   book.finishBoot();
   Object.assign(book, { persist: () => { log.push('persist'); } });
   const views = {

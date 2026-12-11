@@ -133,6 +133,7 @@ export function createSessionProjection(): SessionProjection {
     streamingIndices.add(items.length);
   };
   let openToolGroup: number | null = null;
+  let activeToolTurn: { id: string; groups: number[] } | undefined;
   /** Keyed per stream: sub-agent blocks interleave with the root's, and one shared index left two parallel `Task` thoughts settling each other. */
   const openThinking = new Map<string, number>();
   const streamKey = (parentToolUseId?: string): string => parentToolUseId ?? 'root';
@@ -141,6 +142,7 @@ export function createSessionProjection(): SessionProjection {
   let turnHasPrompt = false;
   let turnPromptId: string | undefined;
   let turnHasErrorRow = false;
+  let pendingSuggestion: { turnId: string; rowIndex: number } | undefined;
   /** Kept past `turn.ended`: a failed result's `session.error` follows the end (ONL-2187). */
   let currentTurnId: string | undefined;
   let lastUserTurnId: string | undefined;
@@ -233,6 +235,8 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.ended':
+        pendingSuggestion = undefined;
+        activeToolTurn = undefined;
         if (e.reason === 'interrupted') state.interrupted = !dismissedSinceUser;
         else if (e.reason === 'error') state.interrupted = false;
         else state.interrupted ??= false;
@@ -242,6 +246,8 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.boundary':
+        pendingSuggestion = undefined;
+        activeToolTurn = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         appendItem({ kind: 'boundary', id: e.eventId, message: e.message });
@@ -255,6 +261,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.error':
+        pendingSuggestion = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         // The sign-in card, or codex's banner, renders a failure a sign-in can fix (ONL-2187, ONL-2114, ONL-2491); one Claude death raises two errors, one card.
@@ -280,6 +287,10 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'turn.started':
+        if (pendingSuggestion?.turnId !== e.turnId) pendingSuggestion = undefined;
+        if (activeToolTurn?.id !== e.turnId) {
+          activeToolTurn = { id: e.turnId, groups: [] };
+        }
         state.interrupted = false;
         dismissedSinceUser = false;
         state.error = undefined;
@@ -324,6 +335,9 @@ export function createSessionProjection(): SessionProjection {
           closeToolGroup();
           settleThinking(undefined, true);
           if (e.messageId !== undefined) userRows.set(e.messageId, items.length);
+          if (row.origin === 'suggestion' && !joinsTurn && !row.hidden && row.delivery === undefined) {
+            pendingSuggestion = { turnId: e.turnId, rowIndex: items.length };
+          }
           appendItem(row);
         }
         turnPrompt = resendOf(row);
@@ -431,6 +445,7 @@ export function createSessionProjection(): SessionProjection {
           kind: e.kind,
           title: e.title,
           target: e.target,
+          ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
           status: e.status,
           displayStatus: e.status,
           input: e.input,
@@ -443,6 +458,7 @@ export function createSessionProjection(): SessionProjection {
             kind: e.kind,
             title: e.title,
             target: e.target,
+            ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
           });
           break;
         }
@@ -452,6 +468,7 @@ export function createSessionProjection(): SessionProjection {
         if (openToolGroup == null) {
           settleThinking(e.parentToolUseId);
           openToolGroup = items.length;
+          activeToolTurn?.groups.push(openToolGroup);
           appendItem({ kind: 'tools', id: e.eventId, calls: [view] });
         } else {
           const g = items[openToolGroup];
@@ -472,6 +489,7 @@ export function createSessionProjection(): SessionProjection {
           ...(e.input !== undefined ? { input: e.input } : {}),
           ...(e.title ? { title: e.title } : {}),
           ...(e.target ? { target: e.target } : {}),
+          ...(e.fileActivity !== undefined ? { fileActivity: e.fileActivity } : {}),
         });
         break;
       }
@@ -524,6 +542,25 @@ export function createSessionProjection(): SessionProjection {
       }
 
       case 'turn.ended': {
+        const turnSucceeded = e.isError !== true && (e.stopReason === 'completed' || e.stopReason === 'success' || e.stopReason === 'end_turn');
+        if (pendingSuggestion?.turnId === e.turnId) {
+          const { rowIndex } = pendingSuggestion;
+          pendingSuggestion = undefined;
+          const row = items[rowIndex];
+          if (row?.kind === 'user' && row.delivery === undefined && turnSucceeded) {
+            replaceItem(rowIndex, { ...row, suggestionOutcome: 'succeeded' });
+          }
+        }
+        if (activeToolTurn?.id === e.turnId) {
+          if (turnSucceeded) {
+            for (const index of activeToolTurn.groups) {
+              const group = items[index];
+              if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true }, false);
+              if (openToolGroup === index) closeToolGroup();
+            }
+          }
+          activeToolTurn = undefined;
+        }
         state.interrupted = (e.stopReason === 'interrupted' || e.stopReason === 'aborted') && !dismissedSinceUser;
         // No cumulative cost is projected: the SDK's `total_cost_usd` restarts on a resumed session.
         state.isStreaming = false;

@@ -1,9 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { AGENT_FEELINGS, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
+import { AGENT_FEELINGS, isInPlaceWorkspace, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
 import { DETACHED_CANVAS_SINKS, noCanvas } from '../agent-host/canvas-tools.js';
 import { canvasHistorySinks } from '../agent-host/canvas-history-sinks.js';
-import { studioToolDefinitions, type StudioToolSinks } from '../agent-host/studio-tools.js';
+import { PROJECT_SETUP_DEFINITION, PROJECT_SETUP_RUN_ACTION, RUN_SETUP_DESCRIPTION, SAVE_SETUP_DESCRIPTION } from '../agent-host/project-setup-tools.js';
+import { serverRunningTool, studioToolDefinitions, type StudioToolSinks } from '../agent-host/studio-tools.js';
 import {
   applyAgentCreateFrame,
   applyAgentCreateImage,
@@ -34,13 +35,14 @@ import { log } from '../log/index.js';
 import { hasReachedProduct } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost, studioStarterEntry } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
+import { reportRunningServer } from '../server/report-running.js';
 import { withPageFiles } from '../starter/adapter.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { starterHost } from '../starter/index.js';
 import { tabHost } from '../tabs/host.js';
 import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importWorktreeAt } from '../workspace/import.js';
-import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder } from '../workspace/store.js';
+import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
@@ -52,7 +54,18 @@ import { guideText, reachFor } from './primer.js';
 import type { ClientKind, Via } from './clients.js';
 import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
-import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type OfferedToolName, type ToolAnnotations } from './offered.js';
+import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type LocalRunToolName, type OfferedToolName, type ToolAnnotations } from './offered.js';
+import {
+  createRunTools,
+  createServerReport,
+  GET_SETUP_OUTSIDE,
+  NOT_IN_PLACE,
+  offersRunTools,
+  RUN_IN_PLACE,
+  RUN_SETUP_OUTSIDE_TAIL,
+  SAVE_SETUP_OUTSIDE_TAIL,
+} from './run-tools.js';
+import { elsewhere, filesLine, placeOf } from './where.js';
 
 const logger = log('mcp');
 
@@ -327,20 +340,27 @@ const blank = blankProjects({
   hidePanels,
 });
 
-function projectList(): unknown {
+const isOpen = (path: string): boolean => openTabFor(path) !== undefined;
+
+function projectList(via: Via): unknown {
   const tabs = tabHost()?.state();
   const activePath = tabs?.tabs.find((tab) => tab.id === tabs.activeId)?.workspacePath;
   return listWorkspaces().map((workspace) => ({
     workspace: workspace.name,
-    projects: workspace.projects.map((project) => ({
-      project: project.workspacePath,
-      name: project.name,
-      branch: project.branchName,
-      missing: project.missing,
-      fileTools: fileToolsReach(project.workspacePath),
-      openInTab: openTabFor(project.workspacePath) !== undefined,
-      activeTab: activePath !== undefined && canonicalPath(activePath) === canonicalPath(project.workspacePath),
-    })),
+    projects: workspace.projects.map((project) => {
+      const place = placeOf(project.workspacePath, isOpen);
+      return {
+        project: project.workspacePath,
+        name: project.name,
+        branch: project.branchName,
+        ...(place === undefined ? {} : { kind: place.kind }),
+        ...(place === undefined || via !== 'local' ? {} : place.kind === 'copy' ? { copyOf: place.source } : place.kind === 'worktree' ? { worktreeOf: place.source } : {}),
+        missing: project.missing,
+        fileTools: fileToolsReach(project.workspacePath),
+        openInTab: openTabFor(project.workspacePath) !== undefined,
+        activeTab: activePath !== undefined && canonicalPath(activePath) === canonicalPath(project.workspacePath),
+      };
+    }),
   }));
 }
 
@@ -357,7 +377,7 @@ const HIDE_PANELS = z
       "They can open either panel again from Onlook's top bar. Leave it out to keep the panels as they are.",
   );
 
-async function openFolderTool(asked: string, hide: boolean): Promise<ToolResult> {
+async function openFolderTool(asked: string, hide: boolean, via: Via, runTools: boolean): Promise<ToolResult> {
   const reply = await openFolder(asked, {
     resolveProject,
     hasWindow: () => tabHost() !== undefined,
@@ -381,7 +401,8 @@ async function openFolderTool(asked: string, hide: boolean): Promise<ToolResult>
     servePlainFolder: (cwd) => blank.servePlainFolder(cwd),
     servesPlainFolder,
     isStarterServed: isStarterServedProject,
-  }, { hidePanels: hide });
+    elsewhere: (cwd) => elsewhere(cwd, via, isOpen),
+  }, { hidePanels: hide, runTools });
   return text(reply.text, reply.isError);
 }
 
@@ -419,7 +440,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       description: "Onlook's guidance for working on its canvas: how Projects, tabs, Frames and pages work, and how the person watches you. Worth one call before your first canvas work.",
       annotations: outsideAnnotations('get_onlook_guide', { title: 'Read the Onlook guide', readOnlyHint: true }),
     },
-    counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText(kind, via)))) as never,
+    counted('get_onlook_guide', hooks, () => Promise.resolve(text(guideText(kind, via, workspaceRoot())))) as never,
   );
 
   server.registerTool(
@@ -434,7 +455,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
     },
-    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true)) as never,
+    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true, via, offersRunTools(kind, via))) as never,
   );
 
   server.registerTool(
@@ -443,7 +464,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       description: "List Onlook's Workspaces (one per repository) and the Projects in each. A Project's `project` path is what the canvas tools take.",
       annotations: outsideAnnotations('list_projects', { title: 'List Projects', readOnlyHint: true }),
     },
-    counted('list_projects', hooks, () => Promise.resolve(text(JSON.stringify(projectList(), null, 2)))) as never,
+    counted('list_projects', hooks, () => Promise.resolve(text(JSON.stringify(projectList(via), null, 2)))) as never,
   );
 
   server.registerTool(
@@ -466,6 +487,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
         },
         hidePanels,
         onOpen: (cwd) => blank.onOpen(cwd),
+        filesLine: (cwd) => filesLine(cwd, via, isOpen),
       }, { hidePanels: args['hide_panels'] === true });
       return text(reply.text, reply.isError);
     }) as never,
@@ -639,6 +661,62 @@ function registerEmoteTool(server: McpServer, from: OutsideAgentName, hooks: Too
   );
 }
 
+const runTools = createRunTools({
+  open: ensureOpen,
+  reportServer: createServerReport({
+    project: knownProject,
+    report: reportRunningServer,
+    frames: async (cwd, repoIdentity) =>
+      (await listAgentFrames(cwd, repoIdentity, { drainConsole: false })).map((reading) => ({ id: reading.id, homeUrl: reading.homeUrl, url: (reading as { currentUrl?: string }).currentUrl })),
+  }),
+});
+
+async function inRunProject(name: LocalRunToolName, args: Record<string, unknown>, seat: string): Promise<AnyResult> {
+  const { project, ...rest } = args as { project: string } & Record<string, unknown>;
+  const cwd = resolveProject(project);
+  if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+  const record = knownProject(cwd);
+  if (record !== undefined && isInPlaceWorkspace(record) && !RUN_IN_PLACE.has(name)) return text(NOT_IN_PLACE, true);
+  if (name !== 'get_project_setup' && !(await isWarm(cwd)) && !agentMayFront(seat)) return text(NOT_OPEN, true);
+  return runTools[name](cwd, rest);
+}
+
+function runToolShapes(): Record<LocalRunToolName, { description: string; inputSchema: Record<string, z.ZodType>; title: string }> {
+  const reported = serverRunningTool(() => undefined);
+  return {
+    get_project_setup: { description: GET_SETUP_OUTSIDE, inputSchema: {}, title: 'Read setup script' },
+    save_project_setup: {
+      description: `${SAVE_SETUP_DESCRIPTION}${SAVE_SETUP_OUTSIDE_TAIL}`,
+      inputSchema: {
+        definition: PROJECT_SETUP_DEFINITION.describe('The setup: prepare, install (script, inputs, outputs) and servers (id, cwd, start, port).'),
+        expectedRevision: z.string().nullable().describe("saved.revision from get_project_setup, or null when the Project has no saved setup."),
+      },
+      title: 'Save setup script',
+    },
+    run_project_setup: {
+      description: `${RUN_SETUP_DESCRIPTION}${RUN_SETUP_OUTSIDE_TAIL}`,
+      inputSchema: {
+        action: PROJECT_SETUP_RUN_ACTION.shape.action.describe('start, stop or restart.'),
+        serverIds: PROJECT_SETUP_RUN_ACTION.shape.serverIds.describe('Saved server ids to act on; every saved server when left out.'),
+      },
+      title: 'Run setup script',
+    },
+    server_running: { description: reported.description, inputSchema: reported.inputSchema as Record<string, z.ZodType>, title: 'Report a running server' },
+  };
+}
+
+function registerRunTools(server: McpServer, hooks: ToolHooks, seat: string): void {
+  const shapes = runToolShapes();
+  for (const name of Object.keys(shapes) as LocalRunToolName[]) {
+    const shape = shapes[name];
+    server.registerTool(
+      name,
+      { description: shape.description, inputSchema: { project: PROJECT_ARG, ...shape.inputSchema }, annotations: outsideAnnotations(name, { title: shape.title }) },
+      counted(name, hooks, (args) => inRunProject(name, args, seat)) as never,
+    );
+  }
+}
+
 async function openForCursor(project: string): Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }> {
   const cwd = resolveProject(project);
   if (cwd === undefined) return { ok: false, result: text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true) };
@@ -652,12 +730,13 @@ export function revealProject(cwd: string): void {
   if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
 }
 
-/** `seat` names this agent session's cursor; each session has its own. */
-export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via = 'local'): void {
+/** `seat` names this agent session's cursor; each session has its own. The hosted catalog is read through a call that passes no `via`, so only an explicit `local` gets the run tools. */
+export function registerTools(server: McpServer, kind: ClientKind, given: Omit<ToolHooks, 'agent' | 'seat'>, agent: OutsideAgentName, seat = 'outside-agent', via: Via): void {
   const hooks: ToolHooks = { ...given, agent, seat };
   registerOnlookTools(server, kind, via, hooks);
   registerFileTools(server, kind, via, hooks);
   registerCanvasTools(server, hooks, agent, seat);
+  if (offersRunTools(kind, via)) registerRunTools(server, hooks, seat);
   registerEmoteTool(server, agent, hooks);
   registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,

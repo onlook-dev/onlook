@@ -10,6 +10,7 @@ import { ToolGroupedCommands } from './tool-rows/ToolGroupedCommands.js';
 import { ToolGroupedFiles } from './tool-rows/ToolGroupedFiles.js';
 import { ToolRow } from './tool-rows/ToolRow.js';
 import { ToolActivity } from './tool-rows/ToolActivity.js';
+import { ToolRowDetailView } from './tool-rows/ToolRowDetail.js';
 import { RowSentence, suffixFor } from './tool-rows/RowSentence.js';
 import { fill } from './fill.js';
 import { ImageThumbnail, type ResolveImage } from './ImageThumbnail.js';
@@ -21,6 +22,7 @@ import type { ToolFrameLinks } from './tool-rows/types.js';
 
 export interface ToolCallsProps {
   calls: ToolCallView[];
+  turnSucceeded?: boolean;
   strings: ChatStrings;
   chevronIcon: IconType;
   onRespond: RespondToPermission;
@@ -42,6 +44,7 @@ export function toolLineContext(strings: ChatStrings, canvasNameOf: CanvasNameOf
 
 export function ToolCalls({
   calls,
+  turnSucceeded,
   strings,
   chevronIcon,
   onRespond,
@@ -102,28 +105,42 @@ export function ToolCalls({
     return out;
   };
   const activity = (steps: (typeof nodes)[number][], rows: ReactNode[]): ReactNode => {
+    const first = steps[0]!;
+    const denied = steps.length === 1 && first.kind === 'row' && first.status === 'denied' ? first : undefined;
+    const images = denied === undefined ? undefined : imagesByCall.get(denied.key);
+    const deniedImages = images === undefined ? null : thumbnails(images);
+    const details = denied === undefined ? rows : denied.detail !== undefined || deniedImages !== null ? (
+      <>
+        {denied.detail !== undefined && <ToolRowDetailView detail={denied.detail} strings={rowStrings} />}
+        {deniedImages}
+      </>
+    ) : null;
     const isRunning = steps.some((node) => 'status' in node && node.status === 'running');
     const tried = steps.reduce((total, node) => total + (node.kind === 'grouped-commands' ? node.items.length : node.kind === 'grouped-files' ? node.fileNames.length + node.overflow : 1), 0);
     const failed = steps.reduce((total, node) => total + ('failedCount' in node && node.failedCount !== undefined ? node.failedCount : 'status' in node && node.status === 'error' ? 1 : 0), 0);
     const current = [...steps].reverse().find((node) => 'status' in node && node.status === 'running');
     /* A single step keeps its own sentence, with the row's own failed suffix: the summaries have no singular form.
        `stepsDone` counts the rows on screen, and the summaries the steps behind them (ONL-3453). */
-    const headline = failed > 0 && tried > 1
+    const hasFailureCount = failed > 0 && tried > 1;
+    const showFailureCount = hasFailureCount && (isRunning || !turnSucceeded);
+    const headline = showFailureCount
       ? { verb: fill(isRunning ? rowStrings.stepsRunningFailed : rowStrings.stepsFailed, { count: tried, failed }) }
+      : hasFailureCount
+      ? { verb: fill(rowStrings.stepsDone, { count: tried }) }
       : isRunning && current !== undefined
       ? headlineOf(current)
       : steps.length === 1 ? headlineOf(steps[0]!) : { verb: fill(rowStrings.stepsDone, { count: steps.length }) };
     const suffix = failed > 0 && tried === 1 ? suffixFor('error', rowStrings) : undefined;
     return (
       <ToolActivity
-        key={`activity-${steps[0]!.key}`}
+        key={`activity-${first.key}`}
         label={<RowSentence verb={headline.verb} {...(headline.target !== undefined ? { target: headline.target } : {})} {...(suffix !== undefined ? { suffix } : {})} />}
         labelKey={`${headline.verb}|${headline.target ?? ''}`}
         isRunning={isRunning}
-        status={failed > 0 ? 'error' : isRunning ? 'running' : 'completed'}
+        status={denied ? 'denied' : showFailureCount || suffix !== undefined ? 'error' : isRunning ? 'running' : 'completed'}
         chevronIcon={chevronIcon}
       >
-        {rows}
+        {details}
       </ToolActivity>
     );
   };
@@ -165,6 +182,7 @@ export function ToolCalls({
             <ToolGroupedCommands
               verb={say(node.verb, running)}
               items={node.items}
+              failedCount={node.failedCount}
               status={node.status}
               chevronIcon={chevronIcon}
               strings={rowStrings}
@@ -178,6 +196,7 @@ export function ToolCalls({
               {...(node.target != null && (node.sentence == null || node.line != null) ? { target: node.target } : {})}
               status={node.status}
               {...(node.detail != null ? { detail: node.detail } : {})}
+              defaultOpen={node.status === 'denied'}
               chevronIcon={chevronIcon}
               strings={rowStrings}
               {...(node.frameLink !== undefined && frameLinks !== undefined ? { frameLink: node.frameLink, frameLinks } : {})}

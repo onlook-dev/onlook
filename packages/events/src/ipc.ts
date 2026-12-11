@@ -41,3 +41,5 @@ export interface StudioChromeBridge extends BridgeOf<Channels, 'chrome'> {
 export interface StudioTaskManagerBridge extends BridgeOf<Channels, 'taskManager'> {
   readonly windowControls: WindowControlsEdge;
 }
+
+export type StudioPreviewBridge = BridgeOf<Channels, 'preview'>;

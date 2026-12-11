@@ -8,6 +8,7 @@ import { cleanupTempFixtures, makeWorkspaceRoot, restoreWorkspaceRoot } from '@s
 import { createReverifyMoveAuthor } from '../canvas/authors.js';
 import { TabActivation } from '../tabs/activation.js';
 import { TabBook } from '../tabs/book.js';
+import { testSelection } from '../tabs/selection.test-support.js';
 import { TabPresence } from '../tabs/presence.js';
 import type { TabPresentation } from '../tabs/presentation.js';
 import type { Tab } from '../tabs/tab.js';
@@ -1567,7 +1568,7 @@ describe('N projects measured concurrently (ONL-2204)', () => {
     const otherView = Object.assign(new EventEmitter(), { id: 981002, isDestroyed: () => false, send: () => undefined });
     registerView(firstView as unknown as WebContents, linkedWorktree);
     registerView(otherView as unknown as WebContents, other);
-    const book = new TabBook(undefined);
+    const book = new TabBook(undefined, testSelection());
     book.enter({ id: 'first', workspacePath: linkedWorktree, isWorking: false, view: { webContents: firstView } as unknown as WebContentsView });
     book.enter({ id: 'other', workspacePath: other, isWorking: false, view: { webContents: otherView } as unknown as WebContentsView });
     book.select('first');
@@ -1681,7 +1682,13 @@ describe('N projects measured concurrently (ONL-2204)', () => {
 
   it('native warm Tab selection resumes the selected server monitor without a location open', async () => {
     const world = makeWorld('warm-selection-visibility');
-    const book = new TabBook(undefined);
+    const activation = new TabActivation({
+      get book() { return book; }, get window() { return window; }, get presentation() { return presentation; }, get presence() { return presence; },
+      views: { noteActivity: () => undefined } as unknown as TabViewPool,
+      createPreview: () => { throw new Error('No preview requested'); },
+      followSettingsRequest: () => undefined, tabsChanged: () => undefined,
+    });
+    const book = new TabBook(undefined, activation);
     book.finishBoot();
     Object.assign(book, { persist: () => undefined });
     const paths = [world.worktree, ...['second', 'third', 'fourth'].map((name) => join(world.root, name))];
@@ -1703,10 +1710,6 @@ describe('N projects measured concurrently (ONL-2204)', () => {
       forgetWarm: () => undefined,
       promoteRestored: () => false,
     } as unknown as TabPresentation;
-    const activation = new TabActivation(book, window, { noteActivity: () => undefined } as unknown as TabViewPool, presentation, presence, {
-      followSettingsRequest: () => undefined,
-      tabsChanged: () => undefined,
-    });
 
     try {
       await host.openProject(world.worktree);

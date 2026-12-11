@@ -166,7 +166,11 @@ export type OutsideAgentTool =
   | 'point_at'
   | 'park_cursor'
   | 'show_frame'
-  | 'get_view';
+  | 'get_view'
+  | 'get_project_setup'
+  | 'save_project_setup'
+  | 'run_project_setup'
+  | 'server_running';
 
 export interface WorkspaceTelemetryProperties {
   project_id: string;
@@ -1119,6 +1123,8 @@ export interface TelemetryEventMap {
   app_resources_sampled: AppResourcesSample;
 
   /** Window → Task Manager opened its window, or brought it forward (ONL-3112). */
+  preview_opened: Record<string, never>;
+  preview_window_changed: { placement: 'tab' | 'window' };
   task_manager_opened: { open_tabs: number; was_open: boolean };
 
   /** The Task Manager window closed: how long it was open, what the person did in it, and which group held the most CPU and memory at its last reading (ONL-3112). */
@@ -1160,6 +1166,13 @@ export interface TelemetryEventMap {
     client_kind: OutsideAgentClientKind;
     /** Only on `other`, for the editors `appOf` knows (ONL-3465). */
     client_app?: OutsideAgentClientApp;
+  };
+
+  /** An app signing in to the local MCP server without its token; `connect` is a sign-in Onlook's Connect answered itself. */
+  outside_agent_local_sign_in: {
+    client_kind: OutsideAgentClientKind;
+    outcome: 'approved' | 'denied' | 'timed-out' | 'cancelled';
+    via: 'dialog' | 'connect';
   };
 
   outside_agent_tool_called: {

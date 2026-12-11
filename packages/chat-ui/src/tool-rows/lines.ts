@@ -8,6 +8,7 @@ import {
   STUDIO_TOOL_SERVER,
   SUGGEST_NEXT_TASKS_TOOL_NAME,
   type ToolCallView,
+  type ToolDisplayStatus,
 } from '@studio/events';
 
 export const TOOL_LINE_IDS = [
@@ -16,6 +17,7 @@ export const TOOL_LINE_IDS = [
   'fetch',
   'searchWeb',
   'deleteFile',
+  'deleteFileIncomplete',
   'deleteFiles',
   'deleteFilesIncomplete',
   'deleteFilesPartial',
@@ -87,6 +89,10 @@ export const TOOL_LINE_IDS = [
 ] as const;
 
 export type ToolLineId = (typeof TOOL_LINE_IDS)[number];
+
+export function deleteFileLineId(status: ToolDisplayStatus): ToolLineId {
+  return status === 'denied' || status === 'failed' || status === 'canceled' ? 'deleteFileIncomplete' : 'deleteFile';
+}
 
 /** Each pair is a whole sentence; `{target}` is where the row's target sits, and `{name}`, `{what}`, `{url}`, `{text}` and `{file}` are filled from the call. */
 export type ToolLineStrings = Record<ToolLineId, { running: string; done: string }>;
@@ -221,7 +227,8 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
       return line(call.displayStatus === 'completed' ? 'deleteFiles' : 'deleteFilesIncomplete', { count: String(paths.length) });
     }
     const file = fileName(paths[0]);
-    return file === undefined ? line('deleteFile') : { kind: 'line', id: 'deleteFile', target: file };
+    const id = deleteFileLineId(call.displayStatus);
+    return file === undefined ? line(id) : { kind: 'line', id, target: file };
   },
   create_artifact: (call) => line('artifactCreate', { name: field(call, 'title') ?? '' }),
   read_artifact: (call, nameOf) => named('artifactRead', 'artifactReadNamed', nameOfField(call, nameOf, 'artifactId')),
@@ -296,5 +303,6 @@ export function toolLineFor(call: ToolCallView, nameOf: CanvasNameOf): ToolLine 
 }
 
 export function isHiddenLine(call: ToolCallView, nameOf: CanvasNameOf): boolean {
-  return toolLineFor(call, nameOf)?.kind === 'hidden';
+  const showOutcome = call.status === 'failed' || call.status === 'denied' || call.status === 'canceled';
+  return (call.fileActivity === 'outside-project' && !showOutcome) || toolLineFor(call, nameOf)?.kind === 'hidden';
 }

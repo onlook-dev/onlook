@@ -22,6 +22,20 @@ function foldSessionState(events: readonly StudioEvent[]): SessionState {
   return expected;
 }
 
+it('keeps a tool group spanning bare turn markers without inferring success for mixed steps', () => {
+  const state = foldSessionState(log(
+    { type: 'turn.started', turnId: 'first' },
+    { type: 'tool.start', toolCallId: 'one', kind: 'other', name: 'Bash', title: 'Bash', status: 'failed' },
+    { type: 'turn.ended', turnId: 'first', stopReason: 'failed' },
+    { type: 'turn.started', turnId: 'second' },
+    { type: 'tool.start', toolCallId: 'two', kind: 'other', name: 'Bash', title: 'Bash', status: 'completed' },
+    { type: 'turn.ended', turnId: 'second', stopReason: 'completed' },
+  ));
+  expect(state.items).toHaveLength(1);
+  expect(state.items[0]).toMatchObject({ kind: 'tools', calls: [{ toolCallId: 'one' }, { toolCallId: 'two' }] });
+  expect(state.items[0]).not.toHaveProperty('turnSucceeded');
+});
+
 it('tracks pending progress from turn acceptance, survives empty blocks, and keeps the current owner', () => {
   const events = log(
     { type: 'turn.started', turnId: 'first' },

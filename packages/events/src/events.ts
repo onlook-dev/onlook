@@ -349,6 +349,7 @@ export type StudioEvent =
       parentToolUseId?: string;
       agentId?: string;
       fileChanges?: ToolFileChange[];
+      fileActivity?: FileActivity;
       status: ToolStatus;
       /** First announcer. On the SDK path `stream` is provisional and says nothing about hook coverage (ONL-2142). */
       source?: 'hook' | 'permission' | 'assistant' | 'stream';
@@ -361,6 +362,7 @@ export type StudioEvent =
       title?: string;
       target?: string;
       fileChanges?: ToolFileChange[];
+      fileActivity?: FileActivity;
     })
   | (EventBase & {
       type: 'tool.end';
@@ -676,6 +678,8 @@ export interface TouchedFileView {
   deletions?: number;
 }
 
+export type FileActivity = { name: 'Write' | 'Edit' | 'Delete'; target: string } | 'outside-project' | 'unchanged';
+
 export interface ToolCallView {
   answeredQuestions?: { questions: Question[]; answers: QuestionAnswers };
   dismissedQuestions?: Question[];
@@ -684,6 +688,7 @@ export interface ToolCallView {
   kind: ToolKind;
   title: string;
   target?: string;
+  fileActivity?: FileActivity;
   status: ToolStatus;
   displayStatus: ToolDisplayStatus;
   input?: unknown;
@@ -721,6 +726,7 @@ export type TranscriptItem =
       text: string;
       /** Absent means the user typed it; `studio` marks a prompt the app sent on their behalf. */
       origin?: PromptOrigin;
+      suggestionOutcome?: 'succeeded';
       hidden?: true;
       attachments?: PromptAttachment[];
       context?: string;
@@ -743,7 +749,7 @@ export type TranscriptItem =
       text: string;
       isStreaming: boolean;
     }
-  | { kind: 'tools'; id: string; calls: ToolCallView[] }
+  | { kind: 'tools'; id: string; calls: ToolCallView[]; turnSucceeded?: true }
   | { kind: 'boundary'; id: string; message: string }
   | {
       kind: 'error';

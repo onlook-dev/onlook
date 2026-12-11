@@ -7,6 +7,7 @@ import type {
   AgentAppRow,
   AgentAppSignIn,
   AgentAppSignInEnd,
+  AgentSignIn,
   OutsideAgentClientKind,
   OutsideAgentSetupEntryPoint,
   OutsideAgentSetupError,
@@ -37,11 +38,19 @@ export interface AgentAppsState {
   rows: AgentAppRow[];
   connectionFile: string | undefined;
   hostedUrl: string | undefined;
+  /** The local server's address, with no token in it; undefined while it isn't listening. */
+  localUrl: string | undefined;
+  /** The apps the local server approved on this computer. */
+  localSignIns: AgentSignIn[];
+  /** Approvals with a Remove running. */
+  removingSignIns: string[];
   isPrimed: boolean;
   /** Where the setup showing now was reached from; telemetry's entry point, and null while no setup surface shows. */
   entryPoint: OutsideAgentSetupEntryPoint | null;
   /** Apps with a change running or waiting its turn. */
   busy: AgentAppId[];
+  /** Apps whose Connect left the sign-in it started running; Onlook answers that sign-in itself, so the row reads as still connecting. */
+  connecting: AgentAppId[];
   /** Which of a busy row's buttons started its change, so the spinner lands on the one pressed; absent for the main one. */
   pressed: Partial<Record<AgentAppId, 'secondary'>>;
   /** Grants with a sign-out running or waiting its turn, by client id. */
@@ -66,11 +75,12 @@ export interface AgentAppsState {
   copied: AgentAppId | null;
 }
 
-const INITIAL: AgentAppsState = { rows: [], connectionFile: undefined, hostedUrl: undefined, isPrimed: false, entryPoint: null, busy: [], pressed: {}, signingOut: [], failures: {}, signIns: {}, reached: [], arrived: [], hasAnyCalled: false, firstCaller: null, connectedHere: [], claudeChatGrant: 'unknown', isClaudeChatRevokeFailed: false, copied: null };
+const INITIAL: AgentAppsState = { rows: [], connectionFile: undefined, hostedUrl: undefined, localUrl: undefined, localSignIns: [], removingSignIns: [], isPrimed: false, entryPoint: null, busy: [], connecting: [], pressed: {}, signingOut: [], failures: {}, signIns: {}, reached: [], arrived: [], hasAnyCalled: false, firstCaller: null, connectedHere: [], claudeChatGrant: 'unknown', isClaudeChatRevokeFailed: false, copied: null };
 
 export const useAgentAppsStore = create<AgentAppsState>(() => INITIAL);
 
-const withLast = (list: readonly AgentAppId[], id: AgentAppId): AgentAppId[] => [...list.filter((item) => item !== id), id];
+const without = (list: readonly AgentAppId[], id: AgentAppId): AgentAppId[] => list.filter((item) => item !== id);
+const withLast = (list: readonly AgentAppId[], id: AgentAppId): AgentAppId[] => [...without(list, id), id];
 
 type SignInFacts = Pick<AgentAppsState, 'signIns'> & Partial<Pick<AgentAppsState, 'claudeChatGrant'>>;
 
@@ -92,10 +102,18 @@ function signInActions(row: AgentAppRow, signIn: 'sign-in' | 'sign-in-again'): P
 /** Claude Code's own /mcp is the surer way after its sign-in failed once; ChatGPT Codex's is another browser sign-in. */
 const failedSignInAction = (row: AgentAppRow): AgentAppAction => (row.id === 'claude-code' || row.canSignIn === false ? 'help' : 'sign-in-again');
 
-/** The prompt adds the server, so only a row whose server Onlook couldn't add offers it; Claude chat's connector can't be added from a prompt. */
-const offersPrompt = (row: AgentAppRow): boolean => row.id !== 'claude-desktop' && row.entry !== 'stale';
+/** The prompt adds the local server, so only a local app's row whose server Onlook couldn't add offers it. */
+const offersPrompt = (row: AgentAppRow): boolean => isLocalApp(row.id) && row.entry !== 'stale';
 
-export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> & Partial<Pick<AgentAppsState, 'claudeChatGrant' | 'isClaudeChatRevokeFailed' | 'copied'>>): AgentAppView {
+/** Claude Code and Codex reach Onlook's local server; Claude chat and Antigravity need its hosted one. */
+export const isLocalApp = (id: AgentAppId): boolean => id === 'claude-code' || id === 'codex';
+
+/** The rows a setup surface shows: the hosted server's apps only while hosted MCP is on. */
+export function shownAgentApps<T extends Pick<AgentAppRow, 'id'>>(rows: readonly T[], isCloudOn: boolean): T[] {
+  return rows.filter((row) => isCloudOn || isLocalApp(row.id));
+}
+
+export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> & Partial<Pick<AgentAppsState, 'connecting' | 'claudeChatGrant' | 'isClaudeChatRevokeFailed' | 'copied'>>): AgentAppView {
   const base = { id: row.id, isBusy: state.busy.includes(row.id), ...(state.copied === row.id ? { isCopied: true as const } : {}) };
   const failure = state.failures[row.id];
   const signedIn = isSignedIn(row, state);
@@ -106,6 +124,7 @@ export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy
   if (isAccountGranted(row, state)) return { ...base, status: state.reached.includes(row.id) ? 'working' : 'connected', tone: state.arrived.includes(row.id) ? 'live' : 'done', action: 'remove' };
   if (row.entry === 'current' && failure === 'sign-in' && !signedIn && signIn !== 'pending') return { ...base, status: 'sign-in-failed', tone: 'attention', action: failedSignInAction(row), secondary: 'remove' };
   if (row.entry === 'current' && signIn === 'signed-out') return { ...base, status: 'signed-out', tone: 'attention', ...signInActions(row, 'sign-in') };
+  if (row.entry === 'current' && state.connecting?.includes(row.id) === true && signIn !== 'signed-in' && signIn !== 'signed-out') return { ...base, status: 'signing-in', action: 'connect', isBusy: true };
   if (row.entry === 'current' && signIn === 'pending') return { ...base, status: 'signing-in', ...signInActions(row, 'sign-in-again') };
   if (row.entry === 'current') {
     const tone = state.arrived.includes(row.id) ? 'live' as const : signedIn ? 'done' as const : undefined;
@@ -119,22 +138,23 @@ export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy
   return { ...base, status: 'installed', action: 'connect' };
 }
 
-export function setUpAgentApps(state: Pick<AgentAppsState, 'rows'> & SignInFacts): AgentAppId[] {
-  return state.rows.filter((row) => isSignedIn(row, state)).map((row) => row.id);
+/** Only the apps a setup surface shows count: a Claude chat grant left from before is not set up while hosted MCP is off. */
+export function setUpAgentApps(state: Pick<AgentAppsState, 'rows'> & SignInFacts & { isCloudOn: boolean }): AgentAppId[] {
+  return shownAgentApps(state.rows, state.isCloudOn).filter((row) => isSignedIn(row, state)).map((row) => row.id);
 }
 
-export function connectedAgentApps(state: Pick<AgentAppsState, 'rows' | 'connectedHere'> & SignInFacts): AgentAppId[] {
+export function connectedAgentApps(state: Pick<AgentAppsState, 'rows' | 'connectedHere'> & SignInFacts & { isCloudOn: boolean }): AgentAppId[] {
   const current = setUpAgentApps({ ...state, rows: state.rows.filter((row) => row.isInstalled) });
   return [...state.connectedHere.filter((id) => current.includes(id)).reverse(), ...current.filter((id) => !state.connectedHere.includes(id))];
 }
 
 /** An agent app is set up, or some agent has reached Onlook: what lets the agents step continue without a subscription. */
-export function hasAgentApp(state: Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
+export function hasAgentApp(state: Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts & { isCloudOn: boolean }): boolean {
   return connectedAgentApps(state).length > 0 || state.arrived.length > 0 || state.hasAnyCalled;
 }
 
 /** "Ask your agent" stands in for the first project only with an agent app and no subscription. */
-export function showsAskYourAgent(facts: { isOn: boolean; hasSubscription: boolean } & Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
+export function showsAskYourAgent(facts: { isOn: boolean; hasSubscription: boolean; isCloudOn: boolean } & Pick<AgentAppsState, 'rows' | 'connectedHere' | 'arrived' | 'hasAnyCalled'> & SignInFacts): boolean {
   return facts.isOn && !facts.hasSubscription && hasAgentApp(facts);
 }
 
@@ -182,9 +202,9 @@ function sendSetupStep(entryPoint: OutsideAgentSetupEntryPoint, step: OutsideAge
 async function checkAgentApp(id: AgentAppId): Promise<void> {
   try {
     const signIn = await studio().agentAppsCheck(id);
-    useAgentAppsStore.setState((state) => ({ signIns: { ...state.signIns, [id]: signIn } }));
+    useAgentAppsStore.setState((state) => ({ signIns: { ...state.signIns, [id]: signIn }, ...(signIn === 'pending' ? {} : { connecting: without(state.connecting, id) }) }));
   } catch {
-    return;
+    useAgentAppsStore.setState((state) => ({ connecting: without(state.connecting, id) }));
   }
 }
 
@@ -213,7 +233,7 @@ async function listAgentApps(): Promise<boolean> {
       const rows = snapshot.rows.map((row) => ((settledAt.get(row.id) ?? 0) > startedAt ? state.rows.find((item) => item.id === row.id) ?? row : row));
       const current = rows.filter((row) => row.entry === 'current').map((row) => row.id);
       const signIns = Object.fromEntries(Object.entries(state.signIns).filter(([id]) => current.includes(id as AgentAppId)));
-      return { rows, connectionFile: snapshot.connectionFile, hostedUrl: snapshot.hostedUrl, isPrimed: true, signIns, failures: failuresStillTrue(state.failures, state.rows, rows) };
+      return { rows, connectionFile: snapshot.connectionFile, hostedUrl: snapshot.hostedUrl, localUrl: snapshot.localUrl, isPrimed: true, signIns, failures: failuresStillTrue(state.failures, state.rows, rows) };
     });
     return true;
   } catch {
@@ -222,7 +242,32 @@ async function listAgentApps(): Promise<boolean> {
   }
 }
 
+/** A read that fails leaves the last list standing. */
+export async function loadLocalSignIns(): Promise<void> {
+  try {
+    useAgentAppsStore.setState({ localSignIns: await studio().agentSignInsList() });
+  } catch {
+    return;
+  }
+}
+
+/** Takes away an app's access to the local server; it signs in again only through the person's Approve. */
+export async function removeLocalSignIn(clientId: string): Promise<void> {
+  if (useAgentAppsStore.getState().removingSignIns.includes(clientId)) return;
+  useAgentAppsStore.setState((state) => ({ removingSignIns: [...state.removingSignIns, clientId] }));
+  try {
+    await serially(() => studio().agentSignInsRevoke(clientId));
+    reportSetupStep('removed');
+  } catch {
+    reportSetupStep('remove_failed');
+  } finally {
+    useAgentAppsStore.setState((state) => ({ removingSignIns: state.removingSignIns.filter((item) => item !== clientId) }));
+    await loadLocalSignIns();
+  }
+}
+
 export async function refreshAgentApps(): Promise<void> {
+  void loadLocalSignIns();
   if (!(await listAgentApps())) return;
   const current = useAgentAppsStore.getState().rows.filter((row) => row.entry === 'current');
   await Promise.all(current.map((row) => checkAgentApp(row.id)));
@@ -305,9 +350,11 @@ async function act(id: AgentAppId, call: () => Promise<AgentAppResult>): Promise
 }
 
 export async function connectAgentApp(id: AgentAppId, options: { replace?: boolean } = {}): Promise<void> {
-  const result = await inTurn(id, () => {
+  const result = await inTurn(id, async () => {
     reportSetupStep('client_chosen', { id });
-    return act(id, () => studio().agentAppsConnect({ id, ...(options.replace === true ? { replace: true } : {}) }));
+    const answer = await act(id, () => studio().agentAppsConnect({ id, ...(options.replace === true ? { replace: true } : {}) }));
+    if (answer.ok && answer.row.entry === 'current') useAgentAppsStore.setState((state) => ({ connecting: withLast(state.connecting, id) }));
+    return answer;
   });
   if (result === undefined) return;
   if (!result.ok) {
@@ -387,14 +434,13 @@ export async function removeAgentApp(id: AgentAppId): Promise<void> {
   useAgentAppsStore.setState((state) => {
     const signIns = { ...state.signIns };
     delete signIns[id];
-    return { signIns, connectedHere: state.connectedHere.filter((item) => item !== id), reached: state.reached.filter((item) => item !== id) };
+    return { signIns, connecting: without(state.connecting, id), connectedHere: state.connectedHere.filter((item) => item !== id), reached: state.reached.filter((item) => item !== id) };
   });
 }
 
+/** Setup for apps on this computer needs only Onlook's local server; the hosted server's apps join under `cloudMcp`. */
 export function useAgentSetupOn(): boolean {
-  const isSetupOn = useFlag('outsideAgentSetup');
-  const isHostedOn = useFlag('cloudMcp');
-  return isSetupOn && isHostedOn;
+  return useFlag('outsideAgentSetup');
 }
 
 let surfaces: { entryPoint: OutsideAgentSetupEntryPoint }[] = [];
@@ -458,7 +504,7 @@ export async function noteSignInEnded(end: AgentAppSignInEnd): Promise<void> {
     if (isSignedIn) {
       if (failures[id] === 'sign-in') delete failures[id];
     } else failures[id] = 'sign-in';
-    return { failures };
+    return { failures, connecting: without(state.connecting, id) };
   });
   if (!end.isSignedIn) {
     signInFailedAt.set(id, ++changes);
@@ -475,12 +521,14 @@ function onFocus(): void {
 export function subscribeToAgentApps(): () => void {
   const stop = studio().onAgentAppActivity(noteAgentAppActivity);
   const stopEnded = studio().onAgentAppSignInEnded((end) => void noteSignInEnded(end));
+  const stopSignIns = studio().onAgentSignInsChanged(() => void loadLocalSignIns());
   noteAccountGrants(useAgentAccessStore.getState());
   const stopGrants = useAgentAccessStore.subscribe(noteAccountGrants);
   window.addEventListener('focus', onFocus);
   return () => {
     stop();
     stopEnded();
+    stopSignIns();
     stopGrants();
     window.removeEventListener('focus', onFocus);
   };

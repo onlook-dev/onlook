@@ -7,6 +7,8 @@ export interface OpenProjectPorts {
   reveal(cwd: string): string | null;
   hidePanels(cwd: string): Promise<boolean>;
   onOpen(cwd: string): Promise<string>;
+  /** Where the Project's files are, for an agent on this Mac. */
+  filesLine(cwd: string): string | undefined;
 }
 
 export async function openProject(asked: string, ports: OpenProjectPorts, options: { hidePanels?: boolean } = {}): Promise<{ text: string; isError: boolean }> {
@@ -18,7 +20,8 @@ export async function openProject(asked: string, ports: OpenProjectPorts, option
   const panels = options.hidePanels === true && (await ports.hidePanels(cwd)) ? ` ${PANELS_HIDDEN}` : '';
   const page = await ports.onOpen(cwd);
   const where = held === null ? `Project ${cwd} is open in the front tab.` : `Project ${cwd} is open. ${held}`;
-  return { text: `${where}${panels}${page === '' ? '' : ` ${page}`}`, isError: false };
+  const files = ports.filesLine(cwd);
+  return { text: `${where}${panels}${page === '' ? '' : ` ${page}`}${files === undefined ? '' : ` ${files}`}`, isError: false };
 }
 
 export function hidePanelsIn(host: { setRails(cwd: string, hidden: { left: boolean; right: boolean }): Promise<boolean> } | undefined, cwd: string): Promise<boolean> {

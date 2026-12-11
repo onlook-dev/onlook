@@ -1,4 +1,6 @@
 // A `<webview>` is a separate native surface: the host gets no mouse events over it, not even `mouseup` (ONL-1863).
+import { displayUrl } from '@studio/events';
+import type { FrameNodeData } from '../model.js';
 import type { CanvasTool } from '../store.js';
 // No picking axis: the picker forwards coordinates and never drops the shield, since CSS `:hover` follows the real pointer.
 // The text tool needs no clause of its own: it is armed in Design alone, which already shields (ONL-2486).
@@ -57,10 +59,31 @@ export function isChromeCompact(frameScreenWidth: number, isSelected = false): b
 }
 
 const CHROME_BAR_HEIGHT = 24;
-const CHROME_GAP = 6;
+export const CHROME_WRAP_HEIGHT = 32;
+export const CHROME_GAP = 6;
 
 /** Screen px from the frame's top edge to the top of its chrome. */
 export const FRAME_CHROME_ABOVE = CHROME_BAR_HEIGHT + CHROME_GAP;
+
+export function restingLabel(data: FrameNodeData, preferFrameName = false): string {
+  const name = data.name.trim();
+  const customName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl) ? '' : name;
+  const atHome = labelAddress(data.homeUrl) === labelAddress(data.currentUrl);
+  if (preferFrameName && atHome && customName !== '') return customName;
+  const title = data.health === 'live' && data.serverCover === undefined ? data.title.trim() : '';
+  if (title === '' || (!atHome && title === customName)) return atHome ? customName : '';
+  return customName === '' || title === customName ? title : `${title} · ${customName}`;
+}
+
+export function labelAddress(url: string): string {
+  const fragment = url.indexOf('#');
+  const hashRoute = fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
+  return `${displayUrl(url)}${hashRoute}`;
+}
+
+export function chromeBarHeight(wrapsName: boolean): number {
+  return wrapsName ? CHROME_WRAP_HEIGHT : CHROME_BAR_HEIGHT;
+}
 
 export function isAddressUnderModeSwitch(bar: {
   /** Canvas-pane px. */
@@ -74,9 +97,14 @@ export function isAddressUnderModeSwitch(bar: {
   /** The switch's reserved span, in pane px. */
   switchStart: number;
   switchEnd: number;
+  barHeight?: number;
+  belowFrameHeight?: number;
 }): boolean {
-  const barBottom = bar.frameTop - CHROME_GAP;
-  const barTop = barBottom - CHROME_BAR_HEIGHT;
+  const height = bar.barHeight ?? CHROME_BAR_HEIGHT;
+  const barTop = bar.belowFrameHeight === undefined
+    ? bar.frameTop - CHROME_GAP - height
+    : bar.frameTop + bar.belowFrameHeight + CHROME_GAP;
+  const barBottom = barTop + height;
   if (barTop >= bar.bandBottom || barBottom <= 0) return false;
 
   const width = Math.min(ADDRESS_MAX_WIDTH, bar.frameWidth);
