@@ -12,9 +12,10 @@ it("tells Claude Desktop in a chat to build through Onlook, and in a folder to w
   const chat = primerFor('claude-desktop');
   expect(chat).toContain('create_project');
   expect(chat).toContain("Onlook's file tools");
+  expect(chat).toContain('capture_frame or read_frame');
   const folder = primerFor('claude-desktop-folder');
   expect(folder).toContain('your own tools');
-  expect(folder).toContain('only in Projects Onlook made');
+  expect(folder).toContain('any other Project Onlook holds');
   expect(folder).not.toContain('Linux VM');
 });
 

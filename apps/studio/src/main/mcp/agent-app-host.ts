@@ -93,11 +93,10 @@ export function appFolders(home: string): string[] {
 
 const KEYCHAIN_COMMANDS: Record<'claude' | 'codex', readonly string[]> = { claude: ['login', 'logout', 'get', 'list'], codex: ['login', 'logout', 'list'] };
 
-/** Sign-ins live in the Keychain, which ignores HOME, so a scratch home runs none (undefined). */
-export function cliArgs(bin: 'claude' | 'codex', args: readonly string[], isScratch: boolean): string[] | undefined {
-  if (!isScratch) return [...args];
-  if (args[0] === 'mcp' && KEYCHAIN_COMMANDS[bin].includes(args[1] ?? '')) return undefined;
-  return bin === 'codex' ? ['-c', 'mcp_oauth_credentials_store="file"', ...args] : [...args];
+/** On macOS Codex keeps sign-ins in the file store, since the ChatGPT app never reads the Keychain; a scratch home runs no sign-in command (undefined). */
+export function cliArgs(bin: 'claude' | 'codex', args: readonly string[], isScratch: boolean, platform: NodeJS.Platform = process.platform): string[] | undefined {
+  if (isScratch && args[0] === 'mcp' && KEYCHAIN_COMMANDS[bin].includes(args[1] ?? '')) return undefined;
+  return bin === 'codex' && (isScratch || platform === 'darwin') ? ['-c', 'mcp_oauth_credentials_store="file"', ...args] : [...args];
 }
 
 /** The parts of a running sign-in the book reads: a child process, or a terminal Onlook holds for one. */
@@ -351,9 +350,9 @@ async function agentAppHost(): Promise<AgentAppHost> {
     hasTerminal: process.platform === 'darwin' && devSwitches.noPty !== '1',
     find,
     hasApp: (bundle) => folders.some((folder) => existsSync(join(folder, bundle))),
-    shownCommand: (bin) => {
+    shownCommand: (bin, args) => {
       const path = find(bin);
-      return path === undefined || pathExecutable(bin, env) === path ? bin : path;
+      return [path === undefined || pathExecutable(bin, env) === path ? bin : path, ...(cliArgs(bin, args, isScratch) ?? args)];
     },
     run,
     startSignIn: (id, bin, args, { answers }) => {

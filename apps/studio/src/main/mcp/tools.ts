@@ -44,11 +44,11 @@ import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importWorktreeAt } from '../workspace/import.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
-import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReply } from './files.js';
+import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
 import { prepareFolder } from './folder.js';
 import { hidePanelsIn, openProject } from './open-project.js';
-import { fileToolsReach, imageInsideProject, whyNoFileTools } from './inside.js';
+import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { ClientKind, Via } from './clients.js';
@@ -331,6 +331,7 @@ const blank = blankProjects({
   },
   ensureOpen,
   fileToolsReach,
+  servedAsPlainPage,
   reachedProduct: hasReachedProduct,
   atProjectLimit: () => tabHost()?.isAtProjectLimit(),
   tabCapText,
@@ -356,7 +357,7 @@ function projectList(via: Via): unknown {
         ...(place === undefined ? {} : { kind: place.kind }),
         ...(place === undefined || via !== 'local' ? {} : place.kind === 'copy' ? { copyOf: place.source } : place.kind === 'worktree' ? { worktreeOf: place.source } : {}),
         missing: project.missing,
-        fileTools: fileToolsReach(project.workspacePath),
+        fileTools: !project.missing && fileToolsReach(project.workspacePath, via),
         openInTab: openTabFor(project.workspacePath) !== undefined,
         activeTab: activePath !== undefined && canonicalPath(activePath) === canonicalPath(project.workspacePath),
       };
@@ -544,28 +545,41 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
   );
 }
 
-const FILE_TOOLS_NOTE =
+const PAGE_FILE_TOOLS_NOTE =
   "They work in blank Projects Onlook still serves as a plain page, such as create_project's (list_projects marks them fileTools), for when your own file tools can't reach the folder; when they can, use yours.";
+const PROJECT_FILE_TOOLS_NOTE =
+  "Onlook's file tools reach the files of any Project Onlook holds, except its git repository. Use your own file tools when they reach the Project's folder, and Onlook's when they don't.";
+
+const reachesEveryProject = (via: Via | undefined): boolean => via === 'local';
+
+function fileToolsNote(via: Via | undefined): string {
+  return reachesEveryProject(via) ? PROJECT_FILE_TOOLS_NOTE : PAGE_FILE_TOOLS_NOTE;
+}
+
 const PROJECT_FILE_ARG = z.string().min(1).describe('A path relative to the Project (an absolute path inside it also works).');
 
-type FileHandler<A> = (cwd: string, args: A) => Promise<ToolResult>;
+type FileHandler<A> = (cwd: string, args: A, reach: FileReach) => Promise<ToolResult>;
 
-function inBlankProject<A extends Record<string, unknown>>(kind: ClientKind, via: Via, run: FileHandler<A>): Handler {
+function inReachedProject<A extends Record<string, unknown>>(kind: ClientKind, via: Via, run: FileHandler<A>): Handler {
   return (args) => {
     const asked = args['project'] as string;
     const cwd = resolveProject(asked);
     if (cwd === undefined) return Promise.resolve(text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true));
-    return blank.withFiles(cwd, kind, () => run(cwd, args as A), via);
+    return blank.withFiles(cwd, kind, () => run(cwd, args as A, fileReachFor(cwd, via)), via);
   };
 }
 
 const reply = (result: FileReply): ToolResult => text(result.text, !result.ok);
 
 function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks: ToolHooks): void {
+  const note = fileToolsNote(via);
+  const everyProject = reachesEveryProject(via);
   server.registerTool(
     'list_project_files',
     {
-      description: `List the files in a Project's folder, with sizes; skips node_modules and names starting with a dot. ${FILE_TOOLS_NOTE}`,
+      description: everyProject
+        ? `List the files in a Project's folder, with sizes. node_modules shows as a folder without its contents; pass it, or a folder inside it, as path to list them. ${note}`
+        : `List the files in a Project's folder, with sizes; skips node_modules and names starting with a dot. ${note}`,
       inputSchema: {
         project: PROJECT_ARG,
         path: z.string().optional().describe('A folder inside the Project; the top by default.'),
@@ -573,14 +587,14 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       },
       annotations: outsideAnnotations('list_project_files', { title: 'List files', readOnlyHint: true }),
     },
-    counted('list_project_files', hooks, inBlankProject<{ path?: string; depth?: number }>(kind, via, (cwd, args) =>
-      Promise.resolve(reply(listFiles(cwd, args.path ?? '.', args.depth ?? 2))))) as never,
+    counted('list_project_files', hooks, inReachedProject<{ path?: string; depth?: number }>(kind, via, (cwd, args, reach) =>
+      Promise.resolve(reply(listFiles(cwd, args.path ?? '.', args.depth ?? 2, reach))))) as never,
   );
 
   server.registerTool(
     'read_project_file',
     {
-      description: `Read a text file in a Project, with line numbers. ${FILE_TOOLS_NOTE}`,
+      description: `Read a text file in a Project, with line numbers. ${note}`,
       inputSchema: {
         project: PROJECT_ARG,
         path: PROJECT_FILE_ARG,
@@ -589,14 +603,16 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       },
       annotations: outsideAnnotations('read_project_file', { title: 'Read a file', readOnlyHint: true }),
     },
-    counted('read_project_file', hooks, inBlankProject<{ path: string; offset?: number; limit?: number }>(kind, via, (cwd, args) =>
-      Promise.resolve(reply(readFile(cwd, args.path, args.offset, args.limit))))) as never,
+    counted('read_project_file', hooks, inReachedProject<{ path: string; offset?: number; limit?: number }>(kind, via, (cwd, args, reach) =>
+      Promise.resolve(reply(readFile(cwd, args.path, args.offset, args.limit, reach))))) as never,
   );
 
   server.registerTool(
     'write_project_file',
     {
-      description: `Write a whole text file in a Project, making its folders. Onlook opens the Project's tab and shows the page in a Frame if it isn't already, and the Frame reloads on the save. ${FILE_TOOLS_NOTE}`,
+      description: everyProject
+        ? `Write a whole text file in a Project, making any folders it needs. If the Project is blank and Onlook serves it as a plain page, Onlook opens the Project's tab, shows the page in a Frame if no Frame shows it yet, and reloads the Frame on the save. In any other Project, its own dev server shows the change. ${note}`
+        : `Write a whole text file in a Project, making its folders. Onlook opens the Project's tab and shows the page in a Frame if it isn't already, and the Frame reloads on the save. ${note}`,
       inputSchema: {
         project: PROJECT_ARG,
         path: PROJECT_FILE_ARG,
@@ -604,14 +620,14 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       },
       annotations: outsideAnnotations('write_project_file', { title: 'Write a file', destructiveHint: true }),
     },
-    counted('write_project_file', hooks, inBlankProject<{ path: string; content: string }>(kind, via, (cwd, args) =>
-      blank.afterSave(cwd, writeFile(cwd, args.path, args.content)))) as never,
+    counted('write_project_file', hooks, inReachedProject<{ path: string; content: string }>(kind, via, (cwd, args, reach) =>
+      blank.afterSave(cwd, writeFile(cwd, args.path, args.content, reach)))) as never,
   );
 
   server.registerTool(
     'edit_project_file',
     {
-      description: `Replace exact text in a file in a Project; old_text must match once unless replace_all is set. Onlook shows the page as write_project_file does. ${FILE_TOOLS_NOTE}`,
+      description: `Replace exact text in a file in a Project; old_text must match once unless replace_all is set. Onlook shows the page as write_project_file does. ${note}`,
       inputSchema: {
         project: PROJECT_ARG,
         path: PROJECT_FILE_ARG,
@@ -621,18 +637,20 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       },
       annotations: outsideAnnotations('edit_project_file', { title: 'Edit a file', destructiveHint: true }),
     },
-    counted('edit_project_file', hooks, inBlankProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>(kind, via, (cwd, args) =>
-      blank.afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true)))) as never,
+    counted('edit_project_file', hooks, inReachedProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>(kind, via, (cwd, args, reach) =>
+      blank.afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true, reach)))) as never,
   );
 
   server.registerTool(
     'delete_project_file',
     {
-      description: `Delete one file in a Project. It takes the same names the other file tools do, so it never deletes a folder, a link, server.mjs or a file a tool or an agent loads. ${FILE_TOOLS_NOTE}`,
+      description: everyProject
+        ? `Delete one file in a Project. It never deletes a folder or a link. ${note}`
+        : `Delete one file in a Project. It takes the same names the other file tools do, so it never deletes a folder, a link, server.mjs or a file a tool or an agent loads. ${note}`,
       inputSchema: { project: PROJECT_ARG, path: PROJECT_FILE_ARG },
       annotations: outsideAnnotations('delete_project_file', { title: 'Delete a file', destructiveHint: true }),
     },
-    counted('delete_project_file', hooks, inBlankProject<{ path: string }>(kind, via, (cwd, args) => blank.afterSave(cwd, deleteFile(cwd, args.path)))) as never,
+    counted('delete_project_file', hooks, inReachedProject<{ path: string }>(kind, via, (cwd, args, reach) => blank.afterSave(cwd, deleteFile(cwd, args.path, reach)))) as never,
   );
 }
 

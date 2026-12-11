@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it } from 'bun:test';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkFirstPage, deleteFile, editFile, listFiles, readFile, writeFile } from './files.js';
+import { checkFirstPage, deleteFile, editFile, listFiles, PAGE_FILES, readFile, writeFile, type FileReach } from './files.js';
 
 const roots: string[] = [];
 afterEach(() => {
@@ -239,5 +239,94 @@ describe('delete_project_file (ONL-3463)', () => {
       expect({ kept, there: existsSync(kept) }).toEqual({ kept, there: true });
     }
     expect(lstatSync(join(project, 'alias.html')).isSymbolicLink()).toBe(true);
+  });
+});
+
+describe("a local agent's file tools reach the whole Project", () => {
+  const project: FileReach = { kind: 'project', keepsOnlookServer: false };
+  const blank: FileReach = { kind: 'project', keepsOnlookServer: true };
+
+  it('read, write, edit and delete any file in it, at any depth', () => {
+    const { project: cwd } = layout();
+    const deep = `${Array.from({ length: 10 }, (_, index) => `level${String(index)}`).join('/')}/note.md`;
+    for (const asked of ['src/app/[slug]/page.tsx', 'components/Button.tsx', 'package.json', '.github/workflows/ci.yml', 'node_modules/x/index.js', 'my folder/a b.txt', deep]) {
+      expect({ asked, write: writeFile(cwd, asked, 'one', project).ok }).toEqual({ asked, write: true });
+      expect({ asked, edit: editFile(cwd, asked, 'one', 'two', false, project).ok }).toEqual({ asked, edit: true });
+      expect({ asked, read: readFile(cwd, asked, undefined, undefined, project).text.endsWith('1\ttwo') }).toEqual({ asked, read: true });
+      expect({ asked, delete: deleteFile(cwd, asked, project).ok }).toEqual({ asked, delete: true });
+    }
+    expect(readFile(cwd, '.env', undefined, undefined, project)).toMatchObject({ ok: true, text: expect.stringContaining('KEY=secret') });
+  });
+
+  it('list every file but the git repository, naming node_modules without going into it unless asked', () => {
+    const { project: cwd } = layout();
+    const listed = listFiles(cwd, '.', 3, project).text;
+    expect(listed).toContain('.env');
+    expect(listed).toContain('node_modules/');
+    expect(listed).toContain('server.mjs');
+    expect(listed).not.toContain('.git');
+    expect(listed).not.toContain('node_modules/x');
+    expect(listFiles(cwd, 'node_modules', 1, project).text).toContain('node_modules/x/');
+  });
+
+  it('leave the git repository alone, in any spelling, as a file or through a link', () => {
+    const { project: cwd } = layout();
+    symlinkSync(join(cwd, '.git'), join(cwd, 'meta'));
+    for (const asked of ['.git/config', '.GIT/HEAD', '.Git/hooks/pre-commit', '.git./config', 'GIT~1/config', '.git::$INDEX_ALLOCATION/config', 'sub/.git/config', 'meta/config', 'meta/hooks/pre-commit']) {
+      expect({ asked, read: readFile(cwd, asked, undefined, undefined, project).ok, write: writeFile(cwd, asked, 'x', project).ok, delete: deleteFile(cwd, asked, project).ok }).toEqual({ asked, read: false, write: false, delete: false });
+    }
+    expect(readFileSync(join(cwd, '.git', 'config'), 'utf8')).toBe('[core]');
+    expect(existsSync(join(cwd, '.git', 'hooks'))).toBe(false);
+    const worktree = join(cwd, 'linked');
+    mkdirSync(worktree);
+    writeFileSync(join(worktree, '.git'), 'gitdir: /elsewhere');
+    expect(writeFile(worktree, '.git', 'gitdir: /planted', project).ok).toBe(false);
+    expect(readFileSync(join(worktree, '.git'), 'utf8')).toBe('gitdir: /elsewhere');
+  });
+
+  it('refuse paths and links that lead out of the Project', () => {
+    const { project: cwd, outside } = layout();
+    symlinkSync(outside, join(cwd, 'out'));
+    for (const asked of ['../outside/notes.txt', join(outside, 'notes.txt'), 'a/../../outside/notes.txt', 'a/../index.html', 'out/notes.txt', 'out/new.txt']) {
+      expect({ asked, read: readFile(cwd, asked, undefined, undefined, project).ok, write: writeFile(cwd, asked, 'x', project).ok }).toEqual({ asked, read: false, write: false });
+    }
+    expect(readFileSync(join(outside, 'notes.txt'), 'utf8')).toBe('private');
+    expect(existsSync(join(outside, 'new.txt'))).toBe(false);
+  });
+
+  it('write through a link inside the Project to its file, and keep the file\'s mode', () => {
+    const { project: cwd } = layout();
+    mkdirSync(join(cwd, 'bin'));
+    writeFileSync(join(cwd, 'bin', 'run.sh'), 'echo one');
+    chmodSync(join(cwd, 'bin', 'run.sh'), 0o755);
+    symlinkSync(join(cwd, 'bin', 'run.sh'), join(cwd, 'run'));
+    expect(writeFile(cwd, 'run', 'echo two', project).ok).toBe(true);
+    expect(lstatSync(join(cwd, 'run')).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(cwd, 'bin', 'run.sh'), 'utf8')).toBe('echo two');
+    expect(statSync(join(cwd, 'bin', 'run.sh')).mode & 0o777).toBe(0o755);
+  });
+
+  it('leave the server Onlook serves a blank Project with as it is, and treat a server.mjs anywhere else as the Project\'s own', () => {
+    const { project: cwd } = layout();
+    expect([writeFile(cwd, 'server.mjs', 'x', blank).ok, deleteFile(cwd, 'Server.mjs', blank).ok]).toEqual([false, false]);
+    expect(readFileSync(join(cwd, 'server.mjs'), 'utf8')).toBe('served');
+    expect(listFiles(cwd, '.', 1, blank).text).not.toContain('server.mjs');
+    expect(writeFile(cwd, 'api/server.mjs', 'x', blank).ok).toBe(true);
+    expect(writeFile(cwd, 'server.mjs', 'mine', project).ok).toBe(true);
+  });
+
+  it('refuse a path through a link to a missing folder, or through a file, and write nothing', () => {
+    const { project: cwd, outside } = layout();
+    symlinkSync(join(cwd, 'missing'), join(cwd, 'gone'));
+    for (const [asked, reach] of [['gone/page.tsx', project], ['gone/deeper/page.tsx', project], ['index.html/page.tsx', project], ['gone/page.html', PAGE_FILES]] as const) {
+      expect({ asked, write: writeFile(cwd, asked, 'x', reach) }).toEqual({ asked, write: { ok: false, text: expect.any(String) } });
+    }
+    expect([existsSync(join(cwd, 'missing')), existsSync(join(outside, 'page.tsx'))]).toEqual([false, false]);
+  });
+
+  it('answer that the folder is gone, once it is', () => {
+    const { project: cwd } = layout();
+    rmSync(cwd, { recursive: true });
+    expect(readFile(cwd, 'index.html', undefined, undefined, project)).toMatchObject({ ok: false, text: expect.stringContaining('gone') });
   });
 });

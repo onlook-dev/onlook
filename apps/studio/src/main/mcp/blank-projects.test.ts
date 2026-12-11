@@ -34,6 +34,7 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
     },
     ensureOpen: async () => ({ ok: true, opened: false }),
     fileToolsReach: () => true,
+    servedAsPlainPage: () => true,
     reachedProduct: () => true,
     atProjectLimit: () => false,
     tabCapText: () => '',
@@ -72,7 +73,7 @@ describe("an agent's saves in a blank Project", () => {
   });
 
   it('start nothing in a Project Onlook no longer serves as a plain page, such as one whose starter it retired', async () => {
-    const { tools, calls } = fakeApp({ fileToolsReach: () => false });
+    const { tools, calls } = fakeApp({ servedAsPlainPage: () => false });
     await tools.afterSave(cwd, saved);
     expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
@@ -83,6 +84,13 @@ describe("an agent's saves in a blank Project", () => {
     void tools.afterSave(cwd, saved);
     const later = await Promise.race([tools.afterSave(cwd, saved).then(() => 'shown'), new Promise((done) => setTimeout(() => done('blocked'), 1_000))]);
     expect(later).toBe('shown');
+  });
+
+  it("open no tab, start no server and add no Frame for a save in a Project Onlook doesn't serve, such as a copy of the person's work", async () => {
+    let opens = 0;
+    const { tools, calls } = fakeApp({ servedAsPlainPage: () => false, ensureOpen: () => { opens += 1; return Promise.resolve({ ok: true, opened: true }); } });
+    expect(await tools.afterSave(cwd, saved)).toEqual({ content: [{ type: 'text', text: 'Wrote index.html.' }] });
+    expect({ ...calls, opens }).toMatchObject({ starts: 0, frames: 0, opens: 0 });
   });
 
   it('show nothing for a save that was refused', async () => {
@@ -100,14 +108,14 @@ describe('opening a Project', () => {
   });
 
   it("starts nothing in a Project Onlook does not serve as a plain page: a copy of the person's work, or a blank one whose starter it retired", async () => {
-    const { tools, calls } = fakeApp({ fileToolsReach: () => false });
+    const { tools, calls } = fakeApp({ servedAsPlainPage: () => false });
     await tools.onOpen(cwd);
     expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
 });
 
 describe('opening a folder shown in place that Onlook serves', () => {
-  const inPlace = { fileToolsReach: () => false, servesPlainFolder: () => true };
+  const inPlace = { servedAsPlainPage: () => false, servesPlainFolder: () => true };
 
   it('puts its page up when the canvas holds only a text note', async () => {
     const { tools, calls, frames } = fakeApp(inPlace);
@@ -156,14 +164,14 @@ describe("which Projects the file tools refuse", () => {
     const refused = await fakeApp({ fileToolsReach: () => false }).tools.withFiles(cwd, 'claude-code', () => {
       ran += 1;
       return Promise.resolve({ content: [{ type: 'text' as const, text: 'Wrote index.html.' }] });
-    });
+    }, 'local');
     expect(refused).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('plain page') }] });
     expect(ran).toBe(0);
   });
 
   it('name the one reason a write is refused, and send the agent to its own tools', async () => {
     const said = async (why: FileToolsRefusal): Promise<string> => {
-      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => why }).tools.withFiles(cwd, 'claude-code', () => Promise.reject(new Error('ran')));
+      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => why }).tools.withFiles(cwd, 'claude-code', () => Promise.reject(new Error('ran')), 'local');
       return refused.content[0]?.text ?? '';
     };
     const inPlace = await said('in-place');
@@ -179,7 +187,7 @@ describe("which Projects the file tools refuse", () => {
 
   it("send Claude Desktop in a chat to the person instead, since its own tools can't reach this Mac (ONL-3464)", async () => {
     const said = async (kind: ClientKind): Promise<string> => {
-      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => 'in-place' }).tools.withFiles(cwd, kind, () => Promise.reject(new Error('ran')));
+      const refused = await fakeApp({ fileToolsReach: () => false, whyNoFileTools: () => 'in-place' }).tools.withFiles(cwd, kind, () => Promise.reject(new Error('ran')), 'local');
       return refused.content[0]?.text ?? '';
     };
     const chat = await said('claude-desktop');
@@ -197,8 +205,8 @@ describe("which Projects the file tools refuse", () => {
 
   it('refuse a write once the Project stops being a plain page mid-session, and start nothing for it', async () => {
     let plain = true;
-    const { tools, calls } = fakeApp({ fileToolsReach: () => plain });
-    const write = () => tools.withFiles(cwd, 'claude-code', () => tools.afterSave(cwd, saved));
+    const { tools, calls } = fakeApp({ fileToolsReach: () => plain, servedAsPlainPage: () => plain });
+    const write = () => tools.withFiles(cwd, 'claude-code', () => tools.afterSave(cwd, saved), 'local');
     expect(await write()).not.toMatchObject({ isError: true });
     plain = false;
     expect(await write()).toMatchObject({ isError: true });
@@ -232,7 +240,7 @@ describe('create_project', () => {
   });
 
   it('says no Frame shows the page when Onlook does not serve the new folder as a plain page', async () => {
-    const reply = await fakeApp({ fileToolsReach: () => false }).tools.createProject('Page', page, 'claude-code');
+    const reply = await fakeApp({ servedAsPlainPage: () => false }).tools.createProject('Page', page, 'claude-code');
     const words = reply.content[0]!.text;
     expect(words).not.toContain('The Frame opens');
     expect(words).toContain('No Frame shows');
