@@ -33,16 +33,16 @@ async function renderPanel(): Promise<{ text: string; query: (sel: string) => El
 const occurrences = (text: string, part: string): number => text.split(part).length - 1;
 
 afterEach(() => {
-  useAgentAppsStore.setState({ rows: [], hostedUrl: undefined, connectionFile: undefined, busy: [], failures: {}, signIns: {} });
+  useAgentAppsStore.setState({ rows: [], hostedUrl: undefined, localUrl: undefined, connectionFile: undefined, busy: [], failures: {}, signIns: {} });
 });
 
 test('with no server the list says so once, above every row, and offers nothing to work around it', async () => {
   const rows: AgentAppRow[] = IDS.map((id) => (id === 'antigravity' ? { id, isInstalled: false, entry: 'none', blocker: 'not-installed' } : { id, isInstalled: true, entry: 'none', blocker: 'no-server' }));
-  useAgentAppsStore.setState({ rows, hostedUrl: undefined, connectionFile: 'mcp.json' });
+  useAgentAppsStore.setState({ rows, localUrl: undefined, connectionFile: 'mcp.json' });
   const panel = await renderPanel();
   try {
     expect(occurrences(panel.text, NOTICE)).toBe(1);
-    expect(panel.text.indexOf(NOTICE)).toBeLessThan(panel.text.indexOf(t('onboarding.agentApps.name.claude-desktop')));
+    expect(panel.text.indexOf(NOTICE)).toBeLessThan(panel.text.indexOf(t('onboarding.agentApps.name.codex')));
     expect(panel.query('[data-testid="agent-app-diy-show"], [data-testid="agent-app-diy-copy"]')).toHaveLength(0);
     expect(panel.query('[data-testid="agent-app-diy-row"]')).toHaveLength(1);
     expect(panel.query('[data-testid$="-action"]')).toHaveLength(0);
@@ -53,7 +53,7 @@ test('with no server the list says so once, above every row, and offers nothing 
 });
 
 test('with a server the list carries no notice and the prompt row offers its prompt', async () => {
-  useAgentAppsStore.setState({ rows: IDS.map((id) => ({ id, isInstalled: true, entry: 'none' })), hostedUrl: 'https://mcp.example.com/mcp', connectionFile: 'mcp.json' });
+  useAgentAppsStore.setState({ rows: IDS.map((id) => ({ id, isInstalled: true, entry: 'none' })), localUrl: 'http://127.0.0.1:47820/mcp', connectionFile: 'mcp.json' });
   const panel = await renderPanel();
   try {
     expect(occurrences(panel.text, NOTICE)).toBe(0);
