@@ -39,7 +39,6 @@
   "settings.defaultModel.empty": "このエージェントのモデルを表示するには、プロジェクトを開いてください。",
   "settings.defaultEffort.label": "思考の深さ",
   "settings.defaultEffort.none": "このモデルでは利用できません。",
-  "settings.agentApps.title": "エージェントアプリ",
   "settings.agentApps.description": "Onlook MCP でアプリを接続すると、そのアプリからデザインできます。",
   "settings.agentApps.noServer": "この Onlook には Onlook MCP が含まれていません。",
   "settings.agentApps.approved.title": "許可したアプリ",

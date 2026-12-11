@@ -317,6 +317,10 @@ async function agentAppHost(): Promise<AgentAppHost> {
     hasTerminal: process.platform === 'darwin' && devSwitches.noPty !== '1',
     find,
     hasApp: (bundle) => folders.some((folder) => existsSync(join(folder, bundle))),
+    shownCommand: (bin) => {
+      const path = find(bin);
+      return path === undefined || pathExecutable(bin, env) === path ? bin : path;
+    },
     run,
     startSignIn: (id, bin, args, { answers }) => {
       stopSignIn(id);

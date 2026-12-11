@@ -1,8 +1,10 @@
 import { cloneElement, createContext, isValidElement, use, useCallback, useState, type ReactNode } from 'react';
 import { Button, type ButtonVariant } from '@astryxdesign/core/Button';
 import { HStack, VStack } from '@astryxdesign/core/Layout';
+import { Link } from '@astryxdesign/core/Link';
 import { Text } from '@astryxdesign/core/Text';
-import { GlyphSlot, ShimmerText } from '@studio/chat-ui';
+import { Tooltip } from '@astryxdesign/core/Tooltip';
+import { GlyphSlot, ShimmerText, sentenceParts } from '@studio/chat-ui';
 import { Well } from './HarnessTile.js';
 
 declare module '@astryxdesign/core/Button' {
@@ -14,7 +16,7 @@ declare module '@astryxdesign/core/Button' {
 export type AgentAppsDensity = 'onboarding' | 'settings';
 
 const SIZES = {
-  onboarding: { row: 72, inset: 20, well: 40, wellRadius: 10, glyph: 20, name: 'large', button: 'md', groupRadius: 12, gap: 5, nameGap: 0 },
+  onboarding: { row: 72, inset: 20, well: 40, wellRadius: 10, glyph: 20, name: 'large', button: 'md', groupRadius: 12, gap: 6, nameGap: 0 },
   settings: { row: 64, inset: 20, well: 32, wellRadius: 8, glyph: 16, name: 'body', button: 'sm', groupRadius: 10, gap: 5, nameGap: 0.5 },
 } as const;
 
@@ -113,6 +115,36 @@ export interface AgentAppRowAction {
   onPress: () => void;
 }
 
+/** What a press will do, shown on hover and focus: `notes` are sentences each holding one `{file}`, and `after` what follows the command. */
+export interface AgentAppActionHover {
+  label: string;
+  command?: string;
+  notes: readonly { template: string; file: string }[];
+  after?: string;
+}
+
+const CODE = { fontFamily: 'var(--font-family-code)', fontSize: 11, lineHeight: 1.45, overflowWrap: 'break-word' } as const;
+const HOVER_CARD = { display: 'flex', flexDirection: 'column', gap: 4, whiteSpace: 'normal', textAlign: 'start', wordBreak: 'auto-phrase' } as React.CSSProperties;
+
+/** The command stays whole up to a wider card than a tip's own box allows, breaking only between its words. */
+const HOVER_RULES = '.astryx-tooltip:has([data-agent-app-hover]){max-width:380px}.astryx-tooltip:has([data-agent-app-hover])>div{max-width:none}';
+
+function ActionHover({ hover }: { hover: AgentAppActionHover }): React.JSX.Element {
+  return (
+    <span style={HOVER_CARD} data-tooltip-rich="true" data-agent-app-hover="" data-testid="agent-app-action-hover">
+      <style href="agent-app-hover" precedence="medium">{HOVER_RULES}</style>
+      <Text type="supporting" color="secondary">{hover.label}</Text>
+      {hover.command === undefined ? null : <Text type="supporting" color="primary" style={CODE}>{hover.command}</Text>}
+      {hover.notes.map((note) => (
+        <Text key={note.file} type="supporting" color="secondary">
+          {sentenceParts(note.template, ['file']).map((part, index) => ('text' in part ? part.text : <span key={index} style={{ ...CODE, color: 'var(--color-text-primary)' }}>{note.file}</span>))}
+        </Text>
+      ))}
+      {hover.after === undefined ? null : <Text type="supporting" color="secondary">{hover.after}</Text>}
+    </span>
+  );
+}
+
 export interface AgentAppRowProps {
   id: string;
   name: string;
@@ -127,7 +159,7 @@ export interface AgentAppRowProps {
   busyStatus?: string;
   /** Which button started the busy work, so the spinner lands on the one pressed; the main one unless said. */
   busyAction?: 'action' | 'secondary';
-  action?: AgentAppRowAction & { icon?: ReactNode };
+  action?: AgentAppRowAction & { icon?: ReactNode; hover?: AgentAppActionHover };
   secondaryAction?: AgentAppRowAction;
 }
 
@@ -154,6 +186,7 @@ export function AgentAppRow({ row, hasDivider }: { row: AgentAppRowProps; hasDiv
   const opensPage = row.action?.icon === undefined ? null : <OutwardGlyph>{row.action.icon}</OutwardGlyph>;
   const hasGhost = row.secondaryAction !== undefined;
   const main = row.action === undefined ? null : { label: row.action.label, variant: mainVariant(density), size: size.button, ...(opensPage === null ? {} : { endContent: opensPage }) };
+  const hasHover = row.action?.hover !== undefined && !isBusy;
   return (
     <Row
       glyph={row.glyph}
@@ -174,7 +207,9 @@ export function AgentAppRow({ row, hasDivider }: { row: AgentAppRowProps; hasDiv
           {row.action === undefined || main === null ? null : (
             // Busy keeps the button's own look at full strength with its spinner, never the library's half-opacity disabled slab.
             <span style={{ display: 'inline-grid', position: 'relative', ...(hasGhost ? { minWidth: `var(${MAIN_COLUMN}, 0px)` } : {}) }}>
-              <Button {...main} isDisabled={isSecondaryBusy} {...(isActionBusy ? SPINS : {})} onClick={row.action.onPress} data-agent-app-main="" data-testid={`agent-app-${row.id}-action`} />
+              <Tooltip content={row.action.hover === undefined ? null : <ActionHover hover={row.action.hover} />} isEnabled={hasHover} {...(hasHover ? {} : { isOpen: false })} placement="below" alignment="end" hasHoverIndication={false}>
+                <Button {...main} isDisabled={isSecondaryBusy} {...(isActionBusy ? { ...SPINS, isInterruptible: true } : {})} onClick={row.action.onPress} data-agent-app-main="" data-testid={`agent-app-${row.id}-action`} />
+              </Tooltip>
               {hasGhost ? (
                 <span
                   aria-hidden="true"
@@ -281,12 +316,46 @@ export function AgentAppPromptRow({ name, line, glyph, prompt, isOpen, isCopied,
   );
 }
 
-/** One section: a quiet label over its rows in one box. */
-export function AgentAppGroup({ label, testId, children }: { label?: string; testId?: string; children: ReactNode }): React.JSX.Element {
+export interface AgentAppGroupLink {
+  label: string;
+  icon: ReactNode;
+  onPress: () => void;
+}
+
+const TAG = { fontSize: 11, lineHeight: '16px', paddingInline: 6, border: '0.5px solid var(--color-border)', borderRadius: 4, whiteSpace: 'nowrap' } as const;
+
+/** A quiet outlined tag beside a section's label, in the label's ink. */
+export function AgentAppsTag({ label, testId }: { label: string; testId?: string }): React.JSX.Element {
+  return <Text type="supporting" color="secondary" style={TAG} data-testid={testId}>{label}</Text>;
+}
+
+/** A quiet link off the app, its outward arrow trailing the words. */
+export function AgentAppsLink({ link, testId }: { link: AgentAppGroupLink; testId?: string }): React.JSX.Element {
+  return (
+    <Link type="supporting" color="secondary" hasUnderline={false} onClick={link.onPress} data-testid={testId}>
+      <HStack gap={1} align="center" as="span">
+        {link.label}
+        <GlyphSlot size={12}>{isValidElement<{ size?: number }>(link.icon) ? cloneElement(link.icon, { size: 12 }) : link.icon}</GlyphSlot>
+      </HStack>
+    </Link>
+  );
+}
+
+/** One section: a quiet label, with a tag beside it and a link at its far end, over its rows in one box. */
+export function AgentAppGroup({ label, tag, link, testId, children }: { label?: string; tag?: string; link?: AgentAppGroupLink; testId?: string; children: ReactNode }): React.JSX.Element {
   const size = useSizes();
+  const hasHeader = label !== undefined || link !== undefined;
   return (
     <VStack width="100%" gap={2} data-testid={testId}>
-      {label === undefined ? null : <Text type="supporting" weight="medium" color="secondary">{label}</Text>}
+      {hasHeader ? (
+        <HStack gap={2} align="center" justify="between" style={{ width: '100%' }}>
+          <HStack gap={2} align="center" style={{ minWidth: 0 }}>
+            {label === undefined ? null : <Text type="supporting" weight="medium" color="secondary">{label}</Text>}
+            {tag === undefined ? null : <AgentAppsTag label={tag} {...(testId === undefined ? {} : { testId: `${testId}-tag` })} />}
+          </HStack>
+          {link === undefined ? null : <AgentAppsLink link={link} {...(testId === undefined ? {} : { testId: `${testId}-link` })} />}
+        </HStack>
+      ) : null}
       <VStack gap={0} style={{ width: '100%', border: '0.5px solid var(--color-border)', borderRadius: size.groupRadius, overflow: 'hidden' }}>{children}</VStack>
     </VStack>
   );

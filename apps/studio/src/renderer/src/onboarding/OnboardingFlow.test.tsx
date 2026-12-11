@@ -99,9 +99,9 @@ test('New Draft is disabled while a blank project is already being created', asy
 test('after "Ask your agent" was shown, signing in to a subscription still leads to a first project', async () => {
   let drafts = 0;
   let ready = 0;
-  const row = { id: 'antigravity' as const, isInstalled: true, entry: 'current' as const };
+  const row = { id: 'codex' as const, isInstalled: true, entry: 'current' as const };
   installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in' });
-  useAgentAppsStore.setState({ rows: [row], signIns: { antigravity: 'signed-in' } });
+  useAgentAppsStore.setState({ rows: [row], signIns: { codex: 'signed-in' } });
   seedFlags({ outsideAgentSetup: true, cloudMcp: true });
   const view = await renderFirstProject(() => { drafts++; }, () => { ready++; });
   expect(view.querySelector('[data-testid="onboarding-try-it"]')).not.toBeNull();
