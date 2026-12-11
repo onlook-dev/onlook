@@ -7,6 +7,8 @@ import { studioStarterEntry } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
 import { servesStatically } from '../starter/adapter.js';
 import { knownProject, workspaceHeldOrigin } from '../workspace/store.js';
+import type { Via } from './clients.js';
+import { PAGE_FILES, type FileReach } from './files.js';
 
 export function imageInsideProject(cwd: string, path: string): string | undefined {
   const asked = canonicalPath(isAbsolute(path) ? path : resolve(cwd, path));
@@ -25,7 +27,7 @@ function noSetup(cwd: string): boolean {
 
 export type FileToolsRefusal = 'unknown' | 'in-place' | 'copy' | 'package-json' | 'setup' | 'not-plain';
 
-export function whyNoFileTools(cwd: string): FileToolsRefusal | undefined {
+function whyNotServedAsPlainPage(cwd: string): FileToolsRefusal | undefined {
   if (!madeBlank(cwd)) {
     const record = knownProject(cwd);
     if (record === undefined) return 'unknown';
@@ -37,6 +39,19 @@ export function whyNoFileTools(cwd: string): FileToolsRefusal | undefined {
   return undefined;
 }
 
-export function fileToolsReach(cwd: string): boolean {
-  return whyNoFileTools(cwd) === undefined;
+export function servedAsPlainPage(cwd: string): boolean {
+  return whyNotServedAsPlainPage(cwd) === undefined;
+}
+
+export function whyNoFileTools(cwd: string, via: Via | undefined): FileToolsRefusal | undefined {
+  if (via === 'local') return knownProject(cwd) === undefined ? 'unknown' : undefined;
+  return whyNotServedAsPlainPage(cwd);
+}
+
+export function fileToolsReach(cwd: string, via: Via | undefined): boolean {
+  return whyNoFileTools(cwd, via) === undefined;
+}
+
+export function fileReachFor(cwd: string, via: Via | undefined): FileReach {
+  return via === 'local' ? { kind: 'project', keepsOnlookServer: madeBlank(cwd) } : PAGE_FILES;
 }
