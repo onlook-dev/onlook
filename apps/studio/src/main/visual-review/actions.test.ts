@@ -6,6 +6,7 @@ import { PNG } from 'pngjs';
 import type { VisualReviewCaptureFacts, VisualReviewOutcome } from '@studio/events';
 import { workspaceHash } from '../lib/canonical-path.js';
 import { comparePngs } from './compare.js';
+import { CompareClient } from './compare-client.js';
 import { clearVisualReview, resetVisualReviewStoreForTesting, visualReviewStateOf } from './store.js';
 import { createVisualReviewActions, incompatibleOf, warningsOf, type VisualReviewDeps } from './actions.js';
 import { resetFlightsForTesting } from './flights.js';
@@ -67,7 +68,7 @@ function harness(options: { capture?: () => Promise<CaptureAnswer>; frameAnswers
   const calls = { capture: 0, compare: 0, frameNamed: 0 };
   let nextCapture: () => Promise<CaptureAnswer> = options.capture
     ?? (() => Promise.resolve({ ok: true, evidence: { png: png(), facts: facts(), warnings: [] } }));
-  let nextCompare: (baseline: Uint8Array, current: Uint8Array) => Promise<CompareAnswer> = (baseline, current) => {
+  let nextCompare: (baseline: Uint8Array, current: Uint8Array, signal: AbortSignal) => Promise<CompareAnswer> = (baseline, current) => {
     const outcome = comparePngs(baseline, current);
     return Promise.resolve(outcome.ok
       ? { ok: true, diffPng: outcome.diffPng, metrics: outcome.metrics }
@@ -89,14 +90,14 @@ function harness(options: { capture?: () => Promise<CaptureAnswer>; frameAnswers
     compare: (baseline, current, signal) => {
       calls.compare += 1;
       if (signal.aborted) return Promise.resolve({ ok: false, reason: 'cancelled' });
-      return nextCompare(baseline, current);
+      return nextCompare(baseline, current, signal);
     },
   };
   return {
     actions: createVisualReviewActions(deps),
     calls,
     setCapture: (next: () => Promise<CaptureAnswer>) => { nextCapture = next; },
-    setCompare: (next: (baseline: Uint8Array, current: Uint8Array) => Promise<CompareAnswer>) => { nextCompare = next; },
+    setCompare: (next: (baseline: Uint8Array, current: Uint8Array, signal: AbortSignal) => Promise<CompareAnswer>) => { nextCompare = next; },
   };
 }
 
@@ -306,6 +307,24 @@ describe('a capture that becomes obsolete', () => {
     release({ ok: true, diffPng: png(), metrics });
     expect(await running).toEqual({ ok: false, reason: 'cancelled' });
     expect(visualReviewStateOf(cwd, 'frame-1').latest).toBeNull();
+  });
+
+  it('cancels a real worker comparison and publishes nothing', async () => {
+    const made = new CompareClient(new URL('./compare-worker.ts', import.meta.url));
+    try {
+      const { actions, setCompare } = harness({
+        capture: () => Promise.resolve({ ok: true, evidence: { png: png(900), facts: facts({ image: { width: 900, height: 900 } }), warnings: [] } }),
+      });
+      setCompare((baseline, current, signal) => made.compare(baseline, current, signal));
+      await actions.captureBaseline(cwd, { frameId: 'frame-1' });
+      const running = actions.compareFrame(cwd, 'frame-1');
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      actions.cancel(cwd, 'frame-1');
+      expect(await running).toEqual({ ok: false, reason: 'cancelled' });
+      expect(visualReviewStateOf(cwd, 'frame-1').latest).toBeNull();
+    } finally {
+      made.close();
+    }
   });
 
   it('refuses to publish a baseline for a Project removed during its capture', async () => {
