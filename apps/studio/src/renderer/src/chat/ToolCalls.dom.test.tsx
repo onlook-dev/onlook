@@ -16,6 +16,24 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
+test.each([1, 3])('expanded activity reports exactly %i failed commands', async (failed) => {
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const calls = Array.from({ length: 3 }, (_, index): ToolCallView => {
+    const status = index < failed ? 'failed' : 'completed';
+    return { toolCallId: `command-${index}`, kind: 'other', name: 'Bash', title: 'Bash', status, displayStatus: status, startedAt: 0, input: { command: `echo ${index}` } };
+  });
+  await act(async () => root!.render(<ToolCalls calls={calls} turnSucceeded={failed === 1} strings={chatStrings('ChatGPT', 'codex', false)} chevronIcon={ForwardIcon} onRespond={() => undefined} />));
+  const summary = container.querySelector<HTMLButtonElement>('[data-testid="tool-activity"] > button')!;
+  expect(summary.textContent).toBe(failed === 1 ? 'Ran 3 steps' : 'Ran 3 steps, 3 failed');
+  await act(async () => summary.click());
+
+  const group = container.querySelector('[data-testid="tool-grouped-commands"] > button');
+  expect(group?.textContent).toBe(`Ran 3 commands, ${failed} failed`);
+  expect(group?.getAttribute('data-status')).toBe('error');
+});
+
 test('activity transitions preserve disclosure across running, failure, cancellation and completion, but not a new owner', async () => {
   container = document.createElement('div');
   document.body.appendChild(container);

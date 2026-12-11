@@ -37,6 +37,7 @@ export interface ToolRowsStrings {
   commandCount: string;
   /** `{target}` is `commandCount`, a phrase in the reader's language rather than a name, so its spacing is its own. */
   commandsVerb: { running: string; done: string };
+  commandsFailed: string;
   /** `{count}` — how many steps a condensed run of tool calls took, e.g. `5 steps`. */
   stepsDone: string;
   /** `{count}` and `{failed}` — a finished run where something failed, never fewer than two steps. */

@@ -744,7 +744,7 @@ export type TranscriptItem =
       text: string;
       isStreaming: boolean;
     }
-  | { kind: 'tools'; id: string; calls: ToolCallView[] }
+  | { kind: 'tools'; id: string; calls: ToolCallView[]; turnSucceeded?: true }
   | { kind: 'boundary'; id: string; message: string }
   | {
       kind: 'error';

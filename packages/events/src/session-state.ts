@@ -133,6 +133,7 @@ export function createSessionProjection(): SessionProjection {
     streamingIndices.add(items.length);
   };
   let openToolGroup: number | null = null;
+  let activeToolTurn: { id: string; groups: number[] } | undefined;
   /** Keyed per stream: sub-agent blocks interleave with the root's, and one shared index left two parallel `Task` thoughts settling each other. */
   const openThinking = new Map<string, number>();
   const streamKey = (parentToolUseId?: string): string => parentToolUseId ?? 'root';
@@ -235,6 +236,7 @@ export function createSessionProjection(): SessionProjection {
 
       case 'session.ended':
         pendingSuggestion = undefined;
+        activeToolTurn = undefined;
         if (e.reason === 'interrupted') state.interrupted = !dismissedSinceUser;
         else if (e.reason === 'error') state.interrupted = false;
         else state.interrupted ??= false;
@@ -245,6 +247,7 @@ export function createSessionProjection(): SessionProjection {
 
       case 'session.boundary':
         pendingSuggestion = undefined;
+        activeToolTurn = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         appendItem({ kind: 'boundary', id: e.eventId, message: e.message });
@@ -285,6 +288,9 @@ export function createSessionProjection(): SessionProjection {
 
       case 'turn.started':
         if (pendingSuggestion?.turnId !== e.turnId) pendingSuggestion = undefined;
+        if (activeToolTurn?.id !== e.turnId) {
+          activeToolTurn = { id: e.turnId, groups: [] };
+        }
         state.interrupted = false;
         dismissedSinceUser = false;
         state.error = undefined;
@@ -460,6 +466,7 @@ export function createSessionProjection(): SessionProjection {
         if (openToolGroup == null) {
           settleThinking(e.parentToolUseId);
           openToolGroup = items.length;
+          activeToolTurn?.groups.push(openToolGroup);
           appendItem({ kind: 'tools', id: e.eventId, calls: [view] });
         } else {
           const g = items[openToolGroup];
@@ -532,13 +539,24 @@ export function createSessionProjection(): SessionProjection {
       }
 
       case 'turn.ended': {
+        const turnSucceeded = e.isError !== true && (e.stopReason === 'completed' || e.stopReason === 'success' || e.stopReason === 'end_turn');
         if (pendingSuggestion?.turnId === e.turnId) {
           const { rowIndex } = pendingSuggestion;
           pendingSuggestion = undefined;
           const row = items[rowIndex];
-          if (row?.kind === 'user' && row.delivery === undefined && !e.isError && (e.stopReason === 'success' || e.stopReason === 'completed' || e.stopReason === 'end_turn')) {
+          if (row?.kind === 'user' && row.delivery === undefined && turnSucceeded) {
             replaceItem(rowIndex, { ...row, suggestionOutcome: 'succeeded' });
           }
+        }
+        if (activeToolTurn?.id === e.turnId) {
+          if (turnSucceeded) {
+            for (const index of activeToolTurn.groups) {
+              const group = items[index];
+              if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true }, false);
+              if (openToolGroup === index) closeToolGroup();
+            }
+          }
+          activeToolTurn = undefined;
         }
         state.interrupted = (e.stopReason === 'interrupted' || e.stopReason === 'aborted') && !dismissedSinceUser;
         // No cumulative cost is projected: the SDK's `total_cost_usd` restarts on a resumed session.

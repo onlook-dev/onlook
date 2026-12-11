@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { build, type Rollup } from 'vite';
-import { FLAGS, flagOn, rendererFlags, type FlagKey, type FlagResolver } from './index.js';
+import { FLAGS, flagOn, followFirstSignedInRead, primeFlags, rendererFlags, resetFlagsForTesting, whenFlagOn, type FirstSignedInRead, type FlagKey, type FlagReadScope, type FlagResolver } from './index.js';
 
 // Bun reads `import.meta.env` from the process environment, so a `.env` entry would otherwise bake a default into the unbuilt `flagOn`.
 const ENV_KEYS = ['STUDIO_FLAGS', 'MAIN_VITE_FLAG_DEFAULTS'] as const;
@@ -200,4 +200,196 @@ test('every first-run moment is off for a build that bakes none, so a customer s
   for (const key of moments) expect(built(key)).toBe(false);
   const baked = await builtFlagOn(moments);
   for (const key of moments) expect(baked(key)).toBe(true);
+});
+
+describe('a marked flag with no answer at launch, at the first signed-in read (ONL-3608)', () => {
+  let hear: ((scope: FlagReadScope) => void) | undefined;
+  let stopped = 0;
+  const onFlagsRead = (listener: (scope: FlagReadScope) => void) => {
+    hear = listener;
+    return () => { stopped += 1; };
+  };
+  let cache: Partial<Record<FlagKey, boolean>>;
+  const flag: FlagResolver = (key) => cache[key];
+  let heard: FirstSignedInRead[];
+  const announce = (read: FirstSignedInRead) => { heard.push(read); };
+
+  beforeEach(() => {
+    resetFlagsForTesting();
+    hear = undefined;
+    stopped = 0;
+    cache = {};
+    heard = [];
+  });
+
+  afterEach(() => {
+    resetFlagsForTesting();
+  });
+
+  test('only flags that opt in may turn on mid-launch, and each defaults off', () => {
+    const marked = (Object.keys(FLAGS) as FlagKey[]).filter((key) => (FLAGS[key] as { onAtFirstSignIn?: true }).onAtFirstSignIn === true);
+    expect(marked.sort()).toEqual(['cloud-mcp', 'outside-agent-setup']);
+    for (const key of marked) expect(FLAGS[key].default).toBe(false);
+  });
+
+  test('reads the provider module by key, so a module namespace that exports onFlagsRead is heard', async () => {
+    const source = 'export const flag = (key) => globalThis.__onl3608?.[key]; export function onFlagsRead(listener) { globalThis.__onl3608hear = listener; return () => {}; }';
+    const provider = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`) as object;
+    const shared = globalThis as unknown as { __onl3608?: Record<string, boolean>; __onl3608hear?: (scope: FlagReadScope) => void };
+    try {
+      primeFlags(Reflect.get(provider, 'flag') as FlagResolver);
+      followFirstSignedInRead(provider, announce);
+      shared.__onl3608 = { 'outside-agent-setup': true };
+      shared.__onl3608hear?.('account');
+      expect(flagOn('outside-agent-setup')).toBe(true);
+    } finally {
+      delete shared.__onl3608;
+      delete shared.__onl3608hear;
+    }
+  });
+
+  test('turns on the marked flags the signed-in answer turns on, runs what waited on them and announces the renderer payload', () => {
+    primeFlags(flag);
+    const ran: string[] = [];
+    whenFlagOn('outside-agent-setup', () => ran.push('setup'));
+    whenFlagOn('cloud-mcp', () => ran.push('relay'));
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    expect(rendererFlags().outsideAgentSetup).toBeUndefined();
+    cache = { 'outside-agent-setup': true, 'cloud-mcp': true };
+    hear?.('install');
+    expect(heard).toEqual([]);
+    expect(ran).toEqual([]);
+    hear?.('account');
+    expect(flagOn('outside-agent-setup')).toBe(true);
+    expect(flagOn('cloud-mcp')).toBe(true);
+    expect(ran.sort()).toEqual(['relay', 'setup']);
+    expect(heard).toHaveLength(1);
+    expect([...(heard[0]?.turnedOn ?? [])].sort()).toEqual(['cloud-mcp', 'outside-agent-setup']);
+    expect(heard[0]?.flags).toMatchObject({ cloudMcp: true, outsideAgentSetup: true });
+    expect(stopped).toBe(1);
+  });
+
+  test('a launch whose other flags had saved answers still turns on a marked flag that had none', () => {
+    cache = { teams: false, connectors: true, 'cloud-mcp': true };
+    primeFlags(flag);
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    cache = { teams: true, connectors: false, 'cloud-mcp': true, 'outside-agent-setup': true };
+    hear?.('account');
+    expect(flagOn('outside-agent-setup')).toBe(true);
+    expect(flagOn('teams')).toBe(false);
+    expect(flagOn('connectors')).toBe(true);
+    expect(heard[0]?.turnedOn).toEqual(['outside-agent-setup']);
+  });
+
+  test('a marked flag that had an answer at launch never changes under the running app', () => {
+    cache = { 'outside-agent-setup': false, 'cloud-mcp': false };
+    primeFlags(flag);
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    expect(hear).toBeUndefined();
+    cache = { 'outside-agent-setup': true, 'cloud-mcp': true };
+    expect(flagOn('outside-agent-setup')).toBe(false);
+  });
+
+  test('a flag that did not opt in keeps its launch value whatever the signed-in answer says', () => {
+    primeFlags(flag);
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    cache = { sections: false, connectors: true, 'machine-check': true, 'outside-agent-setup': true };
+    hear?.('account');
+    expect(flagOn('sections')).toBe(true);
+    expect(flagOn('connectors')).toBe(false);
+    expect(flagOn('machine-check')).toBe(false);
+    expect(heard[0]?.turnedOn).toEqual(['outside-agent-setup']);
+  });
+
+  test('only the first signed-in read counts, and an answer that turns nothing on announces nothing', () => {
+    primeFlags(flag);
+    let ran = 0;
+    whenFlagOn('outside-agent-setup', () => { ran += 1; });
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    cache = { 'outside-agent-setup': false };
+    hear?.('account');
+    cache = { 'outside-agent-setup': true };
+    hear?.('account');
+    expect(flagOn('outside-agent-setup')).toBe(false);
+    expect(heard).toEqual([]);
+    expect(ran).toBe(0);
+  });
+
+  test('STUDIO_FLAGS forcing a flag off still wins over the signed-in answer', () => {
+    process.env['STUDIO_FLAGS'] = '-cloud-mcp';
+    primeFlags(flag);
+    let ran = 0;
+    whenFlagOn('cloud-mcp', () => { ran += 1; });
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    cache = { 'cloud-mcp': true, 'outside-agent-setup': true };
+    hear?.('account');
+    expect(flagOn('cloud-mcp')).toBe(false);
+    expect(ran).toBe(0);
+    expect(heard[0]?.turnedOn).toEqual(['outside-agent-setup']);
+  });
+
+  test('a flag whose waiting step throws stays off, is reported, and is left out of what the tabs hear', () => {
+    primeFlags(flag);
+    let ran = 0;
+    whenFlagOn('cloud-mcp', () => { throw new Error('relay'); });
+    whenFlagOn('cloud-mcp', () => { ran += 1; });
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    cache = { 'cloud-mcp': true, 'outside-agent-setup': true };
+    hear?.('account');
+    expect(ran).toBe(1);
+    expect(flagOn('cloud-mcp')).toBe(false);
+    expect(flagOn('outside-agent-setup')).toBe(true);
+    expect(heard[0]?.failed.map(({ key }) => key)).toEqual(['cloud-mcp']);
+    expect(heard[0]?.turnedOn).toEqual(['outside-agent-setup']);
+    expect(heard[0]?.flags.cloudMcp).toBeUndefined();
+    expect(heard[0]?.flags.outsideAgentSetup).toBe(true);
+  });
+
+  test('a provider that replays a read while subscribing, or returns no way to stop, is still heard once', () => {
+    primeFlags(flag);
+    cache = { 'outside-agent-setup': true };
+    let replay: ((scope: FlagReadScope) => void) | undefined;
+    const replaying = (listener: (scope: FlagReadScope) => void) => {
+      replay = listener;
+      listener('account');
+      return () => { stopped += 1; };
+    };
+    expect(() => followFirstSignedInRead({ flag, onFlagsRead: replaying }, announce)).not.toThrow();
+    expect(flagOn('outside-agent-setup')).toBe(true);
+    expect(stopped).toBe(1);
+    replay?.('account');
+    expect(heard).toHaveLength(1);
+
+    resetFlagsForTesting();
+    heard = [];
+    primeFlags(() => undefined);
+    let late: ((scope: FlagReadScope) => void) | undefined;
+    followFirstSignedInRead({ flag, onFlagsRead: (listener: (scope: FlagReadScope) => void) => { late = listener; return undefined; } }, announce);
+    late?.('account');
+    late?.('account');
+    expect(flagOn('outside-agent-setup')).toBe(true);
+    expect(heard).toHaveLength(1);
+  });
+
+  test('a step waits only on a flag that may turn on, and runs at once when its flag is already on', () => {
+    primeFlags(flag);
+    let ran = 0;
+    whenFlagOn('sections', () => { ran += 1; });
+    whenFlagOn('teams', () => { ran += 10; });
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    cache = { teams: true, 'cloud-mcp': true };
+    hear?.('account');
+    expect(ran).toBe(1);
+  });
+
+  test('a provider without the signal, a throwing subscribe, or a source build never changes a flag', () => {
+    primeFlags(undefined);
+    followFirstSignedInRead({ flag, onFlagsRead }, announce);
+    expect(hear).toBeUndefined();
+    resetFlagsForTesting();
+    primeFlags(flag);
+    followFirstSignedInRead({ flag }, announce);
+    expect(hear).toBeUndefined();
+    expect(() => followFirstSignedInRead({ flag, onFlagsRead: () => { throw new Error('subscribe'); } }, announce)).not.toThrow();
+  });
 });

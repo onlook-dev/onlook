@@ -1576,6 +1576,7 @@ const TranscriptRow = memo(function TranscriptRow({
           {calls.length > 0 ? (
             <ToolCalls
               calls={calls}
+              turnSucceeded={item.turnSucceeded === true}
               strings={strings}
               chevronIcon={chevronIcon}
               onRespond={onRespond}
