@@ -62,24 +62,28 @@ export class TabStrip {
       if (tab.workspacePath !== undefined) summary.workspacePath = tab.workspacePath;
       return [summary];
     });
-    const selectedId = this.book.selectedId;
+    const selection = this.book.activation.selection;
+    const selectedId = selection?.id;
+    const previews = [...this.book.previews.values()].filter(record => record.surface.placement === 'attached').map(({ id, sourceId, surface }) => ({ id, sourceId, name: surface.state().name }));
     const active = selectedId === undefined ? undefined : this.book.tabById(selectedId);
     const isCreatingDraft = this.facts.isCreatingDraft();
     const chrome = this.facts.chrome();
-    const isHome = active === undefined || this.book.purposeOf(active) === 'projects';
+    const isHome = selection?.kind !== 'preview' && (active === undefined || this.book.purposeOf(active) === 'projects');
     const underLimit = tabs.filter((tab) => tab.purpose === 'project').length + this.facts.reservedOpenCount() < MAX_PROJECT_TABS;
     const base = {
       tabs,
+      ...(previews.length === 0 ? {} : { previews }),
       // On Projects the `+` offers New Blank Draft alone; `sourceForActive()` reaches the registry off disk, so it goes last (ONL-3410).
       canCreate: this.book.hasReachedProduct() && !isCreatingDraft && underLimit && (isHome || this.book.sourceForActive() !== undefined),
       isCreatingDraft,
       isHome,
       ...(chrome !== undefined && chrome.tabId === selectedId ? { chrome } : {}),
       ...(this.facts.canReopen() ? { canReopen: true as const } : {}),
-      ...(this.facts.canGoBack() ? { canGoBack: true as const } : {}),
-      ...(this.facts.canGoForward() ? { canGoForward: true as const } : {}),
+      ...(selection?.kind !== 'preview' && this.facts.canGoBack() ? { canGoBack: true as const } : {}),
+      ...(selection?.kind !== 'preview' && this.facts.canGoForward() ? { canGoForward: true as const } : {}),
     };
-    return selectedId === undefined ? base : { ...base, activeId: selectedId };
+    const state = selectedId === undefined ? base : { ...base, activeId: selectedId };
+    return state;
   }
 
   previewOf(tabId: string): TabPreview {

@@ -14,6 +14,7 @@ import { electronImageOps } from '../canvas/thumbnail/compose.js';
 import { handle } from '../ipc/bridge.js';
 import { flagOn } from '../flags/index.js';
 import {
+  claudeDetailNeedsSignIn,
   isCredentialRejected,
   isSignInFixable,
   failedOnService,
@@ -104,7 +105,7 @@ import { previousChatInstruction } from '../../instructions/handoff.js';
 import { dismissedQuestionsContext } from '../../instructions/dismissed-questions.js';
 import { starterBriefingFor } from '../starter/adapter.js';
 import { starterHost } from '../starter/index.js';
-import { resolveReportedFolder } from '../server/owner.js';
+import { reportRunningServer } from '../server/report-running.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
 import { observeTabClosed } from '../tabs/closed.js';
 import { observeSessionResumable } from '../tabs/resumable.js';
@@ -114,7 +115,6 @@ import { registerView, views } from '../tabs/views.js';
 import type { HeldPromptOutcome } from '../telemetry/events.js';
 import { capture, resolveWorkspaceTelemetryProperties, workspaceTelemetryProperties, recordAgentCost } from '../telemetry/index.js';
 import { connectorInventoryProperties, connectorMenuProperties, connectorToolProperties } from './connector-telemetry.js';
-import { rememberReportedApp } from '../workspace/detect.js';
 import { knownProject, noteWorkspaceOpened } from '../workspace/index.js';
 import { renameProjectByAgent } from '../workspace/rename.js';
 import { createProjectTabByAgent } from '../workspace/agent-tab.js';
@@ -130,6 +130,8 @@ import { canvasHistorySinks } from './canvas-history-sinks.js';
 import { DISPOSE_SESSION_LIMIT_MS, settleWithin } from './close-limits.js';
 import { holdStartForProof, installLandingProofHook } from './landing-proof.js';
 import { deriveClaudeConnection, marksSessionsStale, sameConnection } from './claude-connection.js';
+import { claudeAccountKey, clearClaudeQuotaUnless } from './claude-quota.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { overlayMove, WorkingFrames, type FrameChangeWords } from './working-frames.js';
 import { probeCodexConnection } from './codex-connection.js';
 import { recordProjectOpened } from './project-opened.js';
@@ -311,6 +313,7 @@ export class AgentHost {
   /** Kept apart from `machine`, which sessions and the setup machines overwrite. */
   private probed: AgentConnection | undefined;
   private claudeSetup: ClaudeSetupStatus = 'idle';
+  private claudeQuotaAccount: string | null | undefined;
   /** Sessions started before a credential landed; their next prompt restarts them (ONL-2186). */
   private readonly stale = projectSet('agent.stale');
   /** Outlives the session that met it: a new codex session connects fine on the same credential (ONL-2114). */
@@ -444,6 +447,18 @@ export class AgentHost {
     // Into the restore's own sends while one is still crossing: a session pushes its first live row in the
     // same task as the restore, and the chat must not show it above the conversation it continues (ONL-3441).
     const restoring = own === undefined ? undefined : this.restorations.get(own);
+    if (isQuotaEvent(event)) {
+      if (restoring === undefined) views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
+      else {
+        if (event.type === 'usage.account') {
+          for (let index = restoring.length - 1; index >= 0; index -= 1) {
+            if (isQuotaEvent(restoring[index]!)) restoring.splice(index, 1);
+          }
+        }
+        restoring.push(event);
+      }
+      return;
+    }
     if (restoring !== undefined) restoring.push(event);
     else views.routeTo(event.cwd, IPC_EMIT.agentEvent, event);
     if (event.cwd !== undefined) {
@@ -982,7 +997,16 @@ export class AgentHost {
   noteClaudeSetup(state: ClaudeSetupState, meta: { afterLogin: boolean }): void {
     const previous = this.claudeSetup;
     if (state.status !== 'checking' && state.status !== 'verifying') this.claudeSetup = state.status;
-    if (marksSessionsStale(previous, state.status, meta.afterLogin)) {
+    const restarted = marksSessionsStale(previous, state.status, meta.afterLogin);
+    if (state.status === 'signed-in') {
+      const account = claudeAccountKey(state.email);
+      if (account !== undefined || this.claudeQuotaAccount === null) this.bindClaudeQuota(account);
+      if (account !== undefined) clearClaudeQuotaUnless(account);
+    } else if (state.status === 'signing-in' || state.status === 'signed-out' || claudeDetailNeedsSignIn(state.detail)) {
+      this.bindClaudeQuota(null);
+      if (state.status === 'signed-out') clearClaudeQuotaUnless(null);
+    }
+    if (restarted) {
       for (const session of this.sessions.values()) {
         if (session.harness === 'claude' && wslProject(session.cwd) === undefined) this.stale.add(projectKey(session.cwd));
       }
@@ -994,6 +1018,16 @@ export class AgentHost {
     // A held Claude session error makes it a change: a recovery finds the machine already `ok`.
     if (sameConnection(derived, this.machine) && !this.holdsError('claude')) return;
     this.emitMachine(derived, 'claude');
+  }
+
+  private bindClaudeQuota(account: string | null | undefined): void {
+    const previous = this.claudeQuotaAccount;
+    this.claudeQuotaAccount = account;
+    const revokePending = account === null || (previous !== undefined && previous !== account);
+    for (const session of this.sessions.values()) {
+      if (!(session instanceof AgentSession) || wslProject(session.cwd) !== undefined) continue;
+      if (session.invalidatePlanUsage(account, revokePending)) this.stale.add(projectKey(session.cwd));
+    }
   }
 
   async noteHarnessDefaultChanged(): Promise<void> {
@@ -1559,21 +1593,9 @@ export class AgentHost {
       }),
       onServerRunning: async (port, reportedCwd) => {
         if (own.current !== undefined && this.sessions.get(cwd) !== own.current) return;
-        const folder = resolveReportedFolder(cwd, reportedCwd);
-        // Read BEFORE the report: the report is the thing that retires it.
-        const starterPortAtReport = starterHost()?.portFor(cwd);
-        const reported = serverHost()?.report(cwd, folder, port, workspaceTelemetryProperties(workspace.repoIdentity));
-        void rememberReportedApp({ worktree: cwd, repoIdentity: workspace.repoIdentity, folder, port }).catch(
-          (err: unknown) => {
-            logger.warn('app choice not remembered', { error: err });
-          },
-        );
+        const { seated, starterPortAtReport } = reportRunningServer(cwd, workspace.repoIdentity, port, reportedCwd);
         // After the report has seated the server: the machine's next move is `awaitRunning`.
-        const frame = await (reported ?? Promise.resolve())
-          .catch((err: unknown) => {
-            logger.error('server_running report failed', { error: err });
-          })
-          .then(() => noteSetupReport(cwd, port ?? DEFAULT_DEV_PORT));
+        const frame = await seated.then(() => noteSetupReport(cwd, port ?? DEFAULT_DEV_PORT));
         return starterPortAtReport === undefined || starterPortAtReport === port
           ? { frame }
           : { retiringStarterPort: starterPortAtReport, frame };
@@ -1837,6 +1859,7 @@ export class AgentHost {
     const session = new AgentSession({
       cwd,
       model,
+      ...(wslProject(cwd) === undefined ? { expectedQuotaAccount: () => this.claudeQuotaAccount } : {}),
       ...effort,
       ...permissionMode,
       ...allowRules,
@@ -1881,8 +1904,12 @@ export class AgentHost {
       },
       onError: (code, apiErrorStatus) => {
         recordAgentError(ref, { code, apiErrorStatus });
-        if (isSignInFixable(code)) this.onClaudeUnauthenticated('signed-out');
-        else if (isCredentialRejected(code)) this.onClaudeUnauthenticated('rejected');
+        const auth = isSignInFixable(code) ? 'signed-out' : isCredentialRejected(code) ? 'rejected' : undefined;
+        if (auth !== undefined) {
+          if (wslProject(cwd) === undefined) this.bindClaudeQuota(null);
+          else session.invalidatePlanUsage(null, true);
+          this.onClaudeUnauthenticated(auth);
+        }
       },
       ...studioSinks,
     });

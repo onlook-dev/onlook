@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import { describe, expect, it, jest, mock, spyOn } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { TabBook } from './book.js';
+import { testSelection } from './selection.test-support.js';
 import { composeTabs } from './compose.js';
 import { logger } from './log.js';
 import {
@@ -399,7 +400,7 @@ describe('runs and refusals', () => {
 
   it('a re-keyed record shares its view readiness without mutating its watch phase', () => {
     const { machine } = machineUnderTest();
-    const book = new TabBook(undefined);
+    const book = new TabBook(undefined, testSelection());
     const view = {} as WebContentsView;
     const tab: Tab = { id: 'a', isWorking: false, view };
     book.enter(tab);

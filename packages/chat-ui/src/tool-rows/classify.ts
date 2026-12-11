@@ -1,7 +1,7 @@
 /** Verbs come from `name` before `kind` — the register is finer than the reducer's buckets — and the `kind` fallback is what keeps an unnamed MCP tool from rendering as a blank (ONL-1939). */
 import { RENAME_PROJECT_TOOL, type AgentConnector, type Question, type QuestionAnswers, type ToolCallView } from '@studio/events';
 import { fill, withoutSlot } from '../fill.js';
-import { toolLineFor, type CanvasNameOf, type ToolLineId, type ToolLineStrings } from './lines.js';
+import { deleteFileLineId, isHiddenLine, toolLineFor, type CanvasNameOf, type ToolLineId, type ToolLineStrings } from './lines.js';
 import type { ToolRowDetail, ToolRowStatus } from './types.js';
 
 /** Every line from `lines.ts`, and the canvas names it fills in. */
@@ -109,14 +109,15 @@ function filePath(call: ToolCallView): string | undefined {
   return input(call, 'file_path') ?? input(call, 'path') ?? call.target;
 }
 
-export function rowStatus(call: ToolCallView): ToolRowStatus {
+export function rowStatus(call: ToolCallView, line?: ToolLineId): ToolRowStatus {
   switch (call.displayStatus) {
     case 'pending':
     case 'in_progress':
     case 'awaiting_approval':
       return 'running';
-    case 'failed':
     case 'denied':
+      return line === 'deleteFileIncomplete' ? 'denied' : 'error';
+    case 'failed':
       return 'error';
     case 'canceled':
       return 'canceled';
@@ -126,7 +127,7 @@ export function rowStatus(call: ToolCallView): ToolRowStatus {
 }
 
 export function groupStatus(calls: ToolCallView[]): ToolRowStatus {
-  const statuses = calls.map(rowStatus);
+  const statuses = calls.map((call) => rowStatus(call));
   if (statuses.includes('running')) return 'running';
   if (statuses.includes('error')) return 'error';
   if (statuses.includes('canceled')) return 'canceled';
@@ -155,7 +156,7 @@ function said(lines: ToolLineContext, id: ToolLineId, status: ToolRowStatus, par
 
 /** A call parked on its card, or one whose work has its own surface, draws no row. */
 function isQuietRow(call: ToolCallView, lines: ToolLineContext): boolean {
-  return isPending(call) || toolLineFor(call, lines.nameOf)?.kind === 'hidden';
+  return isPending(call) || isHiddenLine(call, lines.nameOf);
 }
 
 /** A sentence keeps `{target}` only while a target is there to fill it. */
@@ -172,6 +173,7 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
   // `TodoWrite` is never a row: the agent's own scratchpad is not news, and a run of them buries the work between them.
   if (call.name === 'TodoWrite') return null;
   if (isQuietRow(call, lines)) return null;
+  if (call.fileActivity === 'outside-project') return { kind: 'row', key, verb: 'use', ...said(lines, 'other', status), status };
 
   if (call.name === 'Write' || call.name === 'Edit' || call.name === 'MultiEdit' || call.name === 'NotebookEdit') {
     return {
@@ -185,6 +187,7 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
 
   const written = toolLineFor(call, lines.nameOf, lines.connectors);
   if (written?.kind === 'line') {
+    const status = rowStatus(call, written.id);
     return {
       kind: 'row',
       key,
@@ -197,7 +200,9 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
   }
   if (call.name === 'Delete') {
     const path = filePath(call);
-    return { kind: 'row', key, verb: 'use', ...said(lines, 'deleteFile', status), ...(path ? { target: baseName(path) } : {}), status };
+    const id = deleteFileLineId(call.displayStatus);
+    const status = rowStatus(call, id);
+    return { kind: 'row', key, verb: 'use', ...said(lines, id, status), ...(path ? { target: baseName(path) } : {}), status };
   }
 
   if (call.name === 'Read' || call.name === 'NotebookRead') {
@@ -285,6 +290,7 @@ function isPending(call: ToolCallView): boolean {
 
 export function classifyToolCalls(calls: ToolCallView[], lines: ToolLineContext): ToolRowNode[] {
   const out: ToolRowNode[] = [];
+  const retargeted = new Set<string>();
   let run: ToolCallView[] = [];
   let runVerb: 'explore' | 'read' | 'edit' | null = null;
 
@@ -334,7 +340,14 @@ export function classifyToolCalls(calls: ToolCallView[], lines: ToolLineContext)
     });
   };
 
-  for (const call of calls) {
+  for (const original of calls) {
+    const activity = original.fileActivity;
+    if (typeof activity === 'object' && baseName(activity.target) !== baseName(filePath(original) ?? original.title)) {
+      retargeted.add(original.toolCallId);
+    }
+    const call = typeof activity === 'object'
+      ? { ...original, name: activity.name, target: activity.target, input: undefined }
+      : original;
     if (call.answeredQuestions !== undefined || call.dismissedQuestions !== undefined) {
       flush();
       out.push(call.answeredQuestions !== undefined
@@ -353,7 +366,7 @@ export function classifyToolCalls(calls: ToolCallView[], lines: ToolLineContext)
             ? ('edit' as const)
             : null;
 
-    if (kindOfRun === null || isPending(call)) {
+    if (kindOfRun === null || call.fileActivity === 'outside-project') {
       flush();
       const node = classifyOne(call, lines);
       if (node) out.push(node);
@@ -365,10 +378,10 @@ export function classifyToolCalls(calls: ToolCallView[], lines: ToolLineContext)
   }
   flush();
 
-  return coalesceReadIntoEdit(out);
+  return coalesceReadIntoEdit(out, retargeted);
 }
 
-function coalesceReadIntoEdit(nodes: ToolRowNode[]): ToolRowNode[] {
+function coalesceReadIntoEdit(nodes: ToolRowNode[], retargeted: ReadonlySet<string>): ToolRowNode[] {
   const out: ToolRowNode[] = [];
   for (let i = 0; i < nodes.length; i += 1) {
     const node = nodes[i];
@@ -379,6 +392,7 @@ function coalesceReadIntoEdit(nodes: ToolRowNode[]): ToolRowNode[] {
       node.verb === 'read' &&
       node.status === 'completed' &&
       next?.kind === 'file' &&
+      !retargeted.has(next.key) &&
       next.fileName === node.target
     ) {
       out.push(next);

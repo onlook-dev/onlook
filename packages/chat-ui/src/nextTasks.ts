@@ -39,7 +39,7 @@ interface PlacedCard {
   /** The suggestion row that sent it; set only once the card is sent. */
   promptId?: string;
   card: NextTasksCard;
-  isRepeat?: true;
+  completed?: true;
 }
 
 function placeCards(items: readonly TranscriptItem[], isStreaming: boolean): PlacedCard[] {
@@ -50,15 +50,16 @@ function placeCards(items: readonly TranscriptItem[], isStreaming: boolean): Pla
     let end = start;
     while (end < items.length && !(end > start && endsTurn(items[end]!))) end++;
     const next = items[end];
+    const completed = next?.kind === 'user' && next.suggestionOutcome === 'succeeded';
     const offer = lastOffer(items, start, end);
     const state = offer === undefined ? undefined : stateAfter(next, offer.tasks, isStreaming);
     if (offer !== undefined && state !== undefined) {
       const card = { toolCallId: offer.call.toolCallId, tasks: offer.tasks, state };
-      const placement = { anchorId: anchorIn(items, start, end, offer), ...(state.kind === 'sent' && next !== undefined ? { promptId: next.id } : {}), card };
+      const placement: PlacedCard = { anchorId: anchorIn(items, start, end, offer), ...(state.kind === 'sent' && next !== undefined ? { promptId: next.id } : {}), card, ...(completed ? { completed } : {}) };
       placed.push(placement);
       if (state.kind === 'sent') lastSent = placement;
     } else if (next !== undefined && lastSent !== undefined && repeats(next, lastSent.card)) {
-      placed.push({ ...lastSent, promptId: next.id, isRepeat: true });
+      placed.push({ anchorId: lastSent.anchorId, card: lastSent.card, promptId: next.id, ...(completed ? { completed } : {}) });
     }
     start = end;
   }
@@ -72,22 +73,24 @@ function repeats(row: TranscriptItem, sent: NextTasksCard): boolean {
 
 /** Keyed by the transcript item the card renders inside: the turn's last reply, or the tool group when the turn wrote none (ONL-2899). */
 export function placeNextTasks(items: readonly TranscriptItem[], isStreaming: boolean): Map<string, NextTasksCard> {
-  return new Map(placeCards(items, isStreaming).flatMap(({ anchorId, card, isRepeat }) => (isRepeat === true ? [] : [[anchorId, card] as const])));
+  return new Map(placeCards(items, isStreaming).flatMap(({ anchorId, card, completed }) => (completed ? [] : [[anchorId, card] as const])));
 }
 
-export interface SentTask {
+export type SentTask = { kind: 'history'; reply?: never; card: NextTasksCard } | {
+  kind: 'pinned';
   card: NextTasksCard;
   /** The reply that offered the card, whose footer then draws under the chosen task; absent when the turn wrote none. */
   reply?: Extract<TranscriptItem, { kind: 'assistant-text' }>;
-}
+};
 
 /** A sent card keyed by the suggestion row it sent, which is where its chosen task pins while the agent works (ONL-2901). */
 export function placeSentTasks(items: readonly TranscriptItem[], isStreaming: boolean): Map<string, SentTask> {
-  return new Map(
-    placeCards(items, isStreaming).flatMap(({ promptId, anchorId, card }) => {
+  return new Map<string, SentTask>(
+    placeCards(items, isStreaming).flatMap(({ promptId, anchorId, card, completed }): [string, SentTask][] => {
       if (promptId === undefined) return [];
+      if (completed) return [[promptId, { kind: 'history', card }]];
       const reply = items.find((item): item is Extract<TranscriptItem, { kind: 'assistant-text' }> => item.id === anchorId && item.kind === 'assistant-text');
-      return [[promptId, reply === undefined ? { card } : { card, reply }] as const];
+      return [[promptId, { kind: 'pinned', card, ...(reply === undefined ? {} : { reply }) }]];
     }),
   );
 }

@@ -218,6 +218,8 @@ const HANDSHAKE = (method: string): unknown => {
   switch (method) {
     case 'initialize':
       return {};
+    case 'account/read':
+      return { account: { type: 'chatgpt', email: 'first@example.test', planType: 'plus' }, requiresOpenaiAuth: true };
     case 'model/list':
       return { data: [] };
     case 'thread/start':
@@ -3115,6 +3117,144 @@ describe('the attention fact the codex session publishes (ONL-2455)', () => {
 });
 
 describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
+  const identity = (email: string, chatgptAccountId: string) => ({
+    account: { type: 'chatgpt', email, planType: 'plus' },
+    requiresOpenaiAuth: true,
+    workspaceRouting: { chatgptAccountId, backendOrigin: 'https://chatgpt.com', accountRoutingOverride: 'NO_CONSTRAINT' },
+  });
+  const accountUpdated = { method: 'account/updated', params: { authMode: 'chatgpt', planType: 'plus' } };
+
+  it('strips legacy quota when resuming a Codex transcript and rewrites the stored prefix', () => {
+    const cwd = mkdtempSync(join(scratch, 'restore-quota-'));
+    rememberAppServerThread(cwd, 'thread-1');
+    const emitted: StudioEvent[] = [];
+    const saved = savedConversation(cwd);
+    const base = { sessionId: 'a-earlier', cwd, ts: 5 };
+    const session = new AppServerSession({
+      cwd, codexRoot, captureRoot: scratch, connect: fakeWire(HANDSHAKE).connect,
+      restoredEvents: [
+        ...saved,
+        { ...base, type: 'usage.limits', eventId: 'e5', seq: 5, windows: [{ kind: 'primary', usedPercent: 98 }], availability: 'available' },
+        { ...base, type: 'usage.account', eventId: 'e6', seq: 6, account: 'expired-token' },
+      ],
+      onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined,
+    });
+    cleanups.push(() => session.close());
+    session.open();
+    expect(session.storedRows).toBe(0);
+    expect(emitted.slice(0, saved.length).map((event) => event.type)).toEqual(saved.map((event) => event.type));
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+  });
+
+  it('clears Codex quota on a same-plan account switch and keeps the replacement out of the transcript', async () => {
+    const next = deferred<unknown>();
+    const firstReplacement = deferred<unknown>();
+    const reread = deferred<unknown>();
+    let switched = false;
+    let replacementReads = 0;
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') return switched ? next.promise : identity('first@example.test', 'workspace-a');
+      if (method === 'account/rateLimits/read') {
+        if (switched) {
+          replacementReads += 1;
+          return replacementReads === 1 ? firstReplacement.promise : reread.promise;
+        }
+        return { accountId: 'workspace-a', rateLimits: { secondary: { usedPercent: 98, resetsAt: 1_900_000_000 } } };
+      }
+      return HANDSHAKE(method);
+    });
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    const first = ofType(emitted, 'usage.account').at(-1)?.account;
+    if (typeof first !== 'string') throw new Error('Expected an active quota owner');
+    expect(ofType(emitted, 'usage.limits').at(-1)?.account).toEqual(first);
+    const since = session.lastSeq;
+
+    switched = true;
+    wire.frame(accountUpdated);
+    expect(foldSessionState(emitted).limits).toEqual([]);
+    expect(session.eventsSince(since)).toEqual([expect.objectContaining({ type: 'usage.account', account: null })]);
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { secondary: { usedPercent: 99 } } } });
+    next.settle(identity('second@example.test', 'workspace-b'));
+    await until(() => replacementReads === 1);
+    firstReplacement.settle({ accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 20 } } });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { secondary: { usedPercent: 99 } } } });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 97 } } } });
+    await until(() => replacementReads === 2);
+    expect(foldSessionState(emitted).limits).toEqual([]);
+    reread.settle({ accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 24 } } });
+    await until(() => ofType(emitted, 'usage.limits').length === 2);
+
+    const replacement = ofType(emitted, 'usage.account').at(-1)?.account;
+    expect(replacement).toEqual(expect.any(String));
+    expect(replacement).not.toBe(first);
+    expect(JSON.stringify(session.eventsSince())).not.toMatch(/example\.test|workspace-[ab]/);
+    expect(session.events.filter((event) => event.type === 'usage.account' || event.type === 'usage.limits')).toEqual([]);
+    const limits = [{ kind: 'primary', usedPercent: 24 }];
+    expect(foldSessionState(emitted).limits).toEqual(limits);
+    expect(foldSessionState(session.eventsSince()).limits).toEqual(limits);
+    expect(ofType(session.eventsSince(), 'usage.limits')).toEqual([expect.objectContaining({ account: replacement, windows: limits })]);
+  });
+
+  it('ignores stale Codex identity and quota replies after a sign-out', async () => {
+    const staleIdentity = deferred<unknown>();
+    const staleQuota = deferred<unknown>();
+    let reads = 0;
+    let snapshots = 0;
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') {
+        reads += 1;
+        if (reads === 3) return staleIdentity.promise;
+        if (reads === 4) return { account: null, requiresOpenaiAuth: true };
+        return identity('first@example.test', 'workspace-a');
+      }
+      if (method === 'account/rateLimits/read') {
+        snapshots += 1;
+        if (snapshots === 2) return staleQuota.promise;
+        return { rateLimits: { primary: { usedPercent: 22 } } };
+      }
+      return HANDSHAKE(method);
+    });
+
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    wire.frame(accountUpdated);
+    await until(() => snapshots === 2);
+    wire.frame(accountUpdated);
+    await until(() => reads === 3);
+    wire.frame({ method: 'account/updated', params: { authMode: null, planType: null } });
+    await until(() => reads === 4);
+    staleIdentity.settle(identity('second@example.test', 'workspace-b'));
+    staleQuota.settle({ rateLimits: { primary: { usedPercent: 97 } } });
+    await Bun.sleep(0);
+
+    expect(snapshots).toBe(2);
+    expect(ofType(emitted, 'usage.limits')).toHaveLength(1);
+    expect(ofType(session.eventsSince(), 'usage.account').at(-1)?.account).toBeNull();
+    expect(foldSessionState(session.eventsSince()).limits).toEqual([]);
+  });
+
+  it('does not publish a snapshot belonging to a different ChatGPT workspace', async () => {
+    const { wire, emitted, session } = await openedSession((method) => {
+      if (method === 'account/read') return identity('first@example.test', 'workspace-a');
+      if (method === 'account/rateLimits/read') return { accountId: 'workspace-b', rateLimits: { primary: { usedPercent: 97 } } };
+      return HANDSHAKE(method);
+    });
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 95 } } } });
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(ofType(session.eventsSince(), 'usage.account')).toEqual([]);
+  });
+
+  it('opens with an API key without asking for ChatGPT plan usage', async () => {
+    const { wire, session, emitted } = await openedSession((method) => method === 'account/read'
+      ? { account: { type: 'apiKey' }, requiresOpenaiAuth: true }
+      : HANDSHAKE(method));
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 95 } } } });
+    expect(wire.sent.some((request) => request.method === 'account/rateLimits/read')).toBe(false);
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(session.prompt('Continue with the key')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+  });
+
   it('keeps a newer sparse notification that arrives before the snapshot continuation', async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 86400;
     const wire = fakeWire((method) => {
@@ -3130,15 +3270,16 @@ describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
     });
     cleanups.push(() => session.close());
     session.open();
-    await until(() => wire.sent.some((request) => request.method === 'thread/start'));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
     expect(foldSessionState(emitted).limits).toEqual([{ kind: 'secondary', usedPercent: 100, windowDurationMins: 10080, resetsAt }]);
   });
 
-  it('reads the weekly limit before the first refused turn after opening', async () => {
+  it('uses the live weekly limit when a turn is refused', async () => {
     const resetsAt = Math.floor(Date.now() / 1000) + 86400;
     const { wire, emitted, session } = await openedSession((method) => method === 'account/rateLimits/read'
       ? { rateLimits: { secondary: { usedPercent: 100, windowDurationMins: 10080, resetsAt } } }
       : HANDSHAKE(method));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
     expect(wire.sent.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(1);
     expect(session.prompt('Try again')).toBe(true);
     await until(() => startsSent(wire) === 1);
@@ -3158,8 +3299,43 @@ describe('the rate-limit snapshot the session holds (ONL-2197)', () => {
     await until(() => startsSent(wire) === 1);
   });
 
+  it.each([
+    ['account/read', 'close'],
+    ['account/rateLimits/read', 'exit'],
+  ] as const)('opens chat with %s pending and ignores its reply after %s', async (pending, end) => {
+    const delayed = deferred<unknown>();
+    const { wire, emitted, session } = await openedSession((method) => method === pending ? delayed.promise : HANDSHAKE(method));
+    await until(() => wire.sent.some((request) => request.method === pending));
+    expect(session.prompt('Chat does not wait for quota')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+
+    if (end === 'close') await session.close();
+    else wire.exit();
+    delayed.settle(pending === 'account/read' ? identity('first@example.test', 'workspace-a') : { rateLimits: { primary: { usedPercent: 97 } } });
+    await Bun.sleep(0);
+    expect(ofType(emitted, 'usage.account')).toEqual([]);
+    expect(ofType(emitted, 'usage.limits')).toEqual([]);
+    expect(wire.sent.filter((request) => request.method === 'account/rateLimits/read')).toHaveLength(pending === 'account/read' ? 0 : 1);
+  });
+
+  it('revokes an active quota owner on exit and ignores subsequent account notifications', async () => {
+    const { wire, emitted, session } = await openedSession((method) => method === 'account/rateLimits/read'
+      ? { rateLimits: { primary: { usedPercent: 24 } } }
+      : HANDSHAKE(method));
+    await until(() => ofType(emitted, 'usage.limits').length === 1);
+    wire.exit();
+    wire.frame(accountUpdated);
+    wire.frame({ method: 'account/rateLimits/updated', params: { rateLimits: { primary: { usedPercent: 97 } } } });
+
+    expect(wire.sent.filter((request) => request.method === 'account/read')).toHaveLength(1);
+    expect(ofType(session.eventsSince(), 'usage.account').at(-1)?.account).toBeNull();
+    expect(ofType(session.eventsSince(), 'usage.limits')).toEqual([]);
+  });
+
   it('survives the turn it was reported in, because it is account state and not turn state', async () => {
     const { wire, emitted, session } = await runningTurn(() => ({ turnId: 'turn-1' }));
+    await until(() => ofType(emitted, 'usage.account').length === 1);
 
     wire.frame({
       method: 'account/rateLimits/updated',

@@ -5,9 +5,10 @@ import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { t } from '@studio/i18n';
 import { AgentAppPromptRow, AgentAppRow, AgentApps, type AgentAppRowProps } from '@studio/onboarding-ui';
-import { quietPromptRow, useAgentAppRows, useAgentSetupSurface, useOtherAgentRows, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
+import { quietPromptRow, useAgentAppRows, useAgentSetupSurface, useLocalSignInRows, useOtherAgentRows, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
 import { loadAgentAccess, useAgentAccessStore } from '../agent/agentAccess.js';
 import { useAgentAppsStore } from '../agent/agentApps.js';
+import { useFlag } from '../flags/store.js';
 import { SettingsSection } from './rows.js';
 import { clearSettingsFocus, useSettingsDialogStore } from './settingsDialogStore.js';
 
@@ -54,7 +55,20 @@ function OtherAgents(): React.JSX.Element | null {
   );
 }
 
-/** Two of Settings' own sections, spaced as the pane spaces its sections. */
+/** Apps the local server approved that no row above accounts for, each with a Remove that takes its access away; absent when there are none. */
+function ApprovedHere(): React.JSX.Element | null {
+  const rows = useLocalSignInRows();
+  if (rows.length === 0) return null;
+  return (
+    <AgentApps density="settings">
+      <SettingsSection label={t('settings.agentApps.approved.title')} description={t('settings.agentApps.approved.description')} testId="agent-apps-approved">
+        {rowsOf(rows)}
+      </SettingsSection>
+    </AgentApps>
+  );
+}
+
+/** Settings' own sections, spaced as the pane spaces its sections; the account's sign-ins only while hosted MCP is on. */
 export function AgentAppsSettings(): React.JSX.Element {
   const isFocused = useSettingsDialogStore((state) => state.focus === 'agent-apps');
   const isPrimed = useAgentAppsStore((state) => state.isPrimed);
@@ -62,6 +76,7 @@ export function AgentAppsSettings(): React.JSX.Element {
   const rows = useAgentAppRows();
   const prompt = usePromptRowProps();
   const isServerMissing = useServerMissing();
+  const isCloudOn = useFlag('cloudMcp');
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isFocused || !isPrimed) return;
@@ -75,7 +90,8 @@ export function AgentAppsSettings(): React.JSX.Element {
           {[...rowsOf(rows), isServerMissing ? <AgentAppRow key="diy" row={quietPromptRow(prompt)} hasDivider={false} /> : <AgentAppPromptRow key="diy" {...prompt} />]}
         </SettingsSection>
       </AgentApps>
-      <OtherAgents />
+      <ApprovedHere />
+      {isCloudOn ? <OtherAgents /> : null}
     </VStack>
   );
 }

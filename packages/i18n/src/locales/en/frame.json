@@ -1,4 +1,12 @@
 {
+  "frame.preview.title": "Preview",
+  "frame.preview.detach": "Move to new window",
+  "frame.preview.attach": "Return to tab",
+  "frame.preview.close": "Close Preview",
+  "frame.preview.startApp": "Start app",
+  "frame.preview.failed": "This page couldn’t load",
+  "frame.preview.failedDetail": "Check the address and make sure your app is running, then reload.",
+  "frame.preview.invalidAddress": "Enter an http or https address.",
   "frame.label": "Frame — {url}",
   "frame.scrollbar.label": "Scroll page",
   "frame.nav.back": "Back",

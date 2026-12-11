@@ -5,6 +5,7 @@ import {
   ARTIFACT_SCHEME,
   ARTIFACTS_PARTITION,
   IPC_INVOKE,
+  parseHttpUrl,
   type CanvasDocId,
   type PickFolderRequest,
   type PickFolderResult,
@@ -22,6 +23,8 @@ import { createArtifactSnapshotter } from '../artifacts/canvas-snapshot.js';
 import { frameBindings } from './bindings.js';
 import { installFrameRequestGuard } from './requests.js';
 import { frameCaptureAllows } from './capture.js';
+import { previewPageAllows } from './preview-access.js';
+import { hardenGuestPreferences } from './guest-policy.js';
 import { log } from '../log/index.js';
 import { createFramePicture, forgetFramePicture } from './picture.js';
 import { beginCreation, creationStarted } from '../github-import/telemetry.js';
@@ -75,14 +78,7 @@ const guestPreload = (): string => join(import.meta.dirname, '../preload/guest.c
 
 /** Positive recognition only: `src` is renderer-controlled and can attach empty, so a negation would bridge it (ONL-2568). */
 export function isDevFrameSrc(src: string | undefined): boolean {
-  if (src === undefined || src === '') return false;
-  if (src === 'about:blank') return true;
-  try {
-    const { protocol } = new URL(src);
-    return protocol === 'http:' || protocol === 'https:';
-  } catch {
-    return false;
-  }
+  return src === 'about:blank' || parseHttpUrl(src) !== undefined;
 }
 
 export function applyGuestPolicies(
@@ -91,17 +87,7 @@ export function applyGuestPolicies(
 ): void {
   const devFrame = isDevFrameSrc(params['src']);
 
-  // The element's attributes are renderer-controlled; main overwrites them and never honors a renderer preload (ONL-1779).
-  webPreferences.nodeIntegration = false;
-  webPreferences.nodeIntegrationInSubFrames = false;
-  webPreferences.contextIsolation = true;
-  webPreferences.sandbox = true;
-  // Chromium's auto-focus on guest navigation activates the whole app on macOS mid-keystroke (ONL-1992).
-  webPreferences.focusOnNavigation = false;
-  // Nothing nests a guest inside a guest.
-  webPreferences.webviewTag = false;
-  webPreferences.webSecurity = true;
-  delete webPreferences.enableBlinkFeatures;
+  hardenGuestPreferences(webPreferences);
 
   // On `webPreferences`, never `params`: the guest's session comes from the object Electron spreads into `webContents.create`, and the thumbnail protocol is contained by that split (ONL-2471).
   if (devFrame) {
@@ -221,7 +207,7 @@ export function installFramePolicies(): void {
     });
   };
   installFrameSessionPolicies(framesSession());
-  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url) || frameCaptureAllows(guest, url));
+  installFrameRequestGuard(framesSession(), id => electron.webContents.fromId(id), (guest, url) => frameBindings.allowsNavigation(guest, url) || frameCaptureAllows(guest, url) || previewPageAllows(guest, url));
   electron.app.on('web-contents-created', (_event, contents) => {
     invalidateRendererSharing();
     contents.on('frame-created', invalidateRendererSharing);

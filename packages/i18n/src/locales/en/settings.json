@@ -41,5 +41,10 @@
   "settings.defaultEffort.none": "Not available for this model.",
   "settings.agentApps.title": "Agent apps",
   "settings.agentApps.description": "Connect an app through Onlook MCP to design from it.",
-  "settings.agentApps.noServer": "This copy of Onlook doesn’t include Onlook MCP."
+  "settings.agentApps.noServer": "This copy of Onlook doesn’t include Onlook MCP.",
+  "settings.agentApps.approved.title": "Allowed apps",
+  "settings.agentApps.approved.description": "Apps you allowed to use Onlook MCP on this computer. Remove takes away an app’s access until you allow it again.",
+  "settings.agentApps.approved.line": "Can use Onlook MCP",
+  "settings.agentApps.approved.selfNamed": "Onlook can’t confirm this name",
+  "settings.agentApps.approved.removing": "Removing access…"
 }

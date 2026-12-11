@@ -5,6 +5,8 @@ import { wslProject } from '../env/wsl.js';
 import { isWindows } from '../env/platform.js';
 import { startWslAgent } from './wsl.js';
 import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
+import { ClaudePlanUsage } from './plan-usage.js';
+import { obj } from './coerce.js';
 import { t } from '@studio/i18n';
 import { claudeConnectors, ConnectorMonitor } from './connectors.js';
 import { ProjectConnectors } from './project-connectors.js';
@@ -129,6 +131,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   starter?: StarterBriefing;
   keepRaw?: boolean;
   query?: typeof query;
+  expectedQuotaAccount?: () => string | null | undefined;
   onEvent: (event: StudioEvent) => void;
   onState: (state: BackendState) => void;
   onConnection: (connection: AgentConnection) => void;
@@ -353,6 +356,7 @@ export class AgentSession {
   private connectors?: ConnectorMonitor;
   private projectConnectors?: ProjectConnectors;
   private studioMcp?: ReturnType<typeof studioToolServer>;
+  private planUsage?: ClaudePlanUsage;
   private connectorSignIn?: ConnectorSignIn;
   private savedAt: string | undefined;
   private retryEventsFrom = 0;
@@ -444,6 +448,10 @@ export class AgentSession {
     this.log.restore(rows);
   }
 
+  invalidatePlanUsage(account: string | null | undefined, revokePending: boolean): boolean {
+    return this.planUsage?.invalidateUnless(account, revokePending) ?? false;
+  }
+
   get lastSeq(): number {
     return this.log.lastSeq;
   }
@@ -501,6 +509,7 @@ export class AgentSession {
   /** Spawns at connect with no prompt (ONL-1866); idempotent. `system:init` only arrives after a first prompt, so there is no promptless read-back of the model. */
   open(): void {
     if (this.closed || this.q) return;
+    this.planUsage?.close();
     this.connectors?.close();
     this.projectConnectors?.close();
     this.connectorSignIn?.close();
@@ -515,6 +524,7 @@ export class AgentSession {
       permissionModes: [...CLAUDE_PERMISSION_MODES],
     });
     void this.publishModels();
+    void this.planUsage?.refresh();
     void this.publishSkills();
     this.monitorConnectors();
     void this.setEffort(this.effort ?? DEFAULT_EFFORT).catch(() => {
@@ -1141,6 +1151,7 @@ export class AgentSession {
 
   async close(): Promise<void> {
     if (this.closed) return;
+    this.planUsage?.close();
     this.lifecycle.dispatch({ type: 'close' });
     this.cancelModelChanges();
     this.log.closeFileChanges();
@@ -1292,15 +1303,24 @@ export class AgentSession {
       },
     );
 
+    this.planUsage = new ClaudePlanUsage(
+      this.q,
+      (update) => this.log.push({ type: 'usage.limits', ...update }, { liveQuota: true }),
+      (account) => this.log.push({ type: 'usage.account', account }, { liveQuota: true }),
+      { ...(this.opts.expectedQuotaAccount === undefined ? {} : { expectedAccount: this.opts.expectedQuotaAccount }), persist: wsl === undefined },
+    );
     void this.pump();
   }
 
   private async pump(): Promise<void> {
     if (!this.q) return;
+    const planUsage = this.planUsage;
     try {
       for await (const msg of this.q) {
         // Drained, never reduced: a late `result` would land behind `session.ended` (ONL-2254).
         if (this.closed) continue;
+        if (msg.type === 'rate_limit_event') planUsage?.acceptEvent(obj(msg.rate_limit_info) ?? {});
+        if (msg.type === 'system' && msg.subtype === 'init') void planUsage?.refresh();
         if (msg.type === 'system' && (msg.subtype === 'commands_changed' || msg.subtype === 'init')) void this.publishSkills();
         // Before the streaming check, so a latched kill holds the state down.
         if (
@@ -1359,6 +1379,7 @@ export class AgentSession {
         }
 
         if (msg.type === 'result') {
+          void planUsage?.refresh();
           this.retryEventsFrom = this.log.events.length;
           settleUndelivered(this.log, this.undelivered, 'delivered');
           this.lastResultSubtype = msg.subtype;
@@ -1403,6 +1424,7 @@ export class AgentSession {
         this.opts.onConnection({ status: classifyError(message), detail: message, harness: 'claude' });
       }
     } finally {
+      planUsage?.close();
       this.connectors?.close();
       this.projectConnectors?.close();
       this.connectorSignIn?.close();

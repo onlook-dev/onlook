@@ -4,6 +4,7 @@ import { AgentAppGroup, AgentAppPromptRow, AgentApps } from '@studio/onboarding-
 import { AgentAppsPanel } from '../agent/AgentAppsPanel.js';
 import { useAgentSetupSurface, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
 import { hasAgentApp, useAgentAppsStore } from '../agent/agentApps.js';
+import { useFlag } from '../flags/store.js';
 import { OnboardingAccount, OnboardingDisplayHeading, OnboardingFooter } from './OnboardingParts.js';
 import { OnboardingShell } from './OnboardingShell.js';
 
@@ -107,7 +108,8 @@ export interface AgentAppsStepProps {
 /** Centred like its neighbours where the open prompt still fits below, else top-anchored and scrolling on its own. */
 export function AgentAppsStep({ aside, onBack, onContinue }: AgentAppsStepProps): React.JSX.Element {
   useAgentSetupSurface('onboarding');
-  const hasApp = useAgentAppsStore((state) => hasAgentApp(state));
+  const isCloudOn = useFlag('cloudMcp');
+  const hasApp = useAgentAppsStore((state) => hasAgentApp({ ...state, isCloudOn }));
   const isServerMissing = useServerMissing();
   const column = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {

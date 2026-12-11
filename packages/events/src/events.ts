@@ -74,6 +74,7 @@ export type KnownRateLimitWindowKind =
   | 'seven_day'
   | 'seven_day_opus'
   | 'seven_day_sonnet'
+  | 'seven_day_oauth_apps'
   | 'seven_day_overage_included'
   | 'overage'
   | 'primary'
@@ -82,6 +83,20 @@ export type KnownRateLimitWindowKind =
 /** Open on purpose: each provider enumerates its own windows, and a closed union dropped real rows (ONL-2197). */
 // eslint-disable-next-line @typescript-eslint/ban-types -- the `string & {}` idiom is the point
 export type RateLimitWindowKind = KnownRateLimitWindowKind | (string & {});
+
+export type RateLimitAvailability = 'available' | 'unsupported' | 'read_failed' | 'account_unavailable';
+
+export interface RateLimitSnapshot {
+  windows: RateLimitWindow[];
+  availability: RateLimitAvailability;
+  account?: string;
+}
+
+interface LegacyRateLimitDelta {
+  windows: RateLimitWindow[];
+  availability?: undefined;
+  account?: undefined;
+}
 
 /** Every member comes from a closed enum the backend declares; `unknown` stays reachable because a plain bad request has no enumerated name (ONL-2463). */
 export type SessionErrorCode =
@@ -280,7 +295,8 @@ export type StudioEvent =
       threadId: string;
     })
   /** Account-scoped: either provider can send it outside a turn, so it is not a `turn.*` shape (ONL-2197). */
-  | (EventBase & { type: 'usage.limits'; windows: RateLimitWindow[] })
+  | (EventBase & { type: 'usage.limits' } & (RateLimitSnapshot | LegacyRateLimitDelta))
+  | (EventBase & { type: 'usage.account'; account: string | null })
   /** One per failed attempt, and non-terminal: the turn is still live, so it is not a `session.error` (ONL-2491). */
   | (EventBase & { type: 'session.retrying' } & ProviderRetry)
 
@@ -349,6 +365,7 @@ export type StudioEvent =
       parentToolUseId?: string;
       agentId?: string;
       fileChanges?: ToolFileChange[];
+      fileActivity?: FileActivity;
       status: ToolStatus;
       /** First announcer. On the SDK path `stream` is provisional and says nothing about hook coverage (ONL-2142). */
       source?: 'hook' | 'permission' | 'assistant' | 'stream';
@@ -361,6 +378,7 @@ export type StudioEvent =
       title?: string;
       target?: string;
       fileChanges?: ToolFileChange[];
+      fileActivity?: FileActivity;
     })
   | (EventBase & {
       type: 'tool.end';
@@ -676,6 +694,8 @@ export interface TouchedFileView {
   deletions?: number;
 }
 
+export type FileActivity = { name: 'Write' | 'Edit' | 'Delete'; target: string } | 'outside-project' | 'unchanged';
+
 export interface ToolCallView {
   answeredQuestions?: { questions: Question[]; answers: QuestionAnswers };
   dismissedQuestions?: Question[];
@@ -684,6 +704,7 @@ export interface ToolCallView {
   kind: ToolKind;
   title: string;
   target?: string;
+  fileActivity?: FileActivity;
   status: ToolStatus;
   displayStatus: ToolDisplayStatus;
   input?: unknown;
@@ -721,6 +742,7 @@ export type TranscriptItem =
       text: string;
       /** Absent means the user typed it; `studio` marks a prompt the app sent on their behalf. */
       origin?: PromptOrigin;
+      suggestionOutcome?: 'succeeded';
       hidden?: true;
       attachments?: PromptAttachment[];
       context?: string;
@@ -801,6 +823,8 @@ export interface SessionState {
   retrying?: ProviderRetry;
   retryingSince?: number;
   limits?: RateLimitWindow[];
+  limitsAvailability?: RateLimitAvailability;
+  usageAccount?: string | null;
   /** When the live turn last heard anything, for a reader with a clock to compare against `STALL_NOTICE_MS`. */
   silentSince?: number;
   lastSeq: number;

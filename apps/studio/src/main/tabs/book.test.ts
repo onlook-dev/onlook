@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import type { WebContentsView } from 'electron';
 import { TabBook } from './book.js';
+import { testSelection } from './selection.test-support.js';
 import type { Tab } from './tab.js';
 import { TabViewLifecycle } from './view-lifecycle.js';
 
@@ -9,7 +10,7 @@ function view(id: number): WebContentsView {
 }
 
 function bookOf(...tabs: Tab[]): TabBook {
-  const book = new TabBook(undefined);
+  const book = new TabBook(undefined, testSelection());
   for (const tab of tabs) book.enter(tab);
   return book;
 }

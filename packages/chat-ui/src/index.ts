@@ -15,7 +15,7 @@ export type { ImageThumbnailProps, ResolveImage } from './ImageThumbnail.js';
 export { Chip } from './Chip.js';
 export type { ChipKind, ChipProps } from './Chip.js';
 export { SkillToken } from './SkillToken.js';
-export { UsageMeter, UsageTooltipBody } from './UsageMeter.js';
+export { UsageBody, UsageMeter, UsageTooltipBody } from './UsageMeter.js';
 export { usageSeverity, USAGE_WARN_AT, USAGE_CRITICAL_AT } from './UsageMeter.js';
 export type { UsageLimit, UsageMeterProps, UsageSeverity } from './UsageMeter.js';
 export { AttachmentPill } from './AttachmentPill.js';

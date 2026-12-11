@@ -8,8 +8,8 @@
 - From `chat.composer.effort.ultra`: A reasoning level only some ChatGPT models offer. A level with no label here shows its raw value.
 - From `chat.composer.menu.heading`: The two menus' visible headings. They are separate from the `*.menu.label` pair above, which are read by screen readers only.
 - From `chat.composer.mode.menu.heading`: The heading a sighted user reads and the name a screen reader hears, as with the model menu's pair above.
-- From `chat.usage.label`: The chat box's context and plan usage meter. The ring shows how full the context window is. The plan's usage limits are not reported yet, so those rows don't appear in the app.
-- From `chat.usage.consequence.warn`: One instruction for both states, framed as what the user gets. Starting a new chat is the only way to give the model more room; never promise the history is kept.
+- From `chat.usage.label`: The chat box's context and plan usage meter. The neutral ring shows how full the context window is. Plan rows appear when the agent reports them.
+- From `chat.usage.limit.apps`: Claude's weekly allowance for apps connected to a Claude subscription, not the user's project or its dev server.
 - From `chat.attach.pickerTitle`: Image attachments. Each failure sentence names the file: when several files are picked, each one that fails is named while the others still attach.
 - From `chat.skills.noMatch`: The popover says which of four things is true instead of looking empty.
 - From `chat.frame.remove`: The frame chips in the chat box. The chip's label is the frame's own name; a frame with no name uses `sidebar.frame.untitled`.
@@ -23,6 +23,7 @@
 - From `chat.tool.verb.read.running`: The tool verbs, both halves of every pair: two keys per verb rather than one template with a tense flag, because a language whose progressive is not a suffix cannot be served by the flag. `{target}` is what the verb acts on (a file name, a command's description, "2 commands"), drawn in a dimmer ink; place it where the sentence needs it. When a call has no target the slot is dropped with the space beside it.
 - From `chat.tool.row.failed`: The em dash is part of the string — the row appends it with no separator of its own.
 - From `chat.tool.line.searchCode.running`: One line per tool in plain words, both halves of every pair. `{target}` works as in the verbs above. Every row is one line in a narrow panel, cut off with an ellipsis past its edge, so shorter wording keeps a whole row readable.
+- From `chat.tool.line.deleteFileIncomplete.done`: Say the file was not deleted. This can appear with “failed” or “stopped”, or on its own in a collapsed step.
 - From `chat.setup.running`: The setup prompt's row in Project Chat. `{repo}` is the folder's name, drawn as a chip.
 - From `chat.turn.waitingSkip`: `{skip}` is the link `chat.turn.skip`, already translated; place it where the sentence needs it.
 - From `chat.composer.modelEffort`: The composer's model button: the model's name and the reasoning level chosen for it, one of the `chat.composer.effort.*` words, which Japanese renders as single characters such as 低, 中 and 高. Side by side, 「Opus 5.5 中」 reads as "inside Opus 5.5" or "Opus 5.5 in progress", so the Japanese cannot keep the English shape: it marks the level as the model's setting, as in {model}（{effort}）.

@@ -42,15 +42,17 @@ import { useFlag } from '../../flags/store.js';
 import { canSubmitPrompt, useAgentStore } from '../../agent/store.js';
 import { useIsInPlace } from '../../workspace/store.js';
 import {
+  CHROME_GAP,
+  chromeBarHeight,
   chromeScale,
-  FRAME_CHROME_ABOVE,
   guestPointFrom,
   isAddressUnderModeSwitch,
   isChromeCompact,
   isPickerLive,
   readGuestZoom,
+  restingLabel,
 } from './geometry.js';
-import { clearanceAbove, frameBarPhase, plantedPositions } from './bar.js';
+import { BAR_CLEARANCE, barFitsBelowNote, clearanceAbove, frameBarPhase, plantedPositions } from './bar.js';
 import { InlineElementChat } from '../InlineElementChat.jsx';
 import { anchorFlowBox, nodeAnchorRect, type InlineChatRecord } from '../inlinePlacement.js';
 import { useInlineChatPresence } from '../useInlineChatPresence.js';
@@ -107,19 +109,33 @@ export function FrameNode({
   // The toolbar owns the draft, so a keystroke never reaches this node; only the phase does.
   const [isAddressEditing, setIsAddressEditing] = useState(false);
   const planted = useCanvasStore((state) => plantedPositions(state.duplicateDrag, state.doc));
+  const isChromeCompactNow = useFlowStore((state) =>
+    isChromeCompact((width ?? 0) * state.transform[2], selected),
+  );
+  const hasName = restingLabel(data) !== '';
+  const wrapsName = useFlowStore((state) => {
+    const viewZoom = state.transform[2];
+    return hasName && isChromeCompact((width ?? 0) * viewZoom) &&
+      clearanceAbove(state.nodes, id, planted) * viewZoom >= BAR_CLEARANCE + chromeBarHeight(true) - chromeBarHeight(false);
+  });
+  const barHeight = chromeBarHeight(wrapsName);
+  const chromeAbove = barHeight + CHROME_GAP;
   // One value, so a camera tick that does not change it ends at the store's equality check.
-  const barPhase = useFlowStore((state) =>
-    frameBarPhase({
+  const barPhase = useFlowStore((state) => {
+    const viewZoom = state.transform[2];
+    return frameBarPhase({
       clearanceAbove: clearanceAbove(state.nodes, id, planted),
-      zoom: state.transform[2],
+      canMoveBelow: barFitsBelowNote(state.nodes, id, planted, viewZoom, chromeAbove, CHROME_GAP),
+      zoom: viewZoom,
       isSelected: selected,
       isHovered,
       isFocused,
       isEditingAddress: isAddressEditing,
       isDragging: dragging,
-    }),
-  );
-  const isBarShown = barPhase === 'shown';
+    });
+  });
+  const barBelow = barPhase === 'below';
+  const barAbove = barPhase === 'shown' || barBelow ? chromeAbove : 0;
   const hasHeldElement = useCanvasStore((state) =>
     state.elementSelections.some((selection) => selection.frameNodeId === id),
   );
@@ -152,11 +168,11 @@ export function FrameNode({
       isNodeChat
         ? nodeAnchorRect(
             { width: width ?? 0, height: height ?? 0 },
-            isBarShown ? FRAME_CHROME_ABOVE : 0,
+            barAbove,
             zoom,
           )
         : undefined,
-    [isNodeChat, width, height, isBarShown, zoom],
+    [isNodeChat, width, height, barAbove, zoom],
   );
   const inlinePresence = useInlineChatPresence(inlineChat, nodeRect ?? elementAnchorRect);
   // A boolean, so a pan tick that does not cross the line ends at the store's equality check.
@@ -168,10 +184,9 @@ export function FrameNode({
       bandBottom: REGION.modeBand,
       switchStart: (state.width - REGION.modeSwitch) / 2,
       switchEnd: (state.width + REGION.modeSwitch) / 2,
+      barHeight,
+      ...(barBelow ? { belowFrameHeight: (height ?? 0) * state.transform[2] } : {}),
     }),
-  );
-  const isChromeCompactNow = useFlowStore((state) =>
-    isChromeCompact((width ?? 0) * state.transform[2], selected),
   );
   const discarded = useTabFrames((state) => state.discarded);
   const discardEpoch = useTabFrames((state) => state.epoch);
@@ -438,17 +453,23 @@ export function FrameNode({
         }}
       >
         {/* Padding, not margin: inside the transform it holds screen size. Not `NodeToolbar`: it portals off the frame's drag surface. */}
-        {isBarShown ? (
+        {barAbove > 0 ? (
         <VStack
           className="frame-chrome"
           style={{
             position: 'absolute',
-            bottom: '100%',
             left: 0,
             width: 'calc(100% * var(--frame-zoom, 1))',
-            paddingBottom: 'var(--spacing-1-5)',
             transform: 'scale(calc(1 / var(--frame-zoom, 1)))',
-            transformOrigin: 'bottom left',
+            ...(barBelow ? {
+              top: '100%',
+              paddingTop: 'var(--spacing-1-5)',
+              transformOrigin: 'top left',
+            } : {
+              bottom: '100%',
+              paddingBottom: 'var(--spacing-1-5)',
+              transformOrigin: 'bottom left',
+            }),
             ...(isArriving ? { opacity: 0 } : {}),
           }}
         >
@@ -458,6 +479,8 @@ export function FrameNode({
             webviewRef={webviewRef}
             isAddressOccluded={isAddressOccluded}
             compact={isChromeCompactNow}
+            below={barBelow}
+            wrapsName={wrapsName}
             isAccented={selected || isHovered || isFocused}
             hasControls={isArmed}
             needsRecovery={needsRecovery}

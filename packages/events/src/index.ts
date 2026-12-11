@@ -17,6 +17,7 @@ export * from './attachments.js';
 export * from './elements.js';
 export * from './events.js';
 export * from './flags.js';
+export * from './preview.js';
 export * from './measure.js';
 export * from './frame-facts.js';
 export * from './frame-shown.js';

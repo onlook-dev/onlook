@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
-import type { AgentAccessGrant, AgentAccessKind, AgentAppId, AgentAppRow, OutsideAgentSetupEntryPoint } from '@studio/events';
+import type { AgentAccessGrant, AgentAccessKind, AgentAppId, AgentAppRow, AgentSignIn, OutsideAgentSetupEntryPoint } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import type { AgentAppPromptRowProps, AgentAppRowProps } from '@studio/onboarding-ui';
 import { AiProvidersIcon, AntigravityMarkIcon, CircleCheckIcon, ClaudeMarkIcon, CopyIcon, OpenAiMarkIcon, OpenExternalIcon, OtherAgentAppsIcon } from '../icons/glyphs.js';
 import { openAccountLink } from '../agents/accountLinks.js';
+import { useFlag } from '../flags/store.js';
 import {
   agentAppView,
   connectAgentApp,
@@ -12,7 +13,9 @@ import {
   noteCopied,
   notePress,
   removeAgentApp,
+  removeLocalSignIn,
   reportSetupStep,
+  shownAgentApps,
   signInAgentApp,
   signOutAgent,
   subscribeToAgentApps,
@@ -21,6 +24,7 @@ import {
   type AgentAppStatus,
   type AgentAppView,
   type AgentAppsState,
+  isLocalApp,
 } from './agentApps.js';
 import { agentAppOf, lastUsedText, useAgentAccessStore, watchAgentAccess } from './agentAccess.js';
 
@@ -79,9 +83,9 @@ function idleLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>): StringKey {
     case 'antigravity':
       return 'onboarding.agentApps.idle.antigravity';
     case 'claude-code':
-      return row.canSignIn === false ? 'onboarding.agentApps.idle.claude-code' : 'onboarding.agentApps.idle.browserSignIn';
+      return row.canSignIn === false ? 'onboarding.agentApps.idle.claude-code' : 'onboarding.agentApps.idle.signsIn';
     case 'codex':
-      return 'onboarding.agentApps.idle.browserSignIn';
+      return 'onboarding.agentApps.idle.signsIn';
   }
 }
 
@@ -138,9 +142,10 @@ function startAgentAppAction(id: AgentAppId, action: AgentAppAction): Promise<vo
 }
 
 async function copyRowPrompt(id: AgentAppId): Promise<void> {
-  const { hostedUrl, connectionFile } = useAgentAppsStore.getState();
+  const { localUrl, connectionFile } = useAgentAppsStore.getState();
+  if (localUrl === undefined) return;
   try {
-    await navigator.clipboard.writeText(otherAgentsPrompt({ hostedUrl, connectionFile }));
+    await navigator.clipboard.writeText(otherAgentsPrompt({ localUrl, connectionFile }));
   } catch {
     return;
   }
@@ -174,7 +179,7 @@ function busyLine(id: AgentAppId, running: AgentAppAction): string | undefined {
       return t('onboarding.agentApps.busy.removing');
     case 'sign-in':
     case 'sign-in-again':
-      return t('onboarding.agentApps.busy.signingIn');
+      return t('onboarding.tile.signingIn');
     case 'get':
     case 'copy-prompt':
     case 'help':
@@ -222,9 +227,10 @@ type RowFacts = Parameters<typeof agentAppView>[1];
  */
 const quietWithoutServer = ({ action: _get, ...props }: AgentAppRowProps): AgentAppRowProps => ({ ...props, status: '' });
 
-export function agentAppList(rows: readonly AgentAppRow[], facts: RowFacts & { pressed?: AgentAppsState['pressed']; hostedUrl?: string | undefined }): AgentAppRowProps[] {
-  const serverMissing = 'hostedUrl' in facts && isServerMissing(rows, { ...facts, hostedUrl: facts.hostedUrl });
-  return [...rows]
+export function agentAppList(rows: readonly AgentAppRow[], facts: RowFacts & { pressed?: AgentAppsState['pressed']; localUrl?: string | undefined; isCloudOn?: boolean }): AgentAppRowProps[] {
+  const shown = shownAgentApps(rows, facts.isCloudOn === true);
+  const serverMissing = 'localUrl' in facts && isServerMissing(shown, { ...facts, localUrl: facts.localUrl });
+  return [...shown]
     .sort((a, b) => LIST_ORDER.indexOf(a.id) - LIST_ORDER.indexOf(b.id))
     .map((row) => {
       const view = agentAppView(row, facts);
@@ -233,10 +239,10 @@ export function agentAppList(rows: readonly AgentAppRow[], facts: RowFacts & { p
     });
 }
 
-/** Onlook MCP is out of reach for the whole list: no server address, or a change just refused for want of one. */
-export function isServerMissing(rows: readonly AgentAppRow[], facts: RowFacts & { hostedUrl: string | undefined }): boolean {
+/** Onlook MCP is out of reach for the whole list: the local server isn't listening, or a change just refused for want of it. */
+export function isServerMissing(rows: readonly AgentAppRow[], facts: RowFacts & { localUrl: string | undefined }): boolean {
   if (rows.length === 0) return false;
-  return facts.hostedUrl === undefined || rows.some((row) => agentAppView(row, facts).status === 'no-server');
+  return facts.localUrl === undefined || rows.some((row) => isLocalApp(row.id) && agentAppView(row, facts).status === 'no-server');
 }
 
 export function useServerMissing(): boolean {
@@ -246,6 +252,7 @@ export function useServerMissing(): boolean {
 export function useAgentAppRows(): AgentAppRowProps[] {
   const rows = useAgentAppsStore((state) => state.rows);
   const busy = useAgentAppsStore((state) => state.busy);
+  const connecting = useAgentAppsStore((state) => state.connecting);
   const pressed = useAgentAppsStore((state) => state.pressed);
   const failures = useAgentAppsStore((state) => state.failures);
   const reached = useAgentAppsStore((state) => state.reached);
@@ -253,9 +260,31 @@ export function useAgentAppRows(): AgentAppRowProps[] {
   const signIns = useAgentAppsStore((state) => state.signIns);
   const claudeChatGrant = useAgentAppsStore((state) => state.claudeChatGrant);
   const isClaudeChatRevokeFailed = useAgentAppsStore((state) => state.isClaudeChatRevokeFailed);
-  const hostedUrl = useAgentAppsStore((state) => state.hostedUrl);
+  const localUrl = useAgentAppsStore((state) => state.localUrl);
   const copied = useAgentAppsStore((state) => state.copied);
-  return agentAppList(rows, { busy, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, hostedUrl, copied });
+  const isCloudOn = useFlag('cloudMcp');
+  return agentAppList(rows, { busy, connecting, pressed, failures, signIns, reached, arrived, claudeChatGrant, isClaudeChatRevokeFailed, localUrl, copied, isCloudOn });
+}
+
+/** Approvals no row accounts for: Claude Code's and Codex's belong to their rows once those are set up here. */
+export function otherLocalSignIns(signIns: readonly AgentSignIn[], rows: readonly Pick<AgentAppRow, 'id' | 'entry'>[]): AgentSignIn[] {
+  const setUpHere = rows.filter((row) => row.entry === 'current' || row.entry === 'stale').map((row) => row.id);
+  return signIns.filter((signIn) => signIn.app === undefined || !setUpHere.includes(signIn.app));
+}
+
+export function useLocalSignInRows(): AgentAppRowProps[] {
+  const signIns = useAgentAppsStore((state) => state.localSignIns);
+  const rows = useAgentAppsStore((state) => state.rows);
+  const removing = useAgentAppsStore((state) => state.removingSignIns);
+  return otherLocalSignIns(signIns, rows).map((signIn) => ({
+    id: `local-${signIn.clientId}`,
+    name: signIn.app === undefined ? signIn.name : agentAppName(signIn.app),
+    glyph: signIn.app === undefined ? <Icon icon={AiProvidersIcon} size="md" color="inherit" /> : agentAppGlyph(signIn.app),
+    status: t(signIn.isSelfNamed ? 'settings.agentApps.approved.selfNamed' : 'settings.agentApps.approved.line'),
+    isBusy: removing.includes(signIn.clientId),
+    busyStatus: t('settings.agentApps.approved.removing'),
+    action: { label: t('onboarding.agentApps.remove'), onPress: () => void removeLocalSignIn(signIn.clientId) },
+  }));
 }
 
 /** Grants no row above accounts for: Claude chat's is its connector's, and an app set up here is taken to hold its own. */
@@ -299,10 +328,9 @@ export function useOtherAgentRows(): AgentAppRowProps[] {
   });
 }
 
-export function otherAgentsPrompt(where: { hostedUrl: string | undefined; connectionFile: string | undefined }): string {
-  return where.hostedUrl === undefined
-    ? t('onboarding.agentApps.other.prompt', { path: where.connectionFile ?? 'mcp.json' })
-    : t('onboarding.agentApps.other.hostedPrompt', { url: where.hostedUrl });
+/** The plain local address, which the person approves in Onlook; an app that can't sign in or only starts a command reads the connection file instead. */
+export function otherAgentsPrompt(where: { localUrl: string; connectionFile: string | undefined }): string {
+  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json' });
 }
 
 export const COPIED_FOR_MS = 2_000;
@@ -340,9 +368,9 @@ export function usePromptRow(writeText: (text: string) => Promise<void>, prompt:
 }
 
 export function usePromptRowProps(): AgentAppPromptRowProps {
-  const hostedUrl = useAgentAppsStore((state) => state.hostedUrl);
+  const localUrl = useAgentAppsStore((state) => state.localUrl);
   const connectionFile = useAgentAppsStore((state) => state.connectionFile);
-  const prompt = otherAgentsPrompt({ hostedUrl, connectionFile });
+  const prompt = localUrl === undefined ? '' : otherAgentsPrompt({ localUrl, connectionFile });
   const row = usePromptRow((text) => navigator.clipboard.writeText(text), prompt);
   return {
     name: t('onboarding.agentApps.diy.name'),

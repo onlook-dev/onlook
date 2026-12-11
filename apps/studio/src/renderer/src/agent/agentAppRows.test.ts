@@ -4,35 +4,29 @@ import type { AgentAccessGrant, AgentAppRow, OutsideAgentSetupEntryPoint, Render
 import { t } from '@studio/i18n';
 import { installBridge } from '../testing/bridge.js';
 import { mountHook } from '../testing/mountHook.js';
-import { agentAppList, agentAppRowProps, COPIED_FOR_MS, isServerMissing, otherAgentGrants, otherAgentsPrompt, useOtherAgentRows, usePromptRow, useAgentSetupSurface } from './agentAppRows.js';
+import { agentAppList, agentAppRowProps, COPIED_FOR_MS, isServerMissing, otherAgentGrants, otherAgentsPrompt, otherLocalSignIns, useOtherAgentRows, usePromptRow, useAgentSetupSurface } from './agentAppRows.js';
 import { hideAgentAccess, useAgentAccessStore } from './agentAccess.js';
 import { agentAppView, connectAgentApp, refreshAgentApps, useAgentAppsStore, type AgentAppsState } from './agentApps.js';
 
 afterEach(() => {
-  useAgentAppsStore.setState({ rows: [], connectionFile: undefined, hostedUrl: undefined, signIns: {} });
+  useAgentAppsStore.setState({ rows: [], connectionFile: undefined, hostedUrl: undefined, localUrl: undefined, signIns: {} });
 });
 
-test('with a hosted server, the other-agents prompt names its address and not the local connection file', async () => {
+test('the other-agents prompt names the local server’s plain address, and the connection file for an app that can’t sign in, whatever the hosted server is', async () => {
   installBridge({
-    agentAppsList: async () => ({ rows: [], connectionFile: '/state/mcp.json', hostedUrl: 'https://onlook.example/mcp' }),
+    agentAppsList: async () => ({ rows: [], connectionFile: '/state/mcp.json', hostedUrl: 'https://onlook.example/mcp', localUrl: 'http://127.0.0.1:47820/mcp' }),
   });
   await refreshAgentApps();
-  const prompt = otherAgentsPrompt(useAgentAppsStore.getState());
-  expect(prompt).toContain('https://onlook.example/mcp');
-  expect(prompt).not.toContain('/state/mcp.json');
-});
-
-test('with no hosted server, the other-agents prompt names the local connection file', async () => {
-  installBridge({
-    agentAppsList: async () => ({ rows: [], connectionFile: '/state/mcp.json' }),
-  });
-  await refreshAgentApps();
-  expect(otherAgentsPrompt(useAgentAppsStore.getState())).toContain('/state/mcp.json');
+  const { localUrl, connectionFile } = useAgentAppsStore.getState();
+  const prompt = otherAgentsPrompt({ localUrl: localUrl ?? '', connectionFile });
+  expect(prompt).toContain('http://127.0.0.1:47820/mcp');
+  expect(prompt).toContain('/state/mcp.json');
+  expect(prompt).not.toContain('https://onlook.example/mcp');
 });
 
 const QUIET: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> = { busy: [], failures: {}, signIns: {}, reached: [], arrived: [] };
 const app = (over: Partial<AgentAppRow> = {}): AgentAppRow => ({ id: 'claude-code', isInstalled: true, entry: 'none', ...over });
-const props = (row: AgentAppRow, state: Partial<typeof QUIET> = {}) => agentAppRowProps(row, agentAppView(row, { ...QUIET, ...state }));
+const props = (row: AgentAppRow, state: Partial<typeof QUIET> & Partial<Pick<AgentAppsState, 'connecting'>> = {}) => agentAppRowProps(row, agentAppView(row, { ...QUIET, ...state }));
 
 describe('what a row says and offers', () => {
   test('a connected app carries the dot with one button; a row that needs the person carries no dot', () => {
@@ -61,10 +55,21 @@ describe('what a row says and offers', () => {
     expect(props(app(), busy).busyStatus).toBe(t('onboarding.agentApps.busy.adding'));
     expect(props(app({ entry: 'stale' }), busy).busyStatus).toBe(t('onboarding.agentApps.busy.updating'));
     expect(props(app({ entry: 'foreign' }), busy).busyStatus).toBe(t('onboarding.agentApps.busy.replacing'));
-    expect(props(app({ entry: 'current' }), { ...busy, signIns: { 'claude-code': 'signed-out' } }).busyStatus).toBe(t('onboarding.agentApps.busy.signingIn'));
+    expect(props(app({ entry: 'current' }), { ...busy, signIns: { 'claude-code': 'signed-out' } }).busyStatus).toBe(t('onboarding.tile.signingIn'));
     const stale = app({ entry: 'stale' });
     expect(agentAppRowProps(stale, agentAppView(stale, { ...QUIET, ...busy }), 'secondary').busyStatus).toBe(t('onboarding.agentApps.busy.removing'));
     expect(props(app()).busyStatus).toBeUndefined();
+  });
+
+  test('before Connect, ChatGPT Codex says Onlook signs it in, as Claude Code does, since its Connect needs nothing from the person', () => {
+    expect(props(app({ id: 'codex' })).status).toBe(t('onboarding.agentApps.idle.signsIn'));
+    expect(props(app({ id: 'codex' })).status).toBe(props(app()).status);
+  });
+
+  test('a row whose Connect is still answering its own sign-in reads as adding Onlook, with no second button', () => {
+    const connecting = props(app({ entry: 'current' }), { connecting: ['claude-code'], signIns: { 'claude-code': 'pending' } });
+    expect(connecting).toMatchObject({ isBusy: true, busyStatus: t('onboarding.agentApps.busy.adding'), isLive: false });
+    expect(connecting.secondaryAction).toBeUndefined();
   });
 
   test('a row whose change happens in another app names what opens', () => {
@@ -94,10 +99,27 @@ describe('what a row says and offers', () => {
   test('with no server a row leaves the notice to the list, and an old entry still says it is out of date', () => {
     expect(props(app({ blocker: 'no-server' })).status).toBe('');
     expect(props(app({ blocker: 'no-server', entry: 'stale' }))).toMatchObject({ status: t('onboarding.tile.outdated'), action: { label: t('onboarding.agentApps.remove') } });
-    expect(isServerMissing([app()], { ...QUIET, hostedUrl: undefined })).toBe(true);
-    expect(isServerMissing([app()], { ...QUIET, hostedUrl: 'https://onlook.example/mcp' })).toBe(false);
-    expect(isServerMissing([app()], { ...QUIET, failures: { 'claude-code': 'no-server' }, hostedUrl: 'https://onlook.example/mcp' })).toBe(true);
-    expect(isServerMissing([], { ...QUIET, hostedUrl: undefined })).toBe(false);
+    const local = 'http://127.0.0.1:47820/mcp';
+    expect(isServerMissing([app()], { ...QUIET, localUrl: undefined })).toBe(true);
+    expect(isServerMissing([app()], { ...QUIET, localUrl: local })).toBe(false);
+    expect(isServerMissing([app()], { ...QUIET, failures: { 'claude-code': 'no-server' }, localUrl: local })).toBe(true);
+    expect(isServerMissing([app({ id: 'antigravity', blocker: 'no-server' })], { ...QUIET, localUrl: local })).toBe(false);
+    expect(isServerMissing([], { ...QUIET, localUrl: undefined })).toBe(false);
+  });
+});
+
+describe('which rows a setup surface shows', () => {
+  const all: AgentAppRow[] = (['claude-code', 'codex', 'claude-desktop', 'antigravity'] as const).map((id) => app({ id }));
+
+  test('the apps on this computer alone, until hosted MCP is on', () => {
+    expect(agentAppList(all, QUIET).map((row) => row.id)).toEqual(['codex', 'claude-code']);
+    expect(agentAppList(all, { ...QUIET, isCloudOn: true }).map((row) => row.id)).toEqual(['claude-desktop', 'codex', 'claude-code', 'antigravity']);
+  });
+
+  test('Settings lists an approval only when no row set up here accounts for it', () => {
+    const approval = (clientId: string, over: object = {}) => ({ clientId, name: clientId, isSelfNamed: false, approvedAt: 1, ...over });
+    const signIns = [approval('cc', { app: 'claude-code' }), approval('cx', { app: 'codex' }), approval('zed')];
+    expect(otherLocalSignIns(signIns, [{ id: 'claude-code', entry: 'current' }, { id: 'codex', entry: 'none' }]).map((item) => item.clientId)).toEqual(['cx', 'zed']);
   });
 });
 
@@ -192,7 +214,7 @@ describe('which rows show', () => {
       app({ id: 'antigravity', isInstalled: false, blocker: 'not-installed', entry: 'current' }),
       app({ id: 'claude-desktop' }),
     ];
-    const shown = agentAppList(rows, QUIET);
+    const shown = agentAppList(rows, { ...QUIET, isCloudOn: true });
     expect([...ids(shown)].sort()).toEqual(['antigravity', 'claude-code', 'claude-desktop', 'codex']);
     for (const missing of shown.filter((row) => row.id !== 'claude-desktop')) expect(missing).toMatchObject({ isMuted: true, action: {} });
   });

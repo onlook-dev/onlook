@@ -1,5 +1,6 @@
 import type {
   DeliveryOutcome,
+  FileActivity,
   PromptOrigin,
   StudioEvent,
   ToolKind,
@@ -11,11 +12,12 @@ import { join } from 'node:path';
 import { deleteProjectFilesOutcome, isRecord } from '@studio/events';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
-import { reportWrittenPaths } from './written-paths.js';
+import { inWorktree, reportWrittenPaths, writeTarget } from './written-paths.js';
 import { toolFileChanges } from './tool-file-changes.js';
 import { TurnFileChanges } from './turn-file-changes.js';
 import { TurnWatchdog } from './turn-watchdog.js';
 import { compactCompletedBlocks } from './transcript-journal.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { emptyToolKindCounts, emptyUnfinishedByKind, turnToolKind, type TurnToolKind, type TurnToolKindCounts, type UnfinishedByKind, type UnfinishedOutcome } from './turn-tool-kinds.js';
 
 const FRAME_INSPECTION_TOOLS: ReadonlySet<string> = new Set([CAPTURE_FRAME_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL]);
@@ -39,7 +41,7 @@ export interface EventPresentation {
     name: string,
     input: unknown,
     cwd: string,
-  ): { name: string; kind: ToolKind; title: string; target?: string; changedTargets?: string[] };
+  ): { name: string; kind: ToolKind; title: string; target?: string; changedTargets?: string[]; fileActivity?: FileActivity };
   resultLanguage(kind: ToolKind, name: string): string;
   diffStats(name: string, input: unknown): { additions?: number; deletions?: number };
 }
@@ -263,6 +265,8 @@ export class EventLog {
 
   private presentTool(name: string, input: unknown): ReturnType<EventPresentation['present']> {
     const presented = this.presentation.present(name, input, this.cwd);
+    const write = writeTarget(name, input);
+    if (write !== undefined) return { ...presented, fileActivity: inWorktree(write, this.cwd) === null ? 'outside-project' : 'unchanged' };
     if (!this.connectorToolNames?.() || !presented.name.startsWith('mcp__')) return presented;
     const explicit = name === 'mcpToolCall' ? (input as { server?: unknown } | null)?.server : undefined;
     const server = typeof explicit === 'string' ? explicit : this.mcpServerNames.find((candidate) => presented.name.startsWith(`mcp__${candidate}__`)) ?? presented.name.split('__')[1];
@@ -279,15 +283,19 @@ export class EventLog {
   /** Nothing of this session is saved any more, so the next save writes all of it. */
   forgetStoredRows(): void { this.stored = 0; }
 
+  private readonly liveQuota = new Map<StudioEvent['type'], StudioEvent>();
+
   since(sinceSeq?: number): StudioEvent[] {
-    if (sinceSeq == null) return [...this.events];
-    return this.events.filter((e) => e.seq > sinceSeq);
+    const rows = sinceSeq == null ? [...this.events] : this.events.filter((event) => event.seq > sinceSeq);
+    if (this.liveQuota.size === 0) return rows;
+    for (const event of this.liveQuota.values()) if (sinceSeq == null || event.seq > sinceSeq) rows.push(event);
+    return rows.sort((left, right) => left.seq - right.seq);
   }
 
   /** Rows are restamped (a foreign sessionId wipes the renderer's buffer, a low seq reads as seen) and emitted (ONL-2124, ONL-2125). */
   restore(rows: readonly StudioEvent[]): void {
     this.restoring = true;
-    const folded = compactCompletedBlocks(rows);
+    const folded = compactCompletedBlocks(rows.filter((row) => !isQuotaEvent(row)));
     // Only a bare session whose rows came back as they were saved: anything else makes the leading rows
     // something other than the saved ones, and the save that follows has to rewrite (ONL-3441).
     this.stored = this.events.length === 0 && folded.length === rows.length ? rows.length : 0;
@@ -363,7 +371,7 @@ export class EventLog {
     for (const [blockId, block] of this.streamedBlocks) this.push({ type: `${block.kind}.end`, blockId, text: block.text });
   }
 
-  push(event: EventInput): StudioEvent {
+  push(event: EventInput, options?: { liveQuota: true }): StudioEvent {
     if (event.type === 'session.ended') this.turnDiskChanges?.cancel();
     if (event.type === 'turn.ended' || event.type === 'session.ended') this.settleStreamedBlocks();
     // A chunk whose block never opened would lose its whole message: the fold drops the rows the block is known by (ONL-3441).
@@ -405,7 +413,10 @@ export class EventLog {
       ts: Date.now(),
       raw: this.keepRaw ? event.raw : undefined,
     } as StudioEvent;
-    this.events.push(full);
+    if (options?.liveQuota) {
+      if (full.type === 'usage.account') this.liveQuota.clear();
+      this.liveQuota.set(full.type, full);
+    } else this.events.push(full);
     if (full.type === 'text.start' || full.type === 'thinking.start') {
       this.streamedBlocks.set(full.blockId, { kind: full.type === 'text.start' ? 'text' : 'thinking', firstDelta: this.events.length, text: '' });
     }
@@ -706,7 +717,7 @@ export class EventLog {
     if (!name) return;
     const input = completeStringFields(block.partialJson);
     const presented = this.presentTool(name, input);
-    if (!presented.target) return;
+    if (!presented.target && !presented.fileActivity) return;
     block.targeted = true;
     this.push({
       type: 'tool.update',
@@ -714,6 +725,7 @@ export class EventLog {
       input,
       title: presented.title,
       target: presented.target,
+      fileActivity: presented.fileActivity,
       fileChanges: this.fileChangesFor(block.toolCallId, name, input),
     });
   }
@@ -790,6 +802,7 @@ export class EventLog {
         input,
         title: refreshed.title,
         target: refreshed.target,
+        fileActivity: refreshed.fileActivity,
         fileChanges: gathering ? this.fileChangesFor(toolCallId, name, input) : toolFileChanges(name, input, this.cwd),
       });
       return false;
@@ -815,6 +828,7 @@ export class EventLog {
       agentId: opts.agentId,
       title: presented.title,
       target: presented.target,
+      fileActivity: presented.fileActivity,
       fileChanges: this.fileChangesFor(toolCallId, name, input),
       raw: opts.raw,
     });

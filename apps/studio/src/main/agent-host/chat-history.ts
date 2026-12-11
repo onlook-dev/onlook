@@ -1,6 +1,7 @@
 import type { StudioEvent } from '@studio/events';
 import { imageIdsInEvents } from '../images/store.js';
 import { defineDomain } from '../state/store.js';
+import { isQuotaEvent } from './rate-limits.js';
 import { harnessKey, type SessionHarness } from './sessions.js';
 
 export interface ArchivedChat {
@@ -43,7 +44,7 @@ function sanitise(value: unknown): ArchivedChat | undefined {
   return {
     sessionId: chat.sessionId,
     archivedAt: chat.archivedAt,
-    events: chat.events,
+    events: chat.events.filter((row) => !isQuotaEvent(row)),
   };
 }
 
@@ -89,7 +90,7 @@ export function archiveChat(
   const entry: ArchivedChat = {
     sessionId: chat.sessionId,
     archivedAt: new Date().toISOString(),
-    events: [...chat.events],
+    events: chat.events.filter((row) => !isQuotaEvent(row)),
   };
   domain.update((state) => {
     // Sanitised, never spread: an unguarded shape written back throws on every later read.

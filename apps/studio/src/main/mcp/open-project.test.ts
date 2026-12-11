@@ -1,5 +1,33 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, describe, expect, test } from 'bun:test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
+import { canonicalPath } from '../lib/canonical-path.js';
+import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
 import { hidePanelsIn, openProject, type OpenProjectPorts } from './open-project.js';
+import { filesLine } from './where.js';
+
+const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];
+
+function seedCopyOfCheckout(name: string): { checkout: string; copy: string } {
+  process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: `${name}-root` });
+  process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: `${name}-state` });
+  resetWorkspaceCache();
+  const checkout = makeDirWithFiles({ name: `${name}-checkout` });
+  const copy = join(workspaceRoot(), 'github.com-a-site', 'site-a1');
+  mkdirSync(copy, { recursive: true });
+  const record = { workspaceName: 'site', baseBranch: 'main', sourceRepoName: 'site', sourcePath: checkout, sourceRepoRoot: checkout, repoIdentity: 'github.com/a/site', copiedEnvFiles: [] };
+  rememberProject({ ...record, workspacePath: checkout, branchName: 'main', placement: 'in-place' });
+  rememberProject({ ...record, workspacePath: copy, workspaceName: 'site-a1', branchName: 'onlook/site', origin: 'imported' });
+  return { checkout, copy };
+}
+
+afterAll(() => {
+  restoreWorkspaceRoot();
+  if (enteringStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
+  else process.env['STUDIO_STATE_ROOT'] = enteringStateRoot;
+  cleanupTempFixtures();
+});
 
 const PROJECT = '/srv/work/site';
 
@@ -22,6 +50,7 @@ function ports(hidden: boolean, held: string | null = null): { ports: OpenProjec
         steps.push('page');
         return Promise.resolve('');
       },
+      filesLine: () => undefined,
     },
   };
 }
@@ -53,5 +82,14 @@ describe('open_project with hide_panels (ONL-3492)', () => {
 
   test('with no window, the order reports it reached nothing', async () => {
     expect(await hidePanelsIn(undefined, PROJECT)).toBe(false);
+  });
+});
+
+describe("open_project's reply says where the Project's files are", () => {
+  test("names Onlook's copy and the folder it came from to an agent on this Mac, and not through the relay", async () => {
+    const { checkout, copy } = seedCopyOfCheckout('open-project-files');
+    const reply = (via: 'local' | 'cloud') => openProject(copy, { ...ports(false).ports, resolveProject: () => copy, filesLine: (cwd) => filesLine(cwd, via, () => false) });
+    expect((await reply('local')).text).toContain(`Its files are in ${canonicalPath(copy)}: Onlook's copy of ${canonicalPath(checkout)}, on branch onlook/site.`);
+    expect((await reply('cloud')).text).not.toContain(canonicalPath(checkout));
   });
 });
