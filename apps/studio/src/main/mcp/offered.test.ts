@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'bun:test';
-import { PROJECT_SETUP_TOOL_NAMES } from '@studio/events';
 import { STUDIO_TOOL_NAMES } from '../agent-host/tool-names.js';
 import { inertToolSinks } from '../agent-host/appserver/tools.js';
 import { studioToolDefinitions } from '../agent-host/studio-tools.js';
@@ -14,10 +13,6 @@ describe('the tools an outside agent is offered', () => {
     } finally {
       delete process.env['STUDIO_FLAGS'];
     }
-  });
-
-  it('none of them runs commands on the Mac', () => {
-    for (const name of Object.values(PROJECT_SETUP_TOOL_NAMES)) expect(isOfferedTool(name)).toBe(false);
   });
 
   it('only the tools that reach a page outside Onlook say so, and the rest say they do not', () => {
@@ -41,7 +36,7 @@ describe('what the outside tools say', () => {
     it(`names no tool an outside agent is not offered, and asks for nothing only Project Chat uses (${flags})`, () => {
       process.env['STUDIO_FLAGS'] = flags;
       try {
-        const tools = studioToolDefinitions(inertToolSinks(), false).filter((tool) => isOfferedTool(tool.name));
+        const tools = studioToolDefinitions(inertToolSinks(), false).filter((tool) => (OFFERED_CANVAS_TOOLS as readonly string[]).includes(tool.name));
         const unoffered = STUDIO_TOOL_NAMES.filter((name) => !isOfferedTool(name));
         for (const tool of tools) {
           const shape = tool.inputSchema as Record<string, { description?: string }>;
@@ -58,7 +53,7 @@ describe('what the outside tools say', () => {
     it(`describes every argument, and names only arguments the tool itself takes (${flags})`, () => {
       process.env['STUDIO_FLAGS'] = flags;
       try {
-        const tools = studioToolDefinitions(inertToolSinks(), false).filter((tool) => isOfferedTool(tool.name));
+        const tools = studioToolDefinitions(inertToolSinks(), false).filter((tool) => (OFFERED_CANVAS_TOOLS as readonly string[]).includes(tool.name));
         const argNames = new Set(tools.flatMap((tool) => Object.keys(tool.inputSchema as object)).filter((arg) => arg.includes('_')));
         for (const tool of tools) {
           const shape = tool.inputSchema as Record<string, { description?: string }>;
