@@ -1,6 +1,7 @@
 import { MAX_PROJECT_TABS } from '@studio/events';
 import { macFor, type ClientKind, type Via } from './clients.js';
 import { PAGE_FILE_TYPES } from './files.js';
+import { offersRunTools } from './run-tools.js';
 
 const primer = (mac: string) => `Onlook is a desktop app on ${mac}. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
 
@@ -31,8 +32,23 @@ const DETAILS = `More on how Onlook works:
 - list_project_files, read_project_file, write_project_file, edit_project_file and delete_project_file work in blank Projects Onlook still serves as a plain page, for when your own file tools can't reach the folder. They take names of ASCII letters, digits, - and _ (none starting with a dot or -, and no dot in a folder's name), and files of the types a static page is made of (${PAGE_FILE_TYPES.join(', ')}), never a tool's config, package.json or an agent's instruction file. delete_project_file deletes one such file; none of them renames or runs anything.
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
 - emote floats a short burst of emoji up the person's canvas, marked with your name: a reaction to your own work, now and then, the way someone reacts on a video call.
-- Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.
-- Project setup, Artifacts and renaming a Project are not offered to outside agents.`;
+- Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.`;
+
+const NOT_OFFERED = '- Project setup, Artifacts and renaming a Project are not offered to outside agents.';
+
+const COPIES = (projectsFolder: string) =>
+  `- Onlook's projects folder is ${projectsFolder}. It holds the Projects Onlook made: blank ones, and copies of a person's repository, each a linked git worktree with a branch of its own (a folder that is not a repository is copied as files). ` +
+  "A copy's files are in its own folder, never in the folder it was copied from: list_projects gives each Project's kind and, for a copy, the folder it was copied from (copyOf). A Project of kind worktree is a git worktree outside that folder, and worktreeOf names its repository. A folder opened with open_folder is shown where it is and never copied.";
+
+const COPY_PERMISSION =
+  "- A copy is outside the folder you started in, so when you write there with your own tools your client may ask the person for permission. That is expected: tell them so, and that the copy is where Onlook shows the work.";
+
+const RUN_DETAILS =
+  "- In a Project in Onlook's projects folder, Onlook can run the app as its own Start does. get_project_setup reads its saved setup, the install and server commands kept outside the repository; save_project_setup saves a new one; run_project_setup starts, stops or restarts it as Onlook's own processes, which outlive your session and stop when the Project's last tab closes. " +
+  "The person's Start and Stop drive the same setup, and a server they stopped stays stopped until they press Start. server_running tells Onlook about a server you started yourself, so it tracks it and retires its starter page.\n" +
+  "- Changing how a Project installs or runs, such as a different command or package or a flag such as --ignore-scripts, is the person's call: ask them in your chat before you save it.\n" +
+  '- A folder shown in place has no setup: run its server yourself, tell Onlook its port with server_running, and show it with create_frame.\n' +
+  '- Artifacts and renaming a Project are not offered to outside agents.';
 
 const WHERE_YOU_ARE: Record<ClientKind, string> = {
   'claude-code':
@@ -50,15 +66,21 @@ const WHERE_YOU_ARE: Record<ClientKind, string> = {
   other: 'Your client was not recognised: before you choose between your own file tools and Onlook\'s, check which folders you can write to.',
 };
 
+const ON_THIS_MAC =
+  "Onlook keeps the Projects it makes in its projects folder: blank ones, and copies of a repository, each a git worktree on a branch of its own. A copy's files are in its own folder, not in the folder it came from; open_folder, open_project and list_projects say which folder each Project's files are in. " +
+  "In a Project in Onlook's projects folder, Onlook can also run the app for you, as its Start does: get_project_setup, save_project_setup and run_project_setup, and server_running for a server you started.";
+
 const RELAYED_WHERE = "You may not run on the person's Mac, so your own tools may not reach its files or its localhost. Onlook Cloud's instructions for this connection say which.";
 
 export function primerFor(kind: ClientKind): string {
-  return `${primer(macFor('local'))}\n\nWhere you are:\n${WHERE_YOU_ARE[kind]}`;
+  const where = offersRunTools(kind, 'local') ? `${WHERE_YOU_ARE[kind]}\n${ON_THIS_MAC}` : WHERE_YOU_ARE[kind];
+  return `${primer(macFor('local'))}\n\nWhere you are:\n${where}`;
 }
 
-export function guideText(kind: ClientKind, via: Via = 'local'): string {
-  const opening = via === 'cloud' ? `${primer(macFor('cloud'))}\n\nWhere you are:\n${RELAYED_WHERE}` : primerFor(kind);
-  return `${opening}\n\n${DETAILS}`;
+export function guideText(kind: ClientKind, via: Via, projectsFolder: string): string {
+  if (via === 'cloud') return `${primer(macFor('cloud'))}\n\nWhere you are:\n${RELAYED_WHERE}\n\n${DETAILS}\n${NOT_OFFERED}`;
+  const tail = offersRunTools(kind, via) ? `${COPY_PERMISSION}\n${RUN_DETAILS}` : NOT_OFFERED;
+  return `${primerFor(kind)}\n\n${DETAILS}\n${COPIES(projectsFolder)}\n${tail}`;
 }
 
 const ONLOOK_FILE_TOOLS_REACH = "Onlook's file tools reach this folder from here.";

@@ -20,6 +20,8 @@ export interface OpenFolderPorts {
   servePlainFolder(cwd: string): Promise<Served | undefined>;
   servesPlainFolder(cwd: string): boolean;
   isStarterServed(cwd: string): boolean;
+  /** The other Projects of the same repository, for an agent on this Mac. */
+  elsewhere(cwd: string): string | undefined;
 }
 
 export interface OpenFolderReply {
@@ -32,7 +34,7 @@ const LIST_REFUSALS = {
   newer: "Onlook changed nothing: its list of folders shown in place was saved by a newer version of Onlook, which this one can't add to. Tell the person to update Onlook.",
 } as const;
 
-export async function openFolder(asked: string, ports: OpenFolderPorts, options: { hidePanels?: boolean } = {}): Promise<OpenFolderReply> {
+export async function openFolder(asked: string, ports: OpenFolderPorts, options: { hidePanels?: boolean; runTools?: boolean } = {}): Promise<OpenFolderReply> {
   const refuse = (text: string): OpenFolderReply => ({ text, isError: true });
   let cwd = ports.resolveProject(asked);
   if (!ports.hasWindow()) return refuse('Onlook has no window.');
@@ -64,9 +66,11 @@ export async function openFolder(asked: string, ports: OpenFolderPorts, options:
   if (options.hidePanels === true && (await ports.hidePanels(cwd))) lines.push(PANELS_HIDDEN);
   if (isInPlaceWorkspace(record)) {
     const served = await ports.servePlainFolder(cwd);
-    lines.push(...servingWords({ kind: 'in-place', isPlain: ports.servesPlainFolder(cwd), chat: flagOn('in-place-chat'), ...(served === undefined ? {} : { served }) }));
+    lines.push(...servingWords({ kind: 'in-place', isPlain: ports.servesPlainFolder(cwd), chat: flagOn('in-place-chat'), runTools: options.runTools === true, ...(served === undefined ? {} : { served }) }));
   } else {
-    lines.push(...servingWords({ kind: 'onlook', isStarter: ports.isStarterServed(cwd) }));
+    lines.push(...servingWords({ kind: 'onlook', isStarter: ports.isStarterServed(cwd), runTools: options.runTools === true }));
   }
+  const elsewhere = ports.elsewhere(cwd);
+  if (elsewhere !== undefined) lines.push(elsewhere);
   return { text: lines.join('\n'), isError: false };
 }
