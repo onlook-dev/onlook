@@ -133,6 +133,7 @@ export function createSessionProjection(): SessionProjection {
     streamingIndices.add(items.length);
   };
   let openToolGroup: number | null = null;
+  let activeToolTurn: { id: string; groups: number[] } | undefined;
   /** Keyed per stream: sub-agent blocks interleave with the root's, and one shared index left two parallel `Task` thoughts settling each other. */
   const openThinking = new Map<string, number>();
   const streamKey = (parentToolUseId?: string): string => parentToolUseId ?? 'root';
@@ -233,6 +234,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.ended':
+        activeToolTurn = undefined;
         if (e.reason === 'interrupted') state.interrupted = !dismissedSinceUser;
         else if (e.reason === 'error') state.interrupted = false;
         else state.interrupted ??= false;
@@ -242,6 +244,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.boundary':
+        activeToolTurn = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         appendItem({ kind: 'boundary', id: e.eventId, message: e.message });
@@ -280,6 +283,9 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'turn.started':
+        if (activeToolTurn?.id !== e.turnId) {
+          activeToolTurn = { id: e.turnId, groups: [] };
+        }
         state.interrupted = false;
         dismissedSinceUser = false;
         state.error = undefined;
@@ -452,6 +458,7 @@ export function createSessionProjection(): SessionProjection {
         if (openToolGroup == null) {
           settleThinking(e.parentToolUseId);
           openToolGroup = items.length;
+          activeToolTurn?.groups.push(openToolGroup);
           appendItem({ kind: 'tools', id: e.eventId, calls: [view] });
         } else {
           const g = items[openToolGroup];
@@ -524,6 +531,16 @@ export function createSessionProjection(): SessionProjection {
       }
 
       case 'turn.ended': {
+        if (activeToolTurn?.id === e.turnId) {
+          if (e.isError !== true && (e.stopReason === 'completed' || e.stopReason === 'success' || e.stopReason === 'end_turn')) {
+            for (const index of activeToolTurn.groups) {
+              const group = items[index];
+              if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true }, false);
+              if (openToolGroup === index) closeToolGroup();
+            }
+          }
+          activeToolTurn = undefined;
+        }
         state.interrupted = (e.stopReason === 'interrupted' || e.stopReason === 'aborted') && !dismissedSinceUser;
         // No cumulative cost is projected: the SDK's `total_cost_usd` restarts on a resumed session.
         state.isStreaming = false;
