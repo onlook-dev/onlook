@@ -18,6 +18,10 @@ const FILE_NAME = /^[a-z0-9_][a-z0-9_-]*(\.[a-z0-9_-]+)*$/;
 
 type Checked = { ok: true; relative: string } | { ok: false; reason: string };
 
+export type FileReach = { kind: 'page' } | { kind: 'project'; keepsOnlookServer: boolean };
+
+export const PAGE_FILES: FileReach = { kind: 'page' };
+
 const NAME_RULE =
   "Onlook's file tools take names of ASCII letters, digits, - and _ that don't start with -, with dots only in a file's name and only between its parts, " +
   `and files of these types: ${PAGE_FILE_TYPES.join(', ')}.`;
@@ -38,7 +42,28 @@ function fileRefusal(name: string): string | undefined {
   return undefined;
 }
 
-function checkParts(parts: readonly string[], file: boolean): string | undefined {
+const GIT_REPOSITORY_NAMES = new Set(['.git', 'git~1']);
+
+function namesGitRepository(name: string): boolean {
+  return GIT_REPOSITORY_NAMES.has(name.toLowerCase().split(':')[0]!.replace(/[. ]+$/, ''));
+}
+
+function projectPartRefusal(part: string): string | undefined {
+  if (part === '..') return 'It leads out of the Project.';
+  if (part.includes('\0')) return `${JSON.stringify(part)} is not a name a file can have.`;
+  if (namesGitRepository(part)) return "It is in the Project's git repository, which Onlook's file tools don't reach.";
+  return undefined;
+}
+
+function checkParts(parts: readonly string[], file: boolean, reach: FileReach): string | undefined {
+  if (reach.kind === 'project') {
+    if (file && parts.length === 0) return 'It names no file.';
+    for (const part of parts) {
+      const refused = projectPartRefusal(part);
+      if (refused !== undefined) return refused;
+    }
+    return undefined;
+  }
   if (parts.length > DEPTH_LIMIT) return `It is more than ${String(DEPTH_LIMIT)} folders deep.`;
   const folders = file ? parts.slice(0, -1) : parts;
   for (const folder of folders) {
@@ -53,12 +78,18 @@ function checkParts(parts: readonly string[], file: boolean): string | undefined
 const partsOf = (path: string): string[] => path.split(/[\\/]/).filter((part) => part !== '' && part !== '.');
 const namesFolder = (asked: string): boolean => /[\\/]$/.test(asked);
 
-function checkRelative(asked: string, file: boolean): Checked {
+function keepsOnlookServer(relativePath: string, reach: FileReach): boolean {
+  return reach.kind === 'project' && reach.keepsOnlookServer && relativePath.toLowerCase() === STARTER_SERVER_FILE;
+}
+
+function checkRelative(asked: string, file: boolean, reach: FileReach = PAGE_FILES): Checked {
   if (file && namesFolder(asked)) return { ok: false, reason: `${asked} names a folder, not a file.` };
   const parts = partsOf(asked);
-  const refused = checkParts(parts, file);
-  if (refused !== undefined) return { ok: false, reason: `Onlook refused ${JSON.stringify(asked)}. ${refused} ${NAME_RULE}` };
-  return { ok: true, relative: parts.join('/') };
+  const refused = checkParts(parts, file, reach);
+  if (refused !== undefined) return { ok: false, reason: `Onlook refused ${JSON.stringify(asked)}. ${refused}${reach.kind === 'page' ? ` ${NAME_RULE}` : ''}` };
+  const relativePath = parts.join('/');
+  if (keepsOnlookServer(relativePath, reach)) return { ok: false, reason: `${STARTER_SERVER_FILE} is the server Onlook serves this Project with; leave it as it is.` };
+  return { ok: true, relative: relativePath };
 }
 
 export function checkFirstPage(files: Readonly<Record<string, string>>, mac = macFor('local')): { ok: true; files: Record<string, string> } | { ok: false; reason: string } {
@@ -85,7 +116,7 @@ export function checkFirstPage(files: Readonly<Record<string, string>>, mac = ma
   return { ok: true, files: checkedFiles };
 }
 
-type ProjectPath = { ok: true; path: string; relative: string } | { ok: false; reason: string };
+type ProjectPath = { ok: true; path: string; relative: string; resolved: string } | { ok: false; reason: string };
 
 function inside(outer: string, inner: string): boolean {
   return inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
@@ -101,8 +132,28 @@ function deepestExisting(path: string): string {
   return current;
 }
 
-function projectFilePath(project: string, asked: string, file: boolean): ProjectPath {
-  const root = realpathSync.native(project);
+function projectRoot(project: string): string | undefined {
+  try {
+    return realpathSync.native(project);
+  } catch {
+    return undefined;
+  }
+}
+
+function folderOnTheWayRefusal(root: string, target: string, asked: string): string | undefined {
+  for (let folder = dirname(target); folder !== root && inside(root, folder); folder = dirname(folder)) {
+    const found = lstatSync(folder, { throwIfNoEntry: false });
+    if (found === undefined) continue;
+    const followed = statSync(folder, { throwIfNoEntry: false });
+    if (followed === undefined) return `${asked} leads through a link to a folder that doesn't exist.`;
+    if (!followed.isDirectory()) return `${asked} goes through ${relative(root, folder)}, which is a file, not a folder.`;
+  }
+  return undefined;
+}
+
+function projectFilePath(project: string, asked: string, file: boolean, reach: FileReach): ProjectPath {
+  const root = projectRoot(project);
+  if (root === undefined) return { ok: false, reason: `The Project's folder ${project} is gone.` };
   let wanted = asked;
   if (isAbsolute(asked)) {
     const absolute = resolve(asked);
@@ -110,9 +161,11 @@ function projectFilePath(project: string, asked: string, file: boolean): Project
     if (base === undefined) return { ok: false, reason: `${asked} is outside the Project at ${root}; Onlook's file tools reach only the Project's own files.` };
     wanted = relative(base, absolute);
   }
-  const checked = checkRelative(wanted, file);
+  const checked = checkRelative(wanted, file, reach);
   if (!checked.ok) return checked;
   const target = join(root, ...checked.relative.split('/'));
+  const onTheWay = folderOnTheWayRefusal(root, target, asked);
+  if (onTheWay !== undefined) return { ok: false, reason: onTheWay };
   const existing = deepestExisting(target);
   let real: string;
   try {
@@ -121,9 +174,10 @@ function projectFilePath(project: string, asked: string, file: boolean): Project
     return { ok: false, reason: `Onlook could not resolve ${asked}.` };
   }
   if (!inside(root, real)) return { ok: false, reason: `${asked} leads through a link out of the Project.` };
-  const onDisk = checkParts(partsOf(join(relative(root, real), relative(existing, target))), file);
+  const onDiskParts = partsOf(join(relative(root, real), relative(existing, target)));
+  const onDisk = checkParts(onDiskParts, file, reach) ?? (keepsOnlookServer(onDiskParts.join('/'), reach) ? `${STARTER_SERVER_FILE} is the server Onlook serves this Project with.` : undefined);
   if (onDisk !== undefined) return { ok: false, reason: `${asked} leads through a link to a name Onlook's file tools leave alone. ${onDisk}` };
-  return { ok: true, path: target, relative: checked.relative === '' ? '.' : checked.relative };
+  return { ok: true, path: target, relative: checked.relative === '' ? '.' : checked.relative, resolved: existing === target ? real : target };
 }
 
 export interface FileReply {
@@ -135,8 +189,15 @@ function isBinary(buffer: Buffer): boolean {
   return buffer.subarray(0, 8_192).includes(0);
 }
 
-export function listFiles(project: string, asked: string, depth: number): FileReply {
-  const start = projectFilePath(project, asked, false);
+function listedEntry(name: string, rel: string, reach: FileReach): boolean {
+  if (reach.kind === 'page') return nameRefusal(name, 'file') === undefined && rel !== STARTER_SERVER_FILE;
+  return !namesGitRepository(name) && !keepsOnlookServer(rel.split(sep).join('/'), reach);
+}
+
+const opensFolder = (name: string, reach: FileReach): boolean => reach.kind === 'page' || name.toLowerCase() !== 'node_modules';
+
+export function listFiles(project: string, asked: string, depth: number, reach: FileReach = PAGE_FILES): FileReply {
+  const start = projectFilePath(project, asked, false, reach);
   if (!start.ok) return { ok: false, text: start.reason };
   if (!existsSync(start.path) || !statSync(start.path).isDirectory()) return { ok: false, text: `${asked} is not a folder in the Project.` };
   const root = realpathSync.native(project);
@@ -151,11 +212,11 @@ export function listFiles(project: string, asked: string, depth: number): FileRe
       }
       const full = join(dir, entry.name);
       const rel = relative(root, full);
-      if (nameRefusal(entry.name, 'file') !== undefined || rel === STARTER_SERVER_FILE) continue;
+      if (!listedEntry(entry.name, rel, reach)) continue;
       if (entry.isSymbolicLink()) lines.push(`${rel} -> link`);
       else if (entry.isDirectory()) {
         lines.push(`${rel}/`);
-        if (level < depth) walk(full, level + 1);
+        if (level < depth && opensFolder(entry.name, reach)) walk(full, level + 1);
       } else if (entry.isFile()) lines.push(`${rel}  ${String(lstatSync(full).size)} B`);
     }
   };
@@ -164,8 +225,8 @@ export function listFiles(project: string, asked: string, depth: number): FileRe
   return { ok: true, text: [...lines, ...(truncated ? [`(stopped at ${String(LIST_LIMIT)} entries; list a subfolder to see more)`] : [])].join('\n') };
 }
 
-export function readFile(project: string, asked: string, offset?: number, limit?: number): FileReply {
-  const target = projectFilePath(project, asked, true);
+export function readFile(project: string, asked: string, offset?: number, limit?: number, reach: FileReach = PAGE_FILES): FileReply {
+  const target = projectFilePath(project, asked, true, reach);
   if (!target.ok) return { ok: false, text: target.reason };
   if (!existsSync(target.path) || !statSync(target.path).isFile()) return { ok: false, text: `${asked} is not a file in the Project.` };
   const size = statSync(target.path).size;
@@ -180,35 +241,41 @@ export function readFile(project: string, asked: string, offset?: number, limit?
   return { ok: true, text: `${target.relative}, lines ${String(first)}-${String(first + shown.length - 1)} of ${String(lines.length)}\n${body}` };
 }
 
-export function writeFile(project: string, asked: string, content: string): FileReply {
-  const target = projectFilePath(project, asked, true);
+function keptMode(path: string): { mode?: number } {
+  const found = statSync(path, { throwIfNoEntry: false });
+  return found?.isFile() === true ? { mode: found.mode & 0o777 } : {};
+}
+
+export function writeFile(project: string, asked: string, content: string, reach: FileReach = PAGE_FILES): FileReply {
+  const target = projectFilePath(project, asked, true, reach);
   if (!target.ok) return { ok: false, text: target.reason };
   const bytes = Buffer.byteLength(content, 'utf8');
   if (bytes > FILE_LIMIT_BYTES) return { ok: false, text: `The content is ${String(bytes)} bytes; Onlook writes files up to ${String(FILE_LIMIT_BYTES)}.` };
   if (existsSync(target.path) && statSync(target.path).isDirectory()) return { ok: false, text: `${asked} is a folder.` };
-  writeAtomicFile(target.path, content);
+  if (reach.kind === 'project') writeAtomicFile(target.resolved, content, keptMode(target.resolved));
+  else writeAtomicFile(target.path, content);
   return { ok: true, text: `Wrote ${target.relative} (${String(bytes)} bytes).` };
 }
 
-export function editFile(project: string, asked: string, oldText: string, newText: string, replaceAll: boolean): FileReply {
+export function editFile(project: string, asked: string, oldText: string, newText: string, replaceAll: boolean, reach: FileReach = PAGE_FILES): FileReply {
   if (oldText === '') return { ok: false, text: 'old_text is empty; to write a whole file, use write_project_file.' };
-  const read = readFile(project, asked, 1, 1);
+  const read = readFile(project, asked, 1, 1, reach);
   if (!read.ok) return read;
-  const target = projectFilePath(project, asked, true);
+  const target = projectFilePath(project, asked, true, reach);
   if (!target.ok) return { ok: false, text: target.reason };
   const current = readFileSync(target.path, 'utf8');
   const count = current.split(oldText).length - 1;
   if (count === 0) return { ok: false, text: `old_text does not appear in ${target.relative}. Read the file and copy the text exactly, whitespace included.` };
   if (count > 1 && !replaceAll) return { ok: false, text: `old_text appears ${String(count)} times in ${target.relative}. Give more of the text around it so it matches once, or pass replace_all.` };
   const next = replaceAll ? current.split(oldText).join(newText) : current.replace(oldText, () => newText);
-  const written = writeFile(project, asked, next);
+  const written = writeFile(project, asked, next, reach);
   if (!written.ok) return written;
   const replaced = replaceAll ? count : 1;
   return { ok: true, text: `Edited ${target.relative}: ${String(replaced)} replacement${replaced === 1 ? '' : 's'}.` };
 }
 
-export function deleteFile(project: string, asked: string): FileReply {
-  const target = projectFilePath(project, asked, true);
+export function deleteFile(project: string, asked: string, reach: FileReach = PAGE_FILES): FileReply {
+  const target = projectFilePath(project, asked, true, reach);
   if (!target.ok) return { ok: false, text: target.reason };
   const found = lstatSync(target.path, { throwIfNoEntry: false });
   if (found?.isFile() !== true) return { ok: false, text: `${asked} is not a file in the Project.` };

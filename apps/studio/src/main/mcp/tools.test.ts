@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
@@ -143,11 +143,9 @@ describe('what a relayed agent is told about where it runs (ONL-3607)', () => {
 
   it('a file tool refused in a Project assumes nothing about what its own tools reach', async () => {
     const project = unservedBlankProject();
-    const args = { project, path: 'index.html', content: 'x' };
-    const relayed = await said('cloud', 'write_project_file', args);
+    const relayed = await said('cloud', 'write_project_file', { project, path: 'index.html', content: 'x' });
     expect(relayed).toContain('If your own tools reach');
     expect(relayed).not.toContain('this Mac');
-    expect(await said('local', 'write_project_file', args)).toContain("can't reach this Mac");
   });
 });
 
@@ -213,5 +211,27 @@ describe("a person's checkout and Onlook's Projects of it", () => {
     const relayed = await rows('cloud');
     expect(row(copy, relayed)?.kind).toBe('copy');
     expect(relayed.filter((candidate) => candidate.copyOf !== undefined || candidate.worktreeOf !== undefined)).toEqual([]);
+  });
+
+  it("reaches the files of every Project it holds for an agent on this Mac, and none of them for a relayed agent", async () => {
+    seed();
+    type Row = { project: string; fileTools: boolean };
+    const reached = async (via: Via): Promise<boolean[]> => {
+      const rows = (JSON.parse((await call('claude-code', via, 'list_projects')).text) as { projects: Row[] }[]).flatMap((workspace) => workspace.projects);
+      return [checkout, copy, outside].map((path) => rows.find((candidate) => canonicalPath(candidate.project) === canonicalPath(path))?.fileTools ?? false);
+    };
+    expect({ local: await reached('local'), cloud: await reached('cloud') }).toEqual({ local: [true, true, true], cloud: [false, false, false] });
+    for (const project of [checkout, copy, outside]) {
+      expect(await call('claude-code', 'local', 'write_project_file', { project, path: 'src/app/page.tsx', content: 'export default 1;' })).toMatchObject({ isError: false });
+      expect(await call('claude-code', 'local', 'edit_project_file', { project, path: 'src/app/page.tsx', old_text: '1', new_text: '2' })).toMatchObject({ isError: false });
+      expect(readFileSync(join(project, 'src', 'app', 'page.tsx'), 'utf8')).toBe('export default 2;');
+      writeFileSync(join(project, 'index.html'), '<h1>hi</h1>');
+      const relayed = await call('claude-code', 'cloud', 'read_project_file', { project, path: 'index.html' });
+      expect(relayed).toMatchObject({ isError: true, text: expect.stringContaining("Onlook's file tools don't reach") });
+    }
+    writeFileSync(join(copy, '.git'), 'gitdir: /repo/.git/worktrees/site-a1');
+    expect(await call('claude-code', 'local', 'read_project_file', { project: copy, path: '.git' })).toMatchObject({ isError: true, text: expect.stringContaining('git repository') });
+    expect(await call('claude-code', 'local', 'write_project_file', { project: copy, path: '.git', content: 'gitdir: /planted' })).toMatchObject({ isError: true });
+    expect(readFileSync(join(copy, '.git'), 'utf8')).toBe('gitdir: /repo/.git/worktrees/site-a1');
   });
 });

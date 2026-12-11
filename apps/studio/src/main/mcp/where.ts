@@ -5,7 +5,6 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { isContainedIn } from '../server/owner.js';
 import { knownProject, listWorkspaces, workspaceHeldOrigin, workspaceProcessRoot } from '../workspace/store.js';
 import type { ClientKind, Via } from './clients.js';
-import { fileToolsReach } from './inside.js';
 
 export type ProjectKind = 'in-place' | 'copy' | 'worktree' | 'made-in-onlook';
 
@@ -67,7 +66,7 @@ const CODE_TAB_LIBRARY = "The Claude desktop app's Code tab can't open a folder 
 
 export function othersParagraph(folder: string, others: readonly ProjectPlace[], kind?: ClientKind): string | undefined {
   if (others.length === 0) return undefined;
-  const library = kind === 'claude-code' && others.some((place) => insideLibrary(place.project)) ? ` ${CODE_TAB_LIBRARY}` : '';
+  const library = kind === 'claude-code' && others.some((place) => insideLibrary(place.project)) ? ` ${CODE_TAB_LIBRARY} Onlook's file tools reach those Projects from the Code tab too.` : '';
   return [
     'Onlook also holds this repository as other Projects, each with its files in a folder of its own:',
     ...others.map(describe),
@@ -95,6 +94,6 @@ export function filesLine(cwd: string, via: Via, isOpen: (path: string) => boole
         : place.kind === 'in-place'
           ? `Its files are in ${place.project}, shown in place.`
           : `Its files are in ${place.project}, a folder Onlook made in its projects folder.`;
-  const library = kind === 'claude-code' && insideLibrary(place.project) ? ` ${CODE_TAB_LIBRARY}${fileToolsReach(place.project) ? " Onlook's file tools also reach this Project, from any client." : ''}` : '';
+  const library = kind === 'claude-code' && insideLibrary(place.project) ? ` ${CODE_TAB_LIBRARY} Onlook's file tools reach this Project from the Code tab too.` : '';
   return `${where} If you started in another folder, you can work in ${place.project} by its full path, or the person can start you again in it. Tell them the path first, since the prompt asking them to allow access may not show it.${library}`;
 }

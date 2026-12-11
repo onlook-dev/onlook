@@ -23,17 +23,22 @@ How to work, because the person is watching:
 - Drive Onlook through these tools, never screen control (clicks on its window): that takes over the person's screen. When no tool does what is asked, say so in one line.
 - Leave the person's own Frames and pages as they were unless they asked you to change them.`;
 
-const DETAILS = `More on how Onlook works:
+const details = (fileToolsLine: string) => `More on how Onlook works:
 - Each open Project has a tab, at most ${String(MAX_PROJECT_TABS)} at once. A canvas tool opens its Project's tab when it isn't open, and says so in its reply. At the limit it refuses and lists the open tabs; close_tabs closes tabs, leaving the Project, its folder and its canvas as they were, and open_project opens one again.
 - close_tabs leaves a tab open when closing it would lose something the person can see, such as code they have not saved or a running Onlook Agent turn, and says which.
 - Onlook's own agent, the Onlook Agent, works in some of these Projects through Project Chat. Your calls and its calls land on the same canvas.
 - A canvas has pages. list_pages lists them; list_frames lists the objects on every page, or on one page given its page_id, and says where each sits. Frames are placed in canvas coordinates: x grows right and y grows down.
 - create_image puts a picture on the canvas from a file inside the Project's folder.
 - Onlook serves a Project it made blank with its own server, which needs the folder's server.mjs as Onlook wrote it; leave that file as it is. In such a Project with no Frame, open_project starts the server if it stopped and puts a Frame on the page.
-- list_project_files, read_project_file, write_project_file, edit_project_file and delete_project_file work in blank Projects Onlook still serves as a plain page, for when your own file tools can't reach the folder. They take names of ASCII letters, digits, - and _ (none starting with a dot or -, and no dot in a folder's name), and files of the types a static page is made of (${PAGE_FILE_TYPES.join(', ')}), never a tool's config, package.json or an agent's instruction file. delete_project_file deletes one such file; none of them renames or runs anything.
+${fileToolsLine}
 - undo_canvas and redo_canvas step through canvas changes, the person's and yours alike.
 - emote floats a short burst of emoji up the person's canvas, marked with your name: a reaction to your own work, now and then, the way someone reacts on a video call.
 - Onlook changes nothing in a folder you opened on its own. If the person asks Onlook for a copy of it (Duplicate or New Project), Onlook makes a branch and a linked worktree in that repository for the copy.`;
+
+const PAGE_FILE_TOOLS_LINE = `- list_project_files, read_project_file, write_project_file, edit_project_file and delete_project_file work in blank Projects Onlook still serves as a plain page, for when your own file tools can't reach the folder. They take names of ASCII letters, digits, - and _ (none starting with a dot or -, and no dot in a folder's name), and files of the types a static page is made of (${PAGE_FILE_TYPES.join(', ')}), never a tool's config, package.json or an agent's instruction file. delete_project_file deletes one such file; none of them renames or runs anything.`;
+
+const PROJECT_FILE_TOOLS_LINE =
+  "- list_project_files, read_project_file, write_project_file, edit_project_file and delete_project_file reach the files of any Project Onlook holds, except its git repository and, in a blank Project, Onlook's server.mjs. Use them when your own file tools can't reach the Project's folder, such as in the Claude desktop app's Code tab with no folder picked, or with a Project inside ~/Library, which the Code tab can't open. delete_project_file deletes one file, and none of them renames or runs anything.";
 
 const NOT_OFFERED = '- Project setup, Artifacts and renaming a Project are not offered to outside agents.';
 
@@ -53,8 +58,8 @@ const RUN_DETAILS =
 
 const WHERE_YOU_ARE: Record<ClientKind, string> = {
   'claude-code':
-    "You are Claude Code, in a terminal, an editor or the Claude desktop app's Code tab, started in one folder. You reach folders outside it, such as a new Project in Onlook's projects folder, by absolute path. Before you work in one, tell the person its full path. " +
-    "A terminal or editor may ask them before each write there, and the Code tab asks them to pick the folder in a picker that doesn't say which. The Code tab can't open a folder inside ~/Library, but a terminal or editor can.",
+    "You are Claude Code, in a terminal, an editor or the Claude desktop app's Code tab, started in one folder or none. You reach folders outside it by absolute path. Before you work in one, tell the person its full path. A terminal or editor may ask them before each write there. " +
+    "The Code tab asks them to pick the folder in a picker that doesn't say which, and can't open one inside ~/Library. For a Project Onlook already holds, Onlook's file tools reach its files, so use them when you have no folder, or in the Code tab for a Project inside ~/Library.",
   codex:
     "You are Codex. If your working directory is under ~/Documents/Codex/, you are in the ChatGPT app: that folder belongs to this chat, every write to another folder asks the person, and your question tool shows them options to tap, so use it whenever you offer directions. " +
     'Otherwise you are the Codex CLI, whose sandbox writes only inside the folder it started in unless the person approves.',
@@ -62,9 +67,11 @@ const WHERE_YOU_ARE: Record<ClientKind, string> = {
     "You are Antigravity, as the agy CLI started in one folder or the desktop app, where reading a file outside the conversation's folder asks the person; or the Gemini CLI, started in one folder. " +
     "Antigravity asks the person before each Onlook call unless they allowed Onlook's tools in its settings. If the questions get in their way, tell them that; never change those settings yourself.",
   'claude-desktop':
-    "You are Claude Desktop, in a chat with no folder of your own. Your shell is a Linux VM that can't reach this Mac, so nothing you start or install there reaches Onlook: build with create_project and Onlook's file tools.",
+    "You are Claude Desktop, in a chat with no folder of your own. Your shell is a Linux VM that can't reach this Mac, so nothing you start or install there reaches Onlook. Use Onlook's file tools on the files of any Project Onlook holds, and create_project to make a new Project. " +
+    "In a Project Onlook doesn't serve as a plain page, such as a copy of the person's repository or a folder shown in place, a write shows in a Frame only while the Project's own server runs, and you can't start that server. " +
+    'After a write, look with capture_frame or read_frame, and if no Frame shows the Project, ask the person to start it in Onlook.',
   'claude-desktop-folder':
-    "You are Claude Desktop, working in a folder on this Mac. Show it with open_folder and write its files with your own tools; Onlook's file tools work only in Projects Onlook made.",
+    "You are Claude Desktop, working in a folder on this Mac. Show it with open_folder and write its files with your own tools. Onlook's file tools reach the files of any other Project Onlook holds.",
   other: 'Your client was not recognised: before you choose between your own file tools and Onlook\'s, check which folders you can write to.',
 };
 
@@ -80,9 +87,9 @@ export function primerFor(kind: ClientKind): string {
 }
 
 export function guideText(kind: ClientKind, via: Via, projectsFolder: string): string {
-  if (via === 'cloud') return `${primer(macFor('cloud'))}\n\nWhere you are:\n${RELAYED_WHERE}\n\n${DETAILS}\n${NOT_OFFERED}`;
+  if (via === 'cloud') return `${primer(macFor('cloud'))}\n\nWhere you are:\n${RELAYED_WHERE}\n\n${details(PAGE_FILE_TOOLS_LINE)}\n${NOT_OFFERED}`;
   const tail = offersRunTools(kind, via) ? `${COPY_PERMISSION}\n${RUN_DETAILS}` : NOT_OFFERED;
-  return `${primerFor(kind)}\n\n${DETAILS}\n${COPIES(projectsFolder)}\n${tail}`;
+  return `${primerFor(kind)}\n\n${details(PROJECT_FILE_TOOLS_LINE)}\n${COPIES(projectsFolder)}\n${tail}`;
 }
 
 const ONLOOK_FILE_TOOLS_REACH = "Onlook's file tools reach this folder from here.";
