@@ -19,7 +19,7 @@ afterEach(() => {
   registered.length = 0;
 });
 
-const AGENT_APP_CHANNELS = [IPC_INVOKE.agentAppsList, IPC_INVOKE.agentAppsConnect, IPC_INVOKE.agentAppsSignIn, IPC_INVOKE.agentAppsCheck, IPC_INVOKE.agentAppsRemove];
+const AGENT_APP_CHANNELS = [IPC_INVOKE.agentAppsList, IPC_INVOKE.agentSignInsList, IPC_INVOKE.agentSignInsRevoke, IPC_INVOKE.agentAppsConnect, IPC_INVOKE.agentAppsSignIn, IPC_INVOKE.agentAppsCheck, IPC_INVOKE.agentAppsRemove];
 
 function provider(answer: () => boolean | undefined) {
   const listeners: ((scope: FlagReadScope) => void)[] = [];

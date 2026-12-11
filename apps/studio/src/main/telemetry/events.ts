@@ -1162,6 +1162,13 @@ export interface TelemetryEventMap {
     client_app?: OutsideAgentClientApp;
   };
 
+  /** An app signing in to the local MCP server without its token; `connect` is a sign-in Onlook's Connect answered itself. */
+  outside_agent_local_sign_in: {
+    client_kind: OutsideAgentClientKind;
+    outcome: 'approved' | 'denied' | 'timed-out' | 'cancelled';
+    via: 'dialog' | 'connect';
+  };
+
   outside_agent_tool_called: {
     client_kind: OutsideAgentClientKind;
     tool: OutsideAgentTool;
