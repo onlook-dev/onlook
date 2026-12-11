@@ -377,7 +377,7 @@ const HIDE_PANELS = z
       "They can open either panel again from Onlook's top bar. Leave it out to keep the panels as they are.",
   );
 
-async function openFolderTool(asked: string, hide: boolean, via: Via, runTools: boolean): Promise<ToolResult> {
+async function openFolderTool(asked: string, hide: boolean, via: Via, kind: ClientKind, runTools: boolean): Promise<ToolResult> {
   const reply = await openFolder(asked, {
     resolveProject,
     hasWindow: () => tabHost() !== undefined,
@@ -401,7 +401,7 @@ async function openFolderTool(asked: string, hide: boolean, via: Via, runTools: 
     servePlainFolder: (cwd) => blank.servePlainFolder(cwd),
     servesPlainFolder,
     isStarterServed: isStarterServedProject,
-    elsewhere: (cwd) => elsewhere(cwd, via, isOpen),
+    elsewhere: (cwd) => elsewhere(cwd, via, isOpen, kind),
   }, { hidePanels: hide, runTools });
   return text(reply.text, reply.isError);
 }
@@ -455,7 +455,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
     },
-    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true, via, offersRunTools(kind, via))) as never,
+    counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true, via, kind, offersRunTools(kind, via))) as never,
   );
 
   server.registerTool(
@@ -487,7 +487,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
         },
         hidePanels,
         onOpen: (cwd) => blank.onOpen(cwd),
-        filesLine: (cwd) => filesLine(cwd, via, isOpen),
+        filesLine: (cwd) => filesLine(cwd, via, isOpen, kind),
       }, { hidePanels: args['hide_panels'] === true });
       return text(reply.text, reply.isError);
     }) as never,

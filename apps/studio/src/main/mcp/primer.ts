@@ -2,6 +2,7 @@ import { MAX_PROJECT_TABS } from '@studio/events';
 import { macFor, type ClientKind, type Via } from './clients.js';
 import { PAGE_FILE_TYPES } from './files.js';
 import { offersRunTools } from './run-tools.js';
+import { insideLibrary } from './where.js';
 
 const primer = (mac: string) => `Onlook is a desktop app on ${mac}. A person uses it to see their running web apps live, in Frames on a canvas, and to watch work happen on them. get_onlook_guide has the details this leaves out.
 
@@ -41,7 +42,7 @@ const COPIES = (projectsFolder: string) =>
   "A copy's files are in its own folder, never in the folder it was copied from: list_projects gives each Project's kind and, for a copy, the folder it was copied from (copyOf). A Project of kind worktree is a git worktree outside that folder, and worktreeOf names its repository. A folder opened with open_folder is shown where it is and never copied.";
 
 const COPY_PERMISSION =
-  "- A copy is outside the folder you started in, so when you write there with your own tools your client may ask the person for permission. That is expected: tell them so, and that the copy is where Onlook shows the work.";
+  "- A copy is outside the folder you started in. When you write there with your own tools, your client may ask the person for permission in a prompt that may not show which folder. That is expected, so tell them the copy's full path first, and that the copy is where Onlook shows the work.";
 
 const RUN_DETAILS =
   "- In a Project in Onlook's projects folder, Onlook can run the app as its own Start does. get_project_setup reads its saved setup, the install and server commands kept outside the repository; save_project_setup saves a new one; run_project_setup starts, stops or restarts it as Onlook's own processes, which outlive your session and stop when the Project's last tab closes. " +
@@ -52,7 +53,8 @@ const RUN_DETAILS =
 
 const WHERE_YOU_ARE: Record<ClientKind, string> = {
   'claude-code':
-    'You run in a terminal, started in one folder. Folders outside it, such as a new Project in Onlook\'s projects folder, your own tools reach by absolute path, and Claude Code may ask the person before each write there.',
+    "You are Claude Code, in a terminal, an editor or the Claude desktop app's Code tab, started in one folder. You reach folders outside it, such as a new Project in Onlook's projects folder, by absolute path. Before you work in one, tell the person its full path. " +
+    "A terminal or editor may ask them before each write there, and the Code tab asks them to pick the folder in a picker that doesn't say which. The Code tab can't open a folder inside ~/Library, but a terminal or editor can.",
   codex:
     "You are Codex. If your working directory is under ~/Documents/Codex/, you are in the ChatGPT app: that folder belongs to this chat, every write to another folder asks the person, and your question tool shows them options to tap, so use it whenever you offer directions. " +
     'Otherwise you are the Codex CLI, whose sandbox writes only inside the folder it started in unless the person approves.',
@@ -86,7 +88,12 @@ export function guideText(kind: ClientKind, via: Via, projectsFolder: string): s
 const ONLOOK_FILE_TOOLS_REACH = "Onlook's file tools reach this folder from here.";
 
 const REACH: Record<ClientKind, (folder: string) => string> = {
-  'claude-code': (folder) => `${folder} is outside the folder you started in: your own tools reach it by absolute path, and Claude Code may ask the person before each write there. Onlook's file tools reach it from here.`,
+  'claude-code': (folder) =>
+    insideLibrary(folder)
+      ? `${folder} is inside ~/Library, which the Claude desktop app's Code tab can't open. In the Code tab, write its files with Onlook's file tools, which reach it from here. ` +
+        'In a terminal or an editor, Claude Code reaches it by absolute path. Tell the person the path first, since Claude Code may ask them before each write there.'
+      : `${folder} is outside the folder you started in, so your own tools reach it by absolute path. Tell the person this path before you work there. ` +
+        "In a terminal or an editor, Claude Code may ask them before each write there, and the Code tab asks them to pick the folder in a picker that doesn't say which. Onlook's file tools reach it from here.",
   codex: (folder) => `${folder} is outside your working directory, so a write there with your own tools asks the person in the ChatGPT app and needs their approval in the Codex CLI. Onlook's file tools reach it from here.`,
   gemini: (folder) => `${folder} is outside the folder you started in: the agy CLI reaches it by absolute path, though it may ask the person first, and the desktop app asks them before reading a file there. Onlook's file tools reach it from here.`,
   'claude-desktop': () => ONLOOK_FILE_TOOLS_REACH,
