@@ -1,7 +1,7 @@
 import { basename } from 'node:path';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
-import type { ClientKind } from './clients.js';
+import { macFor, type ClientKind, type Via } from './clients.js';
 import type { BlankInNewTabResult } from '../workspace/create-blank.js';
 import { slugify } from '../workspace/naming.js';
 import { normalizeProjectName } from '../workspace/rename.js';
@@ -38,7 +38,7 @@ export interface BlankProjectDeps {
   atProjectLimit(): boolean | undefined;
   tabCapText(): string;
   create(request: { workspaceName: string; displayName: string }, files: Record<string, string>): Promise<BlankInNewTabResult>;
-  reachFor(kind: ClientKind, cwd: string): string;
+  reachFor(kind: ClientKind, cwd: string, via: Via): string;
   servesPlainFolder(cwd: string): boolean;
   firstPaintLimitMs?: number;
   turnLimitMs?: number;
@@ -145,11 +145,13 @@ export function blankProjects(deps: BlankProjectDeps) {
   }
 
   return {
-    withFiles(cwd: string, kind: ClientKind, run: () => Promise<ToolResult>): Promise<ToolResult> {
+    withFiles(cwd: string, kind: ClientKind, run: () => Promise<ToolResult>, via: Via = 'local'): Promise<ToolResult> {
       if (deps.fileToolsReach(cwd)) return run();
-      const instead = kind === 'claude-desktop'
-        ? "Your own tools can't reach this Mac either, so ask the person to make the change, or to open the folder with an agent that can."
-        : 'Write its files with your own tools.';
+      const instead = via === 'cloud'
+        ? "If your own tools reach the person's Mac, write its files with them; if not, ask the person to make the change, or to open the folder with an agent that can."
+        : kind === 'claude-desktop'
+          ? "Your own tools can't reach this Mac either, so ask the person to make the change, or to open the folder with an agent that can."
+          : 'Write its files with your own tools.';
       return Promise.resolve(text(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd) ?? 'not-plain']}. ${instead}`, true));
     },
 
@@ -181,8 +183,9 @@ export function blankProjects(deps: BlankProjectDeps) {
       });
     },
 
-    async createProject(name: string, files: Record<string, string>, kind: ClientKind, options: { hidePanels?: boolean } = {}): Promise<ToolResult> {
-      const page = checkFirstPage(files);
+    async createProject(name: string, files: Record<string, string>, kind: ClientKind, options: { hidePanels?: boolean; via?: Via } = {}): Promise<ToolResult> {
+      const via = options.via ?? 'local';
+      const page = checkFirstPage(files, macFor(via));
       if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
       const displayName = titleOf(name);
       const workspaceName = slugify(displayName);
@@ -196,7 +199,7 @@ export function blankProjects(deps: BlankProjectDeps) {
       const created = await deps.create({ workspaceName, displayName }, page.files);
       if ('busy' in created) return text(`${MADE_NOTHING} Onlook is already making a Project; call create_project again once it is done.`, true);
       if (!created.ok) {
-        const why = created.cause === 'git_not_found' ? 'Onlook needs git on this Mac to make a Project.' : (created.explanation ?? created.detail ?? 'It did not start.');
+        const why = created.cause === 'git_not_found' ? `Onlook needs git on ${macFor(via)} to make a Project.` : (created.explanation ?? created.detail ?? 'It did not start.');
         return text(`Onlook could not make the Project, and nothing of it is left. ${why}`, true);
       }
       const cwd = created.workspace.workspacePath;
@@ -210,7 +213,7 @@ export function blankProjects(deps: BlankProjectDeps) {
         `Project: ${cwd}\n` +
           `Onlook made this folder in its projects folder with your files (${[FIRST_PAGE_ENTRY, ...others].join(', ')}) and opened it in a tab of its own. ` +
           `${frame} ${STARTER_SERVER_FILE} beside your files is Onlook's server for the folder; leave it as it is.${panels}\n` +
-          deps.reachFor(kind, cwd),
+          deps.reachFor(kind, cwd, via),
       );
     },
   };

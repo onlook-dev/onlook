@@ -31,7 +31,8 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount({ compact = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+async function mount({ data = DATA, compact = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+  data?: FrameNodeData;
   compact?: boolean;
   hasControls?: boolean;
   needsRecovery?: boolean;
@@ -44,7 +45,7 @@ async function mount({ compact = false, hasControls = true, needsRecovery = fals
     root!.render(
       <FrameToolbar
         frameId="frame-a"
-        data={DATA}
+        data={data}
         webviewRef={{ current: null }}
         isAddressOccluded={false}
         compact={compact}
@@ -73,6 +74,31 @@ it('keeps Preview absent by default and shows it only when enabled', async () =>
   expect(container!.querySelector('[data-testid="frame-preview"]')).not.toBeNull();
   await act(async () => seedFlags());
   expect(container!.querySelector('[data-testid="frame-preview"]')).toBeNull();
+});
+
+it('shows the page on screen without losing the saved Frame name', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
+  expect(pill.textContent?.trim()).toBe('Pricing · Home');
+});
+
+it('shows the current address when the destination has no useful title', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing` } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000/pricing');
+});
+
+it('leaves the saved name in place before the configured page reports a title', async () => {
+  const pill = await mount({ data: { ...DATA, title: '' } });
+  expect(pill.textContent?.trim()).toBe('Home');
+});
+
+it('does not promote the previous page title while a new page loads', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Welcome', health: 'loading' } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000/pricing');
+});
+
+it('includes the hash route in the address fallback', async () => {
+  const pill = await mount({ data: { ...DATA, currentUrl: `${URL}#/pricing` } });
+  expect(pill.textContent?.trim()).toBe('localhost:3000#/pricing');
 });
 
 it('keeps Reload reachable in a selected compact Frame that needs recovery (ONL-3415)', async () => {

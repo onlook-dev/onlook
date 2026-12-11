@@ -1046,6 +1046,7 @@ export class AgentSession {
   }
 
   async interrupt(): Promise<void> {
+    const turnId = this.log.turnId;
     this.lifecycle.dispatch({ type: 'interrupt' });
     this.log.interruptFileChanges();
     this.stopLatch = STOP_LATCH_BUDGET;
@@ -1065,7 +1066,7 @@ export class AgentSession {
     } catch {
       // An interrupt that throws is still an interrupt; `result` ends the turn.
     }
-    this.setStreaming(false);
+    if (this.log.turnId === turnId) this.setStreaming(false);
   }
 
   private discardLocalPrompts(): void {

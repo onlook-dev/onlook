@@ -106,7 +106,6 @@ export const FrameToolbar = memo(function FrameToolbar({
   const isEditing = edit.phase === 'editing';
   // The bar unmounts under the Frame it would cover, which abandons an edit nobody ended.
   useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
-  // The frame's durable name at rest, as the Designs panel shows it; a name that is only the default address yields to the page's title. The URL shows once the field opens, or when nothing else names the frame.
   const restingText = restingLabel(data);
   const isHovered = isPointerOver && !isEditing;
 
@@ -326,7 +325,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               }}
             >
               <span style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
-                {restingText === '' ? displayUrl(data.currentUrl) : restingText}
+                {restingText === '' ? labelAddress(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
             {isHovered && !compact && hasControls && (
@@ -484,7 +483,15 @@ function centringRightInset(data: FrameNodeData): string {
 
 function restingLabel(data: FrameNodeData): string {
   const name = data.name.trim();
-  const isDefaultName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl);
-  if (name !== '' && !isDefaultName) return name;
-  return data.title.trim();
+  const customName = name === displayUrl(data.homeUrl) || name === displayUrl(data.currentUrl) ? '' : name;
+  const atHome = labelAddress(data.homeUrl) === labelAddress(data.currentUrl);
+  const title = data.health === 'live' && data.serverCover === undefined ? data.title.trim() : '';
+  if (title === '' || (!atHome && title === customName)) return atHome ? customName : '';
+  return customName === '' || title === customName ? title : `${title} · ${customName}`;
+}
+
+function labelAddress(url: string): string {
+  const fragment = url.indexOf('#');
+  const hashRoute = fragment !== -1 && url.startsWith('#/', fragment) ? url.slice(fragment) : '';
+  return `${displayUrl(url)}${hashRoute}`;
 }
