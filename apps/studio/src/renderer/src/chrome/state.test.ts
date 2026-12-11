@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import type { TabsState } from '@studio/events';
-import { updateChromeState, type ChromeState } from './state.js';
+import { updateChromeState, updateSubscription, type ChromeState, type Subscription } from './state.js';
 
 const project: TabsState = {
   tabs: [{ id: 'project', name: 'Project', purpose: 'project' }],
@@ -21,6 +21,15 @@ const home: TabsState = {
 const initial: ChromeState = { phase: 'read', tabs: { tabs: [], canCreate: false, isHome: true } };
 
 describe('chrome state', () => {
+  it('defines read, push and close in every subscription phase, including rejected stale revisions', () => {
+    for (const phase of ['read', 'subscribed', 'closed'] as const) {
+      const state: Subscription<number> = { phase, value: 2 };
+      expect(updateSubscription(state, 'read', 1)).toEqual(phase === 'read' ? { phase: 'subscribed', value: 1 } : state);
+      expect(updateSubscription(state, 'push', 3)).toEqual(phase === 'closed' ? state : { phase: 'subscribed', value: 3 });
+      expect(updateSubscription(state, 'push', 1, false)).toBe(state);
+      expect(updateSubscription(state, 'close')).toEqual({ phase: 'closed', value: 2 });
+    }
+  });
   it('accepts an initial read before any subscription update', () => {
     expect(updateChromeState(initial, { kind: 'read', tabs: project })).toEqual({ phase: 'subscribed', tabs: project });
   });

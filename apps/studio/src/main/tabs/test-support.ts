@@ -95,6 +95,7 @@ export function seatedTabs(seats: Record<string, unknown> = {}): any {
   };
   const seated = new Proxy({}, {
     get: (_target, name) => {
+      if (name === 'activeId') return pieces.book.selectedId;
       if (typeof name !== 'string' || name === 'then') return undefined;
       if (name === 'pieces') return pieces;
       if (name === 'visibleId') return machine.shown;
@@ -104,6 +105,7 @@ export function seatedTabs(seats: Record<string, unknown> = {}): any {
       return typeof value === 'function' && !Object.hasOwn(owner, key) ? value.bind(owner) : value;
     },
     set: (_target, name, value) => {
+      if (name === 'activeId') { pieces.book.select(value as string | undefined); return true; }
       if (name === 'visibleId') {
         seatShownTab(pieces.presentation, value as string | undefined);
         return true;
