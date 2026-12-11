@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app, shell } from 'electron';
@@ -52,6 +52,39 @@ export function childEnv(env: Env, places: AgentAppPlaces): Env {
     ...(places.claudeConfigDir === undefined ? {} : { CLAUDE_CONFIG_DIR: places.claudeConfigDir }),
     ...(places.codexHome === undefined ? {} : { CODEX_HOME: places.codexHome }),
   };
+}
+
+const DESKTOP_CLAUDE = join('Library', 'Application Support', 'Claude', 'claude-code');
+const DESKTOP_CLAUDE_BIN = join('claude.app', 'Contents', 'MacOS', 'claude');
+
+function folderNames(path: string): string[] {
+  try {
+    return readdirSync(path, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+  } catch {
+    return [];
+  }
+}
+
+function newerFirst(a: string, b: string): number {
+  const left = a.split('.').map(Number);
+  const right = b.split('.').map(Number);
+  for (let at = 0; at < Math.max(left.length, right.length); at++) {
+    const diff = (right[at] ?? 0) - (left[at] ?? 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
+/** The newest Claude Code that Claude Desktop finished installing for its Code tab; Desktop writes `.verified` beside a complete copy (ONL-3627). */
+export function desktopClaude(home: string): string | undefined {
+  const root = join(home, DESKTOP_CLAUDE);
+  const versions = folderNames(root).filter((name) => /^\d+(?:\.\d+)+$/.test(name)).sort(newerFirst);
+  for (const version of versions) {
+    const copies = folderNames(join(root, version)).sort();
+    const copy = copies.find((name) => existsSync(join(root, version, name, '.verified')) && existsSync(join(root, version, name, DESKTOP_CLAUDE_BIN)));
+    if (copy !== undefined) return join(root, version, copy, DESKTOP_CLAUDE_BIN);
+  }
+  return undefined;
 }
 
 export function appFolders(home: string): string[] {
@@ -293,7 +326,8 @@ async function agentAppHost(): Promise<AgentAppHost> {
   const find = (bin: 'claude' | 'codex' | 'agy'): string | undefined => {
     if (bin === 'claude' && isScratch) return scratchClaude();
     const onPath = pathExecutable(bin, env);
-    if (onPath !== undefined || bin !== 'codex') return onPath;
+    if (onPath !== undefined || bin === 'agy') return onPath;
+    if (bin === 'claude') return process.platform === 'darwin' ? desktopClaude(places.home) : undefined;
     return folders.map((folder) => join(folder, CHATGPT_CODEX)).find((path) => existsSync(path));
   };
   const run = (bin: 'claude' | 'codex', args: readonly string[]): Promise<{ code: number; out: string }> => {

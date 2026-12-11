@@ -27,6 +27,8 @@ const KNOWN_PROCESSES: Record<string, readonly string[]> = {
 const CODE_TTL_MS = 120_000;
 const ACCESS_TTL_S = 3_600;
 const REFRESH_TTL_MS = 30 * 24 * 3_600_000;
+/** Claude Code in a terminal and in Claude Desktop share one stored sign-in, so two of them may refresh with the same token at once (ONL-3627). */
+const REFRESH_REUSE_MS = 10_000;
 const DENY_HOLD_MS = 60_000;
 const CONNECT_WINDOW_MS = 2 * 60_000;
 const DECIDE_TIMEOUT_MS = 5 * 60_000;
@@ -81,6 +83,7 @@ interface Registered {
 interface Held {
   clientId: string;
   expires: number;
+  isSpent?: boolean;
 }
 
 interface Stored {
@@ -439,12 +442,14 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
       const hash = s256(form.get('refresh_token') ?? '');
       const held = stored.refresh[hash];
       if (held === undefined) return bad('invalid_grant', 'Sign in to Onlook again.');
-      delete stored.refresh[hash];
       const asked = form.get('client_id');
       if (held.expires < now() || approvalOf(held.clientId) === undefined || (asked !== null && asked !== held.clientId)) {
+        delete stored.refresh[hash];
         persist();
         return bad('invalid_grant', 'Sign in to Onlook again.');
       }
+      if (held.clientId === CLAUDE_CODE_CLIENT && held.isSpent !== true) stored.refresh[hash] = { clientId: held.clientId, expires: Math.min(held.expires, now() + REFRESH_REUSE_MS), isSpent: true };
+      else delete stored.refresh[hash];
       return issue(res, held.clientId);
     }
     return bad('unsupported_grant_type', 'Only authorization_code and refresh_token are supported.');
