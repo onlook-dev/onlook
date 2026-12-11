@@ -85,7 +85,8 @@ function answerFor(scene: Scene): void {
   const { rows, signIns, grants = [] } = SCENES[scene];
   seedFlags({ outsideAgentSetup: true, cloudMcp: true });
   Object.assign(studio(), {
-    agentAppsList: async () => ({ rows, connectionFile: 'mcp.json', hostedUrl: HOSTED_URL }),
+    agentAppsList: async () => ({ rows, connectionFile: 'mcp.json', hostedUrl: HOSTED_URL, localUrl: 'http://127.0.0.1:47820/mcp' }),
+    agentSignInsList: async () => (IN_SETTINGS.includes(scene) ? [{ clientId: 'local-example', name: 'Zed', isSelfNamed: true, approvedAt: 0 }] : []),
     agentAppsCheck: async (id: AgentAppId) => signIns[id] ?? 'unknown',
     agentAccessList: async () => ({ status: 'ok' as const, grants }),
     onlookState: async () => ({ revision: 1, session: 'signed-in' as const, connection: 'connected' as const, me: { user: { id: 'user-example', subject: 'subject-example', email: 'designer@example.com', createdAt: 0 }, orgId: 'org_example', role: 'designer' as const }, profile: { name: 'Alex Designer', email: 'designer@example.com', picture: null } }),

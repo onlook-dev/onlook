@@ -301,5 +301,6 @@ export function toolLineFor(call: ToolCallView, nameOf: CanvasNameOf): ToolLine 
 }
 
 export function isHiddenLine(call: ToolCallView, nameOf: CanvasNameOf): boolean {
-  return toolLineFor(call, nameOf)?.kind === 'hidden';
+  const showOutcome = call.status === 'failed' || call.status === 'denied' || call.status === 'canceled';
+  return (call.fileActivity === 'outside-project' && !showOutcome) || toolLineFor(call, nameOf)?.kind === 'hidden';
 }

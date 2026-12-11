@@ -1,5 +1,6 @@
 import type {
   DeliveryOutcome,
+  FileActivity,
   PromptOrigin,
   StudioEvent,
   ToolKind,
@@ -11,7 +12,7 @@ import { join } from 'node:path';
 import { deleteProjectFilesOutcome, isRecord } from '@studio/events';
 import { CLAUDE_PRESENTATION } from './reduce.js';
 import { CAPTURE_FRAME_TOOL, CREATE_PROJECT_TAB_TOOL, EVALUATE_IN_FRAME_TOOL, LIST_FRAMES_TOOL, READ_FRAME_TOOL, SET_FRAME_URL_TOOL, STUDIO_MCP_SERVER } from './tool-names.js';
-import { reportWrittenPaths } from './written-paths.js';
+import { inWorktree, reportWrittenPaths, writeTarget } from './written-paths.js';
 import { toolFileChanges } from './tool-file-changes.js';
 import { TurnFileChanges } from './turn-file-changes.js';
 import { TurnWatchdog } from './turn-watchdog.js';
@@ -39,7 +40,7 @@ export interface EventPresentation {
     name: string,
     input: unknown,
     cwd: string,
-  ): { name: string; kind: ToolKind; title: string; target?: string; changedTargets?: string[] };
+  ): { name: string; kind: ToolKind; title: string; target?: string; changedTargets?: string[]; fileActivity?: FileActivity };
   resultLanguage(kind: ToolKind, name: string): string;
   diffStats(name: string, input: unknown): { additions?: number; deletions?: number };
 }
@@ -263,6 +264,8 @@ export class EventLog {
 
   private presentTool(name: string, input: unknown): ReturnType<EventPresentation['present']> {
     const presented = this.presentation.present(name, input, this.cwd);
+    const write = writeTarget(name, input);
+    if (write !== undefined) return { ...presented, fileActivity: inWorktree(write, this.cwd) === null ? 'outside-project' : 'unchanged' };
     if (!this.connectorToolNames?.() || !presented.name.startsWith('mcp__')) return presented;
     const explicit = name === 'mcpToolCall' ? (input as { server?: unknown } | null)?.server : undefined;
     const server = typeof explicit === 'string' ? explicit : this.mcpServerNames.find((candidate) => presented.name.startsWith(`mcp__${candidate}__`)) ?? presented.name.split('__')[1];
@@ -706,7 +709,7 @@ export class EventLog {
     if (!name) return;
     const input = completeStringFields(block.partialJson);
     const presented = this.presentTool(name, input);
-    if (!presented.target) return;
+    if (!presented.target && !presented.fileActivity) return;
     block.targeted = true;
     this.push({
       type: 'tool.update',
@@ -714,6 +717,7 @@ export class EventLog {
       input,
       title: presented.title,
       target: presented.target,
+      fileActivity: presented.fileActivity,
       fileChanges: this.fileChangesFor(block.toolCallId, name, input),
     });
   }
@@ -790,6 +794,7 @@ export class EventLog {
         input,
         title: refreshed.title,
         target: refreshed.target,
+        fileActivity: refreshed.fileActivity,
         fileChanges: gathering ? this.fileChangesFor(toolCallId, name, input) : toolFileChanges(name, input, this.cwd),
       });
       return false;
@@ -815,6 +820,7 @@ export class EventLog {
       agentId: opts.agentId,
       title: presented.title,
       target: presented.target,
+      fileActivity: presented.fileActivity,
       fileChanges: this.fileChangesFor(toolCallId, name, input),
       raw: opts.raw,
     });

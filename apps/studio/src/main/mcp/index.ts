@@ -1,5 +1,6 @@
 import { join } from 'node:path';
-import { app } from 'electron';
+import { app, dialog } from 'electron';
+import { t } from '@studio/i18n';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { devSwitches } from '../env/dev-switches.js';
 import { resolvedUserEnv, userEnv } from '../env/shell-env.js';
@@ -8,7 +9,7 @@ import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
-import { reportAgentAppActivity } from './agent-app-host.js';
+import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
 import { agentNameOfSession, appOf, kindOf, kindOfSession, sessionPolicy, telemetryKind, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
@@ -18,6 +19,8 @@ import { endAgentSession, hearFollowChanges } from './cursor-tools.js';
 import { registerTools, revealProject } from './tools.js';
 import { hostedExecutor } from './hosted.js';
 import { offerAgentRelay } from '../cloud/index.js';
+import { dialogParent } from '../window/host.js';
+import { appOfClient, createLocalAuth, type SignInAnswer } from './local-auth.js';
 
 const logger = log('mcp');
 const bridgeSources = import.meta.glob<string>('./bridge.mjs', { query: '?raw', import: 'default', eager: true });
@@ -39,6 +42,42 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
     via,
   );
   return server;
+}
+
+let asking: Promise<unknown> = Promise.resolve();
+
+/** One dialog at a time, in front of everything: the person is in their agent app, waiting on this answer. */
+function askToConnect(request: { label: string; isSelfNamed: boolean; process: string }, signal: AbortSignal): Promise<boolean> {
+  const turn = asking.then(async () => {
+    if (signal.aborted) return false;
+    app.focus({ steal: true });
+    const parent = dialogParent();
+    parent?.show();
+    parent?.focus();
+    const options: Electron.MessageBoxOptions = {
+      type: 'question',
+      title: t('app.name'),
+      message: t(request.isSelfNamed ? 'onboarding.agentApps.approve.messageSelfNamed' : 'onboarding.agentApps.approve.message', { app: request.label, process: request.process }),
+      detail: t('onboarding.agentApps.approve.detail'),
+      buttons: [t('onboarding.agentApps.approve.approve'), t('onboarding.agentApps.approve.deny')],
+      defaultId: 0,
+      cancelId: 1,
+      signal,
+    };
+    const answer = parent === undefined ? await dialog.showMessageBox(options) : await dialog.showMessageBox(parent, options);
+    return answer.response === 0 && !signal.aborted;
+  });
+  asking = turn.catch(() => undefined);
+  return turn;
+}
+
+function clientKindOf(clientId: string): 'claude-code' | 'codex' | 'gemini' | 'other' {
+  return appOfClient(clientId) ?? (clientId.startsWith('https://antigravity.google/') ? 'gemini' : 'other');
+}
+
+function noteSignIn(answer: SignInAnswer): void {
+  logger.info('mcp local sign-in answered', { client_kind: clientKindOf(answer.clientId), outcome: answer.outcome, via: answer.via });
+  capture('outside_agent_local_sign_in', { client_kind: clientKindOf(answer.clientId), outcome: answer.outcome, via: answer.via });
 }
 
 export async function startOutsideAgentServer(): Promise<void> {
@@ -67,9 +106,11 @@ export async function startOutsideAgentServer(): Promise<void> {
     }
     return fingerprint;
   };
+  const localAuth = createLocalAuth({ store: join(stateRoot(), 'mcp-sign-ins.json'), ask: askToConnect, onAnswer: noteSignIn, onChange: () => noteLocalSignIns() });
   const running = await startMcpServer({
     port,
     connectionFile,
+    localAuth: () => (flagOn('outside-agent-setup') ? localAuth : undefined),
     build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), 'local', sessionId),
     ...sessionPolicy(shownTo),
     onSessionEnd: endAgentSession,
@@ -81,6 +122,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     },
   });
   if (running === undefined) return;
+  offerLocalServer({ url: running.connection.url, auth: localAuth });
   hearFollow();
   const bridgeSource = bridgeSources['./bridge.mjs'];
   if (bridgeSource === undefined) {
