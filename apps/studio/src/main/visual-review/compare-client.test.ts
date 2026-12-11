@@ -109,3 +109,29 @@ describe('CompareClient lifecycle', () => {
     expect((await made.compare(png(3), png(4))).ok).toBe(true);
   });
 });
+
+describe('CompareClient limits', () => {
+  it('refuses work past its queue limit, and admits it again once settled', async () => {
+    const made = new CompareClient(new URL('./compare-worker.ts', import.meta.url), { maxPending: 2 });
+    clients.push(made);
+    const first = made.compare(png(180), png(90));
+    const second = made.compare(png(60), png(30));
+    expect(await made.compare(png(1), png(2))).toEqual({ ok: false, reason: 'queue-full' });
+    expect((await first).ok).toBe(true);
+    expect((await second).ok).toBe(true);
+    expect((await made.compare(png(1), png(2))).ok).toBe(true);
+  });
+
+  it('refuses work past its byte budget, and frees the budget when a request is cancelled', async () => {
+    // A 10x10 solid PNG is 95 bytes, so one pair is 190 and two are 380.
+    const made = new CompareClient(new URL('./compare-worker.ts', import.meta.url), { maxBytes: 200 });
+    clients.push(made);
+    expect(await made.compare(png(180, 40), png(90, 40))).toEqual({ ok: false, reason: 'queue-full' });
+    const controller = new AbortController();
+    const first = made.compare(png(180, 10), png(90, 10), controller.signal);
+    expect(await made.compare(png(1, 10), png(2, 10))).toEqual({ ok: false, reason: 'queue-full' });
+    controller.abort();
+    expect(await first).toEqual({ ok: false, reason: 'cancelled' });
+    expect((await made.compare(png(1, 10), png(2, 10))).ok).toBe(true);
+  });
+});

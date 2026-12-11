@@ -95,6 +95,7 @@ export function createVisualReviewActions(deps: VisualReviewDeps): VisualReviewA
           : { ok: false, reason: captured.reason, problem: captured.problem };
       }
       // The Frame or Project can be removed while the capture runs; evidence for it must not be recreated.
+      if (flight.signal.aborted) return { ok: false, reason: 'cancelled' };
       const stillThere = await deps.frameNamed(cwd, frameId);
       if (!stillThere.ok) return stillThere;
       saveBaseline(cwd, frameId, captured.evidence.png, captured.evidence.facts);
@@ -145,10 +146,16 @@ export function createVisualReviewActions(deps: VisualReviewDeps): VisualReviewA
           incompatible = compared.reason;
         } else if (compared.reason === 'cancelled') {
           return { ok: false, reason: 'cancelled' };
+        } else if (compared.reason === 'queue-full') {
+          return { ok: false, reason: 'overloaded' };
         } else {
           return { ok: false, reason: 'compare-failed' };
         }
       }
+      // Last look before the commit: the Frame or the Project can be removed while the worker compares.
+      if (flight.signal.aborted) return { ok: false, reason: 'cancelled' };
+      const owned = await deps.frameNamed(cwd, frameId);
+      if (!owned.ok) return owned;
       saveComparison(cwd, frameId, {
         facts,
         baselineFacts: baseline.facts,

@@ -76,6 +76,7 @@
   "visualReview.failure.capture-failed.unverified": "无法确认页面在拍摄期间保持不变。请重试。",
   "visualReview.failure.capture-failed.other": "现在无法拍摄该画框。",
   "visualReview.failure.compare-failed": "对比未能完成。",
+  "visualReview.failure.overloaded": "当前对比任务过多。请稍后再试。",
   "visualReview.failure.no-baseline": "请先拍摄基线。",
   "visualReview.failure.baseline-exists": "基线已存在。请明确替换。",
   "visualReview.failure.unreadable-evidence": "无法读取已保存的证据。",

@@ -9,7 +9,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   ImageBytes,
@@ -357,13 +357,29 @@ function sweepUnreferenced(cwd: string, frameId: string, manifest: Manifest): vo
   }
 }
 
-/** An entry this build could not read is moved aside, never overwritten in place. */
+/**
+ * An entry this build could not read is moved aside, never overwritten in place, and the pictures
+ * it names are copied beside it: after this the frame's folder no longer references them, so a
+ * later sweep may drop the originals, but the quarantined bundle keeps them for recovery.
+ */
 function quarantinePreserved(cwd: string, manifest: Manifest, frameId: string): void {
   const raw = manifest.preserved[frameId];
   if (raw === undefined) return;
+  const bundle = join(rootFor(cwd), 'quarantine', `${frameKey(frameId)}-${String(Date.now())}-${randomUUID()}`);
+  const staging = `${bundle}.tmp`;
   try {
-    writes.writeFile(join(rootFor(cwd), 'quarantine', `${frameKey(frameId)}-${String(Date.now())}-${randomUUID()}.json`), JSON.stringify(raw), { mode: 0o600 });
+    mkdirSync(staging, { recursive: true });
+    writes.writeFile(join(staging, 'entry.json'), JSON.stringify(raw), { mode: 0o600 });
+    for (const match of JSON.stringify(raw).matchAll(/[a-z]+-[0-9a-f-]{36}\.png/g)) {
+      try {
+        copyFileSync(join(frameDir(cwd, frameId), match[0]), join(staging, match[0]));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+    renameSync(staging, bundle);
   } catch {
+    rmSync(staging, { recursive: true, force: true });
     throw new VisualReviewStoreError('write-failed');
   }
   delete manifest.preserved[frameId];

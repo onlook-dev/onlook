@@ -76,6 +76,7 @@
   "visualReview.failure.capture-failed.unverified": "The page could not confirm it stayed the same during the capture. Try again.",
   "visualReview.failure.capture-failed.other": "The Frame could not be captured right now.",
   "visualReview.failure.compare-failed": "The comparison could not be completed.",
+  "visualReview.failure.overloaded": "Too many comparisons are running right now. Try again in a moment.",
   "visualReview.failure.no-baseline": "Capture a baseline first.",
   "visualReview.failure.baseline-exists": "A baseline already exists. Replace it deliberately.",
   "visualReview.failure.unreadable-evidence": "Saved evidence could not be read.",

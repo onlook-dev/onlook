@@ -6,6 +6,7 @@ import { PNG } from 'pngjs';
 import type { VisualReviewCaptureFacts, VisualReviewOutcome } from '@studio/events';
 import { workspaceHash } from '../lib/canonical-path.js';
 import { comparePngs } from './compare.js';
+import { clearVisualReview, resetVisualReviewStoreForTesting, visualReviewStateOf } from './store.js';
 import { createVisualReviewActions, incompatibleOf, warningsOf, type VisualReviewDeps } from './actions.js';
 import { resetFlightsForTesting } from './flights.js';
 
@@ -18,10 +19,12 @@ beforeEach(() => {
   process.env['STUDIO_STATE_ROOT'] = root;
   cwd = join(root, 'project');
   resetFlightsForTesting();
+  resetVisualReviewStoreForTesting();
 });
 
 afterEach(() => {
   resetFlightsForTesting();
+  resetVisualReviewStoreForTesting();
   if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   rmSync(root, { recursive: true, force: true });
@@ -58,14 +61,26 @@ function facts(overrides: Partial<VisualReviewCaptureFacts> = {}): VisualReviewC
 
 type CaptureAnswer = Awaited<ReturnType<VisualReviewDeps['capture']>>;
 
-function harness(options: { capture?: () => Promise<CaptureAnswer> } = {}) {
-  const calls = { capture: 0, compare: 0 };
+type CompareAnswer = Awaited<ReturnType<VisualReviewDeps['compare']>>;
+
+function harness(options: { capture?: () => Promise<CaptureAnswer>; frameAnswers?: readonly ('ok' | 'gone')[] } = {}) {
+  const calls = { capture: 0, compare: 0, frameNamed: 0 };
   let nextCapture: () => Promise<CaptureAnswer> = options.capture
     ?? (() => Promise.resolve({ ok: true, evidence: { png: png(), facts: facts(), warnings: [] } }));
+  let nextCompare: (baseline: Uint8Array, current: Uint8Array) => Promise<CompareAnswer> = (baseline, current) => {
+    const outcome = comparePngs(baseline, current);
+    return Promise.resolve(outcome.ok
+      ? { ok: true, diffPng: outcome.diffPng, metrics: outcome.metrics }
+      : { ok: false, reason: outcome.reason });
+  };
   const deps: VisualReviewDeps = {
-    frameNamed: (project, frameId) => Promise.resolve(
-      project === cwd && frameId === 'frame-1' ? { ok: true, name: 'Home' } : { ok: false, reason: 'frame-not-in-project' },
-    ),
+    frameNamed: (project, frameId) => {
+      const answer = options.frameAnswers?.[calls.frameNamed] ?? 'ok';
+      calls.frameNamed += 1;
+      return Promise.resolve(
+        project === cwd && frameId === 'frame-1' && answer === 'ok' ? { ok: true, name: 'Home' } : { ok: false, reason: 'frame-not-in-project' as const },
+      );
+    },
     capture: (_cwd, _frameId, _name, signal) => {
       calls.capture += 1;
       if (signal.aborted) return Promise.resolve({ ok: false, reason: 'cancelled' });
@@ -74,16 +89,14 @@ function harness(options: { capture?: () => Promise<CaptureAnswer> } = {}) {
     compare: (baseline, current, signal) => {
       calls.compare += 1;
       if (signal.aborted) return Promise.resolve({ ok: false, reason: 'cancelled' });
-      const outcome = comparePngs(baseline, current);
-      return Promise.resolve(outcome.ok
-        ? { ok: true, diffPng: outcome.diffPng, metrics: outcome.metrics }
-        : { ok: false, reason: outcome.reason });
+      return nextCompare(baseline, current);
     },
   };
   return {
     actions: createVisualReviewActions(deps),
     calls,
     setCapture: (next: () => Promise<CaptureAnswer>) => { nextCapture = next; },
+    setCompare: (next: (baseline: Uint8Array, current: Uint8Array) => Promise<CompareAnswer>) => { nextCompare = next; },
   };
 }
 
@@ -260,3 +273,48 @@ describe('comparison conditions', () => {
   });
 });
 
+
+describe('a capture that becomes obsolete', () => {
+  const metrics = { totalPixels: 144, changedPixels: 1, percentChanged: 0.69, antialiasedPixels: 0, regions: [], regionsTruncated: false };
+
+  it('publishes nothing when the Frame is removed while the worker compares', async () => {
+    const { actions } = harness({ frameAnswers: ['ok', 'ok', 'ok', 'gone'] });
+    await actions.captureBaseline(cwd, { frameId: 'frame-1' });
+    expect(await actions.compareFrame(cwd, 'frame-1')).toEqual({ ok: false, reason: 'frame-not-in-project' });
+    expect(visualReviewStateOf(cwd, 'frame-1').latest).toBeNull();
+  });
+
+  it('publishes nothing when the Project is removed while the worker compares', async () => {
+    const { actions, setCompare } = harness();
+    await actions.captureBaseline(cwd, { frameId: 'frame-1' });
+    setCompare(() => {
+      clearVisualReview(cwd);
+      return Promise.resolve({ ok: true, diffPng: png(), metrics });
+    });
+    expect(await actions.compareFrame(cwd, 'frame-1')).toEqual({ ok: false, reason: 'project-closed' });
+  });
+
+  it('publishes nothing when the comparison is cancelled before its answer is committed', async () => {
+    const { actions, setCompare } = harness();
+    await actions.captureBaseline(cwd, { frameId: 'frame-1' });
+    let release!: (answer: CompareAnswer) => void;
+    setCompare(() => new Promise((resolve) => { release = resolve; }));
+    const running = actions.compareFrame(cwd, 'frame-1');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    actions.cancel(cwd, 'frame-1');
+    // The worker still finishes; its answer arrives after the cancellation.
+    release({ ok: true, diffPng: png(), metrics });
+    expect(await running).toEqual({ ok: false, reason: 'cancelled' });
+    expect(visualReviewStateOf(cwd, 'frame-1').latest).toBeNull();
+  });
+
+  it('refuses to publish a baseline for a Project removed during its capture', async () => {
+    const { actions } = harness({
+      capture: () => {
+        clearVisualReview(cwd);
+        return Promise.resolve({ ok: true, evidence: { png: png(), facts: facts(), warnings: [] } });
+      },
+    });
+    expect(await actions.captureBaseline(cwd, { frameId: 'frame-1' })).toEqual({ ok: false, reason: 'project-closed' });
+  });
+});

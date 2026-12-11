@@ -5,9 +5,17 @@ import type { CompareReply, CompareRequest } from './compare-protocol.js';
 
 export type CompareCallOutcome =
   | { ok: true; diffPng: Uint8Array; metrics: VisualReviewMetrics }
-  | { ok: false; reason: CompareReason | 'worker-failed' };
+  | { ok: false; reason: CompareReason | 'worker-failed' | 'queue-full' };
 
 type Settled = CompareCallOutcome;
+
+/** What the client admits at once: at most this many PNG pairs, and this many bytes of them. */
+export interface CompareLimits {
+  maxPending?: number;
+  maxBytes?: number;
+}
+
+const COMPARE_LIMITS = { maxPending: 4, maxBytes: 64 * 1024 * 1024 } as const;
 
 /**
  * The comparison runs in its own thread: decoding and diffing a multi-megapixel capture would
@@ -24,9 +32,14 @@ export class CompareClient {
   private nextId = 0;
   private readonly pending = new Map<number, (outcome: Settled) => void>();
   private readonly workerUrl: URL;
+  private readonly maxPending: number;
+  private readonly maxBytes: number;
+  private heldBytes = 0;
 
-  constructor(workerUrl: URL) {
+  constructor(workerUrl: URL, limits: CompareLimits = {}) {
     this.workerUrl = workerUrl;
+    this.maxPending = limits.maxPending ?? COMPARE_LIMITS.maxPending;
+    this.maxBytes = limits.maxBytes ?? COMPARE_LIMITS.maxBytes;
   }
 
   /** A finished comparison leaves the worker's heap behind; releasing it after a short idle keeps the app's footprint flat. */
@@ -74,6 +87,11 @@ export class CompareClient {
 
   compare(baseline: Uint8Array, current: Uint8Array, signal?: AbortSignal): Promise<Settled> {
     if (signal?.aborted) return Promise.resolve({ ok: false, reason: 'cancelled' });
+    // The worker takes one comparison at a time; a bounded queue keeps a burst of Frames from holding unbounded PNGs.
+    const bytes = baseline.byteLength + current.byteLength;
+    if (this.pending.size >= this.maxPending || this.heldBytes + bytes > this.maxBytes) {
+      return Promise.resolve({ ok: false, reason: 'queue-full' });
+    }
     let worker: Worker;
     try {
       worker = this.start();
@@ -88,6 +106,7 @@ export class CompareClient {
       const settle = (outcome: Settled): void => {
         if (settled) return;
         settled = true;
+        this.heldBytes -= bytes;
         signal?.removeEventListener('abort', stop);
         resolve(outcome);
       };
@@ -98,6 +117,7 @@ export class CompareClient {
         settle({ ok: false, reason: 'cancelled' });
       };
       this.pending.set(id, settle);
+      this.heldBytes += bytes;
       signal?.addEventListener('abort', stop, { once: true });
       worker.ref();
       try {

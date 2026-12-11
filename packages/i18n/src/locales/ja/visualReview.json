@@ -76,6 +76,7 @@
   "visualReview.failure.capture-failed.unverified": "撮影中にページが変わらなかったことを確認できませんでした。もう一度お試しください。",
   "visualReview.failure.capture-failed.other": "現在このフレームを撮影できません。",
   "visualReview.failure.compare-failed": "比較を完了できませんでした。",
+  "visualReview.failure.overloaded": "現在、比較が多すぎます。しばらくしてからもう一度お試しください。",
   "visualReview.failure.no-baseline": "先にベースラインを撮影してください。",
   "visualReview.failure.baseline-exists": "ベースラインは既にあります。置き換えを明示してください。",
   "visualReview.failure.unreadable-evidence": "保存された証拠を読み込めませんでした。",

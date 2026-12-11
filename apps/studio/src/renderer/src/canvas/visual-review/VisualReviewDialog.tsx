@@ -30,6 +30,7 @@ const FAILURE: Record<VisualReviewFailure, StringKey> = {
   cancelled: 'visualReview.failure.cancelled',
   'capture-failed': 'visualReview.failure.capture-failed',
   'compare-failed': 'visualReview.failure.compare-failed',
+  overloaded: 'visualReview.failure.overloaded',
   'no-baseline': 'visualReview.failure.no-baseline',
   'baseline-exists': 'visualReview.failure.baseline-exists',
   'unreadable-evidence': 'visualReview.failure.unreadable-evidence',

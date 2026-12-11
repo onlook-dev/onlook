@@ -309,7 +309,37 @@ describe('evidence validation and recovery', () => {
     expect(visualReviewStateOf(cwd, 'frame-broken').baseline).not.toBeNull();
     const quarantine = readdirSync(join(root, 'visual-review', workspaceHash(cwd), 'quarantine'));
     expect(quarantine).toHaveLength(1);
-    expect(JSON.parse(readFileSync(join(root, 'visual-review', workspaceHash(cwd), 'quarantine', quarantine[0]!), 'utf8'))).toEqual({ baseline: 'nonsense' });
+    expect(JSON.parse(readFileSync(join(root, 'visual-review', workspaceHash(cwd), 'quarantine', quarantine[0]!, 'entry.json'), 'utf8'))).toEqual({ baseline: 'nonsense' });
+  });
+
+  it('keeps a quarantined entry\'s pictures through later sweeps, replacements and a restart', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    const manifest = JSON.parse(readFileSync(manifestPath(), 'utf8')) as { frames: Record<string, { baseline: { png: string } }> };
+    const picture = manifest.frames['frame-1']!.baseline.png;
+    // A comparison list that is not a list makes the whole entry unreadable while it still names its picture.
+    manifest.frames['frame-1'] = { ...manifest.frames['frame-1']!, comparisons: 'nonsense' } as never;
+    writeFileSync(manifestPath(), JSON.stringify(manifest));
+
+    saveBaseline(cwd, 'frame-1', png(9, 7), facts({ image: { width: 9, height: 7 } }));
+    const quarantine = join(root, 'visual-review', workspaceHash(cwd), 'quarantine');
+    const bundle = readdirSync(quarantine)[0]!;
+    expect(readdirSync(join(quarantine, bundle)).sort()).toEqual(['entry.json', picture].sort());
+
+    // Another replacement sweeps the frame folder, not the bundle; a fresh store reads the same files.
+    saveBaseline(cwd, 'frame-1', png(10, 8), facts({ image: { width: 10, height: 8 } }));
+    resetVisualReviewStoreForTesting();
+    expect(readdirSync(join(quarantine, bundle)).sort()).toEqual(['entry.json', picture].sort());
+    expect(readdirSync(quarantine)).toHaveLength(1);
+  });
+
+  it('refuses to overwrite an unreadable entry when it cannot be quarantined', () => {
+    mkdirSync(join(root, 'visual-review', workspaceHash(cwd)), { recursive: true });
+    const broken = { baseline: { id: 'x', png: '../../escape.png', facts: {}, savedAt: 'now' }, comparisons: [] };
+    writeFileSync(manifestPath(), JSON.stringify({ version: 1, frames: { 'frame-broken': broken } }));
+    failWrites((path) => path.includes('quarantine') || path.endsWith('entry.json'));
+    expect(() => saveBaseline(cwd, 'frame-broken', png(), facts())).toThrow(VisualReviewStoreError);
+    const after = JSON.parse(readFileSync(manifestPath(), 'utf8')) as { frames: Record<string, unknown> };
+    expect(after.frames['frame-broken']).toEqual(broken);
   });
 
   it('treats a comparison that names another baseline as invalid', () => {

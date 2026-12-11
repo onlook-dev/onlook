@@ -133,6 +133,7 @@ export type VisualReviewFailure =
   | 'cancelled'
   | 'capture-failed'
   | 'compare-failed'
+  | 'overloaded'
   | 'no-baseline'
   | 'baseline-exists'
   | 'unreadable-evidence'
