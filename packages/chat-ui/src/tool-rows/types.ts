@@ -11,7 +11,7 @@ import type { IconType } from '@astryxdesign/core/Icon';
  * approval box beneath it carries that. `canceled` is its own arm, not `error`:
  * a stop is not a failure, so it keeps the quiet ink and says so (ONL-2231).
  */
-export type ToolRowStatus = 'running' | 'completed' | 'error' | 'canceled';
+export type ToolRowStatus = 'running' | 'completed' | 'error' | 'canceled' | 'denied';
 
 /**
  * What a row reveals when expanded. A row with no detail does not expand and
