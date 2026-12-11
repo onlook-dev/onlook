@@ -96,10 +96,12 @@ test('pressing Connect keeps the same button through the busy row, so keyboard f
     const [before] = panel.query('[data-testid="agent-app-claude-code-action"]');
     await act(async () => useAgentAppsStore.setState({ busy: ['claude-code'] }));
     const [during] = panel.query('[data-testid="agent-app-claude-code-action"]');
+    const isDisabledDuring = (during as HTMLButtonElement | undefined)?.disabled;
     await act(async () => useAgentAppsStore.setState({ busy: [], rows: [{ id: 'claude-code', isInstalled: true, entry: 'current', connects }] }));
     const [after] = panel.query('[data-testid="agent-app-claude-code-action"]');
     expect(before).toBeDefined();
     expect(during).toBe(before);
+    expect(isDisabledDuring).toBe(false);
     expect(after).toBe(before);
   } finally {
     await panel.unmount();

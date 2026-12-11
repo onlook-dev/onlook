@@ -186,6 +186,7 @@ export function AgentAppRow({ row, hasDivider }: { row: AgentAppRowProps; hasDiv
   const opensPage = row.action?.icon === undefined ? null : <OutwardGlyph>{row.action.icon}</OutwardGlyph>;
   const hasGhost = row.secondaryAction !== undefined;
   const main = row.action === undefined ? null : { label: row.action.label, variant: mainVariant(density), size: size.button, ...(opensPage === null ? {} : { endContent: opensPage }) };
+  const hasHover = row.action?.hover !== undefined && !isBusy;
   return (
     <Row
       glyph={row.glyph}
@@ -206,8 +207,8 @@ export function AgentAppRow({ row, hasDivider }: { row: AgentAppRowProps; hasDiv
           {row.action === undefined || main === null ? null : (
             // Busy keeps the button's own look at full strength with its spinner, never the library's half-opacity disabled slab.
             <span style={{ display: 'inline-grid', position: 'relative', ...(hasGhost ? { minWidth: `var(${MAIN_COLUMN}, 0px)` } : {}) }}>
-              <Tooltip content={row.action.hover === undefined ? null : <ActionHover hover={row.action.hover} />} isEnabled={row.action.hover !== undefined && !isBusy} placement="below" alignment="end" hasHoverIndication={false}>
-                <Button {...main} isDisabled={isSecondaryBusy} {...(isActionBusy ? SPINS : {})} onClick={row.action.onPress} data-agent-app-main="" data-testid={`agent-app-${row.id}-action`} />
+              <Tooltip content={row.action.hover === undefined ? null : <ActionHover hover={row.action.hover} />} isEnabled={hasHover} {...(hasHover ? {} : { isOpen: false })} placement="below" alignment="end" hasHoverIndication={false}>
+                <Button {...main} isDisabled={isSecondaryBusy} {...(isActionBusy ? { ...SPINS, isInterruptible: true } : {})} onClick={row.action.onPress} data-agent-app-main="" data-testid={`agent-app-${row.id}-action`} />
               </Tooltip>
               {hasGhost ? (
                 <span

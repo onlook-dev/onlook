@@ -571,13 +571,23 @@ describe('Antigravity, set up by an earlier build', () => {
     expect([app.paths.antigravityServers, app.paths.antigravityCli, record].map((path) => readFileSync(path, 'utf8'))).toEqual(before);
   });
 
-  test('an old entry still reads stale and comes out, with or without the app installed', async () => {
+  test('an older hosted entry reads stale and comes out, with or without the app installed', async () => {
     const app = fake();
-    write(app.paths.antigravityServers, { mcpServers: { onlook: { serverUrl: LOCAL_URL } } });
+    write(app.paths.antigravityServers, { mcpServers: { onlook: { serverUrl: 'https://mcp.onlook.com/mcp' } } });
     app.installed.clear();
     expect(agentAppRow(app.host, 'antigravity')).toMatchObject({ entry: 'stale', isInstalled: false });
     expect((await removeAgentApp(app.host, 'antigravity')).ok).toBe(true);
     expect(json(app.paths.antigravityServers)['mcpServers']).toEqual({});
+  });
+
+  test('a local entry, which only Manual setup writes, is the person’s own and Remove leaves it', async () => {
+    const app = fake();
+    for (const local of [LOCAL_URL, 'http://127.0.0.1:47820/mcp']) {
+      write(app.paths.antigravityServers, { mcpServers: { onlook: { serverUrl: local } } });
+      expect(agentAppRow(app.host, 'antigravity').entry).toBe('foreign');
+      expect((await removeAgentApp(app.host, 'antigravity')).ok).toBe(true);
+      expect(json(app.paths.antigravityServers)['mcpServers']['onlook']).toEqual({ serverUrl: local });
+    }
   });
 });
 

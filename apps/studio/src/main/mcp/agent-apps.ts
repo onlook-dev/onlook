@@ -98,15 +98,26 @@ function isOnOrigin(url: string, of: string | undefined): boolean {
   }
 }
 
+const isHosted = (url: string, hostedUrl: string | undefined): boolean => isOnOrigin(url, hostedUrl) || isOnOrigin(url, HOSTED_ORIGIN);
+
+type Judge = (fields: EntryFields, target: string | undefined, hostedUrl: string | undefined) => AgentAppEntry;
+
 /** Any address Onlook ever wrote, local or hosted, other than `target` is an older setup of Onlook's. */
-function judge(fields: EntryFields, target: string | undefined, hostedUrl: string | undefined): AgentAppEntry {
+const judge: Judge = (fields, target, hostedUrl) => {
   if (typeof fields.url === 'string') {
     if (fields.url === target) return 'current';
-    return LOCAL_URL.test(fields.url) || isOnOrigin(fields.url, hostedUrl) || isOnOrigin(fields.url, HOSTED_ORIGIN) ? 'stale' : 'foreign';
+    return LOCAL_URL.test(fields.url) || isHosted(fields.url, hostedUrl) ? 'stale' : 'foreign';
   }
   const last = Array.isArray(fields.args) ? fields.args.at(-1) : undefined;
   return typeof last === 'string' && basename(last) === BRIDGE_FILE ? 'stale' : 'foreign';
-}
+};
+
+/** Antigravity reaches the local server only through Manual setup, which the person owns, so only a hosted address is Onlook's. */
+const judgeHosted: Judge = (fields, target, hostedUrl) => {
+  if (typeof fields.url !== 'string') return 'foreign';
+  if (fields.url === target) return 'current';
+  return isHosted(fields.url, hostedUrl) ? 'stale' : 'foreign';
+};
 
 function jsonFields(entry: JsonObject): EntryFields {
   return { url: entry['url'] ?? entry['serverUrl'], args: entry['args'] };
@@ -118,14 +129,14 @@ interface JsonRead {
   value?: unknown;
 }
 
-function readEntry(path: string, target: string | undefined, hostedUrl: string | undefined): JsonRead {
+function readEntry(path: string, target: string | undefined, hostedUrl: string | undefined, judgeOf: Judge = judge): JsonRead {
   const read = readJsonObject(path);
   if (!read.ok) return { entry: 'unreadable' };
   const root = read.value ?? {};
   const servers = root['mcpServers'];
   const value = isJsonObject(servers) ? servers[SERVER_NAME] : undefined;
   if (value === undefined) return { entry: 'none', root };
-  return { entry: isJsonObject(value) ? judge(jsonFields(value), target, hostedUrl) : 'foreign', root, value };
+  return { entry: isJsonObject(value) ? judgeOf(jsonFields(value), target, hostedUrl) : 'foreign', root, value };
 }
 
 interface CodexTable {
@@ -311,7 +322,7 @@ function entryFor(host: AgentAppHost, id: AgentAppId): AgentAppEntry {
     case 'claude-desktop':
       return claudeConnectorEntry(host) ?? desktopBridgeEntry(host);
     case 'antigravity':
-      return readEntry(paths.antigravityServers, host.hostedUrl, host.hostedUrl).entry;
+      return readEntry(paths.antigravityServers, host.hostedUrl, host.hostedUrl, judgeHosted).entry;
   }
 }
 
@@ -687,7 +698,7 @@ function forgetAntigravitySignIns(stores: readonly StoreRead[], url: string): vo
 /** Every file Remove will write is read first, so one that does not parse changes nothing. */
 function removeAntigravity(host: AgentAppHost, entry: AgentAppEntry, replaced: AppRecord['replaced']): boolean {
   const path = agentAppPaths(host.places).antigravityServers;
-  const { entry: now, root } = readEntry(path, host.hostedUrl, host.hostedUrl);
+  const { entry: now, root } = readEntry(path, host.hostedUrl, host.hostedUrl, judgeHosted);
   const url = host.hostedUrl;
   const stores = entry === 'current' && url !== undefined ? readAntigravityStores(host) : [];
   if (now === 'unreadable' || root === undefined || stores === undefined) return false;
