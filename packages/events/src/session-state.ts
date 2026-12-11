@@ -146,6 +146,7 @@ export function createSessionProjection(): SessionProjection {
   /** Kept past `turn.ended`: a failed result's `session.error` follows the end (ONL-2187). */
   let currentTurnId: string | undefined;
   let lastUserTurnId: string | undefined;
+  let usageErrorId: string | undefined;
   /** A dismissal interrupts its turn to end it, which is not a stop to resume (ONL-2901). */
   let dismissedSinceUser = false;
   const userRows = new Map<string, number>();
@@ -208,6 +209,7 @@ export function createSessionProjection(): SessionProjection {
     }
     switch (e.type) {
       case 'session.started':
+        usageErrorId = undefined;
         state.sessionId = e.sessionId;
         state.cwd = e.cwd;
         if (e.modelSelection !== undefined) state.modelSelection = e.modelSelection;
@@ -266,6 +268,7 @@ export function createSessionProjection(): SessionProjection {
         settleThinking(undefined, true);
         // The sign-in card, or codex's banner, renders a failure a sign-in can fix (ONL-2187, ONL-2114, ONL-2491); one Claude death raises two errors, one card.
         if (!isSignInFixable(e.code) && !(turnHasPrompt && turnHasErrorRow)) {
+          usageErrorId = e.eventId;
           appendItem({
             kind: 'error',
             id: e.eventId,
@@ -598,11 +601,27 @@ export function createSessionProjection(): SessionProjection {
         turnTextIndices = [];
         break;
       }
+      case 'usage.account':
+        if (state.usageAccount === e.account) break;
+        if (state.usageAccount !== undefined || e.account === null) usageErrorId = undefined;
+        state.usageAccount = e.account;
+        state.limits = [];
+        delete state.limitsAvailability;
+        for (const [index, item] of items.entries()) {
+          if (item.kind === 'error' && item.limit?.resetsAt !== undefined) {
+            replaceItem(index, { ...item, limit: { window: item.limit.window } });
+          }
+        }
+        break;
       case 'usage.limits':
-        state.limits = [...new Map([...(state.limits ?? []), ...e.windows].map((window) => [window.kind, window])).values()];
+        if (state.usageAccount !== e.account) break;
+        state.limits = e.availability === undefined
+          ? [...new Map([...(state.limits ?? []), ...e.windows].map((window) => [window.kind, window])).values()]
+          : e.windows;
+        state.limitsAvailability = e.availability ?? 'available';
         {
           const last = items[items.length - 1];
-          if (last?.kind === 'error' && isLimitShaped(last.code, last.apiErrorStatus) && last.limit?.window === 'unknown') {
+          if (last?.kind === 'error' && last.id === usageErrorId && isLimitShaped(last.code, last.apiErrorStatus) && last.limit?.window === 'unknown') {
             replaceItem(items.length - 1, { ...last, limit: rateLimitHit(state.limits, e.ts / 1000) });
           }
         }

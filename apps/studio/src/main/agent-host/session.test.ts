@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest } from 'bun:test';
-import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles } from '@studio/fixtures';
-import type { McpSdkServerConfigWithInstance, Query, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
-import { foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
+import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles, makeStateRoot } from '@studio/fixtures';
+import type { McpSdkServerConfigWithInstance, Query, SDKControlGetUsageResponse, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
+import { CLAUDE_LOGIN_COMMAND, foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
 import type { AgentConnection, GithubProjectCommand, ModelSelection, PermissionMode, StudioEvent } from '@studio/events';
 import { existsSync, rmSync, symlinkSync } from 'node:fs';
 import * as fs from 'node:fs';
@@ -25,6 +25,10 @@ import { DELETE_PROJECT_FILE_TOOL, PROJECT_SETUP_TOOL_NAMES, STUDIO_MCP_SERVER }
 import { t } from '@studio/i18n';
 import { writeFileSync } from 'node:fs';
 import { WINDOWS_ADVERSARIAL_COMMANDS } from './windows-shell.test-cases.js';
+import { AgentHost } from './index.js';
+import { SessionMap } from './session-map.js';
+import { readStateFile } from '../state/file.js';
+import { claudeAccountKey } from './claude-quota.js';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
@@ -61,13 +65,19 @@ function interceptConnectorPolls() {
 }
 
 const savedFlags = process.env['STUDIO_FLAGS'];
+const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
+beforeAll(() => { process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'claude-session' }); });
 beforeEach(() => { process.env['STUDIO_FLAGS'] = 'connectors'; });
 afterEach(() => {
   if (savedFlags === undefined) delete process.env['STUDIO_FLAGS'];
   else process.env['STUDIO_FLAGS'] = savedFlags;
 });
 
-afterAll(cleanupTempFixtures);
+afterAll(() => {
+  if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
+  else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
+  cleanupTempFixtures();
+});
 
 describe('Claude skill discovery and invocation', () => {
   it('keeps the answer and context with a skill submitted to an open question', async () => {
@@ -141,9 +151,13 @@ type PreToolUse = (
   toolUseID?: string,
 ) => Promise<unknown>;
 
+let nextQuotaFixture = 0;
+
 function fakeSdk(
-  options: { inputReady?: Promise<void>; interruptReady?: Promise<void>; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { accountInfo?: Query['accountInfo']; usage?: () => Promise<SDKControlGetUsageResponse>; inputReady?: Promise<void>; interruptReady?: Promise<void>; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
 ) {
+  const quotaEmail = `session-test-${++nextQuotaFixture}@example.test`;
+  const accountInfo = options.accountInfo ?? (async () => options.usage === undefined ? {} : { email: quotaEmail });
   const feed: unknown[] = [];
   let wake: (() => void) | undefined;
   let done = false;
@@ -226,6 +240,8 @@ function fakeSdk(
       },
       applyFlagSettings: async (): Promise<void> => undefined,
       supportedModels: async (): Promise<unknown[]> => options.models ?? [],
+      accountInfo,
+      ...(options.usage === undefined ? {} : { usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: options.usage }),
       mcpServerStatus: async () => { connectorReads += 1; return options.connectors ?? []; },
       mcpAuthenticate: async (name: string) => {
         authenticated.push(name);
@@ -484,6 +500,8 @@ it('security preserves project conventions and selected skill text while excludi
 
 function makeSession(
   options: {
+    accountInfo?: Query['accountInfo'];
+    usage?: () => Promise<SDKControlGetUsageResponse>;
     inputReady?: Promise<void>;
     interruptReady?: Promise<void>;
     promptBackpressure?: Promise<void>;
@@ -549,6 +567,193 @@ function makeSession(
   });
   return { sdk, session, emitted, states, turns, starts, stalls, endings, order, granted };
 }
+
+it('restores saved quota only for the verified Claude account and drops reads on switch and sign-out', async () => {
+  const previousRoot = process.env['STUDIO_STATE_ROOT'];
+  process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'claude-owned-quota' });
+  const accounts = new SessionMap();
+  const host = new AgentHost(false, accounts);
+  const emailA = 'quota-a@example.test';
+  const emailB = 'quota-b@example.test';
+  const cacheKeyA = claudeAccountKey(emailA)!;
+  const cacheKeyB = claudeAccountKey(emailB)!;
+  const response = { rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: '2099-01-01T12:00:00Z' } } } as SDKControlGetUsageResponse;
+  const seed = makeSession({ accountInfo: async () => ({ email: emailA }), usage: async () => response });
+  const readA = Promise.withResolvers<SDKControlGetUsageResponse>();
+  const renewalRead = Promise.withResolvers<SDKControlGetUsageResponse>();
+  const readB = Promise.withResolvers<SDKControlGetUsageResponse>();
+  const same = makeSession({ accountInfo: async () => ({ email: emailA }), usage: () => readA.promise });
+  const renewed = makeSession({ accountInfo: async () => ({ email: emailA }), usage: () => renewalRead.promise });
+  let readsB = 0;
+  const other = makeSession({ accountInfo: async () => ({ email: emailB }), usage: () => ++readsB === 1 ? Promise.resolve(response) : readB.promise });
+  const signedIn = (email: string) => host.noteClaudeSetup({ status: 'signed-in', command: CLAUDE_LOGIN_COMMAND, email }, { afterLogin: false });
+  const quota = (session: AgentSession) => foldSessionState(session.eventsSince());
+  const savedQuota = () => readStateFile(join(process.env['STUDIO_STATE_ROOT']!, 'claude-quota.json'), 1);
+  const late = { ...response, rate_limits: { five_hour: { ...response.rate_limits?.five_hour, utilization: 91 } } } as SDKControlGetUsageResponse;
+  try {
+    signedIn(emailA);
+    seed.session.open();
+    await drain();
+    expect(quota(seed.session).limits?.[0]?.usedPercent).toBe(32);
+    const firstToken = quota(seed.session).usageAccount;
+    await seed.session.close();
+
+    accounts.set(same.session);
+    same.session.open();
+    await drain();
+    expect(quota(same.session).limits?.[0]?.usedPercent).toBe(32);
+    const accountA = quota(same.session).usageAccount;
+    expect(accountA).toMatch(/^[\da-f-]{36}$/);
+    expect(accountA).not.toBe(firstToken);
+    expect(JSON.stringify(same.session.eventsSince())).not.toContain(emailA);
+    expect(JSON.stringify(same.session.eventsSince())).not.toContain(cacheKeyA);
+    expect(same.session.events.some((event) => event.type === 'usage.limits')).toBe(false);
+    expect(savedQuota()).toMatchObject({ kind: 'data', data: { account: cacheKeyA, windows: [{ window: { usedPercent: 32 } }] } });
+
+    for (const status of ['checking', 'verifying'] as const) {
+      host.noteClaudeSetup({ status, command: CLAUDE_LOGIN_COMMAND }, { afterLogin: true });
+      expect(quota(same.session).limits?.[0]?.usedPercent).toBe(32);
+    }
+    host.noteClaudeSetup({ status: 'signing-in', command: CLAUDE_LOGIN_COMMAND }, { afterLogin: true });
+    expect(quota(same.session)).toMatchObject({ usageAccount: null, limits: [] });
+    signedIn(emailA);
+    readA.resolve(late);
+    await drain();
+    expect(same.emitted.at(-1)).toMatchObject({ type: 'usage.account', account: null });
+    expect(savedQuota()).toMatchObject({ kind: 'data', data: { account: cacheKeyA, windows: [{ window: { usedPercent: 32 } }] } });
+
+    accounts.set(renewed.session);
+    renewed.session.open();
+    await drain();
+    expect(quota(renewed.session).limits?.[0]?.usedPercent).toBe(32);
+
+    signedIn(emailB);
+    renewalRead.resolve(late);
+    await drain();
+    expect(quota(renewed.session)).toMatchObject({ usageAccount: null, limits: [] });
+    expect(renewed.emitted.at(-1)).toMatchObject({ type: 'usage.account', account: null });
+    expect(savedQuota()).toEqual({ kind: 'missing' });
+
+    accounts.set(other.session);
+    other.session.restoreTranscript(seed.emitted.flatMap((event) => event.type === 'usage.limits' ? [{ ...event, account: undefined }] : []));
+    expect(other.emitted).toEqual([]);
+    other.session.open();
+    await drain();
+    expect(quota(other.session).usageAccount).not.toBe(accountA);
+    expect(other.emitted.filter((event) => event.type === 'usage.limits')).toHaveLength(1);
+    expect(savedQuota()).toMatchObject({ kind: 'data', data: { account: cacheKeyB, windows: [{ window: { usedPercent: 32 } }] } });
+    other.sdk.push({ type: 'system', subtype: 'init' });
+    await drain();
+    expect(readsB).toBe(2);
+    host.noteClaudeSetup({ status: 'signed-out', command: CLAUDE_LOGIN_COMMAND }, { afterLogin: false });
+    readB.resolve(late);
+    await drain();
+    expect(quota(other.session)).toMatchObject({ usageAccount: null });
+    expect(other.emitted.filter((event) => event.type === 'usage.limits')).toHaveLength(1);
+    expect(savedQuota()).toEqual({ kind: 'missing' });
+  } finally {
+    await Promise.all([seed.session.close(), same.session.close(), renewed.session.close(), other.session.close()]);
+    if (previousRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
+    else process.env['STUDIO_STATE_ROOT'] = previousRoot;
+  }
+});
+
+it('refreshes Claude plan usage at open before a prompt, initialization, and settled turns', async () => {
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: async () => {
+    reads += 1;
+    return { rate_limits_available: true, rate_limits: { five_hour: { utilization: reads * 10, resets_at: '2030-01-02T12:00:00Z' } } } as SDKControlGetUsageResponse;
+  } });
+  session.open();
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(10);
+  expect(sdk.sent).toEqual([]);
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(20);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(30);
+  await session.close();
+  sdk.end();
+});
+
+it('discards a Claude usage snapshot when a newer live limit event arrives', async () => {
+  let resolve!: (response: SDKControlGetUsageResponse) => void;
+  const reading = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+  const { session, sdk, emitted } = makeSession({ usage: () => reading });
+  session.open();
+  sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+  await drain();
+  sdk.push({ type: 'rate_limit_event', rate_limit_info: { rateLimitType: 'five_hour', utilization: 0.9, status: 'allowed_warning' } });
+  await drain();
+  resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: null } } } as SDKControlGetUsageResponse);
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(0.9);
+  await session.close();
+  sdk.end();
+});
+
+for (const ending of ['close', 'stream-end'] as const) {
+  it(`discards a Claude usage snapshot after ${ending}`, async () => {
+    let resolve!: (response: SDKControlGetUsageResponse) => void;
+    const reading = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+    const { session, sdk, emitted } = makeSession({ usage: () => reading });
+    session.open();
+    sdk.push({ type: 'system', subtype: 'init', model: 'claude-model' });
+    await drain();
+    if (ending === 'close') await session.close();
+    else { sdk.end(); await drain(); }
+    resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 32, resets_at: null } } } as SDKControlGetUsageResponse);
+    await drain();
+    expect(emitted.filter((event) => event.type === 'usage.limits')).toEqual([]);
+    await session.close();
+    sdk.end();
+  });
+}
+
+it('keeps a replacement Query independent of the old pending usage read', async () => {
+  let resolve!: (response: SDKControlGetUsageResponse) => void;
+  const pending = new Promise<SDKControlGetUsageResponse>((done) => { resolve = done; });
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: () => {
+    reads += 1;
+    return reads === 1 ? pending : Promise.resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 45, resets_at: null } } } as SDKControlGetUsageResponse);
+  } });
+  session.open();
+  await drain();
+  sdk.fail('Claude Code process exited with code 1');
+  await drain();
+  sdk.recover();
+  session.open();
+  await drain();
+  expect(reads).toBe(2);
+  resolve({ rate_limits_available: true, rate_limits: { five_hour: { utilization: 1, resets_at: null } } } as SDKControlGetUsageResponse);
+  await drain();
+  expect(foldSessionState(emitted).limits).toEqual([{ kind: 'five_hour', usedPercent: 45 }]);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(reads).toBe(3);
+  await session.close();
+  sdk.end();
+});
+
+it('publishes unavailable Claude plan readings without erasing held windows', async () => {
+  let reads = 0;
+  const { session, sdk, emitted } = makeSession({ usage: async () => {
+    reads += 1;
+    return { rate_limits_available: reads === 1, rate_limits: reads === 1 ? { five_hour: { utilization: 32, resets_at: null } } : null } as SDKControlGetUsageResponse;
+  } });
+  session.open();
+  await drain();
+  expect(foldSessionState(emitted).limits?.[0]?.usedPercent).toBe(32);
+  sdk.push({ type: 'result', subtype: 'success', is_error: false, result: 'Done' });
+  await drain();
+  expect(foldSessionState(emitted).limits).toEqual([{ kind: 'five_hour', usedPercent: 32 }]);
+  expect(foldSessionState(emitted).limitsAvailability).toBe('account_unavailable');
+  await session.close();
+  sdk.end();
+});
 
 describe('explicit Claude turn coordination', () => {
   it('an interrupt during teardown cannot resume the turn or release a held prompt', async () => {

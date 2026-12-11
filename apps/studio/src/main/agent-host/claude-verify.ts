@@ -9,7 +9,7 @@ import { agentVerify } from '../diagnostics/gate.js';
 import type { Env } from '../env/shell-env.js';
 import { log } from '../log/index.js';
 import { filledStr as str, num } from './coerce.js';
-import { rateLimitWindow } from './reduce.js';
+import { rateLimitWindow } from './rate-limits.js';
 
 const logger = log('agent-host');
 
