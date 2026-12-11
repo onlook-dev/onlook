@@ -11,10 +11,10 @@ import { clearCode } from './code/store.js';
 import { BlankCreateModal } from './create/BlankCreateModal.js';
 import { startBlankCreate } from './create/store.js';
 import { useProjectCreateStore } from './create/projectCreate.js';
-import { applyCreateScreen, commitFirstScreen, screenForCreate, type Screen } from './activation/advance.js';
+import { applyCreateScreen, commitFirstScreen, onboardingScreen, screenForCreate, type Screen } from './activation/advance.js';
 import { primeAppInfo } from './app/store.js';
 import { capable } from './capabilities.js';
-import { primeFlags, useFlag } from './flags/store.js';
+import { primeFlags } from './flags/store.js';
 import { heldProjectPath, parkedAssignment } from './heldProject.js';
 import { ParkedTab } from './ParkedScreen.js';
 import { BIRTH_PURPOSE, BIRTH_REQUIRES_SESSION, TAB_ID } from './tabIdentity.js';
@@ -55,8 +55,8 @@ import { screenSurface } from './activation/surfaces.js';
 import { primeGithub, watchGithub } from './github-import/store.js';
 import { chooseHelp } from './rail/helpMenuRows.js';
 import { studio } from './bridge.js';
-import { AgentAppsDialogHost } from './agent/AgentAppsDialogHost.js';
-import { openAgentSetup } from './agent/agentApps.js';
+import { AgentAppsSubscription } from './agent/agentAppRows.js';
+import { useAgentSetupOn } from './agent/agentApps.js';
 import { useShortcut } from './shortcuts/index.js';
 
 /* Module scope: the session is the tab's, not a component's, and every screen below opens projects through it. */
@@ -66,7 +66,7 @@ const AccessBoundary = capable('account') ? lazy(() => import('./cloud/AccessBou
 
 export function Root(): React.JSX.Element {
   useTabNotices();
-  const isAgentSetupOn = useFlag('outsideAgentSetup');
+  const isAgentSetupOn = useAgentSetupOn();
   const agentAppCompletion = useRef<Promise<void>>(Promise.resolve());
   useShortcut('ui.nav-back', () => studio().navBack());
   useShortcut('ui.nav-forward', () => studio().navForward());
@@ -204,7 +204,9 @@ export function Root(): React.JSX.Element {
         await settingsReady;
         if (!isActive) return;
         if (!onboardingState.hasOnboarded) {
-          commitFirst({ kind: 'onboarding', ...('resumeAt' in onboardingState ? { resumeAt: onboardingState.resumeAt } : {}), ...('harness' in onboardingState ? { harness: onboardingState.harness } : {}) });
+          const next = await onboardingScreen({ ...('resumeAt' in onboardingState ? { resumeAt: onboardingState.resumeAt } : {}), ...('harness' in onboardingState ? { harness: onboardingState.harness } : {}) }, flagsReady);
+          if (!isActive) return;
+          commitFirst(next);
           return;
         }
 
@@ -354,7 +356,7 @@ export function Root(): React.JSX.Element {
           }}
           onCreateBlank={createBlankFromProjects}
           onOpenAgentSetup={() => {
-            openAgentSetup({ entryPoint: 'projects' });
+            openSettings('agent-setup-card', 'agent-apps');
           }}
         />
       );
@@ -380,7 +382,7 @@ export function Root(): React.JSX.Element {
       <ReportDialog />
       {/* Here, not in `App`: this returns the Projects Screen before `App` renders, so a mount there has no door on Projects. */}
       <SettingsDialog />
-      {isAgentSetupOn ? <AgentAppsDialogHost /> : null}
+      {isAgentSetupOn ? <AgentAppsSubscription /> : null}
     </>
   );
 

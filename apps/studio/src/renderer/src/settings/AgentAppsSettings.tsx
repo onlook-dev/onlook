@@ -1,0 +1,81 @@
+import { useEffect, useRef, useState } from 'react';
+import { Button } from '@astryxdesign/core/Button';
+import { HStack } from '@astryxdesign/core/HStack';
+import { Text } from '@astryxdesign/core/Text';
+import { VStack } from '@astryxdesign/core/VStack';
+import { t } from '@studio/i18n';
+import { AgentAppPromptRow, AgentAppRow, AgentApps, type AgentAppRowProps } from '@studio/onboarding-ui';
+import { quietPromptRow, useAgentAppRows, useAgentSetupSurface, useOtherAgentRows, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
+import { loadAgentAccess, useAgentAccessStore } from '../agent/agentAccess.js';
+import { useAgentAppsStore } from '../agent/agentApps.js';
+import { SettingsSection } from './rows.js';
+import { clearSettingsFocus, useSettingsDialogStore } from './settingsDialogStore.js';
+
+export function useSettingsAgentSetupSurface(): void {
+  const fromCard = useSettingsDialogStore((state) => state.source === 'agent-setup-card');
+  useAgentSetupSurface(fromCard ? 'projects' : 'settings');
+}
+
+function rowsOf(rows: readonly AgentAppRowProps[]): React.JSX.Element[] {
+  return rows.map((row) => <AgentAppRow key={row.id} row={row} hasDivider={false} />);
+}
+
+/** A sign-in row's height and Settings' row inset, so the group keeps its shape across failed, retrying and loaded. */
+const FAILED_ROW = { minHeight: 64, paddingBlock: 'var(--spacing-3)', paddingInline: 'var(--spacing-5)', boxSizing: 'border-box' } as const;
+const FAILED_LINE = { flex: '1 1 auto', minWidth: 0 } as const;
+
+/** The account's sign-ins, as a Settings section of their own: absent while the list loads and when there are none. */
+function OtherAgents(): React.JSX.Element | null {
+  const phase = useAgentAccessStore((state) => state.phase);
+  const rows = useOtherAgentRows();
+  const [isRetrying, setRetrying] = useState(false);
+  useEffect(() => {
+    if (phase !== 'loading') setRetrying(false);
+  }, [phase]);
+  const hasFailed = phase === 'failed' || (phase === 'loading' && isRetrying);
+  if (!hasFailed && rows.length === 0) return null;
+  const retry = (): void => {
+    setRetrying(true);
+    void loadAgentAccess();
+  };
+  return (
+    <AgentApps density="settings">
+      <SettingsSection label={t('account.agentAccess.otherGroup')} description={t('account.agentAccess.otherGroupDescription')} testId="agent-apps-other-agents">
+        {hasFailed
+          ? [(
+              <HStack key="failed" gap={4} vAlign="center" justify="between" style={FAILED_ROW} data-testid="agent-apps-other-agents-failed">
+                <Text type="supporting" color="secondary" style={FAILED_LINE}>{t('account.agentAccess.failed')}</Text>
+                <Button label={t('onboarding.action.retry')} variant="secondary" size="sm" isLoading={isRetrying} onClick={retry} data-testid="agent-apps-other-agents-retry" />
+              </HStack>
+            )]
+          : rowsOf(rows)}
+      </SettingsSection>
+    </AgentApps>
+  );
+}
+
+/** Two of Settings' own sections, spaced as the pane spaces its sections. */
+export function AgentAppsSettings(): React.JSX.Element {
+  const isFocused = useSettingsDialogStore((state) => state.focus === 'agent-apps');
+  const isPrimed = useAgentAppsStore((state) => state.isPrimed);
+  useSettingsAgentSetupSurface();
+  const rows = useAgentAppRows();
+  const prompt = usePromptRowProps();
+  const isServerMissing = useServerMissing();
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!isFocused || !isPrimed) return;
+    ref.current?.scrollIntoView({ block: 'start' });
+    clearSettingsFocus();
+  }, [isFocused, isPrimed]);
+  return (
+    <VStack ref={ref} gap={8} data-testid="settings-section-agent-apps">
+      <AgentApps density="settings">
+        <SettingsSection label={t('settings.agentApps.title')} description={t(isServerMissing ? 'settings.agentApps.noServer' : 'settings.agentApps.description')} testId="agent-apps-list">
+          {[...rowsOf(rows), isServerMissing ? <AgentAppRow key="diy" row={quietPromptRow(prompt)} hasDivider={false} /> : <AgentAppPromptRow key="diy" {...prompt} />]}
+        </SettingsSection>
+      </AgentApps>
+      <OtherAgents />
+    </VStack>
+  );
+}

@@ -13,6 +13,9 @@ export type { CloudIdentity, OnlookClient, OnlookClientOptions } from './client.
 // What a provider's optional `capabilities` export may name; without the export, main derives the answers from the build.
 export type { ProviderCapabilities } from './client.js';
 
+// The relay that lets an agent signed in through the cloud reach this app's tools.
+export type { AgentRelay, AgentRelayCall, AgentRelayClient, AgentRelayClientKind, AgentRelayDevice, AgentRelayExecutor, AgentRelayLink } from './client.js';
+
 // Holds the provider's `OnlookState` and tells subscribers when it changes.
 export { statePublisher } from './client.js';
 
