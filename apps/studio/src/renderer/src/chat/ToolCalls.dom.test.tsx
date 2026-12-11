@@ -27,6 +27,7 @@ test.each([1, 3])('expanded activity reports exactly %i failed commands', async 
   await act(async () => root!.render(<ToolCalls calls={calls} turnSucceeded={failed === 1} strings={chatStrings('ChatGPT', 'codex', false)} chevronIcon={ForwardIcon} onRespond={() => undefined} />));
   const summary = container.querySelector<HTMLButtonElement>('[data-testid="tool-activity"] > button')!;
   expect(summary.textContent).toBe(failed === 1 ? 'Ran 3 steps' : 'Ran 3 steps, 3 failed');
+  expect(summary.getAttribute('data-status')).toBe(failed === 1 ? 'completed' : 'error');
   await act(async () => summary.click());
 
   const group = container.querySelector('[data-testid="tool-grouped-commands"] > button');
