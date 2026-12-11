@@ -8,6 +8,21 @@ function answering(answer: () => Promise<StudioFlags>): void {
   };
 }
 
+/** Main's push channel: `push` delivers what main broadcasts once a fresh install's first signed-in read turns flags on (ONL-3608). */
+function answeringAndPushing(answer: () => Promise<StudioFlags>): { push: (flags: StudioFlags) => void; listening: () => number } {
+  const listeners = new Set<(flags: StudioFlags) => void>();
+  (globalThis as unknown as { window: { studio: unknown } }).window = {
+    studio: {
+      appFlags: answer,
+      onFlagsChanged: (listener: (flags: StudioFlags) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  };
+  return { push: (flags) => { for (const listener of listeners) listener(flags); }, listening: () => listeners.size };
+}
+
 afterEach(() => {
   seedFlags();
 });
@@ -49,5 +64,31 @@ describe('the renderer flag store (ONL-2661)', () => {
     answering(() => Promise.reject(new Error('no bridge')));
     await primeFlags();
     expect(flagEnabled('sections')).toBe(false);
+  });
+
+  it('takes the flags main pushes after its first answer', async () => {
+    const main = answeringAndPushing(async () => ({ sections: true, connectors: false }) as StudioFlags);
+    await primeFlags();
+    expect(flagEnabled('outsideAgentSetup')).toBe(false);
+    main.push({ sections: true, connectors: false, outsideAgentSetup: true, cloudMcp: true } as StudioFlags);
+    expect(flagEnabled('outsideAgentSetup')).toBe(true);
+    expect(flagEnabled('cloudMcp')).toBe(true);
+  });
+
+  it('keeps a push when the first answer, read before it, arrives after it', async () => {
+    const { promise, resolve } = Promise.withResolvers<StudioFlags>();
+    const main = answeringAndPushing(() => promise);
+    const priming = primeFlags();
+    main.push({ sections: true, connectors: false, outsideAgentSetup: true, cloudMcp: true } as StudioFlags);
+    resolve({ sections: true, connectors: false, outsideAgentSetup: false } as StudioFlags);
+    await priming;
+    expect(flagEnabled('outsideAgentSetup')).toBe(true);
+  });
+
+  it('stops hearing main once a test seeds its own flags', async () => {
+    const main = answeringAndPushing(async () => ({ sections: true, connectors: false }) as StudioFlags);
+    await primeFlags();
+    seedFlags();
+    expect(main.listening()).toBe(0);
   });
 });

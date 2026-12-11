@@ -22,6 +22,7 @@ import type { ToolFrameLinks } from './tool-rows/types.js';
 
 export interface ToolCallsProps {
   calls: ToolCallView[];
+  turnSucceeded?: boolean;
   strings: ChatStrings;
   chevronIcon: IconType;
   onRespond: RespondToPermission;
@@ -43,6 +44,7 @@ export function toolLineContext(strings: ChatStrings, canvasNameOf: CanvasNameOf
 
 export function ToolCalls({
   calls,
+  turnSucceeded,
   strings,
   chevronIcon,
   onRespond,
@@ -119,8 +121,12 @@ export function ToolCalls({
     const current = [...steps].reverse().find((node) => 'status' in node && node.status === 'running');
     /* A single step keeps its own sentence, with the row's own failed suffix: the summaries have no singular form.
        `stepsDone` counts the rows on screen, and the summaries the steps behind them (ONL-3453). */
-    const headline = failed > 0 && tried > 1
+    const hasFailureCount = failed > 0 && tried > 1;
+    const showFailureCount = hasFailureCount && (isRunning || !turnSucceeded);
+    const headline = showFailureCount
       ? { verb: fill(isRunning ? rowStrings.stepsRunningFailed : rowStrings.stepsFailed, { count: tried, failed }) }
+      : hasFailureCount
+      ? { verb: fill(rowStrings.stepsDone, { count: tried }) }
       : isRunning && current !== undefined
       ? headlineOf(current)
       : steps.length === 1 ? headlineOf(steps[0]!) : { verb: fill(rowStrings.stepsDone, { count: steps.length }) };
@@ -131,7 +137,7 @@ export function ToolCalls({
         label={<RowSentence verb={headline.verb} {...(headline.target !== undefined ? { target: headline.target } : {})} {...(suffix !== undefined ? { suffix } : {})} />}
         labelKey={`${headline.verb}|${headline.target ?? ''}`}
         isRunning={isRunning}
-        status={denied ? 'denied' : failed > 0 ? 'error' : isRunning ? 'running' : 'completed'}
+        status={denied ? 'denied' : showFailureCount || suffix !== undefined ? 'error' : isRunning ? 'running' : 'completed'}
         chevronIcon={chevronIcon}
       >
         {details}
@@ -176,6 +182,7 @@ export function ToolCalls({
             <ToolGroupedCommands
               verb={say(node.verb, running)}
               items={node.items}
+              failedCount={node.failedCount}
               status={node.status}
               chevronIcon={chevronIcon}
               strings={rowStrings}

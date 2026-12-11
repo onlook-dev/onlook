@@ -63,7 +63,7 @@ export type ToolRowNode =
       key: string;
       verb: ToolVerbId;
       items: Array<{ description?: string; command: string }>;
-      failedCount?: number;
+      failedCount: number;
       status: ToolRowStatus;
     }
   | { kind: 'answered'; key: string; questions: Question[]; answers: QuestionAnswers }

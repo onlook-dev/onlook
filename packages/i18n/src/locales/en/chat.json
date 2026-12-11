@@ -331,6 +331,7 @@
   "chat.tool.row.stepsRunningFailed": "Running {count} steps, {failed} failed",
   "chat.tool.row.commandsRan.running": "Running {target}",
   "chat.tool.row.commandsRan.done": "Ran {target}",
+  "chat.tool.row.commandsRan.failed": "Ran {count} commands, {failed} failed",
   "chat.tool.row.overflow": "+{count} more",
   "chat.tool.row.lineCount": "{count} lines",
   "chat.tool.line.searchCode.running": "Searching the code for {target}",

@@ -3,7 +3,7 @@ import { app } from 'electron';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { devSwitches } from '../env/dev-switches.js';
 import { resolvedUserEnv, userEnv } from '../env/shell-env.js';
-import { flagOn } from '../flags/index.js';
+import { flagOn, whenFlagOn } from '../flags/index.js';
 import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
@@ -42,11 +42,16 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
 }
 
 export async function startOutsideAgentServer(): Promise<void> {
-  const viaCloud = flagOn('cloud-mcp');
-  if (viaCloud) {
+  let isFollowHeard = false;
+  const hearFollow = (): void => {
+    if (isFollowHeard) return;
+    isFollowHeard = true;
     hearFollowChanges(revealProject);
+  };
+  whenFlagOn('cloud-mcp', () => {
+    hearFollow();
     offerAgentRelay(hostedExecutor((kind, from, seat) => serverFor(kind, from, 'cloud', seat)), { appVersion: app.getVersion() });
-  }
+  });
   const port = mcpPortFor({ enabled: flagOn('local-mcp-server'), packaged: app.isPackaged, switches: devSwitches });
   if (port === undefined) return;
   const connectionFile = join(stateRoot(), 'mcp.json');
@@ -76,7 +81,7 @@ export async function startOutsideAgentServer(): Promise<void> {
     },
   });
   if (running === undefined) return;
-  if (!viaCloud) hearFollowChanges(revealProject);
+  hearFollow();
   const bridgeSource = bridgeSources['./bridge.mjs'];
   if (bridgeSource === undefined) {
     logger.warn('mcp bridge missing from the build');
