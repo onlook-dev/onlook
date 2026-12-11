@@ -142,6 +142,7 @@ export function createSessionProjection(): SessionProjection {
   let turnHasPrompt = false;
   let turnPromptId: string | undefined;
   let turnHasErrorRow = false;
+  let pendingSuggestion: { turnId: string; rowIndex: number } | undefined;
   /** Kept past `turn.ended`: a failed result's `session.error` follows the end (ONL-2187). */
   let currentTurnId: string | undefined;
   let lastUserTurnId: string | undefined;
@@ -234,6 +235,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.ended':
+        pendingSuggestion = undefined;
         activeToolTurn = undefined;
         if (e.reason === 'interrupted') state.interrupted = !dismissedSinceUser;
         else if (e.reason === 'error') state.interrupted = false;
@@ -244,6 +246,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.boundary':
+        pendingSuggestion = undefined;
         activeToolTurn = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
@@ -258,6 +261,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'session.error':
+        pendingSuggestion = undefined;
         closeToolGroup();
         settleThinking(undefined, true);
         // The sign-in card, or codex's banner, renders a failure a sign-in can fix (ONL-2187, ONL-2114, ONL-2491); one Claude death raises two errors, one card.
@@ -283,6 +287,7 @@ export function createSessionProjection(): SessionProjection {
         break;
 
       case 'turn.started':
+        if (pendingSuggestion?.turnId !== e.turnId) pendingSuggestion = undefined;
         if (activeToolTurn?.id !== e.turnId) {
           activeToolTurn = { id: e.turnId, groups: [] };
         }
@@ -330,6 +335,9 @@ export function createSessionProjection(): SessionProjection {
           closeToolGroup();
           settleThinking(undefined, true);
           if (e.messageId !== undefined) userRows.set(e.messageId, items.length);
+          if (row.origin === 'suggestion' && !joinsTurn && !row.hidden && row.delivery === undefined) {
+            pendingSuggestion = { turnId: e.turnId, rowIndex: items.length };
+          }
           appendItem(row);
         }
         turnPrompt = resendOf(row);
@@ -534,8 +542,17 @@ export function createSessionProjection(): SessionProjection {
       }
 
       case 'turn.ended': {
+        const turnSucceeded = e.isError !== true && (e.stopReason === 'completed' || e.stopReason === 'success' || e.stopReason === 'end_turn');
+        if (pendingSuggestion?.turnId === e.turnId) {
+          const { rowIndex } = pendingSuggestion;
+          pendingSuggestion = undefined;
+          const row = items[rowIndex];
+          if (row?.kind === 'user' && row.delivery === undefined && turnSucceeded) {
+            replaceItem(rowIndex, { ...row, suggestionOutcome: 'succeeded' });
+          }
+        }
         if (activeToolTurn?.id === e.turnId) {
-          if (e.isError !== true && (e.stopReason === 'completed' || e.stopReason === 'success' || e.stopReason === 'end_turn')) {
+          if (turnSucceeded) {
             for (const index of activeToolTurn.groups) {
               const group = items[index];
               if (group?.kind === 'tools') replaceItem(index, { ...group, turnSucceeded: true }, false);
