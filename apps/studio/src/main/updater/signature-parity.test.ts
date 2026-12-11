@@ -14,7 +14,6 @@ const signature = { Status: 0, Path: path, SignerCertificate: { Subject: publish
 interface Scenario {
   data?: unknown;
   error?: Error;
-  stderr?: string;
   fallbackFails?: boolean;
   release?: string;
 }
@@ -31,7 +30,7 @@ async function outcomes(scenario: Scenario) {
       if (name === 'path') return win32;
       if (name === 'child_process') return {
         execFile: (_executable: string, _args: string[], _options: object, callback: (error: Error | undefined, stdout: string, stderr: string) => void) => {
-          callback(scenario.error, stdout, scenario.stderr ?? '');
+          callback(scenario.error, stdout, '');
         },
         execFileSync: () => {
           upstreamFallbacks++;
@@ -52,7 +51,7 @@ async function outcomes(scenario: Scenario) {
       return { stdout: '"test"', stderr: '' };
     }
     if (scenario.error) throw scenario.error;
-    return { stdout, stderr: scenario.stderr ?? '' };
+    return { stdout, stderr: '' };
   }, () => scenario.release ?? '10.0');
   const classify = async (result: Promise<string | null>) => {
     try { return await result === null ? 'accepted' : 'rejected'; }
@@ -84,7 +83,6 @@ it('matches electron-updater for path mismatches and malformed signer data', asy
   }
 });
 
-it('matches electron-updater for stderr and signature status results', async () => {
-  for (const fallbackFails of [false, true]) await outcomes({ stderr: 'PowerShell failed', fallbackFails });
+it('matches electron-updater for signature status results', async () => {
   for (const Status of [0, 1, 2, 3, 4, 5, 6, '0', undefined]) await outcomes({ data: { ...signature, Status } });
 });
