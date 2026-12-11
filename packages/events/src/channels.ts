@@ -445,6 +445,7 @@ export const CHANNELS = {
     tabsCreateChanged: { name: 'tabs:createChanged', payload: of<ProjectCreateState | null>(), tab: 'onTabCreateState' },
     /** Measured by main: a renderer fetch to localhost is cross-origin from `file://` and reports "down" for an up server (ONL-1832). */
     serverState: { name: 'server:state', payload: of<ServerBookState>(), tab: 'onServerState' },
+    flagsChanged: { name: 'app:flagsChanged', payload: of<StudioFlags>(), tab: 'onFlagsChanged' },
     agentAppActivity: { name: 'agentApps:activity', payload: of<AgentAppActivity>(), tab: 'onAgentAppActivity' },
     agentAppSignInEnded: { name: 'agentApps:signInEnded', payload: of<AgentAppSignInEnd>(), tab: 'onAgentAppSignInEnded' },
     canvasFrameBlocked: { name: 'canvas:frame-blocked', payload: of<{ nodeId: string; url: string }>(), tab: 'onCanvasFrameBlocked' },

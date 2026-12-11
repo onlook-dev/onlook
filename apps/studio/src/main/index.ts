@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs';
 import { release, tmpdir } from 'node:os';
+import * as cloudProvider from '@onlook/cloud-provider';
 import { flag } from '@onlook/cloud-provider';
-import { primeFlags } from './flags/index.js';
+import { followFirstSignedInRead, primeFlags, type FirstSignedInRead } from './flags/index.js';
 import { setCanonicalPathMapper } from './lib/canonical-path.js';
 import { wslProject } from './env/wsl.js';
 import { applyChromiumLanguage, chooseLocale } from './locale/index.js';
@@ -106,6 +107,15 @@ const processStartedAt = performance.timeOrigin;
 // The leaves take what they need from above here, lowest first, before anything below runs.
 reportStateFaultsTo(log('state'));
 const bootLog = log('boot');
+
+function announceSignedInFlags({ flags, turnedOn, failed }: FirstSignedInRead): void {
+  for (const { key, error } of failed) log('flags').warn('a flag stays off: a step waiting on it failed', { flag: key, error: error instanceof Error ? error.message : 'unknown' });
+  if (turnedOn.length === 0) return;
+  log('flags').info('flags turned on at the first signed-in read', { flags: turnedOn.join(',') });
+  capture('flags_turned_on_after_sign_in', { flags: [...turnedOn] });
+  broadcastToRenderers(IPC_EMIT.flagsChanged, flags);
+}
+
 const launchBoot = createBootRun();
 let bootMaintenance: { owner: BootRun; phase: 'waiting-for-content' | 'ready' | 'quitting' } = { owner: launchBoot, phase: 'waiting-for-content' };
 
@@ -382,6 +392,7 @@ void app.whenReady().then(() => {
   initLog({ mirror: !app.isPackaged });
   // Flags before telemetry: activation reads `web-attribution-link` to decide a retained handoff, and an unprimed read answers from the baked default whatever Cloud targets (ONL-3080).
   primeFlags(flag);
+  followFirstSignedInRead(cloudProvider, announceSignedInFlags);
   setCanonicalPathMapper((path) => wslProject(path)?.hostPath);
   chooseLocale();
   setPreviewDiagnosticsRestorer(restoreProjectPreviewDiagnostics);
