@@ -25,8 +25,14 @@ export interface VisualReviewLayout {
   elementsPastViewport: number;
   /** Elements whose content is wider than their box while an ancestor clips it. */
   clippedElements: number;
+  /** Elements with a scroll container that has more content than it shows: scrollable on purpose. */
+  scrollableElements: number;
   /** Text-bearing elements among the clipped ones. */
   clippedText: number;
+  /** How many elements the audit looked at. */
+  inspectedElements: number;
+  /** False when the page held more elements than the audit inspects, so the counts are a lower bound. */
+  complete: boolean;
 }
 
 /** Everything needed to say honestly whether two captures are comparable. */
@@ -46,8 +52,8 @@ export interface VisualReviewCaptureFacts {
   /** `fresh-page` means Onlook loaded the saved URL off-screen instead of reading the live Frame. */
   source: 'live-page' | 'fresh-page';
   fonts: 'loaded' | 'loading' | 'unknown';
-  /** Running Web Animations at capture time; 0 when the page has none. */
-  runningAnimations: number;
+  /** Running Web Animations at capture time; null when the page could not be asked. */
+  runningAnimations: number | null;
   /** The responsive audit, or null when the page was not mounted to read. */
   layout: VisualReviewLayout | null;
 }
@@ -88,6 +94,7 @@ export type VisualReviewWarning =
   | 'fonts-loading'
   | 'animations-running'
   | 'scroll-differs'
+  | 'scroll-unverified'
   | 'resized-during-capture';
 
 /** Why no difference could be produced at all. */
@@ -129,6 +136,7 @@ export type VisualReviewFailure =
   | 'no-baseline'
   | 'baseline-exists'
   | 'unreadable-evidence'
+  | 'unsupported-evidence'
   | 'write-failed'
   | 'project-closed';
 
@@ -139,6 +147,7 @@ export type VisualReviewCaptureProblem =
   | 'page-changed'
   | 'viewport-changed'
   | 'no-live-page'
+  | 'unverified'
   | 'other';
 
 export type VisualReviewOutcome =

@@ -57,3 +57,55 @@ describe('CompareClient', () => {
     expect(await client().compare(png(), png(), controller.signal)).toEqual({ ok: false, reason: 'cancelled' });
   });
 });
+
+describe('CompareClient lifecycle', () => {
+  const big = (shade: number): Uint8Array => png(shade, 900);
+
+  it('answers every one of several concurrent comparisons', async () => {
+    const made = client();
+    const outcomes = await Promise.all([
+      made.compare(png(10), png(20)),
+      made.compare(png(30), png(40)),
+      made.compare(png(50), png(60)),
+    ]);
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true, true]);
+  });
+
+  it('does not let a cancelled comparison hold the next one', async () => {
+    const made = client();
+    const controller = new AbortController();
+    const stale = made.compare(big(180), big(90), controller.signal);
+    const next = made.compare(png(10), png(20));
+    controller.abort();
+    expect(await stale).toEqual({ ok: false, reason: 'cancelled' });
+    expect((await next).ok).toBe(true);
+  });
+
+  it('answers a queued comparison cancelled before it runs, and the running one still finishes', async () => {
+    const made = client();
+    const running = made.compare(big(180), big(90));
+    const controller = new AbortController();
+    const queued = made.compare(big(60), big(30), controller.signal);
+    controller.abort();
+    expect(await queued).toEqual({ ok: false, reason: 'cancelled' });
+    expect((await running).ok).toBe(true);
+  });
+
+  it('settles pending work on close, and a later comparison starts a fresh worker', async () => {
+    const made = client();
+    const running = made.compare(big(180), big(90));
+    made.close();
+    expect(await running).toEqual({ ok: false, reason: 'worker-failed' });
+    expect((await made.compare(png(1), png(2))).ok).toBe(true);
+  });
+
+  it('treats a repeated cancellation as one', async () => {
+    const made = client();
+    const controller = new AbortController();
+    const pending = made.compare(big(180), big(90), controller.signal);
+    controller.abort();
+    controller.abort();
+    expect(await pending).toEqual({ ok: false, reason: 'cancelled' });
+    expect((await made.compare(png(3), png(4))).ok).toBe(true);
+  });
+});

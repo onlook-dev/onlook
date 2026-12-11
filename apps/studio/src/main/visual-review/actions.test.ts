@@ -51,7 +51,7 @@ function facts(overrides: Partial<VisualReviewCaptureFacts> = {}): VisualReviewC
     source: 'live-page',
     fonts: 'loaded',
     runningAnimations: 0,
-    layout: { viewportWidth: 12, viewportHeight: 12, documentWidth: 12, documentHeight: 12, horizontalOverflow: 0, elementsPastViewport: 0, clippedElements: 0, clippedText: 0 },
+    layout: { viewportWidth: 12, viewportHeight: 12, documentWidth: 12, documentHeight: 12, horizontalOverflow: 0, elementsPastViewport: 0, clippedElements: 0, scrollableElements: 0, clippedText: 0, inspectedElements: 0, complete: true },
     ...overrides,
   };
 }
@@ -259,3 +259,4 @@ describe('comparison conditions', () => {
     expect(warningsOf(facts(), facts(), ['fonts-loading', 'animations-running'])).toEqual(['fonts-loading', 'animations-running']);
   });
 });
+

@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
 import type { StudioDebugBridge } from '@studio/events';
 import { cleanupTempFixtures, freePort, makeSourceCheckout, makeWorkspaceRoot } from '@studio/fixtures';
 import { TESTID } from './contract.js';
-import { closeStudio, createProjectWithoutStart, editorPage, expectCanvasDocument, isTargetPresent, launchStudio, missingHint, type Target } from './launch.js';
+import { chromePage, closeStudio, createProjectWithoutStart, editorPage, expectCanvasDocument, isTargetPresent, launchStudio, missingHint, type Target } from './launch.js';
 
 /** The diagnostics bridge drives the canvas; a packaged build does not install it (ONL-2377). */
 const target: Target = 'build';
@@ -71,26 +71,47 @@ async function openVisualReview(page: Page): Promise<void> {
   await expect(page.getByTestId('visual-review-dialog')).toBeVisible();
 }
 
-function manifestOf(stateRoot: string): { frames: Record<string, { baseline: { id: string; facts: { url: string; image: { width: number; height: number } } } | null; comparisons: { metrics: { changedPixels: number; regions: unknown[] } | null; incompatible: string | null }[] }> } {
+interface StoredFrame {
+  baseline: { id: string; facts: { url: string; image: { width: number; height: number } } } | null;
+  comparisons: { id: string; metrics: { changedPixels: number; regions: unknown[] } | null; incompatible: string | null }[];
+}
+
+/** Every Project's manifest, merged: a Frame id is unique across them, and a test with two must not guess a directory. */
+function manifestOf(stateRoot: string): { frames: Record<string, StoredFrame> } {
   const root = join(stateRoot, 'visual-review');
-  const project = readdirSync(root)[0];
-  if (project === undefined) throw new Error('no Visual Review directory was written');
-  return JSON.parse(readFileSync(join(root, project, 'manifest.json'), 'utf8'));
+  const frames: Record<string, StoredFrame> = {};
+  for (const project of readdirSync(root)) {
+    const path = join(root, project, 'manifest.json');
+    if (!existsSync(path)) continue;
+    Object.assign(frames, (JSON.parse(readFileSync(path, 'utf8')) as { frames: Record<string, StoredFrame> }).frames);
+  }
+  return { frames };
+}
+
+function manifestPathOf(stateRoot: string): string {
+  const root = join(stateRoot, 'visual-review');
+  for (const project of readdirSync(root)) {
+    const path = join(root, project, 'manifest.json');
+    if (existsSync(path)) return path;
+  }
+  throw new Error('no manifest was written');
 }
 
 function storedPngPath(stateRoot: string, prefix: string): string {
   const root = join(stateRoot, 'visual-review');
-  const project = readdirSync(root)[0];
-  if (project === undefined) throw new Error('no Visual Review directory was written');
-  const frame = readdirSync(join(root, project)).find((entry) => entry !== 'manifest.json');
-  if (frame === undefined) throw new Error('no Frame directory was written');
-  const name = readdirSync(join(root, project, frame)).find((entry) => entry.startsWith(prefix));
-  if (name === undefined) throw new Error(`no stored ${prefix} picture`);
-  return join(root, project, frame, name);
+  for (const project of readdirSync(root)) {
+    const projectDir = join(root, project);
+    for (const frame of readdirSync(projectDir)) {
+      if (frame === 'manifest.json' || frame === 'quarantine') continue;
+      const name = readdirSync(join(projectDir, frame)).find((entry) => entry.startsWith(prefix));
+      if (name !== undefined) return join(projectDir, frame, name);
+    }
+  }
+  throw new Error(`no stored ${prefix} picture`);
 }
 
 test('a Frame is reviewed through its stored evidence, and the evidence survives a restart', async ({}, testInfo) => {
-  test.setTimeout(420_000);
+  test.setTimeout(600_000);
   const evidenceDir = process.env['VISUAL_REVIEW_EVIDENCE'];
   const shot = async (page: Page, name: string): Promise<void> => {
     const picture = await page.screenshot();
@@ -129,6 +150,25 @@ test('a Frame is reviewed through its stored evidence, and the evidence survives
     expect(saved.frames[frameId]?.baseline?.facts.url).toBe(site.url);
     const baselineId = saved.frames[frameId]?.baseline?.id;
 
+    // The same page twice is a measured zero, not an empty answer.
+    await page.getByTestId('visual-review-capture-current').click();
+    await expect(page.getByTestId('visual-review-metrics')).toBeVisible({ timeout: 60_000 });
+    const identical = manifestOf(stateRoot).frames[frameId]?.comparisons[0];
+    expect(identical?.incompatible).toBeNull();
+    expect(identical?.metrics?.changedPixels).toBe(0);
+    expect(identical?.metrics?.regions).toEqual([]);
+    await shot(page, '03-identical');
+
+    // Cancelling a running capture ends it and adds no evidence.
+    const cancelled = await page.evaluate(async (id) => {
+      const running = globalThis.studio.visualReviewCompare({ frameId: id });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      globalThis.studio.visualReviewCancel({ frameId: id });
+      return running;
+    }, frameId);
+    expect(cancelled).toEqual({ ok: false, reason: 'cancelled' });
+    expect(manifestOf(stateRoot).frames[frameId]?.comparisons[0]?.id).toBe(identical?.id);
+
     // A normal development change: the served page changes, the preview reloads.
     accent = GREEN;
     await app.evaluate(({ webContents }, url) => {
@@ -142,15 +182,14 @@ test('a Frame is reviewed through its stored evidence, and the evidence survives
     }, site.url), { timeout: 30_000 }).toBe('rgb(22, 163, 74)');
 
     await page.getByTestId('visual-review-capture-current').click();
-    await expect(page.getByTestId('visual-review-metrics')).toBeVisible({ timeout: 60_000 });
-    const compared = manifestOf(stateRoot);
-    const latest = compared.frames[frameId]?.comparisons[0];
+    // The panel already showed the identical comparison, so wait on the stored result, not on the element.
+    await expect.poll(() => manifestOf(stateRoot).frames[frameId]?.comparisons[0]?.metrics?.changedPixels ?? 0, { timeout: 60_000 }).toBeGreaterThan(0);
+    const latest = manifestOf(stateRoot).frames[frameId]?.comparisons[0];
     expect(latest?.incompatible).toBeNull();
-    expect(latest?.metrics?.changedPixels).toBeGreaterThan(0);
     expect(latest?.metrics?.regions.length).toBeGreaterThan(0);
     await expect(page.getByTestId('visual-review-regions').getByRole('button')).not.toHaveCount(0);
     await expect(page.getByTestId('visual-review-warnings')).toHaveCount(0);
-    await shot(page, '03-side-by-side');
+    await shot(page, '04-side-by-side');
 
     const diff = await app.evaluate(({ nativeImage }, file) => {
       const picture = nativeImage.createFromPath(file);
@@ -163,7 +202,7 @@ test('a Frame is reviewed through its stored evidence, and the evidence survives
     for (const mode of ['Overlay', 'Difference', 'Wipe', 'Side by side']) {
       await page.getByTestId('visual-review-modes').getByRole('radio', { name: mode }).click();
       await expect(page.getByTestId('visual-review-dialog')).toBeVisible();
-      await shot(page, `04-mode-${mode.toLowerCase().replaceAll(' ', '-')}`);
+      await shot(page, `05-mode-${mode.toLowerCase().replaceAll(' ', '-')}`);
     }
 
     // A region chip is a real toggle over the picture.
@@ -187,25 +226,50 @@ test('a Frame is reviewed through its stored evidence, and the evidence survives
     await expect(overflowRow).toHaveAttribute('data-increased', 'true');
     await expect(overflowRow).toContainText('more than the baseline');
     await expect(page.getByTestId('visual-review-layout-viewport')).toContainText('420 px');
-    await shot(page, '05-responsive-layout');
+    await shot(page, '06-responsive-layout');
+
+    // The page navigates somewhere else: the two captures are no longer the same address, and the panel says why.
+    await app.evaluate(({ webContents }, { from, to }) => {
+      const guest = webContents.getAllWebContents().find((contents) => contents.getType() === 'webview' && contents.getURL() === from);
+      if (!guest) throw new Error('the Frame guest is gone');
+      return guest.loadURL(to);
+    }, { from: site.url, to: `${site.url}other` });
+    await expect.poll(() => app.evaluate(({ webContents }, url) => webContents.getAllWebContents().some((contents) => contents.getType() === 'webview' && contents.getURL() === url), `${site.url}other`), { timeout: 30_000 }).toBe(true);
+    await page.getByTestId('visual-review-capture-current').click();
+    await expect(page.getByTestId('visual-review-incompatible')).toContainText('different address', { timeout: 60_000 });
+    expect(manifestOf(stateRoot).frames[frameId]?.comparisons[0]?.incompatible).toBe('url-changed');
+    await shot(page, '07-url-changed');
 
     await page.getByTestId('visual-review-replace-baseline').click();
+    await page.getByTestId('visual-review-replace-confirm-action').click();
     await expect(page.getByTestId('visual-review-compare-none')).toBeVisible({ timeout: 60_000 });
     const replaced = manifestOf(stateRoot);
     expect(replaced.frames[frameId]?.baseline?.id).not.toBe(baselineId);
-    await shot(page, '06-baseline-replaced');
+    await shot(page, '08-baseline-replaced');
 
     await page.getByTestId('visual-review-delete-baseline').click();
-    await shot(page, '07-delete-confirm');
+    await shot(page, '09-delete-confirm');
     await page.getByTestId('visual-review-delete-confirm-action').click();
     await expect(page.getByTestId('visual-review-no-baseline')).toBeVisible({ timeout: 30_000 });
     expect(manifestOf(stateRoot).frames[frameId]?.baseline ?? null).toBeNull();
-    await shot(page, '08-baseline-deleted');
+    await shot(page, '10-baseline-deleted');
 
-    // One more baseline, then a restart reads it back.
+    // One more baseline, then a corrupted manifest is reported, kept, and recoverable.
     await page.getByTestId('visual-review-capture-baseline').click();
     await expect(page.getByTestId('visual-review-baseline-status')).toBeVisible({ timeout: 60_000 });
     const keptId = manifestOf(stateRoot).frames[frameId]?.baseline?.id;
+    const manifestPath = manifestPathOf(stateRoot);
+    const originalManifest = readFileSync(manifestPath);
+    writeFileSync(manifestPath, '{ not json');
+    await page.getByTestId('visual-review-capture-current').click();
+    await expect(page.getByTestId('visual-review-failure')).toContainText('could not be read', { timeout: 60_000 });
+    expect(readFileSync(manifestPath, 'utf8')).toBe('{ not json');
+    writeFileSync(manifestPath, originalManifest);
+    await page.getByRole('button', { name: 'Close' }).click();
+    await openVisualReview(page);
+    await expect(page.getByTestId('visual-review-baseline-status')).toBeVisible({ timeout: 30_000 });
+    await shot(page, '11-recovered');
+
     await closeStudio(app);
     closed = true;
 
@@ -215,7 +279,21 @@ test('a Frame is reviewed through its stored evidence, and the evidence survives
     await openVisualReview(reopened);
     await expect(reopened.getByTestId('visual-review-baseline-status')).toBeVisible({ timeout: 30_000 });
     expect(manifestOf(stateRoot).frames[frameId]?.baseline?.id).toBe(keptId);
-    await shot(reopened, '09-after-restart');
+    await shot(reopened, '12-after-restart');
+
+    // A second Project cannot see the first's evidence, and does not disturb it.
+    const band = await chromePage(app);
+    await band.getByTestId(TESTID.topbarFolder).first().click();
+    const second = await editorPage(app, 'projects');
+    // A different source, so it is a genuinely new Project and not the first one reopened.
+    await createProjectWithoutStart(second, makeSourceCheckout({ name: 'second-checkout' }).path);
+    await waitForWorkspace(second);
+    await expectCanvasDocument(second);
+    expect(await second.evaluate((id) => globalThis.studio.visualReviewState({ frameId: id }), frameId)).toEqual({
+      ok: true,
+      state: { frameId, baseline: null, latest: null, busy: false },
+    });
+    expect(manifestOf(stateRoot).frames[frameId]?.baseline?.id).toBe(keptId);
   } finally {
     if (!closed) await closeStudio(app);
     await new Promise<void>((resolve) => { site.server.closeAllConnections(); site.server.close(() => { resolve(); }); });

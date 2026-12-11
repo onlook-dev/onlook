@@ -2,10 +2,14 @@
  * A Project's Visual Review evidence on disk, under `stateRoot()/visual-review/<workspace hash>/`.
  * Frames are keyed by a hash of their id, so nothing a person can name reaches a path, and every
  * read is answered only from the sending Project's own directory.
+ *
+ * A write is a transaction: new pictures are written beside the old ones, the manifest is the
+ * commit point, and obsolete files are removed only after it lands. A failure before the commit
+ * removes only what it wrote; a failure after it cannot invalidate evidence that is committed.
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { readFileSync, rmSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   ImageBytes,
@@ -15,14 +19,16 @@ import type {
   VisualReviewFrameState,
   VisualReviewImageKind,
   VisualReviewIncompatibility,
-  VisualReviewLayout,
   VisualReviewMetrics,
   VisualReviewWarning,
 } from '@studio/events';
 import { workspaceHash } from '../lib/canonical-path.js';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { stateRoot } from '../state/root.js';
+import { layoutOf } from './associate.js';
 import { inspectPng, VISUAL_REVIEW_MAX_BYTES } from './png.js';
+
+const MANIFEST_VERSION = 1;
 
 /** Manifest kept small enough to read in one synchronous gulp. */
 const MAX_MANIFEST_BYTES = 4 * 1024 * 1024;
@@ -60,9 +66,11 @@ interface StoredFrame {
 interface Manifest {
   version: 1;
   frames: Record<string, StoredFrame>;
+  /** Entries this build could not read, kept verbatim so a later build (or the person) still has them. */
+  preserved: Record<string, unknown>;
 }
 
-export type StoreProblem = 'unreadable-evidence' | 'write-failed';
+export type StoreProblem = 'unreadable-evidence' | 'unsupported-evidence' | 'write-failed' | 'project-closed';
 
 export class VisualReviewStoreError extends Error {
   readonly problem: StoreProblem;
@@ -72,6 +80,35 @@ export class VisualReviewStoreError extends Error {
     this.name = 'VisualReviewStoreError';
     this.problem = problem;
   }
+}
+
+interface StoreWrites {
+  writeFile: (path: string, data: string | Buffer, options?: { mode?: number }) => void;
+  removeFile: (path: string) => void;
+}
+
+const realWrites: StoreWrites = {
+  writeFile: (path, data, options) => writeAtomicFile(path, data, options),
+  removeFile: (path) => rmSync(path, { force: true }),
+};
+
+let writes: StoreWrites = realWrites;
+
+/** Fault injection for the transaction tests; every field falls back to the real write. */
+export function setVisualReviewWritesForTesting(next?: Partial<StoreWrites>): void {
+  writes = { ...realWrites, ...next };
+}
+
+/** Projects whose evidence was deleted in this run; a late capture must not recreate it. */
+const forgotten = new Set<string>();
+
+export function resetVisualReviewStoreForTesting(): void {
+  forgotten.clear();
+  writes = realWrites;
+}
+
+function assertWritable(cwd: string): void {
+  if (forgotten.has(workspaceHash(cwd))) throw new VisualReviewStoreError('project-closed');
 }
 
 function rootFor(cwd: string): string {
@@ -91,7 +128,7 @@ function frameDir(cwd: string, frameId: string): string {
 }
 
 function emptyManifest(): Manifest {
-  return { version: 1, frames: {} };
+  return { version: 1, frames: {}, preserved: {} };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -103,27 +140,25 @@ function stringField(value: Record<string, unknown>, key: string): string | null
   return typeof field === 'string' && field !== '' ? field : null;
 }
 
-/** A page can report anything; every measurement is kept only as a bounded, non-negative number. */
-export function layoutOf(value: unknown): VisualReviewLayout | null {
-  if (typeof value !== 'object' || value === null) return null;
-  const record = value as Record<string, unknown>;
-  const read = (key: string): number | null => {
-    const field = record[key];
-    return typeof field === 'number' && Number.isFinite(field) && field >= 0 && field <= 1e9 ? field : null;
-  };
-  const viewportWidth = read('viewportWidth');
-  const viewportHeight = read('viewportHeight');
-  if (viewportWidth === null || viewportHeight === null || viewportWidth <= 0 || viewportHeight <= 0) return null;
-  return {
-    viewportWidth,
-    viewportHeight,
-    documentWidth: read('documentWidth') ?? viewportWidth,
-    documentHeight: read('documentHeight') ?? viewportHeight,
-    horizontalOverflow: read('horizontalOverflow') ?? 0,
-    elementsPastViewport: read('elementsPastViewport') ?? 0,
-    clippedElements: read('clippedElements') ?? 0,
-    clippedText: read('clippedText') ?? 0,
-  };
+function finiteField(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1e9 ? value : null;
+}
+
+function viewportOf(value: unknown): VisualReviewCaptureFacts['viewport'] {
+  if (!isRecord(value)) return null;
+  const width = finiteField(value['width']);
+  const height = finiteField(value['height']);
+  const devicePixelRatio = finiteField(value['devicePixelRatio']);
+  return width === null || height === null || devicePixelRatio === null || width <= 0 || height <= 0 || devicePixelRatio <= 0
+    ? null
+    : { width, height, devicePixelRatio };
+}
+
+function scrollOf(value: unknown): VisualReviewCaptureFacts['scroll'] {
+  if (!isRecord(value)) return null;
+  const x = finiteField(value['x']);
+  const y = finiteField(value['y']);
+  return x === null || y === null ? null : { x, y };
 }
 
 function factsOf(value: unknown): VisualReviewCaptureFacts | null {
@@ -133,32 +168,21 @@ function factsOf(value: unknown): VisualReviewCaptureFacts | null {
   const capturedAt = stringField(value, 'capturedAt');
   const image = value['image'];
   if (frameId === null || url === null || capturedAt === null || !isRecord(image)) return null;
-  const width = image['width'];
-  const height = image['height'];
-  if (typeof width !== 'number' || typeof height !== 'number' || width < 1 || height < 1) return null;
-  const source = value['source'] === 'fresh-page' ? 'fresh-page' : 'live-page';
-  const fonts = value['fonts'] === 'loaded' || value['fonts'] === 'loading' ? value['fonts'] : 'unknown';
-  const viewport = isRecord(value['viewport'])
-    && typeof value['viewport']['width'] === 'number'
-    && typeof value['viewport']['height'] === 'number'
-    && typeof value['viewport']['devicePixelRatio'] === 'number'
-    ? { width: value['viewport']['width'], height: value['viewport']['height'], devicePixelRatio: value['viewport']['devicePixelRatio'] }
-    : null;
-  const scroll = isRecord(value['scroll']) && typeof value['scroll']['x'] === 'number' && typeof value['scroll']['y'] === 'number'
-    ? { x: value['scroll']['x'], y: value['scroll']['y'] }
-    : null;
+  const width = finiteField(image['width']);
+  const height = finiteField(image['height']);
+  if (width === null || height === null || width < 1 || height < 1) return null;
   return {
     frameId,
     frameName: typeof value['frameName'] === 'string' ? value['frameName'] : '',
     url,
     title: typeof value['title'] === 'string' ? value['title'] : '',
-    viewport,
-    scroll,
+    viewport: viewportOf(value['viewport']),
+    scroll: scrollOf(value['scroll']),
     image: { width, height },
     capturedAt,
-    source,
-    fonts,
-    runningAnimations: typeof value['runningAnimations'] === 'number' ? value['runningAnimations'] : 0,
+    source: value['source'] === 'fresh-page' ? 'fresh-page' : 'live-page',
+    fonts: value['fonts'] === 'loaded' || value['fonts'] === 'loading' ? value['fonts'] : 'unknown',
+    runningAnimations: finiteField(value['runningAnimations']),
     layout: layoutOf(value['layout']),
   };
 }
@@ -216,28 +240,22 @@ function comparisonOf(value: unknown): StoredComparison | null {
   return { id, baselineId, currentPng, diffPng, facts, baselineFacts, metrics: metricsOf(value['metrics']), warnings, incompatible, comparedAt };
 }
 
-function frameOf(value: unknown): StoredFrame {
-  if (!isRecord(value)) return { baseline: null, comparisons: [] };
-  return {
-    baseline: baselineOf(value['baseline']),
-    comparisons: Array.isArray(value['comparisons'])
-      ? value['comparisons'].flatMap((comparison) => {
-          const parsed = comparisonOf(comparison);
-          return parsed === null ? [] : [parsed];
-        }).slice(0, MAX_COMPARISONS_PER_FRAME)
-      : [],
-  };
-}
-
-function parseManifest(text: string): Manifest {
-  const parsed: unknown = JSON.parse(text);
-  if (!isRecord(parsed) || parsed['version'] !== 1 || !isRecord(parsed['frames'])) throw new Error('manifest is not version 1');
-  const frames: Record<string, StoredFrame> = {};
-  for (const [frameId, value] of Object.entries(parsed['frames'])) {
-    if (frameId === '') continue;
-    frames[frameId] = frameOf(value);
+/** An entry is all valid or preserved: a half-read one is never written back emptied. */
+function frameOf(value: unknown): StoredFrame | null {
+  if (!isRecord(value)) return null;
+  const baselineRaw = value['baseline'];
+  const baseline = baselineRaw === null || baselineRaw === undefined ? null : baselineOf(baselineRaw);
+  if (baselineRaw !== null && baselineRaw !== undefined && baseline === null) return null;
+  const comparisonsRaw = value['comparisons'];
+  if (comparisonsRaw !== undefined && !Array.isArray(comparisonsRaw)) return null;
+  const comparisons: StoredComparison[] = [];
+  for (const raw of comparisonsRaw ?? []) {
+    const parsed = comparisonOf(raw);
+    if (parsed === null) return null;
+    comparisons.push(parsed);
   }
-  return { version: 1, frames };
+  if (comparisons.length > 0 && (baseline === null || comparisons.some((comparison) => comparison.baselineId !== baseline.id))) return null;
+  return { baseline, comparisons: comparisons.slice(0, MAX_COMPARISONS_PER_FRAME) };
 }
 
 /** An unreadable manifest keeps its bytes: it is the person's evidence, and a later build may read it. */
@@ -251,16 +269,33 @@ function readManifest(cwd: string): Manifest {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return emptyManifest();
     throw error instanceof VisualReviewStoreError ? error : new VisualReviewStoreError('unreadable-evidence');
   }
+  let parsed: unknown;
   try {
-    return parseManifest(text);
+    parsed = JSON.parse(text);
   } catch {
     throw new VisualReviewStoreError('unreadable-evidence');
   }
+  if (!isRecord(parsed) || typeof parsed['version'] !== 'number' || !isRecord(parsed['frames'])) throw new VisualReviewStoreError('unreadable-evidence');
+  if (parsed['version'] > MANIFEST_VERSION) throw new VisualReviewStoreError('unsupported-evidence');
+  if (parsed['version'] !== MANIFEST_VERSION) throw new VisualReviewStoreError('unreadable-evidence');
+  const frames: Record<string, StoredFrame> = {};
+  const preserved: Record<string, unknown> = {};
+  for (const [frameId, value] of Object.entries(parsed['frames'])) {
+    if (frameId === '') continue;
+    const frame = frameOf(value);
+    if (frame === null) preserved[frameId] = value;
+    else frames[frameId] = frame;
+  }
+  return { version: 1, frames, preserved };
+}
+
+function manifestText(manifest: Manifest): string {
+  return JSON.stringify({ version: MANIFEST_VERSION, frames: { ...manifest.preserved, ...manifest.frames } });
 }
 
 function writeManifest(cwd: string, manifest: Manifest): void {
   try {
-    writeAtomicFile(manifestPath(cwd), JSON.stringify(manifest), { mode: 0o600 });
+    writes.writeFile(manifestPath(cwd), manifestText(manifest), { mode: 0o600 });
   } catch {
     throw new VisualReviewStoreError('write-failed');
   }
@@ -268,19 +303,70 @@ function writeManifest(cwd: string, manifest: Manifest): void {
 
 function writePng(cwd: string, frameId: string, name: string, png: Uint8Array): void {
   try {
-    writeAtomicFile(join(frameDir(cwd, frameId), name), Buffer.from(png), { mode: 0o600 });
+    writes.writeFile(join(frameDir(cwd, frameId), name), Buffer.from(png), { mode: 0o600 });
   } catch {
     throw new VisualReviewStoreError('write-failed');
   }
 }
 
+/** Best effort, always after the commit: a file that stays behind is swept by the next write. */
 function removePng(cwd: string, frameId: string, name: string | null): void {
   if (name === null || !IMAGE_FILE.test(name)) return;
   try {
-    rmSync(join(frameDir(cwd, frameId), name), { force: true });
+    writes.removeFile(join(frameDir(cwd, frameId), name));
   } catch {
-    // A file that cannot be removed is pruned the next time the Project's directory is cleared.
+    // Left for the next transaction's sweep or the Project's removal.
   }
+}
+
+/** Every picture name the manifest still mentions for this Frame, invalid entries included, so a sweep cannot destroy recoverable evidence. */
+function referencedNames(manifest: Manifest, frameId: string): Set<string> {
+  const names = new Set<string>();
+  const frame = manifest.frames[frameId];
+  if (frame?.baseline) names.add(frame.baseline.png);
+  for (const comparison of frame?.comparisons ?? []) {
+    names.add(comparison.currentPng);
+    if (comparison.diffPng !== null) names.add(comparison.diffPng);
+  }
+  const raw = manifest.preserved[frameId];
+  if (raw !== undefined) {
+    for (const match of JSON.stringify(raw).matchAll(/[a-z]+-[0-9a-f-]{36}\.png/g)) names.add(match[0]);
+  }
+  return names;
+}
+
+/**
+ * Removes pictures left by an interrupted write. It runs before a new write, when no other
+ * operation for this Frame can be in flight, and never removes a name the manifest mentions.
+ */
+function sweepUnreferenced(cwd: string, frameId: string, manifest: Manifest): void {
+  const referenced = referencedNames(manifest, frameId);
+  let entries: string[];
+  try {
+    entries = readdirSync(frameDir(cwd, frameId));
+  } catch {
+    return;
+  }
+  for (const name of entries) {
+    if (!IMAGE_FILE.test(name) || referenced.has(name)) continue;
+    try {
+      writes.removeFile(join(frameDir(cwd, frameId), name));
+    } catch {
+      // Still there next time.
+    }
+  }
+}
+
+/** An entry this build could not read is moved aside, never overwritten in place. */
+function quarantinePreserved(cwd: string, manifest: Manifest, frameId: string): void {
+  const raw = manifest.preserved[frameId];
+  if (raw === undefined) return;
+  try {
+    writes.writeFile(join(rootFor(cwd), 'quarantine', `${frameKey(frameId)}-${String(Date.now())}-${randomUUID()}.json`), JSON.stringify(raw), { mode: 0o600 });
+  } catch {
+    throw new VisualReviewStoreError('write-failed');
+  }
+  delete manifest.preserved[frameId];
 }
 
 export function visualReviewStateOf(cwd: string, frameId: string): VisualReviewFrameState {
@@ -308,23 +394,34 @@ export function hasBaseline(cwd: string, frameId: string): boolean {
   return readManifest(cwd).frames[frameId]?.baseline != null;
 }
 
+function obsoleteFiles(frame: StoredFrame | null): string[] {
+  if (frame === null) return [];
+  return [
+    frame.baseline?.png ?? null,
+    ...frame.comparisons.flatMap((comparison) => [comparison.currentPng, comparison.diffPng]),
+  ].filter((name): name is string => name !== null);
+}
+
 export function saveBaseline(cwd: string, frameId: string, png: Uint8Array, facts: VisualReviewCaptureFacts): void {
+  assertWritable(cwd);
   const manifest = readManifest(cwd);
-  const frame = manifest.frames[frameId] ?? { baseline: null, comparisons: [] };
-  const previous = frame.baseline;
+  sweepUnreferenced(cwd, frameId, manifest);
+  const previous = manifest.frames[frameId] ?? null;
+  quarantinePreserved(cwd, manifest, frameId);
   const id = randomUUID();
   const name = `baseline-${id}.png`;
   writePng(cwd, frameId, name, png);
-  for (const comparison of frame.comparisons) {
-    removePng(cwd, frameId, comparison.currentPng);
-    removePng(cwd, frameId, comparison.diffPng);
-  }
-  removePng(cwd, frameId, previous?.png ?? null);
   manifest.frames[frameId] = {
     baseline: { id, png: name, facts, savedAt: new Date().toISOString() },
     comparisons: [],
   };
-  writeManifest(cwd, manifest);
+  try {
+    writeManifest(cwd, manifest);
+  } catch (error) {
+    removePng(cwd, frameId, name);
+    throw error;
+  }
+  for (const obsolete of obsoleteFiles(previous)) removePng(cwd, frameId, obsolete);
 }
 
 export interface ComparisonInput {
@@ -338,18 +435,22 @@ export interface ComparisonInput {
 }
 
 export function saveComparison(cwd: string, frameId: string, input: ComparisonInput): void {
+  assertWritable(cwd);
   const manifest = readManifest(cwd);
+  sweepUnreferenced(cwd, frameId, manifest);
   const frame = manifest.frames[frameId];
   if (frame?.baseline == null) throw new VisualReviewStoreError('unreadable-evidence');
   const id = randomUUID();
   const currentPng = `current-${id}.png`;
   const diffPng = input.diffPng === null ? null : `diff-${id}.png`;
   writePng(cwd, frameId, currentPng, input.currentPng);
-  if (input.diffPng !== null && diffPng !== null) writePng(cwd, frameId, diffPng, input.diffPng);
-  for (const old of frame.comparisons) {
-    removePng(cwd, frameId, old.currentPng);
-    removePng(cwd, frameId, old.diffPng);
+  try {
+    if (input.diffPng !== null && diffPng !== null) writePng(cwd, frameId, diffPng, input.diffPng);
+  } catch (error) {
+    removePng(cwd, frameId, currentPng);
+    throw error;
   }
+  const previous = frame.comparisons;
   frame.comparisons = [{
     id,
     baselineId: frame.baseline.id,
@@ -362,26 +463,39 @@ export function saveComparison(cwd: string, frameId: string, input: ComparisonIn
     incompatible: input.incompatible,
     comparedAt: new Date().toISOString(),
   }];
-  writeManifest(cwd, manifest);
+  try {
+    writeManifest(cwd, manifest);
+  } catch (error) {
+    removePng(cwd, frameId, currentPng);
+    removePng(cwd, frameId, diffPng);
+    throw error;
+  }
+  for (const old of previous) {
+    removePng(cwd, frameId, old.currentPng);
+    removePng(cwd, frameId, old.diffPng);
+  }
 }
 
 export function deleteBaseline(cwd: string, frameId: string): boolean {
+  assertWritable(cwd);
   const manifest = readManifest(cwd);
   const frame = manifest.frames[frameId];
   if (frame?.baseline == null) return false;
-  removePng(cwd, frameId, frame.baseline.png);
-  for (const comparison of frame.comparisons) {
-    removePng(cwd, frameId, comparison.currentPng);
-    removePng(cwd, frameId, comparison.diffPng);
-  }
   delete manifest.frames[frameId];
   writeManifest(cwd, manifest);
+  for (const obsolete of obsoleteFiles(frame)) removePng(cwd, frameId, obsolete);
   return true;
 }
 
 /** Evidence for a Project that is being forgotten; a missing directory is the normal empty case. */
 export function clearVisualReview(cwd: string): void {
+  forgotten.add(workspaceHash(cwd));
   rmSync(rootFor(cwd), { recursive: true, force: true });
+}
+
+/** A Project that was removed and then reopened keeps its evidence writable again. */
+export function reopenVisualReview(cwd: string): void {
+  forgotten.delete(workspaceHash(cwd));
 }
 
 export function readVisualReviewImage(cwd: string, frameId: string, kind: VisualReviewImageKind, comparisonId?: string): ImageBytes | null {
@@ -389,20 +503,26 @@ export function readVisualReviewImage(cwd: string, frameId: string, kind: Visual
   const frame = manifest.frames[frameId];
   if (frame === undefined) return null;
   let name: string | null = null;
+  let expected: { width: number; height: number } | undefined;
   if (kind === 'baseline') {
     name = frame.baseline?.png ?? null;
+    expected = frame.baseline?.facts.image;
   } else {
     const comparison = comparisonId === undefined
       ? frame.comparisons[0]
       : frame.comparisons.find((candidate) => candidate.id === comparisonId);
     name = comparison === undefined ? null : kind === 'current' ? comparison.currentPng : comparison.diffPng;
+    expected = comparison?.facts.image;
   }
   if (name === null || !IMAGE_FILE.test(name)) return null;
   const path = join(frameDir(cwd, frameId), name);
   try {
     if (statSync(path).size > VISUAL_REVIEW_MAX_BYTES) return null;
     const bytes = readFileSync(path);
-    if (inspectPng(bytes) === null) return null;
+    const size = inspectPng(bytes);
+    if (size === null) return null;
+    // A picture whose own size disagrees with the metadata that describes it is not served as that evidence.
+    if (expected !== undefined && (size.width !== expected.width || size.height !== expected.height)) return null;
     return { bytes, mediaType: 'image/png' };
   } catch {
     return null;

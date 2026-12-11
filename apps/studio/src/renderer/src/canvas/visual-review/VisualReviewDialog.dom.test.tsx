@@ -24,7 +24,7 @@ const facts = (overrides: Partial<VisualReviewCaptureFacts> = {}): VisualReviewC
   source: 'live-page',
   fonts: 'loaded',
   runningAnimations: 0,
-  layout: { viewportWidth: 1440, viewportHeight: 900, documentWidth: 1440, documentHeight: 900, horizontalOverflow: 0, elementsPastViewport: 0, clippedElements: 0, clippedText: 0 },
+  layout: { viewportWidth: 1440, viewportHeight: 900, documentWidth: 1440, documentHeight: 900, horizontalOverflow: 0, elementsPastViewport: 0, clippedElements: 0, scrollableElements: 0, clippedText: 0, inspectedElements: 0, complete: true },
   ...overrides,
 });
 
@@ -160,11 +160,14 @@ it('switches between the comparison modes', async () => {
   expect(found('visual-review-wipe')).not.toBeNull();
 });
 
-it('replaces a baseline only through the explicit action', async () => {
+it('replaces a baseline only through the explicit confirmation', async () => {
   const calls = await open({ ok: true, state: readyState });
   const replace = found('visual-review-replace-baseline');
   expect(replace).not.toBeNull();
   await act(async () => { replace!.click(); });
+  expect(calls.baseline).toHaveLength(0);
+  expect(found('visual-review-replace-confirm')).not.toBeNull();
+  await act(async () => { found('visual-review-replace-confirm-action')!.click(); });
   expect(calls.baseline).toEqual([{ frameId: 'frame-1', replace: true }]);
 });
 
@@ -204,7 +207,7 @@ it('reports layout measurements when the Frame was resized, marking only what go
   const narrow = facts({
     viewport: { width: 420, height: 900, devicePixelRatio: 2 },
     image: { width: 840, height: 1800 },
-    layout: { viewportWidth: 420, viewportHeight: 900, documentWidth: 900, documentHeight: 1800, horizontalOverflow: 480, elementsPastViewport: 3, clippedElements: 1, clippedText: 1 },
+    layout: { viewportWidth: 420, viewportHeight: 900, documentWidth: 900, documentHeight: 1800, horizontalOverflow: 480, elementsPastViewport: 3, clippedElements: 1, scrollableElements: 2, clippedText: 1, inspectedElements: 120, complete: false },
   });
   await open({ ok: true, state: { ...readyState, latest: { ...readyState.latest, facts: narrow, metrics: null, incompatible: 'size-mismatch' } } });
   expect(found('visual-review-layout')).not.toBeNull();
@@ -214,6 +217,10 @@ it('reports layout measurements when the Frame was resized, marking only what go
   expect(found('visual-review-layout-overflow')?.textContent).toContain('more than the baseline');
   expect(found('visual-review-layout-overflow')?.getAttribute('data-increased')).toBe('true');
   expect(found('visual-review-layout-text')?.textContent).toContain('heuristic');
+  // Scroll containers are listed but never marked worse; the truncation is stated, not hidden.
+  expect(found('visual-review-layout-scrollable')?.textContent).toContain('2');
+  expect(found('visual-review-layout-scrollable')?.getAttribute('data-increased')).toBe('false');
+  expect(found('visual-review-layout-incomplete')).not.toBeNull();
   expect(found('visual-review-incompatible')?.textContent).toContain('different sizes');
   // Both pictures stay inspectable even though they cannot be diffed.
   expect(document.querySelectorAll('[data-testid="visual-review-side"] img')).toHaveLength(2);
@@ -228,3 +235,4 @@ it('explains an incomparable pair and still offers the baseline actions', async 
   expect(found('visual-review-modes')).toBeNull();
   expect(found('visual-review-replace-baseline')).not.toBeNull();
 });
+

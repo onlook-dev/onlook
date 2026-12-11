@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import type { VisualReviewCaptureFacts } from '@studio/events';
 import { workspaceHash } from '../lib/canonical-path.js';
+import { writeAtomicFile } from '../fs-atomic.js';
 import {
   clearVisualReview,
   deleteBaseline,
   hasBaseline,
   readVisualReviewImage,
+  reopenVisualReview,
+  resetVisualReviewStoreForTesting,
   saveBaseline,
   saveComparison,
+  setVisualReviewWritesForTesting,
   VisualReviewStoreError,
   visualReviewStateOf,
 } from './store.js';
@@ -24,13 +28,31 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), 'visual-review-store-'));
   process.env['STUDIO_STATE_ROOT'] = root;
   cwd = join(root, 'project');
+  resetVisualReviewStoreForTesting();
 });
 
 afterEach(() => {
+  resetVisualReviewStoreForTesting();
   if (savedStateRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = savedStateRoot;
   rmSync(root, { recursive: true, force: true });
 });
+
+/** Injects one failure into the store's writes; everything else still writes for real. */
+function failWrites(match: (path: string) => boolean, on: 'write' | 'remove' = 'write'): void {
+  setVisualReviewWritesForTesting(on === 'write'
+    ? { writeFile: (path, data, options) => { if (match(path)) throw new Error('injected write failure'); writeAtomicFile(path, data, options); } }
+    : { removeFile: (path) => { if (match(path)) throw new Error('injected remove failure'); rmSync(path, { force: true }); } });
+}
+
+function frameDirOf(): string {
+  const projectRoot = join(root, 'visual-review', workspaceHash(cwd));
+  return join(projectRoot, readdirSync(projectRoot).find((entry) => entry !== 'manifest.json' && entry !== 'quarantine') ?? '');
+}
+
+function files(): string[] {
+  try { return readdirSync(frameDirOf()).sort(); } catch { return []; }
+}
 
 function png(width = 8, height = 6, color: readonly [number, number, number] = [255, 0, 0]): Uint8Array {
   const pngImage = new PNG({ width, height });
@@ -56,7 +78,7 @@ function facts(overrides: Partial<VisualReviewCaptureFacts> = {}): VisualReviewC
     source: 'live-page',
     fonts: 'loaded',
     runningAnimations: 0,
-    layout: { viewportWidth: 8, viewportHeight: 6, documentWidth: 8, documentHeight: 6, horizontalOverflow: 0, elementsPastViewport: 0, clippedElements: 0, clippedText: 0 },
+    layout: { viewportWidth: 8, viewportHeight: 6, documentWidth: 8, documentHeight: 6, horizontalOverflow: 0, elementsPastViewport: 0, clippedElements: 0, scrollableElements: 0, clippedText: 0, inspectedElements: 0, complete: true },
     ...overrides,
   };
 }
@@ -120,14 +142,12 @@ describe('the Visual Review store', () => {
     expect(deleteBaseline(cwd, 'frame-1')).toBe(false);
   });
 
-  it('keeps a layout measurement round trip and refuses impossible numbers', () => {
-    const layout = { viewportWidth: 400, viewportHeight: 300, documentWidth: 900, documentHeight: 300, horizontalOverflow: 500, elementsPastViewport: 2, clippedElements: 1, clippedText: 1 };
+  it('keeps a layout measurement round trip, and refuses a partial one as unknown rather than zero', () => {
+    const layout = { viewportWidth: 400, viewportHeight: 300, documentWidth: 900, documentHeight: 300, horizontalOverflow: 500, elementsPastViewport: 2, clippedElements: 1, scrollableElements: 3, clippedText: 1, inspectedElements: 40, complete: true };
     saveBaseline(cwd, 'frame-1', png(), facts({ layout }));
     expect(visualReviewStateOf(cwd, 'frame-1').baseline?.facts.layout).toEqual(layout);
     saveBaseline(cwd, 'frame-1', png(), facts({ layout: { ...layout, horizontalOverflow: -5, elementsPastViewport: Number.NaN } }));
-    const kept = visualReviewStateOf(cwd, 'frame-1').baseline?.facts.layout;
-    expect(kept?.horizontalOverflow).toBe(0);
-    expect(kept?.elementsPastViewport).toBe(0);
+    expect(visualReviewStateOf(cwd, 'frame-1').baseline?.facts.layout ?? null).toBeNull();
   });
 
   it('keeps different Projects apart', () => {
@@ -171,5 +191,142 @@ describe('the Visual Review store', () => {
     clearVisualReview(cwd);
     expect(existsSync(join(root, 'visual-review', workspaceHash(cwd)))).toBe(false);
     expect(visualReviewStateOf(cwd, 'frame-1').baseline).toBeNull();
+  });
+});
+
+
+describe('the evidence transaction', () => {
+  const comparison = () => saveComparison(cwd, 'frame-1', {
+    facts: facts(), baselineFacts: facts(), currentPng: png(9, 7), diffPng: png(10, 8), metrics: null, warnings: [], incompatible: null,
+  });
+
+  it('keeps the old baseline and comparison when the replacement manifest cannot be written', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    comparison();
+    const baselineBefore = readVisualReviewImage(cwd, 'frame-1', 'baseline');
+    const currentBefore = readVisualReviewImage(cwd, 'frame-1', 'current');
+    failWrites((path) => path.endsWith('manifest.json'));
+    expect(() => saveBaseline(cwd, 'frame-1', png(9, 7), facts())).toThrow(VisualReviewStoreError);
+    expect(Buffer.from(readVisualReviewImage(cwd, 'frame-1', 'baseline')?.bytes ?? [])).toEqual(Buffer.from(baselineBefore?.bytes ?? []));
+    expect(Buffer.from(readVisualReviewImage(cwd, 'frame-1', 'current')?.bytes ?? [])).toEqual(Buffer.from(currentBefore?.bytes ?? []));
+    // The picture the failed write made is not left behind.
+    expect(files().filter((name) => name.startsWith('baseline-'))).toHaveLength(1);
+  });
+
+  it('keeps the old baseline when the new picture cannot be written', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    const before = readVisualReviewImage(cwd, 'frame-1', 'baseline');
+    failWrites((path) => path.endsWith('.png'));
+    expect(() => saveBaseline(cwd, 'frame-1', png(9, 7), facts())).toThrow(VisualReviewStoreError);
+    expect(Buffer.from(readVisualReviewImage(cwd, 'frame-1', 'baseline')?.bytes ?? [])).toEqual(Buffer.from(before?.bytes ?? []));
+  });
+
+  it('keeps the old comparison and writes no half of a new one when its second picture fails', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    comparison();
+    const before = readVisualReviewImage(cwd, 'frame-1', 'diff');
+    failWrites((path) => path.includes('diff-'));
+    expect(() => saveComparison(cwd, 'frame-1', { facts: facts(), baselineFacts: facts(), currentPng: png(11, 9), diffPng: png(12, 10), metrics: null, warnings: [], incompatible: null })).toThrow(VisualReviewStoreError);
+    expect(Buffer.from(readVisualReviewImage(cwd, 'frame-1', 'diff')?.bytes ?? [])).toEqual(Buffer.from(before?.bytes ?? []));
+    // The current picture that was written first is gone again.
+    expect(files().filter((name) => name.startsWith('current-'))).toHaveLength(1);
+  });
+
+  it('keeps the baseline when deleting it cannot be committed', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    failWrites((path) => path.endsWith('manifest.json'));
+    expect(() => deleteBaseline(cwd, 'frame-1')).toThrow(VisualReviewStoreError);
+    expect(readVisualReviewImage(cwd, 'frame-1', 'baseline')).not.toBeNull();
+  });
+
+  it('keeps committed evidence when an obsolete file cannot be removed', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    failWrites((path) => path.endsWith('.png'), 'remove');
+    expect(() => saveBaseline(cwd, 'frame-1', png(9, 7), facts({ image: { width: 9, height: 7 } }))).not.toThrow();
+    expect(readVisualReviewImage(cwd, 'frame-1', 'baseline')).not.toBeNull();
+    // Two baseline pictures are on disk now; the next successful write sweeps the unreferenced one.
+    expect(files().filter((name) => name.startsWith('baseline-'))).toHaveLength(2);
+    setVisualReviewWritesForTesting();
+    saveBaseline(cwd, 'frame-1', png(10, 8), facts({ image: { width: 10, height: 8 } }));
+    expect(files().filter((name) => name.startsWith('baseline-'))).toHaveLength(1);
+  });
+
+  it('sweeps a picture left by an interrupted write before writing again', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    const orphan = `baseline-${crypto.randomUUID()}.png`;
+    writeFileSync(join(frameDirOf(), orphan), png());
+    saveBaseline(cwd, 'frame-1', png(9, 7), facts({ image: { width: 9, height: 7 } }));
+    expect(files()).not.toContain(orphan);
+  });
+
+  it('keeps unrelated Frames when two are saved one after the other', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    saveBaseline(cwd, 'frame-2', png(), facts({ frameId: 'frame-2' }));
+    expect(visualReviewStateOf(cwd, 'frame-1').baseline).not.toBeNull();
+    expect(visualReviewStateOf(cwd, 'frame-2').baseline).not.toBeNull();
+  });
+
+  it('refuses to recreate evidence for a Project that was removed, until it is reopened', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    clearVisualReview(cwd);
+    expect(() => saveBaseline(cwd, 'frame-1', png(), facts())).toThrow(VisualReviewStoreError);
+    reopenVisualReview(cwd);
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    expect(visualReviewStateOf(cwd, 'frame-1').baseline).not.toBeNull();
+  });
+});
+
+describe('evidence validation and recovery', () => {
+  it('names a manifest from a newer build instead of discarding it', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    writeFileSync(manifestPath(), JSON.stringify({ version: 2, frames: {} }));
+    try {
+      visualReviewStateOf(cwd, 'frame-1');
+      throw new Error('expected a refusal');
+    } catch (error) {
+      expect((error as VisualReviewStoreError).problem).toBe('unsupported-evidence');
+    }
+    expect(readFileSync(manifestPath(), 'utf8')).toBe(JSON.stringify({ version: 2, frames: {} }));
+  });
+
+  it('keeps an unreadable entry verbatim when another Frame is written', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    const manifest = JSON.parse(readFileSync(manifestPath(), 'utf8')) as { frames: Record<string, unknown> };
+    const broken = { baseline: { id: 'x', png: '../../escape.png', facts: {}, savedAt: 'now' }, comparisons: [] };
+    manifest.frames['frame-broken'] = broken;
+    writeFileSync(manifestPath(), JSON.stringify(manifest));
+    saveBaseline(cwd, 'frame-2', png(), facts({ frameId: 'frame-2' }));
+    const after = JSON.parse(readFileSync(manifestPath(), 'utf8')) as { frames: Record<string, unknown> };
+    expect(after.frames['frame-broken']).toEqual(broken);
+    expect(visualReviewStateOf(cwd, 'frame-broken').baseline).toBeNull();
+  });
+
+  it('moves an unreadable entry aside instead of overwriting it', () => {
+    const manifest = { version: 1, frames: { 'frame-broken': { baseline: 'nonsense' } } };
+    mkdirSync(join(root, 'visual-review', workspaceHash(cwd)), { recursive: true });
+    writeFileSync(manifestPath(), JSON.stringify(manifest));
+    saveBaseline(cwd, 'frame-broken', png(), facts());
+    expect(visualReviewStateOf(cwd, 'frame-broken').baseline).not.toBeNull();
+    const quarantine = readdirSync(join(root, 'visual-review', workspaceHash(cwd), 'quarantine'));
+    expect(quarantine).toHaveLength(1);
+    expect(JSON.parse(readFileSync(join(root, 'visual-review', workspaceHash(cwd), 'quarantine', quarantine[0]!), 'utf8'))).toEqual({ baseline: 'nonsense' });
+  });
+
+  it('treats a comparison that names another baseline as invalid', () => {
+    saveBaseline(cwd, 'frame-1', png(), facts());
+    saveComparison(cwd, 'frame-1', { facts: facts(), baselineFacts: facts(), currentPng: png(), diffPng: png(), metrics: null, warnings: [], incompatible: null });
+    const manifest = JSON.parse(readFileSync(manifestPath(), 'utf8')) as { frames: Record<string, { comparisons: { baselineId: string }[] }> };
+    manifest.frames['frame-1']!.comparisons[0]!.baselineId = 'someone-else';
+    writeFileSync(manifestPath(), JSON.stringify(manifest));
+    const state = visualReviewStateOf(cwd, 'frame-1');
+    expect(state.baseline).toBeNull();
+    expect(state.latest).toBeNull();
+  });
+
+  it('refuses a picture whose size disagrees with the metadata that describes it', () => {
+    saveBaseline(cwd, 'frame-1', png(8, 6), facts({ image: { width: 8, height: 6 } }));
+    expect(readVisualReviewImage(cwd, 'frame-1', 'baseline')).not.toBeNull();
+    saveBaseline(cwd, 'frame-1', png(8, 6), facts({ image: { width: 800, height: 600 } }));
+    expect(readVisualReviewImage(cwd, 'frame-1', 'baseline')).toBeNull();
   });
 });

@@ -2,13 +2,24 @@ import { useEffect, useState } from 'react';
 import type { VisualReviewImageKind } from '@studio/events';
 import { studio } from '../../bridge.js';
 
+/** One stored picture: still arriving, shown from an object URL, or unreadable. */
+export type EvidencePicture =
+  | { phase: 'loading' }
+  | { phase: 'ready'; url: string }
+  | { phase: 'failed' };
+
 export interface EvidenceImages {
-  baseline: string | null;
-  current: string | null;
-  diff: string | null;
+  baseline: EvidencePicture;
+  current: EvidencePicture;
+  diff: EvidencePicture;
 }
 
-const EMPTY: EvidenceImages = { baseline: null, current: null, diff: null };
+const LOADING: EvidencePicture = { phase: 'loading' };
+const EMPTY: EvidenceImages = { baseline: LOADING, current: LOADING, diff: LOADING };
+
+export function pictureUrl(picture: EvidencePicture): string | null {
+  return picture.phase === 'ready' ? picture.url : null;
+}
 
 /**
  * The stored pictures as object URLs for this Frame and comparison, revoked when they
@@ -26,10 +37,14 @@ export function useEvidenceImages(frameId: string | null, baselineId: string | n
     setImages(EMPTY);
     const load = async (kind: VisualReviewImageKind, of?: string): Promise<void> => {
       const stored = await studio().visualReviewImage({ frameId, kind, ...(of === undefined ? {} : { comparisonId: of }) });
-      if (!live || stored === null) return;
+      if (!live) return;
+      if (stored === null) {
+        setImages((current) => ({ ...current, [kind]: { phase: 'failed' } }));
+        return;
+      }
       const url = URL.createObjectURL(new Blob([new Uint8Array(stored.bytes)], { type: stored.mediaType }));
       made.push(url);
-      setImages((current) => ({ ...current, [kind]: url }));
+      setImages((current) => ({ ...current, [kind]: { phase: 'ready', url } }));
     };
     void load('baseline');
     if (comparisonId !== null) {

@@ -6,8 +6,13 @@
 /** The longest side a capture may be, matching the largest Frame Onlook lets a person draw. */
 export const VISUAL_REVIEW_MAX_EDGE = 8192;
 
-/** 24 megapixels: a 4x-hidpi capture of a full 1440p Frame is ~12 MP, so this leaves headroom without admitting a decompression bomb. */
-export const VISUAL_REVIEW_MAX_PIXELS = 24_000_000;
+/**
+ * 12 megapixels, measured rather than guessed: one comparison of this size peaks around 520 MB
+ * and 4.6 s in the worker, while 24 MP measured about 1 GB and 10 s. It still holds a 1920x1080
+ * Frame captured at 2x (8.3 MP); anything larger is refused with an honest reason instead of
+ * risking the app's memory.
+ */
+export const VISUAL_REVIEW_MAX_PIXELS = 12_000_000;
 
 /** One stored picture may not exceed this; a capture of a Frame is far smaller. */
 export const VISUAL_REVIEW_MAX_BYTES = 16 * 1024 * 1024;

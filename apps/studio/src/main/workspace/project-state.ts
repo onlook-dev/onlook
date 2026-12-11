@@ -15,7 +15,7 @@ import { pathSpellings } from '../lib/canonical-path.js';
 import { forgetComposerDraft, reopenComposerDraft } from '../drafts/state.js';
 import { forgetGitStatusRow, reopenGitStatusRow } from '../git-status/store.js';
 import { clearWorkspaceImages, reopenWorkspaceImages } from '../images/store.js';
-import { clearVisualReview } from '../visual-review/store.js';
+import { clearVisualReview, reopenVisualReview } from '../visual-review/store.js';
 import { cancelFlightsFor } from '../visual-review/flights.js';
 import { forgetProjectLocation, reopenProjectLocation } from '../location/state.js';
 import { forgetServerBookProject, reopenServerBookProject } from '../server/book.js';
@@ -44,6 +44,7 @@ function reopenProjectState(cwd: string, spellings: readonly string[]): void {
     reopenProjectTranscripts(spelling);
     reopenProjectSessions(spelling);
     reopenWorkspaceImages(spelling);
+    reopenVisualReview(spelling);
     reopenProjectLocation(spelling);
   }
 }

@@ -6,6 +6,8 @@
 import type {
   VisualReviewCaptureBaselineRequest,
   VisualReviewCaptureFacts,
+  VisualReviewCaptureProblem,
+  VisualReviewFailure,
   VisualReviewFrameState,
   VisualReviewImageKind,
   VisualReviewIncompatibility,
@@ -29,7 +31,7 @@ export interface VisualReviewDeps {
   /** Captures one Frame through Onlook's own path. */
   capture: (cwd: string, frameId: string, frameName: string, signal: AbortSignal) => Promise<
     | { ok: true; evidence: { png: Uint8Array; facts: VisualReviewCaptureFacts; warnings: VisualReviewWarning[] } }
-    | { ok: false; reason: 'cancelled' | 'capture-failed'; problem?: 'not-visible' | 'timeout' | 'page-changed' | 'viewport-changed' | 'no-live-page' | 'other' }
+    | { ok: false; reason: Extract<VisualReviewFailure, 'cancelled' | 'capture-failed'>; problem?: VisualReviewCaptureProblem }
   >;
   compare: (baseline: Uint8Array, current: Uint8Array, signal: AbortSignal) => Promise<CompareCallOutcome>;
   /** Resolves the Frame's name when it belongs to this Project, refuses otherwise. */
@@ -92,6 +94,9 @@ export function createVisualReviewActions(deps: VisualReviewDeps): VisualReviewA
           ? { ok: false, reason: captured.reason }
           : { ok: false, reason: captured.reason, problem: captured.problem };
       }
+      // The Frame or Project can be removed while the capture runs; evidence for it must not be recreated.
+      const stillThere = await deps.frameNamed(cwd, frameId);
+      if (!stillThere.ok) return stillThere;
       saveBaseline(cwd, frameId, captured.evidence.png, captured.evidence.facts);
       return { ok: true, state: { ...visualReviewStateOf(cwd, frameId), busy: false } };
     } catch (error) {
@@ -123,6 +128,9 @@ export function createVisualReviewActions(deps: VisualReviewDeps): VisualReviewA
           ? { ok: false, reason: captured.reason }
           : { ok: false, reason: captured.reason, problem: captured.problem };
       }
+      // A comparison against a Frame that is gone would outlive it as orphaned evidence.
+      const stillThere = await deps.frameNamed(cwd, frameId);
+      if (!stillThere.ok) return stillThere;
       const facts = captured.evidence.facts;
       const warnings = warningsOf(baseline.facts, facts, captured.evidence.warnings);
       let incompatible = incompatibleOf(baseline.facts, facts);

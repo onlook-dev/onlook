@@ -1,6 +1,6 @@
 import type { VisualReviewRegion } from '@studio/events';
 import { t } from '@studio/i18n';
-import type { EvidenceImages } from './evidence.js';
+import { pictureUrl, type EvidenceImages, type EvidencePicture } from './evidence.js';
 
 export type CompareMode = 'side' | 'overlay' | 'difference' | 'wipe';
 
@@ -48,9 +48,12 @@ function RegionBoxes({ regions, imageSize, selected, onSelect }: {
   );
 }
 
-function Shot({ src, alt, className }: { src: string | null; alt: string; className?: string }): React.JSX.Element | null {
-  if (src === null) return null;
-  return <img className={className ?? ''} src={src} alt={alt} draggable={false} />;
+/** A picture, its arrival, or an honest failure: a missing image is never drawn as an empty box. */
+function Shot({ picture, alt, className }: { picture: EvidencePicture; alt: string; className?: string }): React.JSX.Element | null {
+  const url = pictureUrl(picture);
+  if (picture.phase === 'failed') return <span className="visual-review-missing" role="img" aria-label={alt}>{t('visualReview.image.failed')}</span>;
+  if (url === null) return null;
+  return <img className={className ?? ''} src={url} alt={alt} draggable={false} />;
 }
 
 /** The picture at its own aspect inside a fixed room, so a mode change never moves the controls above it. */
@@ -61,11 +64,11 @@ function fit(image: { width: number; height: number } | null, maxWidth: number, 
 }
 
 /** One picture with its caption, the unit of the side-by-side mode. */
-function Figure({ src, alt, caption, box }: { src: string | null; alt: string; caption: string; box: React.CSSProperties }): React.JSX.Element {
+function Figure({ picture, alt, caption, box }: { picture: EvidencePicture; alt: string; caption: string; box: React.CSSProperties }): React.JSX.Element {
   return (
     <figure className="visual-review-figure">
       <div className="visual-review-frame-shot" style={box}>
-        <Shot src={src} alt={alt} />
+        <Shot picture={picture} alt={alt} />
       </div>
       <figcaption>{caption}</figcaption>
     </figure>
@@ -79,23 +82,24 @@ export function CompareView(props: CompareViewProps): React.JSX.Element {
   const diffAlt = t('visualReview.image.diff', { frame: frameName });
   const boxes = <RegionBoxes regions={regions} imageSize={imageSize} selected={selectedRegion} onSelect={onSelectRegion} />;
 
-  const shotBox = fit(imageSize, 880, 352);
-
   if (mode === 'side') {
     return (
       <div className="visual-review-side" data-testid="visual-review-side">
-        <Figure src={images.baseline} alt={baselineAlt} caption={t('visualReview.label.baseline')} box={fit(imageSize, 428, 352)} />
-        <Figure src={images.current} alt={currentAlt} caption={t('visualReview.label.current')} box={fit(imageSize, 428, 352)} />
+        <Figure picture={images.baseline} alt={baselineAlt} caption={t('visualReview.label.baseline')} box={fit(imageSize, 428, 352)} />
+        <Figure picture={images.current} alt={currentAlt} caption={t('visualReview.label.current')} box={fit(imageSize, 428, 352)} />
       </div>
     );
   }
 
+  const shotBox = fit(imageSize, 880, 352);
+
   if (mode === 'difference') {
+    const shown = images.diff.phase === 'ready' ? images.diff : images.current;
     return (
       <div className="visual-review-stage" data-testid="visual-review-difference">
         <div className="visual-review-stack" style={shotBox}>
-          <Shot src={images.diff ?? images.current} alt={images.diff === null ? currentAlt : diffAlt} />
-          {images.diff !== null ? boxes : null}
+          <Shot picture={shown} alt={images.diff.phase === 'ready' ? diffAlt : currentAlt} />
+          {images.diff.phase === 'ready' ? boxes : null}
         </div>
       </div>
     );
@@ -105,9 +109,9 @@ export function CompareView(props: CompareViewProps): React.JSX.Element {
     return (
       <div className="visual-review-stage" data-testid="visual-review-overlay">
         <div className="visual-review-stack" style={shotBox}>
-          <Shot src={images.baseline} alt={baselineAlt} />
+          <Shot picture={images.baseline} alt={baselineAlt} />
           <div className="visual-review-layer" style={{ opacity: props.overlay / 100 }}>
-            <Shot src={images.current} alt={currentAlt} />
+            <Shot picture={images.current} alt={currentAlt} />
           </div>
           {boxes}
         </div>
@@ -118,9 +122,9 @@ export function CompareView(props: CompareViewProps): React.JSX.Element {
   return (
     <div className="visual-review-stage" data-testid="visual-review-wipe">
       <div className="visual-review-stack" style={shotBox}>
-        <Shot src={images.baseline} alt={baselineAlt} />
+        <Shot picture={images.baseline} alt={baselineAlt} />
         <div className="visual-review-layer visual-review-wipe" style={{ clipPath: `inset(0 0 0 ${String(props.wipe)}%)` }}>
-          <Shot src={images.current} alt={currentAlt} />
+          <Shot picture={images.current} alt={currentAlt} />
         </div>
         <div className="visual-review-wipe-line" style={{ left: `${String(props.wipe)}%` }} aria-hidden="true" />
         {boxes}

@@ -1,23 +1,17 @@
 /**
- * Takes the evidence: reads what the page reports about itself, captures it through Onlook's
- * existing Frame capture path, and records the conditions honestly. It never changes the page's
- * styles or animation state; the one script it runs waits for fonts and paint, bounded.
+ * Takes the evidence: reads what the page reports about itself on both sides of the capture,
+ * captures through Onlook's existing Frame capture path, and records the conditions honestly.
+ * It never changes the page's styles or animation state; the one script it runs waits for fonts
+ * and paint, bounded.
+ *
+ * A capture is kept only when the page on both sides is the same document at the same size: see
+ * `associate.ts` for the identity rules.
  */
 
-import type { VisualReviewCaptureFacts, VisualReviewCaptureProblem, VisualReviewFailure, VisualReviewLayout, VisualReviewViewport, VisualReviewWarning } from '@studio/events';
+import type { VisualReviewCaptureFacts, VisualReviewCaptureProblem, VisualReviewFailure, VisualReviewWarning } from '@studio/events';
 import { captureAgentFrame, evaluateInAgentFrame } from '../canvas/agent.js';
+import { associateCapture, parsePageFacts, type PageFacts } from './associate.js';
 import { inspectPng } from './png.js';
-import { layoutOf } from './store.js';
-
-interface PageFacts {
-  url: string;
-  title: string;
-  viewport: VisualReviewViewport;
-  scroll: { x: number; y: number };
-  fonts: 'loaded' | 'loading' | 'unknown';
-  runningAnimations: number;
-  layout: VisualReviewLayout;
-}
 
 /** Read-only, and bounded: a huge page is audited up to ELEMENT_LIMIT elements, never in full. */
 const ELEMENT_LIMIT = 3000;
@@ -26,29 +20,37 @@ const FACTS_SCRIPT = `(() => {
   const fonts = document.fonts;
   const animations = typeof document.getAnimations === 'function'
     ? document.getAnimations().filter((animation) => animation.playState === 'running').length
-    : 0;
+    : null;
   const root = document.documentElement;
   const body = document.body;
   const documentWidth = Math.max(root ? root.scrollWidth : 0, body ? body.scrollWidth : 0);
   const documentHeight = Math.max(root ? root.scrollHeight : 0, body ? body.scrollHeight : 0);
+  const all = body ? body.querySelectorAll('*') : [];
+  const complete = all.length <= ${String(ELEMENT_LIMIT)};
   let elementsPastViewport = 0;
   let clippedElements = 0;
+  let scrollableElements = 0;
   let clippedText = 0;
-  let seen = 0;
-  for (const element of body ? body.querySelectorAll('*') : []) {
-    if (++seen > ${String(ELEMENT_LIMIT)}) break;
+  let inspectedElements = 0;
+  for (const element of all) {
+    if (inspectedElements >= ${String(ELEMENT_LIMIT)}) break;
+    inspectedElements += 1;
     const rect = element.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) continue;
     if (rect.right > innerWidth + 1) elementsPastViewport += 1;
     if (element.scrollWidth <= element.clientWidth + 1) continue;
     const overflowX = getComputedStyle(element).overflowX;
-    if (overflowX !== 'hidden' && overflowX !== 'clip' && overflowX !== 'auto' && overflowX !== 'scroll') continue;
-    clippedElements += 1;
-    if ((element.textContent || '').trim() !== '') clippedText += 1;
+    if (overflowX === 'hidden' || overflowX === 'clip') {
+      clippedElements += 1;
+      if ((element.textContent || '').trim() !== '') clippedText += 1;
+    } else if (overflowX === 'auto' || overflowX === 'scroll') {
+      scrollableElements += 1;
+    }
   }
   return {
     url: location.href,
     title: document.title,
+    timeOrigin: performance.timeOrigin,
     width: innerWidth,
     height: innerHeight,
     dpr: devicePixelRatio,
@@ -64,7 +66,10 @@ const FACTS_SCRIPT = `(() => {
       horizontalOverflow: Math.max(0, documentWidth - innerWidth),
       elementsPastViewport,
       clippedElements,
+      scrollableElements,
       clippedText,
+      inspectedElements,
+      complete,
     },
   };
 })()`;
@@ -77,48 +82,10 @@ const STABILIZE_SCRIPT = `(async () => {
   return fonts ? fonts.status : 'unknown';
 })()`;
 
-function parseFacts(value: string): PageFacts | null {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    if (typeof parsed !== 'object' || parsed === null) return null;
-    const record = parsed as Record<string, unknown>;
-    const width = record['width'];
-    const height = record['height'];
-    const dpr = record['dpr'];
-    if (typeof record['url'] !== 'string' || typeof width !== 'number' || typeof height !== 'number' || typeof dpr !== 'number') return null;
-    if (!Number.isFinite(width) || !Number.isFinite(height) || !Number.isFinite(dpr) || width <= 0 || height <= 0 || dpr <= 0) return null;
-    const fonts = record['fonts'] === 'loaded' || record['fonts'] === 'loading' ? record['fonts'] : 'unknown';
-    const layout = layoutOf(record['layout']);
-    return {
-      url: record['url'],
-      title: typeof record['title'] === 'string' ? record['title'] : '',
-      viewport: { width, height, devicePixelRatio: dpr },
-      scroll: {
-        x: typeof record['scrollX'] === 'number' ? record['scrollX'] : 0,
-        y: typeof record['scrollY'] === 'number' ? record['scrollY'] : 0,
-      },
-      fonts,
-      runningAnimations: typeof record['animations'] === 'number' && record['animations'] >= 0 ? record['animations'] : 0,
-      layout: layout ?? {
-        viewportWidth: width,
-        viewportHeight: height,
-        documentWidth: width,
-        documentHeight: height,
-        horizontalOverflow: 0,
-        elementsPastViewport: 0,
-        clippedElements: 0,
-        clippedText: 0,
-      },
-    };
-  } catch {
-    return null;
-  }
-}
-
-/** Null when the page cannot be read right now; a capture may still be possible and is tried anyway. */
+/** Null when the page cannot be read right now; a capture then cannot be verified on that side. */
 async function readPageFacts(projectRoot: string, frameId: string): Promise<PageFacts | null> {
   const read = await evaluateInAgentFrame(projectRoot, frameId, FACTS_SCRIPT);
-  return read.ok && 'value' in read ? parseFacts(read.value) : null;
+  return read.ok && 'value' in read ? parsePageFacts(read.value) : null;
 }
 
 function problemOf(reason: string): VisualReviewCaptureProblem {
@@ -130,7 +97,7 @@ function problemOf(reason: string): VisualReviewCaptureProblem {
   return 'other';
 }
 
-interface CaptureEvidence {
+export interface CaptureEvidence {
   png: Uint8Array;
   facts: VisualReviewCaptureFacts;
   warnings: VisualReviewWarning[];
@@ -149,6 +116,7 @@ export async function captureEvidence(
   if (signal.aborted) return { ok: false, reason: 'cancelled' };
   const before = await readPageFacts(projectRoot, frameId);
   if (signal.aborted) return { ok: false, reason: 'cancelled' };
+  if (before === null) return { ok: false, reason: 'capture-failed', problem: 'unverified' };
   const captured = await captureAgentFrame(projectRoot, frameId, undefined, {
     mode: 'live-only',
     setupScript: STABILIZE_SCRIPT,
@@ -160,30 +128,19 @@ export async function captureEvidence(
   }
   const after = await readPageFacts(projectRoot, frameId);
   if (signal.aborted) return { ok: false, reason: 'cancelled' };
+  if (after === null) return { ok: false, reason: 'capture-failed', problem: 'unverified' };
   const png = Buffer.from(captured.pngBase64, 'base64');
   const image = inspectPng(png);
   if (image === null) return { ok: false, reason: 'capture-failed', problem: 'other' };
-  const facts: VisualReviewCaptureFacts = {
+  const associated = associateCapture({
     frameId,
     frameName,
-    url: after?.url ?? before?.url ?? '',
-    title: after?.title ?? before?.title ?? '',
-    viewport: after?.viewport ?? before?.viewport ?? null,
-    scroll: after?.scroll ?? before?.scroll ?? null,
     image,
-    capturedAt: new Date().toISOString(),
     source: captured.source === 'fresh-page' ? 'fresh-page' : 'live-page',
-    fonts: after?.fonts ?? 'unknown',
-    runningAnimations: after?.runningAnimations ?? 0,
-    layout: after?.layout ?? before?.layout ?? null,
-  };
-  const warnings: VisualReviewWarning[] = [];
-  if (facts.source === 'fresh-page') warnings.push('fresh-page');
-  if (facts.fonts === 'loading') warnings.push('fonts-loading');
-  if (facts.runningAnimations > 0) warnings.push('animations-running');
-  if (before !== null && after !== null
-    && (before.viewport.width !== after.viewport.width || before.viewport.height !== after.viewport.height)) {
-    warnings.push('resized-during-capture');
-  }
-  return { ok: true, evidence: { png, facts, warnings } };
+    capturedAt: new Date().toISOString(),
+    before,
+    after,
+  });
+  if (!associated.ok) return { ok: false, reason: 'capture-failed', problem: associated.problem };
+  return { ok: true, evidence: { png, facts: associated.facts, warnings: associated.warnings } };
 }

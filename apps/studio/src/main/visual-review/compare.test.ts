@@ -184,3 +184,46 @@ describe('groupRegions', () => {
     expect(regions[0]).toMatchObject({ x: 5, y: 4, width: 2, height: 1 });
   });
 });
+
+describe('significant regions', () => {
+  it('keeps the largest regions from the whole image, not the first ones it meets', () => {
+    const count = MAX_REGIONS + 10;
+    const width = 80;
+    const height = count * 12;
+    const mask = new Uint8Array(width * height);
+    for (let index = 0; index < count; index += 1) mask[(index * 12 + 2) * width + 2] = 1;
+    // The largest change sits near the end of the image, past the kept count.
+    for (let y = 0; y < 5; y += 1) {
+      for (let x = 0; x < 5; x += 1) mask[((count - 1) * 12 + 6 + y) * width + 40 + x] = 1;
+    }
+    const { regions, truncated } = groupRegions(mask, width, height);
+    expect(truncated).toBe(true);
+    expect(regions).toHaveLength(MAX_REGIONS);
+    expect(regions[0]?.changedPixels).toBe(25);
+  });
+
+  it('orders equal regions the same way on every run', () => {
+    const width = 60;
+    const height = 40;
+    const mask = new Uint8Array(width * height);
+    for (const [x, y] of [[30, 20], [10, 5], [50, 35], [10, 30]] as const) mask[y * width + x] = 1;
+    const first = groupRegions(mask, width, height);
+    const second = groupRegions(mask, width, height);
+    expect(second).toEqual(first);
+    expect(first.regions.map((region) => [region.y, region.x])).toEqual([[5, 10], [20, 30], [30, 10], [35, 50]]);
+  });
+});
+
+describe('cancellation checkpoints', () => {
+  it('stops between stages instead of finishing unseen work', () => {
+    const before = image(30, 20, () => WHITE);
+    const after = image(30, 20, () => BLACK);
+    let calls = 0;
+    expect(comparePngs(before, after, () => { calls += 1; return calls > 2; })).toEqual({ ok: false, reason: 'cancelled' });
+    expect(calls).toBe(3);
+  });
+
+  it('does no work for an already-cancelled comparison', () => {
+    expect(comparePngs(image(10, 10, () => WHITE), image(10, 10, () => BLACK), () => true)).toEqual({ ok: false, reason: 'cancelled' });
+  });
+});

@@ -33,6 +33,7 @@ const FAILURE: Record<VisualReviewFailure, StringKey> = {
   'no-baseline': 'visualReview.failure.no-baseline',
   'baseline-exists': 'visualReview.failure.baseline-exists',
   'unreadable-evidence': 'visualReview.failure.unreadable-evidence',
+  'unsupported-evidence': 'visualReview.failure.unsupported-evidence',
   'write-failed': 'visualReview.failure.write-failed',
   'project-closed': 'visualReview.failure.project-closed',
 };
@@ -43,6 +44,7 @@ const PROBLEM: Record<VisualReviewCaptureProblem, StringKey> = {
   'page-changed': 'visualReview.failure.capture-failed.page-changed',
   'viewport-changed': 'visualReview.failure.capture-failed.viewport-changed',
   'no-live-page': 'visualReview.failure.capture-failed.no-live-page',
+  unverified: 'visualReview.failure.capture-failed.unverified',
   other: 'visualReview.failure.capture-failed.other',
 };
 
@@ -52,6 +54,7 @@ const WARNING: Record<VisualReviewWarning, StringKey> = {
   'fonts-loading': 'visualReview.warning.fonts-loading',
   'animations-running': 'visualReview.warning.animations-running',
   'scroll-differs': 'visualReview.warning.scroll-differs',
+  'scroll-unverified': 'visualReview.warning.scroll-unverified',
   'resized-during-capture': 'visualReview.warning.resized-during-capture',
 };
 
@@ -62,13 +65,14 @@ const INCOMPATIBLE: Record<VisualReviewIncompatibility, StringKey> = {
   'unreadable-image': 'visualReview.incompatible.unreadable-image',
 };
 
-type LayoutRow = 'viewport' | 'overflow' | 'past' | 'clipped' | 'text';
+type LayoutRow = 'viewport' | 'overflow' | 'past' | 'clipped' | 'scrollable' | 'text';
 
 const LAYOUT_LABEL: Record<LayoutRow, StringKey> = {
   viewport: 'visualReview.layout.viewport',
   overflow: 'visualReview.layout.overflow',
   past: 'visualReview.layout.pastViewport',
   clipped: 'visualReview.layout.clipped',
+  scrollable: 'visualReview.layout.scrollable',
   text: 'visualReview.layout.clippedText',
 };
 
@@ -84,6 +88,7 @@ function LayoutReport({ baseline, current }: { baseline: VisualReviewLayout | nu
     { row: 'overflow', before: baseline.horizontalOverflow, after: current.horizontalOverflow, pixels: true },
     { row: 'past', before: baseline.elementsPastViewport, after: current.elementsPastViewport, pixels: false },
     { row: 'clipped', before: baseline.clippedElements, after: current.clippedElements, pixels: false },
+    { row: 'scrollable', before: baseline.scrollableElements, after: current.scrollableElements, pixels: false },
     { row: 'text', before: baseline.clippedText, after: current.clippedText, pixels: false },
   ];
   const shown = (value: number, pixels: boolean): string => (pixels ? t('visualReview.layout.pixels', { count: count(value) }) : count(value));
@@ -100,7 +105,8 @@ function LayoutReport({ baseline, current }: { baseline: VisualReviewLayout | nu
         </thead>
         <tbody>
           {rows.map(({ row, before, after, pixels }) => {
-            const increased = row !== 'viewport' && after > before;
+            // More scroll containers or a wider viewport is not worse; only overflow and clipping are.
+            const increased = row !== 'viewport' && row !== 'scrollable' && after > before;
             return (
               <tr key={row} data-increased={increased} data-testid={`visual-review-layout-${row}`}>
                 <th scope="row">
@@ -117,6 +123,9 @@ function LayoutReport({ baseline, current }: { baseline: VisualReviewLayout | nu
           })}
         </tbody>
       </table>
+      {!current.complete || !baseline.complete ? (
+        <Text size="2xs" color="secondary" data-testid="visual-review-layout-incomplete">{t('visualReview.layout.incomplete')}</Text>
+      ) : null}
       <Text size="2xs" color="secondary">{t('visualReview.layout.note')}</Text>
     </VStack>
   );
@@ -144,6 +153,7 @@ export function VisualReviewDialog(): React.JSX.Element {
   const [overlay, setOverlay] = useState(55);
   const [selectedRegion, setSelectedRegion] = useState<number | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmReplace, setConfirmReplace] = useState(false);
   const titleId = 'visual-review-title';
 
   useEffect(() => {
@@ -156,6 +166,7 @@ export function VisualReviewDialog(): React.JSX.Element {
     setMode('side');
     setSelectedRegion(null);
     setConfirmDelete(false);
+    setConfirmReplace(false);
     void studio().visualReviewState({ frameId }).then((next) => {
       if (live) setOutcome(next ?? { ok: false, reason: 'project-closed' });
     });
@@ -184,6 +195,7 @@ export function VisualReviewDialog(): React.JSX.Element {
       setOutcome(next ?? { ok: false, reason: 'project-closed' });
       setSelectedRegion(null);
       setConfirmDelete(false);
+      setConfirmReplace(false);
     } finally {
       setPhase('idle');
     }
@@ -210,7 +222,7 @@ export function VisualReviewDialog(): React.JSX.Element {
       isOpen={frameId !== null}
       onOpenChange={(open) => { if (!open) close(); }}
       purpose="info"
-      width={980}
+      width="min(980px, calc(100vw - 32px))"
       maxHeight={700}
       aria-labelledby={titleId}
       data-testid="visual-review-dialog"
@@ -257,7 +269,7 @@ export function VisualReviewDialog(): React.JSX.Element {
                 variant="secondary"
                 size="sm"
                 isDisabled={busy}
-                onClick={() => { void captureBaseline(true); }}
+                onClick={() => { setConfirmReplace(true); }}
                 data-testid="visual-review-replace-baseline"
               />
               <Button
@@ -278,6 +290,14 @@ export function VisualReviewDialog(): React.JSX.Element {
             </HStack>
           ) : null}
         </HStack>
+
+        {confirmReplace ? (
+          <HStack gap={2} align="center" data-testid="visual-review-replace-confirm">
+            <Text size="sm">{t('visualReview.baseline.replaceConfirm')}</Text>
+            <Button label={t('visualReview.baseline.replaceAction')} variant="secondary" size="sm" onClick={() => { void captureBaseline(true); }} data-testid="visual-review-replace-confirm-action" />
+            <Button label={t('visualReview.baseline.keep')} variant="ghost" size="sm" onClick={() => { setConfirmReplace(false); }} />
+          </HStack>
+        ) : null}
 
         {confirmDelete ? (
           <HStack gap={2} align="center" data-testid="visual-review-delete-confirm">
