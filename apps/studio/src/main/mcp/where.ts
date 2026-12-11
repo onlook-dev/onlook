@@ -1,8 +1,11 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { workspaceDisplayName, type HeldOrigin, type ProjectPlacement, type WorkspaceOrigin } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { isContainedIn } from '../server/owner.js';
 import { knownProject, listWorkspaces, workspaceHeldOrigin, workspaceProcessRoot } from '../workspace/store.js';
-import type { Via } from './clients.js';
+import type { ClientKind, Via } from './clients.js';
+import { fileToolsReach } from './inside.js';
 
 export type ProjectKind = 'in-place' | 'copy' | 'worktree' | 'made-in-onlook';
 
@@ -56,24 +59,31 @@ function describe(place: ProjectPlace): string {
   return `- ${place.name}: ${place.project}, Onlook's copy of ${place.source}, on branch ${place.branch}${open}`;
 }
 
-export function othersParagraph(folder: string, others: readonly ProjectPlace[]): string | undefined {
+export function insideLibrary(path: string): boolean {
+  return isContainedIn(canonicalPath(path), canonicalPath(join(homedir(), 'Library')));
+}
+
+const CODE_TAB_LIBRARY = "The Claude desktop app's Code tab can't open a folder inside ~/Library, but Claude Code in a terminal or an editor can.";
+
+export function othersParagraph(folder: string, others: readonly ProjectPlace[], kind?: ClientKind): string | undefined {
   if (others.length === 0) return undefined;
+  const library = kind === 'claude-code' && others.some((place) => insideLibrary(place.project)) ? ` ${CODE_TAB_LIBRARY}` : '';
   return [
     'Onlook also holds this repository as other Projects, each with its files in a folder of its own:',
     ...others.map(describe),
-    `If the person means one of those, its files are in that folder, not in ${folder}: you can work there by its full path, or they can start you again in that folder.`,
+    `If the person means one of those, its files are in that folder, not in ${folder}: you can work there by its full path, or they can start you again in that folder. Tell them the path first, since the prompt asking them to allow access may not show it.${library}`,
   ].join('\n');
 }
 
 /** Names the person's other checkouts, so a relayed agent never gets it. */
-export function elsewhere(cwd: string, via: Via, isOpen: (path: string) => boolean): string | undefined {
+export function elsewhere(cwd: string, via: Via, isOpen: (path: string) => boolean, kind?: ClientKind): string | undefined {
   if (via !== 'local') return undefined;
   const place = placeOf(cwd, isOpen);
-  return place === undefined ? undefined : othersParagraph(place.project, otherProjectsOf(place, everyPlace(isOpen)));
+  return place === undefined ? undefined : othersParagraph(place.project, otherProjectsOf(place, everyPlace(isOpen)), kind);
 }
 
 /** Names the folder a copy came from, so a relayed agent never gets it. */
-export function filesLine(cwd: string, via: Via, isOpen: (path: string) => boolean): string | undefined {
+export function filesLine(cwd: string, via: Via, isOpen: (path: string) => boolean, kind?: ClientKind): string | undefined {
   if (via !== 'local') return undefined;
   const place = placeOf(cwd, isOpen);
   if (place === undefined) return undefined;
@@ -85,5 +95,6 @@ export function filesLine(cwd: string, via: Via, isOpen: (path: string) => boole
         : place.kind === 'in-place'
           ? `Its files are in ${place.project}, shown in place.`
           : `Its files are in ${place.project}, a folder Onlook made in its projects folder.`;
-  return `${where} If you started in another folder, you can work there by its full path, or the person can start you again in that folder.`;
+  const library = kind === 'claude-code' && insideLibrary(place.project) ? ` ${CODE_TAB_LIBRARY}${fileToolsReach(place.project) ? " Onlook's file tools also reach this Project, from any client." : ''}` : '';
+  return `${where} If you started in another folder, you can work in ${place.project} by its full path, or the person can start you again in it. Tell them the path first, since the prompt asking them to allow access may not show it.${library}`;
 }
