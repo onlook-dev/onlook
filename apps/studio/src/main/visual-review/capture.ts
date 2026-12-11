@@ -97,7 +97,7 @@ function problemOf(reason: string): VisualReviewCaptureProblem {
   return 'other';
 }
 
-export interface CaptureEvidence {
+interface CaptureEvidence {
   png: Uint8Array;
   facts: VisualReviewCaptureFacts;
   warnings: VisualReviewWarning[];

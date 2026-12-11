@@ -51,7 +51,14 @@ function RegionBoxes({ regions, imageSize, selected, onSelect }: {
 /** A picture, its arrival, or an honest failure: a missing image is never drawn as an empty box. */
 function Shot({ picture, alt, className }: { picture: EvidencePicture; alt: string; className?: string }): React.JSX.Element | null {
   const url = pictureUrl(picture);
-  if (picture.phase === 'failed') return <span className="visual-review-missing" role="img" aria-label={alt}>{t('visualReview.image.failed')}</span>;
+  if (picture.phase === 'failed') {
+    return (
+      <span className="visual-review-missing">
+        <span>{t('visualReview.image.failed')}</span>
+        <span className="visual-review-missing-what">{alt}</span>
+      </span>
+    );
+  }
   if (url === null) return null;
   return <img className={className ?? ''} src={url} alt={alt} draggable={false} />;
 }

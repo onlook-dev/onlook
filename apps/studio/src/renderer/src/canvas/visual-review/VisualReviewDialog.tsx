@@ -98,7 +98,7 @@ function LayoutReport({ baseline, current }: { baseline: VisualReviewLayout | nu
       <table className="visual-review-layout">
         <thead>
           <tr>
-            <th scope="col" />
+            <td aria-hidden="true" />
             <th scope="col">{t('visualReview.label.baseline')}</th>
             <th scope="col">{t('visualReview.label.current')}</th>
           </tr>
