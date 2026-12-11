@@ -210,6 +210,15 @@ describe('a scratch home for agent apps', () => {
     expect(places.codexHome).toBe('/person/codex');
     expect(childEnv(shell, places)['CODEX_HOME']).toBe('/person/codex');
     expect(appFolders(places.home)).toContain('/Applications');
-    expect(cliArgs('codex', ['mcp', 'logout', 'onlook'], false)).toEqual(['mcp', 'logout', 'onlook']);
+    expect(cliArgs('claude', ['mcp', 'logout', 'onlook'], false)).toEqual(['mcp', 'logout', 'onlook']);
+  });
+
+  test('on macOS every Codex call keeps its sign-ins in the file the ChatGPT app reads; elsewhere, and for Claude, calls are left as they are', () => {
+    const fileStore = ['-c', 'mcp_oauth_credentials_store="file"'];
+    for (const args of [['mcp', 'add', 'onlook', '--url', 'https://x'], ['mcp', 'login', 'onlook', '--no-browser'], ['mcp', 'get', 'onlook', '--json'], ['mcp', 'list', '--json'], ['mcp', 'logout', 'onlook'], ['mcp', 'remove', 'onlook']]) {
+      expect(cliArgs('codex', args, false, 'darwin')).toEqual([...fileStore, ...args]);
+      expect(cliArgs('codex', args, false, 'win32')).toEqual(args);
+    }
+    expect(cliArgs('claude', ['mcp', 'get', 'onlook'], false, 'darwin')).toEqual(['mcp', 'get', 'onlook']);
   });
 });
