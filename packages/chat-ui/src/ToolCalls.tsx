@@ -10,6 +10,7 @@ import { ToolGroupedCommands } from './tool-rows/ToolGroupedCommands.js';
 import { ToolGroupedFiles } from './tool-rows/ToolGroupedFiles.js';
 import { ToolRow } from './tool-rows/ToolRow.js';
 import { ToolActivity } from './tool-rows/ToolActivity.js';
+import { ToolRowDetailView } from './tool-rows/ToolRowDetail.js';
 import { RowSentence, suffixFor } from './tool-rows/RowSentence.js';
 import { fill } from './fill.js';
 import { ImageThumbnail, type ResolveImage } from './ImageThumbnail.js';
@@ -104,6 +105,16 @@ export function ToolCalls({
     return out;
   };
   const activity = (steps: (typeof nodes)[number][], rows: ReactNode[]): ReactNode => {
+    const first = steps[0]!;
+    const denied = steps.length === 1 && first.kind === 'row' && first.status === 'denied' ? first : undefined;
+    const images = denied === undefined ? undefined : imagesByCall.get(denied.key);
+    const deniedImages = images === undefined ? null : thumbnails(images);
+    const details = denied === undefined ? rows : denied.detail !== undefined || deniedImages !== null ? (
+      <>
+        {denied.detail !== undefined && <ToolRowDetailView detail={denied.detail} strings={rowStrings} />}
+        {deniedImages}
+      </>
+    ) : null;
     const isRunning = steps.some((node) => 'status' in node && node.status === 'running');
     const tried = steps.reduce((total, node) => total + (node.kind === 'grouped-commands' ? node.items.length : node.kind === 'grouped-files' ? node.fileNames.length + node.overflow : 1), 0);
     const failed = steps.reduce((total, node) => total + ('failedCount' in node && node.failedCount !== undefined ? node.failedCount : 'status' in node && node.status === 'error' ? 1 : 0), 0);
@@ -122,14 +133,14 @@ export function ToolCalls({
     const suffix = failed > 0 && tried === 1 ? suffixFor('error', rowStrings) : undefined;
     return (
       <ToolActivity
-        key={`activity-${steps[0]!.key}`}
+        key={`activity-${first.key}`}
         label={<RowSentence verb={headline.verb} {...(headline.target !== undefined ? { target: headline.target } : {})} {...(suffix !== undefined ? { suffix } : {})} />}
         labelKey={`${headline.verb}|${headline.target ?? ''}`}
         isRunning={isRunning}
-        status={showFailureCount || suffix !== undefined ? 'error' : isRunning ? 'running' : 'completed'}
+        status={denied ? 'denied' : showFailureCount || suffix !== undefined ? 'error' : isRunning ? 'running' : 'completed'}
         chevronIcon={chevronIcon}
       >
-        {rows}
+        {details}
       </ToolActivity>
     );
   };
@@ -185,6 +196,7 @@ export function ToolCalls({
               {...(node.target != null && (node.sentence == null || node.line != null) ? { target: node.target } : {})}
               status={node.status}
               {...(node.detail != null ? { detail: node.detail } : {})}
+              defaultOpen={node.status === 'denied'}
               chevronIcon={chevronIcon}
               strings={rowStrings}
               {...(node.frameLink !== undefined && frameLinks !== undefined ? { frameLink: node.frameLink, frameLinks } : {})}
