@@ -29,9 +29,10 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount({ data = DATA, compact = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+async function mount({ data = DATA, compact = false, below = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
   data?: FrameNodeData;
   compact?: boolean;
+  below?: boolean;
   hasControls?: boolean;
   needsRecovery?: boolean;
   onRefresh?: () => void;
@@ -47,6 +48,7 @@ async function mount({ data = DATA, compact = false, hasControls = true, needsRe
         webviewRef={{ current: null }}
         isAddressOccluded={false}
         compact={compact}
+        below={below}
         isAccented={false}
         hasControls={hasControls}
         needsRecovery={needsRecovery}
@@ -64,9 +66,23 @@ async function mount({ data = DATA, compact = false, hasControls = true, needsRe
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
 
+it('lets the name wrap in a narrow Frame without changing its address field', async () => {
+  const pill = await mount({ compact: true, data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
+  const name = pill.querySelector('span[title="Pricing · Home"]');
+  expect(name?.textContent).toBe('Pricing · Home');
+  expect(name?.parentElement?.style.lineHeight).toBe('16px');
+  await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
+  expect(field()?.value).toBe(`${URL}pricing`);
+});
+
 it('shows the page on screen without losing the saved Frame name', async () => {
   const pill = await mount({ data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
   expect(pill.textContent?.trim()).toBe('Pricing · Home');
+});
+
+it.each(['compact', 'below'] as const)('prioritizes the saved home-page name when the toolbar is %s', async (placement) => {
+  const pill = await mount({ [placement]: true, data: { ...DATA, title: 'Welcome' } });
+  expect(pill.querySelector('span[title="Welcome · Home"]')?.textContent).toBe('Home');
 });
 
 it('shows the current address when the destination has no useful title', async () => {

@@ -241,6 +241,27 @@ it('measures Artifacts above it, and ignores hidden nodes, Sections and Frames l
   expect(bar()).toBe('clear');
 });
 
+it('keeps the toolbar mounted and out of the note when zoom closes the gap above a Frame', async () => {
+  await loaded(await mount());
+  const [, frame] = stacked();
+  const note = { id: 'note', type: 'text', position: { x: 0, y: -120 }, width: 320, height: 76, data: {} };
+  await show([frame!, note], 1);
+  const toolbar = container.querySelector('.frame-chrome');
+  expect(bar()).toBe('shown');
+  await show([frame!, note], 0.5);
+  expect(bar()).toBe('below');
+  expect(container.querySelector('.frame-chrome')).toBe(toolbar);
+  const lowerFrame = { ...frame!, id: 'lower', position: { x: 0, y: 510 } };
+  await show([frame!, note, lowerFrame], 0.5);
+  expect(bar()).toBe('shown');
+  await show([frame!, note, { ...lowerFrame, width: 300, position: { x: 0, y: 610 } }], 0.5);
+  expect(bar()).toBe('shown');
+  await show([frame!, note, { ...lowerFrame, type: 'image', position: { x: 0, y: 550 } }], 0.5);
+  expect(bar()).toBe('below');
+  await show([frame!, { ...note, position: { ...note.position, x: 700 } }], 0.5);
+  expect(bar()).toBe('shown');
+});
+
 // The bar is the Frame's whole toolbar, so the Frame in hand keeps its address, Reload, menu and drag handle (ONL-3413).
 it('keeps the bar of a selected or hovered Frame over the Frame above it', async () => {
   await loaded(await mount());
