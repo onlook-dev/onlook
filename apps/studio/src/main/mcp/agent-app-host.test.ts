@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { agentSignIns, answerPrinted, appFolders, authorizeUrlIn, childEnv, cliArgs, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn } from './agent-app-host.js';
+import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn } from './agent-app-host.js';
 import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval } from './local-auth.js';
 
 describe('a sign-in that waits on the browser', () => {
@@ -220,5 +221,32 @@ describe('a scratch home for agent apps', () => {
       expect(cliArgs('codex', args, false, 'win32')).toEqual(args);
     }
     expect(cliArgs('claude', ['mcp', 'get', 'onlook'], false, 'darwin')).toEqual(['mcp', 'get', 'onlook']);
+  });
+});
+
+describe('Claude Code inside Claude Desktop', () => {
+  const homes: string[] = [];
+  afterEach(() => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  });
+
+  function install(home: string, version: string, copy: string, options: { verified: boolean; bin?: boolean }): string {
+    const folder = join(home, 'Library', 'Application Support', 'Claude', 'claude-code', version, copy);
+    const bin = join(folder, 'claude.app', 'Contents', 'MacOS', 'claude');
+    mkdirSync(join(bin, '..'), { recursive: true });
+    if (options.bin !== false) writeFileSync(bin, '');
+    if (options.verified) writeFileSync(join(folder, '.verified'), '');
+    return bin;
+  }
+
+  test('is the newest copy Claude Desktop finished installing, so a person with only Claude Desktop can connect its Code tab', () => {
+    const home = mkdtempSync(join(tmpdir(), 'desktop-claude-'));
+    homes.push(home);
+    expect(desktopClaude(home)).toBeUndefined();
+    install(home, '2.1.9', 'a1', { verified: true });
+    const newest = install(home, '2.1.10', 'b2', { verified: true });
+    install(home, '2.1.11', 'c3', { verified: false });
+    install(home, '2.1.12', 'd4', { verified: true, bin: false });
+    expect(desktopClaude(home)).toBe(newest);
   });
 });
