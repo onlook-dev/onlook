@@ -163,7 +163,7 @@ export const FrameToolbar = memo(function FrameToolbar({
 
   function openPreview(): void {
     withWebview(view => {
-      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: restingText || data.title || displayUrl(data.currentUrl) })
+      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: restingText || data.title || labelAddress(data.currentUrl) })
         .catch(ignoreRefusal('frame', 'openPreview'));
     });
   }
