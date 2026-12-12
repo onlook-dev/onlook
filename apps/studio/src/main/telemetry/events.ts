@@ -1336,7 +1336,7 @@ export interface TelemetryEventMap {
   publish_triggered: {
     project_id: string;
     export_type: 'pr' | 'push' | 'merge';
-    route: 'agent';
+    route: 'agent' | 'native';
   };
 
   code_exported: {

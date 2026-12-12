@@ -8,6 +8,10 @@ import { IPC_INVOKE, type AgentConnection, type ClaudeSetupState } from '@studio
 
 // A build that signs people in: a source build has no sign-in to be outside of.
 mock.module('@onlook/cloud-provider', () => ({ identity: { enabled: () => true } }));
+mock.module('../cloud/index.js', () => ({
+  githubBackend: () => undefined,
+  onAccountSessionChanged: () => () => {},
+}));
 
 const { noteOnlookSession } = await import('../cloud/access.js');
 const { completeOnboarding, resetOnboardingCache } = await import('../onboarding/state.js');

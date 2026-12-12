@@ -266,6 +266,14 @@ export async function readCommit(root: string, ref: string, run: typeof git = gi
   return { kind: 'failed', reason: 'command-failed' };
 }
 
+export async function updateRef(root: string, ref: string, commit: string, expected: string, run: typeof git = git): Promise<'updated' | 'changed' | 'failed'> {
+  if ((await run(root, ['update-ref', ref, commit, expected])).ok) return 'updated';
+  const current = await readCommit(root, ref, run);
+  const changed = current.kind === 'read' ? current.commit !== expected
+    : current.reason === 'missing-ref' && !/^0+$/.test(expected);
+  return changed ? 'changed' : 'failed';
+}
+
 export async function worktreeHead(worktreePath: string): Promise<string | undefined> {
   const result = await git(worktreePath, ['rev-parse', 'HEAD']);
   return result.ok && result.out ? result.out : undefined;

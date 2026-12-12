@@ -1,10 +1,14 @@
 import { create } from 'zustand';
 import {
   GIT_PILL_SHIPPED_DEFAULTS,
+  GITHUB_PROJECT_TOOL_NAME,
+  STUDIO_TOOL_SERVER,
   type GitPillDefaults,
   type GitPillDefaultsPatch,
   type GitPillNoActionReason,
   type GitPillOutcome,
+  type GithubProjectResult,
+  type GithubProjectProgress,
   type GitPrFailure,
   type StudioEvent,
   type GitSnapshotRow,
@@ -19,13 +23,27 @@ import { type GitPillState, type GitPillStateId } from '@studio/git-ui/state';
 import type { GitDropdownOption } from '@studio/git-ui';
 import { studio } from '../bridge.js';
 import { classifyPrFailure, prFailureFor, prFailureMark, retiresPrFailure, type PrFailureMark } from './failure.js';
+import { publishingContext, publishingRefusal, type PublishingRefusal } from './publishing.js';
 
 export type GitPillAction = GitPillStateId | GitDropdownOption;
 
-export interface WorkingEntry {
+interface WorkingPress {
   clickedAt: number;
   action: GitPillAction;
   fromState: GitPillStateId;
+}
+
+type NativeWorkingEntry = WorkingPress & { route: 'native'; id: string } & (
+  | { phase: 'running' | 'creating' }
+  | { phase: 'answered'; result: GithubProjectResult; wasCreating: boolean }
+  | { phase: 'measured'; row: GitSnapshotRow; wasCreating: boolean }
+);
+
+export type WorkingEntry = (WorkingPress & { route?: 'agent' }) | NativeWorkingEntry;
+
+export function publishingAction(entry: WorkingEntry | undefined): GitPillAction | undefined {
+  if (entry?.route !== 'native' || entry.action !== 'create-pr') return entry?.action;
+  return entry.phase === 'creating' || ('wasCreating' in entry && entry.wasCreating) ? 'create-pr' : 'push';
 }
 
 /** A press main's pen is holding. `text` is what it was sent as, which is how the pill knows the pen is still its own press (ONL-2379). */
@@ -42,12 +60,17 @@ interface GitStatusState {
   working: Record<string, WorkingEntry>;
   held: Record<string, HeldEntry>;
   failures: Record<string, GitPrFailure>;
+  publishingRefusals: Record<string, PublishingRefusal>;
 }
 
 interface GitStatusStore extends GitStatusState {
   apply: (change: GitStatusChange) => void;
   applyAll: (rows: Record<string, GitSnapshotRow>) => void;
   click: (worktreePath: string, action: GitPillAction, text: string, pen?: PenView) => Promise<void>;
+  startNative: (worktreePath: string, action: GitPillAction, id: string, fromState?: GitPillStateId) => boolean;
+  advanceNative: (progress: GithubProjectProgress) => void;
+  answerNative: (worktreePath: string, id: string, result: GithubProjectResult) => boolean;
+  endNative: (worktreePath: string, id: string, outcome: 'cancelled' | GithubProjectResult) => boolean;
   setDefault: (patch: GitPillDefaultsPatch) => Promise<void>;
   applyDefaults: (defaults: GitPillDefaults) => void;
 }
@@ -158,14 +181,14 @@ export function watchOpenWorktree(
   unwatchOpenWorktree ??= subscribe(noteOpenWorktree);
 }
 
-function emitClicked(worktreePath: string, state: GitPillStateId, action: GitPillAction): void {
-  sendTelemetry({ event: 'git_pill_clicked', properties: { worktreePath, state, action } });
+function emitClicked(worktreePath: string, state: GitPillStateId, action: GitPillAction, route?: 'native'): void {
+  sendTelemetry({ event: 'git_pill_clicked', properties: { worktreePath, state, action, ...(route === undefined ? {} : { route }) } });
 }
 
 function emitOutcome(worktreePath: string, entry: WorkingEntry, toState: GitPillStateId, outcome: GitPillOutcome, failure?: GitPrFailure): void {
   sendTelemetry({
     event: 'git_pill_outcome',
-    properties: { worktreePath, from_state: entry.fromState, to_state: toState, outcome, duration_ms: Date.now() - entry.clickedAt, ...(failure === undefined ? {} : { failure_class: failure }) },
+    properties: { worktreePath, from_state: entry.fromState, to_state: toState, outcome, duration_ms: Date.now() - entry.clickedAt, ...(entry.route === 'native' ? { route: 'native', action: entry.action } : {}), ...(failure === undefined ? {} : { failure_class: failure }) },
   });
 }
 
@@ -185,6 +208,20 @@ function settles(row: GitSnapshotRow, entry: { clickedAt: number } | undefined):
   return entry !== undefined && row.trigger === 'turn-end' && Date.parse(row.measuredAt) > entry.clickedAt;
 }
 
+function settleNative(worktreePath: string, entry: NativeWorkingEntry, row: GitSnapshotRow, result: GithubProjectResult): void {
+  const toState = row.invalidated ? entry.fromState : derivePillState(row, useGitStatusStore.getState().defaults).id;
+  let outcome: GitPillOutcome;
+  switch (result.code) {
+    case 'cancelled': outcome = 'cancelled'; break;
+    case 'no_changes': outcome = 'unchanged'; break;
+    case 'created': case 'pushed': case 'pulled': case 'fetched':
+      outcome = row.invalidated || row.stale ? 'unchanged' : 'advanced';
+      break;
+    default: outcome = 'refused';
+  }
+  emitOutcome(worktreePath, entry, toState, outcome);
+}
+
 /** The derivation lives in `@studio/git-ui` because the chrome view's process derives the same pill (ONL-2206). */
 export function pillStateOf(row: GitSnapshotRow | undefined, defaults: GitPillDefaults, working: WorkingEntry | undefined): GitPillState {
   return derivePillStateOf(row, defaults, working !== undefined, working?.action);
@@ -196,8 +233,68 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
   working: {},
   held: {},
   failures: {},
+  publishingRefusals: {},
+
+  startNative: (worktreePath, action, id, fromState) => {
+    const state = get();
+    if (state.working[worktreePath] !== undefined || state.held[worktreePath] !== undefined || queuedPrs.has(worktreePath) || reconcilingPrs.has(worktreePath)) return false;
+    const entry: NativeWorkingEntry = { route: 'native', phase: 'running', id, clickedAt: Date.now(), action, fromState: fromState ?? derivePillState(state.rows[worktreePath], state.defaults).id };
+    failureMarks.delete(worktreePath);
+    set({ working: { ...state.working, [worktreePath]: entry }, failures: without(state.failures, worktreePath), publishingRefusals: without(state.publishingRefusals, worktreePath) });
+    emitClicked(worktreePath, entry.fromState, action, 'native');
+    return true;
+  },
+
+  advanceNative: ({ worktreePath, id, phase }) => {
+    const entry = get().working[worktreePath];
+    if (entry?.route !== 'native' || entry.id !== id || entry.action !== 'create-pr' || entry.phase !== 'running') return;
+    set((state) => ({ working: { ...state.working, [worktreePath]: { ...entry, phase } } }));
+  },
+
+  answerNative: (worktreePath, id, result) => {
+    const entry = get().working[worktreePath];
+    if (entry?.route !== 'native' || entry.id !== id || entry.phase === 'answered') return false;
+    set((state) => ({ working: { ...state.working, [worktreePath]: { ...entry, phase: 'answered' as const, wasCreating: publishingAction(entry) === 'create-pr', result } } }));
+    const current = get().working[worktreePath];
+    if (current?.route !== 'native' || current.id !== id) return false;
+    if (entry.phase === 'measured') get().apply({ worktreePath, row: entry.row });
+    return true;
+  },
+
+  endNative: (worktreePath, id, outcome) => {
+    const entry = get().working[worktreePath];
+    if (entry?.route !== 'native' || entry.id !== id) return false;
+    set((state) => {
+      const refusal = outcome === 'cancelled' ? undefined : publishingRefusal(outcome, state.rows[worktreePath], entry.action);
+      return { working: without(state.working, worktreePath), ...(refusal === undefined ? {} : { publishingRefusals: { ...state.publishingRefusals, [worktreePath]: refusal } }) };
+    });
+    emitOutcome(worktreePath, entry, entry.fromState, outcome === 'cancelled' ? outcome : 'refused');
+    return true;
+  },
 
   apply: ({ worktreePath, row }) => {
+    const native = get().working[worktreePath];
+    if (native?.route === 'native') {
+      const owned = row.trigger === 'turn-end' && row.requestIds?.includes(native.id) === true;
+      const finished = owned && native.phase === 'answered';
+      const previous = get().rows[worktreePath];
+      set((state) => {
+        const rows = previous !== undefined && isNewer(previous, row) ? state.rows : { ...state.rows, [worktreePath]: row };
+        const working = finished ? without(state.working, worktreePath)
+          : owned && (native.phase === 'running' || native.phase === 'creating') ? { ...state.working, [worktreePath]: { ...native, phase: 'measured' as const, wasCreating: native.phase === 'creating', row } } : state.working;
+        const refusal = owned && native.phase === 'answered' && rows[worktreePath] === row && !row.invalidated
+          ? publishingRefusal(native.result, row, native.action) : undefined;
+        if (rows === state.rows && working === state.working && refusal === undefined) return state;
+        return { rows, working, ...(refusal === undefined ? {} : { publishingRefusals: { ...state.publishingRefusals, [worktreePath]: refusal } }) };
+      });
+      if (finished && native.phase === 'answered') settleNative(worktreePath, native, row, native.result);
+      if (worktreePath === openWorktree) emitShownIfChanged();
+      return;
+    }
+    const refusal = get().publishingRefusals[worktreePath];
+    if (refusal !== undefined && refusal.context !== publishingContext(row)) {
+      set((state) => ({ publishingRefusals: without(state.publishingRefusals, worktreePath) }));
+    }
     if (row.invalidated) {
       // A press the agent already accepted keeps running, so its tracking outlives the facts it was pressed against: dropping it would let the pill offer the same press again (ONL-3371).
       const entry = get().working[worktreePath] ?? reconcilingPrs.get(worktreePath)?.entry;
@@ -259,6 +356,7 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
   },
 
   click: async (worktreePath, action, text, pen) => {
+    if (get().working[worktreePath]?.route === 'native') return;
     const waiting = get().held[worktreePath];
     if (queuedActionFor(waiting, pen) !== undefined && pen !== undefined && waiting !== undefined) {
       const answer = await studio()
@@ -273,13 +371,14 @@ const useGitStatusStore = create<GitStatusStore>()((set, get) => ({
       if (waiting.text === text) return;
     }
 
+    if (get().working[worktreePath]?.route === 'native') return;
     const fromState = derivePillState(get().rows[worktreePath], get().defaults).id;
     queuedPrs.delete(worktreePath);
     failureMarks.delete(worktreePath);
     finishReconciliation(worktreePath, true);
     const entry: WorkingEntry = { clickedAt: Date.now(), action, fromState };
     if (action === 'create-pr') prPrompts.set(entry, text);
-    set((state) => ({ working: { ...state.working, [worktreePath]: entry }, failures: without(state.failures, worktreePath) }));
+    set((state) => ({ working: { ...state.working, [worktreePath]: entry }, failures: without(state.failures, worktreePath), publishingRefusals: without(state.publishingRefusals, worktreePath) }));
     emitClicked(worktreePath, fromState, action);
     const clear = (): void => {
       if (get().working[worktreePath] !== entry) return;
@@ -333,9 +432,10 @@ let priming: Promise<void> | undefined;
 
 export function primeGitStatus(): Promise<void> {
   priming ??= (async () => {
-    const { apply, applyAll, applyDefaults } = useGitStatusStore.getState();
+    const { apply, applyAll, applyDefaults, advanceNative } = useGitStatusStore.getState();
 
     studio().onGitStatusChanged(apply);
+    studio().onGithubProjectProgress(advanceNative);
     studio().onAgentEvent(notePrToolResult);
 
     // A default chosen while the read is out moves the generation on, and the read's answer is then the older of the two.
@@ -375,11 +475,30 @@ export function resetGitStatusPrimeForTests(): void {
   for (const path of reconcilingPrs.keys()) finishReconciliation(path, false);
   unwatchOpenWorktree?.();
   unwatchOpenWorktree = undefined;
-  useGitStatusStore.setState({ rows: {}, defaults: GIT_PILL_SHIPPED_DEFAULTS, working: {}, held: {}, failures: {} });
+  useGitStatusStore.setState({ rows: {}, defaults: GIT_PILL_SHIPPED_DEFAULTS, working: {}, held: {}, failures: {}, publishingRefusals: {} });
 }
 
 function notePrToolResult(event: StudioEvent): void {
   if (event.cwd === undefined) return;
+  const cwd = event.cwd;
+  const state = useGitStatusStore.getState();
+  if (state.working[cwd]?.route === 'native') return;
+  const toolName = event.type === 'tool.start' ? event.name : event.type === 'permission.requested' ? event.toolName : undefined;
+  if ((event.type === 'tool.start' || event.type === 'permission.requested')
+    && (toolName === GITHUB_PROJECT_TOOL_NAME || toolName === `mcp__${STUDIO_TOOL_SERVER}__${GITHUB_PROJECT_TOOL_NAME}`)) {
+    const input = event.input;
+    const operation = input !== null && typeof input === 'object' && 'operation' in input ? input.operation : undefined;
+    const action = operation === 'create-pr' ? 'create-pr' : operation === 'pull' ? 'download-changes' : operation === 'push' ? 'push' : undefined;
+    if (action !== undefined) {
+      useGitStatusStore.setState({
+        working: state.working[cwd] !== undefined ? state.working : {
+          ...state.working, [cwd]: { route: 'agent', clickedAt: event.ts, action, fromState: derivePillState(state.rows[cwd], state.defaults).id },
+        },
+        publishingRefusals: without(state.publishingRefusals, cwd),
+      });
+      return;
+    }
+  }
   if (event.type === 'message.user') {
     const working = useGitStatusStore.getState().working[event.cwd];
     if (working !== undefined && event.ts >= working.clickedAt && prPrompts.get(working) === event.text) dispatchedPrs.add(working);

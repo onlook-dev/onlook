@@ -677,9 +677,11 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
       const state = pillId(payload.properties.state);
       const action = pillId(payload.properties.action);
       if (workspaceProperties === undefined || state === undefined || action === undefined) return;
-      capture('git_pill_clicked', { ...workspaceProperties, state, action });
+      const route = payload.properties.route ?? 'agent';
+      if (route !== 'agent' && route !== 'native') return;
+      capture('git_pill_clicked', { ...workspaceProperties, state, action, ...(payload.properties.route === undefined ? {} : { route }) });
       const export_type = EXPORT_TYPES[action];
-      if (export_type !== undefined) capture('publish_triggered', { ...workspaceProperties, export_type, route: 'agent' });
+      if (export_type !== undefined) capture('publish_triggered', { ...workspaceProperties, export_type, route });
       return;
     }
     case 'git_pill_queued': {
@@ -702,8 +704,12 @@ export function receiveRendererTelemetry(payload: RendererTelemetryEvent, render
       if (typeof duration_ms !== 'number' || !Number.isFinite(duration_ms) || duration_ms < 0) return;
       const failure_class = payload.properties.failure_class;
       if (failure_class !== undefined && !oneOf(GIT_PR_FAILURES, failure_class)) return;
-      capture('git_pill_outcome', { ...workspaceProperties, from_state, to_state, outcome, duration_ms, ...(failure_class === undefined ? {} : { failure_class }) });
-      const export_type = EXPORT_TYPES[from_state];
+      const route = payload.properties.route;
+      if (route !== undefined && route !== 'agent' && route !== 'native') return;
+      const action = payload.properties.action === undefined ? undefined : pillId(payload.properties.action);
+      if (payload.properties.action !== undefined && action === undefined) return;
+      capture('git_pill_outcome', { ...workspaceProperties, from_state, to_state, outcome, duration_ms, ...(failure_class === undefined ? {} : { failure_class }), ...(route === undefined ? {} : { route }), ...(action === undefined ? {} : { action }) });
+      const export_type = EXPORT_TYPES[action ?? from_state];
       if (outcome === 'advanced' && export_type !== undefined) {
         capture('code_exported', { ...workspaceProperties, export_type, duration_ms });
       }

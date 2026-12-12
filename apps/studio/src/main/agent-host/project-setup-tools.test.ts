@@ -3,7 +3,7 @@ import type { ProjectSetupSnapshot } from '@studio/events';
 import { appServerToolNames, appServerToolRunner, APPSERVER_APPROVAL_TOOLS, inertToolSinks } from './appserver/tools.js';
 import { projectSetupTools, respectServerStop, type ProjectSetupToolSinks } from './project-setup-tools.js';
 import { noteServerStart, noteServerStop, serverStopContext } from '../server/user-stop.js';
-import { STUDIO_AUTO_APPROVED_TOOLS, STUDIO_MCP_SERVER } from './tool-names.js';
+import { GITHUB_PROJECT_TOOL_NAME, STUDIO_AUTO_APPROVED_TOOLS, STUDIO_MCP_SERVER } from './tool-names.js';
 
 describe('shared project setup tools', () => {
   it('refuses agent recovery after a user Stop through both Harnesses until Start, including a replaced setup', async () => {
@@ -121,7 +121,7 @@ describe('shared project setup tools', () => {
       expect(APPSERVER_APPROVAL_TOOLS.includes(name)).toBe(name !== 'get_project_setup');
     }
     expect(STUDIO_AUTO_APPROVED_TOOLS[0]).toBe(`mcp__${STUDIO_MCP_SERVER}__get_project_setup`);
-    expect(APPSERVER_APPROVAL_TOOLS.slice(0, 2)).toEqual(['save_project_setup', 'run_project_setup']);
+    expect(APPSERVER_APPROVAL_TOOLS.slice(0, 3)).toEqual([GITHUB_PROJECT_TOOL_NAME, 'save_project_setup', 'run_project_setup']);
     const run = appServerToolRunner(all);
     expect((await run('get_project_setup', {})).success).toBe(true);
     expect((await run('save_project_setup', { expectedRevision: null, definition: { prepare: '', install: { script: '', inputs: [], outputs: [] }, servers: [{ id: 'web', cwd: '.', start: 'npm run dev', port: 3000 }] } })).success).toBe(true);

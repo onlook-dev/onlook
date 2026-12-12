@@ -18,12 +18,17 @@ function bounded(value: unknown, limit: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= limit;
 }
 
-function measuredPullRequest(row: GitMeasuredPullRequest, repository: string): GitMeasuredPullRequest | undefined {
+type PullRequestIdentity = Pick<GitMeasuredPullRequest, 'number' | 'url'>;
+
+export function measuredPullRequest(row: PullRequestIdentity, repository: string, identityOnly: true): PullRequestIdentity | undefined;
+export function measuredPullRequest(row: GitMeasuredPullRequest, repository: string): GitMeasuredPullRequest | undefined;
+export function measuredPullRequest(row: PullRequestIdentity & Partial<GitMeasuredPullRequest>, repository: string, identityOnly = false): PullRequestIdentity | GitMeasuredPullRequest | undefined {
   if (row === null || typeof row !== 'object' || !REPOSITORY.test(repository)) return undefined;
   if (!Number.isSafeInteger(row.number) || row.number <= 0) return undefined;
   // The renderer opens this address, and the repository is known here, so nothing else counts as this pull request.
   if (typeof row.url !== 'string' || row.url.toLowerCase() !== `https://github.com/${repository}/pull/${row.number}`.toLowerCase()) return undefined;
-  if (!PR_STATES.includes(row.state) || !PR_CHECKS.includes(row.checks)) return undefined;
+  if (identityOnly) return { number: row.number, url: row.url };
+  if (row.state === undefined || row.checks === undefined || !PR_STATES.includes(row.state) || !PR_CHECKS.includes(row.checks)) return undefined;
   if (!bounded(row.mergeStateStatus, 64) || !bounded(row.baseRefName, 255) || !bounded(row.updatedAt, 64)) return undefined;
   return {
     number: row.number,
@@ -43,7 +48,7 @@ const PROVIDER_UNAVAILABLE = { status: 'unavailable', reason: 'provider_unavaila
 /** A tenth of the measurement deadline: one measurement makes up to four of these reads in order, so even four hung reads publish well inside it. */
 export const PROVIDER_READ_DEADLINE_MS = 18_000;
 
-async function safely<Result>(read: () => Promise<Result>, boundMs: number): Promise<Result | typeof PROVIDER_UNAVAILABLE> {
+export async function safely<Result>(read: () => Promise<Result>, boundMs: number): Promise<Result | typeof PROVIDER_UNAVAILABLE> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const answered = (async () => {
     try { return await read(); } catch { return PROVIDER_UNAVAILABLE; }

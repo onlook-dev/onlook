@@ -21,6 +21,15 @@ const FACTS = ['feat/x', '1 ahead, 0 behind', 'as of now'];
 const HINT = 'Wait for the turn';
 const noop = (): void => undefined;
 
+test('connected publishing keeps its working label steady beside the busy glyph', () => {
+  const html = renderToStaticMarkup(<GitStatusPill state={working(PILL_FIXTURES['create-pr'])} strings={STUB_STRINGS}
+    glyphs={{ ...GLYPHS, working: 'spinner' }} publishing={{ kind: 'working', label: 'Pushing', transitionLabels: ['Create PR', 'Pushing'], actions: [] }} />);
+  expect(html).toContain('aria-label="Pushing"');
+  expect(html).toContain('aria-busy="true"');
+  expect(html).toContain('spinner');
+  expect(html).not.toContain('data-tool-shimmer=""');
+});
+
 describe('Create PR recovery', () => {
   for (const label of ['No Changes to Publish', 'Push Refused', 'GitHub Approval Needed', 'GitHub Sign-In Needed', 'PR Not Created']) {
     test(`shows ${label} in the button`, () => {

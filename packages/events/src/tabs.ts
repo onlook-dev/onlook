@@ -52,6 +52,8 @@ export interface ChromeSlots {
     /** The action or dropdown pick that started the work; absent reads as the state's own. */
     workingAction?: string;
     failure?: GitPrFailure;
+    publishing?: true;
+    publishingRefusal?: { context: string; message: string; action: string };
     canSubmit: boolean;
     /** The action main's pen is holding until the turn ends; absent means nothing waits (ONL-2379). */
     queuedAction?: string;

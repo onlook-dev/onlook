@@ -3,7 +3,8 @@ import { Icon, type IconType } from '@astryxdesign/core/Icon';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ChromeSlots, InteractionSurface, TabPreview, TabStatus, WindowControlsEdge } from '@studio/events';
-import { GitStatusPill, type GitDropdownOption } from '@studio/git-ui';
+import { GitStatusPill, type GitDropdownOption, type GitPillState } from '@studio/git-ui';
+import { workingAsFor } from '@studio/git-ui/state';
 import { pillStateOf } from '@studio/git-ui/derive';
 
 import {
@@ -17,6 +18,7 @@ import {
 } from '../icons/glyphs.js';
 import { GIT_PILL_GLYPHS, GIT_PR_FAILURE_STRINGS, GIT_STATUS_STRINGS, leadingFor } from '../git-status/presentation.js';
 import { drawsPill, isPressable, tooltipFor } from '../git-status/press.js';
+import { publishingState } from '../git-status/publishing.js';
 import { t } from '@studio/i18n';
 import { REGION } from '../layout.js';
 import { useChromeExpansion, useHoverExpansion } from './expansion.js';
@@ -27,6 +29,34 @@ import { AppMenu, APP_MENU_LOOK } from './AppMenu.js';
 import { StatusDot } from './StatusDot.js';
 import { LAYER } from '../overlay/layers.js';
 import './chrome.css';
+
+export function publishingButton(git: NonNullable<ChromeSlots['git']>, state: GitPillState) {
+  const status = publishingState(git.publishing === true, git.row, git.workingAction, git.publishingRefusal);
+  const ready = t('gitStatus.label.create-pr');
+  const nothing = t('github.project.nothing_to_publish');
+  const attention = t('github.project.needs_attention');
+  const working = GIT_STATUS_STRINGS.workingLabel;
+  const transitionLabels = [ready, nothing, attention, ...Object.values(working), GIT_STATUS_STRINGS.queuedLabel, GIT_STATUS_STRINGS.queuedTakeBack];
+  const actions: GitDropdownOption[] = ['push', 'download-changes'];
+  if (state.id === 'resolve-conflicts' || state.id === 'fix-checks') actions.push(state.id);
+  if (state.id === 'ready-to-merge' && git.row?.measurement.pr?.mergeStateStatus !== 'BLOCKED' && git.row?.measurement.pr?.viewerCanMerge !== false) actions.push('merge');
+  const labels = { push: t('github.project.push_branch') };
+  const presentation = { transitionLabels, actions, labels };
+  if ((status.kind === 'ready' || status.kind === 'nothing') && git.failure !== undefined) {
+    return { ...presentation, kind: 'attention' as const, label: attention, explanation: GIT_PR_FAILURE_STRINGS[git.failure].nextStep };
+  }
+  switch (status.kind) {
+    case 'legacy': return undefined;
+    case 'ready': return { ...presentation, kind: status.kind, label: ready };
+    case 'nothing': return { ...presentation, kind: status.kind, label: nothing, explanation: t('github.project.no_changes') };
+    case 'attention': return { ...presentation, kind: status.kind, label: attention, explanation: status.message };
+    case 'open': return { ...presentation, kind: status.kind, label: t('github.project.open_pr', { number: status.number }), url: status.url };
+    case 'working': {
+      const label = working[workingAsFor(status.action) ?? 'push'];
+      return { ...presentation, kind: status.kind, label };
+    }
+  }
+}
 
 const BAND_FILL = 'var(--studio-band)';
 /** Onboarding paints `--studio-ground` to the window's top edge; the band takes the same fill rather than capping it (ONL-2625). */
@@ -245,7 +275,8 @@ function ProjectedGitPill({
   const hover = useHoverExpansion();
   const menu = useChromeExpansion();
   if (!drawsPill(git.row)) return null;
-  const leading = leadingFor(state.id);
+  const publishing = publishingButton(git, state);
+  const leading = leadingFor(publishing === undefined ? state.id : 'create-pr');
   const glyphs = leading ? { ...GIT_PILL_GLYPHS, leading } : GIT_PILL_GLYPHS;
   const pressable = isPressable(state, git.canSubmit, git.row?.measurement.connectViaBrowser);
   return (
@@ -254,6 +285,7 @@ function ProjectedGitPill({
         state={state}
         strings={GIT_STATUS_STRINGS}
         failure={git.failure === undefined ? undefined : GIT_PR_FAILURE_STRINGS[git.failure]}
+        publishing={publishing}
         glyphs={glyphs}
         tooltip={tooltip}
         onTooltipOpenChange={hover.onOpenChange}

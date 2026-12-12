@@ -72,11 +72,14 @@ export const GIT_STATUS_STRINGS: GitStatusStrings = {
   queuedTakeBack: t('gitStatus.queued.takeBack'),
   queuedHint: t('gitStatus.queued.hint'),
   option: {
+    'resolve-conflicts': t('gitStatus.label.resolve-conflicts'),
+    'fix-checks': t('gitStatus.label.fix-checks'),
     'create-pr': t('gitStatus.option.create-pr'),
     push: t('gitStatus.option.push'),
     'open-in-browser': t('gitStatus.option.open-in-browser'),
     merge: t('gitStatus.option.merge'),
     'upload-changes': t('gitStatus.option.upload-changes'),
+    'download-changes': t('gitStatus.label.download-changes'),
   },
   dropdownHeading: t('gitStatus.dropdownHeading'),
   noAccessLine: {
@@ -92,8 +95,8 @@ export const GIT_STATUS_STRINGS: GitStatusStrings = {
 const glyph = (icon: IconType): React.ReactNode => <Icon icon={icon} size="sm" color="inherit" />;
 /** `size`, never `width`/`height` — the family ignores those and draws 24. */
 const spinnerAt = (size: number): React.ReactNode => (
-  <span style={{ display: 'flex', animation: 'frame-reload-turn 900ms linear infinite' }}>
-    <GlyphLoadingCircle size={size} />
+  <span className="setup-step-spin">
+    <GlyphLoadingCircle size={size} mode="raw" />
   </span>
 );
 const spinner = spinnerAt(16);

@@ -1,6 +1,7 @@
 // Own file: imported by both `studio-tools.ts` and `canvas-tools.ts`, and a cycle between them surfaces as `Cannot access 'X' before initialization`.
 
 import {
+  GITHUB_PROJECT_TOOL_NAME,
   PROJECT_SETUP_TOOL_NAMES,
   RENAME_PROJECT_TOOL_NAME,
   SERVER_RUNNING_TOOL_NAME,
@@ -10,6 +11,7 @@ import {
 import type { TurnToolKind } from './turn-tool-kinds.js';
 
 export const STUDIO_MCP_SERVER = STUDIO_TOOL_SERVER;
+export { GITHUB_PROJECT_TOOL_NAME };
 
 const named = (tool: string): string => `mcp__${STUDIO_MCP_SERVER}__${tool}`;
 
@@ -76,6 +78,7 @@ interface StudioToolFacts {
 
 /** One record per Studio tool. Every list of them is read from here; `studio-tools.ts` binds each to its definition. */
 export const STUDIO_TOOLS = {
+  [GITHUB_PROJECT_TOOL_NAME]: { approval: 'card', turnKind: 'shell', codexRow: true },
   [PROJECT_SETUP_TOOL_NAMES.read]: { approval: 'auto', turnKind: 'other', codexRow: false },
   [ARTIFACT_TOOL_NAMES.create]: { approval: 'auto', turnKind: 'canvas_edit', codexRow: true },
   [ARTIFACT_TOOL_NAMES.read]: { approval: 'auto', turnKind: 'read', codexRow: true },

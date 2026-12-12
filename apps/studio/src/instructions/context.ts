@@ -11,6 +11,7 @@ export interface StarterBriefing {
 }
 
 export interface BriefingContext {
+  githubProject?: boolean;
   history?: 'none';
   placement?: 'in-place';
   harness?: HarnessId;
@@ -186,6 +187,14 @@ export function briefing(
       'running from that copy never shows them.',
     '',
     sharedWriterNotice(context.harness),
+    ...(context.githubProject === true ? [
+      '',
+      'For GitHub pushes, pulls and pull requests, use only `github_project`. It uses the connected ' +
+        'account without exposing credentials. Do not use shell git push, git pull, gh, credential ' +
+        'commands or another publishing method. If the tool is unavailable or refuses an action, ' +
+        'report its message and stop rather than installing tools or asking for another sign-in. ' +
+        'Push or open a pull request only when the user asks. This tool never commits your changes.',
+    ] : []),
     '',
     'For every project file removal, use `delete_project_file` with `paths` listing all files for one choice in one call, never Bash, ' +
       '`rm`, or another shell command. Onlook needs this structured tool lifecycle to report the ' +

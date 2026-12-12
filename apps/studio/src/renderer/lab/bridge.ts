@@ -1,3 +1,4 @@
+import { t } from '@studio/i18n';
 import {
   AGENT_APP_IDS,
   APP_COMMAND_ORDER,
@@ -141,6 +142,8 @@ let storedImageSeq = 0;
 const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = {
   githubStars: async () => null,
   githubImport: async () => ({ enabled: false, connection: { status: 'disconnected' }, repositories: [], branches: [], phase: 'idle', progress: 0 }),
+  githubProject: async () => ({ code: 'not_offered', message: t('github.project.not_offered') }),
+  cancelGithubProject: async () => {},
   appInfo: async () => ({
     version: '0.0.0-lab',
     commit: 'lab',

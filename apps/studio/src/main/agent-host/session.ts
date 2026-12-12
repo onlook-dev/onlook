@@ -152,6 +152,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: import('./studio-tools.js').StudioToolSinks['onSaveAttachment'];
   onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
+  onGithubProject?: import('./studio-tools.js').StudioToolSinks['onGithubProject'];
   placement?: 'in-place';
 }
 
@@ -1200,6 +1201,7 @@ export class AgentSession {
             ...(this.opts.projectSetup ? { projectSetup: this.opts.projectSetup } : {}),
             ...(this.opts.onSaveAttachment ? { onSaveAttachment: this.opts.onSaveAttachment } : {}),
             ...(this.opts.onDeleteProjectFile ? { onDeleteProjectFile: this.opts.onDeleteProjectFile } : {}),
+            ...(this.opts.onGithubProject ? { onGithubProject: this.opts.onGithubProject } : {}),
             onArtifact: (verb, input) => this.opts.onArtifact?.(verb, input) ??
               Promise.resolve({ ok: false as const, reason: 'No project is attached to this artifact session.' }),
             // Both forward: dropping `cwd` collapsed a monorepo's apps into one server-book entry with every suite green (ONL-1995).

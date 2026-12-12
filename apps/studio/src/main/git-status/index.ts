@@ -53,7 +53,7 @@ interface RunRequest {
 
 export interface GitStatusHost {
   opened(worktreePath: string): Promise<void>;
-  turnEnded(worktreePath: string): Promise<void>;
+  turnEnded(worktreePath: string, requestId?: string): Promise<void>;
   check(worktreePath: string, opts: GitCheckOptions): Promise<void>;
   list(): GitStatusList;
   invalidateEveryProject(): Promise<void>;
@@ -352,7 +352,16 @@ export function createGitStatusHost(deps: GitStatusHostDeps): GitStatusHost {
       if (known === undefined) return Promise.resolve();
       return enqueue(worktreePath, known.baseBranch, { trigger: 'open', fetch: true });
     },
-    turnEnded: (worktreePath) => trigger(worktreePath, { trigger: 'turn-end', fetch: false }),
+    turnEnded: async (worktreePath, requestId) => {
+      const generation = gitStatusProjectGeneration(worktreePath);
+      await trigger(worktreePath, { trigger: 'turn-end', fetch: false });
+      if (requestId === undefined) return;
+      const row = gitStatusRowFor(worktreePath);
+      if (row === undefined || row.invalidated || generation !== gitStatusProjectGeneration(worktreePath) || measuredRecord(worktreePath) === undefined) {
+        throw new Error('Git status refresh was retired');
+      }
+      deps.emit({ worktreePath, row: { ...row, trigger: 'turn-end', requestIds: [requestId] } });
+    },
     check: (worktreePath, opts) => trigger(worktreePath, opts),
     refreshForConnection: async (live) => {
       const backend = deps.backend?.();

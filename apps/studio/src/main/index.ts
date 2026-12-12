@@ -65,6 +65,7 @@ import { sweepBlankBuckets } from './workspace/blank.js';
 import { registerBlankCreateHandlers } from './workspace/create-blank.js';
 import { registerWorkspaceHandlers } from './workspace/index.js';
 import { githubImportBackend, registerGithubImportHandlers } from './github-import/index.js';
+import { registerGithubProjectHandlers } from './github-project/index.js';
 import { initAutoUpdater, registerUpdaterHandlers } from './updater/index.js';
 import { offerMoveToApplications } from './updater/location.js';
 import { beginTurnSeenQuit } from './telemetry/turn-seen.js';
@@ -443,6 +444,7 @@ void app.whenReady().then(() => {
     releaseOpen: (viewId, workspacePath) => tabHost()?.releaseProjectOpen(viewId, workspacePath),
   });
   registerGithubImportHandlers();
+  registerGithubProjectHandlers();
   // The handlers the renderer asks at mount register before the window: a later registration races a fast load.
   registerOnboardingHandlers({ onCompleted: () => noteLaunchChecks() });
   registerAgentAppHandlers(agentRelay);

@@ -13,7 +13,7 @@ import {
   promptKeyFor,
   type GitClickResult,
 } from '../git-status/press.js';
-import { noteBrowserOpen, noteNoActionPress, queuedActionFor, takeBackFor, useGitStatusStore } from '../git-status/store.js';
+import { noteBrowserOpen, noteNoActionPress, publishingAction, queuedActionFor, takeBackFor, useGitStatusStore, type GitPillAction } from '../git-status/store.js';
 import { t } from '@studio/i18n';
 import { abandonProject } from '../workspace/session.js';
 import { projectChatOff, sessionCovered, useIsInPlace, useWorkspaceStore } from '../workspace/store.js';
@@ -21,6 +21,8 @@ import { useFlag } from '../flags/store.js';
 import { folderDecision } from './folderAction.js';
 import { useFillWindowBar } from './slots.js';
 import { studio } from '../bridge.js';
+import { githubProjectPress, githubProjectRoute, useGithubProject } from './useGithubProject.js';
+import { publishingState } from '../git-status/publishing.js';
 
 /** Mid-turn the pen holds the press rather than folding it into the running turn, so the turn is no longer part of this question (ONL-2379). */
 export function pillCanSubmit(state: Pick<AgentUiState, 'hasSession' | 'connection'>): boolean {
@@ -52,6 +54,7 @@ export function EditorBarSlot({
   const isSwitching = useWorkspaceStore(sessionCovered);
   const isInPlace = useIsInPlace();
   const inPlaceChat = useFlag('in-place-chat');
+  const githubImport = useFlag('githubImport');
   const isChatOff = useWorkspaceStore((state) => projectChatOff(state.workspace, inPlaceChat));
   const canSubmit = useAgentStore(pillCanSubmit);
   const isTurnRunning = useAgentStore((state) => state.isStreaming);
@@ -71,6 +74,11 @@ export function EditorBarSlot({
   const pen = useAgentStore((state) => state.pen);
   const failure = useGitStatusStore((state) => worktreePath === undefined ? undefined : state.failures[worktreePath]);
   const queuedAction = queuedActionFor(held, pen);
+  const publishingRefusal = useGitStatusStore((state) => worktreePath === undefined ? undefined : state.publishingRefusals[worktreePath]);
+  const { run: runGithubProject } = useGithubProject(!isSwitching && !isInPlace ? worktreePath : undefined);
+  const workingAction = publishingAction(working);
+  const defaultState = pillStateOf(row, defaults, workingAction !== undefined, workingAction);
+  const nativeAvailable = githubProjectRoute(githubImport, row, defaultState.id).kind === 'native';
 
   useEffect(() => {
     if (isChatOff && !rightHidden && !isExportOpen) useCanvasStore.getState().setRail('right', true);
@@ -96,14 +104,16 @@ export function EditorBarSlot({
     if (!isInPlace) next.git = {
       ...(settled && row !== undefined ? { row } : {}),
       defaults,
-      isWorking: settled && working !== undefined,
+      isWorking: settled && workingAction !== undefined,
       ...(settled && failure !== undefined ? { failure } : {}),
-      ...(settled && working !== undefined ? { workingAction: working.action } : {}),
-      canSubmit: settled && canSubmit,
+      ...(settled && githubImport ? { publishing: true as const } : {}),
+      ...(settled && publishingRefusal !== undefined ? { publishingRefusal } : {}),
+      ...(settled && workingAction !== undefined ? { workingAction } : {}),
+      canSubmit: settled && (canSubmit || nativeAvailable),
       ...(settled && queuedAction !== undefined ? { queuedAction } : {}),
     };
     return next;
-  }, [isSwitching, worktreePath, row, defaults, working, failure, queuedAction, canSubmit, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace, isChatOff]);
+  }, [isSwitching, worktreePath, row, defaults, workingAction, failure, githubImport, publishingRefusal, queuedAction, canSubmit, nativeAvailable, isTurnRunning, needsAttention, leftHidden, rightHidden, isInPlace, isChatOff]);
 
   useFillWindowBar(slots, worktreePath !== undefined && !isSwitching ? 'live' : 'thawing');
 
@@ -121,8 +131,9 @@ export function EditorBarSlot({
         else useCanvasStore.getState().setRail(action.side, action.hidden);
         return;
       }
-      if (worktreePath === undefined) return;
+      if (worktreePath === undefined || isSwitching || isInPlace) return;
       const store = useGitStatusStore.getState();
+      if (store.working[worktreePath]?.route === 'native') return;
       const state = pillStateOf(row, defaults, working !== undefined, working?.action);
       const base = row?.measurement.baseBranch ?? '';
       const connectViaBrowser = row?.measurement.connectViaBrowser === true;
@@ -134,7 +145,17 @@ export function EditorBarSlot({
           noteBrowserOpen(worktreePath);
           window.open(result.url, '_blank', 'noopener');
         } else if (result.kind === 'send') {
-          void store.click(worktreePath, result.action, t(result.key, { base }), useAgentStore.getState().pen);
+          const currentPen = useAgentStore.getState().pen;
+          const queued = takeBackFor(store.held[worktreePath], currentPen);
+          const route = githubProjectPress(githubProjectRoute(githubImport, row, result.action), canSubmit, queued !== undefined);
+          if (route.kind === 'native') {
+            if (store.working[worktreePath] !== undefined) return;
+            void runGithubProject(result.action, route.command, state.id);
+          } else if (route.kind !== 'none') {
+            const key = route.key ?? result.key;
+            const text = queued?.action === result.action ? queued.text : t(key, { base });
+            void store.click(worktreePath, result.action, text, currentPen);
+          }
         }
       };
 
@@ -145,19 +166,30 @@ export function EditorBarSlot({
           void store.click(worktreePath, takeBack.action, takeBack.text, pen);
           return;
         }
-        if (working !== undefined || actionFor(state, canSubmit, connectViaBrowser).kind === 'none') {
+        const current = publishingState(githubImport, store.rows[worktreePath], store.working[worktreePath]?.action, store.publishingRefusals[worktreePath]);
+        if ((current.kind === 'nothing' && store.failures[worktreePath] === undefined) || current.kind === 'working' || current.kind === 'open') return;
+        if (current.kind === 'ready' || current.kind === 'attention' || current.kind === 'nothing') {
+          const retry = (current.kind === 'attention' ? current.action : 'create-pr') as GitPillAction;
+          const route = githubProjectRoute(githubImport, row, retry);
+          if (route.key !== undefined) dispatch({ kind: 'send', action: retry, key: route.key });
+          return;
+        }
+        const route = githubProjectRoute(githubImport, row, state.id);
+        const available = githubProjectPress(route, canSubmit).kind !== 'none';
+        if (store.working[worktreePath] !== undefined || actionFor(state, available, connectViaBrowser).kind === 'none') {
           noteNoActionPress(worktreePath, working !== undefined ? 'working' : promptKeyFor(state) === undefined ? 'passive-state' : 'agent-unavailable');
           return;
         }
-        dispatch(actionFor(state, canSubmit, connectViaBrowser));
+        dispatch(actionFor(state, available, connectViaBrowser));
         return;
       }
       const option = action.option as GitDropdownOption;
-      if (isNoPrOption(option)) void store.setDefault({ noPr: option });
+      if (isNoPrOption(option) && !row?.measurement.connectionMeasured) void store.setDefault({ noPr: option });
       else if (isReadyOption(option)) void store.setDefault({ ready: option });
-      dispatch(pickFor(state, option, canSubmit));
+      const route = githubProjectRoute(githubImport, row, option);
+      dispatch(pickFor(state, option, githubProjectPress(route, canSubmit).kind !== 'none'));
     });
-  }, [onExitToProjects, onConnectGithub, isSwitching, worktreePath, row, defaults, working, canSubmit]);
+  }, [onExitToProjects, onConnectGithub, isSwitching, isInPlace, worktreePath, row, defaults, working, canSubmit, githubImport, runGithubProject]);
 
   return null;
 }

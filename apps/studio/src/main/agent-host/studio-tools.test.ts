@@ -12,6 +12,7 @@ import {
   CREATE_TEXT_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
+  GITHUB_PROJECT_TOOL_NAME,
   LIST_FRAMES_TOOL_NAME,
   LIST_PAGES_TOOL_NAME,
   MOVE_NODES_TO_PAGE_TOOL_NAME,
@@ -101,6 +102,7 @@ const noSinks = {
 describe('every registered tool', () => {
   const registered = studioToolDefinitions(noSinks);
   const destructive: readonly string[] = [
+    GITHUB_PROJECT_TOOL_NAME,
     DELETE_PROJECT_FILE_TOOL_NAME,
     ARTIFACT_TOOL_NAMES.import,
     ARTIFACT_TOOL_NAMES.set,
@@ -125,7 +127,7 @@ describe('every registered tool', () => {
     }
   });
 
-  it('states its destructive hint, which the MCP default leaves true: removal is destructive and every other verb is not', () => {
+  it('marks GitHub publishing and removals as destructive and every other verb as not destructive', () => {
     for (const { name, annotations } of registered) {
       expect(`${name}: ${String(annotations?.destructiveHint)}`).toBe(`${name}: ${String(destructive.includes(name))}`);
     }
@@ -151,6 +153,7 @@ describe('every registered tool', () => {
       expect(APPSERVER_APPROVAL_TOOLS).not.toContain(name);
     }
     expect(APPSERVER_APPROVAL_TOOLS).toEqual([
+      GITHUB_PROJECT_TOOL_NAME,
       'save_project_setup',
       'run_project_setup',
       'save_attachment',
@@ -159,6 +162,7 @@ describe('every registered tool', () => {
       REDO_CANVAS_TOOL_NAME,
       DELETE_PAGE_TOOL_NAME,
     ]);
+    expect(STUDIO_AUTO_APPROVED_TOOLS).not.toContain(`mcp__${STUDIO_MCP_SERVER}__${GITHUB_PROJECT_TOOL_NAME}`);
   });
 
   it('imports and edits scoped artifacts without asking on either harness, following the in-app report (ONL-2763)', () => {

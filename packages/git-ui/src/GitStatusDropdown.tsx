@@ -15,6 +15,8 @@ export function dropdownOptions(id: GitPillDropdownId): readonly GitDropdownOpti
 
 export interface GitStatusDropdownProps {
   id: GitPillDropdownId;
+  actions?: readonly GitDropdownOption[];
+  labels?: Partial<Record<GitDropdownOption, string>>;
   current?: GitDropdownOption;
   strings: GitStatusStrings;
   check: ReactNode;
@@ -27,6 +29,8 @@ export interface GitStatusDropdownProps {
 /** Hand-composed rows, not `DropdownMenuRadioItem`: the library's radio item draws a dot where the board shows a bare check. */
 export function GitStatusDropdown({
   id,
+  actions,
+  labels,
   current,
   strings,
   check,
@@ -35,7 +39,7 @@ export function GitStatusDropdown({
   listRef,
   onKeyDown,
 }: GitStatusDropdownProps): React.JSX.Element {
-  const options = dropdownOptions(id);
+  const options = actions ?? dropdownOptions(id);
   const ordered = current === undefined ? options : [current, ...options.filter((option) => option !== current)];
   return (
     <VStack
@@ -86,7 +90,7 @@ export function GitStatusDropdown({
             }}
           >
             <Text type="body" color="inherit">
-              {strings.option[option]}
+              {labels?.[option] ?? strings.option[option]}
             </Text>
             <GlyphSlot size={14}>{isCurrent ? check : null}</GlyphSlot>
           </HStack>

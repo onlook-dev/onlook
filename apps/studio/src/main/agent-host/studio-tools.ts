@@ -8,6 +8,7 @@ import { isBrowserNode, MAX_NEXT_TASK_LINE, MAX_NEXT_TASK_TITLE, MAX_NEXT_TASKS,
 import { z } from 'zod';
 import type { FramePicture, PictureMiss, PictureTarget } from '../canvas/clip.js';
 import { flagOn } from '../flags/index.js';
+import { githubProjectTool, type GithubProjectReport } from './github-project-tool.js';
 import {
   captureFrameTool,
   clearFrameQuoteTool,
@@ -52,6 +53,7 @@ import {
   CREATE_TEXT_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
+  GITHUB_PROJECT_TOOL_NAME,
   DUPLICATE_FRAMES_TOOL_NAME,
   EVALUATE_IN_FRAME_TOOL_NAME,
   FRAME_WORKING_TOOL_NAME,
@@ -657,6 +659,7 @@ export function suggestNextTasksWithSketchesTool(onSuggestNextTasks: NextTasksRe
 }
 
 export interface StudioToolSinks extends CanvasToolSinks {
+  onGithubProject?: GithubProjectReport;
   placement?: 'in-place';
   onDeleteProjectFile?: DeleteProjectFileReport;
   projectSetup?: ProjectSetupToolSinks;
@@ -685,6 +688,7 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
   const artifacts = artifactTools(sinks.onArtifact, covers, true);
   const inPlace = sinks.placement === 'in-place';
   return {
+    [GITHUB_PROJECT_TOOL_NAME]: flagOn('github-import') && sinks.onGithubProject ? githubProjectTool(sinks.onGithubProject) as never : undefined,
     [DELETE_PROJECT_FILE_TOOL_NAME]: sinks.onDeleteProjectFile ? (deleteProjectFileTool(sinks.onDeleteProjectFile) as never) : undefined,
     [PROJECT_SETUP_TOOL_NAMES.read]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.read),
     [PROJECT_SETUP_TOOL_NAMES.save]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.save),

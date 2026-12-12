@@ -14,6 +14,7 @@ import {
   CAPTURE_FRAME_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
   DELETE_PAGE_TOOL_NAME,
+  GITHUB_PROJECT_TOOL_NAME,
   REMOVE_FRAME_TOOL_NAME,
   SET_FRAME_URL_TOOL_NAME,
   REMOVE_FRAMES_TOOL_NAME,
@@ -173,6 +174,7 @@ describe('the approval gate', () => {
     expect(APPSERVER_APPROVAL_TOOLS).not.toContain(REMOVE_FRAME_TOOL_NAME);
     expect(APPSERVER_APPROVAL_TOOLS).not.toContain(REMOVE_FRAMES_TOOL_NAME);
     expect(APPSERVER_APPROVAL_TOOLS).toEqual([
+      GITHUB_PROJECT_TOOL_NAME,
       'save_project_setup',
       'run_project_setup',
       'save_attachment',

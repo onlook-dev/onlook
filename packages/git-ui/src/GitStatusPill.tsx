@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { HStack } from '@astryxdesign/core/Layout';
 import { Skeleton } from '@astryxdesign/core/Skeleton';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
@@ -31,6 +31,11 @@ export interface GitStatusPillProps {
   scale?: GitPillScale;
   tooltip?: readonly string[];
   failure?: { label: string; nextStep: string };
+  publishing?: { label: string; transitionLabels: readonly string[]; actions: readonly GitDropdownOption[]; labels?: Partial<Record<GitDropdownOption, string>> } & (
+    | { kind: 'ready' | 'working' }
+    | { kind: 'nothing' | 'attention'; explanation: string }
+    | { kind: 'open'; url: string }
+  );
   isTooltipOpen?: boolean;
   onTooltipOpenChange?: (isOpen: boolean) => void;
   /** Awaited before the menu is placed, so a host too short for it can make room first (ONL-2206). */
@@ -74,6 +79,10 @@ const REVEAL_CLASS = 'studio-git-reveal';
 
 /** The palette crosses over the same window the label takes to move. */
 const LOOK_EASE = '260ms cubic-bezier(0.24, 1, 0.4, 1)';
+const PUBLISH_EASE = 'var(--duration-medium-min, 225ms) ease-in-out';
+const PUBLISH_LABEL = 'studio-git-publish-label';
+const PUBLISH_PILL = 'studio-git-publish-pill';
+const PUBLISH_GLYPH = 'studio-git-publish-glyph';
 const CHEVRON_CLASS = 'studio-git-chevron';
 const CELL_HOVER_RULES = `
 .${CELL_CLASS} {
@@ -120,7 +129,65 @@ const CELL_HOVER_RULES = `
 .${CHEVRON_CLASS}[data-open='true'] {
   rotate: 180deg;
 }
+.${PUBLISH_PILL} {
+  transition: background-color ${PUBLISH_EASE}, box-shadow ${PUBLISH_EASE};
+}
+.${PUBLISH_PILL} [data-git-menu-divider] {
+  transition: background-color ${PUBLISH_EASE};
+}
+.${PUBLISH_LABEL} {
+  display: inline-flex;
+  flex: none;
+  pointer-events: none;
+  overflow: clip;
+  overflow-clip-margin: 2px;
+  transition: width ${PUBLISH_EASE};
+}
+.${PUBLISH_LABEL} > span {
+  position: relative;
+  width: max-content;
+  flex: none;
+  white-space: nowrap;
+}
+.${PUBLISH_LABEL} [data-label-layer] {
+  position: absolute;
+  inset: 0 auto auto 0;
+  opacity: 0;
+  transform: translateY(-2px);
+  transition: opacity ${PUBLISH_EASE}, transform ${PUBLISH_EASE};
+}
+.${PUBLISH_LABEL} [data-label-active] {
+  position: relative;
+  opacity: 1;
+  transform: translateY(0);
+}
+.${PUBLISH_GLYPH} {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  pointer-events: none;
+}
+.${PUBLISH_GLYPH} > span {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity ${PUBLISH_EASE};
+}
+.${PUBLISH_GLYPH} > [data-glyph-active] {
+  opacity: 1;
+}
+@starting-style {
+  .${PUBLISH_LABEL} [data-label-active] { opacity: 0; transform: translateY(2px); }
+}
 @media (prefers-reduced-motion: reduce) {
+  .${PUBLISH_PILL},
+  .${PUBLISH_PILL} [data-git-menu-divider],
+  .${PUBLISH_LABEL},
+  .${PUBLISH_LABEL} [data-label-layer],
+  .${PUBLISH_GLYPH} > span,
   .${CELL_CLASS},
   .${REVEAL_CLASS},
   .${REVEAL_CLASS} > span,
@@ -249,23 +316,28 @@ const SQUIRCLE = { cornerShape: 'superellipse(1.5)' } as const;
 
 const TABULAR_NUMS = { fontVariantNumeric: 'tabular-nums' } as const;
 
-function useRevealWidth(): [React.RefCallback<HTMLSpanElement>, number | undefined] {
+function useRevealWidth(content?: string): [React.RefCallback<HTMLSpanElement>, number | undefined] {
   const [width, setWidth] = useState<number | undefined>(undefined);
+  const measureRef = useRef<(() => void) | undefined>(undefined);
   const ref = useCallback((node: HTMLSpanElement | null): (() => void) | undefined => {
     // The inner, not the reveal: the reveal's width is the transition's current frame.
     const inner = node?.firstElementChild;
     if (!(inner instanceof HTMLElement)) return undefined;
     // Ceil: the reveal clips, so a rounded-down subpixel takes the last glyph's edge.
     const measure = (): void => setWidth(Math.ceil(inner.getBoundingClientRect().width));
+    measureRef.current = measure;
     measure();
-    if (typeof ResizeObserver === 'undefined') return undefined;
-    const observer = new ResizeObserver(measure);
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
     /* The cleanup is the next line: React 19 calls a ref callback's returned
        function when the node detaches. The rule only recognises `useEffect`. */
     // react-doctor-disable-next-line react-doctor/effect-needs-cleanup
-    observer.observe(inner);
-    return () => observer.disconnect();
+    observer?.observe(inner);
+    return () => {
+      observer?.disconnect();
+      measureRef.current = undefined;
+    };
   }, []);
+  useLayoutEffect(() => { measureRef.current?.(); }, [content]);
   return [ref, width];
 }
 
@@ -294,9 +366,41 @@ function Reveal({
   );
 }
 
+function PublishingLabel({ label, labels, fontSize }: { label: string; labels: readonly string[]; fontSize: string }): React.JSX.Element {
+  const [ref, width] = useRevealWidth(label);
+  const [numberedLabel, setNumberedLabel] = useState<string>();
+  if (!labels.includes(label) && numberedLabel !== label) setNumberedLabel(label);
+  return (
+    <span className={PUBLISH_LABEL} ref={ref} style={{ width, ...TABULAR_NUMS }} aria-hidden="true">
+      <span>
+        {[...new Set([...labels, ...(numberedLabel === undefined ? [] : [numberedLabel]), label])].map((text) => (
+          <span key={text} data-label-layer="" data-label-active={text === label ? '' : undefined} data-testid={text === label ? 'git-status-label' : undefined}>
+            <PillText fontSize={fontSize}>{text}</PillText>
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+function PublishingGlyph({ kind, glyphs, gap }: {
+  kind: NonNullable<GitStatusPillProps['publishing']>['kind']; glyphs: GitPillGlyphs; gap: number;
+}): React.JSX.Element {
+  const active = kind === 'working' ? 'working' : kind === 'open' ? 'open' : 'ready';
+  return (
+    <span className={PUBLISH_GLYPH} style={{ marginInlineEnd: gap }} aria-hidden="true">
+      <span data-glyph-active={active === 'ready' ? '' : undefined}>{glyphs.leading}</span>
+      <span data-glyph-active={active === 'working' ? '' : undefined}>{glyphs.working}</span>
+      <span data-glyph-active={active === 'open' ? '' : undefined}>{glyphs.openPr ?? glyphs.branch}</span>
+    </span>
+  );
+}
+
 /** The split button's second control: its own focusable button, so the keyboard reaches the dropdown without the body. */
 function DropdownControl({
   id,
+  actions,
+  labels,
   current,
   strings,
   glyphs,
@@ -305,6 +409,8 @@ function DropdownControl({
   isReachable = true,
 }: {
   id: GitPillDropdownId;
+  actions?: readonly GitDropdownOption[];
+  labels?: Partial<Record<GitDropdownOption, string>>;
   current?: GitDropdownOption;
   strings: GitStatusStrings;
   glyphs: GitPillGlyphs;
@@ -362,13 +468,14 @@ function DropdownControl({
         aria-expanded={menu.isOpen}
         data-testid="git-status-chevron"
         {...(isReachable ? {} : { tabIndex: -1 })}
+        aria-disabled={!isReachable || undefined}
         onClick={() => {
-          if (openingRef.current) return;
+          if (!isReachable || openingRef.current) return;
           if (menu.isOpen) closeMenu();
           else void openMenu();
         }}
         onKeyDown={(event: React.KeyboardEvent<HTMLButtonElement>) => {
-          if (!menu.isOpen && (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ')) {
+          if (isReachable && !menu.isOpen && (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ')) {
             event.preventDefault();
             void openMenu();
           }
@@ -385,6 +492,8 @@ function DropdownControl({
       </button>
       {menu.render(
         <GitStatusDropdown
+          actions={actions}
+          labels={labels}
           id={id}
           current={current}
           strings={strings}
@@ -418,6 +527,7 @@ export function GitStatusPill({
   scale = 'chrome',
   tooltip,
   failure,
+  publishing,
   isTooltipOpen,
   onTooltipOpenChange,
   onMenuOpenChange,
@@ -430,6 +540,7 @@ export function GitStatusPill({
   testId,
   style,
 }: GitStatusPillProps): React.JSX.Element | null {
+  const explanationId = useId();
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isPrHovered, setIsPrHovered] = useState(false);
   const [isBodyHovered, setIsBodyHovered] = useState(false);
@@ -446,13 +557,13 @@ export function GitStatusPill({
   /** Likewise the departing menu. */
   const lastDropdownRef = useRef<GitPillDropdownId | undefined>(undefined);
   const isChrome = scale === 'chrome';
-  const isWorking = state.mode === 'working';
+  const isWorking = publishing?.kind === 'working' || state.mode === 'working';
   /* Chrome-only, like the menu: the card pill carries no queue of its own. */
   // Never on the skeleton: it has no label, so a queued one would read as a tinted blank the pointer can still press.
   const showsQueued = isQueued && isChrome && !isWorking && state.id !== 'first-paint';
-  const look = lookOf(state, showsQueued);
+  const look = publishing?.kind === 'working' ? lookOf(state, true) : lookOf(state, showsQueued);
   const pr = prOf(state);
-  const dropdown = menuFor(state, scale);
+  const dropdown = publishing !== undefined ? 'create-pr' : menuFor(state, scale);
   /* Remembered in effects, not render: a ref written during render is overwritten by whichever commit lands last. */
   useEffect(() => {
     if (pr) lastPrRef.current = pr;
@@ -463,12 +574,16 @@ export function GitStatusPill({
   // The card pill exists only with a PR; the card's status word carries the rest (ONL-2172).
   if (scale === 'card' && !pr) return null;
   /* Queued takes the body whatever the state derives: the word says Take Back, so the press must take back. */
-  const action = !isChrome ? undefined : showsQueued ? onAction : bodyAction(state, onAction, onOpenPr);
-  const shownFailure = !isWorking && !showsQueued && (state.id === 'create-pr' || state.id === 'push') ? failure : undefined;
-  const label = shownFailure?.label ?? labelFor(state, strings, isBodyHovered, action !== undefined, showsQueued);
+  const action = !isChrome || isWorking ? undefined : showsQueued ? onAction
+    : publishing?.kind === 'nothing' ? undefined
+    : publishing?.kind === 'open' && onOpenPr !== undefined ? () => onOpenPr(publishing.url)
+    : publishing?.kind === 'ready' || publishing?.kind === 'attention' ? onAction : bodyAction(state, onAction, onOpenPr);
+  const shownFailure = publishing === undefined && !isWorking && !showsQueued && (state.id === 'create-pr' || state.id === 'push') ? failure : undefined;
+  const explanation = publishing?.kind === 'nothing' || publishing?.kind === 'attention' ? publishing.explanation : undefined;
+  const label = (!showsQueued ? publishing?.label : undefined) ?? shownFailure?.label ?? labelFor(state, strings, isBodyHovered, action !== undefined, showsQueued);
   const revealDropdown = isChrome ? dropdown ?? lastDropdownRef.current : undefined;
-  const current = currentOptionOf(state);
-  const hasPrSegment = showsPrSegment(state);
+  const current = publishing === undefined ? currentOptionOf(state) : undefined;
+  const hasPrSegment = publishing === undefined && showsPrSegment(state);
 
   const height = isChrome ? 'var(--studio-git-pill-height)' : scale === 'preview' ? 'var(--studio-git-preview-pill-height)' : 'var(--studio-attachment-pill-height)';
   const fontSize = isChrome ? 'var(--text-supporting-size)' : scale === 'preview' ? 'var(--studio-git-preview-label-size)' : 'var(--studio-git-card-label-size)';
@@ -482,18 +597,19 @@ export function GitStatusPill({
   const menuDivider = (
     <span
       aria-hidden="true"
+      data-git-menu-divider=""
       style={{
         alignSelf: 'center',
         width: '0.5px',
         height: '55%',
         background: look.border,
         opacity: 0.6,
-        transition: `background-color ${LOOK_EASE}`,
+        transition: publishing === undefined ? `background-color ${LOOK_EASE}` : undefined,
       }}
     />
   );
 
-  const shimmers = isWorking || state.id === 'checks-running';
+  const shimmers = publishing === undefined && (isWorking || state.id === 'checks-running');
 
   const labelNode =
     label === undefined ? (
@@ -595,18 +711,22 @@ export function GitStatusPill({
       style={{ ...cellStyle(action !== undefined, hasPrSegment ? prEnd : EDGE, hasPrSegment || dropdown ? DIVIDER : EDGE), position: 'relative' }}
     >
       {/* Keyed by the STATE: `leading` is a fresh element every render. */}
-      <MorphGlyph id={leadingGlyph?.id} size={14} gap={LEADING_GAP_PX}>
-        {leadingGlyph?.node}
-      </MorphGlyph>
-      {labelNode}
-      {action === undefined || label === undefined ? null : (
+      {publishing === undefined ? (
+        <MorphGlyph id={leadingGlyph?.id} size={14} gap={LEADING_GAP_PX}>{leadingGlyph?.node}</MorphGlyph>
+      ) : <PublishingGlyph kind={publishing.kind} glyphs={glyphs} gap={LEADING_GAP_PX} />}
+      {publishing === undefined || label === undefined ? labelNode : <PublishingLabel label={label} labels={publishing.transitionLabels} fontSize={fontSize} />}
+      {explanation === undefined ? null : <span id={explanationId} hidden>{explanation}</span>}
+      {(action === undefined && publishing === undefined) || label === undefined ? null : (
         /* Named by `aria-label`: the letters it covers are aria-hidden. */
         <button
           type="button"
           aria-label={label}
+          aria-busy={isWorking || undefined}
+          aria-disabled={action === undefined || undefined}
+          aria-describedby={explanation === undefined ? undefined : explanationId}
           data-testid="git-status-body-press"
           onClick={action}
-          style={{ ...INERT_BUTTON, position: 'absolute', inset: 0, cursor: 'pointer' }}
+          style={{ ...INERT_BUTTON, position: 'absolute', inset: 0, cursor: action === undefined ? 'default' : 'pointer' }}
         />
       )}
     </HStack>
@@ -615,14 +735,14 @@ export function GitStatusPill({
   /** Not around the chevron: the menu's popover renders inside the subtree and mouseenter follows the DOM, so a wrapping tooltip fires on the open menu. */
   const withTooltip = (anchor: React.ReactNode, lines: readonly string[] | undefined, lead?: string): React.ReactNode => {
     const facts = lines && lines.length > 0 ? lines.join(` ${strings.separator} `) : undefined;
-    if (facts === undefined && lead === undefined) return anchor;
+    if (publishing === undefined && facts === undefined && lead === undefined) return anchor;
     return (
       <Tooltip
         content={lead === undefined ? facts : facts === undefined ? lead : <>{lead}<br />{facts}</>}
         placement="below"
         focusTrigger="always"
         hasHoverIndication={false}
-        isEnabled={!isMenuOpen}
+        isEnabled={!isMenuOpen && (facts !== undefined || lead !== undefined)}
         {...(onTooltipOpenChange ? { onOpenChange: onTooltipOpenChange } : {})}
         {...(forcedOpen === undefined ? {} : { isOpen: forcedOpen })}
       >
@@ -636,10 +756,11 @@ export function GitStatusPill({
   return (
     <HStack
       vAlign="center"
-      className={className}
+      className={publishing === undefined ? className : [PUBLISH_PILL, className].filter(Boolean).join(' ')}
       data-testid={testId ?? 'git-status-pill'}
       data-git-state={state.id}
-      data-failure={shownFailure === undefined ? undefined : 'true'}
+      data-failure={shownFailure !== undefined || publishing?.kind === 'attention' ? 'true' : undefined}
+      data-publishing={publishing?.kind}
       data-git-scale={scale}
       data-stale={state.mode === 'stale' ? 'true' : undefined}
       data-working={isWorking ? 'true' : undefined}
@@ -653,7 +774,7 @@ export function GitStatusPill({
         background: look.fill,
         color: look.ink,
         overflow: 'hidden',
-        transition: `background-color ${LOOK_EASE}, color ${LOOK_EASE}, box-shadow ${LOOK_EASE}`,
+        ...(publishing === undefined ? { transition: `background-color ${LOOK_EASE}, color ${LOOK_EASE}, box-shadow ${LOOK_EASE}` } : {}),
         ...({
           '--studio-git-cell-hover': cellHoverOf(state, look),
           '--studio-git-cell-hover-ink': cellHoverInkOf(state),
@@ -665,18 +786,20 @@ export function GitStatusPill({
       <style href={CELL_HOVER_HREF} precedence="medium">
         {CELL_HOVER_RULES}
       </style>
-      {withTooltip(labelCell, hoverLines.label, noAccessLine)}
+      {withTooltip(labelCell, explanation === undefined ? hoverLines.label : undefined, explanation ?? noAccessLine)}
       {revealDropdown === undefined ? null : (
         <Reveal isOpen={dropdown !== undefined} testId="git-status-menu-reveal">
           {menuDivider}
           <DropdownControl
             id={revealDropdown}
+            actions={publishing?.actions}
+            labels={publishing?.labels}
             current={current}
             strings={strings}
             glyphs={glyphs}
             onPick={onPick}
             onOpenChange={handleMenuOpenChange}
-            isReachable={dropdown !== undefined}
+            isReachable={dropdown !== undefined && !isWorking}
           />
         </Reveal>
       )}

@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest 
 import { cleanupTempFixtures, fakeElapsed, makeDirWithFiles, makeStateRoot } from '@studio/fixtures';
 import type { McpSdkServerConfigWithInstance, Query, SDKControlGetUsageResponse, SDKUserMessage, query } from '@anthropic-ai/claude-agent-sdk';
 import { CLAUDE_LOGIN_COMMAND, foldSessionState, PROVIDER_DEFAULT_MODEL } from '@studio/events';
-import type { AgentConnection, ModelSelection, PermissionMode, StudioEvent } from '@studio/events';
+import type { AgentConnection, GithubProjectCommand, ModelSelection, PermissionMode, StudioEvent } from '@studio/events';
 import { existsSync, rmSync, symlinkSync } from 'node:fs';
 import * as fs from 'node:fs';
 import { join } from 'node:path';
@@ -517,6 +517,7 @@ function makeSession(
     cwd?: string;
     projectSetup?: ProjectSetupToolSinks;
     onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
+    onGithubProject?: import('./studio-tools.js').StudioToolSinks['onGithubProject'];
     allowRules?: readonly string[];
     onState?: (state: BackendState) => void;
     onEvent?: (event: StudioEvent) => void;
@@ -540,6 +541,7 @@ function makeSession(
     ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.projectSetup === undefined ? {} : { projectSetup: options.projectSetup }),
     ...(options.onDeleteProjectFile === undefined ? {} : { onDeleteProjectFile: options.onDeleteProjectFile }),
+    ...(options.onGithubProject === undefined ? {} : { onGithubProject: options.onGithubProject }),
     ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
     ...(options.allowRules === undefined ? {} : { allowRules: options.allowRules }),
     ...(options.placement === undefined ? {} : { placement: options.placement }),
@@ -897,6 +899,53 @@ async function connectStudioServer(server: McpSdkServerConfigWithInstance) {
   transport.onmessage?.({ jsonrpc: '2.0', method: 'notifications/initialized' });
   return request;
 }
+
+describe('Claude session connected GitHub publishing', () => {
+  const held = process.env['STUDIO_FLAGS'];
+  afterEach(() => {
+    if (held === undefined) delete process.env['STUDIO_FLAGS'];
+    else process.env['STUDIO_FLAGS'] = held;
+  });
+
+  it('registers and invokes the scoped sink through SDK MCP only after approval', async () => {
+    process.env['STUDIO_FLAGS'] = 'github-import';
+    const onGithubProject = jest.fn(async (_command: GithubProjectCommand) => ({ code: 'pushed' as const, message: 'Changes pushed to GitHub.' }));
+    const { session, sdk, emitted } = open({ onGithubProject });
+    const request = await connectStudioServer(sdk.studioServer);
+    expect((await request('tools/list')).tools).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'github_project' })]));
+    const toolName = `mcp__${STUDIO_MCP_SERVER}__github_project`;
+    expect(sdk.allowedTools).not.toContain(toolName);
+    const answered = sdk.canUseTool(toolName, { operation: 'push' }, {
+      signal: new AbortController().signal, toolUseID: 'toolu_github', requestId: 'req_github',
+    });
+    await drain();
+    expect(ofType(emitted, 'permission.requested').at(-1)).toMatchObject({ toolName });
+    expect(onGithubProject).not.toHaveBeenCalled();
+    session.respond('req_github', 'allow');
+    expect(await answered).toMatchObject({ behavior: 'allow' });
+    expect(await request('tools/call', { name: 'github_project', arguments: { operation: 'push' } })).toMatchObject({
+      content: [{ type: 'text', text: JSON.stringify({ code: 'pushed', message: 'Changes pushed to GitHub.' }) }],
+    });
+    expect(onGithubProject).toHaveBeenCalledTimes(1);
+    expect(onGithubProject.mock.calls[0]?.[0]).toEqual({ kind: 'push' });
+  });
+
+  it('does not register publishing when the GitHub import flag is off', async () => {
+    process.env['STUDIO_FLAGS'] = '-github-import';
+    const onGithubProject = jest.fn(async () => ({ code: 'pushed' as const, message: 'Changes pushed to GitHub.' }));
+    const { sdk } = open({ onGithubProject });
+    const request = await connectStudioServer(sdk.studioServer);
+    expect(JSON.stringify(await request('tools/list'))).not.toContain('github_project');
+    expect(onGithubProject).not.toHaveBeenCalled();
+  });
+
+  it('does not register publishing without a scoped sink', async () => {
+    process.env['STUDIO_FLAGS'] = 'github-import';
+    const { sdk } = open();
+    const request = await connectStudioServer(sdk.studioServer);
+    expect(JSON.stringify(await request('tools/list'))).not.toContain('github_project');
+  });
+});
 
 describe('Claude session project file deletion', () => {
   it('uses approved canonical paths for aliased batch rows, outcomes and notices', async () => {

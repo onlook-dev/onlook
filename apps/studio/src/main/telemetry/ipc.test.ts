@@ -1043,6 +1043,36 @@ describe('receiveRendererTelemetry', () => {
       expect(events[1]!.properties['branch']).toBeUndefined();
     });
 
+    it('native publishing retains bounded funnel events and hashed Project identity', () => {
+      receiveRendererTelemetry({ event: 'git_pill_clicked', properties: {
+        worktreePath: worktree, state: 'create-pr', action: 'push', route: 'native',
+      } });
+      receiveRendererTelemetry({ event: 'git_pill_outcome', properties: {
+        worktreePath: worktree, from_state: 'create-pr', to_state: 'checks-running', action: 'push', route: 'native', outcome: 'advanced', duration_ms: 10,
+      } });
+      const events = peekQueueForTesting().slice(1);
+      expect(events.map((event) => event.event)).toEqual(['git_pill_clicked', 'publish_triggered', 'git_pill_outcome', 'code_exported']);
+      expect(events[1]!.properties).toMatchObject({ route: 'native', export_type: 'push' });
+      expect(events[2]!.properties).toMatchObject({ route: 'native', action: 'push' });
+      expect(events[3]!.properties['export_type']).toBe('push');
+      for (const event of events) {
+        expect(event.properties['project_id']).toMatch(/^[0-9a-f]{16}$/);
+        expect(event.properties).not.toHaveProperty('worktreePath');
+      }
+    });
+
+    it('drops free-text publishing routes and actions', () => {
+      receiveRendererTelemetry({ event: 'git_pill_clicked', properties: {
+        worktreePath: worktree, state: 'create-pr', action: 'push', route: 'private-route',
+      } } as unknown as RendererTelemetryEvent);
+      for (const properties of [{ route: 'private-route' }, { action: 'private-action' }]) {
+        receiveRendererTelemetry({ event: 'git_pill_outcome', properties: {
+          worktreePath: worktree, from_state: 'create-pr', to_state: 'checks-running', outcome: 'advanced', duration_ms: 10, ...properties,
+        } } as unknown as RendererTelemetryEvent);
+      }
+      expect(peekQueueForTesting().map((event) => event.event)).toEqual(['app_opened']);
+    });
+
     it('outcome validates its union and duration bound', () => {
       receiveRendererTelemetry({
         event: 'git_pill_outcome',

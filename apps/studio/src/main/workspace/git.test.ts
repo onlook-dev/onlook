@@ -23,6 +23,7 @@ import {
   renameBranch,
   repoRoot,
   resolveBaseRef,
+  updateRef,
   worktreePointer,
 } from './git.js';
 import {
@@ -35,6 +36,32 @@ import {
 
 afterAll(() => {
   cleanupTempFixtures();
+});
+
+describe('updateRef', () => {
+  it('publishes only against the observed tracking ref with real Git', async () => {
+    const repo = makeGitRepo({ remote: false });
+    const first = sh(repo.path, ['rev-parse', 'HEAD']);
+    const ref = 'refs/remotes/origin/main';
+    const absent = '0'.repeat(first.length);
+    expect(await updateRef(repo.path, ref, first, absent)).toBe('updated');
+    sh(repo.path, ['commit', '--allow-empty', '-m', 'Update layout']);
+    const second = sh(repo.path, ['rev-parse', 'HEAD']);
+    expect(await updateRef(repo.path, ref, second, first)).toBe('updated');
+    expect(await updateRef(repo.path, ref, first, first)).toBe('changed');
+    expect(sh(repo.path, ['rev-parse', ref])).toBe(second);
+    sh(repo.path, ['update-ref', '-d', ref]);
+    expect(await updateRef(repo.path, ref, first, second)).toBe('changed');
+    expect(await readCommit(repo.path, ref)).toEqual({ kind: 'failed', reason: 'missing-ref' });
+  });
+
+  it('keeps a failed write distinct from a changed or unreadable ref', async () => {
+    const failed = { ok: false, out: '', err: '', exitCode: 128, timedOut: false, missing: false } as const;
+    const expected = 'a'.repeat(40);
+    expect(await updateRef('example', 'refs/remotes/origin/main', expected, expected, async (_cwd, args) =>
+      args[0] === 'rev-parse' ? { ...failed, ok: true, out: expected, exitCode: 0 } : failed)).toBe('failed');
+    expect(await updateRef('example', 'refs/remotes/origin/main', expected, expected, async () => failed)).toBe('failed');
+  });
 });
 
 async function legacyMainSnapshot(cwd: string): Promise<{ head: string; tree: string }> {
