@@ -14,6 +14,7 @@ import { useAgentSetupStore } from '../agent-setup/store.js';
 const noop = (): void => undefined;
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
+const initialClaude = useAgentSetupStore.getState().claude;
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
@@ -21,18 +22,20 @@ afterEach(async () => {
   root = undefined;
   container = undefined;
   seedFlags();
+  useAgentSetupStore.setState({ claude: initialClaude });
+  useAgentAppsStore.setState({ rows: [], signIns: {}, hasAnyCalled: false, firstCaller: null });
   useBlankCreateStore.setState({ status: { kind: 'idle' } });
   useMachineStore.setState({ snapshot: { checks: [], platform: 'mac', canChooseFolder: false }, checking: false, action: undefined, stalled: undefined, detail: undefined, notice: undefined });
   expect(takeComplaints()).toEqual([]);
 });
 
 /** The step a project is created from, where the checklist would stand in the way. */
-async function renderFirstProject(onCreateBlank = noop, onAgentAppReady = noop): Promise<HTMLDivElement> {
+async function renderFirstProject(onCreateBlank = noop, onAgentAppReady = noop, onSkipToProjects = noop): Promise<HTMLDivElement> {
   container = document.createElement('div');
   document.body.appendChild(container);
   await act(async () => {
     root = createRoot(container!);
-    root.render(<OnboardingFlow startAt="import" onComplete={noop} onCreateBlank={onCreateBlank} onAgentAppReady={onAgentAppReady} />);
+    root.render(<OnboardingFlow startAt="import" onComplete={noop} onCreateBlank={onCreateBlank} onAgentAppReady={onAgentAppReady} onSkipToProjects={onSkipToProjects} />);
   });
   return container;
 }
@@ -96,22 +99,54 @@ test('New Draft is disabled while a blank project is already being created', asy
   expect(drafts).toBe(0);
 });
 
-test('after "Ask your agent" was shown, signing in to a subscription still leads to a first project', async () => {
-  let drafts = 0;
-  let ready = 0;
+function seedConnectedAgentApp(): void {
   const row = { id: 'codex' as const, isInstalled: true, entry: 'current' as const };
-  installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in' });
+  installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in', onboardingProgress: async () => {} });
   useAgentAppsStore.setState({ rows: [row], signIns: { codex: 'signed-in' } });
   seedFlags({ outsideAgentSetup: true, cloudMcp: true });
-  const view = await renderFirstProject(() => { drafts++; }, () => { ready++; });
-  expect(view.querySelector('[data-testid="onboarding-try-it"]')).not.toBeNull();
+}
+
+async function connectSubscription(): Promise<void> {
+  await act(async () => { useAgentSetupStore.setState({ claude: { ...initialClaude, status: 'signed-in' } as typeof initialClaude }); });
+}
+
+test('a subscription connecting in the background leaves "Ask your agent" open until Skip', async () => {
+  let skips = 0;
+  let ready = 0;
+  seedConnectedAgentApp();
+  const view = await renderFirstProject(noop, () => { ready++; }, () => { skips++; });
+  expect(shows(view, 'onboarding-try-it')).toBe(true);
   expect(ready).toBe(1);
-  const signedOut = useAgentSetupStore.getState().claude;
-  await act(async () => { useAgentSetupStore.setState({ claude: { ...signedOut, status: 'signed-in' } as typeof signedOut }); });
-  expect(view.querySelector('[data-testid="onboarding-try-it"]')).toBeNull();
-  await act(async () => { view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-blank"]')?.click(); });
-  expect(drafts).toBe(1);
-  await act(async () => { useAgentSetupStore.setState({ claude: signedOut }); useAgentAppsStore.setState({ rows: [], signIns: {} }); });
+  await connectSubscription();
+  expect(shows(view, 'onboarding-try-it')).toBe(true);
+  expect(skips).toBe(0);
+  expect(ready).toBe(1);
+  await press(view, 'onboarding-skip');
+  expect(skips).toBe(1);
+});
+
+test('Back leaves the prompt and a subscription connected before re-entry leads to the first project', async () => {
+  seedConnectedAgentApp();
+  const view = await renderFirstProject();
+  expect(shows(view, 'onboarding-try-it')).toBe(true);
+  await press(view, 'onboarding-back');
+  await connectSubscription();
+  expect(shows(view, 'onboarding-agents')).toBe(true);
+  await press(view, 'onboarding-continue');
+  expect(shows(view, 'onboarding-try-it')).toBe(false);
+  expect(shows(view, 'onboarding-import-blank')).toBe(true);
+});
+
+test('the outside agent can answer after the subscription connects', async () => {
+  let continues = 0;
+  seedConnectedAgentApp();
+  const view = await renderFirstProject(noop, noop, () => { continues++; });
+  await connectSubscription();
+  await act(async () => { useAgentAppsStore.setState({ hasAnyCalled: true, firstCaller: 'codex' }); });
+  expect(view.querySelector('[data-testid="try-it"]')?.getAttribute('data-state')).toBe('done');
+  expect(continues).toBe(0);
+  await press(view, 'onboarding-continue');
+  expect(continues).toBe(1);
 });
 
 async function renderAt(startAt: 'agent' | 'agent-apps'): Promise<HTMLDivElement> {
