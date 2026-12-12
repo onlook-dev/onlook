@@ -1,0 +1,21 @@
+{
+  "astryx.dialog.close": "Закрыть",
+  "astryx.banner.dismiss": "Закрыть",
+  "astryx.toast.dismiss": "Закрыть уведомление",
+  "astryx.toast.viewport": "Уведомления",
+  "astryx.codeBlock.copyCode": "Скопировать код",
+  "astryx.codeBlock.copied": "Скопировано",
+  "astryx.codeBlock.code": "Код",
+  "astryx.chatSendButton.send": "Отправить",
+  "astryx.chatSendButton.stop": "Остановить",
+  "astryx.chat.composerInput.label": "Поле ввода сообщения",
+  "astryx.chat.composerDrawer.label": "Элементы",
+  "astryx.chat.pastedText.expand": "Развернуть",
+  "astryx.chatMessage.messageFrom.user": "Сообщение пользователя",
+  "astryx.chatMessage.messageFrom.assistant": "Сообщение агента",
+  "astryx.contextMenu.label": "Контекстное меню",
+  "astryx.link.newTab": "(откроется в новой вкладке)",
+  "astryx.markdown.table": "Таблица",
+  "astryx.markdown.taskList": "Список задач",
+  "astryx.resizable.handle.label": "Изменение размера"
+}

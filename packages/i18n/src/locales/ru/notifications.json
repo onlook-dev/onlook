@@ -1,0 +1,23 @@
+{
+  "notifications.action.answer": "Ответить",
+  "notifications.action.review": "Проверить",
+  "notifications.action.view": "Открыть",
+  "notifications.description": "Чтобы узнавать, когда другой проект завершит работу или понадобится ваше участие, включите тихие уведомления.",
+  "notifications.dismiss": "Не сейчас",
+  "notifications.dismissNotice": "Скрыть",
+  "notifications.dismissed": "Уведомления в фоне можно изменить в «Настройках».",
+  "notifications.enable": "Включить уведомления",
+  "notifications.event.approval": "{name}: агенту нужно ваше подтверждение",
+  "notifications.event.failed": "{name}: агент столкнулся с проблемой",
+  "notifications.event.finished": "{name}: агент завершил работу",
+  "notifications.event.question": "{name}: у агента есть вопрос",
+  "notifications.failed": "Не удалось доставить уведомления. Чтобы это исправить, разрешите Onlook в «Системных настройках» macOS.",
+  "notifications.invitation.body": "Получайте тихие уведомления о том, что работа завершена, завершилась ошибкой или требует ответа, пока Onlook работает в фоне.",
+  "notifications.invitation.title": "Узнавайте, когда агенту требуется ваше участие",
+  "notifications.open": "Открыть",
+  "notifications.saveFailed": "Не удалось сохранить настройки уведомлений. Повторите попытку.",
+  "notifications.snooze": "Напомнить через 7 дней",
+  "notifications.systemSettings": "Открыть Системные настройки",
+  "notifications.title": "Уведомления",
+  "notifications.unconfirmed": "Чтобы получать уведомления, разрешите Onlook в «Системных настройках» macOS."
+}

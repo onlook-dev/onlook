@@ -1,0 +1,10 @@
+{
+  "blank.create.stage.settingUp": "Подготовка",
+  "blank.create.stage.installing": "Установка",
+  "blank.create.stage.starting": "Запуск",
+  "blank.create.busy": "Создаём…",
+  "blank.create.failed.title": "Onlook не удалось создать проект",
+  "blank.create.failed.stage": "Создание прервалось на шаге «{stage}». После него ничего не осталось.",
+  "blank.create.failed.detailLabel": "Подробности",
+  "blank.create.retry": "Повторить"
+}
