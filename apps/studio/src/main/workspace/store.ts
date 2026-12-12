@@ -546,7 +546,12 @@ export function listWorkspaces(): WorkspaceSummary[] {
 
   const nextOrdinal = new Map<string, number>();
   defaultDrafts.sort((left, right) => Number(right.named) - Number(left.named) || byFounding(left.record, right.record));
-  for (const { summary } of defaultDrafts) {
+  const collisions = defaultDrafts.filter(({ summary }) => {
+    if (occupied.has(summary.name)) return true;
+    occupied.add(summary.name);
+    return false;
+  });
+  for (const { summary } of collisions) {
     const base = summary.name;
     let ordinal = nextOrdinal.get(base) ?? 2;
     while (occupied.has(summary.name)) {

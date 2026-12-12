@@ -268,6 +268,16 @@ describe('the projects record', () => {
     expect(workspaces.flatMap(({ projects }) => projects.map(({ name }) => name))).toEqual(['Trail Map', 'Trail Map']);
   });
 
+  it('does not give a collision suffix to a label another Project already uses', () => {
+    const { root } = useOwnWorkspaceRoot('occupied-draft-suffix');
+    renameProject(draft(root, 'first'), 'Trail Map', 'user');
+    renameProject(draft(root, 'second'), 'Trail Map', 'user');
+    renameProject(draft(root, 'third'), 'Trail Map 2', 'user');
+    const names = new Map(listWorkspaces().map(({ repoIdentity, name }) => [repoIdentity, name]));
+    expect(names.get('blank/third')).toBe('Trail Map 2');
+    expect([...names.values()].sort()).toEqual(['Trail Map', 'Trail Map 2', 'Trail Map 3']);
+  });
+
   it('keeps a shared Draft workspace independent of its Project names', () => {
     const { root } = useOwnWorkspaceRoot('shared-draft');
     const path = draft(root, 'first');
