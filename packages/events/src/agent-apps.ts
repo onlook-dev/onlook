@@ -10,6 +10,13 @@ export type AgentAppEntry = 'none' | 'current' | 'stale' | 'foreign' | 'unreadab
 
 export type AgentAppBlocker = 'not-installed' | 'no-server';
 
+/** What Connect does on this computer, in the words the person would type: the command it runs, the files it changes besides, and what happens next (`signs-in`: Onlook signs the app in; `opens-browser`: the app opens a browser tab to sign in). */
+export interface AgentAppConnectPlan {
+  command?: string;
+  files: string[];
+  after?: 'signs-in' | 'opens-browser';
+}
+
 export interface AgentAppRow {
   id: AgentAppId;
   isInstalled: boolean;
@@ -19,6 +26,10 @@ export interface AgentAppRow {
   canSignIn?: false;
   /** False where Remove needs the app itself to take Onlook's entry out, and it isn't installed. */
   canRemove?: false;
+  /** Absent where Connect only opens a page, or has nowhere to connect to. */
+  connects?: AgentAppConnectPlan;
+  /** False for an app Onlook no longer sets up: its row shows only while Onlook's entry is there, to remove it. */
+  canConnect?: false;
 }
 
 /** By the app's own check; `pending` is a sign-in Onlook started that is still running. */

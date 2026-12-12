@@ -28,12 +28,13 @@ export interface BlankProjectDeps {
   starter(): { portFor(cwd: string): number | undefined } | undefined;
   startServer(cwd: string, port: number | undefined): Promise<void>;
   previousPort(cwd: string): number | undefined;
-  whyNoFileTools(cwd: string): FileToolsRefusal | undefined;
+  whyNoFileTools(cwd: string, via: Via): FileToolsRefusal | undefined;
   frames(cwd: string, repoIdentity: string): Promise<BlankFrame[]>;
   addFrame(cwd: string, frame: { url: string; name: string }): Promise<{ ok: true; id: string } | { ok: false; reason: string }>;
   ensureOpen(cwd: string): Promise<Opened>;
   hidePanels(cwd: string): Promise<boolean>;
-  fileToolsReach(cwd: string): boolean;
+  fileToolsReach(cwd: string, via: Via): boolean;
+  servedAsPlainPage(cwd: string): boolean;
   reachedProduct(): boolean;
   atProjectLimit(): boolean | undefined;
   tabCapText(): string;
@@ -105,7 +106,7 @@ export function blankProjects(deps: BlankProjectDeps) {
   async function show(cwd: string): Promise<ShownPage> {
     const starter = deps.starter();
     const record = deps.project(cwd);
-    if (starter === undefined || record === undefined || !deps.fileToolsReach(cwd)) return { text: '' };
+    if (starter === undefined || record === undefined || !deps.servedAsPlainPage(cwd)) return { text: '' };
     let port = starter.portFor(cwd);
     if (port === undefined) {
       await deps.startServer(cwd, deps.previousPort(cwd)).catch(() => undefined);
@@ -145,18 +146,18 @@ export function blankProjects(deps: BlankProjectDeps) {
   }
 
   return {
-    withFiles(cwd: string, kind: ClientKind, run: () => Promise<ToolResult>, via: Via = 'local'): Promise<ToolResult> {
-      if (deps.fileToolsReach(cwd)) return run();
+    withFiles(cwd: string, kind: ClientKind, run: () => Promise<ToolResult>, via: Via): Promise<ToolResult> {
+      if (deps.fileToolsReach(cwd, via)) return run();
       const instead = via === 'cloud'
         ? "If your own tools reach the person's Mac, write its files with them; if not, ask the person to make the change, or to open the folder with an agent that can."
         : kind === 'claude-desktop'
           ? "Your own tools can't reach this Mac either, so ask the person to make the change, or to open the folder with an agent that can."
           : 'Write its files with your own tools.';
-      return Promise.resolve(text(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd) ?? 'not-plain']}. ${instead}`, true));
+      return Promise.resolve(text(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd, via) ?? 'not-plain']}. ${instead}`, true));
     },
 
     onOpen(cwd: string): Promise<string> {
-      if (deps.fileToolsReach(cwd)) return inTurn(cwd, async () => (await show(cwd)).text);
+      if (deps.servedAsPlainPage(cwd)) return inTurn(cwd, async () => (await show(cwd)).text);
       const record = deps.project(cwd);
       if (record === undefined) return Promise.resolve('');
       if (deps.servesPlainFolder(cwd)) {
@@ -175,6 +176,7 @@ export function blankProjects(deps: BlankProjectDeps) {
 
     afterSave(cwd: string, result: FileReply): Promise<ToolResult> {
       if (!result.ok) return Promise.resolve(text(result.text, true));
+      if (!deps.servedAsPlainPage(cwd)) return Promise.resolve(text(result.text));
       return inTurn(cwd, async () => {
         const open = await deps.ensureOpen(cwd);
         if (!open.ok) return text(`${result.text} Onlook could not show it: ${open.reason}`);

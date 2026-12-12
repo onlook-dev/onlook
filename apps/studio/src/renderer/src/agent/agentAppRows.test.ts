@@ -61,9 +61,22 @@ describe('what a row says and offers', () => {
     expect(props(app()).busyStatus).toBeUndefined();
   });
 
-  test('before Connect, ChatGPT Codex says Onlook signs it in, as Claude Code does, since its Connect needs nothing from the person', () => {
-    expect(props(app({ id: 'codex' })).status).toBe(t('onboarding.agentApps.idle.signsIn'));
-    expect(props(app({ id: 'codex' })).status).toBe(props(app()).status);
+  test('Connect shows, on hover, the exact command main runs and the files it changes besides, and only while it is the button to press', () => {
+    const connects = { command: 'claude mcp add --scope user --transport http onlook http://127.0.0.1:47820/mcp', files: ['~/.claude/settings.json'] };
+    const hover = props(app({ connects })).action?.hover;
+    expect(hover?.command).toBe(connects.command);
+    expect(hover?.notes.map((note) => note.file)).toEqual(connects.files);
+    expect(props(app({ connects, entry: 'current' }), { signIns: { 'claude-code': 'signed-in' } }).action?.hover).toBeUndefined();
+    expect(props(app({ connects, entry: 'stale' })).action?.hover).toBeUndefined();
+    expect(props(app()).action?.hover).toBeUndefined();
+  });
+
+  test('the hover names what follows the command, from main’s plan: Claude Code is signed in for the person, Codex opens a browser tab', () => {
+    const claude = props(app({ connects: { command: 'claude mcp add', files: ['~/.claude/settings.json'], after: 'signs-in' } })).action?.hover;
+    expect(claude?.after).toBe(t('onboarding.agentApps.does.signsIn', { app: t('onboarding.agentApps.name.claude-code') }));
+    const codex = props(app({ id: 'codex', connects: { command: 'codex mcp add', files: ['~/.codex/config.toml'], after: 'opens-browser' } })).action?.hover;
+    expect(codex?.after).toBe(t('onboarding.agentApps.does.opensBrowser', { app: t('onboarding.agentApps.name.codex') }));
+    expect(props(app({ connects: { command: 'claude mcp add', files: [] } })).action?.hover?.after).toBeUndefined();
   });
 
   test('a row whose Connect is still answering its own sign-in reads as adding Onlook, with no second button', () => {
@@ -75,7 +88,7 @@ describe('what a row says and offers', () => {
   test('a row whose change happens in another app names what opens', () => {
     const claude: AgentAppRow = { id: 'claude-desktop', isInstalled: true, entry: 'none' };
     expect(props(claude, { busy: ['claude-desktop'] }).busyStatus).toBe(t('onboarding.agentApps.busy.opening', { app: 'claude.ai' }));
-    expect(props({ id: 'antigravity', isInstalled: true, entry: 'none' }, { busy: ['antigravity'] }).busyStatus).toBe(t('onboarding.agentApps.busy.adding'));
+    expect(props({ id: 'codex', isInstalled: true, entry: 'none' }, { busy: ['codex'] }).busyStatus).toBe(t('onboarding.agentApps.busy.adding'));
   });
 
   test('a row set up but not signed in gives its own app’s way to sign in, whichever button it offers', () => {
@@ -87,7 +100,6 @@ describe('what a row says and offers', () => {
     expect(line({ id: 'codex' }, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.browser', { app: t('onboarding.agentApps.name.codex') }));
     expect(line({ id: 'codex' }, 'pending')).toBe(t('onboarding.agentApps.status.waiting.browser'));
     expect(line({ id: 'codex' }, 'signed-out', { codex: 'sign-in' })).toBe(t('onboarding.agentApps.status.signInFailed.browser'));
-    expect(line({ id: 'antigravity', canSignIn: false }, 'signed-out')).toBe(t('onboarding.agentApps.status.signedOut.antigravity'));
   });
 
   test('a connected app being removed drops its dot: the line no longer says Connected', () => {
@@ -103,17 +115,23 @@ describe('what a row says and offers', () => {
     expect(isServerMissing([app()], { ...QUIET, localUrl: undefined })).toBe(true);
     expect(isServerMissing([app()], { ...QUIET, localUrl: local })).toBe(false);
     expect(isServerMissing([app()], { ...QUIET, failures: { 'claude-code': 'no-server' }, localUrl: local })).toBe(true);
-    expect(isServerMissing([app({ id: 'antigravity', blocker: 'no-server' })], { ...QUIET, localUrl: local })).toBe(false);
+    expect(isServerMissing([app({ id: 'claude-desktop', blocker: 'no-server' })], { ...QUIET, localUrl: local })).toBe(false);
     expect(isServerMissing([], { ...QUIET, localUrl: undefined })).toBe(false);
   });
 });
 
 describe('which rows a setup surface shows', () => {
-  const all: AgentAppRow[] = (['claude-code', 'codex', 'claude-desktop', 'antigravity'] as const).map((id) => app({ id }));
+  const all: AgentAppRow[] = (['claude-code', 'codex', 'claude-desktop'] as const).map((id) => app({ id }));
 
   test('the apps on this computer alone, until hosted MCP is on', () => {
-    expect(agentAppList(all, QUIET).map((row) => row.id)).toEqual(['codex', 'claude-code']);
-    expect(agentAppList(all, { ...QUIET, isCloudOn: true }).map((row) => row.id)).toEqual(['claude-desktop', 'codex', 'claude-code', 'antigravity']);
+    expect(agentAppList(all, QUIET).map((row) => row.id)).toEqual(['claude-code', 'codex']);
+    expect(agentAppList(all, { ...QUIET, isCloudOn: true }).map((row) => row.id)).toEqual(['claude-code', 'codex', 'claude-desktop']);
+  });
+
+  test('each section takes only its own apps: Claude Code and Codex on this computer, Claude in the cloud', () => {
+    expect(agentAppList(all, { ...QUIET, isCloudOn: true, place: 'local' }).map((row) => row.id)).toEqual(['claude-code', 'codex']);
+    expect(agentAppList(all, { ...QUIET, isCloudOn: true, place: 'cloud' }).map((row) => row.id)).toEqual(['claude-desktop']);
+    expect(agentAppList(all, { ...QUIET, place: 'cloud' })).toEqual([]);
   });
 
   test('Settings lists an approval only when no row set up here accounts for it', () => {
@@ -211,11 +229,10 @@ describe('which rows show', () => {
     const rows = [
       app({ id: 'claude-code', isInstalled: false, blocker: 'not-installed' }),
       app({ id: 'codex', isInstalled: false, blocker: 'not-installed', entry: 'current', canRemove: false }),
-      app({ id: 'antigravity', isInstalled: false, blocker: 'not-installed', entry: 'current' }),
       app({ id: 'claude-desktop' }),
     ];
     const shown = agentAppList(rows, { ...QUIET, isCloudOn: true });
-    expect([...ids(shown)].sort()).toEqual(['antigravity', 'claude-code', 'claude-desktop', 'codex']);
+    expect([...ids(shown)].sort()).toEqual(['claude-code', 'claude-desktop', 'codex']);
     for (const missing of shown.filter((row) => row.id !== 'claude-desktop')) expect(missing).toMatchObject({ isMuted: true, action: {} });
   });
 
@@ -224,17 +241,17 @@ describe('which rows show', () => {
     const open = window.open;
     window.open = ((...args: unknown[]) => { opened.push(args); return null; }) as typeof window.open;
     try {
-      for (const id of ['claude-code', 'codex', 'antigravity'] as const) {
+      for (const id of ['claude-code', 'codex'] as const) {
         const missing = app({ id, isInstalled: false, blocker: 'not-installed' });
         agentAppRowProps(missing, agentAppView(missing, QUIET)).action?.onPress();
       }
     } finally {
       window.open = open;
     }
-    expect(opened.map(([, target]) => target)).toEqual(['_blank', '_blank', '_blank']);
+    expect(opened.map(([, target]) => target)).toEqual(['_blank', '_blank']);
     const urls = opened.map(([url]) => new URL(String(url)));
     expect(urls.every((url) => url.protocol === 'https:')).toBe(true);
-    expect(new Set(urls.map((url) => url.href)).size).toBe(3);
+    expect(new Set(urls.map((url) => url.href)).size).toBe(2);
   });
 });
 

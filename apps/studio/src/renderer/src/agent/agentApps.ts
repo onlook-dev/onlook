@@ -105,15 +105,30 @@ const failedSignInAction = (row: AgentAppRow): AgentAppAction => (row.id === 'cl
 /** The prompt adds the local server, so only a local app's row whose server Onlook couldn't add offers it. */
 const offersPrompt = (row: AgentAppRow): boolean => isLocalApp(row.id) && row.entry !== 'stale';
 
-/** Claude Code and Codex reach Onlook's local server; Claude chat and Antigravity need its hosted one. */
+/** Claude Code and Codex reach Onlook's local server; Claude chat, and an Antigravity set up before, its hosted one. */
 export const isLocalApp = (id: AgentAppId): boolean => id === 'claude-code' || id === 'codex';
 
+export type AgentAppPlace = 'local' | 'cloud';
+
+export const placeOf = (id: AgentAppId): AgentAppPlace => (isLocalApp(id) ? 'local' : 'cloud');
+
+/** An app Onlook no longer sets up shows only while its entry is there to remove. */
+const isOffered = (row: Pick<AgentAppRow, 'canConnect' | 'entry'>): boolean => row.canConnect !== false || row.entry === 'current' || row.entry === 'stale';
+
 /** The rows a setup surface shows: the hosted server's apps only while hosted MCP is on. */
-export function shownAgentApps<T extends Pick<AgentAppRow, 'id'>>(rows: readonly T[], isCloudOn: boolean): T[] {
-  return rows.filter((row) => isCloudOn || isLocalApp(row.id));
+export function shownAgentApps<T extends Pick<AgentAppRow, 'id' | 'canConnect' | 'entry'>>(rows: readonly T[], isCloudOn: boolean): T[] {
+  return rows.filter((row) => (isCloudOn || isLocalApp(row.id)) && isOffered(row));
 }
 
-export function agentAppView(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> & Partial<Pick<AgentAppsState, 'connecting' | 'claudeChatGrant' | 'isClaudeChatRevokeFailed' | 'copied'>>): AgentAppView {
+/** A row Onlook can't connect offers Remove alone, reading connected while it is and leftover otherwise. */
+export function agentAppView(row: AgentAppRow, state: Parameters<typeof viewOf>[1]): AgentAppView {
+  const view = viewOf(row, state);
+  if (row.canConnect !== false) return view;
+  const isConnected = view.status === 'connected' || view.status === 'working';
+  return { id: view.id, isBusy: view.isBusy, status: isConnected ? view.status : 'leftover', ...(isConnected && view.tone !== undefined ? { tone: view.tone } : {}), action: 'remove' };
+}
+
+function viewOf(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures' | 'signIns' | 'reached' | 'arrived'> & Partial<Pick<AgentAppsState, 'connecting' | 'claudeChatGrant' | 'isClaudeChatRevokeFailed' | 'copied'>>): AgentAppView {
   const base = { id: row.id, isBusy: state.busy.includes(row.id), ...(state.copied === row.id ? { isCopied: true as const } : {}) };
   const failure = state.failures[row.id];
   const signedIn = isSignedIn(row, state);

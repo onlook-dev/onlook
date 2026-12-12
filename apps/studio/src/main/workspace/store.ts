@@ -103,6 +103,7 @@ interface RegistryState {
   workspaces: Record<string, ProjectRecord>;
   archivedRepos: Record<string, string>;
   workspaceNames: Record<string, string>;
+  explicitWorkspaceNames?: Record<string, true>;
   workspaceOrder: string[];
   /** Optional so the file version did not move (ONL-2182). */
   appChoices?: Record<string, string>;
@@ -350,9 +351,11 @@ export function forgetProject(workspacePath: string): void {
     }
     const archivedRepos = { ...state.archivedRepos };
     const workspaceNames = { ...state.workspaceNames };
+    const explicitWorkspaceNames = { ...state.explicitWorkspaceNames };
     const appChoices = { ...state.appChoices };
     delete archivedRepos[repoIdentity];
     delete workspaceNames[repoIdentity];
+    delete explicitWorkspaceNames[repoIdentity];
     // The app chosen for a group that no longer exists would pre-fill the question on a re-import of the same repository (ONL-2523).
     delete appChoices[repoIdentity];
     return {
@@ -360,6 +363,7 @@ export function forgetProject(workspacePath: string): void {
       workspaces,
       archivedRepos,
       workspaceNames,
+      explicitWorkspaceNames,
       appChoices,
       workspaceOrder: state.workspaceOrder.filter((id) => id !== repoIdentity),
     };
@@ -508,6 +512,8 @@ export function listWorkspaces(): WorkspaceSummary[] {
   }
 
   const summaries: (WorkspaceSummary & { addedAt: string })[] = [];
+  const defaultDrafts: { record: ProjectRecord; summary: WorkspaceSummary; named: boolean }[] = [];
+  const occupied = new Set<string>();
   for (const [repoIdentity, records] of byRepo) {
     const newestFirst = byRecency(records);
     const newest = newestFirst[0];
@@ -515,20 +521,45 @@ export function listWorkspaces(): WorkspaceSummary[] {
     // The founding project answers, so opening or archiving a sibling cannot move where the next one is cut from (ONL-2480).
     // The oldest whose source is still reachable, because nothing ever removes a record and a gone folder would answer forever.
     const ordered = [...records].sort(byFounding);
+    const first = ordered[0] ?? newest;
     const founding = ordered.find((record) => cachedExists(sourceFor(record))) ?? newest;
     // From the folder, not `sourceRepoName`, which can predate the local-origin repair.
-    const name =
-      state.workspaceNames[repoIdentity] ??
+    const savedName = state.workspaceNames[repoIdentity];
+    const draftDefault = (first.origin === 'blank' || first.heldOrigin === 'blank') &&
+      savedName === first.sourceRepoName && state.explicitWorkspaceNames?.[repoIdentity] !== true;
+    const projectName = draftDefault && records.length === 1 && newest.origin === 'blank' ? newest.displayName : undefined;
+    const name = projectName ?? savedName ??
       (newest.sourceRepoRoot ? basename(newest.sourceRepoRoot) : newest.sourceRepoName);
-    summaries.push({
+    const summary = {
       repoIdentity,
       name,
       sourcePath: sourceFor(founding),
       lastOpenedAt: newest.lastOpenedAt,
       archived: state.archivedRepos[repoIdentity] !== undefined,
-      addedAt: ordered[0]?.createdAt ?? newest.createdAt,
+      addedAt: first.createdAt,
       projects: newestFirst.map((r) => toProjectSummary(r, name)),
-    });
+    };
+    summaries.push(summary);
+    if (draftDefault) defaultDrafts.push({ record: first, summary, named: projectName !== undefined });
+    else occupied.add(name);
+  }
+
+  const nextOrdinal = new Map<string, number>();
+  defaultDrafts.sort((left, right) => Number(right.named) - Number(left.named) || byFounding(left.record, right.record));
+  const collisions = defaultDrafts.filter(({ summary }) => {
+    if (occupied.has(summary.name)) return true;
+    occupied.add(summary.name);
+    return false;
+  });
+  for (const { summary } of collisions) {
+    const base = summary.name;
+    let ordinal = nextOrdinal.get(base) ?? 2;
+    while (occupied.has(summary.name)) {
+      summary.name = `${base} ${String(ordinal)}`;
+      ordinal += 1;
+    }
+    nextOrdinal.set(base, ordinal);
+    occupied.add(summary.name);
   }
 
   // Added order under the user's drag order, not recency.
@@ -615,6 +646,7 @@ export function renameWorkspace(repoIdentity: string, name: string): void {
   domain.update((state) => ({
     ...state,
     workspaceNames: { ...state.workspaceNames, [repoIdentity]: trimmed },
+    explicitWorkspaceNames: { ...state.explicitWorkspaceNames, [repoIdentity]: true },
   }));
 }
 

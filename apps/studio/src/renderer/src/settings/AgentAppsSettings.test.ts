@@ -36,7 +36,7 @@ test('an app in the list is not repeated below as a bare sign-in: its grant eith
   const grant = { clientId: 'codex-elsewhere', kind: 'codex', name: 'Codex', lastUsedAt: 0 } as const;
   useAgentAppsStore.setState({ rows: [{ id: 'codex', isInstalled: false, entry: 'none' }] });
   useAgentAccessStore.setState({ phase: 'ready', grants: [grant], loadedAt: 2 * 60 * 60_000, revoking: null, revokeFailed: null });
-  const hook = await mountHook(() => ({ list: useAgentAppRows(), below: useOtherAgentRows() }), undefined);
+  const hook = await mountHook(() => ({ list: useAgentAppRows('local'), below: useOtherAgentRows() }), undefined);
   try {
     const listed = new Set(hook.current.list.map((row) => row.name));
     expect(listed.size).toBe(1);

@@ -1,6 +1,32 @@
 import type { StarterChildLike, StarterFork } from './runner.js';
 import { EventEmitter } from 'node:events';
-import { signalGroup, startChild } from '../env/child.js';
+import { runChildOutput, signalGroup, startChild } from '../env/child.js';
+import { starterPortCandidates } from './port.js';
+
+const CHECK_PORTS = `import { createServer } from 'node:net';
+const occupied = [];
+for (const port of process.argv.slice(1).map(Number)) {
+  const bound = await new Promise((resolve) => {
+    const server = createServer((socket) => socket.destroy());
+    server.once('error', () => resolve(false));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+  });
+  if (!bound) occupied.push(port);
+}
+process.stdout.write(JSON.stringify(occupied));`;
+
+export async function occupiedWslStarterPorts(cwd: string, preferred: number | undefined, signal: AbortSignal, run = runChildOutput): Promise<ReadonlySet<number>> {
+  const candidates = new Set(starterPortCandidates(preferred));
+  const { stdout } = await run('node', ['--input-type=module', '-e', CHECK_PORTS, '--', ...Array.from(candidates, String)], {
+    cwd, signal, timeout: 3_000, killSignal: 'SIGKILL', maxBuffer: 64 * 1024,
+    env: { SystemRoot: process.env['SystemRoot'] },
+  });
+  const occupied: unknown = JSON.parse(stdout);
+  if (!Array.isArray(occupied) || occupied.some((port: unknown) => typeof port !== 'number' || !candidates.has(port))) {
+    throw new Error('Invalid starter port check response');
+  }
+  return new Set<number>(occupied);
+}
 
 const BOOTSTRAP = `import { createInterface } from 'node:readline';
 import { EventEmitter } from 'node:events';

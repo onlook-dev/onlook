@@ -9,9 +9,17 @@ import { SettingsDialogView } from '../../settings/SettingsDialog.js';
 import { useSettingsDialogStore } from '../../settings/settingsDialogStore.js';
 import { noop, type Gallery } from './Showroom.js';
 
-type Scene = 'arrive' | 'later' | 'settings' | 'sign-in' | 'sign-in-settings';
+type Scene = 'arrive' | 'arrive-local' | 'later' | 'settings' | 'settings-local' | 'sign-in' | 'sign-in-settings';
 
 const HOSTED_URL = 'https://mcp.example.com/mcp';
+const LOCAL_URL = 'http://127.0.0.1:47820/mcp';
+const CLAUDE_CODE_CONNECTS = { command: `claude mcp add --scope user --transport http onlook ${LOCAL_URL}`, files: ['~/.claude/settings.json'], after: 'signs-in' as const };
+const CODEX_CONNECTS = { command: `codex mcp add onlook --url ${LOCAL_URL}`, files: ['~/.codex/config.toml'], after: 'opens-browser' as const };
+const ARRIVE: AgentAppRow[] = [
+  { id: 'claude-code', isInstalled: true, entry: 'none', connects: CLAUDE_CODE_CONNECTS },
+  { id: 'codex', isInstalled: true, entry: 'none', connects: CODEX_CONNECTS },
+  { id: 'claude-desktop', isInstalled: true, entry: 'none' },
+];
 
 const NOW = Date.now();
 
@@ -22,24 +30,17 @@ interface SceneFacts {
   /** Set once the surface's own refresh has read the rows, since opening it clears failures. */
   failures?: Partial<Record<AgentAppId, AgentAppFailure>>;
   copied?: AgentAppId;
+  isCloudOff?: true;
 }
 
 const SCENES: Record<Scene, SceneFacts> = {
-  arrive: {
-    rows: [
-      { id: 'claude-code', isInstalled: true, entry: 'none' },
-      { id: 'codex', isInstalled: true, entry: 'none' },
-      { id: 'claude-desktop', isInstalled: true, entry: 'none' },
-      { id: 'antigravity', isInstalled: true, entry: 'none' },
-    ],
-    signIns: {},
-  },
+  arrive: { rows: ARRIVE, signIns: {} },
+  'arrive-local': { rows: ARRIVE, signIns: {}, isCloudOff: true },
   later: {
     rows: [
       { id: 'claude-code', isInstalled: true, entry: 'current' },
       { id: 'codex', isInstalled: true, entry: 'stale' },
       { id: 'claude-desktop', isInstalled: true, entry: 'current' },
-      { id: 'antigravity', isInstalled: false, entry: 'none', blocker: 'not-installed' },
     ],
     signIns: { 'claude-code': 'pending', 'claude-desktop': 'signed-in' },
   },
@@ -48,23 +49,23 @@ const SCENES: Record<Scene, SceneFacts> = {
       { id: 'claude-code', isInstalled: true, entry: 'current' },
       { id: 'codex', isInstalled: false, entry: 'none', blocker: 'not-installed' },
       { id: 'claude-desktop', isInstalled: true, entry: 'current' },
-      { id: 'antigravity', isInstalled: false, entry: 'current', blocker: 'not-installed' },
+      { id: 'antigravity', isInstalled: true, entry: 'current', canConnect: false },
     ],
-    signIns: { 'claude-code': 'signed-in', 'claude-desktop': 'signed-in' },
+    signIns: { 'claude-code': 'signed-in', 'claude-desktop': 'signed-in', antigravity: 'signed-out' },
     grants: [
       { clientId: 'claude-ai', kind: 'claude-ai', name: 'Claude', lastUsedAt: NOW - 3_600_000 },
       { clientId: 'claude-code', kind: 'claude-code', name: 'Claude Code', lastUsedAt: NOW - 600_000 },
       { clientId: 'codex-elsewhere', kind: 'codex', name: 'Codex', lastUsedAt: NOW - 2 * 3_600_000 - 60_000 },
     ],
   },
+  'settings-local': { rows: ARRIVE, signIns: {}, isCloudOff: true },
   'sign-in': {
     rows: [
       { id: 'claude-code', isInstalled: true, entry: 'current' },
       { id: 'codex', isInstalled: true, entry: 'current' },
       { id: 'claude-desktop', isInstalled: true, entry: 'current' },
-      { id: 'antigravity', isInstalled: true, entry: 'current', canSignIn: false },
     ],
-    signIns: { 'claude-code': 'signed-out', codex: 'signed-out', 'claude-desktop': 'signed-in', antigravity: 'signed-out' },
+    signIns: { 'claude-code': 'signed-out', codex: 'signed-out', 'claude-desktop': 'signed-in' },
     failures: { codex: 'sign-in' },
   },
   'sign-in-settings': {
@@ -72,20 +73,19 @@ const SCENES: Record<Scene, SceneFacts> = {
       { id: 'claude-code', isInstalled: true, entry: 'current' },
       { id: 'codex', isInstalled: true, entry: 'current' },
       { id: 'claude-desktop', isInstalled: true, entry: 'current' },
-      { id: 'antigravity', isInstalled: true, entry: 'none' },
     ],
     signIns: { 'claude-code': 'signed-out', codex: 'pending', 'claude-desktop': 'signed-in' },
-    failures: { 'claude-code': 'sign-in', antigravity: 'cli-failed' },
-    copied: 'antigravity',
+    failures: { 'claude-code': 'sign-in', codex: 'cli-failed' },
+    copied: 'codex',
   },
 };
 
 /** The lab's bridge answers for this scene, so the surface's own refresh reads it back instead of the lab's defaults. */
 function answerFor(scene: Scene): void {
-  const { rows, signIns, grants = [] } = SCENES[scene];
-  seedFlags({ outsideAgentSetup: true, cloudMcp: true });
+  const { rows, signIns, grants = [], isCloudOff } = SCENES[scene];
+  seedFlags({ outsideAgentSetup: true, cloudMcp: isCloudOff !== true });
   Object.assign(studio(), {
-    agentAppsList: async () => ({ rows, connectionFile: 'mcp.json', hostedUrl: HOSTED_URL, localUrl: 'http://127.0.0.1:47820/mcp' }),
+    agentAppsList: async () => ({ rows, connectionFile: 'mcp.json', hostedUrl: HOSTED_URL, localUrl: LOCAL_URL }),
     agentSignInsList: async () => (IN_SETTINGS.includes(scene) ? [{ clientId: 'local-example', name: 'Zed', isSelfNamed: true, approvedAt: 0 }] : []),
     agentAppsCheck: async (id: AgentAppId) => signIns[id] ?? 'unknown',
     agentAccessList: async () => ({ status: 'ok' as const, grants }),
@@ -102,7 +102,7 @@ function useSceneStore(scene: Scene): void {
   }, [isPrimed, scene]);
 }
 
-const IN_SETTINGS: readonly Scene[] = ['settings', 'sign-in-settings'];
+const IN_SETTINGS: readonly Scene[] = ['settings', 'settings-local', 'sign-in-settings'];
 
 function AgentAppsStill({ scene, isIsolated }: { scene: Scene; isIsolated: boolean }): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null);
@@ -135,7 +135,7 @@ export const AGENT_APPS_GALLERY: Gallery = {
   categories: [{
     id: 'agent-apps',
     title: 'Connecting agent apps, in onboarding and Settings',
-    stories: (['arrive', 'later', 'settings', 'sign-in', 'sign-in-settings'] as const).map((scene) => ({
+    stories: (['arrive', 'arrive-local', 'later', 'settings', 'settings-local', 'sign-in', 'sign-in-settings'] as const).map((scene) => ({
       id: `agent-apps-${scene}`,
       title: scene,
       wide: true,

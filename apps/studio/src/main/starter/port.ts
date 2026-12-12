@@ -53,20 +53,22 @@ export async function pickStarterPort(
   preferred?: number,
   isFree: (port: number) => Promise<boolean> = isPortFree,
 ): Promise<number> {
-  if (
-    preferred !== undefined &&
-    Number.isInteger(preferred) &&
-    preferred > 0 &&
-    !isFrameworkDefaultPort(preferred) &&
-    (await isFree(preferred))
-  ) {
-    return preferred;
-  }
-  for (let port = STARTER_PORT_RANGE.first; port <= STARTER_PORT_RANGE.last; port += 1) {
-    if (isFrameworkDefaultPort(port)) continue;
+  for (const port of starterPortCandidates(preferred)) {
     if (await isFree(port)) return port;
   }
   throw new StarterFailure('no_free_port',
     `no free port between ${STARTER_PORT_RANGE.first} and ${STARTER_PORT_RANGE.last}`,
   );
+}
+
+export function* starterPortCandidates(preferred?: number): Generator<number> {
+  if (
+    preferred !== undefined &&
+    Number.isInteger(preferred) &&
+    preferred > 0 &&
+    !isFrameworkDefaultPort(preferred)
+  ) yield preferred;
+  for (let port = STARTER_PORT_RANGE.first; port <= STARTER_PORT_RANGE.last; port += 1) {
+    if (!isFrameworkDefaultPort(port)) yield port;
+  }
 }

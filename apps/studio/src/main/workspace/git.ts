@@ -3,6 +3,7 @@ import { join, resolve } from 'node:path';
 import { pathSpellings } from '../lib/canonical-path.js';
 import type { CliResult } from '../env/cli.js';
 import { runGit, USER_GIT_CONFIG, worktreeGitConfig } from '../env/git.js';
+import { isWindows } from '../env/platform.js';
 import { t } from '@studio/i18n';
 import { wslHostPath, wslProject } from '../env/wsl.js';
 import { projectHasNoHistory } from './store.js';
@@ -10,6 +11,7 @@ import type { CommitReadFailure } from '../telemetry/events.js';
 import { createPrivateIndex } from './private-index.js';
 
 const GIT_TIMEOUT_MS = 20_000;
+const WINDOWS_SOURCE_SETUP_TIMEOUT_MS = 60_000;
 
 export const WORKTREE_TIMEOUT_MS = 120_000;
 
@@ -67,18 +69,24 @@ export async function materializeDiskSnapshot(destination: string, snapshot: Dis
 export async function git(
   cwd: string,
   args: string[],
-  options: { timeoutMs?: number; env?: Record<string, string> } = {},
+  options: { timeoutMs?: number; env?: Record<string, string>; sourceSetup?: true; signal?: AbortSignal } = {},
 ): Promise<GitResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
   if (projectHasNoHistory(cwd)) {
     return { ok: false, out: '', err: 'This project has no Git history yet.', timedOut: false, missing: true, exitCode: null };
   }
   const safety = worktreeGitConfig(cwd);
-  const env = { GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', ...(wslProject(cwd) === undefined ? {} : { LC_ALL: 'C' }), ...options.env };
+  const wsl = wslProject(cwd);
+  const defaultTimeoutMs = options.sourceSetup && isWindows() && wsl === undefined ? WINDOWS_SOURCE_SETUP_TIMEOUT_MS : GIT_TIMEOUT_MS;
+  const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;
+  const env = { GIT_PAGER: 'cat', GIT_TERMINAL_PROMPT: '0', ...(wsl === undefined ? {} : { LC_ALL: 'C' }), ...options.env };
   const filters = await runGit(cwd, ['config', '--null', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$'], {
     config: safety,
-    // A caller may only tighten this read: a worktree's own 120s is for the work, not for reading config (ONL-3111).
-    timeoutMs: Math.min(options.timeoutMs ?? GIT_TIMEOUT_MS, GIT_TIMEOUT_MS), env,
+    // The read has its own ceiling: a worktree or large add can take longer than reading config.
+    timeoutMs: Math.min(timeoutMs, defaultTimeoutMs), env, signal,
   });
+  signal?.throwIfAborted();
   if (!filters.ok && filters.exitCode !== 1) return filters;
   const drivers = new Set(filters.out.split('\0').map((entry) => entry.split('\n')[0]?.replace(/\.(clean|smudge|process|required)$/, '')).filter((key): key is string => !!key));
   for (const driver of drivers) {
@@ -98,11 +106,15 @@ export async function git(
     }
   }
   const command = args[0] === 'fetch' ? ['fetch', '--no-auto-maintenance', '--upload-pack=git-upload-pack', ...args.slice(1)] : args;
-  return runGit(cwd, command, {
+  const result = runGit(cwd, command, {
     config: safety,
-    timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
+    timeoutMs, signal,
     env,
     unset: ['GIT_SSH', 'GIT_PROXY_COMMAND', ...(options.env?.['GIT_SSH_COMMAND'] === undefined ? ['GIT_SSH_COMMAND'] : [])],
+  });
+  return signal === undefined ? result : result.then((output) => {
+    signal.throwIfAborted();
+    return output;
   });
 }
 

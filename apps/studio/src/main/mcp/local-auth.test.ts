@@ -191,11 +191,45 @@ describe('what Onlook keeps', () => {
     expect(second.asked).toEqual([]);
   });
 
-  test('a refresh token works once', async () => {
+  test('Claude Code’s used refresh token works once more within ten seconds, for a second copy sharing it, and survives a restart', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'local-auth-'));
+    roots.push(root);
+    const r = await rig({ root });
+    const used = (await signIn(r))['refresh_token']!;
+    const first = await token(r.base, { grant_type: 'refresh_token', refresh_token: used });
+    expect(first.status).toBe(200);
+    r.clock.now += 9_000;
+    await Promise.all(running.splice(0).map((server) => server.close()));
+    const again = await rig({ root, clock: r.clock });
+    const second = await token(again.base, { grant_type: 'refresh_token', refresh_token: used });
+    expect(second.status).toBe(200);
+    expect((await callMcp(again.base, second.body['access_token'])).status).toBe(200);
+    expect((await token(again.base, { grant_type: 'refresh_token', refresh_token: used })).body['error']).toBe('invalid_grant');
+    expect((await token(again.base, { grant_type: 'refresh_token', refresh_token: first.body['refresh_token']! })).status).toBe(200);
+    expect((await token(again.base, { grant_type: 'refresh_token', refresh_token: second.body['refresh_token']! })).status).toBe(200);
+  });
+
+  test('Claude Code’s used refresh token stops after ten seconds', async () => {
     const r = await rig();
-    const tokens = await signIn(r);
-    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']! })).status).toBe(200);
-    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: tokens['refresh_token']! })).body['error']).toBe('invalid_grant');
+    const used = (await signIn(r))['refresh_token']!;
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: used })).status).toBe(200);
+    r.clock.now += 11_000;
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: used })).body['error']).toBe('invalid_grant');
+  });
+
+  test('Claude Code’s used refresh token stops at once when the app is removed', async () => {
+    const r = await rig();
+    const used = (await signIn(r))['refresh_token']!;
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: used })).status).toBe(200);
+    r.auth.revoke(CLAUDE_CODE_CLIENT);
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: used })).body['error']).toBe('invalid_grant');
+  });
+
+  test('any other app’s refresh token works once', async () => {
+    const r = await rig({ listener: () => CODEX_APP });
+    const used = (await signIn(r, CODEX_CLIENT))['refresh_token']!;
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: used })).status).toBe(200);
+    expect((await token(r.base, { grant_type: 'refresh_token', refresh_token: used })).body['error']).toBe('invalid_grant');
   });
 
   test('a file that does not parse starts empty', async () => {

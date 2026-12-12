@@ -3,7 +3,7 @@ import { setLocale, t } from './index.js';
 
 afterEach(() => setLocale(undefined));
 
-const where = { url: 'http://127.0.0.1:47820/mcp', path: '/example/mcp.json' };
+const where = { url: 'http://127.0.0.1:47820/mcp', path: '/example/mcp.json', guide: 'https://docs.onlook.com/setup/agent-apps' };
 
 describe('the copied agent setup prompt', () => {
   it.each([
@@ -13,7 +13,7 @@ describe('the copied agent setup prompt', () => {
   ])('keeps the way in for an app that cannot sign in, and its stop and recovery, in $locale', ({ locale, guard, retry }) => {
     setLocale(locale);
     const prompt = t('onboarding.agentApps.other.localPrompt', where);
-    for (const text of [where.url, where.path, 'Claude Desktop', 'tokenUrl', 'stdio', 'command', 'args', 'null', guard, retry]) {
+    for (const text of [where.url, where.path, where.guide, 'Claude Desktop', 'tokenUrl', 'stdio', 'command', 'args', 'null', guard, retry]) {
       expect(prompt).toContain(text);
     }
   });

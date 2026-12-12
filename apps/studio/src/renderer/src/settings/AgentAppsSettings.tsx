@@ -4,8 +4,8 @@ import { HStack } from '@astryxdesign/core/HStack';
 import { Text } from '@astryxdesign/core/Text';
 import { VStack } from '@astryxdesign/core/VStack';
 import { t } from '@studio/i18n';
-import { AgentAppPromptRow, AgentAppRow, AgentApps, type AgentAppRowProps } from '@studio/onboarding-ui';
-import { quietPromptRow, useAgentAppRows, useAgentSetupSurface, useLocalSignInRows, useOtherAgentRows, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
+import { AgentAppPromptRow, AgentAppRow, AgentApps, AgentAppsLink, AgentAppsTag, type AgentAppRowProps } from '@studio/onboarding-ui';
+import { quietPromptRow, setupGuideLink, useAgentAppRows, useAgentSetupSurface, useLocalSignInRows, useOtherAgentRows, usePromptRowProps, useServerMissing } from '../agent/agentAppRows.js';
 import { loadAgentAccess, useAgentAccessStore } from '../agent/agentAccess.js';
 import { useAgentAppsStore } from '../agent/agentApps.js';
 import { useFlag } from '../flags/store.js';
@@ -68,12 +68,13 @@ function ApprovedHere(): React.JSX.Element | null {
   );
 }
 
-/** Settings' own sections, spaced as the pane spaces its sections; the account's sign-ins only while hosted MCP is on. */
+/** Settings' own sections, spaced as the pane spaces its sections: the apps on this computer, then the cloud connectors and the account's sign-ins while hosted MCP is on. */
 export function AgentAppsSettings(): React.JSX.Element {
   const isFocused = useSettingsDialogStore((state) => state.focus === 'agent-apps');
   const isPrimed = useAgentAppsStore((state) => state.isPrimed);
   useSettingsAgentSetupSurface();
-  const rows = useAgentAppRows();
+  const local = useAgentAppRows('local');
+  const cloud = useAgentAppRows('cloud');
   const prompt = usePromptRowProps();
   const isServerMissing = useServerMissing();
   const isCloudOn = useFlag('cloudMcp');
@@ -86,10 +87,22 @@ export function AgentAppsSettings(): React.JSX.Element {
   return (
     <VStack ref={ref} gap={8} data-testid="settings-section-agent-apps">
       <AgentApps density="settings">
-        <SettingsSection label={t('settings.agentApps.title')} description={t(isServerMissing ? 'settings.agentApps.noServer' : 'settings.agentApps.description')} testId="agent-apps-list">
-          {[...rowsOf(rows), isServerMissing ? <AgentAppRow key="diy" row={quietPromptRow(prompt)} hasDivider={false} /> : <AgentAppPromptRow key="diy" {...prompt} />]}
+        <SettingsSection
+          label={t('onboarding.agentApps.section.local')}
+          {...(isServerMissing ? {} : { labelEnd: <AgentAppsLink link={setupGuideLink()} testId="agent-apps-list-link" /> })}
+          description={t(isServerMissing ? 'settings.agentApps.noServer' : 'settings.agentApps.description')}
+          testId="agent-apps-list"
+        >
+          {[...rowsOf(local), isServerMissing ? <AgentAppRow key="diy" row={quietPromptRow(prompt)} hasDivider={false} /> : <AgentAppPromptRow key="diy" {...prompt} />]}
         </SettingsSection>
       </AgentApps>
+      {cloud.length === 0 ? null : (
+        <AgentApps density="settings">
+          <SettingsSection label={t('onboarding.agentApps.section.cloud')} labelNote={<AgentAppsTag label={t('onboarding.agentApps.experimental')} testId="agent-apps-cloud-tag" />} testId="agent-apps-cloud">
+            {rowsOf(cloud)}
+          </SettingsSection>
+        </AgentApps>
+      )}
       <ApprovedHere />
       {isCloudOn ? <OtherAgents /> : null}
     </VStack>

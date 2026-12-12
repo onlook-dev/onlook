@@ -6,6 +6,7 @@
   "tabs.recovery.otherTabs": "他のタブは引き続き使えます。",
   "tabs.new": "新規プロジェクト",
   "tabs.newAtLimit": "別のプロジェクトを開くには、いずれかのプロジェクトを閉じてください。上限は {max} 個です。",
+  "tabs.newAtLimitTitle": "プロジェクトタブが上限に達しました",
   "tabs.close": "{name} を閉じる",
   "tabs.rename": "タブの名前を変更",
   "tabs.reload": "タブを再読み込み",

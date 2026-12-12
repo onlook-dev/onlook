@@ -23,7 +23,7 @@ describe('provider capabilities in main', () => {
   });
 
   it('a proof switch stands in for the capability its fixture supplies, and for no other', () => {
-    for (const [name, capability] of [['STUDIO_GITHUB_PROOF', 'github'], ['STUDIO_REPORT_PROOF', 'report']] as const) {
+    for (const [name, capability] of [['STUDIO_GITHUB_PROOF', 'github'], ['STUDIO_REPORT_PROOF', 'report'], ['STUDIO_UPDATE_PROOF', 'updates']] as const) {
       process.env[name] = '1';
       try {
         expect(capabilities()).toEqual({ ...NO_CAPABILITIES, [capability]: true });

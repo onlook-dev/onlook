@@ -9,7 +9,6 @@ import { text, type ToolResult } from './blank-projects.js';
 import type { ClientKind, Via } from './clients.js';
 import type { LocalRunToolName } from './offered.js';
 
-/** Claude Desktop's chat has no shell on this Mac, and a saved setup would end Onlook's file tools, its only way to write. */
 export function offersRunTools(kind: ClientKind, via: Via | undefined): boolean {
   return via === 'local' && kind !== 'claude-desktop';
 }

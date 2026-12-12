@@ -87,7 +87,7 @@ export interface ProjectCreateDeps {
   hasSavedSetup?: (cwd: string) => boolean;
   runSavedSetup?: (cwd: string, signal: AbortSignal) => Promise<ProjectSetupResult | null>;
   plan(sourcePath: string, request?: ProjectCreateRequest): Promise<WorkspacePlan>;
-  fabricate(plan: ReadyWorkspacePlan): Promise<WorkspaceCreateResult>;
+  fabricate(plan: ReadyWorkspacePlan, signal?: AbortSignal): Promise<WorkspaceCreateResult>;
   rollback(plan: ReadyWorkspacePlan): Promise<void>;
   register(workspace: WorkspaceCreated): void;
   capture<N extends TelemetryEventName>(event: N, properties: TelemetryProperties<N>, workspacePath?: string): void;
@@ -365,7 +365,7 @@ async function bear(
 
   let created: WorkspaceCreateResult;
   try {
-    created = await deps.fabricate(plan);
+    created = await deps.fabricate(plan, token.signal);
   } catch (err) {
     return fail('copying', String(err), context);
   }
@@ -514,9 +514,9 @@ export class ProjectCreations {
       deps.emit(state);
     };
     // Only a cut that throws leaves residue: one that returns rolled back what it owned, and a lost claim owns another tab's bucket.
-    const fabricate = (plan: ReadyWorkspacePlan): Promise<WorkspaceCreateResult> => {
+    const fabricate: ProjectCreateDeps['fabricate'] = (plan, signal) => {
       creation.plan = plan;
-      return deps.fabricate(plan).then((result) => {
+      return deps.fabricate(plan, signal).then((result) => {
         creation.plan = undefined;
         return result;
       });
@@ -623,7 +623,7 @@ export function appProjectCreateDeps(
   return {
     ...creationDiagnosis(),
     plan: (sourcePath, request) => request?.duplicateSourceName === undefined ? planWorkspace(sourcePath) : planDuplicate(sourcePath),
-    fabricate: (plan) => plan.origin === 'duplicate' ? fabricateDuplicate(plan) : fabricateFromPlan(plan),
+    fabricate: (plan, signal) => plan.origin === 'duplicate' ? fabricateDuplicate(plan) : fabricateFromPlan(plan, signal),
     rollback: (plan) => plan.origin === 'duplicate' ? rollbackDuplicate(plan) : rollbackFromPlan(plan),
     register: (workspace) => {
       rememberProject(workspace);
