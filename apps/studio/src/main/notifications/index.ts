@@ -15,6 +15,7 @@ import { invitationArrives } from './invitation.js';
 import { projectCount, registeredProject } from '../workspace/store.js';
 import { importedRepository, importLandingPending, takeImportLanding } from '../github-import/announced.js';
 import { isMac } from '../env/platform.js';
+import { flagOn } from '../flags/index.js';
 
 interface NotificationHost {
   locate(cwd: string): { tabId: string; name: string; focused: boolean; activeProject: boolean } | undefined;
@@ -132,6 +133,7 @@ export function observeNotificationEvent(event: StudioEvent): void {
   if (owner === undefined) return;
   const destination = backgroundDestination(owner.focused, owner.activeProject);
   if (destination === undefined) return;
+  if (destination === 'toast' && !flagOn('background-toasts')) return;
   const repository = repositoryOf(event.cwd);
   const notice: TabNotice = { id: `${event.sessionId}:${event.eventId}`, tabId: owner.tabId, name: owner.name, ...(repository === undefined ? {} : { repository }), kind: outcome.kind };
   deliver(notice, destination, () => undefined, outcome.kind === 'finished' || outcome.kind === 'failed');
