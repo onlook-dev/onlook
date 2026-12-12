@@ -30,7 +30,7 @@ import { HARNESSES } from '@studio/onboarding-ui';
 // Commits nothing: project state committed mid-flow flips the window bar to connected under an onboarding screen.
 
 type OnboardingStep = OnboardingProgress['resumeAt'];
-type Step = OnboardingStep;
+type Step = OnboardingStep | 'try-it';
 
 function reportPassed(screen: Exclude<OnboardingScreen, 'import'>): void;
 function reportPassed(screen: 'import', choice: OnboardingImportChoice): void;
@@ -68,7 +68,6 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   useEffect(() => (isAgentSetupOn ? watchAgentAccess() : undefined), [isAgentSetupOn]);
   const hasHarness = useAgentSetupStore((state) => HARNESSES.some((id) => isConnected(state, id)));
   const isCloudOn = useFlag('cloudMcp');
-  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: hasHarness, isCloudOn, ...state }));
   const blocked = useMachineStore(machineBlocked);
   const isCreatingBlank = useBlankCreateStore((state) => state.status.kind === 'creating' || state.status.kind === 'canceling');
   const needsMachine = useMachineStore(machineNeedsAttention);
@@ -76,13 +75,16 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   const [machineShown, setMachineShown] = useState(false);
   const [machineTold, setMachineTold] = useState(false);
   const [savedStep, setStep] = useState<Step>(first);
+  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: savedStep !== 'try-it' && hasHarness, isCloudOn, ...state }));
   const step: Step = savedStep === 'agent-apps' && !isAgentSetupOn ? 'agent' : savedStep;
   // Back can leave the import step while a plan is in flight; the late answer must not create.
   const stepRef = useRef<Step>(first);
   useEffect(() => {
     stepRef.current = step;
   }, [step]);
-  const showMachine = showsChecklist({ enabled: isMachineCheckOn, atFirstProject: step === 'import', blocked, needsAttention: needsMachine, shown: machineShown, told: machineTold });
+  const showMachine = showsChecklist({ enabled: isMachineCheckOn, atFirstProject: step === 'import' || step === 'try-it', blocked, needsAttention: needsMachine, shown: machineShown, told: machineTold });
+  if (step === 'import' && asksAgent && !showMachine) setStep('try-it');
+  else if (step === 'try-it' && !asksAgent) setStep('import');
   // The checklist covers the import step rather than leaving it, so `stepRef` alone no longer says what is on screen.
   const showMachineRef = useRef(showMachine);
   useEffect(() => {
@@ -90,7 +92,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     if (showMachine) setMachineShown(true);
   }, [showMachine]);
   const isBehindSignIn = useContext(BlockedWindowBarContext);
-  const screen: OnboardingScreen = step === 'role' || step === 'found' ? step : showMachine ? 'machine' : step;
+  const screen: OnboardingScreen = showMachine ? 'machine' : step === 'try-it' ? 'import' : step;
   const [walk] = useState(createOnboardingWalk);
   useEffect(() => {
     const shown = walk.shownEvent(screen, isBehindSignIn);
@@ -132,7 +134,7 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
     [onComplete, onOpenExisting],
   );
 
-  const isTryItShown = step === 'import' && !showMachine && asksAgent;
+  const isTryItShown = step === 'try-it' && !showMachine;
   const isAgentAppReady = useRef(false);
   useEffect(() => {
     if (!isTryItShown || isAgentAppReady.current) return;
