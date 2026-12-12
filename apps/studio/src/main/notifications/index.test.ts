@@ -5,9 +5,12 @@ import { makeStateRoot, cleanupTempFixtures, restoreWorkspaceRoot } from '@studi
 import { resetSettingsCache, notificationSettings, saveNotificationSettings } from '../settings/state.js';
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 import { ANNOUNCEMENT_WINDOW_MS, importedProject } from '../github-import/announced.js';
+import { primeFlags, resetFlagsForTesting } from '../flags/index.js';
 import { announceImportLanding, applyNotificationAction, observeNotificationEvent, setNotificationHost } from './index.js';
 
 const savedRoot = process.env['STUDIO_STATE_ROOT'];
+const savedFlags = process.env['STUDIO_FLAGS'];
+const enableBackgroundToasts = (): void => { process.env['STUDIO_FLAGS'] = 'background-toasts'; };
 const MockNotification = Notification as unknown as { instances: { options: Record<string, unknown>; emit(name: string, ...args: unknown[]): boolean }[] };
 let sequence = 0;
 let focused = true;
@@ -21,6 +24,8 @@ const returning = (): void => {
 const ended = (stopReason = 'success'): StudioEvent => ({ type: 'turn.ended', turnId: 'turn', stopReason, cwd: '/private-project', eventId: `e${++sequence}`, sessionId: 'session', seq: sequence, ts: Date.now() });
 
 beforeEach(() => {
+  delete process.env['STUDIO_FLAGS'];
+  resetFlagsForTesting();
   process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'background-notifications' });
   process.env['STUDIO_WORKSPACE_ROOT'] = makeStateRoot({ name: 'background-notifications-registry' });
   resetSettingsCache();
@@ -35,6 +40,9 @@ beforeEach(() => {
 });
 
 afterAll(() => {
+  resetFlagsForTesting();
+  if (savedFlags === undefined) delete process.env['STUDIO_FLAGS'];
+  else process.env['STUDIO_FLAGS'] = savedFlags;
   if (savedRoot === undefined) delete process.env['STUDIO_STATE_ROOT'];
   else process.env['STUDIO_STATE_ROOT'] = savedRoot;
   restoreWorkspaceRoot();
@@ -43,7 +51,25 @@ afterAll(() => {
   cleanupTempFixtures();
 });
 
-test('focused background work produces one Open toast and no native notification', async () => {
+test.each([undefined, 'unknown-flag', '-background-toasts'])('focused background work stays quiet with flags %s', async (flags) => {
+  if (flags !== undefined) process.env['STUDIO_FLAGS'] = flags;
+  saveNotificationSettings({ enabled: true, invitation: 'dismissed', delivery: 'unconfirmed' });
+  const event = ended();
+  observeNotificationEvent(event);
+  observeNotificationEvent(ended('failed'));
+  expect(notices).toEqual([]);
+  expect(MockNotification.instances).toEqual([]);
+  await applyNotificationAction({ kind: 'open', id: `${event.sessionId}:${event.eventId}` });
+  expect(opened).toEqual([]);
+  expect(notificationSettings()).toMatchObject({ enabled: true, delivery: 'unconfirmed' });
+
+  enableBackgroundToasts();
+  observeNotificationEvent(event);
+  expect(notices).toEqual([]);
+});
+
+test('focused background work produces one actionable toast and no native notification when enabled', async () => {
+  primeFlags((key) => key === 'background-toasts' ? true : undefined);
   const event = ended();
   observeNotificationEvent(event);
   observeNotificationEvent(event);
@@ -51,6 +77,26 @@ test('focused background work produces one Open toast and no native notification
   expect(MockNotification.instances).toHaveLength(0);
   await applyNotificationAction({ kind: 'open', id: notices[0]!.id });
   expect(opened).toEqual(['tab-a']);
+});
+
+test.each([
+  ['question', 'Your agent has a question in Project A'],
+  ['approval', 'Your agent needs your OK in Project A'],
+] as const)('a background %s stays quiet in-app but can still notify natively', (kind, body) => {
+  saveNotificationSettings({ enabled: true, invitation: 'dismissed', delivery: 'unconfirmed' });
+  const request = (): StudioEvent => ({
+    ...ended(),
+    type: 'permission.requested', requestId: `request-${sequence}`, toolCallId: 'tool', toolName: 'Edit', options: [],
+    ...(kind === 'question' ? { questions: [{ question: 'Which layout?', header: '', options: [] }] } : {}),
+  });
+  observeNotificationEvent(request());
+  expect(notices).toEqual([]);
+  expect(MockNotification.instances).toEqual([]);
+
+  focused = false;
+  observeNotificationEvent(request());
+  expect(MockNotification.instances).toHaveLength(1);
+  expect(MockNotification.instances[0]?.options).toMatchObject({ body, silent: true });
 });
 
 test('unfocused work creates one silent native notification and click selects its tab', () => {
@@ -70,6 +116,7 @@ test('unfocused work creates one silent native notification and click selects it
 });
 
 test('current-tab work and a user stop produce neither kind of notification', () => {
+  enableBackgroundToasts();
   activeProject = true;
   observeNotificationEvent(ended());
   focused = false;
@@ -124,6 +171,7 @@ test('an import that lands while the window is away says so natively, naming the
 
 /* The landing is the import's, so an agent turn is never spent on it and never speaks in its place. */
 test('a turn in an imported Project keeps its own words beside the landing', () => {
+  enableBackgroundToasts();
   imported();
   announceImportLanding('/private-project');
   observeNotificationEvent(ended());
@@ -166,6 +214,7 @@ test('a Project whose import announcement survives a relaunch is announced by it
 });
 
 test('a sibling Project of the same repository keeps its own toast and its own name', () => {
+  enableBackgroundToasts();
   imported();
   register('/private-sibling', 'brave-otter', 'github.com/onlook-dev/test');
   observeNotificationEvent({ ...ended(), cwd: '/private-sibling' });
@@ -175,6 +224,7 @@ test('a sibling Project of the same repository keeps its own toast and its own n
 });
 
 test('a landing older than the window is let go, and the Project keeps its repository name', () => {
+  enableBackgroundToasts();
   register('/private-project', 'slate-swift', 'github.com/onlook-dev/test');
   importedProject('/private-project', 'onlook-dev/test', Date.now() - ANNOUNCEMENT_WINDOW_MS - 1);
   announceImportLanding('/private-project');
@@ -185,6 +235,7 @@ test('a landing older than the window is let go, and the Project keeps its repos
 });
 
 test('a Project Studio did not import keeps its own name and claims no repository', () => {
+  enableBackgroundToasts();
   returning();
   observeNotificationEvent({ ...ended(), cwd: '/private-project-1' });
   expect(notices[0]?.repository).toBeUndefined();

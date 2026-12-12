@@ -44,6 +44,10 @@ export const FLAGS = {
     removeWhen: 'Sections are available to everyone (ONL-2661)',
     renderer: true,
   },
+  'background-toasts': {
+    default: false,
+    removeWhen: 'Background agent activity has a permanent notification surface (ONL-3640)',
+  },
   /** The notification invite is a tip at the Left Rail foot, never in Project Chat; off draws it in Project Chat after a finished turn. Either way it waits for a returning person (ONL-2995). */
   'invite-tip': {
     default: false,
