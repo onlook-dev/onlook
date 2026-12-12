@@ -209,6 +209,7 @@ function classifyPush(args: string[]): DestructiveClass | undefined {
       a === '--force' ||
       a === '--force-with-lease' ||
       a.startsWith('--force-with-lease=') ||
+      a === '--mirror' ||
       shortFlag(a, 'f') ||
       (a.startsWith('+') && a.length > 1),
   );
@@ -244,7 +245,7 @@ function* invocationsOf(tokens: string[], depth: number, inPlace: boolean, windo
     rest = bare === '' ? rest.slice(1) : [bare, ...rest.slice(1)];
   }
 
-  const program = shellProgramName(inPlace ? (rest[0] as string).replace(/^\\+/u, '') : (rest[0] as string), windows);
+  const program = shellProgramName(windows ? (rest[0] as string) : (rest[0] as string).replace(/^\\+/u, ''), windows);
 
   if (TRANSPARENT.has(program) || (inPlace && IN_PLACE_TRANSPARENT.has(program))) {
     let i = 1;
@@ -566,18 +567,43 @@ function inPlaceFound(subcommand: string, args: string[]): boolean {
   }
 }
 
-/** `-c alias.co=checkout` names the alias in the command itself; one in the person's git config stays out of sight. */
+/** `-c alias.co=checkout` and `-calias.co=checkout` name the alias in the command itself; one in the person's git config stays out of sight. */
 function inlineAliases(args: string[]): Map<string, string> {
   const aliases = new Map<string, string>();
-  for (let i = 0; i < args.length - 1; i++) {
-    if (args[i] !== '-c') continue;
-    const match = /^alias\.([^=]+)=(.*)$/su.exec(args[i + 1] as string);
-    if (match !== null) aliases.set(match[1] as string, match[2] as string);
+  for (let i = 0; i < args.length; i++) {
+    const token = args[i] as string;
+    const spec =
+      token === '-c'
+        ? args[++i]
+        : token.startsWith('-c') && token.length > 2
+          ? token.slice(2)
+          : undefined;
+    if (spec === undefined) continue;
+    const match = /^alias\.([^=]+)=(.*)$/su.exec(spec);
+    if (match !== null) aliases.set((match[1] as string).toLowerCase(), match[2] as string);
   }
   return aliases;
 }
 
-function classifyInvocation({ program, args }: Invocation, inPlace: boolean): DestructiveClass | undefined {
+function* aliasInvocations(
+  alias: string,
+  restArgs: string[],
+  depth: number,
+  inPlace: boolean,
+): Generator<Invocation> {
+  if (depth >= 4) return;
+  if (alias.startsWith('!')) {
+    yield* invocations(alias.slice(1), depth + 1, inPlace);
+    return;
+  }
+  const aliasTokens = tokenize(alias)?.[0] ?? [];
+  if (aliasTokens.length > 0) {
+    yield* invocationsOf(['git', ...aliasTokens, ...restArgs], depth + 1, inPlace);
+  }
+}
+
+function classifyInvocation({ program, args }: Invocation, inPlace: boolean, depth = 0): DestructiveClass | undefined {
+  if (depth > 4) return undefined;
   if (inPlace && program === 'gh') {
     const found = subcommandOf(args, GH_VALUE_OPTIONS);
     return found?.subcommand === 'pr' && subcommandOf(found.args, GH_VALUE_OPTIONS)?.subcommand === 'checkout'
@@ -588,10 +614,13 @@ function classifyInvocation({ program, args }: Invocation, inPlace: boolean): De
   const found = subcommandOf(args, GIT_VALUE_OPTIONS);
   if (found === undefined) return undefined;
 
-  const alias = inPlace ? inlineAliases(args.slice(0, args.length - found.args.length - 1)).get(found.subcommand) : undefined;
+  const alias = inlineAliases(args.slice(0, args.length - found.args.length - 1)).get(found.subcommand.toLowerCase());
   if (alias !== undefined) {
-    const expanded = alias.startsWith('!') ? alias.slice(1) : `git ${alias} ${found.args.join(' ')}`;
-    return classifyDestructiveGit(expanded, 'in-place');
+    for (const expanded of aliasInvocations(alias, found.args, depth, inPlace)) {
+      const matched = classifyInvocation(expanded, inPlace, depth + 1);
+      if (matched !== undefined) return matched;
+    }
+    return undefined;
   }
 
   if (found.subcommand === 'push') return classifyPush(found.args);
@@ -608,8 +637,20 @@ const GH_VALUE_OPTIONS = new Set(['-R', '--repo']);
 
 const GH_EXTERNAL_VERBS = new Set(['create', 'merge']);
 
-function leavesTheMachine({ program, args }: Invocation): boolean {
-  if (program === 'git') return subcommandOf(args, GIT_VALUE_OPTIONS)?.subcommand === 'push';
+function leavesTheMachine({ program, args }: Invocation, depth = 0): boolean {
+  if (depth > 4) return false;
+  if (program === 'git') {
+    const found = subcommandOf(args, GIT_VALUE_OPTIONS);
+    if (found === undefined) return false;
+    const alias = inlineAliases(args.slice(0, args.length - found.args.length - 1)).get(found.subcommand.toLowerCase());
+    if (alias !== undefined) {
+      for (const expanded of aliasInvocations(alias, found.args, depth, false)) {
+        if (leavesTheMachine(expanded, depth + 1)) return true;
+      }
+      return false;
+    }
+    return found.subcommand === 'push';
+  }
   if (program !== 'gh') return false;
   const found = subcommandOf(args, GH_VALUE_OPTIONS);
   if (found?.subcommand !== 'pr') return false;

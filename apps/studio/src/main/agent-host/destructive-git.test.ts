@@ -475,8 +475,36 @@ describe('what else drops work or moves HEAD in a folder shown in place', () => 
   });
 
   test('none of the new spellings change what asks in a worktree Onlook made', () => {
-    for (const command of ['git clean -fdx -enode_modules', 'git pull --rebase', 'git merge --abort', 'git commit -am wip', 'git branch -m new', 'git rm -f a', 'git update-ref -d refs/heads/x', 'gh pr checkout 12', 'exec git checkout main', 'eval "git stash"', 'echo $(git stash)', 'sudo git checkout .', 'sudo -u someone git checkout .', 'timeout -s KILL 30 git checkout .', 'eval "git push --force"', 'echo $(git reset --hard)']) {
+    for (const command of ['git clean -fdx -enode_modules', 'git pull --rebase', 'git merge --abort', 'git commit -am wip', 'git branch -m new', 'git rm -f a', 'git update-ref -d refs/heads/x', 'gh pr checkout 12', 'exec git checkout main', 'eval "git stash"', 'echo $(git stash)', 'sudo git checkout .', 'sudo -u someone git checkout .', 'timeout -s KILL 30 git checkout .', 'eval "git push --force"', 'echo $(git reset --hard)', 'git -c alias.co=checkout co main', 'git -calias.co=checkout co main']) {
       expect({ command, found: classifyDestructiveGit(command) }).toEqual({ command, found: undefined });
     }
+  });
+});
+
+describe('backslash escapes, mirror pushes, and inline git aliases across workspaces', () => {
+  test('backslash-escaped git and gh, and --mirror pushes, are classified in every workspace', () => {
+    for (const placement of [undefined, 'in-place'] as const) {
+      expect(classifyDestructiveGit('\\git push --force', placement)).toBe('force_push');
+      expect(classifyDestructiveGit('\\\\git reset --hard', placement)).toBe('hard_reset');
+      expect(classifyDestructiveGit('\\git branch -D topic', placement)).toBe('branch_delete');
+      expect(classifyDestructiveGit('git push --mirror origin', placement)).toBe('force_push');
+    }
+    expect(externallyVisibleGit('\\git push origin main')).toBe(true);
+    expect(externallyVisibleGit('\\gh pr create --fill')).toBe(true);
+  });
+
+  test('inline -c and attached -c git aliases are expanded for destructive and publishing checks without cycling', () => {
+    for (const placement of [undefined, 'in-place'] as const) {
+      expect(classifyDestructiveGit("git -c alias.fp='push --force' fp", placement)).toBe('force_push');
+      expect(classifyDestructiveGit("git -calias.fp='push --force' fp", placement)).toBe('force_push');
+      expect(classifyDestructiveGit("git -c alias.HR='!git reset --hard' hr", placement)).toBe('hard_reset');
+      expect(classifyDestructiveGit("git -calias.bd='branch -D' bd topic", placement)).toBe('branch_delete');
+    }
+    expect(classifyDestructiveGit('git -calias.co=checkout co main', 'in-place')).toBe('discard_or_switch');
+    expect(classifyDestructiveGit('git -c alias.loop="!git -c alias.loop=\'!git loop\' loop" loop', 'in-place')).toBeUndefined();
+    expect(externallyVisibleGit('git -c alias.p=push p origin main')).toBe(true);
+    expect(externallyVisibleGit('git -calias.p=push p origin main')).toBe(true);
+    expect(externallyVisibleGit('git -c alias.p="!git push origin main" p')).toBe(true);
+    expect(externallyVisibleGit('git -c alias.s=status s')).toBe(false);
   });
 });

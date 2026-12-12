@@ -108,6 +108,10 @@ describe('what an always-allow would grant (ONL-2562)', () => {
       'npm run build && git push',
       'bash -lc "git push origin main"',
       'git branch -D topic',
+      '\\git reset --hard',
+      'git -c alias.p=push p origin main',
+      "git -calias.hr='reset --hard' hr",
+      'git push --mirror origin',
     ]) {
       expect(
         grant([{ ...RULE, rules: [{ toolName: 'Bash', ruleContent: content }] }], undefined, content),
