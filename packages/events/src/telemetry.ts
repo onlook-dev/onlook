@@ -415,7 +415,7 @@ export interface RendererTelemetryEventMap {
 
 export const PREVIEW_RECOVERY_ACTIONS = ['ask-agent', 'restart', 'start', 'try-again', 'back'] as const;
 export type PreviewRecoveryAction = (typeof PREVIEW_RECOVERY_ACTIONS)[number];
-export const CONNECTOR_ACTIONS = ['open-plug', 'open-add-menu', 'open-notice', 'dismiss-notice', 'add-figma', 'add-mobbin'] as const;
+export const CONNECTOR_ACTIONS = ['open-plug', 'open-add-menu', 'open-notice', 'dismiss-notice', 'add-figma', 'add-mobbin', 'turn-on-project', 'turn-off-project'] as const;
 export type ConnectorAction = (typeof CONNECTOR_ACTIONS)[number];
 export const GIT_PILL_NO_ACTION_REASONS = ['passive-state', 'working', 'agent-unavailable'] as const;
 export type GitPillNoActionReason = (typeof GIT_PILL_NO_ACTION_REASONS)[number];

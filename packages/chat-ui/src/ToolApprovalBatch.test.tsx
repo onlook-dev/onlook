@@ -17,10 +17,10 @@ test('approval retains the original patch subject when chat activity uses a diff
 });
 
 describe('batch deletion consent', () => {
-  test('shows every complete path and exactly one Approve and one Deny in the existing card', () => {
+  test.each(['delete_project_file', 'mcp__studio__delete_project_file'])('shows every complete path and exactly one Approve and one Deny for %s', (name) => {
     const paths = Array.from({ length: 50 }, (_, index) => `src/alternatives/section-${index}/a-long-file-name-that-must-not-be-truncated.tsx`);
     const call: ToolCallView = {
-      toolCallId: 'delete-one-batch', name: 'delete_project_file', kind: 'delete', title: 'Delete',
+      toolCallId: 'delete-one-batch', name, kind: 'delete', title: 'Delete',
       status: 'pending', displayStatus: 'awaiting_approval', startedAt: 0,
       permission: {
         requestId: 'request-one-batch', description: 'Delete these files?', deletePaths: paths,
@@ -35,6 +35,7 @@ describe('batch deletion consent', () => {
     expect(html.match(/data-testid="permission-request"/g)).toHaveLength(1);
     expect(html.match(/data-testid="permission-allow"/g)).toHaveLength(1);
     expect(html.match(/data-testid="permission-deny"/g)).toHaveLength(1);
+    expect(html.match(/Delete these files\?/g)).toHaveLength(1);
     expect(html).toContain('overflow-wrap:anywhere');
     expect(html).toContain('overflow:auto');
     expect(html).not.toContain('text-overflow:ellipsis');

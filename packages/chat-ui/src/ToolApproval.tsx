@@ -6,6 +6,7 @@ import { Text } from '@astryxdesign/core/Text';
 import { asksQuestion } from '@studio/events';
 import type { PermissionOption, QuestionAnswers, QuestionAnswerInput, ToolCallView } from '@studio/events';
 import { baseName, classifyToolCalls, type ToolLineContext } from './tool-rows/classify.js';
+import { connectorNameFor } from './tool-rows/lines.js';
 import { ToolRow, type ToolRowProps } from './tool-rows/ToolRow.js';
 import type { ChatStrings } from './strings.js';
 
@@ -44,6 +45,11 @@ export function ApprovalRequest({
 }): ReactNode {
   const permission = call.permission;
   if (!permission) return null;
+  const server = call.name.startsWith('mcp__') ? call.name.split('__')[1] : undefined;
+  const name = server?.startsWith('project-') ? connectorNameFor(server, lines?.connectors) : undefined;
+  const description = server?.startsWith('project-')
+    ? name === undefined ? undefined : permission.description?.replaceAll(server, () => name)
+    : permission.description;
 
   return (
     <VStack
@@ -107,9 +113,9 @@ export function ApprovalRequest({
           {(permission.deletePaths ?? []).map((path) => <li key={path}>{path}</li>)}
         </ul>
       )}
-      {(permission.deletePaths?.length ?? 0) <= 1 && call.name.startsWith('mcp__') && permission.description && (
+      {(permission.deletePaths?.length ?? 0) <= 1 && call.name.startsWith('mcp__') && description && (
         <Text type="body" style={{ textWrap: 'pretty' }}>
-          {permission.description}
+          {description}
         </Text>
       )}
       <PermissionActions call={call} onRespond={onRespond} />

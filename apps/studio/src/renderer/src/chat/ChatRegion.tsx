@@ -17,6 +17,7 @@ import { ConnectorsNotice } from './connectors/ConnectorsNotice.js';
 import { showsConnectorsNotice } from './connectors/model.js';
 import { useProjectsStore } from '../projects/store.js';
 import { useRecentConnectors } from './connectors/useRecentConnectors.js';
+import { useReviewedProjectConnectors } from './connectors/useReviewedProjectConnectors.js';
 import { useConnectorsMenuMaxHeight } from './connectors/useConnectorsMenuMaxHeight.js';
 import { ChatComposerDrawer, type ChatComposerInputHandle } from '@astryxdesign/core/Chat';
 import { useToast } from '@astryxdesign/core/Toast';
@@ -655,6 +656,7 @@ export function ChatRegion(): React.JSX.Element {
 
   const addMenuAnchor = useRef<HTMLButtonElement>(null);
   const recentConnectorIds = useRecentConnectors(`${workspacePath ?? ''}:${harnessId}`, hasConnectors ? session.state.connectors : undefined);
+  const reviewedProjectDefinitions = useReviewedProjectConnectors(workspacePath ?? '', hasConnectors ? session.state.connectors : undefined);
   const [connectorsMenuGeneration, setConnectorsMenuGeneration] = useState(0);
   const restoreConnectorsFocus = useCallback(() => {
     const active = document.activeElement;
@@ -690,10 +692,11 @@ export function ChatRegion(): React.JSX.Element {
       log('chat').warn('connector command could not be sent');
     });
   }, []);
-  const actOnConnector = useCallback((id: string): void => {
+  const actOnConnector = useCallback((id: string, project?: import('@studio/events').ProjectConnectorApproval): void => {
+    if (project !== undefined) studio().telemetryEvent({ event: 'connector_action', properties: { action: project.enabled ? 'turn-on-project' : 'turn-off-project' } });
     const featured = session.state.connectors?.servers.find((server) => server.id === id)?.featured;
     if (featured !== undefined) studio().telemetryEvent({ event: 'connector_action', properties: { action: featured === 'figma' ? 'add-figma' : 'add-mobbin' } });
-    void studio().agentCommand({ type: 'connectors.act', id }).catch(() => { log('chat').warn('connector command could not be sent'); });
+    void studio().agentCommand({ type: 'connectors.act', id, ...(project === undefined ? {} : { project }) }).catch(() => { log('chat').warn('connector command could not be sent'); });
   }, [session.state.connectors]);
 
   const composerSlots = useMemo<ComposerSlots>(
@@ -776,7 +779,7 @@ export function ChatRegion(): React.JSX.Element {
             />
           </DropdownMenu>
           {hasConnectors && connectorsMenu.render(
-            <ConnectorsMenu key={connectorsMenuGeneration} agent={harnessId ?? 'claude'} inventory={session.state.connectors} recentIds={recentConnectorIds} {...(connectorsMenuMaxHeight === undefined ? {} : { maxHeight: connectorsMenuMaxHeight })} onAdd={addConnector} onAct={actOnConnector} onDismiss={dismissConnectors} />,
+            <ConnectorsMenu key={connectorsMenuGeneration} agent={harnessId ?? 'claude'} inventory={session.state.connectors} recentIds={recentConnectorIds} reviewedProjectDefinitions={reviewedProjectDefinitions} {...(connectorsMenuMaxHeight === undefined ? {} : { maxHeight: connectorsMenuMaxHeight })} onAdd={addConnector} onAct={actOnConnector} onDismiss={dismissConnectors} />,
             CONNECTORS_MENU_SEAT,
           )}
         </HStack>
@@ -842,6 +845,7 @@ export function ChatRegion(): React.JSX.Element {
       connectorsMenuMaxHeight,
       connectorsMenuGeneration,
       recentConnectorIds,
+      reviewedProjectDefinitions,
       session.state.connectors,
       openConnectors,
       dismissConnectors,

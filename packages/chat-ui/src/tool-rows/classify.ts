@@ -1,5 +1,5 @@
 /** Verbs come from `name` before `kind` — the register is finer than the reducer's buckets — and the `kind` fallback is what keeps an unnamed MCP tool from rendering as a blank (ONL-1939). */
-import { RENAME_PROJECT_TOOL, type Question, type QuestionAnswers, type ToolCallView } from '@studio/events';
+import { RENAME_PROJECT_TOOL, type AgentConnector, type Question, type QuestionAnswers, type ToolCallView } from '@studio/events';
 import { fill, withoutSlot } from '../fill.js';
 import { deleteFileLineId, isHiddenLine, toolLineFor, type CanvasNameOf, type ToolLineId, type ToolLineStrings } from './lines.js';
 import type { ToolRowDetail, ToolRowStatus } from './types.js';
@@ -8,6 +8,7 @@ import type { ToolRowDetail, ToolRowStatus } from './types.js';
 export interface ToolLineContext {
   strings: ToolLineStrings;
   nameOf: CanvasNameOf;
+  connectors?: readonly AgentConnector[];
 }
 
 export interface ToolVerbPair {
@@ -184,7 +185,7 @@ function classifyCall(call: ToolCallView, lines: ToolLineContext): ToolRowNode |
     };
   }
 
-  const written = toolLineFor(call, lines.nameOf);
+  const written = toolLineFor(call, lines.nameOf, lines.connectors);
   if (written?.kind === 'line') {
     const status = rowStatus(call, written.id);
     return {

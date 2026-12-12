@@ -557,7 +557,7 @@ export type ClientCommand =
   | { type: 'session.switchHarness'; harness: HarnessId; entry: AgentSwitchEntry }
   | { type: 'skills.refresh' }
   | { type: 'connectors.add'; provider: import('./connectors.js').FeaturedConnector }
-  | { type: 'connectors.act'; id: string }
+  | { type: 'connectors.act'; id: string; project?: import('./connectors.js').ProjectConnectorApproval }
   | { type: 'connectors.open'; source: 'plug' | 'add-menu' | 'notice' }
   /** In place, not a restart; carries `ModelChoice.value`. */
   | { type: 'session.setModel'; model: string }

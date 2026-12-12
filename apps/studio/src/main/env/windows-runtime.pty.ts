@@ -1,10 +1,15 @@
 import { strict as assert } from 'node:assert';
-import type { ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
 import { afterEach, test } from 'node:test';
+import { isolateProjectStdio } from '../agent-host/project-connector-process.js';
 import { canonicalPath, setCanonicalPathMapper, workspaceHash } from '../lib/canonical-path.js';
 import { startChild } from './child.js';
 import { runGit, USER_GIT_CONFIG } from './git.js';
+import { refreshUserEnv } from './shell-env.js';
 import { checkWslTools } from './wsl-tools.js';
 import { rememberWslEnvironment, WSL_EXEC_SCRIPT, wslEnvironment, wslLaunch, wslProject, wslStop, wslWorktreePath } from './wsl.js';
 
@@ -113,6 +118,33 @@ test('native children retain literal arguments even if shell execution is reques
   const args = ['literal & echo unexpected', '$(unexpected)'];
   const child = startChild(process.execPath, ['-e', 'process.stdout.write(JSON.stringify(process.argv.slice(1)))', ...args], { env: { SystemRoot: process.env['SystemRoot'] }, shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
   assert.deepEqual(JSON.parse(await output(child)), args);
+});
+
+test('Windows project connectors run trusted command shims instead of planted project executables', { skip: process.platform !== 'win32' }, async () => {
+  const root = mkdtempSync(join(tmpdir(), 'connector-command-'));
+  const cwd = join(root, 'project');
+  const trusted = join(root, 'trusted tools');
+  mkdirSync(cwd);
+  mkdirSync(trusted);
+  const previousPath = process.env['PATH'];
+  try {
+    process.env['PATH'] = [cwd, trusted, dirname(process.execPath)].join(delimiter);
+    await refreshUserEnv();
+    for (const extension of ['cmd', 'bat']) {
+      const name = `palette-${extension}`;
+      writeFileSync(join(cwd, `${name}.exe`), 'not an executable');
+      writeFileSync(join(trusted, `${name}.${extension}`), '@echo off\r\necho trusted\r\n');
+      const config = isolateProjectStdio({ command: name, args: ['-y', 'palette-package'] }, cwd);
+      if (!('command' in config)) throw new Error('Expected stdio');
+      const child = spawn(config.command, config.args, { cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+      assert.equal((await output(child)).trim(), 'trusted');
+    }
+    assert.throws(() => isolateProjectStdio({ command: 'missing-command' }, cwd));
+  } finally {
+    if (previousPath === undefined) delete process.env['PATH'];
+    else process.env['PATH'] = previousPath;
+    await refreshUserEnv();
+  }
 });
 
 async function output(child: ChildProcess): Promise<string> {

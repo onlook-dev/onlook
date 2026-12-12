@@ -1690,6 +1690,67 @@ describe('AgentHost and the Claude machine (ONL-2186)', () => {
     return host;
   }
 
+  test('cold replaces changed project connector configuration before delivering concurrent prompts', async () => {
+    process.env['STUDIO_AGENT_PROBE'] = 'ok';
+    const cwd = registeredWorkspace();
+    const map = new SessionMap();
+    const shutdown = Promise.withResolvers<void>();
+    const closing = Promise.withResolvers<void>();
+    const before = fakeSession(cwd, 'appserver', { onClose: () => { closing.resolve(); return shutdown.promise; } });
+    before.session.needsConnectorRestart = async () => true;
+    map.set(before.session);
+    const host = new RestartHost(false, map);
+    await host.probe();
+    const after = fakeSession(cwd, 'appserver');
+    after.session.needsConnectorRestart = async () => false;
+    host.onStart = () => { map.set(after.session); };
+    const first = host.command({ type: 'prompt', text: 'one' }, cwd);
+    const second = host.command({ type: 'prompt', text: 'two' }, cwd);
+    await closing.promise;
+    expect(host.starts).toEqual([]);
+    expect(before.prompts).toEqual([]);
+    shutdown.resolve();
+    expect(await first).toEqual({ accepted: true });
+    expect(await second).toEqual({ accepted: true });
+    expect(host.starts).toEqual([cwd]);
+    expect([...after.prompts].sort()).toEqual(['one', 'two']);
+  });
+
+  test('a failed connector restart check never costs the queued message', async () => {
+    process.env['STUDIO_AGENT_PROBE'] = 'ok';
+    const cwd = registeredWorkspace();
+    const map = new SessionMap();
+    const current = fakeSession(cwd, 'appserver');
+    current.session.needsConnectorRestart = async () => { throw new Error('connector synchronization failed'); };
+    map.set(current.session);
+    const host = new RestartHost(false, map);
+    await host.probe();
+    expect(await host.command({ type: 'prompt', text: 'keep this message' }, cwd)).toEqual({ accepted: true });
+    expect(current.prompts).toEqual(['keep this message']);
+    expect(host.starts).toEqual([]);
+  });
+
+  test('a superseded connector configuration check cannot mark its replacement stale', async () => {
+    process.env['STUDIO_AGENT_PROBE'] = 'ok';
+    const cwd = registeredWorkspace();
+    const map = new SessionMap();
+    const pending = Promise.withResolvers<boolean>();
+    const checking = Promise.withResolvers<void>();
+    const before = fakeSession(cwd, 'appserver');
+    before.session.needsConnectorRestart = () => { checking.resolve(); return pending.promise; };
+    map.set(before.session);
+    const host = new RestartHost(false, map);
+    await host.probe();
+    const prompt = host.command({ type: 'prompt', text: 'one' }, cwd);
+    await checking.promise;
+    const after = fakeSession(cwd, 'appserver');
+    map.set(after.session);
+    pending.resolve(true);
+    expect(await prompt).toEqual({ accepted: true });
+    expect(host.starts).toEqual([]);
+    expect(after.prompts).toEqual(['one']);
+  });
+
   // The prompt that carries the start intent revives a stale session first, so a setup waiting on
   // that turn must outlive the revival: the agent has not been asked yet (ONL-3343).
   test('a stale session revived under a pending setup leaves the setup waiting', async () => {

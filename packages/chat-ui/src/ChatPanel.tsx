@@ -31,6 +31,7 @@ import {
   isTerminalToolStatus,
   type ProviderNotice,
   type AgentConnection,
+  type AgentConnector,
   type HarnessId,
   type MessageAction,
   type MessageActionRole,
@@ -638,11 +639,11 @@ export function ChatPanel({
   const sentTasks = useMemo(() => placeSentTasks(structure, state.isStreaming), [structure, state.isStreaming]);
   const setupSteps = useMemo(() => placeSetupSteps(structure, state.isStreaming, setupLive, setupCanvas), [structure, state.isStreaming, setupLive, setupCanvas]);
   const transcript = useMemo(() => {
-    const lines = toolLineContext(strings, canvasNameOf);
+    const lines = toolLineContext(strings, canvasNameOf, state.connectors?.servers);
     const drawsNothing = (item: TranscriptItem): boolean =>
       item.kind === 'tools' && !nextTasks.has(item.id) && drawnCalls(item.calls, setupSteps.setupTurnItems.has(item.id), lines).length === 0;
     return prepareTranscriptRows(structure, drawsNothing, state.isStreaming);
-  }, [structure, state.isStreaming, strings, canvasNameOf, nextTasks, setupSteps]);
+  }, [structure, state.isStreaming, state.connectors, strings, canvasNameOf, nextTasks, setupSteps]);
   const turnFooters = useMemo(() => placeTurnFooters(structure, state.isStreaming), [structure, state.isStreaming]);
   const failedTurns = useMemo(() => {
     const facts = new Map<string, FailedTurnFacts>();
@@ -752,6 +753,7 @@ export function ChatPanel({
                 retryIcon={retryIcon}
                 chevronIcon={chevronIcon}
                 resolveImage={resolveImage}
+                {...(state.connectors === undefined ? {} : { connectors: state.connectors.servers })}
                 {...(canvasNameOf ? { canvasNameOf } : {})}
                 {...(toolFrameLinks ? { toolFrameLinks } : {})}
                 {...(onFrameActivate ? { onFrameActivate } : {})}
@@ -1215,6 +1217,7 @@ const TranscriptRow = memo(function TranscriptRow({
   chevronIcon,
   resolveImage,
   canvasNameOf,
+  connectors,
   toolFrameLinks,
   onFrameActivate,
   onFrameHover,
@@ -1257,6 +1260,7 @@ const TranscriptRow = memo(function TranscriptRow({
   resolveImage?: ResolveImage;
   /** Names the frames, pages and artifacts a tool line mentions; stable, or every row re-renders. */
   canvasNameOf?: CanvasNameOf;
+  connectors?: readonly AgentConnector[];
   /** A tool line's frame name takes the person to that frame; stable, or every row re-renders. */
   toolFrameLinks?: ToolFrameLinks;
   /** Take the canvas to a frame a submitted chip names. See
@@ -1568,7 +1572,7 @@ const TranscriptRow = memo(function TranscriptRow({
       );
 
     case 'tools': {
-      const calls = drawnCalls(item.calls, inSetupTurn, toolLineContext(strings, canvasNameOf));
+      const calls = drawnCalls(item.calls, inSetupTurn, toolLineContext(strings, canvasNameOf, connectors));
       if (calls.length === 0 && card === null) return null;
       const isFinished = item.calls.every(call => isTerminalToolStatus(call.status) && (!call.permission || call.permission.stale));
       return (
@@ -1581,6 +1585,7 @@ const TranscriptRow = memo(function TranscriptRow({
               chevronIcon={chevronIcon}
               onRespond={onRespond}
               resolveImage={resolveImage}
+              {...(connectors === undefined ? {} : { connectors })}
               {...(canvasNameOf ? { canvasNameOf } : {})}
               {...(toolFrameLinks ? { frameLinks: toolFrameLinks } : {})}
             />

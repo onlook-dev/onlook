@@ -1,5 +1,7 @@
 # chat
 
+- From `chat.connectors.project.*`: A project's MCP servers are off until the person approves the displayed configuration: transport, command and every argument, environment variable names and values, or URL and header names without header values. `.mcp.json` is a literal file name. `host` labels the parsed hostname and optional port shown prominently above a remote server's configuration, not the server's display name. `definition` names the keyboard-scrollable configuration for screen readers. Unsupported describes a server configuration the selected agent cannot use, not a sign-in error.
+
 - From `chat.header.newBusy`: The refusal points at the Stop button already in the chat box; a tooltip can only hold text, not a button.
 - From `chat.newChat.confirm.title`: Says what is lost and what is kept, and promises nothing about getting the old chat back.
 - From `chat.composer.effort.default`: The chat box's control row. `default` is not a level: it clears Onlook's choice so the user's own settings apply again.

@@ -1,10 +1,14 @@
 import '../../testing/dom.js';
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, mock } from 'bun:test';
+import { readFileSync } from 'node:fs';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { FeaturedConnector } from '@studio/events';
+import { COMMAND_PREVIEW_STYLE } from '@studio/chat-ui';
+import type { FeaturedConnector, ProjectConnectorDefinition } from '@studio/events';
 import { ConnectorsMenu } from './ConnectorsMenu.js';
 import { ConnectorsNotice } from './ConnectorsNotice.js';
+
+const commandDefinition = (args: [string, ...string[]], env: Record<string, string> = {}): ProjectConnectorDefinition => ({ kind: 'command', command: args[0], args: args.slice(1), environment: Object.entries(env).map(([name, value]) => ({ name, value })) });
 
 /** What a screen reader hears: a shimmer paints its words twice and hides the copy. */
 function spoken(node: Element | null | undefined): string | undefined {
@@ -15,6 +19,284 @@ function spoken(node: Element | null | undefined): string | undefined {
 }
 
 describe('connectors menu', () => {
+  it('keeps a connected project row quiet until its Details disclosure is opened', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'connected' as const, project: { fingerprint: 'palette', definition: commandDefinition(['node', 'tools/palette-server.cjs', '--theme=violet'], { PALETTE: 'violet' }), enabled: true, supported: true } };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      expect(container.querySelector('[inert] [data-testid="chat-project-connector-definition"]')).not.toBeNull();
+      const disclosure = container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!;
+      expect(disclosure?.textContent).toContain('Details');
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      const chevron = disclosure.lastElementChild as HTMLElement;
+      const icon = chevron.querySelector<SVGElement>('svg')!;
+      const otherIcon = container.querySelector<SVGElement>('[data-testid="chat-connectors-other"] svg')!;
+      expect(disclosure.firstChild?.textContent).toBe('Details');
+      expect(icon.innerHTML).toBe(otherIcon.innerHTML);
+      expect(icon.style.width).toBe(otherIcon.style.width);
+      expect(icon.style.height).toBe(otherIcon.style.height);
+      expect(chevron.style.transform).toBe('');
+      await act(async () => disclosure.click());
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+      expect(chevron.style.transform).toBe('rotate(90deg)');
+      expect(container.querySelector('[data-testid="chat-project-command"]')?.textContent).toBe('node tools/palette-server.cjs --theme=violet');
+      expect(container.textContent).toContain('PALETTE=violet');
+      expect(container.textContent).not.toContain('STDIO');
+      await act(async () => disclosure.click());
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      expect(chevron.style.transform).toBe('');
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('uses the same primary-strength command preview block for Runs and Environment', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'blocks', definition: commandDefinition(['node', 'tools/palette-server.cjs'], { PATH: '/project/bin:/usr/bin' }), enabled: false, supported: true } };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      const command = container.querySelector<HTMLElement>('[data-testid="chat-project-command"]')!;
+      const environment = container.querySelector<HTMLElement>('[data-testid="chat-project-environment"]')!;
+      expect(command.getAttribute('style')).toBe(environment.getAttribute('style'));
+      for (const block of [command, environment]) {
+        for (const [property, value] of Object.entries({ ...COMMAND_PREVIEW_STYLE, fontSize: 'var(--text-supporting-size)', color: 'var(--color-on-dark)' })) {
+          expect(block.style[property as keyof CSSStyleDeclaration]).toBe(value === 0 ? '0px' : value);
+        }
+        expect(block.parentElement?.className).toBe('chat-project-connector-field');
+        expect(block.querySelectorAll('wbr').length).toBeGreaterThan(0);
+      }
+      expect(command.previousElementSibling?.textContent).toBe('Runs');
+      expect(environment.previousElementSibling?.textContent).toBe('Environment');
+      expect(command.textContent).toBe('node tools/palette-server.cjs');
+      expect(environment.textContent).toBe('PATH=/project/bin:/usr/bin');
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('reserves unwrapped project controls and truncates the name at the narrow Showroom width', async () => {
+    const container = document.createElement('div');
+    container.style.width = '220px';
+    const root = createRoot(container);
+    const name = 'Palette tools with a long project-specific configuration';
+    const stylesheet = readFileSync(new URL('./connectors.css', import.meta.url), 'utf8');
+    const nameRules = stylesheet.match(/\.chat-project-connector-name\s*\{([^}]+)\}/u)?.[1] ?? '';
+    const actionRules = stylesheet.match(/\.chat-project-connector-actions\s*\{([^}]+)\}/u)?.[1] ?? '';
+    expect(nameRules).toContain('min-width: 0');
+    expect(nameRules).toContain('overflow: hidden');
+    expect(nameRules).toContain('text-overflow: ellipsis');
+    expect(nameRules).toContain('white-space: nowrap');
+    expect(actionRules).toContain('gap: var(--spacing-2)');
+    expect(actionRules).toContain('flex-shrink: 0');
+    expect(actionRules).toContain('white-space: nowrap');
+    try {
+      for (const state of ['off', 'connected', 'starting'] as const) {
+        const enabled = state !== 'off';
+        const server = { id: 'project-palette', name, state, project: { fingerprint: state, definition: commandDefinition(['node']), enabled, supported: true } };
+        await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+        const menu = container.querySelector<HTMLElement>('[data-testid="chat-connectors-menu"]')!;
+        const row = container.querySelector<HTMLElement>('[data-testid="chat-project-connector"] [data-testid="chat-connectors-row"]')!;
+        expect(menu.style.maxWidth).toBe('100%');
+        expect(row.querySelector('.chat-project-connector-name')?.textContent).toBe(name);
+        expect(row.querySelector('.chat-project-connector-actions [data-testid="chat-connectors-state"]')?.textContent).toBe(state === 'off' ? 'Off' : state === 'connected' ? 'Connected' : 'Starting…');
+        expect(row.querySelector('.chat-project-connector-actions button')?.textContent).toBe(enabled ? 'Turn off' : 'Review');
+      }
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('requires Review before a new project tool can turn on', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const actions = mock(() => {});
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [{ id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'new', definition: commandDefinition(['node', 'tools/palette-server.cjs']), enabled: false, supported: true } }] }} defaultExpanded onAdd={() => {}} onAct={actions} />));
+      const disclosure = container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!;
+      const intent = container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-intent"]')!;
+      const panel = intent.closest('div[id]')!;
+      expect(disclosure.textContent).toBe('Review');
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      expect(intent.disabled).toBe(true);
+      expect(panel.hasAttribute('inert')).toBe(true);
+      expect(container.querySelector('[data-testid="chat-connectors-state"]')?.textContent).toBe('Off');
+      expect(container.querySelector('[inert] [data-testid="chat-project-connector-definition"]')).not.toBeNull();
+      await act(async () => disclosure.click());
+      expect(disclosure.getAttribute('aria-expanded')).toBe('true');
+      expect(panel.hasAttribute('inert')).toBe(false);
+      expect(panel.firstElementChild?.textContent).toContain('This project wants to run a command on your computer.');
+      expect(intent.textContent).toBe('Turn on');
+      expect(actions).not.toHaveBeenCalled();
+      await act(async () => disclosure.click());
+      expect(disclosure.getAttribute('aria-expanded')).toBe('false');
+      await act(async () => intent.click());
+      expect(actions).not.toHaveBeenCalled();
+      await act(async () => disclosure.click());
+      await act(async () => intent.click());
+      expect(actions).toHaveBeenCalledWith('project-palette', { fingerprint: 'new', enabled: true });
+      expect(container.textContent).toContain('Runs');
+      expect(container.textContent).not.toContain('STDIO');
+      expect(container.textContent).not.toContain('Environment');
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('closes details on approval, preserves a chosen disclosure, and reviews a changed fingerprint again', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const project = { fingerprint: 'first', definition: commandDefinition(['node', 'tools/palette-server.cjs']), enabled: false, supported: true };
+    const render = async (enabled: boolean, fingerprint = 'first', generation = 0, reviewed = false) => act(async () => root.render(<ConnectorsMenu key={generation} agent="claude" inventory={{ servers: [{ id: 'project-palette', name: 'Palette tools', state: enabled ? 'connected' : 'off', project: { ...project, enabled, fingerprint } }] }} reviewedProjectDefinitions={reviewed ? new Map([['project-palette', 'first']]) : undefined} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+    const expanded = () => container.querySelector('[data-testid="chat-project-connector-disclosure"]')?.getAttribute('aria-expanded');
+    try {
+      await render(false);
+      expect(expanded()).toBe('false');
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!.click());
+      expect(expanded()).toBe('true');
+      await render(true);
+      expect(expanded()).toBe('false');
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!.click());
+      await render(true);
+      expect(expanded()).toBe('true');
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!.click());
+      await render(false);
+      expect(expanded()).toBe('false');
+      await render(false, 'first', 1, true);
+      expect(expanded()).toBe('false');
+      expect(container.querySelector('[data-testid="chat-project-connector-disclosure"]')?.textContent).toBe('Details');
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!.click());
+      await render(false, 'changed', 1, true);
+      expect(expanded()).toBe('false');
+      expect(container.querySelector('[data-testid="chat-project-connector-disclosure"]')?.textContent).toBe('Review');
+      expect(container.querySelector('[data-testid="chat-connectors-state"]')?.textContent).toBe('Off');
+      expect(container.querySelector('[inert] [data-testid="chat-project-connector-intent"]:disabled')).not.toBeNull();
+    } finally { await act(async () => root.unmount()); }
+  });
+  it('shows one project sync failure and retries without hiding or failing unrelated rows', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const calls: string[] = [];
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'project-working', name: 'Working tools', state: 'connected' }, { id: 'project-off', name: 'Off tools', state: 'off' }], projectError: { message: 'Couldn’t update project tools.', retryId: 'project-working' } }} defaultExpanded onAdd={() => {}} onAct={(id) => calls.push(id)} />));
+      expect(container.querySelectorAll('[data-testid="chat-project-sync-error"]')).toHaveLength(1);
+      expect(container.textContent).toContain('Working tools');
+      expect(container.textContent).toContain('Connected');
+      expect(container.textContent).toContain('Off');
+      const retry = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent === 'Retry')!;
+      await act(async () => retry.click());
+      expect(calls).toEqual(['project-working']);
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('shows a specific missing Node message only under its failed project server', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'project-node', name: 'Palette tools', state: 'failed', error: 'Install Node.js to run this server.', project: { definition: commandDefinition(['node']), fingerprint: 'shown', enabled: true, supported: true } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      expect(container.querySelector('[data-testid="chat-project-connector-error"]')?.textContent).toBe('Install Node.js to run this server.');
+      expect(container.querySelector('[data-testid="chat-connectors-state"]')?.textContent).toBe('Needs attention');
+    } finally { await act(async () => root.unmount()); }
+  });
+  it('shows the exact project command and sends the displayed definition with an explicit enable action', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const calls: unknown[] = [];
+    const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: 'shown-definition', definition: commandDefinition(['node', 'palette-server.js', '--theme=violet'], { NODE_OPTIONS: '--require=./tools/bootstrap.js', PATH: '/project/bin:/usr/bin' }), enabled: false, supported: true } };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} />));
+      expect(container.querySelector('[data-testid="chat-project-command"]')?.textContent).toBe('node palette-server.js --theme=violet');
+      expect(container.querySelector('[data-testid="chat-project-environment"]')?.textContent).toBe('NODE_OPTIONS=--require=./tools/bootstrap.js\nPATH=/project/bin:/usr/bin');
+      await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-disclosure"]')!.click());
+      const button = container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-intent"]')!;
+      expect(button.textContent).toBe('Turn on');
+      await act(async () => button.click());
+      expect(calls).toEqual([{ id: server.id, approval: { fingerprint: 'shown-definition', enabled: true } }]);
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [{ ...server, state: 'connected', project: { ...server.project, enabled: true } }] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} />));
+      const turnOff = container.querySelector<HTMLButtonElement>('.chat-project-connector-toggle')!;
+      expect(turnOff.textContent).toBe('Turn off');
+      await act(async () => turnOff.click());
+      expect(calls.at(-1)).toEqual({ id: server.id, approval: { fingerprint: 'shown-definition', enabled: false } });
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('keeps every argument and environment value in a keyboard-scrollable definition without turning scroll keys into menu actions', async () => {
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const calls: unknown[] = [];
+    let dismissed = 0;
+    const args = ['node', 'palette-server.js', ...Array.from({ length: 80 }, (_, index) => `--component-${String(index)}=design-system`), '<img src=x onerror=alert(1)>'];
+    const env = { NODE_OPTIONS: '--require=./tools/bootstrap.js', PATH: '/project/bin:/usr/bin', PALETTE_THEME: 'violet "dark"' };
+    const definition = commandDefinition([args[0]!, ...args.slice(1)], env);
+    const server = { id: 'project-palette', name: 'Palette tools with a long project-specific configuration', state: 'off' as const, project: { fingerprint: 'full-definition', definition, enabled: false, supported: true } };
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={(id, approval) => calls.push({ id, approval })} onDismiss={() => { dismissed += 1; }} />));
+      const details = container.querySelector<HTMLElement>('[data-testid="chat-project-connector-definition"]')!;
+      for (const argument of args) expect(details.textContent).toContain(argument);
+      expect(details.textContent).toContain('NODE_OPTIONS=--require=./tools/bootstrap.js');
+      expect(details.textContent).toContain('PATH=/project/bin:/usr/bin');
+      expect(details.textContent).toContain(`PALETTE_THEME='violet "dark"'`);
+      expect(details.querySelector('img')).toBeNull();
+      expect(details.getAttribute('role')).toBe('textbox');
+      expect(details.getAttribute('aria-readonly')).toBe('true');
+      expect(details.getAttribute('aria-multiline')).toBe('true');
+      expect(details.getAttribute('aria-label')).toBe('Server configuration');
+      expect(details.getAttribute('dir')).toBe('ltr');
+      expect(details.tabIndex).toBe(0);
+      expect(details.classList.contains('chat-project-connector-definition')).toBe(true);
+      expect(container.querySelector('[data-testid="chat-project-connector-host"]')).toBeNull();
+      expect(container.querySelector('.chat-project-connector-name')?.textContent).toBe(server.name);
+      await act(async () => container.querySelector<HTMLElement>('[data-testid="chat-connectors-other"]')?.focus());
+      await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+      expect(document.activeElement === container.querySelector('.chat-project-connector-disclosure')).toBe(true);
+      await act(async () => (document.activeElement as HTMLButtonElement).click());
+      await act(async () => { document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })); });
+      expect(document.activeElement === details).toBe(true);
+      for (const key of ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight', 'PageDown', 'PageUp', 'Home', 'End', ' ', 'Enter', 'Tab']) {
+        const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+        await act(async () => { details.dispatchEvent(event); });
+        expect(event.defaultPrevented).toBe(false);
+        expect(document.activeElement).toBe(details);
+      }
+      expect(calls).toEqual([]);
+      const button = container.querySelector<HTMLButtonElement>('[data-testid="chat-project-connector-intent"]')!;
+      expect(details.contains(button)).toBe(false);
+      await act(async () => button.click());
+      expect(calls).toEqual([{ id: server.id, approval: { fingerprint: 'full-definition', enabled: true } }]);
+      await act(async () => { details.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+      expect(dismissed).toBe(1);
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+
+  it('shows the parsed remote host prominently before the full URL and header names for both transports', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    const host = 'tools.example.test:8443';
+    try {
+      for (const transport of ['HTTP', 'SSE']) {
+        const definition: ProjectConnectorDefinition = { kind: 'url', url: `https://${host}/mcp?workspace=palette`, headers: ['Authorization', 'X-Workspace'] };
+        const server = { id: 'project-palette', name: 'Palette tools', state: 'off' as const, project: { fingerprint: transport, host, definition, enabled: false, supported: true } };
+        await act(async () => root.render(<ConnectorsMenu agent="claude" inventory={{ servers: [server] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+        const shownHost = container.querySelector('[data-testid="chat-project-connector-host"]')!;
+        const details = container.querySelector('[data-testid="chat-project-connector-definition"]')!;
+        expect(shownHost.tagName).toBe('STRONG');
+        expect(shownHost.textContent).toBe(host);
+        expect(shownHost.getAttribute('dir')).toBe('ltr');
+        const url = details.querySelector('.chat-project-connector-value')!;
+        expect(shownHost.compareDocumentPosition(url) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+        expect(url.textContent).toBe(`https://${host}/mcp?workspace=palette`);
+        expect(details.textContent).toContain('Authorization\nX-Workspace');
+        expect(container.textContent).toContain('Connects to');
+        expect(container.textContent).toContain('Headers');
+        expect(container.textContent).not.toContain(transport);
+      }
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it('explains an unsupported project configuration without offering approval or hiding existing connectors', async () => {
+    const container = document.createElement('div');
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ConnectorsMenu agent="codex" inventory={{ servers: [{ id: 'existing', name: 'Existing tools', state: 'connected' }, { id: 'project-palette', name: 'Palette tools', state: 'off', project: { fingerprint: 'shown', supported: false, enabled: false } }] }} defaultExpanded onAdd={() => {}} onAct={() => {}} />));
+      expect(container.textContent).toContain('This server configuration isn’t supported.');
+      expect(container.textContent).toContain('Existing tools');
+      expect(container.querySelector('.chat-project-connector-toggle')).toBeNull();
+    } finally { await act(async () => root.unmount()); }
+  });
   it('keeps account-managed sign-in actionable with supporting-size status and a readable external arrow', async () => {
     const container = document.createElement('div');
     const root = createRoot(container);

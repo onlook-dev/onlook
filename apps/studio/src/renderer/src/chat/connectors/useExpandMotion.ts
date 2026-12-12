@@ -20,12 +20,12 @@ export function useExpandMotion(expanded: boolean): { parts: ExpandParts; captur
   const before = useRef<Before | null>(null);
 
   const capture = (): void => {
-    if (!list.current || !label.current || !summary.current || !chevron.current) return;
+    if (!list.current || !chevron.current) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     before.current = {
       height: list.current.getBoundingClientRect().height,
-      color: getComputedStyle(label.current).color,
-      opacity: getComputedStyle(summary.current).opacity,
+      color: label.current ? getComputedStyle(label.current).color : '',
+      opacity: summary.current ? getComputedStyle(summary.current).opacity : '',
       transform: getComputedStyle(chevron.current).transform,
     };
   };
@@ -37,8 +37,13 @@ export function useExpandMotion(expanded: boolean): { parts: ExpandParts; captur
     const name = label.current;
     const words = summary.current;
     const turn = chevron.current;
-    if (!from || !box || !name || !words || !turn) return;
-    for (const element of [box, name, words, turn]) for (const animation of element.getAnimations()) animation.cancel();
+    if (!from || !box || !turn) return;
+    for (const element of [box, name, words, turn]) {
+      for (const animation of element?.getAnimations() ?? []) {
+        void animation.finished.catch(() => {});
+        animation.cancel();
+      }
+    }
     const timing = { duration: EXPAND_MS, easing: getComputedStyle(box).getPropertyValue('--ease-standard').trim() || 'ease' };
     const shown = { overflow: 'hidden', visibility: 'visible' };
     box.animate(
@@ -46,8 +51,8 @@ export function useExpandMotion(expanded: boolean): { parts: ExpandParts; captur
       [{ ...shown, height: `${String(from.height)}px` }, { ...shown, height: `${String(box.getBoundingClientRect().height)}px` }],
       timing,
     );
-    name.animate([{ color: from.color }, { color: getComputedStyle(name).color }], timing);
-    words.animate([{ visibility: 'visible', opacity: from.opacity }, { visibility: 'visible', opacity: expanded ? 0 : 1 }], timing);
+    if (name) name.animate([{ color: from.color }, { color: getComputedStyle(name).color }], timing);
+    words?.animate([{ visibility: 'visible', opacity: from.opacity }, { visibility: 'visible', opacity: expanded ? 0 : 1 }], timing);
     turn.animate([{ transform: from.transform }, { transform: expanded ? 'rotate(90deg)' : 'rotate(0deg)' }], timing);
   }, [expanded]);
 
