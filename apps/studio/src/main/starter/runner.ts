@@ -51,6 +51,7 @@ export interface StarterRunnerDeps {
   fork: StarterFork;
   env: (cwd: string) => Promise<Record<string, string>>;
   pickPort?: (preferred?: number, holder?: object) => Promise<number>;
+  occupiedRuntimePorts?: (cwd: string, preferred: number | undefined, signal: AbortSignal) => Promise<ReadonlySet<number>> | undefined;
   /** The script the child runs, always with the worktree as its cwd; the worktree's own `server.mjs` unless given. */
   modulePath?: (worktree: string) => string;
   /** Served with Studio's static server from outside the folder, so it carries no `server.mjs` of its own. */
@@ -89,12 +90,10 @@ function tail(text: string, lines = 5): string {
 export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
   const activity = deps.activity ?? workActivity;
   const timing: StarterTiming = { ...DEFAULT_STARTER_TIMING, ...deps.timing };
-  const pickPort = deps.pickPort ?? ((preferred?: number, holder: object = {}) =>
-    pickStarterPort(preferred, async (port) => await isPortFree(port) && holdPort(port, holder)));
   const log = deps.log ?? ((line: string) => logger.info(line));
   const modulePathFor = deps.modulePath ?? ((worktree: string) => join(worktree, STARTER_SERVER_FILE));
   const entries = new Map<string, Entry>();
-  const starting = new Map<string, Promise<number>>();
+  const starting = new Map<string, { controller: AbortController; result: Promise<number> }>();
   const exitListeners = new Set<(cwd: string, port: number) => void>();
   let disposed = false;
 
@@ -122,7 +121,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     void entry.exit.finally(() => clearTimeout(escalate));
   };
 
-  async function start(worktree: string, preferred: number | undefined): Promise<number> {
+  async function start(worktree: string, preferred: number | undefined, signal: AbortSignal): Promise<number> {
     if (disposed) throw new Error('starter runner is disposed');
     const key = keyFor(worktree);
     const running = entries.get(key);
@@ -130,7 +129,19 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     if (!existsSync(join(key, STARTER_SERVER_FILE)) && deps.servedFromOutside?.(key) !== true) throw new Error(`no ${STARTER_SERVER_FILE} in ${worktree}`);
 
     const holder = {};
-    const port = await pickPort(preferred, holder);
+    const runtimeCheck = deps.occupiedRuntimePorts?.(key, preferred, signal);
+    const occupied = runtimeCheck === undefined ? undefined : await runtimeCheck.catch(() => {
+      signal.throwIfAborted();
+      logger.warn('starter port check failed, using the host port check');
+      return undefined;
+    });
+    signal.throwIfAborted();
+    const port = await (deps.pickPort?.(preferred, holder) ?? pickStarterPort(preferred, async (candidate) => {
+      signal.throwIfAborted();
+      if (occupied?.has(candidate) || !await isPortFree(candidate)) return false;
+      signal.throwIfAborted();
+      return holdPort(candidate, holder);
+    }));
     holdPort(port, holder);
     const measure = (patch: Partial<PreviewDiagnostics>, reset = false): void => {
       try { deps.diagnostics?.(key, patch, reset); }
@@ -140,7 +151,9 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     let spawnedAt = Date.now();
     let child: StarterChildLike;
     try {
+      signal.throwIfAborted();
       const env = { ...(await deps.env(key)), PORT: String(port), STARTER_PARENT_PID: String(process.pid) };
+      signal.throwIfAborted();
       spawnedAt = Date.now();
       child = deps.fork(modulePathFor(key), {
         cwd: key,
@@ -250,17 +263,24 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     spawn(worktree, preferred) {
       const key = keyFor(worktree);
       const pending = starting.get(key);
-      if (pending !== undefined) return pending;
-      const started = start(worktree, preferred).finally(() => {
-        if (starting.get(key) === started) starting.delete(key);
+      if (pending !== undefined) return pending.result;
+      const controller = new AbortController();
+      const result = start(worktree, preferred, controller.signal).finally(() => {
+        if (starting.get(key)?.controller === controller) starting.delete(key);
       });
-      starting.set(key, started);
-      return started;
+      starting.set(key, { controller, result });
+      return result;
     },
 
     stop(worktree) {
-      const entry = entries.get(keyFor(worktree));
-      if (!entry) return Promise.resolve();
+      const key = keyFor(worktree);
+      const entry = entries.get(key);
+      if (!entry) {
+        const pending = starting.get(key);
+        starting.delete(key);
+        pending?.controller.abort();
+        return Promise.resolve();
+      }
       kill(entry);
       return entry.exit;
     },
@@ -284,6 +304,8 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     dispose() {
       exitListeners.clear();
       disposed = true;
+      for (const { controller } of starting.values()) controller.abort();
+      starting.clear();
       for (const entry of entries.values()) kill(entry);
       entries.clear();
     },
