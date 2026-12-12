@@ -653,15 +653,16 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
         if (intent.press === 'start') return;
       }
       if (intent.press === 'start') {
+        const entry = studioStarterEntry(worktree);
         if (
           starter !== undefined &&
           starter.portFor(worktree) === undefined &&
           isBlankProject(worktree) &&
-          studioStarterEntry(worktree) !== undefined &&
+          entry !== undefined &&
           starter.isPresent(worktree)
         ) {
           // Off the chain: the adapter's ready wait would hold every report behind it.
-          void startStarter(worktree).catch((err: unknown) => {
+          void startStarter(worktree, entry.ports.at(-1)?.port).catch((err: unknown) => {
             logger.error('starter re-spawn failed', { error: err });
           });
           return;
