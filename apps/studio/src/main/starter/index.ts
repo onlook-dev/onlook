@@ -13,7 +13,7 @@ import { log } from '../log/index.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { recordProjectPreviewDiagnostics } from '../workspace/preview-diagnostics.js';
 import { wslProject } from '../env/wsl.js';
-import { forkWslStarter } from './wsl.js';
+import { forkWslStarter, occupiedWslStarterPorts } from './wsl.js';
 import { ensureWslEnvironment } from '../env/wsl-env.js';
 import { servesPlainFolder } from '../workspace/store.js';
 
@@ -47,6 +47,13 @@ export function registerStarter(): StarterHost {
         serviceName: options.serviceName,
       }),
     env: async (cwd) => { await ensureWslEnvironment(cwd); return { ...(await userEnv()), STARTER_WAITING_TEXT: t('frame.waitingForIndex') }; },
+    occupiedRuntimePorts: (cwd, preferred, signal) => {
+      if (wslProject(cwd) === undefined) return undefined;
+      return ensureWslEnvironment(cwd).then(() => {
+        signal.throwIfAborted();
+        return occupiedWslStarterPorts(cwd, preferred, signal);
+      });
+    },
     diagnostics: recordProjectPreviewDiagnostics,
     serverExited: (cwd) => capture('dev_server_exited', { ...resolveWorkspaceTelemetryProperties(cwd) }, cwd),
     servedFromOutside: servesPlainFolder,
