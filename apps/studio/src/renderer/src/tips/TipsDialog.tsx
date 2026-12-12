@@ -40,18 +40,7 @@ const NAV = [
   { view: 'hotkeys', Glyph: GlyphTipsHotkeys },
 ] as const;
 
-function choosePrompt(prompt: TipPrompt, key: StringKey): void {
-  const text = t(key);
-  // The composer lives in the Right Rail; a hidden rail would take the words out of sight.
-  const canvas = useCanvasStore.getState();
-  if (canvas.mode === 'interact') canvas.setMode('design');
-  if (canvas.hiddenRails.right) canvas.toggleRail('right');
-  requestComposerText(text);
-  setTipsDetail(null);
-  closeTips();
-  showTipsToast(text);
-  studio().telemetryEvent({ event: 'tips_prompt_chosen', properties: { ...telemetryProjectFields(), tip_id: prompt.id } });
-}
+type PromptHandoff = { phase: 'idle' } | { phase: 'awaiting-close'; text: string };
 
 export function TipsDialog(): React.JSX.Element {
   const codeEnabled = useSettingsStore((state) => state.experimentalCodePanel);
@@ -61,6 +50,28 @@ export function TipsDialog(): React.JSX.Element {
   const query = useTipsStore((s) => s.query);
   const detail = useTipsStore((s) => s.detail);
   const hasPrompts = !useIsInPlace();
+  const handoff = useRef<PromptHandoff>({ phase: 'idle' });
+
+  useEffect(() => {
+    const pending = handoff.current;
+    handoff.current = { phase: 'idle' };
+    // The child dialog closes and restores focus in its own effect, before this one.
+    if (!isOpen && pending.phase === 'awaiting-close') requestComposerText(pending.text);
+  }, [isOpen]);
+
+  const choosePrompt = (prompt: TipPrompt, key: StringKey): void => {
+    const text = t(key);
+    // The composer lives in the Right Rail; a hidden rail would take the words out of sight.
+    const canvas = useCanvasStore.getState();
+    if (canvas.mode === 'interact') canvas.setMode('design');
+    if (canvas.hiddenRails.right) canvas.toggleRail('right');
+    handoff.current = { phase: 'awaiting-close', text };
+    setTipsDetail(null);
+    closeTips();
+    showTipsToast(text);
+    studio().telemetryEvent({ event: 'tips_prompt_chosen', properties: { ...telemetryProjectFields(), tip_id: prompt.id } });
+  };
+
   return (
     <TipsDialogView
       isOpen={isOpen}
