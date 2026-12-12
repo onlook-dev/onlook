@@ -7,3 +7,4 @@
 - From `frame.size.mobile`: The device-size presets. Only the names are translated; the sizes themselves are fixed.
 - From `frame.url.openInNewFrame`: In the address field: opens the address in a new frame beside this one instead of changing this frame. Enter keeps its usual meaning.
 - From `frame.name.copy`: The name given to a duplicated frame. The user sees and can edit it.
+- From `frame.recovery.sendFailedShort`: The request from “Ask the agent” did not send. Keep this short enough for a narrow Frame.
