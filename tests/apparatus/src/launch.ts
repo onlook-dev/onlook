@@ -156,6 +156,13 @@ export function prepareLaunch(options: LaunchPlanOptions): LaunchPlan {
     Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] != null),
   );
   const processEnv = { ...inherited, ...env };
+  // A coding agent that is itself Electron sets this. The launched Electron would then parse
+  // Playwright's Chromium switches as Node and refuse them ("bad option:
+  // --remote-debugging-port=0"), so the launch never reaches the app. Windows keeps the
+  // spelling it inherited, so match the name, not one casing of it.
+  for (const key of Object.keys(processEnv)) {
+    if (key.toUpperCase() === 'ELECTRON_RUN_AS_NODE') delete processEnv[key];
+  }
   const args = [
     // Without it a P3 display captures saturated sRGB through the display profile.
     '--force-color-profile=srgb',
