@@ -6,6 +6,7 @@
   "tabs.recovery.otherTabs": "其他标签页仍可使用。",
   "tabs.new": "新建项目",
   "tabs.newAtLimit": "最多可同时打开 {max} 个项目。关闭一个项目后才能再打开新的。",
+  "tabs.newAtLimitTitle": "已达到项目标签页上限",
   "tabs.close": "关闭 {name}",
   "tabs.rename": "重命名标签页",
   "tabs.reload": "重新载入标签页",

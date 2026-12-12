@@ -27,7 +27,7 @@ import { mintShortBlankIdentity } from './naming.js';
 import { type BlankCreationFailure, gitFailure, systemErrorCode, thrownFailure } from './creation-failure.js';
 import { createWorkspaceFromPlan } from './index.js';
 import { broadcastWorkspacesChanged } from './workspaces-changed.js';
-import { rememberProject, renameWorkspace } from './store.js';
+import { nameUnnamedWorkspace, rememberProject } from './store.js';
 import { beginCreation, creationRegistered, creationPreview, holdBlankPreview } from '../github-import/telemetry.js';
 import { sendToRenderer, type Sink } from '../tabs/broadcast.js';
 
@@ -226,7 +226,7 @@ export async function createBlankProject(
     creationRegistered(attempt.creation_id, workspace.repoIdentity, workspace.workspacePath);
     creationPreview(workspaceProperties.project_id, 'success', workspace.workspacePath);
     // Or the projects view titles the group `source`.
-    renameWorkspace(claim.repoIdentity, claim.title);
+    nameUnnamedWorkspace(claim.repoIdentity, claim.title);
     clearBlankMarker(claim.bucket);
     deps.capture('project_created', { ...completedAttempt(), ...workspaceProperties });
     deps.announce(workspace);
