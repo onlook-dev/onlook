@@ -810,6 +810,15 @@ describe('the real updater event sequence', () => {
     expect(test.updater.downloads).toEqual(['1.2.3']);
   });
 
+  it('shows disk-full guidance when macOS runs out of space while preparing an update', async () => {
+    const test = fixture();
+    await test.download();
+    const error = Object.assign(new Error('저장 공간이 부족합니다.'), { domain: 'NSCocoaErrorDomain', code: 640 });
+    test.updater.emit('error', error);
+    expect(test.machine.current()).toEqual({ status: 'error', message: 'ENOSPC' });
+    expect(test.reports).toEqual([{ stage: 'install', error }]);
+  });
+
   it('cancels a held restart on a staging error and can retry successfully', async () => {
     const test = fixture();
     await test.download();

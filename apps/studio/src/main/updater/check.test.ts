@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 
 const { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } = await import('../log/index.js');
-const { reportUpdateFailure, updateAuthorizationDenied, updateFailureOwner, updateFailureReason } = await import('./check.js');
+const { reportUpdateFailure, updateAuthorizationDenied, updateDiskFull, updateFailureOwner, updateFailureReason } = await import('./check.js');
 
 const READ_ONLY = 'Cannot update while running on a read-only volume. The application is on a disk image.';
 
@@ -11,6 +11,13 @@ beforeEach(() => recordLinesForTesting());
 afterEach(() => resetLogForTesting());
 
 describe('what an update failure is owned by', () => {
+  it('requires both the Cocoa domain and the out-of-space code', () => {
+    for (const metadata of [{ code: 640 }, { domain: 'OtherErrorDomain', code: 640 }, { domain: 'NSCocoaErrorDomain', code: 513 }]) {
+      const error = Object.assign(new Error('Could not save the update'), metadata);
+      expect(updateDiskFull(error)).toBe(false);
+      expect(updateFailureOwner(error)).toBe('ours');
+    }
+  });
   it('network and read-only failures are environmental, non-network failures stay ours', () => {
     expect(updateFailureOwner(new Error('net::ERR_INTERNET_DISCONNECTED'))).toBe('environment');
     expect(updateFailureOwner(new Error('net::ERR_CERT_DATE_INVALID'))).toBe('environment');
