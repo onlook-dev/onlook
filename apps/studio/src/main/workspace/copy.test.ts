@@ -16,10 +16,13 @@ import {
   restoreWorkspaceRoot,
 } from '@studio/fixtures';
 import { resetCanvasRegistryCache } from '../canvas/registry.js';
+import * as envGit from '../env/git.js';
 import { withGlobalGitConfig } from '../env/hostile-git-config.js';
+import * as platform from '../env/platform.js';
 import { resetServerBookCache } from '../server/book.js';
+import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { STUDIO_SYSTEM_AUTHOR } from '../starter/retire.js';
-import { BLANK_MARKER_FILE, BLANK_SOURCE_DIR, sweepBlankBuckets } from './blank.js';
+import { BLANK_MARKER_FILE, BLANK_SOURCE_DIR, claimBlankBucket, initBlankSource, sweepBlankBuckets } from './blank.js';
 import { createCancelToken } from './cancel.js';
 import {
   completeCopiedRegistration,
@@ -92,6 +95,85 @@ function committed(source: string): string[] {
 }
 
 const SECRET_SHAPED = ['.env', 'credentials.json', 'certs/dev.pem', '.DS_Store', 'dist/bundle.js'];
+
+describe('slow Windows Git during project setup', () => {
+  it.each(['draft', 'folder import'] as const)('sets up a %s despite slow Git startup and indexing', async (origin) => {
+    useOwnWorkspaceRoot('slow-git');
+    const folder = makeDirWithFiles({ name: 'slow-git', files: { 'index.html': 'Hello' } });
+    const plan = await planCopy(folder);
+    const blank = claimBlankBucket();
+    if (!blank.ok) throw new Error(blank.reason);
+    const windows = spyOn(platform, 'isWindows').mockReturnValue(true);
+    const run = spyOn(envGit, 'runGit').mockImplementation(async (cwd, args, options) => {
+      const ok = { ok: true, out: '', err: '', exitCode: 0, timedOut: false, missing: false };
+      const checksFilters = args.includes('--get-regexp');
+      if ((checksFilters || args[0] === 'init' || args[0] === 'add') && options.timeoutMs < 30_000) {
+        return { ...ok, ok: false, exitCode: null, timedOut: true };
+      }
+      if (checksFilters) return { ...ok, ok: false, exitCode: 1 };
+      return { ...ok, out: sh(cwd, [...args]) };
+    });
+    try {
+      const result = origin === 'draft'
+        ? await initBlankSource(blank.claim, STATIC_ADAPTER, undefined, { available: async () => true })
+        : await initCopiedSource(plan);
+      expect(result).toEqual({ ok: true });
+      const root = origin === 'draft' ? blank.claim.bucket.source : plan.sourceRepoRoot;
+      expect(committed(root)).toContain('index.html');
+      expect(run.mock.calls.map(([, args, { timeoutMs }]) => [args.includes('--get-regexp') ? 'probe' : args[0], timeoutMs])).toEqual([
+        ['probe', 60_000], ['init', 60_000],
+        ['probe', 60_000], ['config', 60_000],
+        ['probe', 60_000], ['add', origin === 'draft' ? 60_000 : 120_000],
+        ['probe', 60_000], ['-c', 60_000],
+      ]);
+    } finally {
+      run.mockRestore();
+      windows.mockRestore();
+    }
+  });
+
+  it.each(['draft', 'folder import'] as const)('stops %s setup when canceled Git returns late', async (origin) => {
+    const root = useOwnWorkspaceRoot('cancel-git');
+    const folder = makeDirWithFiles({ name: 'cancel-git', files: { 'index.html': 'Hello' } });
+    const plan = await planCopy(folder);
+    const blank = origin === 'draft' ? claimBlankBucket() : undefined;
+    if (blank?.ok === false) throw new Error(blank.reason);
+    const token = createCancelToken();
+    const started = Promise.withResolvers<AbortSignal | undefined>();
+    const late = Promise.withResolvers<envGit.GitResult>();
+    const run = spyOn(envGit, 'runGit').mockImplementation(async (_cwd, args, { signal }) => {
+      if (origin === 'folder import' && args.includes('--get-regexp')) {
+        return { ok: false, out: '', err: '', timedOut: false, missing: false, exitCode: 1 };
+      }
+      started.resolve(signal);
+      return late.promise;
+    });
+    try {
+      const setup = blank === undefined
+        ? fabricateFromPlan(plan, token.signal)
+        : initBlankSource(blank.claim, STATIC_ADAPTER, undefined, { available: async () => true, signal: token.signal }).catch((error: unknown) => error);
+      expect(await started.promise).toBe(token.signal);
+      token.cancel();
+      expect(token.signal.aborted).toBe(true);
+      late.resolve({ ok: true, out: '', err: '', timedOut: false, missing: false, exitCode: 0 });
+      const result = await setup;
+      expect(run).toHaveBeenCalledTimes(origin === 'draft' ? 1 : 2);
+      if (blank === undefined) {
+        expect(result).toMatchObject({ ok: false });
+        expect(bucketsIn(root)).toEqual([]);
+      } else {
+        expect(result).toBe(token.signal.reason);
+      }
+    } finally {
+      run.mockRestore();
+    }
+    if (blank === undefined) {
+      const retried = await fabricateFromPlan(plan, createCancelToken().signal);
+      expect(retried.ok).toBe(true);
+      expect(committed(plan.sourceRepoRoot)).toContain('index.html');
+    }
+  });
+});
 
 describe('the plan — a folder with no git history', () => {
   it('answers ready with origin copied and the bucket paths, and creates nothing', async () => {

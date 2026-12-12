@@ -117,17 +117,20 @@ export async function initBlankSource(
   claim: BlankClaim,
   adapter: StarterAdapter,
   manager?: ManagerChoice,
-  available: () => Promise<boolean> = () => gitAvailable(),
+  { available = () => gitAvailable(), signal }: { available?: () => Promise<boolean>; signal?: AbortSignal } = {},
 ): Promise<{ ok: true; history?: 'none' } | { ok: false; detail: string; failure: BlankCreationFailure }> {
   const { source } = claim.bucket;
-  if (!await available()) {
+  const hasGit = await available();
+  signal?.throwIfAborted();
+  if (!hasGit) {
     writeScaffold(source, adapter.files(manager));
     mkdirSync(claim.bucket.worktree);
     writeScaffold(claim.bucket.worktree, adapter.files(manager));
     return { ok: true, history: 'none' };
   }
   writeScaffold(source, adapter.files(manager));
-  const initialized = await initializeRepository(source);
+  const run = (cwd: string, args: string[]) => git(cwd, args, { sourceSetup: true, signal });
+  const initialized = await initializeRepository(source, run);
   if (!initialized.ok) return { ok: false, detail: gitFailureDetail('init', initialized), failure: gitFailure('git_init', initialized) };
   const steps = [
     { command: 'config', step: 'git_init', args: ['config', 'core.autocrlf', 'false'] },
@@ -135,7 +138,7 @@ export async function initBlankSource(
     { command: 'commit', step: 'git_commit', args: [...systemAuthorArgs(), 'commit', '--quiet', '-m', BLANK_INIT_COMMIT_MESSAGE] },
   ] as const;
   for (const step of steps) {
-    const result = await git(source, [...step.args]);
+    const result = await run(source, [...step.args]);
     if (!result.ok) return { ok: false, detail: gitFailureDetail(step.command, result), failure: gitFailure(step.step, result) };
   }
   return { ok: true };

@@ -146,7 +146,7 @@ export async function createBlankProject(
   try {
     step = 'scaffold';
     const { adapter, manager } = await (deps.adapter ?? chooseAdapter)();
-    const inited = await initBlankSource(claim, adapter, manager);
+    const inited = await initBlankSource(claim, adapter, manager, { signal: token.signal });
     if (!inited.ok) return await abort(inited.detail, inited.failure);
     if (token.canceled) return await abort();
 
@@ -232,6 +232,7 @@ export async function createBlankProject(
     deps.announce(workspace);
     return { ok: true, workspace };
   } catch (err) {
+    if (token.canceled && err === token.signal.reason) return await abort();
     return await abort(String(err), thrownFailure(step, err));
   } finally {
     releaseBlankPreview?.();

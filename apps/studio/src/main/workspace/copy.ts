@@ -89,7 +89,7 @@ export type CopyInitResult =
   /** `claimed: false` lost to an existing bucket and owns nothing; rolling it back removes another attempt's bucket. */
   | { ok: false; claimed: boolean; detail: string; copyFailure: CopyFailure };
 
-export async function initCopiedSource(plan: ReadyWorkspacePlan): Promise<CopyInitResult> {
+export async function initCopiedSource(plan: ReadyWorkspacePlan, signal?: AbortSignal): Promise<CopyInitResult> {
   let step: CopyFailure['step'] = 'claim';
   let ownsBucket = false;
   try {
@@ -107,11 +107,12 @@ export async function initCopiedSource(plan: ReadyWorkspacePlan): Promise<CopyIn
     step = 'copy_files';
     await copyTree(plan.sourcePath, source);
 
+    const run = (cwd: string, args: string[], timeoutMs?: number) => git(cwd, args, { sourceSetup: true, timeoutMs, signal });
     step = 'git_init';
-    const init = await initializeRepository(source);
+    const init = await initializeRepository(source, run);
     if (!init.ok) return { ok: false, claimed: true, detail: gitFailureDetail('init', init), copyFailure: copyGitFailure(step, init) };
     step = 'git_config';
-    const bytes = await git(source, ['config', 'core.autocrlf', 'false']);
+    const bytes = await run(source, ['config', 'core.autocrlf', 'false']);
     if (!bytes.ok) return { ok: false, claimed: true, detail: gitFailureDetail('config', bytes), copyFailure: copyGitFailure(step, bytes) };
     writeStudioExcludes(source);
     // Excludes ride `add` as pathspecs: `info/exclude` alone loses to a user `.gitignore` that negates them, and a secret is committed.
@@ -121,7 +122,7 @@ export async function initCopiedSource(plan: ReadyWorkspacePlan): Promise<CopyIn
     ];
     for (const operation of steps) {
       step = operation.step;
-      const result = await git(source, operation.args, operation.timeoutMs === undefined ? {} : { timeoutMs: operation.timeoutMs });
+      const result = await run(source, operation.args, operation.timeoutMs);
       if (!result.ok) {
         const detail = result.timedOut
           ? 'Copying the folder into git took too long and was stopped.'
