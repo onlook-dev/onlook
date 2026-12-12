@@ -1047,11 +1047,12 @@ function makeStarter(
       if (port !== undefined && options.hold !== true) machine.listeners.delete(port);
       options.onStop?.();
     },
-    spawn: async (worktree) => {
+    spawn: async (worktree, preferred) => {
       calls.push(`spawn ${basename(worktree)}`);
-      running.set(worktree, 4310);
-      machine.listeners.set(4310, { pid: 90, cwd: worktree });
-      return 4310;
+      const port = preferred ?? 4310;
+      running.set(worktree, port);
+      machine.listeners.set(port, { pid: 90, cwd: worktree });
+      return port;
     },
   };
 }
@@ -1363,15 +1364,16 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     second.host.dispose();
   });
 
-  it('Stop kills the starter and Start re-spawns and reports it — no prompt either way', async () => {
+  it('Stop and Start reuse the starter port even when a lower port is free', async () => {
     const world = makeWorld('starter-press');
+    const originalPort = 4311;
     const machine: Machine = {
-      listeners: new Map([[4310, { pid: 90, cwd: world.worktree }]]),
+      listeners: new Map([[originalPort, { pid: 90, cwd: world.worktree }]]),
     };
-    const starter = makeStarter(machine, new Map([[world.worktree, 4310]]));
+    const starter = makeStarter(machine, new Map([[world.worktree, originalPort]]));
     const { host, emitted } = makeHost(world, machine, { starter });
     await host.openProject(world.worktree);
-    await host.report(world.worktree, world.worktree, 4310);
+    await host.report(world.worktree, world.worktree, originalPort);
     await waitFor(() => lastEntry(emitted)?.status === 'running', 'the starter to verify');
     const entryId = lastEntry(emitted)?.entryId ?? '';
 
@@ -1382,6 +1384,8 @@ describe("Studio's own starter through the report seam (ONL-2152)", () => {
     host.press({ press: 'start' });
     await waitFor(() => lastEntry(emitted)?.status === 'running', 'the re-spawn to verify');
     expect(starter.calls).toEqual(['stop main', 'spawn main']);
+    expect(starter.portFor(world.worktree)).toBe(originalPort);
+    expect(lastEntry(emitted)?.port).toBe(originalPort);
     expect(emitted.at(-1)?.pending).toBe(false);
     expect(lastEntry(emitted)?.ownership).toBe('studio-started');
     host.dispose();
