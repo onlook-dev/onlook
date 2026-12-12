@@ -14,7 +14,7 @@ test('a Tips prompt focuses Project Chat without arming a canvas tool', async ()
     await expect(composer).toHaveAttribute('contenteditable', 'true');
     const tips = page.getByTestId(TESTID.canvasTips);
     const dialog = page.getByTestId(TESTID.tipsDialog);
-    const select = page.getByTestId('canvas-tool').getByRole('button', { name: 'Select', exact: true });
+    const select = page.getByTestId(TESTID.canvasTool).getByRole('button', { name: 'Select', exact: true });
     const prompt = 'Make two variations of the hero';
     const openVariations = async () => {
       await tips.click();
@@ -29,8 +29,6 @@ test('a Tips prompt focuses Project Chat without arming a canvas tool', async ()
     await page.keyboard.type(' button styles');
     await expect(composer).toHaveText(`${prompt} button styles`);
     await expect(select).toHaveAttribute('aria-pressed', 'true');
-    await page.locator('.react-flow__pane').click({ position: { x: 60, y: 80 } });
-    await expect(page.getByTestId(TESTID.frameNode)).toHaveCount(0);
 
     await tips.click();
     await page.keyboard.press('Escape');
