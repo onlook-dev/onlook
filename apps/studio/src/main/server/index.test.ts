@@ -30,7 +30,7 @@ import {
   type StarterControl,
 } from './index.js';
 import type { ListenerIdentity } from './owner.js';
-import { noteServerStart, noteServerStop, observeServerStop, serverWasStopped } from './user-stop.js';
+import { noteServerStart, noteServerStop, observeServerStop, serverStopContext, serverWasStopped } from './user-stop.js';
 import { observeStartIntent } from './start-intent.js';
 import { rememberProject, resetWorkspaceCache } from '../workspace/store.js';
 
@@ -180,7 +180,7 @@ describe('saved setup direct controls', () => {
     } finally { host.dispose(); }
   });
 
-  it('records user Stop and interrupts before signaling an agent-owned listener, then Start clears the intent', async () => {
+  it('records user Stop before signaling, then frame Restart clears the project stop', async () => {
     const world = makeWorld('stop-before-exit');
     const order: string[] = [];
     const machine = { listeners: new Map([[49000, { pid: 30201, cwd: world.worktree }]]) };
@@ -191,11 +191,17 @@ describe('saved setup direct controls', () => {
     try {
       await host.openProject(world.worktree);
       await host.report(world.worktree, world.worktree, 49000);
+      const [entry] = host.snapshotFor(world.worktree).entries;
+      if (!entry) throw new Error('missing server entry');
       host.press({ press: 'stop' }, world.worktree);
       await waitFor(() => order.includes('signal'), 'the server signal');
       expect(order).toEqual(['interrupt', 'signal']);
-      host.press({ press: 'start' }, world.worktree);
+      host.press({ press: 'start', entryIds: [entry.entryId] }, world.worktree);
+      machine.listeners.set(49001, { pid: 30202, cwd: world.worktree });
+      await host.report(world.worktree, world.worktree, 49001);
+      expect(serverStopContext(world.worktree)).toBeUndefined();
       expect(serverWasStopped(world.worktree)).toBe(false);
+      expect(serverWasStopped(world.worktree, [{ folder: world.worktree, port: 49001 }])).toBe(false);
     } finally {
       observeServerStop(() => undefined);
       noteServerStart(world.worktree);
@@ -446,11 +452,16 @@ describe('saved setup direct controls', () => {
     const calls: { action: string; serverIds?: string[] }[] = [];
     const { host } = makeHost(world, { listeners: new Map() }, { setup: { read: () => snapshot, ownsPort: () => true, serverIdsForPorts: (_cwd, ports) => snapshot.saved!.definition.servers.filter((server) => ports.includes(server.port)).map((server) => server.id), run: async (_cwd, action) => { calls.push(action); return { ok: true, snapshot }; } } });
     await host.openProject(world.worktree);
-    host.press({ press: 'start', entryIds: [webEntry.id] }, world.worktree);
-    host.press({ press: 'stop', entryId: webEntry.id }, world.worktree);
-    await host.closeWorkspace(world.worktree);
-    expect(calls).toEqual([{ action: 'start', serverIds: ['web'] }, { action: 'stop', serverIds: ['web'] }, { action: 'stop' }]);
-    host.dispose();
+    try {
+      host.press({ press: 'stop' }, world.worktree);
+      host.press({ press: 'start', entryIds: [webEntry.id] }, world.worktree);
+      expect(serverWasStopped(world.worktree, [{ folder: world.worktree, port: 49000 }])).toBe(false);
+      expect(serverWasStopped(world.worktree, [{ folder: api, port: 49001 }])).toBe(true);
+      host.press({ press: 'stop', entryId: webEntry.id }, world.worktree);
+      expect(serverWasStopped(world.worktree, [{ folder: world.worktree, port: 49000 }])).toBe(true);
+      await host.closeWorkspace(world.worktree);
+      expect(calls).toEqual([{ action: 'stop' }, { action: 'start', serverIds: ['web'] }, { action: 'stop', serverIds: ['web'] }, { action: 'stop' }]);
+    } finally { noteServerStart(world.worktree); host.dispose(); }
   });
 
   it('discards a canceled report before it can create a server claim', async () => {
