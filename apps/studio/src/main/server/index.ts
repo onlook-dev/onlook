@@ -626,18 +626,22 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       const worktree = askingWorktree ?? activeWorktree;
       if (worktree === undefined) return;
       const requested = intent.entryIds ?? (intent.entryId === undefined ? undefined : [intent.entryId]);
-      const selectedEntries = serverBookEntries(worktree).filter((entry) => requested === undefined || requested.includes(entry.id));
+      const entries = serverBookEntries(worktree);
+      const selectedEntries = entries.filter((entry) => requested === undefined || requested.includes(entry.id));
       const runtimePorts = new Set(selectedEntries.flatMap((entry) => entry.ports.filter((port) => deps.setup?.ownsPort(worktree, port.port)).map((port) => port.port)));
       const setup = deps.setup;
       const saved = setup?.read(worktree).saved;
+      const selectedFolders = requested === undefined ? undefined : selectedEntries.map((entry) => canonicalPath(entry.folder));
       const selectedPorts = selectedEntries.flatMap((entry) => entry.ports.map((port) => port.port));
       if (intent.press === 'stop') {
-        noteServerStop(worktree, requested === undefined ? undefined : selectedEntries.map((entry) => entry.folder), selectedPorts);
+        noteServerStop(worktree, selectedFolders, selectedPorts);
       } else {
-        noteServerStart(worktree, requested === undefined ? undefined : selectedEntries.map((entry) => entry.folder), selectedPorts);
+        const coversProject = selectedFolders !== undefined && selectedEntries.length > 0 &&
+          selectedEntries.length === entries.length &&
+          (saved?.definition.servers.every((server) => selectedFolders.includes(canonicalPath(`${worktree}/${server.cwd}`))) ?? true);
+        noteServerStart(worktree, selectedFolders, selectedPorts, coversProject);
       }
       if (setup !== undefined && saved) {
-        const selectedFolders = requested === undefined ? undefined : selectedEntries.map((entry) => canonicalPath(entry.folder));
         const serverIds = selectedFolders === undefined ? undefined : intent.press === 'stop'
           ? setup.serverIdsForPorts(worktree, [...runtimePorts])
           : saved.definition.servers.filter((server) => selectedFolders.includes(canonicalPath(`${worktree}/${server.cwd}`))).map((server) => server.id);
