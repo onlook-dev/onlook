@@ -10,6 +10,7 @@ const {
   forgetAppChoice,
   forgetProject,
   knownProject,
+  nameUnnamedWorkspace,
   registeredProjectKey,
   listWorkspaces,
   moveProjectBranch,
@@ -218,6 +219,86 @@ describe('the workspace registry — two spellings of one directory', () => {
 });
 
 describe('the projects record', () => {
+  function draft(root: string, id: string): string {
+    const workspacePath = join(root, id, 'amber-swift');
+    const sourcePath = join(root, id, 'source');
+    mkdirSync(workspacePath, { recursive: true });
+    mkdirSync(sourcePath);
+    rememberProject({
+      ...record(workspacePath),
+      workspaceName: 'amber-swift',
+      repoIdentity: `blank/${id}`,
+      sourceRepoName: 'Amber Swift',
+      sourcePath,
+      sourceRepoRoot: sourcePath,
+      origin: 'blank',
+    });
+    nameUnnamedWorkspace(`blank/${id}`, 'Amber Swift');
+    return workspacePath;
+  }
+
+  it('distinguishes Draft workspaces that drew the same name', () => {
+    const { root } = useOwnWorkspaceRoot('same-draft-draw');
+    draft(root, 'first');
+    draft(root, 'second');
+    expect(listWorkspaces().map(({ name }) => name).sort()).toEqual(['Amber Swift', 'Amber Swift 2']);
+    reorderWorkspaces(['blank/second', 'blank/first']);
+    resetWorkspaceCache();
+    expect(listWorkspaces().map(({ name }) => name)).toEqual(['Amber Swift 2', 'Amber Swift']);
+  });
+
+  it("uses a lone Draft Project's name in place of its generated workspace name", () => {
+    const { root } = useOwnWorkspaceRoot('named-draft');
+    const path = draft(root, 'first');
+    renameProject(path, 'Trail Map', 'agent');
+    expect(listWorkspaces()[0]?.name).toBe('Trail Map');
+    renameWorkspace('blank/first', 'Weekend Builds');
+    expect(listWorkspaces()[0]?.name).toBe('Weekend Builds');
+    renameWorkspace('blank/first', 'Amber Swift');
+    resetWorkspaceCache();
+    expect(listWorkspaces()[0]?.name).toBe('Amber Swift');
+  });
+
+  it('distinguishes Draft workspace labels without changing matching Project names', () => {
+    const { root } = useOwnWorkspaceRoot('same-project-name');
+    renameProject(draft(root, 'first'), 'Trail Map', 'agent');
+    renameProject(draft(root, 'second'), 'Trail Map', 'user');
+    const workspaces = listWorkspaces();
+    expect(workspaces.map(({ name }) => name).sort()).toEqual(['Trail Map', 'Trail Map 2']);
+    expect(workspaces.flatMap(({ projects }) => projects.map(({ name }) => name))).toEqual(['Trail Map', 'Trail Map']);
+  });
+
+  it('keeps a shared Draft workspace independent of its Project names', () => {
+    const { root } = useOwnWorkspaceRoot('shared-draft');
+    const path = draft(root, 'first');
+    const first = knownProject(path)!;
+    rememberProject({
+      ...first,
+      workspacePath: join(root, 'first', 'sibling'),
+      workspaceName: 'sibling',
+      createdAt: new Date(Date.parse(first.createdAt) + 1).toISOString(),
+      origin: 'duplicate',
+    });
+    renameProject(path, 'Trail Map', 'user');
+    expect(listWorkspaces()[0]?.name).toBe('Amber Swift');
+  });
+
+  it('distinguishes a Draft workspace holding only a surviving duplicate', () => {
+    const { root } = useOwnWorkspaceRoot('surviving-draft');
+    draft(root, 'first');
+    const path = draft(root, 'second');
+    const second = knownProject(path)!;
+    rememberProject({
+      ...second,
+      workspacePath: join(root, 'second', 'sibling'),
+      workspaceName: 'sibling',
+      origin: 'duplicate',
+      heldOrigin: 'blank',
+    });
+    forgetProject(path);
+    expect(listWorkspaces().map(({ name }) => name).sort()).toEqual(['Amber Swift', 'Amber Swift 2']);
+  });
+
   function add(
     options: { repo: string; name: string; onDisk: boolean },
     root: string,
