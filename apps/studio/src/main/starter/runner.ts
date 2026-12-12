@@ -294,7 +294,7 @@ export function createStarterRunner(deps: StarterRunnerDeps): StarterRunner {
     },
 
     running() {
-      return [...entries.keys()];
+      return [...new Set([...entries.keys(), ...starting.keys()])];
     },
 
     isPresent(worktree) {

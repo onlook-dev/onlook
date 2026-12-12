@@ -79,7 +79,9 @@ it('stopping during a WSL port check cannot launch or clear a newer start', asyn
   });
   try {
     const first = runner.spawn(root, 4717).catch((error: unknown) => error);
+    expect(runner.running()).toEqual([realpathSync(root)]);
     await runner.stop(root);
+    expect(runner.running()).toEqual([]);
     const second = runner.spawn(root, 4718);
     stale.resolve(new Set());
     expect(await first).toMatchObject({ name: 'AbortError' });
