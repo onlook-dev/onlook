@@ -83,7 +83,7 @@ import { flushLog, initLog, log } from './log/index.js';
 import { registerLogHandlers } from './log/ipc.js';
 import { flushAllDomains, reportStateFaultsTo } from './state/store.js';
 import { createQuitTeardown } from './quit-teardown.js';
-import { rememberWindow, restoreWindowOptions, wasMaximized } from './window/bounds.js';
+import { presentWindow, rememberWindow, restoreWindowOptions } from './window/bounds.js';
 import { createBootRun, type BootRun, type FilledScreenOutcome } from './window/show-gate.js';
 import { watchWindowBoot, type BootStep } from './window/boot.js';
 import { observeInteractiveSources, type InteractivePhase } from './window/interactive.js';
@@ -332,21 +332,25 @@ function createWindow(): BrowserWindow {
     }),
   });
   showWhenFilled([window.webContents], window, () => {
-      // Before `show()`, or the window appears at its restored rectangle and snaps.
-      if (wasMaximized()) window.maximize();
-      window.show();
+      presentWindow(window);
   }, () => window.webContents);
 
   // `getBounds()` reports the screen while maximized; persisting it makes un-maximizing restore fullscreen-sized forever.
   const remember = (): void => {
     if (window.isDestroyed()) return;
-    rememberWindow({ bounds: window.getNormalBounds(), isMaximized: window.isMaximized() });
+    rememberWindow({
+      bounds: window.getNormalBounds(),
+      isMaximized: window.isMaximized(),
+      isFullScreen: window.isFullScreen(),
+    });
   };
   // `resized`/`moved` are macOS-only and fire only after a user drag; `setBounds()` persisted nothing through them.
   window.on('resize', remember);
   window.on('move', remember);
   window.on('maximize', remember);
   window.on('unmaximize', remember);
+  window.on('enter-full-screen', remember);
+  window.on('leave-full-screen', remember);
 
   protectAppContents(window.webContents, { allowGuests: true });
 
