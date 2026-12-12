@@ -1,4 +1,4 @@
-import { failureOwner } from '@studio/events';
+import { failureOwner, isDiskFull } from '@studio/events';
 import { captureError, type ErrorOwner } from '../errors/index.js';
 import { messageOf } from '../errors/message.js';
 import { capture } from '../telemetry/index.js';
@@ -6,6 +6,20 @@ import { capture } from '../telemetry/index.js';
 const NETWORK_CODE = /^net::(ERR_[A-Z0-9_]+)/;
 const AUTHORIZATION_CODE = /\bOSStatus(?: error)?\s+(-6000[56])\b/i;
 const SOCKET_CODES = new Set(['ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE']);
+const NS_FILE_WRITE_OUT_OF_SPACE = 640;
+
+function cocoaDiskFull(error: unknown): boolean {
+  try {
+    return error !== null && typeof error === 'object' && 'code' in error && error.code === NS_FILE_WRITE_OUT_OF_SPACE
+      && 'domain' in error && error.domain === 'NSCocoaErrorDomain';
+  } catch {
+    return false;
+  }
+}
+
+export function updateDiskFull(error: unknown): boolean {
+  return isDiskFull(error) || cocoaDiskFull(error);
+}
 
 /** The updater's retry and its failure owner read one predicate, so a socket drop cannot be transient to one and ours to the other (ONL-3385). */
 export function updateSocketFailure(error: unknown): boolean {
@@ -37,6 +51,7 @@ export function updateFailureOwner(error: unknown): ErrorOwner {
   if (NETWORK_CODE.test(messageOf(error))) return 'environment';
   if (updateSocketFailure(error)) return 'environment';
   if (messageOf(error).startsWith('Cannot update while running on a read-only volume.')) return 'environment';
+  if (cocoaDiskFull(error)) return 'environment';
   return failureOwner(error);
 }
 

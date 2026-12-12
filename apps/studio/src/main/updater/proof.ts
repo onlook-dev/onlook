@@ -58,7 +58,7 @@ export function installUpdateProof(machine: UpdateMachine): ReturnType<typeof cr
     holdCheck() { holding = true; },
     finishCheck() { const go = answer; answer = undefined; holding = false; go?.(); },
     download() { const complete = finish; finish = undefined; complete?.(); },
-    failDownload() { const complete = finish; finish = undefined; complete?.(new Error('The replacement download was interrupted')); },
+    failDownload(error = new Error('The replacement download was interrupted')) { const complete = finish; finish = undefined; complete?.(error); },
     prepare() { nativeUpdater.emit('update-downloaded'); },
     fail() { updater.emit('error', new Error('Squirrel could not prepare the update')); },
     diskFull() { updater.emit('error', new Error('No space left on device')); },
