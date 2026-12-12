@@ -1,6 +1,13 @@
 export const AGENT_APP_IDS = ['claude-code', 'codex', 'claude-desktop', 'antigravity'] as const;
 export type AgentAppId = (typeof AGENT_APP_IDS)[number];
 
+export const SETUP_GUIDE_PATH = '/setup';
+
+/** The local server's setup guide, beside its `/mcp` address. */
+export function setupGuideUrl(localUrl: string): string {
+  return localUrl.replace(/\/mcp$/, SETUP_GUIDE_PATH);
+}
+
 export function isAgentAppId(value: unknown): value is AgentAppId {
   return typeof value === 'string' && (AGENT_APP_IDS as readonly string[]).includes(value);
 }
