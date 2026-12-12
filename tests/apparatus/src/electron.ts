@@ -20,7 +20,7 @@ export function mockMainProcessElectron(): Record<string, unknown> {
   const electron: Record<string, unknown> = {
     // `electron-mock.test.ts` asserts this sentinel by identity, so a foreign stub cannot pass.
     __studioSharedElectronMock: true,
-    app: { getPath: (): string => join(tmpdir(), 'studio-unit-userdata') },
+    app: { getPath: (): string => join(tmpdir(), 'studio-unit-userdata'), getVersion: (): string => '0.0.0' },
     BrowserWindow: { getAllWindows: (): unknown[] => [] },
     BaseWindow: { getAllWindows: (): unknown[] => [], getFocusedWindow: (): unknown => null },
     WebContentsView: class {

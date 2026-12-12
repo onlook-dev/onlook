@@ -10,10 +10,11 @@ import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
 import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, kindOf, kindOfSession, sessionPolicy, telemetryKind, type ClientKind, type Via } from './clients.js';
+import { agentNameOfSession, appOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryKind, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
+import { bridgeSource } from './bridge-source.js';
 import { publishStdioBridge } from './stdio.js';
 import { endAgentSession, hearFollowChanges } from './cursor-tools.js';
 import { registerTools, revealProject } from './tools.js';
@@ -21,12 +22,26 @@ import { hostedExecutor } from './hosted.js';
 import { offerAgentRelay } from '../cloud/index.js';
 import { dialogParent } from '../window/host.js';
 import { appOfClient, createLocalAuth, type SignInAnswer } from './local-auth.js';
+import { appKeyOf, appKeyOfApproval, appKeyOfClient, connectedAppsIn, createFirstReplies, type Arrival, type FirstReplies } from './first-connection.js';
+import { outsideAgentDisplayName } from '@studio/events';
+import { frontNow } from './tools.js';
+import { setupGuide } from './setup-guide.js';
+import { readOnboardingState } from '../onboarding/state.js';
 
 const logger = log('mcp');
-const bridgeSources = import.meta.glob<string>('./bridge.mjs', { query: '?raw', import: 'default', eager: true });
+
+let firstReplies: FirstReplies | undefined;
+
+function firstReplyIn(seat: string | undefined, via: Via): (() => string | undefined) | undefined {
+  if (seat === undefined) return undefined;
+  return () => firstReplies?.firstReply(seat, macFor(via));
+}
+
+const IS_FIRST_ON_MAC: Record<Arrival, { is_first_on_mac?: boolean }> = { new: { is_first_on_mac: true }, returning: { is_first_on_mac: false }, unrecorded: {} };
 
 /** @parked ONL-2765 */
-export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: Via, seat?: string): McpServer {
+export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: Via, seat?: string, appName?: string): McpServer {
+  if (via === 'cloud' && seat !== undefined) firstReplies?.seated(seat, { key: appKeyOf(clientKind, appName), label: outsideAgentDisplayName(from) ?? undefined });
   const server = new McpServer({ name: 'onlook', title: 'Onlook', version: app.getVersion(), websiteUrl: 'https://onlook.dev' }, { instructions: primerFor(clientKind) });
   registerTools(
     server,
@@ -36,6 +51,7 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
         capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome, via });
         reportAgentAppActivity(clientKind, 'called', via);
       },
+      firstReply: firstReplyIn(seat, via),
     },
     from,
     seat,
@@ -87,13 +103,18 @@ export async function startOutsideAgentServer(): Promise<void> {
     isFollowHeard = true;
     hearFollowChanges(revealProject);
   };
+  const connectionFile = join(stateRoot(), 'mcp.json');
+  const localAuth = createLocalAuth({ store: join(stateRoot(), 'mcp-sign-ins.json'), ask: askToConnect, onAnswer: noteSignIn, onChange: () => noteLocalSignIns() });
+  firstReplies = createFirstReplies(connectedAppsIn({ root: stateRoot(), connectionFile }, { approvals: () => localAuth.approvals(), hasOnboarded: () => readOnboardingState().hasOnboarded }), {
+    isOn: () => flagOn('outside-agent-setup'),
+    front: frontNow,
+  });
   whenFlagOn('cloud-mcp', () => {
     hearFollow();
-    offerAgentRelay(hostedExecutor((kind, from, seat) => serverFor(kind, from, 'cloud', seat)), { appVersion: app.getVersion() });
+    offerAgentRelay(hostedExecutor((kind, from, seat, appName) => serverFor(kind, from, 'cloud', seat, appName)), { appVersion: app.getVersion() });
   });
   const port = mcpPortFor({ enabled: flagOn('local-mcp-server'), packaged: app.isPackaged, switches: devSwitches });
   if (port === undefined) return;
-  const connectionFile = join(stateRoot(), 'mcp.json');
   const shown = new Map<ClientKind, Promise<string>>();
   const shownTo = (clientKind: ClientKind): Promise<string> => {
     let fingerprint = shown.get(clientKind);
@@ -106,25 +127,29 @@ export async function startOutsideAgentServer(): Promise<void> {
     }
     return fingerprint;
   };
-  const localAuth = createLocalAuth({ store: join(stateRoot(), 'mcp-sign-ins.json'), ask: askToConnect, onAnswer: noteSignIn, onChange: () => noteLocalSignIns() });
   const running = await startMcpServer({
     port,
     connectionFile,
     localAuth: () => (flagOn('outside-agent-setup') ? localAuth : undefined),
+    guide: (connection) => (flagOn('outside-agent-setup') ? setupGuide({ url: connection.url, connectionFile }) : undefined),
     build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), 'local', sessionId),
     ...sessionPolicy(shownTo),
-    onSessionEnd: endAgentSession,
-    onConnect: (client) => {
+    onSessionEnd: (sessionId) => {
+      firstReplies?.ended(sessionId);
+      endAgentSession(sessionId);
+    },
+    onConnect: (client, sessionId, authorization) => {
+      const approval = localAuth.approvalFor(authorization);
       logger.info('mcp client connected', { client: client.name, version: client.version ?? 'none' });
       const clientApp = appOf(client.name);
-      capture('outside_agent_connected', { client_kind: telemetryKind(kindOf(client.name)), ...(clientApp === undefined ? {} : { client_app: clientApp }) });
+      const arrival = firstReplies?.connected(sessionId, { key: approval === undefined ? appKeyOfClient(client.name) : appKeyOfApproval(approval), label: approval?.label ?? outsideAgentDisplayName(agentNameOfSession(sessionId)) ?? undefined }) ?? 'returning';
+      capture('outside_agent_connected', { client_kind: telemetryKind(kindOf(client.name)), ...IS_FIRST_ON_MAC[arrival], ...(clientApp === undefined ? {} : { client_app: clientApp }) });
       reportAgentAppActivity(kindOf(client.name), 'connected', 'local');
     },
   });
   if (running === undefined) return;
   offerLocalServer({ url: running.connection.url, auth: localAuth });
   hearFollow();
-  const bridgeSource = bridgeSources['./bridge.mjs'];
   if (bridgeSource === undefined) {
     logger.warn('mcp bridge missing from the build');
     return;

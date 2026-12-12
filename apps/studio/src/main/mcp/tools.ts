@@ -51,6 +51,8 @@ import { hidePanelsIn, openProject } from './open-project.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
+import type { Front } from './first-connection.js';
+import { readOnboardingState } from '../onboarding/state.js';
 import type { ClientKind, Via } from './clients.js';
 import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
@@ -88,6 +90,8 @@ export interface ToolHooks {
   agent: OutsideAgentName | null;
   /** The calling session's cursor. */
   seat: string;
+  /** Who first connected in this session, once: its first reply opens with the first-connection paragraph. */
+  firstReply?: () => string | undefined;
 }
 
 function resolveProject(path: string): string | undefined {
@@ -240,6 +244,15 @@ function canvasToolsFor(cwd: string, made: (nodeId: string) => void = () => unde
 
 const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_projects gives it (a path inside it also works).");
 
+function firstReplyOf(hooks: ToolHooks): string | undefined {
+  try {
+    return hooks.firstReply?.();
+  } catch (error) {
+    logger.warn('mcp first reply failed', { error: error instanceof Error ? error.message : 'unknown' });
+    return undefined;
+  }
+}
+
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Handler {
   return async (args, extra) => {
     let outcome: ToolOutcome = 'error';
@@ -251,7 +264,8 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
       const result = await handler(args, extra);
       await fronted();
       outcome = result.isError === true ? 'error' : 'ok';
-      return result;
+      const first = firstReplyOf(hooks);
+      return first === undefined ? result : { ...result, content: [{ type: 'text', text: first }, ...result.content] };
     } finally {
       ended();
       logger.info('mcp tool called', { tool: name, outcome });
@@ -746,6 +760,18 @@ async function openForCursor(project: string): Promise<{ ok: true; cwd: string }
 export function revealProject(cwd: string): void {
   const record = knownProject(cwd);
   if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+}
+
+/** What the person has in front in Onlook, for the first-connection paragraph. */
+export function frontNow(): Front {
+  if (!readOnboardingState().hasOnboarded) return { kind: 'onboarding' };
+  const tabs = tabHost()?.state();
+  if (tabs === undefined) return { kind: 'no-window' };
+  const active = tabs.tabs.find((tab) => tab.id === tabs.activeId);
+  if (active === undefined || active.purpose === 'projects' || active.workspacePath === undefined) {
+    return { kind: 'projects', count: listWorkspaces().reduce((sum, workspace) => sum + workspace.projects.filter((project) => !project.missing).length, 0) };
+  }
+  return { kind: 'project', name: active.name, project: active.workspacePath };
 }
 
 /** `seat` names this agent session's cursor; each session has its own. The hosted catalog is read through a call that passes no `via`, so only an explicit `local` gets the run tools. */

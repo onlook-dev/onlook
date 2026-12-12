@@ -1164,6 +1164,8 @@ export interface TelemetryEventMap {
 
   outside_agent_connected: {
     client_kind: OutsideAgentClientKind;
+    /** Onlook had no record of this app connecting on this Mac before; absent when the record began after apps could already connect and doesn't have this one. */
+    is_first_on_mac?: boolean;
     /** Only on `other`, for the editors `appOf` knows (ONL-3465). */
     client_app?: OutsideAgentClientApp;
   };
