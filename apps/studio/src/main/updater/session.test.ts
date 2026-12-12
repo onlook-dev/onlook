@@ -10,6 +10,7 @@ import type { UpdateState } from '@studio/events';
 import { UpdateMachine } from './machine.js';
 import { createUpdateSession } from './session.js';
 import { createUpdateRecovery } from './recovery.js';
+import { updateFailureOwner } from './check.js';
 
 class UpdateFixture extends EventEmitter {
   autoDownload = true;
@@ -669,16 +670,22 @@ describe('the real updater event sequence', () => {
     { label: 'native text', error: new Error('No space left on device') },
     { label: 'errno only', error: Object.assign(new Error('write failed'), { code: 'ENOSPC' }) },
     { label: 'multiline', error: new Error('Unable to install update\nNo space left on device') },
+    { label: 'Cocoa out of space in English', error: Object.assign(new Error('There isn’t enough space to save the update.'), { domain: 'NSCocoaErrorDomain', code: 640 }) },
+    { label: 'Cocoa out of space in Korean', error: Object.assign(new Error('저장 공간이 부족합니다.'), { domain: 'NSCocoaErrorDomain', code: 640 }) },
   ]) {
     it(`shows disk-full guidance on the first failed download: ${label}`, async () => {
       const test = fixture(false);
+      let attempts = 0;
       test.updater.downloadUpdate = async () => {
+        attempts += 1;
         test.updater.emit('error', error);
         throw error;
       };
       await test.session.check();
+      expect(attempts).toBe(1);
       expect(test.machine.current()).toEqual({ status: 'error', message: 'ENOSPC' });
-      expect(test.reports.map((report) => report.stage)).toEqual(['download']);
+      expect(test.reports).toEqual([{ stage: 'download', error }]);
+      expect(updateFailureOwner(error)).toBe('environment');
     });
   }
 

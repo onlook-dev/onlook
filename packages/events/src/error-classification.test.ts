@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'bun:test';
-import { failureOwner, isResizeObserverNotice } from './error-classification.js';
+import { failureOwner, isDiskFull, isResizeObserverNotice } from './error-classification.js';
 
 describe('bounded error classification', () => {
+  it('requires both the Cocoa domain and the out-of-space code', () => {
+    const message = 'Could not save the update';
+    const error = Object.assign(new Error(message), { domain: 'NSCocoaErrorDomain', code: 640 });
+    expect(isDiskFull(error)).toBe(true);
+    expect(failureOwner(error)).toBe('environment');
+    for (const metadata of [{ code: 640 }, { domain: 'OtherErrorDomain', code: 640 }, { domain: 'NSCocoaErrorDomain', code: 513 }]) {
+      const otherError = Object.assign(new Error(message), metadata);
+      expect(isDiskFull(otherError)).toBe(false);
+      expect(failureOwner(otherError)).toBe('ours');
+    }
+  });
   it('matches exact browser notices, not arbitrary ResizeObserver failures', () => {
     expect(isResizeObserverNotice('ResizeObserver loop completed with undelivered notifications.')).toBe(true);
     expect(isResizeObserverNotice('ResizeObserver loop limit exceeded')).toBe(true);

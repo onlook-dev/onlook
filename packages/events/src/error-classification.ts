@@ -22,12 +22,17 @@ const CONNECTION_CODES = new Set([
 ]);
 
 const DISK_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EDQUOT']);
+const NS_FILE_WRITE_OUT_OF_SPACE = 640;
 
 export function isDiskFull(error: unknown): boolean {
   try {
-    const code = error !== null && typeof error === 'object' && 'code' in error ? error.code : undefined;
+    if (error !== null && typeof error === 'object' && 'code' in error) {
+      const { code } = error;
+      if (code === 'ENOSPC') return true;
+      if (code === NS_FILE_WRITE_OUT_OF_SPACE && 'domain' in error && error.domain === 'NSCocoaErrorDomain') return true;
+    }
     const message = typeof error === 'string' ? error : error instanceof Error ? error.message : '';
-    return code === 'ENOSPC' || /^(?:ENOSPC)(?=:|$)/.test(message) || /\bno space left on device\b/i.test(message);
+    return /^ENOSPC(?=:|$)/.test(message) || /\bno space left on device\b/i.test(message);
   } catch {
     return false;
   }

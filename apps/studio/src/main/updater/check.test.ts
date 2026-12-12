@@ -122,4 +122,14 @@ describe('failure reporting', () => {
     reportUpdateFailure('install', new Error(READ_ONLY));
     expect(updaterLines()).toMatchObject([{ owner: 'environment', level: 'warn' }]);
   });
+
+  it('logs Cocoa out-of-space failures as environmental warnings in any update stage', () => {
+    const error = Object.assign(new Error('저장 공간이 부족합니다.'), { domain: 'NSCocoaErrorDomain', code: 640 });
+    reportUpdateFailure('download', error);
+    reportUpdateFailure('install', error);
+    expect(updaterLines()).toMatchObject([
+      { owner: 'environment', level: 'warn' },
+      { owner: 'environment', level: 'warn' },
+    ]);
+  });
 });
