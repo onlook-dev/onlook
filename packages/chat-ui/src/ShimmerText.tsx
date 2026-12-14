@@ -171,10 +171,12 @@ export function ShimmerText({
         }
       : {}),
   } as React.CSSProperties;
-  // `Text` sets line-height and font-size by class, so a caller's stop at the wrapper unless restated.
-  const leading = {
+  // `Text` sets line-height, font-size and, with `maxLines`, its own break rule by class, so a caller's stop at the wrapper unless restated (ONL-3650).
+  const restated = {
     ...(style?.lineHeight !== undefined ? { lineHeight: style.lineHeight } : {}),
     ...(style?.fontSize !== undefined ? { fontSize: style.fontSize } : {}),
+    ...(style?.wordBreak !== undefined ? { wordBreak: style.wordBreak } : {}),
+    ...(style?.overflowWrap !== undefined ? { overflowWrap: style.overflowWrap } : {}),
   };
 
   return (
@@ -193,7 +195,7 @@ export function ShimmerText({
           weight={weight}
           color={isActive ? 'inherit' : color}
           display="block"
-          style={{ ...(isActive ? { color: base } : {}), ...leading }}
+          style={{ ...(isActive ? { color: base } : {}), ...restated }}
           {...passthrough}
           {...(ref !== undefined ? { ref } : {})}
         >
@@ -207,7 +209,7 @@ export function ShimmerText({
           display="block"
           aria-hidden="true"
           className="studio-shimmer-clone"
-          style={leading}
+          style={restated}
           {...(maxLines !== undefined ? { maxLines } : {})}
           hasTruncateTooltip={false}
         >
