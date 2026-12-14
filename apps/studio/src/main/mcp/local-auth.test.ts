@@ -1,12 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createHash } from 'node:crypto';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { EventEmitter } from 'node:events';
+import { createServer, type ClientRequest, type IncomingMessage, type Server } from 'node:http';
+import { isIP } from 'node:net';
+import { Readable } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Listener } from './listener.js';
-import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, codexServerClient, createLocalAuth, type LocalAuth, type LocalAuthOptions, type SignInAnswer } from './local-auth.js';
+import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, codexServerClient, createLocalAuth, fetchMetadataDocument, isMetadataAddress, isPublicAddress, type LocalAuth, type LocalAuthOptions, type MetadataNetwork, type SignInAnswer } from './local-auth.js';
 import { startMcpServer, type RunningMcpServer } from './server.js';
 
 const running: RunningMcpServer[] = [];
@@ -38,6 +41,8 @@ interface Rig {
   addresses: (string | undefined)[];
   clock: { now: number };
   lookups: number[];
+  /** Metadata documents read, by address. */
+  read: string[];
 }
 
 const rigs = new Map<string, Rig>();
@@ -46,7 +51,7 @@ const rigs = new Map<string, Rig>();
 const APP: Listener = { pid: 4242, name: 'claude', executable: '/srv/agent/.local/share/claude/versions/2.1.337', address: '127.0.0.1' };
 const CODEX_APP: Listener = { pid: 4343, name: 'codex', executable: '/opt/homebrew/bin/codex', address: '127.0.0.1' };
 
-async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; isOn?: () => boolean; listener?: (port: number) => Listener | undefined } = {}): Promise<Rig> {
+async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; isOn?: () => boolean; listener?: (port: number) => Listener | undefined; documents?: Record<string, unknown> } = {}): Promise<Rig> {
   const root = options.root ?? mkdtempSync(join(tmpdir(), 'local-auth-'));
   if (options.root === undefined) roots.push(root);
   const store = join(root, 'mcp-sign-ins.json');
@@ -56,6 +61,7 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
   const called: string[] = [];
   const addresses: (string | undefined)[] = [];
   const lookups: number[] = [];
+  const read: string[] = [];
   const authOptions: LocalAuthOptions = {
     store,
     now: () => clock.now,
@@ -73,13 +79,17 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
       return options.callback?.(url) ?? Promise.resolve(200);
     },
     onAnswer: (answer) => answers.push(answer),
+    fetchMetadata: (url) => {
+      read.push(url);
+      return Promise.resolve(options.documents?.[url]);
+    },
     ...(options.decideTimeoutMs === undefined ? {} : { decideTimeoutMs: options.decideTimeoutMs }),
   };
   const auth = createLocalAuth(authOptions);
   const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: () => (options.isOn?.() ?? true ? auth : undefined) });
   if (server === undefined) throw new Error('the server did not listen');
   running.push(server);
-  const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, answers, called, addresses, clock, lookups };
+  const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, answers, called, addresses, clock, lookups, read };
   rigs.set(made.base, made);
   return made;
 }
@@ -689,5 +699,250 @@ describe('Remove while the dialog shows', () => {
     expect(r.auth.approvals()).toEqual([]);
     expect(r.answers.map((outcome) => outcome.outcome)).toEqual(['cancelled']);
     expect((await fetch(authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's2'), { redirect: 'manual' })).status).toBe(200);
+  });
+});
+
+const HERMES = 'https://nousresearch.github.io/hermes-agent/docs/oauth/client-metadata.json';
+const HERMES_CALLBACK = 'http://127.0.0.1:27890/callback';
+const HERMES_DOCUMENT = {
+  client_id: HERMES,
+  client_name: 'Hermes Agent',
+  token_endpoint_auth_method: 'none',
+  redirect_uris: ['http://127.0.0.1:27890/callback', 'http://localhost:27890/callback'],
+};
+const PYTHON: Listener = { pid: 4545, name: 'Python', executable: '/opt/homebrew/Cellar/python@3.12/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python', address: '127.0.0.1' };
+
+describe('an app Onlook does not know, named by its metadata document', () => {
+  test('signs in on a redirect its document lists, asked about as its own claim, and its document is read once', async () => {
+    const r = await rig({ documents: { [HERMES]: HERMES_DOCUMENT }, listener: () => PYTHON });
+    const answered = await answerAt(await waitPath(r.base, authorizeUrl(r.base, HERMES, 's1', HERMES_CALLBACK)));
+    expect(answered.status).toBe(200);
+    const code = new URL(r.called.at(-1) ?? '').searchParams.get('code') ?? '';
+    const { status, body } = await codeFor(r, code, HERMES_CALLBACK, HERMES);
+    expect(status).toBe(200);
+    expect((await callMcp(r.base, body['access_token'])).status).toBe(200);
+    expect(r.asked).toEqual(['Hermes Agent (self-named) [Python]']);
+    expect(r.auth.approvals().map(({ label, isSelfNamed }) => ({ label, isSelfNamed }))).toEqual([{ label: 'Hermes Agent', isSelfNamed: true }]);
+    await waitPath(r.base, authorizeUrl(r.base, HERMES, 's2', HERMES_CALLBACK));
+    expect(r.read).toEqual([HERMES]);
+  });
+
+  test('is refused with no dialog and no redirect when its document is missing, names another address, or does not list the redirect', async () => {
+    const r = await rig({
+      documents: {
+        'https://agent.example.com/elsewhere.json': { ...HERMES_DOCUMENT, client_id: HERMES },
+        'https://agent.example.com/secret.json': { ...HERMES_DOCUMENT, client_id: 'https://agent.example.com/secret.json', token_endpoint_auth_method: 'private_key_jwt' },
+        [HERMES]: HERMES_DOCUMENT,
+      },
+    });
+    for (const [clientId, redirect] of [
+      ['https://agent.example.com/missing.json', CALLBACK],
+      ['https://agent.example.com/elsewhere.json', HERMES_CALLBACK],
+      ['https://agent.example.com/secret.json', HERMES_CALLBACK],
+      [HERMES, 'http://127.0.0.1:9/other'],
+      ['http://agent.example.com/plain.json', CALLBACK],
+      ['https://127.0.0.1/doc.json', CALLBACK],
+      ['https://agent.example.com:8443/doc.json', HERMES_CALLBACK],
+      ['https://printer.local/doc.json', HERMES_CALLBACK],
+      ['https://metadata.internal/doc.json', HERMES_CALLBACK],
+      ['https://intranet/doc.json', HERMES_CALLBACK],
+    ] as const) {
+      const reply = await fetch(authorizeUrl(r.base, clientId, 's', redirect), { redirect: 'manual' });
+      expect([clientId, reply.status, reply.headers.get('location')]).toEqual([clientId, 400, null]);
+    }
+    expect(r.asked).toEqual([]);
+    expect(r.read).not.toContain('http://agent.example.com/plain.json');
+    expect(r.read).not.toContain('https://127.0.0.1/doc.json');
+    expect(r.read.filter((address) => !address.startsWith('https://agent.example.com/') && address !== HERMES)).toEqual([]);
+  });
+
+  test('is not read for a request Onlook would refuse anyway, and its refusal goes nowhere', async () => {
+    const r = await rig({ documents: { [HERMES]: HERMES_DOCUMENT }, listener: () => PYTHON });
+    const url = new URL(authorizeUrl(r.base, HERMES, 's', HERMES_CALLBACK));
+    url.searchParams.set('response_type', 'token');
+    const reply = await fetch(url, { redirect: 'manual' });
+    expect([reply.status, reply.headers.get('location')]).toEqual([400, null]);
+    const elsewhere = await fetch(authorizeUrl(r.base, HERMES, 's', 'https://agent.example.com/callback'), { redirect: 'manual' });
+    expect([elsewhere.status, elsewhere.headers.get('location')]).toEqual([400, null]);
+    expect(r.read).toEqual([]);
+  });
+});
+
+describe('a sign-in whose app and redirect check out', () => {
+  test('that Onlook still can’t answer goes back to the app as an OAuth error, with its state', async () => {
+    const r = await rig();
+    const url = new URL(authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's9'));
+    url.searchParams.set('code_challenge_method', 'plain');
+    const reply = await fetch(url, { redirect: 'manual' });
+    expect(reply.status).toBe(302);
+    const back = new URL(reply.headers.get('location') ?? '');
+    expect([back.origin + back.pathname, back.searchParams.get('error'), back.searchParams.get('state'), back.searchParams.get('iss')]).toEqual([CALLBACK, 'invalid_request', 's9', r.base]);
+    expect(r.asked).toEqual([]);
+  });
+
+  test('goes nowhere when the redirect’s port is not the app’s own process, or the app named itself', async () => {
+    for (const listener of [undefined, PYTHON]) {
+      const r = await rig({ listener: () => listener });
+      const url = new URL(authorizeUrl(r.base, CLAUDE_CODE_CLIENT, 's9', 'http://127.0.0.1:8080/admin/reset'));
+      url.searchParams.set('code_challenge_method', 'plain');
+      const reply = await fetch(url, { redirect: 'manual' });
+      expect([reply.status, reply.headers.get('location')]).toEqual([400, null]);
+    }
+    const r = await rig();
+    const registered = await fetch(`${r.base}/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ client_name: 'Claude Code', redirect_uris: [CALLBACK] }) });
+    const { client_id: clientId } = (await registered.json()) as { client_id: string };
+    const url = new URL(authorizeUrl(r.base, clientId, 's9'));
+    url.searchParams.set('resource', 'http://127.0.0.1:1/mcp');
+    const reply = await fetch(url, { redirect: 'manual' });
+    expect([reply.status, reply.headers.get('location')]).toEqual([400, null]);
+  });
+});
+
+interface FakeReply {
+  status: number;
+  headers?: Record<string, string>;
+  chunks?: Iterable<Buffer> | AsyncIterable<Buffer>;
+  /** Never answers once connected. */
+  isSilent?: boolean;
+}
+
+/** DNS answers and an https server, faked below the guard: the request is handed the guard's own lookup and connects only where it allows. */
+function network(addresses: Record<string, string[]>, answer: (url: URL) => FakeReply, lookupAll = true) {
+  const requested: string[] = [];
+  const connected: string[] = [];
+  const destroyed: string[] = [];
+  const net: MetadataNetwork = {
+    resolve: (hostname, callback) => {
+      const found = addresses[hostname];
+      queueMicrotask(() => (found === undefined ? callback(Object.assign(new Error('not found'), { code: 'ENOTFOUND' }), []) : callback(null, found.map((address) => ({ address, family: isIP(address) })))));
+    },
+    request: (url, options, onReply) => {
+      requested.push(url.href);
+      let reply: Readable | undefined;
+      const req = Object.assign(new EventEmitter(), {
+        end: () => {
+          options.lookup?.(url.hostname, { all: lookupAll }, (error, address) => {
+            if (error !== null) return req.emit('error', error);
+            connected.push(typeof address === 'string' ? address : address.map((found) => found.address).join(','));
+            const given = answer(url);
+            if (given.isSilent === true) return;
+            reply = Readable.from(given.chunks ?? []);
+            Object.assign(reply, { statusCode: given.status, headers: given.headers ?? {} });
+            onReply(reply as unknown as IncomingMessage);
+          });
+        },
+        destroy: () => {
+          destroyed.push(url.href);
+          reply?.destroy();
+        },
+      });
+      return req as unknown as ClientRequest;
+    },
+  };
+  return { net, requested, connected, destroyed };
+}
+
+const DOCUMENT_AT = 'https://agent.example.com/client.json';
+const json = (value: unknown): Buffer[] => [Buffer.from(JSON.stringify(value))];
+
+describe('reading a metadata document', () => {
+  test('reads a document from a public address, with the connection’s lookup in either form', async () => {
+    for (const lookupAll of [true, false]) {
+      const fake = network({ 'agent.example.com': ['93.184.215.14', '2606:2800:21f:cb07:6820:80da:af6b:8b2c'] }, () => ({ status: 200, chunks: json(HERMES_DOCUMENT) }), lookupAll);
+      expect(await fetchMetadataDocument(DOCUMENT_AT, fake.net)).toEqual(HERMES_DOCUMENT);
+      expect(fake.connected).toHaveLength(1);
+    }
+  });
+
+  test('never connects to a name that resolves to this Mac, the local network or any address that is not public', async () => {
+    for (const addresses of [['127.0.0.1'], ['::1'], ['10.0.0.5'], ['192.168.1.20'], ['172.20.0.1'], ['169.254.169.254'], ['100.100.1.1'], ['fd12::1'], ['fe80::1'], ['::ffff:127.0.0.1'], ['::ffff:7f00:1'], ['0.0.0.0'], ['93.184.215.14', '10.0.0.5']]) {
+      const fake = network({ 'agent.example.com': addresses }, () => ({ status: 200, chunks: json(HERMES_DOCUMENT) }));
+      expect([addresses, await fetchMetadataDocument(DOCUMENT_AT, fake.net)]).toEqual([addresses, undefined]);
+      expect(fake.connected).toEqual([]);
+    }
+  });
+
+  test('reads a document through a proxy that answers every public name from 198.18.0.0/15', async () => {
+    for (const address of ['198.18.0.1', '198.19.255.254']) {
+      const fake = network({ 'agent.example.com': [address] }, () => ({ status: 200, chunks: json(HERMES_DOCUMENT) }));
+      expect([address, await fetchMetadataDocument(DOCUMENT_AT, fake.net)]).toEqual([address, HERMES_DOCUMENT]);
+    }
+  });
+
+  test('follows no redirect and reads nothing from an answer that isn’t a success', async () => {
+    for (const status of [301, 302, 307, 308, 404, 500]) {
+      const fake = network({ 'agent.example.com': ['93.184.215.14'] }, () => ({ status, headers: { location: 'https://127.0.0.1/doc.json' }, chunks: json(HERMES_DOCUMENT) }));
+      expect([status, await fetchMetadataDocument(DOCUMENT_AT, fake.net)]).toEqual([status, undefined]);
+      expect(fake.requested).toEqual([DOCUMENT_AT]);
+    }
+  });
+
+  test('stops reading a body past 64 KB as it arrives, whatever length it declares', async () => {
+    let sent = 0;
+    function* long(): Generator<Buffer> {
+      sent += 1;
+      yield Buffer.from('{"client_id":"https://agent.example.com/client.json","pad":"');
+      for (let i = 0; i < 64; i += 1) {
+        sent += 1;
+        yield Buffer.alloc(16 * 1024, 97);
+      }
+      yield Buffer.from('"}');
+    }
+    const fake = network({ 'agent.example.com': ['93.184.215.14'] }, () => ({ status: 200, chunks: long() }));
+    expect(await fetchMetadataDocument(DOCUMENT_AT, fake.net)).toBeUndefined();
+    expect(fake.destroyed).toEqual([DOCUMENT_AT]);
+    expect(sent).toBeLessThan(8);
+    const declared = network({ 'agent.example.com': ['93.184.215.14'] }, () => ({ status: 200, headers: { 'content-length': String(65 * 1024) }, chunks: json(HERMES_DOCUMENT) }));
+    expect(await fetchMetadataDocument(DOCUMENT_AT, declared.net)).toBeUndefined();
+  });
+
+  test('gives up on a server that never answers', async () => {
+    const fake = network({ 'agent.example.com': ['93.184.215.14'] }, () => ({ status: 200, isSilent: true }));
+    expect(await fetchMetadataDocument(DOCUMENT_AT, fake.net, 20)).toBeUndefined();
+    expect(fake.destroyed).toEqual([DOCUMENT_AT]);
+  });
+
+  test('reads nothing that isn’t JSON, and nothing from a name that doesn’t resolve', async () => {
+    const fake = network({ 'agent.example.com': ['93.184.215.14'] }, () => ({ status: 200, chunks: [Buffer.from('<html>')] }));
+    expect(await fetchMetadataDocument(DOCUMENT_AT, fake.net)).toBeUndefined();
+    expect(await fetchMetadataDocument('https://gone.example.com/client.json', fake.net)).toBeUndefined();
+  });
+});
+
+describe('which client ids are metadata addresses', () => {
+  test('https on a public name, its default port and a path', () => {
+    expect([HERMES, DOCUMENT_AT, 'https://opencode.ai/oauth/opencode/client.json', 'https://xn--bcher-kva.example.com/c.json'].filter(isMetadataAddress)).toHaveLength(4);
+  });
+
+  test('never a port, an address, a local or reserved name, a bare name, or anything that hides where it points', () => {
+    for (const clientId of [
+      'https://agent.example.com:443/client.json',
+      'https://agent.example.com:8443/client.json',
+      'http://agent.example.com/client.json',
+      'https://127.0.0.1/client.json',
+      'https://[::1]/client.json',
+      'https://2130706433/client.json',
+      'https://localhost/client.json',
+      'https://app.localhost/client.json',
+      'https://printer.local/client.json',
+      'https://metadata.google.internal/client.json',
+      'https://1.0.0.127.in-addr.arpa/client.json',
+      'https://agent.test/client.json',
+      'https://agent.example/client.json',
+      'https://intranet/client.json',
+      'https://agent.example.com/',
+      'https://user@agent.example.com/client.json',
+      'https://agent.example.com/client.json#x',
+      'https://agent.example.com/a/../client.json',
+      'https://Agent.example.com/client.json',
+      'https://-agent.example.com/client.json',
+    ]) {
+      expect([clientId, isMetadataAddress(clientId)]).toEqual([clientId, false]);
+    }
+  });
+
+  test('a public address only', () => {
+    expect(['93.184.215.14', '2606:2800:21f:cb07:6820:80da:af6b:8b2c', '2001:4860:4860::8888', '1.1.1.1'].every(isPublicAddress)).toBe(true);
+    expect(['127.0.0.1', '10.1.2.3', '::', '::1', '::ffff:10.0.0.1', '224.0.0.1', '255.255.255.255', '64:ff9b::7f00:1', '64:ff9b:1::a00:1', '2002:a00:1::1', '2001:0:a00:1::1', 'fec0::1', '::a00:1', '::10.0.0.1', 'not-an-address'].filter(isPublicAddress)).toEqual([]);
   });
 });

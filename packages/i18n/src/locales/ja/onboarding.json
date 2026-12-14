@@ -258,7 +258,7 @@
   "onboarding.agentApps.signInPage.asking.text": "Onlook で回答してください。{app} がまだ接続されていない場合は、{app} からもう一度サインインを始めてください。",
   "onboarding.agentApps.signInPage.failed.title": "{app} の接続を完了できませんでした",
   "onboarding.agentApps.signInPage.failed.text": "Onlook でもう一度「接続」を押してください。",
-  "onboarding.agentApps.other.localPrompt": "「onlook」という名前で、URL が {url} の MCP サーバーを追加してください。MCP サーバーの追加方法がわからない場合は、{guide} にある Onlook のセットアップガイドを確認してください。サインインは私が Onlook で承認します。サーバーにサインインできない場合や、コマンドでしかサーバーを起動できない場合は、代わりに Onlook の接続ファイル {path} を読んでください。URL で接続する場合は、その tokenUrl を使ってください。Claude Desktop のようにコマンドでサーバーを起動する場合は、その stdio を使ってください。ただし、stdio が空でない文字列の command と文字列だけを含む args 配列を持つオブジェクトの場合に限ります。ファイルが見つからないか読み取れない場合、または stdio がない、null、または無効な場合は、設定を一切変更せずに中止し、Onlook を終了して開き直してからやり直すよう私に伝えてください。null のエントリを書き込んだり、独自のブリッジを作ったり、tokenUrl をコマンドにコピーしたりしないでください。接続できたら、使える Onlook のツールを一覧にしてください。",
+  "onboarding.agentApps.other.localPrompt": "このメッセージは Onlook からのものです。あなたが手伝っている人が、あなたを Onlook に接続して一緒に Onlook で作業できるように、Onlook からこれをコピーしました。その人はあなたのアプリでサーバーを追加する方法を知らないかもしれないので、設定はあなたが代わりに行い、その人がする必要のあることだけを伝えてください。「onlook」という名前で、URL が {url} の MCP サーバーを追加してください。{guide} にある Onlook のセットアップガイドに、あなたのアプリで使うコマンド、その人が何を聞かれるか、各エラーの意味が書かれているので、まずそれを読んでください。Onlook に API キーはありません。サインインはその人が Onlook で承認するので、サーバーに認証やキーが必要かとあなたのアプリに聞かれたら、そのアプリのサインインを選んでください。あなたのアプリがサーバーにサインインできない場合や、コマンドでしかサーバーを起動できない場合は、{path} にある Onlook の接続ファイルを、セットアップガイドのその項目に書かれているとおりにだけ使ってください。接続できたら、あなたがそこにいることを Onlook 上でその人に見せてください。",
   "onboarding.agentApps.idle.codex": "ChatGPT Codex の設定に Onlook を追加",
   "onboarding.agentApps.section.local": "ローカルのエージェント",
   "onboarding.agentApps.section.cloud": "クラウドのコネクタ",
