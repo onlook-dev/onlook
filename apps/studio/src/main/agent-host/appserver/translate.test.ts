@@ -271,6 +271,37 @@ describe('the turn ends natively — nothing is synthesized', () => {
   });
 });
 
+describe('agent message completion', () => {
+  it('shows a question delivered without text deltas', () => {
+    const text = 'Which layout should I use?';
+    const item = {
+      type: 'agentMessage', id: 'question', phase: 'final_answer', delivery: 'async', text,
+      questions: [{ title: text, options: ['Grid', 'List'] }],
+    };
+    const { events } = drive([
+      turnStarted,
+      started(item),
+      completed(item),
+    ]);
+    expect(foldSessionState(events).items.filter((item) => item.kind === 'assistant-text'))
+      .toEqual([expect.objectContaining({ text, isStreaming: false })]);
+  });
+
+  it.each(['A streamed reply.', 'A revised reply.', '', undefined])('keeps streamed text without duplicating it (completion text: %j)', (text) => {
+    const item = { type: 'agentMessage', id: 'reply' };
+    const { events } = drive([
+      turnStarted,
+      started({ ...item, text: '' }),
+      { method: 'item/agentMessage/delta', params: { itemId: item.id, delta: 'A streamed ' } },
+      { method: 'item/agentMessage/delta', params: { itemId: item.id, delta: 'reply.' } },
+      completed({ ...item, text }),
+      turnCompleted(),
+    ]);
+    expect(foldSessionState(events).items.filter((item) => item.kind === 'assistant-text'))
+      .toEqual([expect.objectContaining({ text: 'A streamed reply.', isStreaming: false })]);
+  });
+});
+
 describe('an interrupted turn leaves nothing spinning', () => {
   it('closes a text block the interrupt left open', () => {
     const { events } = drive([
@@ -278,6 +309,7 @@ describe('an interrupted turn leaves nothing spinning', () => {
       started({ type: 'agentMessage', id: 'msg_1' }),
       { method: 'item/agentMessage/delta', params: { itemId: 'msg_1', delta: 'half a sen' } },
       turnCompleted({ status: 'interrupted', durationMs: 6011 }),
+      completed({ type: 'agentMessage', id: 'msg_1', text: 'Late completion' }),
     ]);
     expect(types(events)).toEqual([
       'turn.started',
@@ -286,6 +318,7 @@ describe('an interrupted turn leaves nothing spinning', () => {
       'text.end',
       'turn.ended',
     ]);
+    expect(events[3]).toMatchObject({ text: 'half a sen' });
     expect(events[4]).toMatchObject({ stopReason: 'interrupted', durationMs: 6011 });
   });
 
