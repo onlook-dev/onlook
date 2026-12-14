@@ -5,10 +5,12 @@ import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, spyOn } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import { createWorkActivity } from '../background-work/activity.js';
+import { runChildOutput } from '../env/child.js';
 import { StarterFailure } from './failure.js';
 import { isPortHeld, starterPortCandidates } from './port.js';
 import { createStarterRunner, type StarterChildLike, type StarterRunnerDeps } from './runner.js';
 import { writeScaffold } from './scaffold.js';
+import { occupiedWslStarterPorts } from './wsl.js';
 
 afterEach(cleanupTempFixtures);
 
@@ -22,9 +24,15 @@ function deadChild(onKill: () => void): EventEmitter & StarterChildLike {
 }
 
 it.each([
-  ['starts a WSL draft on another port when only WSL cannot bind the previous port', false],
-  ['keeps the host port when the WSL port check cannot run', true],
-] as const)('%s', async (_name, checkFails) => {
+  ['starts a WSL draft on another port when only WSL detects an address conflict', 'conflict'],
+  ['starts a WSL draft when every probe bind fails without an address conflict', 'bind-error'],
+  ['starts a WSL draft when the port probe cannot launch', 'ENOENT'],
+  ['starts a WSL draft when the port probe times out', 'timeout'],
+  ['starts a WSL draft when the port probe exits unsuccessfully', 'non-zero'],
+  ['starts a WSL draft when the port probe returns empty output', 'empty'],
+  ['starts a WSL draft when the port probe returns malformed output', 'malformed'],
+  ['starts a WSL draft when the port probe returns an invalid port list', 'invalid-ports'],
+] as const)('%s', async (_name, outcome) => {
   const root = makeStateRoot({ name: 'starter-wsl-port' });
   writeScaffold(root, { 'server.mjs': '' });
   const listener = createServer();
@@ -35,11 +43,31 @@ it.each([
   await new Promise<void>((resolve) => listener.close(() => resolve()));
 
   const child = deadChild(() => child.emit('exit', 0));
+  let probeOutput: string | undefined;
   const runner = createStarterRunner({
-    occupiedRuntimePorts: async () => {
-      if (checkFails) throw new Error('could not run the probe');
-      return new Set([address.port]);
-    },
+    occupiedRuntimePorts: (cwd, preferred, signal) => occupiedWslStarterPorts(cwd, preferred, signal, async (bin, args, options) => {
+      expect(options.timeout).toBe(3_000);
+      expect(options.signal).toBe(signal);
+      switch (outcome) {
+        case 'conflict': return { stdout: JSON.stringify([address.port]), stderr: '' };
+        case 'empty': return { stdout: '', stderr: '' };
+        case 'malformed': return { stdout: 'not JSON', stderr: '' };
+        case 'invalid-ports': return { stdout: JSON.stringify([...starterPortCandidates(preferred), '4700']), stderr: '' };
+        case 'ENOENT': throw Object.assign(new Error('launch failed'), { code: 'ENOENT' });
+        case 'timeout': throw Object.assign(new Error('timed out'), { killed: true, signal: 'SIGKILL' });
+        case 'non-zero': throw Object.assign(new Error('tool unavailable'), { code: 127, stdout: JSON.stringify([...starterPortCandidates(preferred)]) });
+        case 'bind-error': {
+          const preload = `import { Server } from 'node:net';
+            Server.prototype.listen = function () {
+              queueMicrotask(() => this.emit('error', Object.assign(new Error('permission denied'), { code: 'EACCES' })));
+              return this;
+            };`;
+          const result = await runChildOutput(bin, ['--import', `data:text/javascript,${encodeURIComponent(preload)}`, ...args], { ...options, env: { ...process.env } });
+          probeOutput = result.stdout;
+          return result;
+        }
+      }
+    }),
     env: async () => ({}),
     fork: (_modulePath, { env }) => {
       queueMicrotask(() => child.stdout!.emit('data', `starter ready http://127.0.0.1:${env['PORT']}\n`));
@@ -48,7 +76,9 @@ it.each([
   });
   try {
     const port = await runner.spawn(root, address.port);
-    expect(port === address.port).toBe(checkFails);
+    if (outcome === 'conflict') expect(port).not.toBe(address.port);
+    else expect(port).toBe(address.port);
+    if (outcome === 'bind-error') expect(probeOutput).toBe('[]');
     expect(runner.portFor(root)).toBe(port);
   } finally {
     await runner.stop(root);
