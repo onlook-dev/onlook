@@ -19,7 +19,7 @@ import { useCodeStore } from '../../code/store.js';
 import { useSettingsStore } from '../../settings/store.js';
 import { useCanvasStore } from '../store.js';
 import { correctedAnchorPoint } from './anchorPoint.js';
-import { useCanvasMenuDismissal } from './useCanvasMenuDismissal.js';
+import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
 import {
   canvasMenuItems,
   menuSelectionFor,
@@ -239,18 +239,17 @@ export function CanvasNodeMenu({
     };
   }, [readZoomRef]);
 
-  useCanvasMenuDismissal(isMenuOpen);
-
   return (
     <ContextMenu
       ref={triggerRef}
       label={t('canvas.node.menu.label')}
-      menuContent={isMenuOpen ? (
+      menuContent={isMenuOpen ? <>
+        <CanvasMenuDismissal />
         <CanvasNodeMenuItems
           nodeId={nodeId}
           isMenuOpen={isMenuOpen}
         />
-      ) : null}
+      </> : null}
       menuWidth={200}
       style={MENU_SURFACE}
       // The verbs act on the selection, so opening on an unselected node claims it first.
