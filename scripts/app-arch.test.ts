@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { machOArchs, packagedArchProblems } from './app-arch.js';
@@ -49,13 +49,29 @@ test('packaged validation rejects missing Claude and wrong-priority PTY modules'
   roots.push(root);
   const modules = 'Contents/Resources/app.asar.unpacked/node_modules';
   const files = ['Contents/MacOS/Onlook', `${modules}/@anthropic-ai/claude-agent-sdk-darwin-x64/claude`, `${modules}/node-pty/prebuilds/darwin-x64/pty.node`, `${modules}/node-pty/prebuilds/darwin-x64/spawn-helper`];
-  for (const file of files) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), macho('x64')); }
+  for (const file of files) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), macho('x64'), { mode: 0o755 }); }
   expect(packagedArchProblems(root, 'x64')).toEqual([]);
   rmSync(join(root, files[1]!));
   expect(packagedArchProblems(root, 'x64').join()).toContain('Claude is missing');
   mkdirSync(join(root, modules, 'node-pty/build/Release'), { recursive: true });
   writeFileSync(join(root, modules, 'node-pty/build/Release/pty.node'), macho('arm64'));
   expect(packagedArchProblems(root, 'x64').join()).toContain('terminal module is arm64');
+});
+
+test('packaged validation rejects a program Onlook starts that cannot be executed', () => {
+  const root = mkdtempSync(join(tmpdir(), 'studio-arch-'));
+  roots.push(root);
+  const modules = 'Contents/Resources/app.asar.unpacked/node_modules';
+  const pty = `${modules}/node-pty/prebuilds/darwin-x64`;
+  const programs = ['Contents/MacOS/Onlook', `${modules}/@anthropic-ai/claude-agent-sdk-darwin-x64/claude`, `${pty}/spawn-helper`];
+  for (const file of [...programs, `${pty}/pty.node`]) { mkdirSync(dirname(join(root, file)), { recursive: true }); writeFileSync(join(root, file), macho('x64'), { mode: 0o755 }); }
+  chmodSync(join(root, `${pty}/pty.node`), 0o644);
+  expect(packagedArchProblems(root, 'x64')).toEqual([]);
+  for (const program of programs) {
+    chmodSync(join(root, program), 0o644);
+    expect(packagedArchProblems(root, 'x64')).toEqual([expect.stringContaining(`is not executable: ${join(root, program)}`)]);
+    chmodSync(join(root, program), 0o755);
+  }
 });
 
 test('Windows signing never silently falls back to unsigned', () => {
