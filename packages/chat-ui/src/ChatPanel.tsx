@@ -183,7 +183,7 @@ export interface ChatPanelProps {
   onRecallStateChange?: (isActive: boolean) => void;
   onRecallAction?: (stepsBack: number, hadAttachments: boolean, nextAction: PromptRecallNextAction) => void;
   onMessageAction?: (action: MessageAction, role: MessageActionRole) => void;
-  onSend: (text: string) => void | Promise<void>;
+  onSend: (text: string, onSubmitting?: () => void) => void | Promise<void>;
   onResume?: (method: 'play-button' | 'enter') => void | Promise<void>;
   /** True when an image or element chip can form a prompt without text. */
   hasComposerPayload?: boolean;
@@ -678,10 +678,7 @@ export function ChatPanel({
   const sheetScope = useMemo<QuestionSheetScope>(() => ({ justAnswered: sheet.answered, justDismissed: sheet.dismissed }), [sheet.answered, sheet.dismissed]);
   const follow = useTranscriptFollow(state.items.length);
   const { scrollerRef } = follow;
-  const sendPrompt = (text: string): ReturnType<typeof onSend> => {
-    follow.followOnSend();
-    return onSend(text);
-  };
+  const sendPrompt = (text: string) => onSend(text, follow.followOnSend);
   // The last prompt stays on screen as the transcript scrolls past it — the row
   // itself, not a copy. See the hook.
   useStickyUserMessage(scrollerRef);

@@ -126,9 +126,10 @@ describe('send', () => {
     await chat.send('Going out', sending(did, async (request) => {
       did.push(`submit ${JSON.stringify([request.text, request.images?.length, request.skills?.length, request.answersQuestion])}`);
       return { outcome: 'accepted', held: false, submitted: submitted({ images: [file], skills: [skill], evidence: [element('el-1')] }) };
-    }));
+    }), () => { did.push('submitting'); });
     expect(now()).toMatchObject({ composerValue: '', sendRejected: false });
     expect(did).toEqual([
+      'submitting',
       'skill.onSendSettled',
       'canvas.dismissGatherRefusal',
       'submit ["Going out",1,1,true]',
@@ -167,9 +168,10 @@ describe('send', () => {
   test('an unsupported PDF or a skill that is gone stops the send before anything is touched', async () => {
     const { chat, now, did } = open();
     const never = async (): Promise<PromptSubmitResult> => { throw new Error('must not submit'); };
-    await chat.send('x', sending(did, never, { unsupportedPdf: 'brief.pdf' }));
+    const reveal = () => { did.push('submitting'); };
+    await chat.send('x', sending(did, never, { unsupportedPdf: 'brief.pdf' }), reveal);
     expect(now().sendRejected).toBe(false);
-    await chat.send('x', sending(did, never, { skill: { ...sending(did, never).skill, standing: 'gone' } }));
+    await chat.send('x', sending(did, never, { skill: { ...sending(did, never).skill, standing: 'gone' } }), reveal);
     expect(now().sendRejected).toBe(true);
     expect(did).toEqual([]);
   });
