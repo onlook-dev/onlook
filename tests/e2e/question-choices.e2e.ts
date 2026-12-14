@@ -28,15 +28,15 @@ test('long answer choices are fully readable before picking one or several', asy
     const choice = story.getByTestId('question-option').first();
     const next = story.getByTestId('question-next');
     await expect(next).toBeDisabled();
-    await expectWrappedText(choice.locator('button > span:first-child'), 2);
-    await expectWrappedText(choice.locator('button > span:nth-child(2)'), 3);
-
-    await choice.locator('button').click();
-    await next.click();
-    await expect(story.getByTestId('question-send')).toBeDisabled();
     await expectWrappedText(choice.locator('label'), 2);
     await expectWrappedText(choice.locator('span[id]'), 3);
+
     await choice.locator('label').click();
+    await next.click();
+    await expect(story.getByTestId('question-send')).toBeDisabled();
+    await expectWrappedText(choice.locator(':scope > button > span:first-child'), 2);
+    await expectWrappedText(choice.locator(':scope > button > span:nth-child(2)'), 3);
+    await choice.locator(':scope > button').click();
     await expect(story.getByTestId('question-send')).toBeEnabled();
   } finally {
     await closeStudio(app);
