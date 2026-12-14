@@ -258,7 +258,7 @@
   "onboarding.agentApps.signInPage.asking.text": "请在 Onlook 中回复。如果 {app} 仍未连接，请从 {app} 重新开始登录。",
   "onboarding.agentApps.signInPage.failed.title": "Onlook 无法完成 {app} 的连接",
   "onboarding.agentApps.signInPage.failed.text": "请在 Onlook 中再次点按“连接”。",
-  "onboarding.agentApps.other.localPrompt": "添加一个名为“onlook”的 MCP 服务器，URL 为 {url}。如果不确定如何添加，请查看 {guide} 上的 Onlook 配置指南。我会在 Onlook 中批准它的登录。如果你无法登录服务器，或只能以命令方式启动服务器，请改为读取 Onlook 的连接文件 {path}。如果你通过 URL 连接，请使用其中的 tokenUrl。如果你像 Claude Desktop 那样以命令启动服务器，请使用其中的 stdio，但仅当它是一个包含非空字符串 command 和仅含字符串的 args 数组的对象时才可使用。如果文件不存在或无法读取，或者 stdio 缺失、为 null 或无效，请停止，不要更改任何设置，并请我退出并重新打开 Onlook，然后重试。不要写入 null 条目、另建桥接程序或把 tokenUrl 拷贝到命令中。连接后，列出你可以使用的 Onlook 工具。",
+  "onboarding.agentApps.other.localPrompt": "这条消息来自 Onlook。你正在帮助的人从 Onlook 复制了它，好让你连接到 Onlook，和对方一起在 Onlook 中工作。对方可能不知道你的应用如何添加服务器，所以请替对方完成设置，只告诉对方必须自己做的事。添加一个名为“onlook”的 MCP 服务器，URL 为 {url}。{guide} 上的 Onlook 配置指南写明了你的应用该用的命令、对方会被问到什么，以及每种错误的含义，所以请先读它。Onlook 没有 API 密钥。登录由对方在 Onlook 中批准，所以如果你的应用问服务器是否需要身份验证或密钥，请选择该应用的登录方式。如果你的应用无法登录服务器，或只能以命令方式启动服务器，请仅按照配置指南中相关部分的说明，使用位于 {path} 的 Onlook 连接文件。连接后，在 Onlook 中让对方看到你已经在那里。",
   "onboarding.agentApps.idle.codex": "将 Onlook 添加到 ChatGPT Codex 的设置",
   "onboarding.agentApps.section.local": "本地智能体",
   "onboarding.agentApps.section.cloud": "云端连接器",

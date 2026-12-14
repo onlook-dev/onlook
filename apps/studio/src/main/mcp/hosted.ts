@@ -16,13 +16,13 @@ const stillRunning = (tool: string) => ({
 });
 
 export function hostedExecutor(
-  serverFor: (kind: ClientKind, from: OutsideAgentName, seat: string) => McpServer,
+  serverFor: (kind: ClientKind, from: OutsideAgentName, seat: string, agentName: string) => McpServer,
   timeoutMs = CALL_TIMEOUT_MS,
 ): AgentRelayExecutor {
   return {
     call({ seat, kind, agentName, tool, args }) {
       const from = isOutsideAgentName(agentName) ? agentName : 'other';
-      return connectInMemory(serverFor(hostedKind(kind), from, seat), async (client) => {
+      return connectInMemory(serverFor(hostedKind(kind), from, seat, agentName), async (client) => {
         try {
           return await client.callTool({ name: tool, arguments: args }, undefined, { timeout: timeoutMs });
         } catch (error) {

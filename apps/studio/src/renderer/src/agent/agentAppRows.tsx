@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Icon, type IconType } from '@astryxdesign/core/Icon';
+import { setupGuideUrl } from '@studio/events';
 import type { AgentAccessGrant, AgentAccessKind, AgentAppConnectPlan, AgentAppId, AgentAppRow, AgentSignIn, OutsideAgentSetupEntryPoint } from '@studio/events';
 import { t, type StringKey } from '@studio/i18n';
 import type { AgentAppActionHover, AgentAppGroupLink, AgentAppPromptRowProps, AgentAppRowProps } from '@studio/onboarding-ui';
@@ -352,9 +353,8 @@ export function useOtherAgentRows(): AgentAppRowProps[] {
   });
 }
 
-/** The plain local address, which the person approves in Onlook; an app that can't sign in or only starts a command reads the connection file instead. */
 export function otherAgentsPrompt(where: { localUrl: string; connectionFile: string | undefined }): string {
-  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json', guide: AGENT_APPS_HELP });
+  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json', guide: setupGuideUrl(where.localUrl) });
 }
 
 export const COPIED_FOR_MS = 2_000;
