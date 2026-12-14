@@ -1016,6 +1016,10 @@ export class AppServerSession implements AgentBackend {
         }
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
+        if (frame.method === 'turn/started' || frame.method === 'turn/completed') {
+          const threadId = obj(frame.params)?.['threadId'];
+          if (typeof threadId === 'string' && threadId !== this.threadId) return;
+        }
         const retries = frame.method === 'turn/completed' ? retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts) : undefined;
         if (frame.method === 'thread/status/changed') {
           const params = frame.params as { threadId?: string; status?: { type?: string } } | undefined;
