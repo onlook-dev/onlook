@@ -148,6 +148,10 @@ function accountSnapshot(): OnlookState {
   return accountState;
 }
 
+export function refreshTeamsAvailability(): void {
+  accountSnapshot();
+}
+
 function signInMethod(method: unknown): OnlookSignInMethod | undefined {
   return method === 'google' || method === 'github' || method === 'email' ? method : undefined;
 }
