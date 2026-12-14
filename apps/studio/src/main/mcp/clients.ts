@@ -25,11 +25,21 @@ export function kindOf(name: string | undefined): ClientKind {
   return 'other';
 }
 
-/** Telemetry only: these stay kind `other`, with one primer section (ONL-3465). */
+const APP_NAMES: Readonly<Record<string, OutsideAgentClientApp>> = { Zed: 'zed', opencode: 'opencode', 'hermes-agent': 'hermes-agent', joycode: 'joycode' };
+
+/** Telemetry only: these stay kind `other`, with one primer section (ONL-3465). An agent's own script can name itself after a project, so only the app it matches is ever sent, never the name. */
 export function appOf(name: string | undefined): OutsideAgentClientApp | undefined {
   if (name === undefined || kindOf(name) !== 'other') return undefined;
   if (name.startsWith('Visual Studio Code')) return 'vscode';
-  return name === 'Zed' ? 'zed' : undefined;
+  return Object.hasOwn(APP_NAMES, name) ? APP_NAMES[name] : undefined;
+}
+
+/** Claude Code puts `CLAUDE_AGENT_SDK_CLIENT_APP` in its User-Agent, so a connection its CLI makes for Onlook says so. */
+export const SETUP_CLIENT_APP = 'onlook-setup';
+
+/** `claude mcp get` connects to the server it is asked about, under the same name as a person's session. */
+export function isOnlookSetup(userAgent: string | undefined): boolean {
+  return userAgent?.includes(`client-app/${SETUP_CLIENT_APP}`) === true;
 }
 
 const KINDS: readonly ClientKind[] = ['claude-code', 'codex', 'claude-desktop', 'claude-desktop-folder', 'gemini', 'other'];
@@ -39,9 +49,25 @@ function reinitializesOnNotFound(kind: ClientKind, saysSo: boolean): boolean {
   return kind === 'claude-code' || kind === 'codex' || saysSo;
 }
 
-export function sessionIdFor(kind: ClientKind, name?: OutsideAgentName, shown?: string): string {
-  return [kind, name, shown, randomUUID()].filter((part) => part !== undefined).join('.');
+export function sessionIdFor(kind: ClientKind, name?: OutsideAgentName, shown?: string, app?: OutsideAgentClientApp): string {
+  return [kind, name, shown, app === undefined ? randomUUID() : `${app}_${randomUUID()}`].filter((part) => part !== undefined).join('.');
 }
+
+const CLIENT_APPS: readonly OutsideAgentClientApp[] = ['vscode', ...Object.values(APP_NAMES)];
+const LAST_PART = /\.(?:([a-z-]+)_)?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+
+/** The id is whatever the client presents, so only one shaped as Onlook issues them is read. */
+function lastPartOf(sessionId: string | undefined): { app?: OutsideAgentClientApp; random: string } | undefined {
+  const [, named, random] = LAST_PART.exec(sessionId ?? '') ?? [];
+  if (random === undefined) return undefined;
+  if (named === undefined) return { random };
+  const app = CLIENT_APPS.find((known) => known === named);
+  return app === undefined ? undefined : { app, random };
+}
+
+export const appOfSession = (sessionId: string | undefined): OutsideAgentClientApp | undefined => lastPartOf(sessionId)?.app;
+
+export const telemetrySessionId = (sessionId: string | undefined): string | undefined => lastPartOf(sessionId)?.random;
 
 function middleOf(sessionId: string | undefined): string[] {
   return sessionId?.split('.').slice(1, -1) ?? [];
@@ -79,7 +105,7 @@ export function sessionPolicy(shownTo: (kind: ClientKind) => Promise<string>): S
   return {
     sessionIdFor: async (client, request) => {
       const kind = kindOf(client.name);
-      return sessionIdFor(kind, outsideAgentNameOf(client.name), reinitializesOnNotFound(kind, request.reinitializes) ? await shownTo(kind) : undefined);
+      return sessionIdFor(kind, outsideAgentNameOf(client.name), reinitializesOnNotFound(kind, request.reinitializes) ? await shownTo(kind) : undefined, appOf(client.name));
     },
     isCurrentSession: async (sessionId) => {
       const shown = shownInSession(sessionId);

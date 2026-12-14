@@ -19,7 +19,7 @@ import { stateRoot } from '../state/root.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
 import { agentAppRow, checkAgentApp, connectAgentApp, noteClaudeConnectorHeard, removeAgentApp, signInAgentApp, type AgentAppHost, type AgentAppPlaces, type LocalAppId, type LocalSignIns } from './agent-apps.js';
 import { appOfClient, CLAUDE_CODE_CLIENT, CODEX_CLIENT, type LocalAuth } from './local-auth.js';
-import type { ClientKind } from './clients.js';
+import { SETUP_CLIENT_APP, type ClientKind } from './clients.js';
 import type { AgentRelay } from '../cloud/client.js';
 
 const logger = log('mcp');
@@ -49,6 +49,7 @@ export function childEnv(env: Env, places: AgentAppPlaces): Env {
   return {
     ...base,
     HOME: places.home,
+    CLAUDE_AGENT_SDK_CLIENT_APP: SETUP_CLIENT_APP,
     ...(places.claudeConfigDir === undefined ? {} : { CLAUDE_CONFIG_DIR: places.claudeConfigDir }),
     ...(places.codexHome === undefined ? {} : { CODEX_HOME: places.codexHome }),
   };

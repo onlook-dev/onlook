@@ -108,7 +108,7 @@ function AgentAppsStill({ scene, isIsolated }: { scene: Scene; isIsolated: boole
   const root = useRef<HTMLDivElement>(null);
   useState(() => {
     answerFor(scene);
-    if (IN_SETTINGS.includes(scene)) useSettingsDialogStore.setState({ source: 'menu', focus: 'agent-apps' });
+    if (IN_SETTINGS.includes(scene)) useSettingsDialogStore.setState({ isOpen: true, source: 'menu', focus: 'agent-apps' });
     return null;
   });
   useSceneStore(scene);

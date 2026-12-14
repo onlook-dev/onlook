@@ -85,7 +85,7 @@ interface Definition {
 type ToolOutcome = 'ok' | 'error';
 
 export interface ToolHooks {
-  called: (tool: OfferedToolName, outcome: ToolOutcome) => void;
+  called: (tool: OfferedToolName, outcome: ToolOutcome, durationMs: number) => void;
   /** Who is calling, for the band. */
   agent: OutsideAgentName | null;
   /** The calling session's cursor. */
@@ -256,6 +256,7 @@ function firstReplyOf(hooks: ToolHooks): string | undefined {
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Handler {
   return async (args, extra) => {
     let outcome: ToolOutcome = 'error';
+    const startedAt = performance.now();
     const asked = args['project'] ?? args['folder'];
     const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
     const ended = noteAgentCall(hooks.seat, named);
@@ -269,7 +270,7 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
     } finally {
       ended();
       logger.info('mcp tool called', { tool: name, outcome });
-      hooks.called(name, outcome);
+      hooks.called(name, outcome, Math.round(performance.now() - startedAt));
     }
   };
 }
