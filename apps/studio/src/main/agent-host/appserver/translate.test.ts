@@ -807,8 +807,8 @@ describe('a codex failure reports a codex reason (ONL-2463)', () => {
   });
 
   it.each(['apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded'])(
-    'names %s as a billing failure without relying on the provider message', (codexErrorInfo) => {
-      expect(failed({ message: 'Request failed', codexErrorInfo }).code).toBe('billing_error');
+    'names %s as a spend limit without relying on the provider message', (codexErrorInfo) => {
+      expect(failed({ message: 'Insufficient credits', codexErrorInfo }).code).toBe('spend_limit_exceeded');
     },
   );
 

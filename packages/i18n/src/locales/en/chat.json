@@ -219,6 +219,7 @@
   "chat.error.reason.rateLimited": "You have reached a usage limit. Try again later.",
   "chat.error.reason.maxTurns": "The agent stopped at its turn limit for this message.",
   "chat.error.reason.maxBudget": "The agent stopped at its spend limit for this message.",
+  "chat.error.reason.spendLimitExceeded": "The API spending limit was reached.",
   "chat.error.reason.toolUseFailed": "The agent’s tool calls kept failing.",
   "chat.error.reason.turnSetupFailed": "This turn could not be started.",
   "chat.error.reason.modelError": "The model failed on this message.",

@@ -59,6 +59,7 @@ const PLAIN_REASON_CODES = [
   'rate_limited',
   'max_turns',
   'max_budget',
+  'spend_limit_exceeded',
   'tool_use_failed',
   'turn_setup_failed',
   'model_error',

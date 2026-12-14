@@ -219,6 +219,7 @@
   "chat.error.reason.rateLimited": "已达到用量上限，请稍后再试一次。",
   "chat.error.reason.maxTurns": "智能体处理这条消息时达到轮次上限，已中断。",
   "chat.error.reason.maxBudget": "智能体处理这条消息时达到花费上限，已中断。",
+  "chat.error.reason.spendLimitExceeded": "已达到 API 支出上限。",
   "chat.error.reason.toolUseFailed": "智能体的工具调用多次失败。",
   "chat.error.reason.turnSetupFailed": "无法开始本轮回复。",
   "chat.error.reason.modelError": "模型处理这条消息时失败。",

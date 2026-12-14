@@ -28,6 +28,7 @@ export interface ChatErrorReasonStrings {
   rate_limited: string;
   max_turns: string;
   max_budget: string;
+  spend_limit_exceeded: string;
   tool_use_failed: string;
   turn_setup_failed: string;
   model_error: string;

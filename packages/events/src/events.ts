@@ -106,6 +106,7 @@ export type SessionErrorCode =
   | 'spawn_failed'
   | 'rate_limited'
   | 'usage_limit_exceeded'
+  | 'spend_limit_exceeded'
   | 'billing_error'
   | 'api_error'
   | 'prompt_too_long'

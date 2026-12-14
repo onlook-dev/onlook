@@ -1064,7 +1064,6 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     await until(() => wire.sent.some((entry) => entry.method === 'thread/start'));
     expect(config?.[`projects.${JSON.stringify(cwd)}.trust_level`]).toBe('"untrusted"');
     expect(config?.['features.default_mode_request_user_input']).toBe('true');
-    expect(config?.['features.code_mode.direct_only_tool_namespaces']).toBe('["message_user"]');
   });
   it('gives captures Project ownership so cleanup finds them without a legacy thread id', async () => {
     const wire = fakeWire(HANDSHAKE);
@@ -1111,6 +1110,31 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     expect(params?.approvalsReviewer).toBe('user');
     // `never` would make codex refuse every host tool with no request at all.
     expect(params?.approvalPolicy).toBe('on-request');
+    expect(params?.config).toEqual({ 'features.code_mode.direct_only_tool_namespaces': ['message_user'] });
+  });
+
+  it('adds the question namespace without replacing configured direct namespaces on resume', async () => {
+    const first = await openedSession();
+    await first.session.close();
+    const resumed = await openedSession((method) => {
+      if (method === 'config/read') return { config: { features: { code_mode: { direct_only_tool_namespaces: ['custom', 'message_user'] } } } };
+      if (method === 'thread/resume') return { thread: { id: 'thread-1' } };
+      return HANDSHAKE(method);
+    }, { cwd: first.session.cwd });
+    expect(resumed.wire.sent.find((request) => request.method === 'thread/resume')?.params).toMatchObject({
+      config: { 'features.code_mode.direct_only_tool_namespaces': ['custom', 'message_user'] },
+    });
+  });
+
+  it('does not start a thread when closed during namespace discovery', async () => {
+    const config = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method) => method === 'config/read' ? config.promise : HANDSHAKE(method));
+    const { session } = startingSession(wire, 'close-during-config');
+    await until(() => wire.sent.some((request) => request.method === 'skills/list'));
+    await session.close();
+    config.resolve({ config: { features: { code_mode: { direct_only_tool_namespaces: ['custom'] } } } });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(wire.sent.some((request) => request.method === 'thread/start')).toBe(false);
   });
 
   it('offers approve and deny only, with no always-allow to remember', async () => {

@@ -219,6 +219,7 @@
   "chat.error.reason.rateLimited": "使用上限に達しました。しばらくしてからもう一度お試しください。",
   "chat.error.reason.maxTurns": "エージェントはこのメッセージのターン上限に達したため停止しました。",
   "chat.error.reason.maxBudget": "エージェントはこのメッセージの支出上限に達したため停止しました。",
+  "chat.error.reason.spendLimitExceeded": "API の利用額が上限に達しました。",
   "chat.error.reason.toolUseFailed": "エージェントのツール呼び出しが失敗し続けました。",
   "chat.error.reason.turnSetupFailed": "このターンを開始できませんでした。",
   "chat.error.reason.modelError": "このメッセージでモデルがエラーになりました。",

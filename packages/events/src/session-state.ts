@@ -277,7 +277,7 @@ export function createSessionProjection(): SessionProjection {
             ...(e.code === 'billing_error' ? { limit: { window: 'credits' as const } } :
               isLimitShaped(e.code, e.apiErrorStatus) ? { limit: rateLimitHit(state.limits ?? [], e.ts / 1000) } : {}),
             ...(e.apiErrorStatus === undefined ? {} : { apiErrorStatus: e.apiErrorStatus }),
-            ...(turnPrompt && e.code !== 'billing_error' ? { retry: turnPrompt } : {}),
+            ...(turnPrompt && e.code !== 'billing_error' && e.code !== 'spend_limit_exceeded' ? { retry: turnPrompt } : {}),
           });
           turnHasErrorRow = true;
         }

@@ -138,6 +138,14 @@ interface ThreadResponse {
 }
 
 const APPSERVER_SANDBOX: PermissionMode = 'danger-full-access';
+const DIRECT_TOOL_NAMESPACES = 'features.code_mode.direct_only_tool_namespaces';
+
+function questionNamespaces(response: unknown): string[] {
+  const features = obj(obj(obj(response)?.['config'])?.['features']);
+  const namespaces = obj(features?.['code_mode'])?.['direct_only_tool_namespaces'];
+  const configured = Array.isArray(namespaces) ? namespaces.filter((value): value is string => typeof value === 'string') : [];
+  return [...new Set([...configured, 'message_user'])];
+}
 
 /**
  * One entry, so the composer's control renders disabled rather than offering a choice codex
@@ -1000,7 +1008,6 @@ export class AppServerSession implements AgentBackend {
       [`projects.${JSON.stringify(wsl?.linuxPath ?? this.cwd)}.trust_level`]: '"untrusted"',
       // Default mode gates `request_user_input` at call time behind this flag (ONL-2215).
       'features.default_mode_request_user_input': 'true',
-      'features.code_mode.direct_only_tool_namespaces': '["message_user"]',
     };
     if (this.opts.reasoningSummary !== undefined) {
       config['model_reasoning_summary'] = this.opts.reasoningSummary;
@@ -1012,7 +1019,7 @@ export class AppServerSession implements AgentBackend {
         // agent's last words before the crash (ONL-3104).
         if (this.closed) return;
         const result = obj(frame.result);
-        if (!frame.method?.startsWith('account/') && result?.['requiresOpenaiAuth'] === undefined && result?.['rateLimits'] === undefined) {
+        if (!frame.method?.startsWith('account/') && result?.['requiresOpenaiAuth'] === undefined && result?.['rateLimits'] === undefined && result?.['config'] === undefined) {
           this.capture.write('in', frame);
         }
         const bag = frame as unknown as Record<string, unknown>;
@@ -1153,8 +1160,12 @@ export class AppServerSession implements AgentBackend {
     this.transport.notify('initialized');
     void this.refreshPlanUsage(this.transport);
 
+    const directNamespaces = this.transport.request('config/read', { cwd: wsl?.linuxPath ?? this.cwd }, 1_000)
+      .then(questionNamespaces, () => questionNamespaces(undefined));
     await this.publishModels();
     await this.publishSkills();
+    if (this.abandoned()) return;
+    const namespaces = await directNamespaces;
     if (this.abandoned()) return;
 
     const toolSpecs = this.opts.tools ? appServerToolSpecs(this.opts.tools) : [];
@@ -1172,6 +1183,7 @@ export class AppServerSession implements AgentBackend {
       approvalPolicy: 'on-request',
       // Unset, codex resolves `auto_review` and a subagent answers our approvals instead of the user (ONL-2190).
       approvalsReviewer: 'user',
+      config: { [DIRECT_TOOL_NAMESPACES]: namespaces },
       ...(briefingText === undefined ? {} : { developerInstructions: briefingText }),
       // Thread-level only; a resume cannot change the set.
       ...(toolSpecs.length === 0 ? {} : { dynamicTools: toolSpecs }),
