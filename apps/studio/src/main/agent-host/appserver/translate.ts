@@ -366,7 +366,7 @@ export function handleAppServerFrame(
         }
         case 'agentMessage': {
           const blockId = log.currentBlock(id);
-          if (blockId !== undefined) log.push({ type: 'text.end', blockId, text: str(item['text']) ?? '' });
+          if (blockId !== undefined) log.endTextBlock(blockId, str(item['text']) ?? '');
           state.openBlocks.delete(id);
           log.closeBlock(id);
           return;

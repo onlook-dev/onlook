@@ -273,19 +273,21 @@ describe('the turn ends natively — nothing is synthesized', () => {
 
 describe('agent message completion', () => {
   it('shows a question delivered without text deltas', () => {
-    const item = { type: 'agentMessage', id: 'question', phase: 'commentary' };
     const text = 'Which layout should I use?';
+    const item = {
+      type: 'agentMessage', id: 'question', phase: 'final_answer', delivery: 'async', text,
+      questions: [{ title: text, options: ['Grid', 'List'] }],
+    };
     const { events } = drive([
       turnStarted,
-      started({ ...item, text: '' }),
-      completed({ ...item, text }),
-      turnCompleted(),
+      started(item),
+      completed(item),
     ]);
     expect(foldSessionState(events).items.filter((item) => item.kind === 'assistant-text'))
       .toEqual([expect.objectContaining({ text, isStreaming: false })]);
   });
 
-  it.each(['A streamed reply.', '', undefined])('keeps streamed text without duplicating it (completion text: %j)', (text) => {
+  it.each(['A streamed reply.', 'A revised reply.', '', undefined])('keeps streamed text without duplicating it (completion text: %j)', (text) => {
     const item = { type: 'agentMessage', id: 'reply' };
     const { events } = drive([
       turnStarted,
@@ -307,6 +309,7 @@ describe('an interrupted turn leaves nothing spinning', () => {
       started({ type: 'agentMessage', id: 'msg_1' }),
       { method: 'item/agentMessage/delta', params: { itemId: 'msg_1', delta: 'half a sen' } },
       turnCompleted({ status: 'interrupted', durationMs: 6011 }),
+      completed({ type: 'agentMessage', id: 'msg_1', text: 'Late completion' }),
     ]);
     expect(types(events)).toEqual([
       'turn.started',
