@@ -183,6 +183,8 @@ function projectFilePath(project: string, asked: string, file: boolean, reach: F
 export interface FileReply {
   ok: boolean;
   text: string;
+  /** The whole path of the file a save or a delete changed. */
+  changed?: string;
 }
 
 function isBinary(buffer: Buffer): boolean {
@@ -254,7 +256,7 @@ export function writeFile(project: string, asked: string, content: string, reach
   if (existsSync(target.path) && statSync(target.path).isDirectory()) return { ok: false, text: `${asked} is a folder.` };
   if (reach.kind === 'project') writeAtomicFile(target.resolved, content, keptMode(target.resolved));
   else writeAtomicFile(target.path, content);
-  return { ok: true, text: `Wrote ${target.relative} (${String(bytes)} bytes).` };
+  return { ok: true, text: `Wrote ${target.relative} (${String(bytes)} bytes).`, changed: target.resolved };
 }
 
 export function editFile(project: string, asked: string, oldText: string, newText: string, replaceAll: boolean, reach: FileReach = PAGE_FILES): FileReply {
@@ -271,7 +273,7 @@ export function editFile(project: string, asked: string, oldText: string, newTex
   const written = writeFile(project, asked, next, reach);
   if (!written.ok) return written;
   const replaced = replaceAll ? count : 1;
-  return { ok: true, text: `Edited ${target.relative}: ${String(replaced)} replacement${replaced === 1 ? '' : 's'}.` };
+  return { ok: true, text: `Edited ${target.relative}: ${String(replaced)} replacement${replaced === 1 ? '' : 's'}.`, changed: target.resolved };
 }
 
 export function deleteFile(project: string, asked: string, reach: FileReach = PAGE_FILES): FileReply {
@@ -280,5 +282,5 @@ export function deleteFile(project: string, asked: string, reach: FileReach = PA
   const found = lstatSync(target.path, { throwIfNoEntry: false });
   if (found?.isFile() !== true) return { ok: false, text: `${asked} is not a file in the Project.` };
   unlinkSync(target.path);
-  return { ok: true, text: `Deleted ${target.relative}.` };
+  return { ok: true, text: `Deleted ${target.relative}.`, changed: target.resolved };
 }
