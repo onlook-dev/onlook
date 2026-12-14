@@ -6,26 +6,39 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { isContainedIn } from '../server/owner.js';
 import { STUDIO_SYSTEM_AUTHOR, systemAuthorArgs } from '../starter/retire.js';
 import { stateRoot } from '../state/root.js';
-import { git, initializeRepository } from '../workspace/git.js';
+import { git, gitFailureDetail, initializeRepository, worktreePointer } from '../workspace/git.js';
 import { workspaceRoot } from '../workspace/store.js';
 
 export const START_COMMIT_MESSAGE = 'Start';
 
-export type FolderPrepared =
-  | { ok: true; folder: string; changes: string[] }
+type FolderStarted = { ok: true; change: string } | { ok: false; refusal: string };
+
+/** `start` makes the repository or first commit the folder lacks; until it runs, nothing in the folder has changed. */
+export type FolderChecked =
+  | { ok: true; folder: string; start?: () => Promise<FolderStarted> }
   | { ok: false; refusal: string };
 
 const IGNORED_ENTRIES = new Set(['.DS_Store']);
+const AGENT_SETTINGS_FOLDERS = new Set(['.agents', '.claude', '.codex', '.cursor', '.gemini', '.opencode']);
+const AGENT_SETTINGS_FILES = new Set(['.mcp.json']);
 const EMPTY_SCAN_LIMIT = 200;
 
-/** Empty folders nested inside count as empty; any file, link or more than a couple hundred entries does not. */
+function agentSettingsIn(folder: string): string[] {
+  return readdirSync(folder, { withFileTypes: true })
+    .filter((entry) => (entry.isDirectory() ? AGENT_SETTINGS_FOLDERS : entry.isFile() ? AGENT_SETTINGS_FILES : undefined)?.has(entry.name) === true)
+    .map((entry) => entry.name)
+    .sort();
+}
+
+/** Empty folders nested inside count as empty, and so do agent apps' settings at the top; any other file, link or more than a couple hundred entries does not. */
 export function holdsNoFiles(folder: string): boolean {
+  const settings = new Set(agentSettingsIn(folder));
   let seen = 0;
   const walk = (dir: string): boolean => {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
       seen += 1;
       if (seen > EMPTY_SCAN_LIMIT) return false;
-      if (IGNORED_ENTRIES.has(entry.name)) continue;
+      if (IGNORED_ENTRIES.has(entry.name) || (dir === folder && settings.has(entry.name))) continue;
       if (!entry.isDirectory()) return false;
       if (!walk(join(dir, entry.name))) return false;
     }
@@ -65,20 +78,110 @@ function defaultRoots(): ForbiddenRoots {
   return { home: canonicalPath(homedir()), onlookData: [canonicalPath(stateRoot()), canonicalPath(workspaceRoot())] };
 }
 
-export async function prepareFolder(asked: string, roots: ForbiddenRoots = defaultRoots()): Promise<FolderPrepared> {
-  if (!isAbsolute(asked)) return { ok: false, refusal: `${asked} is not an absolute path. Call open_folder with the full path of the folder you are working in.` };
-  let isDirectory = false;
+async function startUnborn(folder: string, branchRef: string): Promise<FolderStarted> {
+  const started = await commitStart(folder, branchRef);
+  if (!started.ok) return { ok: false, refusal: `Onlook could not make the first commit in ${folder}: ${started.err}. Ask the person to make one (git commit), then call open_folder again.` };
+  return {
+    ok: true,
+    change: `The repository had no commits, so Onlook made one empty commit ("${START_COMMIT_MESSAGE}", by Onlook) on branch ${branchRef.slice('refs/heads/'.length)}. The commit holds no files, and every file, staged or not, was left as it was.`,
+  };
+}
+
+async function startEmpty(folder: string): Promise<FolderStarted> {
+  const settings = agentSettingsIn(folder);
+  const was = settings.length === 0 ? 'The folder was empty' : `The folder held nothing but agent settings (${settings.join(', ')})`;
+  const initialized = await initializeRepository(folder);
+  if (!initialized.ok) return { ok: false, refusal: `Onlook could not start a git repository in ${folder}: ${initialized.err}. Check that git works in a terminal, then try again.` };
+  const started = await commitStart(folder, 'refs/heads/main');
+  if (!started.ok) return { ok: false, refusal: `Onlook started a git repository in ${folder} (a .git folder) but could not make its first commit: ${started.err}.` };
+  return {
+    ok: true,
+    change: `${was}, so Onlook started a git repository in it (a .git folder, branch main) and made one empty commit ("${START_COMMIT_MESSAGE}", by Onlook). No other file was added.`,
+  };
+}
+
+export function expandHome(asked: string): string {
+  return asked === '~' || /^~[/\\]/.test(asked) ? join(homedir(), asked.slice(1)) : asked;
+}
+
+/** The folder a path asks for: itself, or for a file the folder that holds it. Undefined when nothing is there. */
+export function folderAsked(asked: string): string | undefined {
   try {
-    isDirectory = statSync(asked).isDirectory();
+    return canonicalPath(statSync(asked).isDirectory() ? asked : dirname(asked));
   } catch {
-    return { ok: false, refusal: `${asked} does not exist. Check the path, or make the folder first, then call open_folder again.` };
+    return undefined;
   }
-  if (!isDirectory) return { ok: false, refusal: `${asked} is a file, not a folder. Call open_folder with the folder that holds it.` };
-  const folder = canonicalPath(asked);
+}
+
+async function checkRepository(folder: string, asked: string): Promise<FolderChecked> {
+  const [gitDir, commonDir] = await Promise.all([
+    git(folder, ['rev-parse', '--path-format=absolute', '--git-dir']),
+    git(folder, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
+  ]);
+  if (gitDir.ok && commonDir.ok && canonicalPath(gitDir.out) === canonicalPath(commonDir.out) && canonicalPath(dirname(commonDir.out)) !== folder) {
+    return { ok: false, refusal: `${folder} keeps its git folder somewhere else (it is a submodule, or was made with --separate-git-dir), so Onlook won't open it in place. Tell the person, and work in a folder that holds its own .git.` };
+  }
+  const head = await git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+  if (head.ok && head.out !== '') return { ok: true, folder };
+  const branchRef = await git(folder, ['symbolic-ref', 'HEAD']);
+  if (!branchRef.ok || !branchRef.out.startsWith('refs/heads/')) {
+    return { ok: false, refusal: `${folder} is not on a branch, and its repository has no commits. Ask the person to check out a branch and make a first commit, then call open_folder again.` };
+  }
+  const branch = branchRef.out.slice('refs/heads/'.length);
+  const remotes = await git(folder, ['remote']);
+  if (!remotes.ok || remotes.out !== '') {
+    const fetched = await git(folder, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
+    if (fetched.ok && fetched.out === '') {
+      return {
+        ok: false,
+        refusal:
+          `${folder} has a remote but no commit of its own, and nothing has been fetched from the remote, so Onlook won't make a first commit there: ` +
+          "it would either clash with the remote's history or be published as the repository's first commit on the next push. " +
+          'If the remote has history, ask the person to fetch from it and check out a branch; if it is empty, ask them to make the first commit themselves, or to ask you to make it. Then call open_folder again.',
+      };
+    }
+    return {
+      ok: false,
+      refusal:
+        `${folder} has a remote with history but no commit of its own yet, and a first commit from Onlook would not share that history. ` +
+        'Ask the person to fetch from the remote and check out a branch, then call open_folder again.',
+    };
+  }
+  const others = await git(folder, ['for-each-ref', '--count=1', '--format=%(refname)']);
+  if (!others.ok || others.out !== '') {
+    return {
+      ok: false,
+      refusal: `${folder} is on branch ${branch}, which has no commits yet, and the repository has other branches. Onlook won't make a commit there. Ask the person to commit on ${branch} or switch to a branch with commits, then call open_folder again.`,
+    };
+  }
+  if (canonicalPath(asked) !== folder) {
+    return {
+      ok: false,
+      refusal:
+        `${asked} is inside the git repository at ${folder}, which has no commits, and Onlook makes a first commit only in a repository you name. ` +
+        `To open that whole repository, call open_folder with ${folder}; if it isn't the project you meant, tell the person about it.`,
+    };
+  }
+  return { ok: true, folder, start: () => startUnborn(folder, branchRef.out) };
+}
+
+/** The folder in the answer can hold the one asked for, and then it never comes with a `start`: only a folder asked for by name is changed. */
+export async function checkFolder(asked: string, roots: ForbiddenRoots = defaultRoots()): Promise<FolderChecked> {
+  if (!isAbsolute(asked)) return { ok: false, refusal: `${asked} is not an absolute path. Call open_folder with the full path of the folder you are working in.` };
+  const folder = folderAsked(asked);
+  if (folder === undefined) return { ok: false, refusal: `${asked} does not exist. Check the path, or make the folder first, then call open_folder again.` };
   const forbidden = forbiddenFolder(folder, roots);
   if (forbidden !== undefined) return { ok: false, refusal: `Onlook won't open ${folder}: ${forbidden}. Call open_folder with the project folder you are working in.` };
 
   const top = await git(folder, ['rev-parse', '--show-toplevel'], { env: { LC_ALL: 'C' } });
+  if (top.missing) {
+    return {
+      ok: false,
+      refusal:
+        `Onlook needs git to open ${folder}, and git isn't installed on the computer Onlook runs on, or Onlook can't find it. The folder itself is fine as it is. ` +
+        'Ask the person to install git and restart Onlook, then call open_folder again.',
+    };
+  }
   if (top.ok && top.out !== '') {
     const topLevel = canonicalPath(top.out);
     if (topLevel !== folder) {
@@ -91,55 +194,8 @@ export async function prepareFolder(asked: string, roots: ForbiddenRoots = defau
             'With their yes, run `git init` in it and call open_folder again.',
         };
       }
-      return { ok: false, refusal: `${folder} is inside the git repository at ${topLevel}. Call open_folder with ${topLevel} instead.` };
     }
-    const [gitDir, commonDir] = await Promise.all([
-      git(folder, ['rev-parse', '--path-format=absolute', '--git-dir']),
-      git(folder, ['rev-parse', '--path-format=absolute', '--git-common-dir']),
-    ]);
-    if (gitDir.ok && commonDir.ok && canonicalPath(gitDir.out) === canonicalPath(commonDir.out) && canonicalPath(dirname(commonDir.out)) !== folder) {
-      return { ok: false, refusal: `${folder} keeps its git folder somewhere else (it is a submodule, or was made with --separate-git-dir), so Onlook won't open it in place. Tell the person, and work in a folder that holds its own .git.` };
-    }
-    const head = await git(folder, ['rev-parse', '--verify', '--quiet', 'HEAD']);
-    if (head.ok && head.out !== '') return { ok: true, folder, changes: [] };
-    const branchRef = await git(folder, ['symbolic-ref', 'HEAD']);
-    if (!branchRef.ok || !branchRef.out.startsWith('refs/heads/')) {
-      return { ok: false, refusal: `${folder} is not on a branch, and its repository has no commits. Ask the person to check out a branch and make a first commit, then call open_folder again.` };
-    }
-    const branch = branchRef.out.slice('refs/heads/'.length);
-    const remotes = await git(folder, ['remote']);
-    if (!remotes.ok || remotes.out !== '') {
-      const fetched = await git(folder, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes']);
-      if (fetched.ok && fetched.out === '') {
-        return {
-          ok: false,
-          refusal:
-            `${folder} has a remote but no commit of its own, and nothing has been fetched from the remote, so Onlook won't make a first commit there: ` +
-            "it would either clash with the remote's history or be published as the repository's first commit on the next push. " +
-            'If the remote has history, ask the person to fetch from it and check out a branch; if it is empty, ask them to make the first commit themselves, or to ask you to make it. Then call open_folder again.',
-        };
-      }
-      return {
-        ok: false,
-        refusal:
-          `${folder} has a remote with history but no commit of its own yet, and a first commit from Onlook would not share that history. ` +
-          'Ask the person to fetch from the remote and check out a branch, then call open_folder again.',
-      };
-    }
-    const others = await git(folder, ['for-each-ref', '--count=1', '--format=%(refname)']);
-    if (!others.ok || others.out !== '') {
-      return {
-        ok: false,
-        refusal: `${folder} is on branch ${branch}, which has no commits yet, and the repository has other branches. Onlook won't make a commit there. Ask the person to commit on ${branch} or switch to a branch with commits, then call open_folder again.`,
-      };
-    }
-    const started = await commitStart(folder, branchRef.out);
-    if (!started.ok) return { ok: false, refusal: `Onlook could not make the first commit in ${folder}: ${started.err}. Ask the person to make one (git commit), then call open_folder again.` };
-    return {
-      ok: true,
-      folder,
-      changes: [`The repository had no commits, so Onlook made one empty commit ("${START_COMMIT_MESSAGE}", by Onlook) on branch ${branch}. The commit holds no files, and every file, staged or not, was left as it was.`],
-    };
+    return checkRepository(topLevel, asked);
   }
 
   if (!top.ok && top.err.includes('dubious ownership')) {
@@ -155,6 +211,10 @@ export async function prepareFolder(asked: string, roots: ForbiddenRoots = defau
   if (bare.ok && bare.out === 'true') {
     return { ok: false, refusal: `${folder} is a bare repository, with no working files to show. Call open_folder with a checkout of it.` };
   }
+  if (worktreePointer(folder) !== undefined) return { ok: false, refusal: refusalWords('repository-gone', folder) };
+  if (!top.ok && !top.err.includes('not a git repository')) {
+    return { ok: false, refusal: `Git could not read the repository at ${folder}: ${gitFailureDetail('rev-parse', top)}. Tell the person what git said, and call open_folder again once git works there.` };
+  }
 
   if (!holdsNoFiles(folder)) {
     return {
@@ -164,15 +224,10 @@ export async function prepareFolder(asked: string, roots: ForbiddenRoots = defau
         'start a git repository there. With their yes, run `git init` in it and call open_folder again; Onlook then makes one empty commit and changes no file.',
     };
   }
-  const initialized = await initializeRepository(folder);
-  if (!initialized.ok) return { ok: false, refusal: `Onlook could not start a git repository in ${folder}: ${initialized.err}. Check that git works in a terminal, then try again.` };
-  const started = await commitStart(folder, 'refs/heads/main');
-  if (!started.ok) return { ok: false, refusal: `Onlook started a git repository in ${folder} (a .git folder) but could not make its first commit: ${started.err}.` };
-  return {
-    ok: true,
-    folder,
-    changes: [`The folder was empty, so Onlook started a git repository in it (a .git folder, branch main) and made one empty commit ("${START_COMMIT_MESSAGE}", by Onlook). No other file was added.`],
-  };
+  if (canonicalPath(asked) !== folder) {
+    return { ok: false, refusal: `${asked} is a file in ${folder}, which has no git repository, and Onlook starts one only in a folder you name. To start one there, call open_folder with ${folder}.` };
+  }
+  return { ok: true, folder, start: () => startEmpty(folder) };
 }
 
 const REFUSALS: Record<ProjectImportRefusalReason, (folder: string) => string> = {
@@ -183,7 +238,7 @@ const REFUSALS: Record<ProjectImportRefusalReason, (folder: string) => string> =
   'already-a-project': (folder) => `Onlook already shows ${folder} as a Project. Call open_project with it.`,
   busy: (folder) => `Onlook is making or removing a Project at ${folder} right now. Wait a few seconds and call open_folder again.`,
   'being-cleaned-up': (folder) => `${folder} is a leftover Onlook is deleting. Work in another folder.`,
-  'fields-incomplete': (folder) => `Onlook could not read which branch ${folder} is on (HEAD may be detached). Check out a branch there, then call open_folder again.`,
+  'fields-incomplete': (folder) => `Onlook could not read which branch ${folder} is on. Check that git works there, then call open_folder again.`,
   'runtime-unavailable': (folder) => `Onlook could not run git for ${folder}. Check that git works in a terminal, then try again.`,
 };
 
@@ -197,7 +252,7 @@ export interface Served {
   made: boolean;
 }
 
-export type ServingFacts = { kind: 'in-place'; isPlain: boolean; served?: Served; chat?: boolean; runTools?: boolean } | { kind: 'onlook'; isStarter: boolean; runTools?: boolean };
+export type ServingFacts = { kind: 'in-place'; isPlain: boolean; part?: { asked: string; project: string }; served?: Served; chat?: boolean; runTools?: boolean } | { kind: 'onlook'; isStarter: boolean; runTools?: boolean };
 
 export function servingWords(facts: ServingFacts): string[] {
   if (facts.kind === 'onlook') {
@@ -208,13 +263,17 @@ export function servingWords(facts: ServingFacts): string[] {
       "Onlook's own agent works in it too, through Project Chat, and its edits land on the same canvas.",
     ];
   }
+  const track = facts.runTools === true ? 'tell Onlook its port with server_running, so it tracks it, and ' : '';
   const serving =
     facts.served !== undefined
       ? `The folder has no package.json, so Onlook serves its files at ${facts.served.url} from outside the folder, and Frame ${facts.served.frameId} shows it` +
         `${facts.served.made ? '' : ' (it was already on the canvas)'}. The Frame shows a waiting page until index.html exists, then reloads on every save.`
-      : facts.isPlain
-        ? 'Onlook could not start its server for this folder. Run one yourself and show it with create_frame.'
-        : `Onlook does not run this folder's app. Start its dev server yourself, in this folder, then ${facts.runTools === true ? 'tell Onlook its port with server_running, so it tracks it, and ' : ''}show it with create_frame by its url.`;
+      : facts.part !== undefined
+        ? `Onlook started no server. To show ${facts.part.asked}, run a server for it yourself, then ${track}show it with create_frame by its url. ` +
+          `To have Onlook serve the files of the whole folder as a plain site, call open_folder with ${facts.part.project}.`
+        : facts.isPlain
+          ? 'Onlook could not start its server for this folder. Run one yourself and show it with create_frame.'
+          : `Onlook does not run this folder's app. Start its dev server yourself, in this folder, then ${track}show it with create_frame by its url.`;
   const start =
     facts.served !== undefined
       ? "The person can stop Onlook's server for this folder with Stop on the canvas and start it again with Start."

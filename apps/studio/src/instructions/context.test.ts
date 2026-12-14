@@ -242,6 +242,13 @@ describe('a Project shown in place (ONL-3462)', () => {
     });
   }
 
+  it('says the folder was not on a branch, and what that means for a commit, only when it has no branch name (ONL-3671)', () => {
+    const detached = briefing({ ...inPlace, branchName: '' }, { placement: 'in-place' });
+    expect(detached).toContain('not on a branch');
+    expect(detached).not.toContain('on the branch they have checked out');
+    expect(briefing(inPlace, { placement: 'in-place' })).not.toContain('not on a branch');
+  });
+
   it('tells Claude that Onlook asks before those commands there, and Codex nothing it does not hold', () => {
     const asks = 'In this folder Onlook also asks the user before';
     expect(briefing(inPlace, { harness: 'claude', placement: 'in-place' })).toContain(asks);

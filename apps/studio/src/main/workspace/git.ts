@@ -367,6 +367,11 @@ export async function renameBranch(worktreePath: string, target: string): Promis
   return { ok: false, detail: lastError || `every name from ${target} to ${target}-${String(RENAME_SUFFIX_BOUND)} is taken` };
 }
 
+/** Apart from `currentBranch`, whose undefined is also a read that failed. */
+export async function isOnNoBranch(path: string): Promise<boolean> {
+  return (await git(path, ['symbolic-ref', '--quiet', 'HEAD'])).exitCode === 1;
+}
+
 /** The newest commit's subject that is the branch's own; none when it has nothing past its base, so a row never shows the base's work (ONL-2593). */
 export async function latestOwnCommitSubject(path: string, baseBranch: string): Promise<string | undefined> {
   const result = await git(path, ['log', '-1', '--no-merges', '--format=%s', `${baseBranch}..HEAD`]);

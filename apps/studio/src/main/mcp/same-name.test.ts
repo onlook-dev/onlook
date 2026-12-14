@@ -1,10 +1,10 @@
 import { afterAll, beforeEach, expect, it, mock } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
+import { cleanupTempFixtures, gitOutput as sh, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import * as realHost from '../tabs/host.js';
 import { seatedTabs } from '../tabs/test-support.js';
 
@@ -133,4 +133,25 @@ it('close_tabs closes the tab of a Project whose folder is gone, never the check
   };
   await call('close_tabs', { projects: [inner] });
   expect(closed.map((path) => path.endsWith('/worktrees/shop'))).toEqual([true]);
+});
+
+it("a worktree and a repository inside a checkout Onlook shows each open as themselves and get their own writes (ONL-3671)", async () => {
+  const commit = ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init'];
+  const checkout = canonicalPath(makeDirWithFiles({ name: 'nested-writes' }));
+  sh(checkout, ['init', '--quiet', '-b', 'main']);
+  sh(checkout, commit);
+  const worktree = join(checkout, '.claude', 'worktrees', 'feature');
+  sh(checkout, ['worktree', 'add', '--quiet', '-b', 'feature', worktree]);
+  const repository = join(checkout, 'vendor', 'widget');
+  mkdirSync(repository, { recursive: true });
+  sh(repository, ['init', '--quiet', '-b', 'main']);
+  sh(repository, commit);
+
+  const folders = [checkout, worktree, repository];
+  for (const folder of folders) {
+    expect(await call('open_folder', { folder })).toMatchObject({ isError: false });
+    expect(front()).toBe(folder);
+  }
+  for (const folder of folders) expect(await call('write_project_file', { project: folder, path: 'note.txt', content: folder })).toMatchObject({ isError: false });
+  for (const folder of folders) expect(readFileSync(join(folder, 'note.txt'), 'utf8')).toBe(folder);
 });

@@ -33,7 +33,7 @@ import {
 } from '../canvas/index.js';
 import { canonicalPath, canonicalPathOfGone } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
-import { hasReachedProduct } from '../onboarding/reached.js';
+import { setupState } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost, studioStarterEntry } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
 import { reportRunningServer } from '../server/report-running.js';
@@ -47,7 +47,7 @@ import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, serve
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
-import { prepareFolder } from './folder.js';
+import { checkFolder } from './folder.js';
 import { hidePanelsIn, openProject } from './open-project.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
@@ -68,7 +68,7 @@ import {
   RUN_SETUP_OUTSIDE_TAIL,
   SAVE_SETUP_OUTSIDE_TAIL,
 } from './run-tools.js';
-import { elsewhere, filesLine, placeOf } from './where.js';
+import { elsewhere, filesLine, placeOf, NO_BRANCH } from './where.js';
 
 const logger = log('mcp');
 
@@ -359,7 +359,7 @@ const blank = blankProjects({
   ensureOpen,
   fileToolsReach,
   servedAsPlainPage,
-  reachedProduct: hasReachedProduct,
+  setup: () => setupState(),
   atProjectLimit: () => tabHost()?.isAtProjectLimit(),
   tabCapText,
   create: (request, files) => createBlankInNewTab({ entryPoint: 'outside-agent', ...request }, withPageFiles(STATIC_ADAPTER, files)),
@@ -380,7 +380,7 @@ function projectList(via: Via): unknown {
       return {
         project: project.workspacePath,
         name: project.name,
-        branch: project.branchName,
+        branch: project.branchName || NO_BRANCH,
         ...(place === undefined ? {} : { kind: place.kind }),
         ...(place === undefined || via !== 'local' ? {} : place.kind === 'copy' ? { copyOf: place.source } : place.kind === 'worktree' ? { worktreeOf: place.source } : {}),
         missing: project.missing,
@@ -413,7 +413,7 @@ async function openFolderTool(asked: string, hide: boolean, via: Via, kind: Clie
     isAtProjectLimit: () => tabHost()?.isAtProjectLimit() ?? false,
     tabCapText,
     inPlaceList: inPlaceProjectsState,
-    prepareFolder: (folder) => prepareFolder(folder),
+    checkFolder: (folder) => checkFolder(folder),
     register: async (folder) => {
       const imported = await importWorktreeAt(folder, 'outside-agent', undefined, { placement: 'in-place' });
       return imported.ok ? { ok: true, workspacePath: imported.workspace.workspacePath } : imported;

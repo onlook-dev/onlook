@@ -761,7 +761,7 @@ describe("a blank Project made from an outside agent's first page", () => {
 
   it('draws a name when the one given is not a plain folder name', async () => {
     useOwnWorkspaceRoot('outside-agent-bad-name');
-    for (const workspaceName of ['../escape', 'source', 'Pocket Synth', 'con', 'nul', 'com1', 'lpt9']) {
+    for (const workspaceName of ['', '../escape', 'source', 'Pocket Synth', 'con', 'nul', 'com1', 'lpt9']) {
       const result = await createBlankProject({ entryPoint: 'outside-agent', workspaceName }, makeRecorder().deps);
       if (!result.ok) throw new Error(`creation failed: ${JSON.stringify(result)}`);
       expect(result.workspace.workspaceName).toMatch(/^[a-z]+-[a-z]+$/);
