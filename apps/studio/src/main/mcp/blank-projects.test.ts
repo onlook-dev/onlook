@@ -56,7 +56,7 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
   return { tools: blankProjects(deps), calls, frames, stop: () => { port = undefined; } };
 }
 
-const saved = { ok: true, text: 'Wrote index.html.' };
+const saved = { ok: true as const, text: 'Wrote index.html.' };
 
 describe("an agent's saves in a blank Project", () => {
   it('start one server and add one Frame however many saves arrive at once', async () => {
@@ -96,7 +96,7 @@ describe("an agent's saves in a blank Project", () => {
 
   it('show nothing for a save that was refused', async () => {
     const { tools, calls } = fakeApp();
-    expect(await tools.afterSave(cwd, { ok: false, text: 'refused' })).toMatchObject({ isError: true });
+    expect(await tools.afterSave(cwd, { ok: false, text: 'refused', errorReason: 'not_found' })).toMatchObject({ isError: true });
     expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
 });

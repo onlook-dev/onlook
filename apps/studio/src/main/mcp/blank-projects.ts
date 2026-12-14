@@ -1,4 +1,5 @@
 import { basename } from 'node:path';
+import type { OutsideAgentErrorReason } from '../telemetry/events.js';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import { macFor, type ClientKind, type Via } from './clients.js';
@@ -10,10 +11,23 @@ import { checkFirstPage, FIRST_PAGE_ENTRY, type FileReply } from './files.js';
 import { PANELS_HIDDEN, servingWords, type Served } from './folder.js';
 import type { FileToolsRefusal } from './inside.js';
 
-export type ToolResult = { content: { type: 'text'; text: string }[]; isError?: true };
+/** `errorReason` is for telemetry: `counted` takes it off before the reply leaves. */
+export type Answer<Content> = { content: Content[]; isError?: false; errorReason?: never } | { content: Content[]; isError: true; errorReason: OutsideAgentErrorReason };
 
-export function text(value: string, isError = false): ToolResult {
-  return { content: [{ type: 'text', text: value }], ...(isError ? { isError: true as const } : {}) };
+export type ToolResult = Answer<{ type: 'text'; text: string }>;
+
+/** Why Onlook did not do something: the words for the agent, and the reason telemetry counts. */
+export interface WhyNot {
+  reason: string;
+  errorReason: OutsideAgentErrorReason;
+}
+
+export function text(value: string): ToolResult {
+  return { content: [{ type: 'text', text: value }] };
+}
+
+export function refusal(value: string, errorReason: OutsideAgentErrorReason): ToolResult {
+  return { content: [{ type: 'text', text: value }], isError: true, errorReason };
 }
 
 export interface BlankFrame {
@@ -22,7 +36,7 @@ export interface BlankFrame {
   health?: string;
 }
 
-type Opened = { ok: true; opened: boolean } | { ok: false; reason: string };
+export type Opened = { ok: true; opened: boolean } | ({ ok: false } & WhyNot);
 
 export interface BlankProjectDeps {
   project(cwd: string): { repoIdentity: string; name: string } | undefined;
@@ -168,7 +182,7 @@ export function blankProjects(deps: BlankProjectDeps) {
         : kind === 'claude-desktop'
           ? `Your own tools can't reach ${macFor(via)} either, so ask the person to make the change, or to open the folder with an agent that can.`
           : 'Write its files with your own tools.';
-      return Promise.resolve(text(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd, via) ?? 'not-plain']}. ${instead}`, true));
+      return Promise.resolve(refusal(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd, via) ?? 'not-plain']}. ${instead}`, 'files_out_of_reach'));
     },
 
     onOpen(cwd: string): Promise<string> {
@@ -193,7 +207,7 @@ export function blankProjects(deps: BlankProjectDeps) {
     },
 
     afterSave(cwd: string, result: FileReply): Promise<ToolResult> {
-      if (!result.ok) return Promise.resolve(text(result.text, true));
+      if (!result.ok) return Promise.resolve(refusal(result.text, result.errorReason));
       if (!deps.servedAsPlainPage(cwd)) return Promise.resolve(text(result.text));
       return inTurn(cwd, async () => {
         const open = await deps.ensureOpen(cwd);
@@ -206,21 +220,21 @@ export function blankProjects(deps: BlankProjectDeps) {
     async createProject(name: string, files: Record<string, string>, kind: ClientKind, options: { hidePanels?: boolean; via?: Via } = {}): Promise<ToolResult> {
       const via = options.via ?? 'local';
       const page = checkFirstPage(files, macFor(via));
-      if (!page.ok) return text(`${MADE_NOTHING} ${page.reason}`, true);
+      if (!page.ok) return refusal(`${MADE_NOTHING} ${page.reason}`, page.errorReason);
       const displayName = titleOf(name);
-      if (!LETTER_OR_DIGIT.test(displayName)) return text(`${MADE_NOTHING} Give the Project a name with letters or digits in it.`, true);
-      if (deps.atProjectLimit() === undefined) return text(`${MADE_NOTHING} Onlook has no window.`, true);
+      if (!LETTER_OR_DIGIT.test(displayName)) return refusal(`${MADE_NOTHING} Give the Project a name with letters or digits in it.`, 'invalid_input');
+      if (deps.atProjectLimit() === undefined) return refusal(`${MADE_NOTHING} Onlook has no window.`, 'no_window');
       const setup = await settledSetup();
       if (setup === 'not-set-up') {
-        return text(`${MADE_NOTHING} Onlook is not set up yet: the person finishes setting it up in its window, which includes choosing where new Projects go. After that, create_project works.`, true);
+        return refusal(`${MADE_NOTHING} Onlook is not set up yet: the person finishes setting it up in its window, which includes choosing where new Projects go. After that, create_project works.`, 'not_set_up');
       }
-      if (setup !== 'ready') return text(`${MADE_NOTHING} Onlook is not signed in. Ask the person to sign in, in Onlook's window, then call create_project again.`, true);
-      if (deps.atProjectLimit() === true) return text(`${MADE_NOTHING} A new Project opens in a tab of its own. ${deps.tabCapText()}`, true);
+      if (setup !== 'ready') return refusal(`${MADE_NOTHING} Onlook is not signed in. Ask the person to sign in, in Onlook's window, then call create_project again.`, 'signed_out');
+      if (deps.atProjectLimit() === true) return refusal(`${MADE_NOTHING} A new Project opens in a tab of its own. ${deps.tabCapText()}`, 'tab_limit');
       const created = await deps.create({ workspaceName: slugify(displayName), displayName }, page.files);
-      if ('busy' in created) return text(`${MADE_NOTHING} Onlook is already making a Project; call create_project again once it is done.`, true);
+      if ('busy' in created) return refusal(`${MADE_NOTHING} Onlook is already making a Project; call create_project again once it is done.`, 'busy');
       if (!created.ok) {
         const why = created.cause === 'git_not_found' ? `Onlook needs git on ${macFor(via)} to make a Project.` : (created.explanation ?? created.detail ?? 'It did not start.');
-        return text(`Onlook could not make the Project, and nothing of it is left. ${why}`, true);
+        return refusal(`Onlook could not make the Project, and nothing of it is left. ${why}`, created.cause === 'git_not_found' ? 'git_missing' : 'create_failed');
       }
       const cwd = created.workspace.workspacePath;
       const panels = options.hidePanels === true && (await deps.hidePanels(cwd)) ? ` ${PANELS_HIDDEN}` : '';

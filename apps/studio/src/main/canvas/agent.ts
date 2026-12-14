@@ -15,8 +15,6 @@ import {
   type CanvasOp,
   type CanvasPageId,
   type CanvasTextSize,
-  type EvaluateResult,
-  type FrameCaptureResult,
   type FrameConsoleLine,
   type FrameHealth,
   type ImageRejectReason,
@@ -32,6 +30,7 @@ import { registerImage, settlePending } from '../images/store.js';
 import { serverBookEntries } from '../server/book.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import type { RevealFacts } from './capture-view.js';
+import { frameRefusal, type FrameCapture, type FrameEvaluation, type FrameRefusal } from './frame-failure.js';
 import { captureOffPageFrame } from './off-page.js';
 import { withOffPageCapture } from './off-page-capture.js';
 import { captureFrame, clipFrame, evaluateInFrame, readFrame, type OffPage } from './gate.js';
@@ -688,23 +687,30 @@ function offPageOf(
   return page === undefined ? undefined : { name: page.name };
 }
 
+const PROJECT_CLOSED = frameRefusal('project_not_open', "this session's project is no longer open");
+
+/** An id the canvas has no Frame for has no live page either, so the page lookup cannot tell the two apart. */
+function namingFrame<R extends { ok: true } | FrameRefusal>(node: CanvasNode | undefined, result: R): R {
+  return result.ok || node?.kind === 'browser' || node?.kind === 'artifact' ? result : { ...result, failure: 'not_found' };
+}
+
 export async function evaluateInAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
   script: string,
-): Promise<EvaluateResult> {
+): Promise<FrameEvaluation> {
   const { doc, currentPageId } = await host.paged(worktreePath);
-  if (!doc) return { ok: false, reason: "this session's project is no longer open" };
+  if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
-  return evaluateInFrame({
+  return namingFrame(node, await evaluateInFrame({
     mirror: frameMirror(),
     docId: doc.docId,
     frameId,
     script,
     ...(node?.kind === 'artifact' ? { artifactId: node.content.artifactId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
-  });
+  }));
 }
 
 /** `signal` is the agent turn's: a cancelled turn cancels the fresh capture it started (ONL-3400). */
@@ -719,7 +725,7 @@ export async function captureAgentFrame(
   frameId: CanvasNodeId,
   revealed?: RevealFacts,
   options?: AgentCaptureOptions,
-): Promise<FrameCaptureResult> {
+): Promise<FrameCapture> {
   return measureFrameCapture((facts) => captureAgentFrameResult(worktreePath, frameId, facts, options), revealed);
 }
 
@@ -728,7 +734,7 @@ async function captureAgentFrameResult(
   frameId: CanvasNodeId,
   revealed: RevealFacts,
   options?: AgentCaptureOptions,
-): Promise<FrameCaptureResult> {
+): Promise<FrameCapture> {
   const { doc, currentPageId } = await host.paged(worktreePath);
   const offPage = doc === null ? undefined : offPageOf(doc, currentPageId, frameId);
   if (doc && offPage && options?.mode !== 'live-only' && options?.setupScript === undefined) {
@@ -737,7 +743,7 @@ async function captureAgentFrameResult(
       signal => captureOffPageFrame(doc.nodes[frameId]!, worktreePath, signal),
       options?.signal);
   }
-  const result: FrameCaptureResult = doc
+  const result: FrameCapture = doc
     ? await captureFrame({
         mirror: frameMirror(),
         docId: doc.docId,
@@ -748,16 +754,16 @@ async function captureAgentFrameResult(
         ...(options?.setupScript === undefined ? {} : { setupScript: options.setupScript }),
         ...(options?.signal === undefined ? {} : { signal: options.signal }),
       })
-    : { ok: false as const, reason: "this session's project is no longer open" };
+    : PROJECT_CLOSED;
   const notDrawing = result.ok ? undefined : notDrawingFactIn(result.reason);
   const node = doc?.nodes[frameId];
   if (!result.ok && notDrawing !== undefined && doc && node) {
-    if (options?.mode === 'live-only' || options?.setupScript !== undefined) return { ok: false, reason: liveOnlyNotDrawingReason(result.reason) };
+    if (options?.mode === 'live-only' || options?.setupScript !== undefined) return frameRefusal(result.failure, liveOnlyNotDrawingReason(result.reason));
     const fresh = await withOffPageCapture({ doc, currentPageId }, frameId,
       listener => host.observe(worktreePath, listener),
       signal => captureOffPageFrame(node, worktreePath, signal),
       options?.signal);
-    if (!fresh.ok) return { ok: false, reason: freshAlsoFailedReason(result.reason, fresh.reason) };
+    if (!fresh.ok) return frameRefusal(fresh.failure, freshAlsoFailedReason(result.reason, fresh.reason));
     delete revealed.stalledStep;
     return { ...fresh, freshBecause: notDrawing };
   }
@@ -767,7 +773,8 @@ async function captureAgentFrameResult(
   }
   if (result.ok && offPage === undefined) frameQuoteSource?.looked(worktreePath, frameId);
   const shown = offPage === undefined ? frameShownOver(worktreePath, frameId) : undefined;
-  return shown === undefined ? result : { ...result, shown };
+  const named = namingFrame(node, result);
+  return shown === undefined ? named : { ...named, shown };
 }
 
 const frameRefs = new FrameRefBook();
@@ -778,9 +785,9 @@ export async function readAgentFrame(
   worktreePath: string,
   frameId: CanvasNodeId,
   scope: FrameReadScope,
-): Promise<{ ok: true; text: string } | { ok: false; reason: string }> {
+): Promise<{ ok: true; text: string } | FrameRefusal> {
   const { doc, currentPageId } = await host.paged(worktreePath);
-  if (!doc) return { ok: false, reason: "this session's project is no longer open" };
+  if (!doc) return PROJECT_CLOSED;
   const offPage = offPageOf(doc, currentPageId, frameId);
   const node = doc.nodes[frameId];
   const result = await readFrame({
@@ -790,7 +797,7 @@ export async function readAgentFrame(
     ...(node?.kind === 'artifact' ? { artifactId: node.content.artifactId } : {}),
     ...(offPage === undefined ? {} : { offPage }),
   });
-  if (!result.ok) return result;
+  if (!result.ok) return namingFrame(node, result);
   frameRefs.remember(refKey(doc.docId, frameId), result.read);
   return { ok: true, text: frameReadText(frameId, result.read, scope) };
 }

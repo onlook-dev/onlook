@@ -1,7 +1,9 @@
 import { isInPlaceWorkspace, type ProjectImportRefusalReason, type WorkspaceCreated } from '@studio/events';
 import { flagOn } from '../flags/index.js';
 import { canonicalPath } from '../lib/canonical-path.js';
-import { expandHome, folderAsked, PANELS_HIDDEN, refusalWords, servingWords, type FolderChecked, type Served } from './folder.js';
+import type { OutsideAgentErrorReason } from '../telemetry/events.js';
+import type { WhyNot } from './blank-projects.js';
+import { expandHome, folderAsked, importRefusal, PANELS_HIDDEN, servingWords, type FolderChecked, type Served } from './folder.js';
 
 export interface OpenFolderPorts {
   resolveProject(asked: string): string | undefined;
@@ -12,7 +14,7 @@ export interface OpenFolderPorts {
   inPlaceList(): 'ok' | 'unreadable' | 'newer';
   checkFolder(asked: string): Promise<FolderChecked>;
   register(folder: string): Promise<{ ok: true; workspacePath: string } | { ok: false; reason: ProjectImportRefusalReason }>;
-  ensureOpen(cwd: string): Promise<{ ok: true } | { ok: false; reason: string }>;
+  ensureOpen(cwd: string): Promise<{ ok: true } | ({ ok: false } & WhyNot)>;
   project(cwd: string): Pick<WorkspaceCreated, 'placement' | 'branchName'> | undefined;
   /** Null once the Project's tab is in front; otherwise the sentence saying why it is not. */
   reveal(cwd: string): string | null;
@@ -24,10 +26,7 @@ export interface OpenFolderPorts {
   elsewhere(cwd: string): string | undefined;
 }
 
-export interface OpenFolderReply {
-  text: string;
-  isError: boolean;
-}
+export type OpenFolderReply = { text: string; isError: false } | { text: string; isError: true; errorReason: OutsideAgentErrorReason };
 
 const LIST_REFUSALS = {
   unreadable: "Onlook changed nothing: it could not read its list of folders shown in place, so it can't add this one. Tell the person; restarting Onlook may help.",
@@ -35,7 +34,7 @@ const LIST_REFUSALS = {
 } as const;
 
 type CheckedFolder = Extract<FolderChecked, { ok: true }>;
-type Target = { kind: 'project'; cwd: string } | { kind: 'folder'; checked: CheckedFolder } | { kind: 'refused'; refusal: string };
+type Target = { kind: 'project'; cwd: string } | { kind: 'folder'; checked: CheckedFolder } | { kind: 'refused'; refusal: string; errorReason: OutsideAgentErrorReason };
 
 /** A worktree or repository inside a Project is one of its own; anything else there, such as a subfolder or a submodule, opens that Project. */
 async function targetOf(asked: string, ports: OpenFolderPorts): Promise<Target> {
@@ -43,29 +42,32 @@ async function targetOf(asked: string, ports: OpenFolderPorts): Promise<Target> 
   if (holder !== undefined && canonicalPath(asked) === canonicalPath(holder)) return { kind: 'project', cwd: holder };
   const checked = await ports.checkFolder(asked);
   if (holder !== undefined && (!checked.ok || checked.start !== undefined || checked.folder === canonicalPath(holder))) return { kind: 'project', cwd: holder };
-  if (!checked.ok) return { kind: 'refused', refusal: checked.refusal };
+  if (!checked.ok) return { kind: 'refused', refusal: checked.refusal, errorReason: checked.errorReason };
   return ports.project(checked.folder) === undefined ? { kind: 'folder', checked } : { kind: 'project', cwd: checked.folder };
 }
 
 export async function openFolder(named: string, ports: OpenFolderPorts, options: { hidePanels?: boolean; runTools?: boolean } = {}): Promise<OpenFolderReply> {
   const asked = expandHome(named);
-  const refuse = (text: string): OpenFolderReply => ({ text, isError: true });
-  if (!ports.hasWindow()) return refuse('Onlook has no window.');
+  const refuse = (errorReason: OutsideAgentErrorReason, text: string): OpenFolderReply => ({ text, isError: true, errorReason });
+  if (!ports.hasWindow()) return refuse('no_window', 'Onlook has no window.');
   const target = await targetOf(asked, ports);
-  if (target.kind === 'refused') return refuse(target.refusal);
+  if (target.kind === 'refused') return refuse(target.errorReason, target.refusal);
   const list = target.kind === 'folder' ? ports.inPlaceList() : 'ok';
-  if (list !== 'ok') return refuse(LIST_REFUSALS[list]);
+  if (list !== 'ok') return refuse('project_list_unreadable', LIST_REFUSALS[list]);
   if ((target.kind === 'folder' || !ports.hasTab(target.cwd)) && ports.isAtProjectLimit()) {
-    return refuse(`Onlook changed nothing: the folder opens in a tab of its own. ${ports.tabCapText()}`);
+    return refuse('tab_limit', `Onlook changed nothing: the folder opens in a tab of its own. ${ports.tabCapText()}`);
   }
   const lines: string[] = [];
   let cwd: string;
   if (target.kind === 'folder') {
     const { folder, start } = target.checked;
     const started = await start?.();
-    if (started?.ok === false) return refuse(started.refusal);
+    if (started?.ok === false) return refuse(started.errorReason, started.refusal);
     const registered = await ports.register(folder);
-    if (!registered.ok) return refuse([...(started === undefined ? [] : [started.change]), refusalWords(registered.reason, folder)].join(' '));
+    if (!registered.ok) {
+      const { refusal, errorReason } = importRefusal(registered.reason, folder);
+      return refuse(errorReason, [...(started === undefined ? [] : [started.change]), refusal].join(' '));
+    }
     cwd = registered.workspacePath;
     lines.push(`Onlook now shows ${cwd} as a Project, in place: no copy, no new branch.`);
     if (canonicalPath(asked) !== folder) lines.push(`${asked} is inside ${cwd}, so Onlook opened ${cwd}. Use ${cwd} as the project argument.`);
@@ -79,9 +81,9 @@ export async function openFolder(named: string, ports: OpenFolderPorts, options:
     );
   }
   const open = await ports.ensureOpen(cwd);
-  if (!open.ok) return refuse([...lines, open.reason].join('\n'));
+  if (!open.ok) return refuse(open.errorReason, [...lines, open.reason].join('\n'));
   const record = ports.project(cwd);
-  if (record === undefined) return refuse([...lines, 'Onlook has no Project at that path.'].join('\n'));
+  if (record === undefined) return refuse('unknown_project', [...lines, 'Onlook has no Project at that path.'].join('\n'));
   if (isInPlaceWorkspace(record) && record.branchName === '') {
     const state = target.kind === 'folder' ? 'is not on a branch. A' : "was not on a branch when Onlook first opened it. If it still isn't, a";
     lines.push(`${cwd} ${state} commit made there belongs to no branch and can be lost if the folder is removed, so make a branch there before you commit work to keep.`);

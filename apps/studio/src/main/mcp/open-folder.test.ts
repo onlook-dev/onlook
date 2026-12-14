@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import { canonicalPath } from '../lib/canonical-path.js';
+import type { OutsideAgentErrorReason } from '../telemetry/events.js';
 import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
 import { openFolder, type OpenFolderPorts } from './open-folder.js';
 import { elsewhere } from './where.js';
@@ -160,7 +161,7 @@ describe('open_folder (ONL-3462)', () => {
 
     test.each([
       ['a plain folder', { ok: true, folder: FOLDER }],
-      ['a submodule, or anything else that would be refused alone', { ok: false, refusal: 'no' }],
+      ['a submodule, or anything else that would be refused alone', { ok: false, errorReason: 'unsupported_repository', refusal: 'no' }],
       ['an empty folder or a repository with no commits', { ok: true, folder: inner, start: () => { throw new Error('started'); } }],
     ] as const)('%s opens the checkout, and nothing is started in it (ONL-3671)', async (_what, checked) => {
       const rig = inside({ checkFolder: () => Promise.resolve(checked) });
@@ -173,9 +174,9 @@ describe('open_folder (ONL-3462)', () => {
   });
 
   test('at the tab limit, a folder Onlook would refuse hears why, not to close a tab (ONL-3671)', async () => {
-    const rig = ports({ isAtProjectLimit: () => true, tabCapText: () => 'close a tab', checkFolder: () => Promise.resolve({ ok: false, refusal: 'no repository there' }) });
+    const rig = ports({ isAtProjectLimit: () => true, tabCapText: () => 'close a tab', checkFolder: () => Promise.resolve({ ok: false, errorReason: 'needs_git_init', refusal: 'no repository there' }) });
 
-    expect(await openFolder(FOLDER, rig.ports)).toEqual({ text: 'no repository there', isError: true });
+    expect(await openFolder(FOLDER, rig.ports)).toEqual({ text: 'no repository there', isError: true, errorReason: 'needs_git_init' });
   });
 
   test('at the tab limit, a folder that could open is left unchanged and unregistered (ONL-3671)', async () => {
@@ -197,6 +198,18 @@ describe('open_folder (ONL-3462)', () => {
 
     expect((await openFolder(FOLDER, ports({ checkFolder }).ports)).text).toContain('Onlook made one empty commit.');
     expect((await openFolder(FOLDER, ports({ checkFolder, register: () => Promise.resolve({ ok: false, reason: 'busy' }) }).ports)).text).toContain('Onlook made one empty commit.');
+  });
+
+  test.each([
+    ['no_window', { hasWindow: () => false }],
+    ['project_list_unreadable', { inPlaceList: () => 'newer' }],
+    ['tab_limit', { isAtProjectLimit: () => true }],
+    ['git_failed', { checkFolder: (folder) => Promise.resolve({ ok: true, folder, start: () => Promise.resolve({ ok: false, errorReason: 'git_failed', refusal: 'no' }) }) }],
+    ['busy', { register: () => Promise.resolve({ ok: false, reason: 'busy' }) }],
+    ['canvas_timeout', { ensureOpen: () => Promise.resolve({ ok: false, reason: 'no', errorReason: 'canvas_timeout' }) }],
+    ['unknown_project', { resolveProject: () => FOLDER, project: () => undefined }],
+  ] satisfies [OutsideAgentErrorReason, Partial<OpenFolderPorts>][])('a refusal is counted as %s, whichever step refused (ONL-3612)', async (errorReason, overrides) => {
+    expect(await openFolder(FOLDER, ports(overrides).ports)).toMatchObject({ isError: true, errorReason });
   });
 
   test('a folder already shown in place is served and answered with the in-place lines', async () => {

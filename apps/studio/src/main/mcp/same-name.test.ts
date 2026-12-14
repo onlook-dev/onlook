@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { afterAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -7,6 +7,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { cleanupTempFixtures, gitOutput as sh, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import * as realHost from '../tabs/host.js';
 import { seatedTabs } from '../tabs/test-support.js';
+import type { OutsideAgentCallEnd, OutsideAgentErrorReason } from '../telemetry/events.js';
 
 let host: ReturnType<typeof seatedTabs>;
 mock.module('../tabs/host.js', () => ({ ...realHost, tabHost: () => host }));
@@ -15,6 +16,8 @@ const { openCanvasForProject } = await import('../canvas/index.js');
 const { resetCanvasRegistryCache } = await import('../canvas/registry.js');
 const { canonicalPath } = await import('../lib/canonical-path.js');
 const { refreshWorkspaceAvailability, rememberProject, resetWorkspaceCache } = await import('../workspace/store.js');
+
+const workspaceStore = await import('../workspace/store.js');
 
 const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];
 
@@ -50,15 +53,20 @@ function project(at = join(makeDirWithFiles({ name: 'same-name' }), 'shop'), las
   return canonicalPath(at);
 }
 
+let counted: OutsideAgentCallEnd | undefined;
+let sentKeys: string[] = [];
+
 async function call(name: string, args: Record<string, unknown>, via: 'local' | 'cloud' = 'local'): Promise<{ isError: boolean; text: string }> {
+  counted = undefined;
   const server = new McpServer({ name: 'onlook', version: '0' });
-  registerTools(server, 'codex', { called: () => undefined }, 'codex', 'codex.test', via);
+  registerTools(server, 'codex', { called: (_tool, ended) => { counted = ended; } }, 'codex', 'codex.test', via);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: 'test', version: '0' });
   await client.connect(clientSide);
   try {
     const result = (await client.callTool({ name, arguments: args })) as { content: { text: string }[]; isError?: boolean };
+    sentKeys = Object.keys(result).sort();
     return { isError: result.isError === true, text: result.content.map((part) => part.text).join('\n') };
   } finally {
     await client.close();
@@ -76,6 +84,61 @@ it.each(['open_folder', 'open_project'])('%s reaches the folder it names while i
   expect(await call(tool, { [arg]: b })).toMatchObject({ isError: false });
   expect(front()).toBe(b);
   for (const folder of [a, b]) expect(await call('list_pages', { project: folder })).toMatchObject({ isError: false });
+});
+
+it('open_folder counts why it refused, apart from a throw, and the agent is sent only the reply (ONL-3612)', async () => {
+  const loose = makeDirWithFiles({ name: 'loose', files: { 'notes.txt': 'x' } });
+  const refusals = [[loose, 'needs_git_init'], [join(loose, 'gone'), 'path_missing'], ['loose', 'invalid_input'], ['/', 'forbidden_folder']] as const;
+  for (const [folder, error_reason] of refusals) {
+    expect(await call('open_folder', { folder })).toMatchObject({ isError: true });
+    expect(counted).toStrictEqual({ outcome: 'error', error_reason });
+    expect(sentKeys).toEqual(['content', 'isError']);
+  }
+
+  expect(await call('open_folder', { folder: project() })).toMatchObject({ isError: false });
+  expect(counted).toStrictEqual({ outcome: 'ok' });
+
+  const broken = spyOn(workspaceStore, 'projectRoots').mockImplementation(() => { throw new Error('unreadable'); });
+  expect(await call('list_pages', { project: loose })).toMatchObject({ isError: true });
+  expect(counted).toStrictEqual({ outcome: 'error', error_reason: 'threw' });
+  broken.mockRestore();
+
+  host.holdsAgentReveals = () => { throw new Error('unexpected'); };
+  expect(await call('open_folder', { folder: project() })).toMatchObject({ isError: true });
+  expect(counted).toStrictEqual({ outcome: 'error', error_reason: 'threw' });
+});
+
+it('each tool counts its own reason: looking inside a Frame says what was wrong, any other canvas tool only that it was refused (ONL-3612)', async () => {
+  const at = project();
+  await call('open_folder', { folder: at });
+  const made = await call('create_frame', { project: at, url: 'http://localhost:3000', name: 'Home' });
+  expect(made).toMatchObject({ isError: false });
+  const frame_id = /"id":"([^"]+)"/.exec(made.text)![1]!;
+  const text_id = /"id":"([^"]+)"/.exec((await call('create_text', { project: at, text: 'Notes' })).text)![1]!;
+  const page_id = /"id":"([^"]+)"/.exec((await call('create_page', { project: at, name: 'Later' })).text)![1]!;
+  const elsewhere = /"id":"([^"]+)"/.exec((await call('create_frame', { project: at, url: 'http://localhost:3000', name: 'Later', page_id })).text)![1]!;
+  const looks: [string, Record<string, unknown>][] = [['evaluate_in_frame', { script: '1' }], ['read_frame', {}], ['capture_frame', {}]];
+  const refusals: [string, Record<string, unknown>, OutsideAgentErrorReason][] = [
+    ...looks.flatMap(([tool, rest]): [string, Record<string, unknown>, OutsideAgentErrorReason][] => [
+      [tool, { ...rest, frame_id: 'gone' }, 'not_found'],
+      [tool, { ...rest, frame_id: text_id }, 'not_found'],
+      [tool, { ...rest, frame_id }, 'frame_not_loaded'],
+    ]),
+    ['evaluate_in_frame', { script: '1', frame_id: elsewhere }, 'frame_on_other_page'],
+    ['read_frame', { frame_id: elsewhere }, 'frame_on_other_page'],
+    ['point_at', { frame_id: 'gone' }, 'not_found'],
+    ['rename_frame', { frame_id: 'gone', name: 'x' }, 'canvas_refused'],
+    ['resize_frame', { frame_id }, 'invalid_input'],
+    ['run_project_setup', { action: 'start' }, 'not_allowed'],
+    ['read_project_file', { path: 'gone.txt' }, 'not_found'],
+    ['read_project_file', { path: '.git/config' }, 'not_allowed'],
+    ['write_project_file', { path: 'pages/', content: 'x' }, 'invalid_input'],
+  ];
+  for (const [tool, rest, error_reason] of refusals) {
+    const { isError } = await call(tool, { project: at, ...rest });
+    expect({ tool, rest, isError, counted }).toEqual({ tool, rest, isError: true, counted: { outcome: 'error', error_reason } });
+    expect(sentKeys).toEqual(['content', 'isError']);
+  }
 });
 
 it('a worktree inside the checkout it was cut from opens as itself, though the checkout was opened later (ONL-3670)', async () => {
@@ -130,6 +193,7 @@ describe('a repository inside a checkout, one Onlook has not opened (ONL-3673)',
     const inner = worktree(checkout);
     for (const [tool, rest] of PROJECT_CALLS) {
       expect({ tool, ...(await call(tool, { project: inner, ...rest })) }).toEqual({ tool, isError: true, text: expect.stringContaining(`Call open_folder with ${inner}`) });
+      expect(counted).toEqual({ outcome: 'error', error_reason: 'nested_not_opened' });
     }
     expect(page(checkout)).toBe('checkout');
   });
@@ -206,6 +270,7 @@ it('no tool takes a path that is gone, such as a removed worktree, for the check
     const reply = await call(tool, { project: inner, ...rest });
     expect({ tool, ...reply }).toEqual({ tool, isError: true, text: expect.stringContaining(`${inner} doesn't exist`) });
     expect(reply.text).toContain(`The Project around it is ${checkout}`);
+    expect(counted).toEqual({ outcome: 'error', error_reason: 'path_missing' });
   }
   expect(page(checkout)).toBe('checkout');
 });
@@ -242,6 +307,7 @@ it.each(GONE_CALLS)('%s refuses a Project whose folder is gone, and leaves the c
   const reply = await call(tool, { ...named, ...rest });
   expect(reply.text).toMatch(tool === 'open_folder' ? /does not exist/ : /its folder is gone/);
   expect(reply.isError).toBe(true);
+  expect(counted).toEqual({ outcome: 'error', error_reason: tool === 'open_folder' ? 'path_missing' : 'project_gone' });
   expect(existsSync(inner)).toBe(false);
   expect(readdirSync(outer)).toEqual(['worktrees']);
   expect(front()).toBe(outer);

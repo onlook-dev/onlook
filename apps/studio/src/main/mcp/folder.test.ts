@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { cleanupTempFixtures, gitOutput as sh, makeDirWithFiles } from '@studio/fixtures';
 import { resetUserEnvForTests } from '../env/shell-env.js';
 import { git } from '../workspace/git.js';
-import { checkFolder, forbiddenFolder, holdsNoFiles, servingWords, START_COMMIT_MESSAGE, type ForbiddenRoots } from './folder.js';
+import { checkFolder, forbiddenFolder, holdsNoFiles, servingWords, START_COMMIT_MESSAGE, type FolderChecked, type ForbiddenRoots } from './folder.js';
 
 afterAll(cleanupTempFixtures);
 
@@ -12,7 +12,7 @@ function folder(name: string): string {
   return realpathSync(makeDirWithFiles({ name }));
 }
 
-async function prepareFolder(asked: string, roots?: ForbiddenRoots): Promise<{ ok: true; folder: string; changes: string[] } | { ok: false; refusal: string }> {
+async function prepareFolder(asked: string, roots?: ForbiddenRoots): Promise<{ ok: true; folder: string; changes: string[] } | Extract<FolderChecked, { ok: false }>> {
   const checked = await checkFolder(asked, roots);
   if (!checked.ok) return checked;
   const started = await checked.start?.();
@@ -106,6 +106,7 @@ describe('prepareFolder (ONL-3462)', () => {
     const prepared = await prepareFolder(path);
 
     expect(!prepared.ok && prepared.refusal).toContain('fresh');
+    expect(prepared).toMatchObject({ errorReason: 'needs_first_commit' });
     expect(sh(path, ['for-each-ref'])).toBe(refs);
     expect((await git(path, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
     expect((await git(path, ['status', '--porcelain'])).out).toBe('A  app.ts');
@@ -129,7 +130,7 @@ describe('prepareFolder (ONL-3462)', () => {
 
     const prepared = await prepareFolder(path);
 
-    expect(prepared.ok).toBe(false);
+    expect(prepared).toMatchObject({ ok: false, errorReason: 'needs_git_init' });
     expect(holdsNoFiles(path)).toBe(false);
     expect((await git(path, ['rev-parse', '--git-dir'])).ok).toBe(false);
   });
@@ -166,6 +167,7 @@ describe('prepareFolder (ONL-3462)', () => {
     const prepared = await prepareFolder(join(top, 'site'));
 
     expect(!prepared.ok && prepared.refusal).toContain(`git repository at ${top}, which has no commits`);
+    expect(prepared).toMatchObject({ errorReason: 'name_the_folder' });
     expect((await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
   });
 
@@ -201,6 +203,7 @@ describe('prepareFolder (ONL-3462)', () => {
     const prepared = await prepareFolder(checkout);
 
     expect(!prepared.ok && prepared.refusal).toContain('somewhere else');
+    expect(prepared).toMatchObject({ errorReason: 'unsupported_repository' });
     expect((await git(checkout, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
   });
 });
@@ -285,6 +288,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
 
     expect(!prepared.ok && prepared.refusal).toContain('git init');
     expect(!prepared.ok && prepared.refusal).not.toContain(`Call open_folder with ${home}`);
+    expect(prepared).toMatchObject({ errorReason: 'needs_git_init' });
   });
 
   test('a repository git refuses for its owner says so, naming the folder to trust', async () => {
@@ -316,6 +320,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(join(top, 'site')));
 
     expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${top}\``);
+    expect(prepared).toMatchObject({ errorReason: 'git_not_trusted' });
   });
 
   test('with git missing, a real repository is told git is missing, never to start one (ONL-3671)', async () => {
@@ -326,6 +331,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     const prepared = await withEnv({ PATH: folder('open-no-git-bin') }, () => prepareFolder(path));
 
     expect(!prepared.ok && prepared.refusal).toContain('needs git');
+    expect(prepared).toMatchObject({ errorReason: 'git_missing' });
     expect(!prepared.ok && prepared.refusal).not.toContain('git init');
   });
 
@@ -337,6 +343,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     const prepared = await prepareFolder(path);
 
     expect(!prepared.ok && prepared.refusal).toContain('bad config');
+    expect(prepared).toMatchObject({ errorReason: 'git_failed' });
     expect(!prepared.ok && prepared.refusal).not.toContain('git init');
   });
 
@@ -348,6 +355,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     const prepared = await prepareFolder(path);
 
     expect(!prepared.ok && prepared.refusal).toContain('moved or deleted');
+    expect(prepared).toMatchObject({ errorReason: 'unsupported_repository' });
     expect(!prepared.ok && prepared.refusal).not.toContain('git init');
   });
 
@@ -358,6 +366,7 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     const prepared = await prepareFolder(path);
 
     expect(!prepared.ok && prepared.refusal).toContain('bare repository');
+    expect(prepared).toMatchObject({ errorReason: 'unsupported_repository' });
   });
 });
 

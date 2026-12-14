@@ -16,7 +16,7 @@ function rig(over: Partial<ProjectAccess> = {}, desk?: Seats, seat = 'session-1'
   const access: ProjectAccess = {
     projectArg: z.string(),
     resolve: (project) => project,
-    noProjectText: () => '',
+    whyNoProject: () => ({ reason: '', errorReason: 'unknown_project' }),
     isWarm: () => Promise.resolve(false),
     open: (project) => {
       opened.push(project);
@@ -25,7 +25,7 @@ function rig(over: Partial<ProjectAccess> = {}, desk?: Seats, seat = 'session-1'
     counted: (_name, handler) => handler,
     evaluate: (_cwd, frameId) => {
       evaluated.push(frameId);
-      return Promise.resolve({ ok: false, reason: 'no frame' });
+      return Promise.resolve({ ok: false, reason: 'no frame', failure: 'frame_not_loaded' });
     },
     canvas: () => Promise.resolve({ doc: null, currentPageId: undefined }),
     ...over,
@@ -149,7 +149,7 @@ describe('an element pointed at while followed', () => {
     let looks = 0;
     const { first } = twoSessions(() => {
       looks += 1;
-      return Promise.resolve({ ok: false, reason: 'the page is not loaded' });
+      return Promise.resolve({ ok: false, reason: 'the page is not loaded', failure: 'frame_not_loaded' });
     });
     await first.call('point_at', { project: '/p/a', frame_id: 'f1' });
     const startedAt = Date.now();

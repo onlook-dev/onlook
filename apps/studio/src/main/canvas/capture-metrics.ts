@@ -27,10 +27,10 @@ export function frameCaptureFailureReason(reason: string): FailureReason {
   return 'capture-error';
 }
 
-export async function measureFrameCapture(
-  run: (revealed: RevealFacts) => Promise<FrameCaptureResult>,
+export async function measureFrameCapture<R extends FrameCaptureResult>(
+  run: (revealed: RevealFacts) => Promise<R>,
   revealed: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null },
-): Promise<FrameCaptureResult> {
+): Promise<R> {
   const began = performance.now();
   let outcome: 'success' | 'failure' = 'failure';
   let failureReason: FailureReason = 'internal-error';
