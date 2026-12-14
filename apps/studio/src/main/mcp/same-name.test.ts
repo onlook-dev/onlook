@@ -1,6 +1,6 @@
-import { afterAll, beforeEach, expect, it, mock } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { afterAll, beforeEach, describe, expect, it, mock } from 'bun:test';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -50,9 +50,9 @@ function project(at = join(makeDirWithFiles({ name: 'same-name' }), 'shop'), las
   return canonicalPath(at);
 }
 
-async function call(name: string, args: Record<string, unknown>): Promise<{ isError: boolean; text: string }> {
+async function call(name: string, args: Record<string, unknown>, via: 'local' | 'cloud' = 'local'): Promise<{ isError: boolean; text: string }> {
   const server = new McpServer({ name: 'onlook', version: '0' });
-  registerTools(server, 'codex', { called: () => undefined }, 'codex', 'codex.test', 'local');
+  registerTools(server, 'codex', { called: () => undefined }, 'codex', 'codex.test', via);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: 'test', version: '0' });
@@ -84,6 +84,145 @@ it('a worktree inside the checkout it was cut from opens as itself, though the c
   for (const folder of [outer, inner, outer, inner]) {
     expect(await call('open_folder', { folder })).toMatchObject({ isError: false });
     expect(front()).toBe(folder);
+  }
+});
+
+const COMMIT = ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init'];
+
+function repository(at: string): string {
+  mkdirSync(at, { recursive: true });
+  sh(at, ['init', '--quiet', '-b', 'main']);
+  sh(at, COMMIT);
+  return canonicalPath(at);
+}
+
+function worktree(of: string): string {
+  const at = join(of, '.claude', 'worktrees', 'feature');
+  sh(of, ['worktree', 'add', '--quiet', '-b', 'feature', at]);
+  return at;
+}
+
+function submodule(of: string): string {
+  const source = repository(makeDirWithFiles({ name: 'submodule-source' }));
+  sh(of, ['-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', source, 'vendored']);
+  return join(of, 'vendored');
+}
+
+async function openCheckout(): Promise<string> {
+  const checkout = repository(makeDirWithFiles({ name: 'checkout' }));
+  expect(await call('open_folder', { folder: checkout })).toMatchObject({ isError: false });
+  expect(await call('write_project_file', { project: checkout, path: 'index.html', content: 'checkout' })).toMatchObject({ isError: false });
+  return checkout;
+}
+
+const page = (folder: string): string => readFileSync(join(folder, 'index.html'), 'utf8');
+
+const PROJECT_CALLS: [string, Record<string, unknown>][] = [
+  ['open_project', {}], ['list_pages', {}], ['create_page', { name: 'Stray' }], ['get_view', {}], ['emote', { feeling: 'love' }], ['point_at', { frame_id: 'f1' }],
+  ['get_project_setup', {}], ['server_running', { port: 3000 }], ['list_project_files', {}], ['read_project_file', { path: 'index.html' }],
+  ['write_project_file', { path: 'index.html', content: 'stray' }], ['edit_project_file', { path: 'index.html', old_text: 'checkout', new_text: 'stray' }],
+  ['delete_project_file', { path: 'index.html' }],
+];
+
+describe('a repository inside a checkout, one Onlook has not opened (ONL-3673)', () => {
+  it('no tool takes it for the checkout', async () => {
+    const checkout = await openCheckout();
+    const inner = worktree(checkout);
+    for (const [tool, rest] of PROJECT_CALLS) {
+      expect({ tool, ...(await call(tool, { project: inner, ...rest })) }).toEqual({ tool, isError: true, text: expect.stringContaining(`Call open_folder with ${inner}`) });
+    }
+    expect(page(checkout)).toBe('checkout');
+  });
+
+  it.each([
+    ['a worktree', worktree],
+    ['a repository of its own', (checkout: string) => repository(join(checkout, 'packages', 'widget'))],
+  ])('%s is refused at any depth, then takes its own writes once open_folder opens it', async (_kind, make) => {
+    const checkout = await openCheckout();
+    const inner = make(checkout);
+    for (const project of [inner, join(inner, 'src', 'new')]) {
+      expect((await call('write_project_file', { project, path: 'index.html', content: 'inner' })).text).toContain(`Call open_folder with ${inner}`);
+    }
+    expect(await call('open_folder', { folder: inner })).toMatchObject({ isError: false });
+    expect(front()).toBe(inner);
+    expect(await call('write_project_file', { project: inner, path: 'index.html', content: 'inner' })).toMatchObject({ isError: false });
+    expect([page(checkout), page(inner)]).toEqual(['checkout', 'inner']);
+  });
+
+  it('close_tabs leaves the checkout open', async () => {
+    const checkout = await openCheckout();
+    const closed: string[] = [];
+    host.closeQuietly = (id: string) => {
+      closed.push(id);
+      return Promise.resolve({ closed: true });
+    };
+    expect((await call('close_tabs', { projects: [worktree(checkout), submodule(checkout)] })).text).toContain('Onlook has no Project there');
+    expect(closed).toEqual([]);
+  });
+
+  it('a relayed agent, whose file tools would not reach it opened either, is not sent to open it', async () => {
+    const checkout = await openCheckout();
+    const inner = worktree(checkout);
+    const reply = await call('write_project_file', { project: inner, path: 'index.html', content: 'stray' }, 'cloud');
+    expect(reply).toEqual({ isError: true, text: expect.stringContaining(`don't reach ${inner}`) });
+    expect(reply.text).not.toContain('open_folder');
+    expect((await call('list_pages', { project: inner }, 'cloud')).text).toContain(`Call open_folder with ${inner}`);
+  });
+
+  it('a submodule, which open_folder does not open alone, is refused with the path that reaches it', async () => {
+    const checkout = await openCheckout();
+    const inner = submodule(checkout);
+    expect(await call('write_project_file', { project: inner, path: 'index.html', content: 'inner' })).toEqual({ isError: true, text: expect.stringContaining(`Use ${checkout} as the project`) });
+    expect(await call('write_project_file', { project: checkout, path: 'vendored/index.html', content: 'inner' })).toMatchObject({ isError: false });
+    expect([page(checkout), page(inner)]).toEqual(['checkout', 'inner']);
+    expect(await call('open_folder', { folder: inner })).toMatchObject({ isError: false });
+    expect(front()).toBe(checkout);
+  });
+
+  it('a submodule of an unopened worktree names the worktree, not the checkout', async () => {
+    const checkout = await openCheckout();
+    const inner = worktree(checkout);
+    expect((await call('write_project_file', { project: submodule(inner), path: 'index.html', content: 'x' })).text).toContain(`Call open_folder with ${inner},`);
+  });
+});
+
+it.each([
+  ['a plain subfolder', 'src/readme.txt'],
+  ['a folder with an empty .git folder', 'src/.git/readme.txt'],
+  ['a folder with a .git file that points nowhere', 'src/.git'],
+])('%s still means the Project around it (ONL-3673)', async (_kind, file) => {
+  const checkout = await openCheckout();
+  const at = join(checkout, file);
+  mkdirSync(dirname(at), { recursive: true });
+  writeFileSync(at, 'not a repository');
+  expect(await call('read_project_file', { project: join(checkout, 'src'), path: 'index.html' })).toMatchObject({ isError: false, text: expect.stringContaining('checkout') });
+});
+
+it('no tool takes a path that is gone, such as a removed worktree, for the checkout around it (ONL-3673)', async () => {
+  const checkout = await openCheckout();
+  const inner = worktree(checkout);
+  sh(checkout, ['worktree', 'remove', inner]);
+  for (const [tool, rest] of PROJECT_CALLS) {
+    const reply = await call(tool, { project: inner, ...rest });
+    expect({ tool, ...reply }).toEqual({ tool, isError: true, text: expect.stringContaining(`${inner} doesn't exist`) });
+    expect(reply.text).toContain(`The Project around it is ${checkout}`);
+  }
+  expect(page(checkout)).toBe('checkout');
+});
+
+it("a save names the whole path of the file it changed when the Project was named by a path inside it, and only then (ONL-3673)", async () => {
+  const checkout = await openCheckout();
+  const src = join(checkout, 'src');
+  mkdirSync(src);
+  const saves: [string, Record<string, unknown>, string][] = [
+    ['write_project_file', { content: 'new' }, 'Wrote index.html (3 bytes).'],
+    ['edit_project_file', { old_text: 'new', new_text: 'old' }, 'Edited index.html: 1 replacement.'],
+    ['delete_project_file', {}, 'Deleted index.html.'],
+  ];
+  for (const [project, suffix] of [[src, ` The file is ${join(checkout, 'index.html')}.`], [`${checkout}/`, '']] as const) {
+    for (const [tool, rest, short] of saves) {
+      expect(await call(tool, { project, path: 'index.html', ...rest })).toEqual({ isError: false, text: `${short}${suffix}` });
+    }
   }
 });
 
