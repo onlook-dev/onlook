@@ -165,8 +165,7 @@ export const FrameToolbar = memo(function FrameToolbar({
 
   function openPreview(): void {
     withWebview(view => {
-      const previewName = restingLabel(data, compact || below === true);
-      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: previewName || data.title || labelAddress(data.currentUrl) })
+      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: restingText || data.title || labelAddress(data.currentUrl) })
         .catch(ignoreRefusal('frame', 'openPreview'));
     });
   }
@@ -326,7 +325,8 @@ export const FrameToolbar = memo(function FrameToolbar({
               // Front ellipsis for a URL: `rtl` on the clipping box plus the LTR isolate inside, which keeps the URL's punctuation in order; `unicode-bidi: plaintext` reverts to LTR off the `l` of `localhost`. A title ellipsizes at its end.
               style={{
                 minWidth: 0,
-                ...(wrapsName ? { lineHeight: '16px', textAlign: 'center' as const } : {}),
+                // `maxLines` brings its own `break-word`, over the Japanese rule in `styles.css`: a name wider than the line is clipped, never broken (ONL-3650, ONL-3139).
+                ...(wrapsName ? { lineHeight: '16px', textAlign: 'center' as const, wordBreak: 'auto-phrase' as const, overflowWrap: 'normal' as const } : {}),
                 ...(isAccented ? { color: ACCENT_LABEL } : {}),
                 paddingLeft: compact ? 'var(--spacing-1)' : URL_RESERVE,
                 // Physical, not logical: a URL's clipping box is `rtl`.

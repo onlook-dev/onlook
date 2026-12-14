@@ -85,7 +85,10 @@ it('lets the name wrap in a narrow Frame without changing its address field', as
   const name = pill.querySelector('span[title="Pricing · Home"]');
   expect(name?.textContent).toBe('Pricing · Home');
   expect(name?.parentElement?.style.lineHeight).toBe('16px');
+  // Breaking anywhere split the name mid-word; `auto-phrase` is what keeps Japanese off a word's middle too (ONL-3650, ONL-3139).
   expect((name as HTMLElement).style.overflowWrap).not.toBe('anywhere');
+  expect(name?.parentElement?.style.wordBreak).toBe('auto-phrase');
+  expect(name?.parentElement?.style.overflowWrap).toBe('normal');
   await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
   expect(field()?.value).toBe(`${URL}pricing`);
 });

@@ -289,6 +289,15 @@ const TITLE_CENTRE_FRAMES = [
   { id: 'title-narrow', title: 'Design lab — the quarterly planning board', url: 'about:blank', width: 320, canGoBack: true, canGoForward: true },
 ] as const;
 
+const NAME_WIDTH_BANDS = [
+  { id: 'wide', label: '390 wide at 0.9 zoom: the page title beside the Frame’s name', zoom: 0.9, name: 'Home mobile' },
+  { id: 'narrow', label: '390 wide at 0.5 zoom: selection keeps the controls, so the name takes the line alone', zoom: 0.5, name: 'Home mobile' },
+  { id: 'compact', label: '390 wide at 0.3 zoom: the name alone, wrapping between words', zoom: 0.3, name: 'Home mobile' },
+  { id: 'one-word', label: '390 wide at 0.19 zoom: a one-word name wider than the line is clipped, not broken', zoom: 0.19, name: 'Onboarding' },
+] as const;
+
+const NAME_WIDTH_TITLE = 'Garden centre opening hours';
+
 const FRAME: Category = {
   id: 'frame',
   title: 'Frame',
@@ -333,6 +342,39 @@ const FRAME: Category = {
                 ><FrameZoomStyle frameId={frame.id} /></ReactFlow>
               </ReactFlowProvider>
             </div>
+          ))}
+        </VStack>
+      ),
+    },
+    {
+      id: 'canvas-frame-name-widths',
+      title: 'A frame’s name as the frame narrows on screen, at rest and selected (ONL-3650)',
+      note: 'one layout decides the whole bar: a selected frame too narrow for the page title shows its saved name on one line beside the controls, and a compact label breaks between words, never inside one',
+      render: () => (
+        <VStack gap={6} data-testid="canvas-frame-name-widths">
+          {NAME_WIDTH_BANDS.map((band) => (
+            <VStack key={band.id} gap={2}>
+              <Text size="sm" color="secondary">{band.label}</Text>
+              <HStack gap={4}>
+                {[false, true].map((isSelected) => {
+                  const frameId = `name-width-${band.id}-${isSelected ? 'selected' : 'resting'}`;
+                  return (
+                    <div key={frameId} data-testid={frameId} style={{ width: 380, height: 150 }}>
+                      <ReactFlowProvider>
+                        <ReactFlow
+                          nodes={[{ id: frameId, type: 'frame', position: { x: 0, y: 0 }, selected: isSelected, style: { width: 390, height: 844 }, data: { name: band.name, homeUrl: 'about:blank', currentUrl: 'about:blank', health: 'live', title: NAME_WIDTH_TITLE, canGoBack: false, canGoForward: false } }]}
+                          nodeTypes={{ frame: FrameNode }}
+                          defaultViewport={{ x: 14, y: 56, zoom: band.zoom }}
+                          minZoom={0.1}
+                          maxZoom={4}
+                          proOptions={{ hideAttribution: true }}
+                        ><FrameZoomStyle frameId={frameId} /></ReactFlow>
+                      </ReactFlowProvider>
+                    </div>
+                  );
+                })}
+              </HStack>
+            </VStack>
           ))}
         </VStack>
       ),

@@ -2,4 +2,4 @@
 "@studio/app": patch
 ---
 
-Frame names stay readable on the canvas when you select a phone-sized Frame.
+Frame names on the canvas stay readable at every size.
