@@ -61,6 +61,8 @@ export function isChromeCompact(frameScreenWidth: number, isSelected = false): b
 const CHROME_BAR_HEIGHT = 24;
 export const CHROME_WRAP_HEIGHT = 32;
 export const CHROME_GAP = 6;
+export const ARTIFACT_LABEL_GAP = 2;
+export const ARTIFACT_LABEL_ABOVE = ARTIFACT_LABEL_GAP + 24;
 
 /** Screen px from the frame's top edge to the top of its chrome. */
 export const FRAME_CHROME_ABOVE = CHROME_BAR_HEIGHT + CHROME_GAP;
