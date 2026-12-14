@@ -23,3 +23,17 @@ test('ignores hidden and unrelated nodes and follows the painted position during
   const planted = new Map([[frame.id, frame.position]]);
   expect(sectionTitleLift(sectionDesignInsets(nodes, section.id, planted), 0.2)).toBeCloseTo(24.4);
 });
+
+test('keeps nested titles on separate rows when a Frame is close to the inner top edge', () => {
+  const inner = { ...section, id: 'inner', position: { x: 0, y: 130 }, height: 660 };
+  const child = { ...frame, position: { x: 0, y: 145 }, height: 620 };
+  const nodes = [section, inner, child];
+  const lift = (id: string) => sectionTitleLift(sectionDesignInsets(nodes, id, null), 0.2);
+  expect(lift(section.id)).toBe(lift(inner.id));
+});
+
+test('ignores a resting Frame below the zoom where its bar is hidden', () => {
+  expect(sectionTitleLift(sectionDesignInsets([section, frame], section.id, null), 0.1)).toBe(0);
+  const held = { ...frame, selected: true };
+  expect(sectionTitleLift(sectionDesignInsets([section, held], section.id, null), 0.1)).toBeCloseTo(29.2);
+});

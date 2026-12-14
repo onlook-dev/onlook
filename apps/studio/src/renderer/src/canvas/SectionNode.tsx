@@ -34,7 +34,12 @@ export function SectionNode({ id, data, selected }: NodeProps<SectionFlowNode>):
   const zoom = useFlowStore((state) => state.transform[2]);
   const nodes = useFlowStore((state) => state.nodes);
   const planted = useCanvasStore((state) => plantedPositions(state.duplicateDrag, state.doc));
-  const designInsets = useMemo(() => sectionDesignInsets(nodes, id, planted), [nodes, id, planted]);
+  const hoveredId = useCanvasStore((state) => state.hoveredNodeId);
+  const settledDuringMove = useCanvasStore((state) => {
+    const held = state.gesture[id];
+    return held?.x !== undefined && !held.isSettling ? state.doc : null;
+  });
+  const designInsets = useMemo(() => sectionDesignInsets(nodes, id, planted, hoveredId, settledDuringMove), [nodes, id, planted, hoveredId, settledDuringMove]);
   const scale = frameRingScale(zoom);
   const titleLift = sectionTitleLift(designInsets, zoom) * scale;
   const isArmed = useCanvasStore((state) => isLoneSelectedNode(state, id));
