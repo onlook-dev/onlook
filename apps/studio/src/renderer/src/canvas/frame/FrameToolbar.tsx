@@ -1,8 +1,8 @@
-import { memo, useEffect, useState, type RefObject } from 'react';
+import { memo, useEffect, useRef, useState, type RefObject } from 'react';
 import type { WebviewTag } from 'electron';
 import { Icon } from '@astryxdesign/core/Icon';
 import { IconButton } from '@astryxdesign/core/IconButton';
-import { HStack } from '@astryxdesign/core/Layout';
+import { HStack, VStack } from '@astryxdesign/core/Layout';
 import { Tooltip } from '@astryxdesign/core/Tooltip';
 import { Text } from '@astryxdesign/core/Text';
 import { DropdownMenu, DropdownMenuItem } from '@astryxdesign/core/DropdownMenu';
@@ -106,6 +106,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   const previewEnabled = useFlag('preview-window');
 
   const [edit, setEdit] = useState<AddressEdit>(RESTING);
+  const addressRef = useRef<HTMLDivElement>(null);
   const [isPointerOver, setIsPointerOver] = useState(false);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
 
@@ -246,6 +247,7 @@ export const FrameToolbar = memo(function FrameToolbar({
 
       {/* `nodrag` only while editing: every other control carries it, so an unconditional one leaves the bar with no draggable surface; editing needs it because d3-drag takes the mousedown meant for the caret (ONL-1898). */}
       <HStack
+        ref={addressRef}
         justify={isEditing ? 'start' : 'center'}
         vAlign="center"
         className={isEditing ? 'nodrag frame-address editing' : 'frame-address'}
@@ -285,6 +287,7 @@ export const FrameToolbar = memo(function FrameToolbar({
               aria-label={t('frame.url.label')}
               value={edit.draft}
               autoFocus
+              onFocus={(event) => event.currentTarget.select()}
               style={{ ...INPUT_STYLE, paddingInlineEnd: URL_RESERVE }}
               onChange={(event) => {
                 const draft = event.target.value;
@@ -336,7 +339,7 @@ export const FrameToolbar = memo(function FrameToolbar({
                 ...(restingText === '' ? { direction: 'rtl' as const, textAlign: 'left' as const } : {}),
               }}
             >
-              <span title={fullLabel || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
+              <span data-testid="frame-url-label" style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
                 {restingText === '' ? labelAddress(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
@@ -360,6 +363,18 @@ export const FrameToolbar = memo(function FrameToolbar({
           </>
         )}
       </HStack>
+      {!isEditing && !isAddressOccluded && (
+        <Tooltip
+          anchorRef={addressRef}
+          focusTrigger="never"
+          content={(
+            <VStack gap={1}>
+              {fullLabel && <Text size="sm" color="inherit" maxLines={1}>{fullLabel}</Text>}
+              <Text size="sm" color="inherit">{t('frame.url.editHint')}</Text>
+            </VStack>
+          )}
+        />
+      )}
 
       {!compact && (
         <HStack className="nodrag" justify="end" style={{ flex: '1 1 0', ...(hasControls ? {} : HIDDEN_GROUP) }}>
