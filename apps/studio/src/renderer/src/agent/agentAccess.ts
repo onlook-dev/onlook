@@ -4,7 +4,7 @@ import type { StringKey, StringParams } from '@studio/i18n';
 import { studio } from '../bridge.js';
 import { ignoreRefusal } from '../refusal.js';
 
-/** `hidden`: hosted MCP is off for this launch, or nobody is signed in. */
+/** `hidden`: hosted MCP is off for this launch, or nobody is signed in. `loading`: nothing is known yet; a list already shown stays `ready` while it is read again. */
 type AgentAccessPhase = 'hidden' | 'loading' | 'ready' | 'failed';
 
 export interface AgentAccessState {
@@ -22,26 +22,37 @@ export const useAgentAccessStore = create<AgentAccessState>(() => INITIAL);
 
 let loads = 0;
 let session = 0;
-let revoked = new Set<string>();
+/** Whose list the store holds: null is nobody signed in, undefined not known. */
+let account: string | null | undefined;
+let answered: Promise<boolean> = Promise.resolve(false);
 
-export async function loadAgentAccess(): Promise<void> {
+/** Settles once the read for whoever began watching last has ended: false when it failed, so any list shown is an earlier one. */
+export const agentAccessAnswered = (): Promise<boolean> => answered;
+/** Each revoked grant with the last read begun before its revoke ended; a later read that lists it means it was granted again. */
+let revoked = new Map<string, number>();
+
+/** True once this read's answer is the one the store holds. */
+export async function loadAgentAccess(): Promise<boolean> {
   const load = ++loads;
   useAgentAccessStore.setState((state) => (state.phase === 'ready' ? {} : { phase: 'loading' }));
   try {
     const answer = await studio().agentAccessList();
-    if (load !== loads) return;
+    if (load !== loads) return false;
     useAgentAccessStore.setState(answer.status === 'ok'
-      ? { phase: 'ready', grants: answer.grants.filter((grant) => !revoked.has(grant.clientId)), loadedAt: Date.now() }
+      ? { phase: 'ready', grants: answer.grants.filter((grant) => (revoked.get(grant.clientId) ?? 0) < load), loadedAt: Date.now() }
       : { ...INITIAL });
+    return true;
   } catch {
-    if (load === loads) useAgentAccessStore.setState({ phase: 'failed', grants: [], revokeFailed: null });
+    if (load === loads && useAgentAccessStore.getState().phase !== 'ready') useAgentAccessStore.setState({ phase: 'failed', grants: [], revokeFailed: null });
+    return false;
   }
 }
 
 export function hideAgentAccess(): void {
   loads += 1;
   session += 1;
-  revoked = new Set();
+  account = undefined;
+  revoked = new Map();
   useAgentAccessStore.setState({ ...INITIAL });
 }
 
@@ -53,7 +64,7 @@ export async function revokeAgentAccess(clientId: string): Promise<boolean> {
   try {
     await studio().agentAccessRevoke(clientId);
     if (startedIn !== session) return true;
-    revoked.add(clientId);
+    revoked.set(clientId, loads);
     useAgentAccessStore.setState((state) => ({ revoking: null, grants: state.grants.filter((grant) => grant.clientId !== clientId) }));
     return true;
   } catch {
@@ -69,7 +80,7 @@ function accountOf(state: OnlookState): string | null {
 let watchers = 0;
 let stopWatching: (() => void) | undefined;
 
-/** Every surface that shows the list watches; the list is read once for all of them and hidden when the last one stops. */
+/** Every surface that shows the list watches, and the list is read once for all of them. Once none does it stays as last read, for the next to show until a newer one answers. */
 export function watchAgentAccess(): () => void {
   watchers += 1;
   if (watchers === 1) stopWatching = followAccount();
@@ -86,23 +97,29 @@ export function watchAgentAccess(): () => void {
 
 function followAccount(): () => void {
   let revision = -1;
-  let account: string | null | undefined;
+  let hasHeard = false;
   let isStopped = false;
+  let reading: Promise<boolean> | undefined;
+  if (account === undefined && useAgentAccessStore.getState().phase === 'hidden') useAgentAccessStore.setState({ phase: 'loading' });
   const accept = (state: OnlookState): void => {
     if (isStopped || state.revision <= revision) return;
     revision = state.revision;
     const next = accountOf(state);
-    if (next === account) return;
+    if (next === account && hasHeard) return;
+    hasHeard = true;
+    if (next !== account && (next === null || account !== undefined)) hideAgentAccess();
     account = next;
-    if (next === null) hideAgentAccess();
-    else void loadAgentAccess();
+    if (next !== null) reading = loadAgentAccess();
   };
   const stop = studio().onOnlookState(accept);
-  void studio().onlookState().then(accept, ignoreRefusal('agent', 'read account for agent access'));
+  answered = studio().onlookState().then(accept, (error: unknown) => {
+    ignoreRefusal('agent', 'read account for agent access')(error);
+    if (!isStopped && !hasHeard && useAgentAccessStore.getState().phase === 'loading') hideAgentAccess();
+  }).then(() => reading ?? hasHeard);
   return () => {
     isStopped = true;
     stop();
-    hideAgentAccess();
+    if (useAgentAccessStore.getState().phase === 'loading') hideAgentAccess();
   };
 }
 

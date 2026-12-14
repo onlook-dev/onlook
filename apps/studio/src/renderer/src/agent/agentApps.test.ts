@@ -27,10 +27,27 @@ describe('what a row offers', () => {
     expect(agentAppView(row({ entry: 'current' }), { ...QUIET, arrived: ['claude-code'], reached: ['claude-code'] })).toMatchObject({ status: 'working', tone: 'live' });
   });
 
-  test('an app set up but not signed in offers Sign in and Remove, and one whose check has not answered carries no mark', () => {
+  test('an app set up but not signed in offers Sign in and Remove, and one nothing has confirmed never reads connected', () => {
     expect(agentAppView(row({ entry: 'current' }), { ...QUIET, signIns: { 'claude-code': 'signed-out' } })).toMatchObject({ status: 'signed-out', tone: 'attention', action: 'sign-in', secondary: 'remove' });
-    expect(agentAppView(row({ entry: 'current' }), QUIET)).toEqual({ id: 'claude-code', status: 'connected', action: 'remove', isBusy: false });
-    expect(agentAppView(row({ entry: 'current' }), { ...QUIET, signIns: { 'claude-code': 'unknown' } }).tone).toBeUndefined();
+    expect(agentAppView(row({ entry: 'current' }), QUIET)).toEqual({ id: 'claude-code', status: 'unchecked', action: 'remove', isBusy: false });
+    expect(agentAppView(row({ entry: 'current' }), { ...QUIET, signIns: { 'claude-code': 'unknown' } })).toEqual({ id: 'claude-code', status: 'unchecked', action: 'remove', isBusy: false });
+  });
+
+  test('Claude offers no Connect while the account’s list, which says whether it has one, is being read', () => {
+    const claude = row({ id: 'claude-desktop' });
+    expect(agentAppView(claude, { ...QUIET, claudeChatGrant: 'checking' })).toEqual({ id: 'claude-desktop', status: 'checking', isBusy: false });
+    expect(agentAppView(claude, { ...QUIET, claudeChatGrant: 'none' })).toMatchObject({ status: 'installed', action: 'connect' });
+    expect(agentAppView(claude, { ...QUIET, claudeChatGrant: 'unknown' })).toMatchObject({ status: 'installed', action: 'connect' });
+  });
+
+  test('only Claude Code and Codex read as being checked while their check runs, and an answer already in stays on the row', () => {
+    const checking: AgentAppsState['checking'] = ['claude-code', 'codex', 'antigravity'];
+    const current = { ...QUIET, checking };
+    expect(agentAppView(row({ entry: 'current' }), current)).toEqual({ id: 'claude-code', status: 'checking', action: 'remove', isBusy: false });
+    expect(agentAppView(row({ id: 'codex', entry: 'current' }), current)).toMatchObject({ status: 'checking' });
+    expect(agentAppView(row({ id: 'antigravity', entry: 'current', canConnect: false }), current)).toMatchObject({ status: 'unchecked' });
+    expect(agentAppView(row({ entry: 'current' }), { ...current, signIns: SIGNED_IN })).toMatchObject({ status: 'connected' });
+    expect(agentAppView(row({ entry: 'current' }), { ...current, signIns: { 'claude-code': 'signed-out' } })).toMatchObject({ status: 'signed-out' });
   });
 
   test('a sign-in still running shows as signing in and offers to start it again, or Remove', () => {
@@ -444,6 +461,8 @@ describe('Claude chat signed in through the account', () => {
     expect(agentAppView(chat({ entry: 'current' }), { ...heard, claudeChatGrant: 'none' })).toMatchObject({ status: 'signed-out', action: 'sign-in', secondary: 'remove' });
     expect(setUpAgentApps({ isCloudOn: true, rows: [chat({ entry: 'current' })], ...heard, claudeChatGrant: 'none' })).toEqual([]);
     noteAccountGrants({ phase: 'loading', grants: [] });
+    expect(useAgentAppsStore.getState().claudeChatGrant).toBe('checking');
+    noteAccountGrants({ phase: 'failed', grants: [] });
     expect(useAgentAppsStore.getState().claudeChatGrant).toBe('unknown');
   });
 

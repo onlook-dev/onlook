@@ -121,7 +121,7 @@ export type BlankCreationEntryPoint = BlankEntryPoint | 'outside-agent';
 
 export type { OutsideAgentClientKind } from '@studio/events';
 
-export type OutsideAgentClientApp = 'vscode' | 'zed';
+export type OutsideAgentClientApp = 'vscode' | 'zed' | 'opencode' | 'hermes-agent' | 'joycode';
 
 export type OutsideAgentTool =
   | 'get_onlook_guide'
@@ -1166,8 +1166,12 @@ export interface TelemetryEventMap {
     client_kind: OutsideAgentClientKind;
     /** Onlook had no record of this app connecting on this Mac before; absent when the record began after apps could already connect and doesn't have this one. */
     is_first_on_mac?: boolean;
-    /** Only on `other`, for the editors `appOf` knows (ONL-3465). */
+    /** Only on `other`, for the apps `appOf` knows (ONL-3465). */
     client_app?: OutsideAgentClientApp;
+    /** `sign_in`: the person allowed this app; `connection_file`: it brought the token Onlook keeps on disk, as the bridge and an agent's own script do. */
+    auth: 'sign_in' | 'connection_file';
+    /** The random part of the session's id, on its calls too. */
+    mcp_session_id?: string;
   };
 
   /** An app signing in to the local MCP server without its token; `connect` is a sign-in Onlook's Connect answered itself. */
@@ -1179,8 +1183,12 @@ export interface TelemetryEventMap {
 
   outside_agent_tool_called: {
     client_kind: OutsideAgentClientKind;
+    client_app?: OutsideAgentClientApp;
     tool: OutsideAgentTool;
     outcome: 'ok' | 'error';
+    duration_ms: number;
+    /** Local calls only: a hosted agent sends no connection to join. */
+    mcp_session_id?: string;
     /** `cloud`: relayed from Onlook's hosted MCP server (ONL-2765). */
     via: 'cloud' | 'local';
   };
@@ -1330,6 +1338,8 @@ export interface TelemetryEventMap {
   discover_cta_resolved: Forwarded<'discover_cta_resolved'>;
 
   outside_agent_setup_step: Forwarded<'outside_agent_setup_step'>;
+
+  outside_agent_setup_apps_shown: Forwarded<'outside_agent_setup_apps_shown'>;
 
   agent_setup_card_shown: Record<string, never>;
 

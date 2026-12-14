@@ -12,9 +12,9 @@ import { useFlag } from '../flags/store.js';
 import { SettingsSection } from './rows.js';
 import { clearSettingsFocus, useSettingsDialogStore } from './settingsDialogStore.js';
 
+/** The dialog keeps its content mounted while closed, in every tab. */
 export function useSettingsAgentSetupSurface(): void {
-  const fromCard = useSettingsDialogStore((state) => state.source === 'agent-setup-card');
-  useAgentSetupSurface(fromCard ? 'projects' : 'settings');
+  useAgentSetupSurface(useSettingsDialogStore((state) => (!state.isOpen ? null : state.source === 'agent-setup-card' ? 'projects' : 'settings')));
 }
 
 function rowsOf(rows: readonly AgentAppRowProps[]): React.JSX.Element[] {

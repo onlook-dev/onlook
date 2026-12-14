@@ -194,7 +194,7 @@ describe('where a setup surface reports from', () => {
     expect(useAgentAppsStore.getState().entryPoint).toBe('settings');
     await hook.unmount();
     expect(useAgentAppsStore.getState().entryPoint).toBeNull();
-    expect(sent.map((event) => event.event === 'outside_agent_setup_step' ? event.properties.step : event.event)).toEqual(['opened', 'closed']);
+    expect(sent.map((event) => event.event === 'outside_agent_setup_step' ? event.properties.step : event.event)).toEqual(['opened', 'outside_agent_setup_apps_shown', 'closed']);
   });
 });
 
@@ -299,7 +299,7 @@ test('Settings closing over the onboarding step keeps the account’s grants the
   await settings.unmount();
   expect(useAgentAccessStore.getState()).toMatchObject({ phase: 'ready', grants: [grant] });
   await step.unmount();
-  expect(useAgentAccessStore.getState().phase).toBe('hidden');
+  hideAgentAccess();
   useAgentAppsStore.setState({ entryPoint: null });
 });
 

@@ -7,6 +7,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { DevSwitch } from '../env/dev-switches.js';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
+import { isOnlookSetup } from './clients.js';
 import { AUTH_PATHS, type LocalAuth } from './local-auth.js';
 import { SETUP_GUIDE_PATH } from '@studio/events';
 
@@ -41,7 +42,7 @@ export interface McpServerOptions {
   port: number;
   connectionFile: string;
   build: (sessionId: string | undefined) => McpServer;
-  /** `authorization` is the request's own header, so a signed-in app can be told apart by its sign-in. */
+  /** Not called for a connection Onlook's own setup makes. `authorization` is the request's own header, so a signed-in app can be told apart by its sign-in. */
   onConnect?: (client: ClientInfo, sessionId: string, authorization: string | undefined) => void;
   /** `reinitializes`: the client said, with the `onlook-reinitializes` header, that it initializes again on a 404, as the bridge does. */
   sessionIdFor?: (client: ClientInfo, request: { reinitializes: boolean }) => string | Promise<string>;
@@ -245,7 +246,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
     const client = clientOf(message.params);
     sessionId = (await options.sessionIdFor?.(client, { reinitializes: req.headers['onlook-reinitializes'] === '1' })) ?? randomUUID();
     res.setHeader('mcp-session-id', sessionId);
-    options.onConnect?.(client, sessionId, req.headers.authorization);
+    if (!isOnlookSetup(req.headers['user-agent'])) options.onConnect?.(client, sessionId, req.headers.authorization);
   } else {
     const presented = req.headers['mcp-session-id'];
     sessionId = typeof presented === 'string' ? presented : undefined;
