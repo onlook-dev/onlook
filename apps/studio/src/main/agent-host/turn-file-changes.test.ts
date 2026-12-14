@@ -24,6 +24,29 @@ it('enriches the completed turn card with a shell file without changing the tool
   expect(foldSessionState(log.events).touchedFiles).toEqual([{ path: 'theme.css', status: 'created', hasSuccessfulChange: true, additions: 1, deletions: 0 }]);
 });
 
+it('keeps Finder metadata out of disk-observed turn files without hiding other dotfiles', async () => {
+  const repo = makeGitRepo({ name: 'turn-finder-metadata' });
+  gitOutput(repo.path, ['config', 'core.excludesFile', join(repo.path, '.git', 'info', 'exclude')]);
+  mkdirSync(join(repo.path, 'screenshots'));
+  writeFileSync(join(repo.path, 'screenshots', '.DS_Store'), 'old metadata');
+  gitOutput(repo.path, ['add', 'screenshots/.DS_Store']);
+  const changes = new TurnFileChanges(repo.path);
+  try {
+    changes.begin('first');
+    await changes.prepare('first');
+    writeFileSync(join(repo.path, '.DS_Store'), 'new metadata');
+    unlinkSync(join(repo.path, 'screenshots', '.DS_Store'));
+    writeFileSync(join(repo.path, 'screenshots', 'overview.png'), Buffer.from([0, 1, 2]));
+    writeFileSync(join(repo.path, '.editorconfig'), 'root = true\n');
+    expect(await changes.finish('first')).toEqual([
+      { path: '.editorconfig', operation: 'create', additions: 1, deletions: 0 },
+      { path: 'screenshots/overview.png', operation: 'create' },
+    ]);
+  } finally {
+    changes.cancel();
+  }
+});
+
 it('merges mixed writes, deletions and failed commands without counting pre-existing dirt or changing the index', async () => {
   const repo = makeGitRepo({ name: 'mixed-turn-files', seedFile: 'page.html', seedContent: 'original\n' });
   writeFileSync(join(repo.path, 'page.html'), 'already dirty\n');

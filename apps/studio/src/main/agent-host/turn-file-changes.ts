@@ -1,3 +1,4 @@
+import { posix } from 'node:path';
 import type { ToolFileChange, TurnFileObservation } from '@studio/events';
 import { TurnFileIndex } from './turn-file-index.js';
 import { inWorktree } from './written-paths.js';
@@ -24,6 +25,7 @@ function parseChanges(cwd: string, output: string): ToolFileChange[] {
     if (field.startsWith(':')) {
       const status = field.slice(-1);
       const path = inWorktree(fields[++index], cwd);
+      if (path !== null && posix.basename(path) === '.DS_Store') continue;
       if (path !== null && (status === 'A' || status === 'D' || status === 'M' || status === 'T')) {
         changes.set(path, { path, operation: status === 'A' ? 'create' : status === 'D' ? 'delete' : 'edit' });
       }
