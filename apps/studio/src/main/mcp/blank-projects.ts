@@ -149,9 +149,9 @@ export function blankProjects(deps: BlankProjectDeps) {
     withFiles(cwd: string, kind: ClientKind, run: () => Promise<ToolResult>, via: Via): Promise<ToolResult> {
       if (deps.fileToolsReach(cwd, via)) return run();
       const instead = via === 'cloud'
-        ? "If your own tools reach the person's Mac, write its files with them; if not, ask the person to make the change, or to open the folder with an agent that can."
+        ? `If your own tools reach ${macFor(via)}, write its files with them; if not, ask the person to make the change, or to open the folder with an agent that can.`
         : kind === 'claude-desktop'
-          ? "Your own tools can't reach this Mac either, so ask the person to make the change, or to open the folder with an agent that can."
+          ? `Your own tools can't reach ${macFor(via)} either, so ask the person to make the change, or to open the folder with an agent that can.`
           : 'Write its files with your own tools.';
       return Promise.resolve(text(`Onlook's file tools don't reach ${cwd}: ${REFUSED[deps.whyNoFileTools(cwd, via) ?? 'not-plain']}. ${instead}`, true));
     },

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -8,8 +8,10 @@ import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot
 import { canonicalPath } from '../lib/canonical-path.js';
 import { blankWithoutHistory, claimBlankBucket } from '../workspace/blank.js';
 import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
-import type { ClientKind, Via } from './clients.js';
+import { macFor, type ClientKind, type Via } from './clients.js';
+import { guideText, primerFor } from './primer.js';
 import { NOT_IN_PLACE } from './run-tools.js';
+import { setupGuide } from './setup-guide.js';
 import { registerTools } from './tools.js';
 
 type Listed = { name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean } };
@@ -85,6 +87,23 @@ describe('the tools an outside agent lists', () => {
   });
 });
 
+describe('on Windows', () => {
+  const realPlatform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  beforeAll(() => Object.defineProperty(process, 'platform', { ...realPlatform, value: 'win32' }));
+  afterAll(() => Object.defineProperty(process, 'platform', realPlatform));
+
+  it('the setup guide, the primer, the guide and the tool descriptions never say Mac, and the primer still fits (ONL-3636)', async () => {
+    expect(setupGuide({ url: 'http://127.0.0.1:47820/mcp', connectionFile: '/example/mcp.json' })).not.toMatch(/\bMac\b/);
+    for (const kind of ['claude-code', 'codex', 'claude-desktop', 'claude-desktop-folder', 'gemini', 'other'] as const) {
+      expect({ kind, fits: primerFor(kind).length <= 4_096 }).toEqual({ kind, fits: true });
+      for (const via of ['local', 'cloud'] as const) {
+        expect(guideText(kind, via, '/Projects')).not.toMatch(/\bMac\b/);
+        expect(JSON.stringify(await listed(kind, via))).not.toMatch(/\bMac\b/);
+      }
+    }
+  });
+});
+
 async function said(via: Via, tool: string, args: Record<string, unknown> = {}): Promise<string> {
   const server = new McpServer({ name: 'onlook', version: '0' });
   registerTools(server, 'claude-desktop', { called: () => undefined }, 'claude', 'claude-desktop.claude.test', via);
@@ -124,7 +143,7 @@ describe('what a relayed agent is told about where it runs (ONL-3607)', () => {
 
   it('the guide names no local client and stands on its own about what its tools may reach', async () => {
     const relayed = await said('cloud', 'get_onlook_guide');
-    expect(relayed).toContain("the person's Mac");
+    expect(relayed).toContain(macFor('cloud'));
     expect(relayed).toContain('may not reach');
     expect(relayed).not.toContain('Linux VM');
     expect(relayed).not.toContain('Claude Desktop');
@@ -137,8 +156,8 @@ describe('what a relayed agent is told about where it runs (ONL-3607)', () => {
 
   it("create_project's reply speaks of the person's Mac, not this one", async () => {
     const files = { 'index.html': '<!doctype html>', 'INDEX.html': '<!doctype html>' };
-    expect(await said('cloud', 'create_project', { name: 'Page', files })).toContain("the person's Mac");
-    expect(await said('local', 'create_project', { name: 'Page', files })).toContain('this Mac');
+    expect(await said('cloud', 'create_project', { name: 'Page', files })).toContain(macFor('cloud'));
+    expect(await said('local', 'create_project', { name: 'Page', files })).toContain(macFor('local'));
   });
 
   it('a file tool refused in a Project assumes nothing about what its own tools reach', async () => {
