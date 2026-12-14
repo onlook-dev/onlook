@@ -846,7 +846,7 @@ export class AppServerSession implements AgentBackend {
           if (value === undefined) return [];
           const levels = (model.supportedReasoningEfforts ?? [])
             .map((option) => option.reasoningEffort)
-            .filter((level): level is string => typeof level === 'string');
+            .filter((level): level is string => typeof level === 'string' && level !== 'persistent');
           return [
             {
               value,
@@ -1000,6 +1000,7 @@ export class AppServerSession implements AgentBackend {
       [`projects.${JSON.stringify(wsl?.linuxPath ?? this.cwd)}.trust_level`]: '"untrusted"',
       // Default mode gates `request_user_input` at call time behind this flag (ONL-2215).
       'features.default_mode_request_user_input': 'true',
+      'features.code_mode.direct_only_tool_namespaces': '["message_user"]',
     };
     if (this.opts.reasoningSummary !== undefined) {
       config['model_reasoning_summary'] = this.opts.reasoningSummary;

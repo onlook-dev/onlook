@@ -70,7 +70,7 @@ export const STUB_STRINGS: OnboardingUiStrings = {
     },
     codex: {
       'not-set-up': 'Onlook installs its own copy of the ChatGPT agent. Nothing else on your machine changes.',
-      downloading: 'About 111 MB. It only takes about 30 seconds.',
+      downloading: 'Download time depends on your internet connection.',
       checking: 'Onlook is checking the agent answers and that this computer is signed in.',
       'not-signed-in':
         'Onlook opens chatgpt.com in your browser. This replaces any other OpenAI credentials saved on this computer.',

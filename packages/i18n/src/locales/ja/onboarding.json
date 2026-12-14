@@ -141,7 +141,7 @@
   "onboarding.setup.codex.notSetUp.title": "ChatGPT エージェントをセットアップ",
   "onboarding.setup.codex.notSetUp.body": "Onlook 専用の ChatGPT エージェントをインストールします。このコンピューターのほかの部分は変更されません。",
   "onboarding.setup.codex.downloading.title": "ChatGPT エージェントをダウンロード中",
-  "onboarding.setup.codex.downloading.body": "約 111 MB です。30 秒ほどで完了します。",
+  "onboarding.setup.codex.downloading.body": "ダウンロードにかかる時間は、インターネット接続の速度によって異なります。",
   "onboarding.setup.codex.checking.title": "動作を確認中",
   "onboarding.setup.codex.checking.body": "Onlook がエージェントの応答と、このコンピューターのサインイン状態を確認しています。",
   "onboarding.setup.codex.notSignedIn.title": "ChatGPT にサインインして完了",

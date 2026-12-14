@@ -806,6 +806,12 @@ describe('a codex failure reports a codex reason (ONL-2463)', () => {
     expect(failed({ message: 'slow down', codexErrorInfo: 'rateLimitExceeded' }).code).toBe('rate_limited');
   });
 
+  it.each(['apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded'])(
+    'names %s as a billing failure without relying on the provider message', (codexErrorInfo) => {
+      expect(failed({ message: 'Request failed', codexErrorInfo }).code).toBe('billing_error');
+    },
+  );
+
   it('names unavailable flex capacity as an API failure', () => {
     expect(failed({ message: 'capacity unavailable', codexErrorInfo: 'flexUnavailable' }).code).toBe('api_error');
   });

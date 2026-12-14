@@ -141,7 +141,7 @@
   "onboarding.setup.codex.notSetUp.title": "配置 ChatGPT 智能体",
   "onboarding.setup.codex.notSetUp.body": "Onlook 会安装一份独立的 ChatGPT 智能体，不会改动电脑上的其他内容。",
   "onboarding.setup.codex.downloading.title": "正在下载 ChatGPT 智能体",
-  "onboarding.setup.codex.downloading.body": "约 111 MB，大约只需 30 秒。",
+  "onboarding.setup.codex.downloading.body": "下载所需时间取决于你的网络速度。",
   "onboarding.setup.codex.checking.title": "正在验证",
   "onboarding.setup.codex.checking.body": "Onlook 正在确认智能体能正常响应，以及这台电脑已登录。",
   "onboarding.setup.codex.notSignedIn.title": "登录 ChatGPT 以完成配置",
