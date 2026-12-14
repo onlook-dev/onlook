@@ -162,7 +162,10 @@ export function briefing(
     '',
     inPlace
       ? "This is the person's own folder, shown in place: not a copy. Run all commands here. " +
-        'Your changes land in their real files, on the branch they have checked out. Another agent may be ' +
+        (workspace.branchName === ''
+          ? 'Your changes land in their real files. The folder was not on a branch when Onlook opened it. If it still isn’t, a commit made here ' +
+            'belongs to no branch and can be lost, so check before you commit, and offer the user a branch to keep it on. Another agent may be '
+          : 'Your changes land in their real files, on the branch they have checked out. Another agent may be ') +
         'editing these same files while you work. Do not switch branches, stash, reset, clean or discard ' +
         'changes you did not make, and leave Git history alone unless the user asks.'
       : context.history === 'none'

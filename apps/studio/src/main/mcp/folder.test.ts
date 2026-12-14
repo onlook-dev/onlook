@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, gitOutput as sh, makeDirWithFiles } from '@studio/fixtures';
 import { resetUserEnvForTests } from '../env/shell-env.js';
 import { git } from '../workspace/git.js';
-import { forbiddenFolder, holdsNoFiles, prepareFolder, servingWords, START_COMMIT_MESSAGE } from './folder.js';
+import { checkFolder, forbiddenFolder, holdsNoFiles, servingWords, START_COMMIT_MESSAGE, type ForbiddenRoots } from './folder.js';
 
 afterAll(cleanupTempFixtures);
 
@@ -12,7 +12,26 @@ function folder(name: string): string {
   return realpathSync(makeDirWithFiles({ name }));
 }
 
+async function prepareFolder(asked: string, roots?: ForbiddenRoots): Promise<{ ok: true; folder: string; changes: string[] } | { ok: false; refusal: string }> {
+  const checked = await checkFolder(asked, roots);
+  if (!checked.ok) return checked;
+  const started = await checked.start?.();
+  if (started?.ok === false) return started;
+  return { ok: true, folder: checked.folder, changes: started === undefined ? [] : [started.change] };
+}
+
 describe('prepareFolder (ONL-3462)', () => {
+  test('checking a folder that needs a repository or a first commit changes nothing in it (ONL-3671)', async () => {
+    const empty = folder('open-check-empty');
+    const unborn = folder('open-check-unborn');
+    sh(unborn, ['init', '--quiet', '-b', 'main']);
+
+    for (const path of [empty, unborn]) expect(await checkFolder(path)).toMatchObject({ ok: true, folder: path, start: expect.any(Function) });
+
+    expect((await git(empty, ['rev-parse', '--git-dir'])).ok).toBe(false);
+    expect((await git(unborn, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
+  });
+
   test('an empty folder becomes a repository with one empty commit and no files', async () => {
     const path = folder('open-empty');
     mkdirSync(join(path, 'work'));
@@ -23,6 +42,31 @@ describe('prepareFolder (ONL-3462)', () => {
     expect((await git(path, ['log', '--format=%s%x00%an'])).out).toBe(`${START_COMMIT_MESSAGE}\0Onlook`);
     expect((await git(path, ['ls-files'])).out).toBe('');
     expect((await git(path, ['symbolic-ref', '--short', 'HEAD'])).out).toBe('main');
+  });
+
+  test("a new folder holding only agent apps' own settings opens as an empty one does, and the settings stay uncommitted (ONL-3671)", async () => {
+    const path = folder('open-agent-settings');
+    mkdirSync(join(path, '.claude'));
+    writeFileSync(join(path, '.claude', 'settings.local.json'), '{}');
+    writeFileSync(join(path, '.mcp.json'), '{}');
+
+    const prepared = await prepareFolder(path);
+
+    expect(prepared.ok && prepared.changes.join(' ')).toContain('.claude, .mcp.json');
+    expect((await git(path, ['ls-tree', '-r', '--name-only', 'HEAD'])).out).toBe('');
+    expect((await git(path, ['ls-files'])).out).toBe('');
+  });
+
+  test("a folder is not empty when work sits beside an agent app's settings, or under a folder of that name further in (ONL-3671)", () => {
+    const beside = folder('open-settings-beside');
+    mkdirSync(join(beside, '.claude'));
+    writeFileSync(join(beside, 'index.html'), 'x');
+    const further = folder('open-settings-further');
+    mkdirSync(join(further, 'work', '.claude'), { recursive: true });
+    writeFileSync(join(further, 'work', '.claude', 'notes.md'), 'x');
+
+    expect(holdsNoFiles(beside)).toBe(false);
+    expect(holdsNoFiles(further)).toBe(false);
   });
 
   test('a repository with no commit gets one empty commit, and its files stay untracked', async () => {
@@ -90,14 +134,62 @@ describe('prepareFolder (ONL-3462)', () => {
     expect((await git(path, ['rev-parse', '--git-dir'])).ok).toBe(false);
   });
 
-  test('a folder inside a repository names the repository top', async () => {
+  test('a folder or a file inside a repository opens the repository (ONL-3671)', async () => {
     const top = folder('open-repo');
-    sh(top, ['init', '--quiet']);
-    mkdirSync(join(top, 'sub'));
+    sh(top, ['init', '--quiet', '-b', 'main']);
+    mkdirSync(join(top, 'apps', 'web'), { recursive: true });
+    writeFileSync(join(top, 'apps', 'web', 'page.tsx'), 'x');
+    sh(top, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
 
-    const prepared = await prepareFolder(join(top, 'sub'));
+    for (const asked of [join(top, 'apps', 'web'), join(top, 'apps', 'web', 'page.tsx')]) {
+      expect(await checkFolder(asked)).toEqual({ ok: true, folder: top });
+    }
+  });
 
-    expect(!prepared.ok && prepared.refusal).toContain(`at ${top}`);
+  test('a file opens the folder that holds it, where the link sits and not where it leads (ONL-3671)', async () => {
+    const path = folder('open-file');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    sh(path, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '--allow-empty', '-m', 'init']);
+    writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
+    const elsewhere = join(folder('open-file-elsewhere'), 'shared.html');
+    writeFileSync(elsewhere, 'x');
+    symlinkSync(elsewhere, join(path, 'linked.html'));
+
+    for (const file of ['index.html', 'linked.html']) expect(await checkFolder(join(path, file))).toEqual({ ok: true, folder: path });
+  });
+
+  test("a folder inside a repository with no commits is refused, and no commit is made in a repository the agent didn't name (ONL-3671)", async () => {
+    const top = folder('open-stray-repo');
+    sh(top, ['init', '--quiet', '-b', 'main']);
+    mkdirSync(join(top, 'site'));
+
+    const prepared = await prepareFolder(join(top, 'site'));
+
+    expect(!prepared.ok && prepared.refusal).toContain(`git repository at ${top}, which has no commits`);
+    expect((await git(top, ['rev-parse', '--verify', '--quiet', 'HEAD'])).ok).toBe(false);
+  });
+
+  test('a file never starts a repository or makes a commit: its folder has to be asked for by name (ONL-3671)', async () => {
+    const unborn = folder('open-file-unborn');
+    sh(unborn, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(unborn, 'README.md'), 'x');
+    const fresh = folder('open-file-fresh');
+    writeFileSync(join(fresh, '.mcp.json'), '{}');
+
+    for (const [path, file] of [[unborn, 'README.md'], [fresh, '.mcp.json']] as const) {
+      const checked = await checkFolder(join(path, file));
+      expect(!checked.ok && checked.refusal).toContain(`call open_folder with ${path}`);
+      expect((await checkFolder(path)).ok).toBe(true);
+    }
+  });
+
+  test('a file in the home folder is refused as the home folder is (ONL-3671)', async () => {
+    const home = folder('open-home-file');
+    writeFileSync(join(home, 'index.html'), 'x');
+
+    const checked = await checkFolder(join(home, 'index.html'), { home, onlookData: [] });
+
+    expect(!checked.ok && checked.refusal).toContain('your home folder');
   });
 
   test('a checkout whose git folder lives elsewhere is refused before any commit', async () => {
@@ -224,6 +316,39 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     const prepared = await withEnv({ GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_TEST_ASSUME_DIFFERENT_OWNER: '1' }, () => prepareFolder(join(top, 'site')));
 
     expect(!prepared.ok && prepared.refusal).toContain(`safe.directory ${top}\``);
+  });
+
+  test('with git missing, a real repository is told git is missing, never to start one (ONL-3671)', async () => {
+    const path = folder('open-no-git');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
+
+    const prepared = await withEnv({ PATH: folder('open-no-git-bin') }, () => prepareFolder(path));
+
+    expect(!prepared.ok && prepared.refusal).toContain('needs git');
+    expect(!prepared.ok && prepared.refusal).not.toContain('git init');
+  });
+
+  test('a repository git cannot read is told what git said, never to start one (ONL-3671)', async () => {
+    const path = folder('open-bad-config');
+    sh(path, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(path, '.git', 'config'), '[core\n');
+
+    const prepared = await prepareFolder(path);
+
+    expect(!prepared.ok && prepared.refusal).toContain('bad config');
+    expect(!prepared.ok && prepared.refusal).not.toContain('git init');
+  });
+
+  test('a worktree whose repository is gone is told so, never to start one (ONL-3671)', async () => {
+    const path = folder('open-gone');
+    writeFileSync(join(path, '.git'), `gitdir: ${join(path, '..', 'moved', '.git', 'worktrees', 'site')}\n`);
+    writeFileSync(join(path, 'index.html'), '<h1>hi</h1>');
+
+    const prepared = await prepareFolder(path);
+
+    expect(!prepared.ok && prepared.refusal).toContain('moved or deleted');
+    expect(!prepared.ok && prepared.refusal).not.toContain('git init');
   });
 
   test('a bare repository says it has no files to show', async () => {

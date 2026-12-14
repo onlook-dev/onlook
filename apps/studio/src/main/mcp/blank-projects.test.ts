@@ -35,7 +35,7 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
     ensureOpen: async () => ({ ok: true, opened: false }),
     fileToolsReach: () => true,
     servedAsPlainPage: () => true,
-    reachedProduct: () => true,
+    setup: () => 'ready',
     atProjectLimit: () => false,
     tabCapText: () => '',
     create: async (_request, files) => {
@@ -49,6 +49,7 @@ function fakeApp(overrides: Partial<BlankProjectDeps> = {}) {
       return Promise.resolve(true);
     },
     firstPaintLimitMs: 0,
+    sessionLimitMs: 0,
     turnLimitMs: 20,
     ...overrides,
   };
@@ -115,7 +116,7 @@ describe('opening a Project', () => {
 });
 
 describe('opening a folder shown in place that Onlook serves', () => {
-  const inPlace = { servedAsPlainPage: () => false, servesPlainFolder: () => true };
+  const inPlace = { servedAsPlainPage: () => false, servesPlainFolder: () => true, previousPort: () => 4100 };
 
   it('puts its page up when the canvas holds only a text note', async () => {
     const { tools, calls, frames } = fakeApp(inPlace);
@@ -124,6 +125,25 @@ describe('opening a folder shown in place that Onlook serves', () => {
     expect(calls).toMatchObject({ starts: 1, frames: 1 });
     expect(reply).toContain('frame-1');
     expect(reply).not.toContain('run its dev server');
+  });
+
+  it('tries again for a folder asked for as a plain site whose server never started (ONL-3671)', async () => {
+    let port: number | undefined;
+    let starts = 0;
+    const { tools } = fakeApp({
+      ...inPlace,
+      previousPort: () => undefined,
+      starter: () => ({ portFor: () => port }),
+      startServer: () => { starts += 1; if (starts > 1) port = 4100; return Promise.resolve(); },
+    });
+    expect(await tools.servePlainFolder(cwd)).toBeUndefined();
+    expect(await tools.onOpen(cwd)).toContain('http://localhost:4100');
+  });
+
+  it('starts no server for a folder it has never served, such as a repository whose app is further in (ONL-3671)', async () => {
+    const { tools, calls } = fakeApp({ ...inPlace, previousPort: () => undefined });
+    expect(await tools.onOpen(cwd)).toContain('run its dev server');
+    expect(calls).toMatchObject({ starts: 0, frames: 0 });
   });
 
   it('starts its server again when it stopped beside the Frame that showed it', async () => {
@@ -219,7 +239,7 @@ describe('create_project', () => {
   const page = { 'index.html': '<h1>hi</h1>' };
 
   for (const [why, overrides] of [
-    ['Onlook is not set up yet', { reachedProduct: () => false }],
+    ['Onlook is not set up yet', { setup: () => 'not-set-up' as const }],
     ['every Project tab is taken', { atProjectLimit: () => true }],
     ['Onlook has no window', { atProjectLimit: () => undefined }],
   ] as const) {
@@ -230,6 +250,25 @@ describe('create_project', () => {
     });
   }
 
+  it('waits for the account to be read at launch instead of telling someone already set up that they are not (ONL-3671)', async () => {
+    let isRead = false;
+    const { tools, calls } = fakeApp({ setup: () => (isRead ? 'ready' : 'session-pending'), sessionLimitMs: 5_000 });
+    setTimeout(() => { isRead = true; }, 20);
+
+    expect(await tools.createProject('Page', page, 'claude-code')).not.toMatchObject({ isError: true });
+    expect(calls.creates).toHaveLength(1);
+  });
+
+  it.each(['session-pending', 'signed-out'] as const)('tells someone who is set up but %s to sign in, not to finish setting up (ONL-3671)', async (state) => {
+    const { tools, calls } = fakeApp({ setup: () => state });
+
+    const words = (await tools.createProject('Page', page, 'claude-code')).content[0]!.text;
+
+    expect(words).toContain('sign in');
+    expect(words).not.toContain('not set up');
+    expect(calls.creates).toHaveLength(0);
+  });
+
   it('makes nothing from a first page it refuses, or from a name with no letters or digits', async () => {
     const { tools, calls } = fakeApp();
     for (const refused of ['Server.mjs', 'CLAUDE.md', 'agents.md', 'package.json']) {
@@ -237,6 +276,15 @@ describe('create_project', () => {
     }
     expect(await tools.createProject('!!!', page, 'claude-code')).toMatchObject({ isError: true });
     expect(calls.creates).toHaveLength(0);
+  });
+
+  it('makes a Project named in any script, and gives it that name (ONL-3671)', async () => {
+    const names: string[] = [];
+    const { tools } = fakeApp({ create: async (request) => { names.push(request.displayName); return { ok: true, workspace: { workspacePath: cwd } } as never; } });
+    for (const asked of ['日本語サイト', '我的网站', 'Мой сайт']) {
+      expect(await tools.createProject(asked, page, 'claude-code')).not.toMatchObject({ isError: true });
+    }
+    expect(names).toEqual(['日本語サイト', '我的网站', 'Мой сайт']);
   });
 
   it('says no Frame shows the page when Onlook does not serve the new folder as a plain page', async () => {

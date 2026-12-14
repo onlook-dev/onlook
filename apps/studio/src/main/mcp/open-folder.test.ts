@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import { canonicalPath } from '../lib/canonical-path.js';
@@ -33,6 +34,7 @@ const FOLDER = '/srv/work/site';
 
 function ports(overrides: Partial<OpenFolderPorts> = {}): { ports: OpenFolderPorts; asked: string[] } {
   const asked: string[] = [];
+  let isRegistered = overrides.resolveProject !== undefined;
   const note = (step: string): void => {
     asked.push(step);
   };
@@ -45,16 +47,14 @@ function ports(overrides: Partial<OpenFolderPorts> = {}): { ports: OpenFolderPor
       isAtProjectLimit: () => false,
       tabCapText: () => '',
       inPlaceList: () => 'ok',
-      prepareFolder: (folder) => {
-        note('prepare');
-        return Promise.resolve({ ok: true, folder, changes: [] });
-      },
+      checkFolder: (folder) => Promise.resolve({ ok: true, folder }),
       register: (folder) => {
         note('register');
+        isRegistered = true;
         return Promise.resolve({ ok: true, workspacePath: folder });
       },
       ensureOpen: () => Promise.resolve({ ok: true }),
-      project: () => ({ placement: 'in-place' }),
+      project: () => (isRegistered ? { placement: 'in-place', branchName: 'main' } : undefined),
       reveal: () => null,
       hidePanels: (cwd) => {
         note(`hide ${cwd}`);
@@ -83,6 +83,122 @@ describe('open_folder (ONL-3462)', () => {
     expect(rig.asked).toEqual([]);
   });
 
+  test('a path starting with ~ is read from the home folder, for a new folder and for a Project (ONL-3671)', async () => {
+    const asked: string[] = [];
+    const rig = ports({ resolveProject: (path) => { asked.push(path); return undefined; }, project: () => undefined });
+
+    const reply = await openFolder('~/work/site', rig.ports);
+
+    expect(asked[0]).toBe(join(homedir(), 'work', 'site'));
+    expect(reply.text).toContain(`Onlook now shows ${join(homedir(), 'work', 'site')} as a Project`);
+  });
+
+  test('the reply names the folder Onlook opened when it is not the one asked for (ONL-3671)', async () => {
+    const reply = await openFolder(`${FOLDER}/apps/web`, ports({ checkFolder: () => Promise.resolve({ ok: true, folder: FOLDER }) }).ports);
+
+    expect(reply.isError).toBe(false);
+    expect(reply.text).toContain(`${FOLDER}/apps/web is inside ${FOLDER}, so Onlook opened ${FOLDER}`);
+    expect(reply.text).toContain(`Use ${FOLDER} as the project argument`);
+  });
+
+  test('a folder that is not on a branch says commits there belong to none, when first opened and again (ONL-3671)', async () => {
+    let isKnown = false;
+    const { ports: detached } = ports({
+      project: () => (isKnown ? { placement: 'in-place', branchName: '' } : undefined),
+      register: (folder) => { isKnown = true; return Promise.resolve({ ok: true, workspacePath: folder }); },
+    });
+
+    for (let opened = 0; opened < 2; opened += 1) expect((await openFolder(FOLDER, detached)).text).toContain('belongs to no branch');
+    expect((await openFolder(FOLDER, ports().ports)).text).not.toContain('belongs to no branch');
+  });
+
+  test('a plain site is served only when its own folder is asked for; a part of the repository is not, and the reply says how to show it (ONL-3671)', async () => {
+    const top = canonicalPath(makeDirWithFiles({ name: 'open-part' }));
+    for (const folder of ['apps/web', 'new-site']) mkdirSync(join(top, folder), { recursive: true });
+    writeFileSync(join(top, 'apps', 'web', 'package.json'), '{}');
+    writeFileSync(join(top, 'index.html'), 'x');
+    const opening = async (asked: string, isKnown: boolean) => {
+      const rig = ports({ servesPlainFolder: () => true, checkFolder: () => Promise.resolve({ ok: true, folder: top }), ...(isKnown ? { resolveProject: () => top } : {}) });
+      const reply = await openFolder(join(top, asked), rig.ports);
+      return { isServed: rig.asked.includes('serve'), text: reply.text };
+    };
+
+    for (const isKnown of [false, true]) {
+      for (const part of ['apps/web', 'apps', 'new-site']) {
+        const opened = await opening(part, isKnown);
+        expect({ part, isServed: opened.isServed }).toEqual({ part, isServed: false });
+        expect(opened.text).toContain(`To show ${join(top, part)}, run a server for it yourself`);
+        expect(opened.text).toContain(`call open_folder with ${top}`);
+      }
+      for (const whole of ['.', 'index.html']) expect((await opening(whole, isKnown)).isServed).toBe(true);
+    }
+  });
+
+  describe('inside a checkout Onlook already shows', () => {
+    const inner = `${FOLDER}/.claude/worktrees/feature`;
+    const known = new Set([FOLDER]);
+    const inside = (overrides: Partial<OpenFolderPorts>) => ports({ resolveProject: () => FOLDER, project: (cwd) => (known.has(cwd) ? { placement: 'in-place', branchName: 'main' } : undefined), ...overrides });
+
+    test('a worktree Onlook has not seen opens as itself, and so does a folder in it (ONL-3671)', async () => {
+      for (const asked of [inner, `${inner}/src`]) {
+        known.delete(inner);
+        const rig = inside({ checkFolder: () => Promise.resolve({ ok: true, folder: inner }), register: (folder) => { known.add(folder); return Promise.resolve({ ok: true, workspacePath: folder }); } });
+
+        expect((await openFolder(asked, rig.ports)).text).toContain(`Onlook now shows ${inner} as a Project`);
+      }
+    });
+
+    test('a worktree Onlook already shows opens again without being registered again (ONL-3671)', async () => {
+      known.add(inner);
+      const rig = inside({ checkFolder: () => Promise.resolve({ ok: true, folder: inner }) });
+
+      const reply = await openFolder(`${inner}/src`, rig.ports);
+
+      expect(rig.asked).not.toContain('register');
+      expect(reply.text).toContain(`is inside the Project at ${inner}, so`);
+    });
+
+    test.each([
+      ['a plain folder', { ok: true, folder: FOLDER }],
+      ['a submodule, or anything else that would be refused alone', { ok: false, refusal: 'no' }],
+      ['an empty folder or a repository with no commits', { ok: true, folder: inner, start: () => { throw new Error('started'); } }],
+    ] as const)('%s opens the checkout, and nothing is started in it (ONL-3671)', async (_what, checked) => {
+      const rig = inside({ checkFolder: () => Promise.resolve(checked) });
+
+      const reply = await openFolder(inner, rig.ports);
+
+      expect(rig.asked).not.toContain('register');
+      expect(reply.text).toContain(`is inside the Project at ${FOLDER}, so`);
+    });
+  });
+
+  test('at the tab limit, a folder Onlook would refuse hears why, not to close a tab (ONL-3671)', async () => {
+    const rig = ports({ isAtProjectLimit: () => true, tabCapText: () => 'close a tab', checkFolder: () => Promise.resolve({ ok: false, refusal: 'no repository there' }) });
+
+    expect(await openFolder(FOLDER, rig.ports)).toEqual({ text: 'no repository there', isError: true });
+  });
+
+  test('at the tab limit, a folder that could open is left unchanged and unregistered (ONL-3671)', async () => {
+    const rig = ports({
+      isAtProjectLimit: () => true,
+      tabCapText: () => 'close a tab',
+      checkFolder: (folder) => Promise.resolve({ ok: true, folder, start: () => { rig.asked.push('start'); return Promise.resolve({ ok: true, change: 'made a commit' }); } }),
+    });
+
+    const reply = await openFolder(FOLDER, rig.ports);
+
+    expect(reply.isError).toBe(true);
+    expect(reply.text).toContain('close a tab');
+    expect(rig.asked).toEqual([]);
+  });
+
+  test("what Onlook changed in the folder is named in the reply, refused later or not (ONL-3671)", async () => {
+    const checkFolder: OpenFolderPorts['checkFolder'] = (folder) => Promise.resolve({ ok: true, folder, start: () => Promise.resolve({ ok: true, change: 'Onlook made one empty commit.' }) });
+
+    expect((await openFolder(FOLDER, ports({ checkFolder }).ports)).text).toContain('Onlook made one empty commit.');
+    expect((await openFolder(FOLDER, ports({ checkFolder, register: () => Promise.resolve({ ok: false, reason: 'busy' }) }).ports)).text).toContain('Onlook made one empty commit.');
+  });
+
   test('a folder already shown in place is served and answered with the in-place lines', async () => {
     const rig = ports({ resolveProject: () => FOLDER });
 
@@ -93,7 +209,7 @@ describe('open_folder (ONL-3462)', () => {
   });
 
   test('a Project Onlook made is answered with what serves it, and nothing is served for it', async () => {
-    const rig = ports({ resolveProject: () => FOLDER, project: () => ({}), isStarterServed: () => true });
+    const rig = ports({ resolveProject: () => FOLDER, project: () => ({ branchName: 'onlook/site' }), isStarterServed: () => true });
 
     const reply = await openFolder(FOLDER, rig.ports);
 
