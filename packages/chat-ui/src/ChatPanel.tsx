@@ -183,7 +183,7 @@ export interface ChatPanelProps {
   onRecallStateChange?: (isActive: boolean) => void;
   onRecallAction?: (stepsBack: number, hadAttachments: boolean, nextAction: PromptRecallNextAction) => void;
   onMessageAction?: (action: MessageAction, role: MessageActionRole) => void;
-  onSend: (text: string) => void | Promise<void>;
+  onSend: (text: string, onSubmitting?: () => void) => void | Promise<void>;
   onResume?: (method: 'play-button' | 'enter') => void | Promise<void>;
   /** True when an image or element chip can form a prompt without text. */
   hasComposerPayload?: boolean;
@@ -678,6 +678,7 @@ export function ChatPanel({
   const sheetScope = useMemo<QuestionSheetScope>(() => ({ justAnswered: sheet.answered, justDismissed: sheet.dismissed }), [sheet.answered, sheet.dismissed]);
   const follow = useTranscriptFollow(state.items.length);
   const { scrollerRef } = follow;
+  const sendPrompt = (text: string) => onSend(text, follow.followOnSend);
   // The last prompt stays on screen as the transcript scrolls past it — the row
   // itself, not a copy. See the hook.
   useStickyUserMessage(scrollerRef);
@@ -986,7 +987,7 @@ export function ChatPanel({
           onSubmit={(text) => {
             if (isComposerRestoring || isAgentSwitching) return;
             finishRecall('send');
-            return onSend(text);
+            return sendPrompt(text);
           }}
           onStop={onInterrupt}
           isStopShown={action === 'stop'}
@@ -1081,7 +1082,7 @@ export function ChatPanel({
                 // Astryx's own Enter would submit and clear the editable behind this gate.
                 event.preventDefault();
                 finishRecall('send');
-                void onSend(composerValue.trim());
+                void sendPrompt(composerValue.trim());
               }}
             />
           }
@@ -1093,7 +1094,7 @@ export function ChatPanel({
               className="chat-composer-stack"
               style={{ width: '100%', gap: 'var(--spacing-2)', minWidth: 0 }}
             >
-              {composerNotice ? <VStack gap={1} style={COMPOSER_NOTICE_BAND}><Text size="sm" color="secondary">{composerNotice.message}</Text><Button label={composerNotice.actionLabel} variant="ghost" size="sm" isDisabled={composerNotice.onAction === undefined && !isConnected} onClick={() => { const act = composerNotice.onAction; if (act) act(); else void onSend(composerValue.trim()); }} data-testid={composerNotice.testId ?? 'chat-send-anyway'} /></VStack> : null}
+              {composerNotice ? <VStack gap={1} style={COMPOSER_NOTICE_BAND}><Text size="sm" color="secondary">{composerNotice.message}</Text><Button label={composerNotice.actionLabel} variant="ghost" size="sm" isDisabled={composerNotice.onAction === undefined && !isConnected} onClick={() => { const act = composerNotice.onAction; if (act) act(); else void sendPrompt(composerValue.trim()); }} data-testid={composerNotice.testId ?? 'chat-send-anyway'} /></VStack> : null}
               <HStack
                 vAlign="center"
                 style={{ width: '100%', justifyContent: 'space-between' }}
@@ -1119,7 +1120,7 @@ export function ChatPanel({
                       if (!canSend) return;
                       finishRecall(isResume ? 'abandon' : 'send');
                       if (isResume) void onResume?.('play-button');
-                      else void onSend(composerValue.trim());
+                      else void sendPrompt(composerValue.trim());
                     }}
                     style={
                       state.isStreaming || canSend ? SEND_BUTTON_CIRCLE : SEND_BUTTON_QUIET

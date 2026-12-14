@@ -5,6 +5,62 @@ import { takeComplaints } from '../testing/dom.js';
 import { useTranscriptFollow } from '@studio/chat-ui/testing';
 
 describe('transcript resize measurements', () => {
+  it('re-arms follow on send but not when a prompt or reply arrives later', async () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    let height = 900;
+    function Transcript({ count }: { count: number }) {
+      const follow = useTranscriptFollow(count);
+      return <><div ref={(element) => {
+        follow.scrollerRef.current = element;
+        if (!element) return;
+        Object.defineProperties(element, {
+          scrollHeight: { configurable: true, get: () => height },
+          offsetHeight: { configurable: true, value: 400 },
+          clientHeight: { configurable: true, value: 400 },
+        });
+      }} data-visible={follow.isVisible} data-new={follow.hasNewMessages} />
+        <button type="button" onClick={follow.followOnSend}>Send</button></>;
+    }
+    const render = (count: number) => act(async () => {
+      root.render(<Transcript count={count} />);
+    });
+    try {
+      await render(1);
+      const scroller = container.firstElementChild as HTMLDivElement;
+      const button = container.querySelector('button')!;
+      let rearmed = 0;
+      scroller.addEventListener('scrollend', () => { rearmed += 1; });
+      const readHistory = () => act(async () => {
+        scroller.dispatchEvent(new Event('wheel'));
+        scroller.scrollTop = 100;
+        scroller.dispatchEvent(new Event('scroll'));
+      });
+
+      await act(async () => button.click());
+      expect(rearmed).toBe(0);
+
+      await readHistory();
+      await act(async () => button.click());
+      expect(scroller.scrollTop).toBe(500);
+      expect(rearmed).toBe(1);
+      expect(scroller.dataset['visible']).toBe('false');
+
+      await readHistory();
+      height = 1_200;
+      await render(2);
+      expect(scroller.scrollTop).toBe(100);
+      height = 1_500;
+      await render(3);
+      expect(scroller.scrollTop).toBe(100);
+      expect(scroller.dataset['new']).toBe('true');
+    } finally {
+      await act(async () => root.unmount());
+      container.remove();
+    }
+  });
+
   it('reads no layout on an unrelated render and measures content growth through ResizeObserver', async () => {
     takeComplaints();
     const original = globalThis.ResizeObserver;

@@ -1288,14 +1288,14 @@ export function ChatRegion(): React.JSX.Element {
           composerLayer: skillComposer.layer,
           isImageDropActive,
           composerStatus,
-          onSend: (text) => model.send(text, {
+          onSend: (text, onSubmitting) => model.send(text, {
             unsupportedPdf,
             skill: skillComposer,
             attachments,
             recall,
             submit: submitChat,
             canvas: { dismissGatherRefusal, setPicking, closeInlineChat: closeInlineChatCarrying, removeElement: removeElementSelection },
-          }),
+          }, onSubmitting),
           isEscapeClaimed: isPicking || elementSelections.length > 0,
           isAgentSwitching: isAgentSwitching || isSendInFlight,
         },
