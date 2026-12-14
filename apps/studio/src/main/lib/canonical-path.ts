@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
-import { realpathSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 
 let mapPath: (path: string) => string | undefined = () => undefined;
 const canonicalPaths = new Map<string, string>();
@@ -27,6 +27,14 @@ export function canonicalPath(path: string): string {
   } catch {
     return mapped ?? resolve(path);
   }
+}
+
+/** For a path that may be gone: the folder still there resolves its links, where `canonicalPath` would resolve none. */
+export function canonicalPathOfGone(path: string): string {
+  const full = resolve(path);
+  const parent = dirname(full);
+  if (mapPath(path) !== undefined || existsSync(full) || parent === full) return canonicalPath(path);
+  return join(canonicalPathOfGone(parent), basename(full));
 }
 
 export function canonicalProjectPath(path: string, options: { refresh?: boolean } = {}): string {

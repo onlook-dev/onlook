@@ -470,7 +470,7 @@ void app.whenReady().then(() => {
   registerBlankCreateHandlers({
     begin: () => tabHost()?.beginDraftCreation() ?? false,
     finish: () => tabHost()?.setDraftCreating(false),
-    open: (workspace) => tabHost()?.revealWorkspace(workspace) ?? false,
+    open: (workspace) => tabHost()?.revealWorkspace(workspace.workspacePath) ?? false,
   });
   registerUpdaterHandlers();
   const codexAcquire = codexAcquisitionFixture();

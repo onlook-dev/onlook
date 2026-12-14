@@ -249,8 +249,12 @@ export class TabHost {
     return this.pieces.opener.openBackground(createFrom, method);
   }
 
-  revealWorkspace(target: TabLinkTarget): boolean {
-    return this.pieces.opener.revealWorkspace(target);
+  revealWorkspace(workspacePath: string): boolean {
+    return this.pieces.opener.revealWorkspace(workspacePath);
+  }
+
+  revealLink(target: TabLinkTarget): boolean {
+    return this.pieces.opener.revealLink(target);
   }
 
   /** The person's own press is still waking a Tab, so an agent's reveal would be dropped. */

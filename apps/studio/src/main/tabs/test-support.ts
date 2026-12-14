@@ -56,7 +56,7 @@ const SEATS: Record<string, readonly [Piece, string?]> = {
   retryCreate: ['opens'], dismissCreate: ['opens'], setDraftCreating: ['opens'], beginDraftCreation: ['opens'], reserveProjectOpen: ['opens'],
   releaseProjectOpen: ['opens'], newDraft: ['opens'], takeDraftRequest: ['opens'], isAtProjectLimit: ['opens'], noteWorkspace: ['opens'],
   closed: ['closer'], close: ['closer'], requestClose: ['closer'], closeForWorkspace: ['closer'], closeActive: ['closer'], reopenClosed: ['closer'],
-  open: ['opener'], openFromActive: ['opener'], openBackground: ['opener'], goHome: ['opener'], revealWorkspace: ['opener'], restore: ['opener'], restoreSaved: ['opener'],
+  open: ['opener'], openFromActive: ['opener'], openBackground: ['opener'], goHome: ['opener'], revealWorkspace: ['opener'], revealLink: ['opener'], restore: ['opener'], restoreSaved: ['opener'],
   state: ['strip'], broadcastTabs: ['strip', 'broadcast'], noteWorking: ['strip'], noteStatus: ['strip'], noteContext: ['strip'], reorder: ['strip'],
   followSettingsRequest: ['settingsRequest', 'follow'],
   confirmClose: ['seams'], retire: ['seams'],

@@ -16,6 +16,7 @@ function rig(over: Partial<ProjectAccess> = {}, desk?: Seats, seat = 'session-1'
   const access: ProjectAccess = {
     projectArg: z.string(),
     resolve: (project) => project,
+    noProjectText: () => '',
     isWarm: () => Promise.resolve(false),
     open: (project) => {
       opened.push(project);

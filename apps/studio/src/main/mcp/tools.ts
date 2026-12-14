@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { AGENT_FEELINGS, isInPlaceWorkspace, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
@@ -30,7 +31,7 @@ import {
   listAgentPages,
   readAgentFrame,
 } from '../canvas/index.js';
-import { canonicalPath } from '../lib/canonical-path.js';
+import { canonicalPath, canonicalPathOfGone } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
 import { hasReachedProduct } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost, studioStarterEntry } from '../server/index.js';
@@ -42,7 +43,7 @@ import { starterHost } from '../starter/index.js';
 import { tabHost } from '../tabs/host.js';
 import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importWorktreeAt } from '../workspace/import.js';
-import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
+import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, text, type ToolResult } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
@@ -94,15 +95,27 @@ export interface ToolHooks {
   firstReply?: () => string | undefined;
 }
 
-function resolveProject(path: string): string | undefined {
-  const asked = canonicalPath(path);
-  for (const workspace of listWorkspaces()) {
-    for (const project of workspace.projects) {
-      if (project.missing) continue;
-      if (isContainedIn(asked, canonicalPath(project.workspacePath))) return project.workspacePath;
-    }
+/** The innermost Project holding the path, its folder there or not: skipping a gone one would hand its path to the Project around it (ONL-3670). */
+function projectHolding(path: string): { workspacePath: string; isGone: boolean } | undefined {
+  const asked = canonicalPathOfGone(path);
+  let found: { root: string; workspacePath: string } | undefined;
+  for (const { root, workspacePath } of projectRoots()) {
+    if (isContainedIn(asked, root) && root.length > (found?.root.length ?? -1)) found = { root, workspacePath };
   }
-  return undefined;
+  return found && { workspacePath: found.workspacePath, isGone: !existsSync(found.workspacePath) };
+}
+
+function resolveProject(path: string): string | undefined {
+  const held = projectHolding(path);
+  return held === undefined || held.isGone ? undefined : held.workspacePath;
+}
+
+/** Why `resolveProject` answered nothing. */
+function noProjectText(path: string): string {
+  const held = projectHolding(path);
+  return held?.isGone === true
+    ? `Onlook holds the Project at ${held.workspacePath}, but its folder is gone, so Onlook did nothing. Put the folder back, or pick another Project from list_projects.`
+    : `Onlook has no Project at ${path}. list_projects lists the Projects it has.`;
 }
 
 const openTabFor = (cwd: string): string | undefined => tabHost()?.tabForWorkspace(cwd);
@@ -146,13 +159,12 @@ const PERSON_OPENING = "The person is opening another tab in Onlook, so Onlook d
 
 async function ensureOpen(cwd: string): Promise<{ ok: true; opened: boolean } | { ok: false; reason: string }> {
   if (await isWarm(cwd)) return { ok: true, opened: false };
-  const record = knownProject(cwd);
-  if (record === undefined) return { ok: false, reason: 'Onlook has no Project at that path.' };
+  if (knownProject(cwd) === undefined) return { ok: false, reason: 'Onlook has no Project at that path.' };
   const host = tabHost();
   if (host === undefined) return { ok: false, reason: 'Onlook has no window.' };
   if (host.tabForWorkspace(cwd) === undefined && host.isAtProjectLimit()) return { ok: false, reason: tabCapText() };
   if (host.holdsAgentReveals()) return { ok: false, reason: PERSON_OPENING };
-  if (!host.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName })) {
+  if (!host.revealWorkspace(cwd)) {
     return { ok: false, reason: 'Onlook could not open a tab for that Project; it may be being removed.' };
   }
   if (!(await waitForCanvas(cwd))) return { ok: false, reason: "The Project's tab opened but its canvas did not load within 20 seconds." };
@@ -278,7 +290,7 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
 async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null, seat: string, calledAs: string = name): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
-  if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+  if (cwd === undefined) return text(noProjectText(project), true);
   if (!(await isWarm(cwd)) && !agentMayFront(seat)) return text(NOT_OPEN, true);
   const open = await ensureOpen(cwd);
   if (!open.ok) return text(open.reason, true);
@@ -493,11 +505,11 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     counted('open_project', hooks, async (args) => {
       const reply = await openProject(args['project'] as string, {
         resolveProject,
+        noProjectText,
         ensureOpen,
         reveal: (cwd) => {
           if (tabHost()?.holdsAgentReveals() === true) return PERSON_OPENING;
-          const record = knownProject(cwd)!;
-          tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+          revealProject(cwd);
           return null;
         },
         hidePanels,
@@ -539,7 +551,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       if (host === undefined) return text('Onlook has no window.', true);
       const lines: string[] = [];
       for (const asked of args['projects'] as string[]) {
-        const cwd = resolveProject(asked);
+        const cwd = projectHolding(asked)?.workspacePath;
         const tabId = cwd === undefined ? undefined : host.tabForWorkspace(cwd);
         if (cwd === undefined) lines.push(`${asked}: Onlook has no Project there.`);
         else if (tabId === undefined) lines.push(`${cwd}: had no open tab.`);
@@ -578,7 +590,7 @@ function inReachedProject<A extends Record<string, unknown>>(kind: ClientKind, v
   return (args) => {
     const asked = args['project'] as string;
     const cwd = resolveProject(asked);
-    if (cwd === undefined) return Promise.resolve(text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true));
+    if (cwd === undefined) return Promise.resolve(text(noProjectText(asked), true));
     return blank.withFiles(cwd, kind, () => run(cwd, args as A, fileReachFor(cwd, via)), via);
   };
 }
@@ -687,7 +699,7 @@ function registerEmoteTool(server: McpServer, from: OutsideAgentName, hooks: Too
     counted('emote', hooks, async (args) => {
       const asked = args['project'] as string;
       const cwd = resolveProject(asked);
-      if (cwd === undefined) return text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true);
+      if (cwd === undefined) return text(noProjectText(asked), true);
       return text(await playEmote(cwd, { feeling: args['feeling'] as AgentFeeling, from, ...(typeof args['frameId'] === 'string' ? { frameId: args['frameId'] } : {}) }));
     }) as never,
   );
@@ -706,7 +718,7 @@ const runTools = createRunTools({
 async function inRunProject(name: LocalRunToolName, args: Record<string, unknown>, seat: string): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
-  if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+  if (cwd === undefined) return text(noProjectText(project), true);
   const record = knownProject(cwd);
   if (record !== undefined && isInPlaceWorkspace(record) && !RUN_IN_PLACE.has(name)) return text(NOT_IN_PLACE, true);
   if (name !== 'get_project_setup' && !(await isWarm(cwd)) && !agentMayFront(seat)) return text(NOT_OPEN, true);
@@ -751,15 +763,14 @@ function registerRunTools(server: McpServer, hooks: ToolHooks, seat: string): vo
 
 async function openForCursor(project: string): Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }> {
   const cwd = resolveProject(project);
-  if (cwd === undefined) return { ok: false, result: text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true) };
+  if (cwd === undefined) return { ok: false, result: text(noProjectText(project), true) };
   const open = await ensureOpen(cwd);
   return open.ok ? { ok: true, cwd } : { ok: false, result: text(open.reason, true) };
 }
 
 /** Brings a Project's tab to the front inside Onlook; the window stays where it is. */
 export function revealProject(cwd: string): void {
-  const record = knownProject(cwd);
-  if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+  tabHost()?.revealWorkspace(cwd);
 }
 
 /** What the person has in front in Onlook, for the first-connection paragraph. */
@@ -785,6 +796,7 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
   registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,
     resolve: resolveProject,
+    noProjectText,
     isWarm,
     canvas: canvasPagedSnapshotFor,
     open: openForCursor,
