@@ -1,6 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
+import { lookup as dnsLookup, type LookupAddress } from 'node:dns';
+import { request as httpRequest, type ClientRequest, type IncomingMessage, type RequestOptions, type ServerResponse } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { BlockList, isIP, type LookupFunction } from 'node:net';
 import { t, type StringKey } from '@studio/i18n';
 import { writeAtomicFile } from '../fs-atomic.js';
 import { log } from '../log/index.js';
@@ -36,6 +39,12 @@ const CALLBACK_TIMEOUT_MS = 5_000;
 const MAX_WAITING = 3;
 const MAX_REGISTERED = 32;
 const MAX_BODY_BYTES = 64 * 1024;
+const METADATA_TIMEOUT_MS = 5_000;
+const METADATA_MAX_BYTES = 64 * 1024;
+const METADATA_KEEP_MS = 10 * 60_000;
+const METADATA_MISS_KEEP_MS = 30_000;
+const MAX_DESCRIBED = 32;
+const MAX_METADATA_REDIRECTS = 32;
 
 export const AUTH_PATHS = new Set([
   '/.well-known/oauth-protected-resource',
@@ -122,6 +131,8 @@ export interface LocalAuthOptions {
   callback?: (url: string, address?: string) => Promise<number>;
   /** This user's process listening on a loopback port, or undefined. */
   findListener?: (port: number) => Promise<Listener | undefined>;
+  /** Reads a client's metadata document from its https address; undefined when it can't be read. */
+  fetchMetadata?: (url: string) => Promise<unknown>;
   callbackTimeoutMs?: number;
   decideTimeoutMs?: number;
   onChange?: () => void;
@@ -146,6 +157,110 @@ function getCallback(url: string, address: string | undefined, timeoutMs: number
     req.end();
   });
 }
+type Resolve = (hostname: string, callback: (error: NodeJS.ErrnoException | null, addresses: LookupAddress[]) => void) => void;
+
+/** What reading a metadata document goes through: the name lookup and the https request. */
+export interface MetadataNetwork {
+  resolve: Resolve;
+  request: (url: URL, options: RequestOptions, onReply: (reply: IncomingMessage) => void) => ClientRequest;
+}
+
+const SYSTEM_NETWORK: MetadataNetwork = {
+  resolve: (hostname, callback) => dnsLookup(hostname, { all: true, verbatim: true }, callback),
+  request: (url, options, onReply) => httpsRequest(url, options, onReply),
+};
+
+/** 198.18.0.0/15 counts as public: a proxy in fake-IP mode, such as Clash or Surge, answers every public name from it (ONL-3636). */
+const NOT_PUBLIC = new BlockList();
+for (const [prefix, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) NOT_PUBLIC.addSubnet(prefix, bits, 'ipv4');
+for (const [prefix, bits] of [['::', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 32], ['2001:db8::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8]] as const) NOT_PUBLIC.addSubnet(prefix, bits, 'ipv6');
+
+export function isPublicAddress(address: string): boolean {
+  const family = isIP(address);
+  if (family === 0) return false;
+  if (family === 6 && /^::ffff:/i.test(address)) {
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(address)?.[1];
+    return mapped !== undefined && isPublicAddress(mapped);
+  }
+  return !NOT_PUBLIC.check(address, family === 4 ? 'ipv4' : 'ipv6');
+}
+
+/** The connection's own lookup, so the address checked is the address connected to. */
+function publicOnly(resolve: Resolve): LookupFunction {
+  return (hostname, options, callback) => {
+    resolve(hostname, (error, addresses) => {
+      if (error !== null) return callback(error, '');
+      const first = addresses[0];
+      if (first === undefined || !addresses.every((found) => isPublicAddress(found.address))) {
+        return callback(Object.assign(new Error(`${hostname} is not a public address`), { code: 'ENOTPUBLIC' }), '');
+      }
+      if (options.all === true) return callback(null, addresses);
+      callback(null, first.address, first.family);
+    });
+  };
+}
+
+/** An app's metadata document: one https GET to a public address, no redirects followed, no larger than a client's metadata needs. */
+export function fetchMetadataDocument(url: string, network: MetadataNetwork = SYSTEM_NETWORK, timeoutMs = METADATA_TIMEOUT_MS): Promise<unknown> {
+  return new Promise((resolve) => {
+    let isDone = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let req: ClientRequest | undefined;
+    const finish = (value: unknown): void => {
+      if (isDone) return;
+      isDone = true;
+      clearTimeout(timer);
+      req?.destroy();
+      resolve(value);
+    };
+    try {
+      req = network.request(new URL(url), { method: 'GET', headers: { accept: 'application/json' }, lookup: publicOnly(network.resolve) }, (reply) => {
+        const status = reply.statusCode ?? 0;
+        if (status < 200 || status >= 300 || Number(reply.headers['content-length']) > METADATA_MAX_BYTES) {
+          reply.resume();
+          return finish(undefined);
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        reply.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > METADATA_MAX_BYTES) return finish(undefined);
+          chunks.push(chunk);
+        });
+        reply.on('end', () => {
+          try {
+            finish(JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown);
+          } catch {
+            finish(undefined);
+          }
+        });
+        reply.on('error', () => finish(undefined));
+      });
+    } catch {
+      return finish(undefined);
+    }
+    timer = setTimeout(() => finish(undefined), timeoutMs);
+    req.on('error', () => finish(undefined));
+    req.end();
+  });
+}
+
+const SPECIAL_USE = new Set(['localhost', 'local', 'internal', 'arpa', 'test', 'invalid', 'example', 'lan', 'home', 'corp']);
+
+/** A client id that is a metadata document's address: https on a public name, on its default port, with a path, and nothing that hides where it points. */
+export function isMetadataAddress(clientId: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(clientId);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.port !== '' || url.username !== '' || url.password !== '' || url.hash !== '' || url.pathname === '/' || url.href !== clientId) return false;
+  const labels = url.hostname.split('.');
+  const top = labels.at(-1) ?? '';
+  return labels.length >= 2 && labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) && /^(?:[a-z]{2,63}|xn--[a-z0-9-]+)$/.test(top) && !SPECIAL_USE.has(top);
+}
+
 const s256 = (value: string): string => createHash('sha256').update(value).digest('base64url');
 
 /** Codex names a client per server when the server can't bind its answer to an issuer: the first 9 bytes of the server address's sha256. */
@@ -203,6 +318,24 @@ const ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;'
 const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (char) => ESCAPES[char] ?? char);
 
 type PageKind = 'waiting' | 'connected' | 'ended' | 'refused' | 'busy' | 'asking' | 'failed';
+
+interface Described {
+  label: string;
+  redirectUris: string[];
+}
+
+/** What a metadata document says of its app, when it describes the address it was read from and a sign-in Onlook can give. */
+function describedBy(clientId: string, document: unknown): Described | undefined {
+  if (!isRecord(document) || document['client_id'] !== clientId) return undefined;
+  const method = document['token_endpoint_auth_method'];
+  if (method !== undefined && method !== 'none') return undefined;
+  const uris = document['redirect_uris'];
+  if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_METADATA_REDIRECTS) return undefined;
+  const loopback = uris.filter((uri): uri is string => typeof uri === 'string' && isLoopback(uri));
+  if (loopback.length === 0) return undefined;
+  const named = typeof document['client_name'] === 'string' ? showableName(document['client_name']) : '';
+  return { label: named === '' ? new URL(clientId).hostname : named, redirectUris: loopback };
+}
 
 const PAGE: Record<PageKind, { title: StringKey; text: StringKey }> = {
   waiting: { title: 'onboarding.agentApps.signInPage.waiting.title', text: 'onboarding.agentApps.signInPage.waiting.text' },
@@ -298,6 +431,8 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
   const callbackTimeoutMs = options.callbackTimeoutMs ?? CALLBACK_TIMEOUT_MS;
   const callback = options.callback ?? ((url: string, address?: string) => getCallback(url, address, callbackTimeoutMs));
   const findListener = options.findListener ?? ownListener;
+  const fetchMetadata = options.fetchMetadata ?? fetchMetadataDocument;
+  const described = new Map<string, { value: Promise<Described | undefined>; expires: number }>();
   const decideTimeoutMs = options.decideTimeoutMs ?? DECIDE_TIMEOUT_MS;
   const { stored, isWritable } = readStore(options.store);
   let approvals = stored.approvals;
@@ -332,30 +467,75 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
 
   const approvalOf = (clientId: string): Approval | undefined => approvals.find((approval) => approval.clientId === clientId);
 
-  const nameOf = (clientId: string, issuer: string): { label: string; isSelfNamed: boolean } | undefined => {
+  /** One read per document at a time, kept a while, so a sign-in and its retries don't fetch it again. */
+  const describe = (clientId: string): Promise<Described | undefined> => {
+    const at = now();
+    for (const [id, held] of described) if (held.expires <= at) described.delete(id);
+    const held = described.get(clientId);
+    if (held !== undefined) return held.value;
+    if (described.size >= MAX_DESCRIBED) return Promise.resolve(undefined);
+    const entry = { value: Promise.resolve<Described | undefined>(undefined), expires: at + METADATA_KEEP_MS };
+    entry.value = fetchMetadata(clientId).then(
+      (document) => {
+        const found = describedBy(clientId, document);
+        if (found === undefined) entry.expires = now() + METADATA_MISS_KEEP_MS;
+        return found;
+      },
+      () => {
+        entry.expires = now() + METADATA_MISS_KEEP_MS;
+        return undefined;
+      },
+    );
+    described.set(clientId, entry);
+    return entry.value;
+  };
+
+  type Client = { label: string; isSelfNamed: boolean; redirectUris?: string[] };
+
+  /** Onlook names the apps it knows; any other app is its registration's or its metadata document's own claim, read only when `mayRead`. */
+  const clientOf = async (clientId: string, issuer: string, mayRead: boolean): Promise<Client | undefined> => {
     const known = KNOWN_CLIENTS[clientId];
     if (known !== undefined) return { label: known, isSelfNamed: false };
     if (clientId === codexServerClient(`${issuer}/mcp`)) return { label: 'Codex', isSelfNamed: false };
+    if (CODEX_SERVER_CLIENT.test(clientId)) return undefined;
     const reg = stored.registered[clientId];
-    return reg === undefined ? undefined : { label: reg.label, isSelfNamed: true };
+    if (reg !== undefined) return { label: reg.label, isSelfNamed: true, redirectUris: reg.redirectUris };
+    if (!mayRead || !isMetadataAddress(clientId)) return undefined;
+    const found = await describe(clientId);
+    return found === undefined ? undefined : { label: found.label, isSelfNamed: true, redirectUris: found.redirectUris };
   };
 
   const baseOf = (req: IncomingMessage): string => `http://${req.headers.host ?? '127.0.0.1'}`;
 
-  const parseAuthorize = (url: URL, issuer: string): { ok: true; request: AuthorizeRequest } | { ok: false; reason: string } => {
+  type Problem = { reason: string; error: string; description: string };
+
+  const problemWith = (q: URLSearchParams, issuer: string): Problem | undefined => {
+    if (q.get('response_type') !== 'code') return { reason: 'response_type', error: 'unsupported_response_type', description: 'Onlook answers response_type=code only.' };
+    if (q.get('code_challenge_method') !== 'S256' || (q.get('code_challenge') ?? '') === '') return { reason: 'pkce', error: 'invalid_request', description: 'Onlook needs PKCE with S256.' };
+    const resource = q.get('resource');
+    if (resource !== null && resource !== `${issuer}/mcp` && resource !== `${issuer}/mcp/`) return { reason: 'resource', error: 'invalid_target', description: `The resource is ${issuer}/mcp.` };
+    return undefined;
+  };
+
+  type Refusal = { ok: false; reason: string; errorTo?: Pick<AuthorizeRequest, 'label' | 'redirectUri'>; errorAt?: string };
+
+  /** A metadata document is read only for a request Onlook could answer; an OAuth error (`errorAt`) goes back only to an app Onlook knows. */
+  const parseAuthorize = async (url: URL, issuer: string): Promise<{ ok: true; request: AuthorizeRequest } | Refusal> => {
     const q = url.searchParams;
     const clientId = q.get('client_id') ?? '';
     const redirectUri = q.get('redirect_uri') ?? '';
-    const name = nameOf(clientId, issuer);
-    if (q.get('response_type') !== 'code') return { ok: false, reason: 'response_type' };
-    if (name === undefined) return { ok: false, reason: 'unknown-client' };
-    const reg = stored.registered[clientId];
-    const redirectOk = reg === undefined ? isLoopback(redirectUri) : reg.redirectUris.some((uri) => sameLoopbackTarget(uri, redirectUri));
+    if (!isLoopback(redirectUri)) return { ok: false, reason: 'redirect' };
+    const problem = problemWith(q, issuer);
+    const client = await clientOf(clientId, issuer, problem === undefined);
+    if (client === undefined) return { ok: false, reason: problem?.reason ?? 'unknown-client' };
+    const redirectOk = client.redirectUris === undefined || client.redirectUris.some((uri) => sameLoopbackTarget(uri, redirectUri));
     if (!redirectOk) return { ok: false, reason: 'redirect' };
-    if (q.get('code_challenge_method') !== 'S256' || (q.get('code_challenge') ?? '') === '') return { ok: false, reason: 'pkce' };
-    const resource = q.get('resource');
-    if (resource !== null && resource !== `${issuer}/mcp` && resource !== `${issuer}/mcp/`) return { ok: false, reason: 'resource' };
-    return { ok: true, request: { clientId, ...name, redirectUri, state: q.get('state') ?? undefined, challenge: q.get('code_challenge') ?? '', issuer } };
+    const state = q.get('state') ?? undefined;
+    if (problem !== undefined) {
+      if (client.isSelfNamed) return { ok: false, reason: problem.reason };
+      return { ok: false, reason: problem.reason, errorTo: { label: client.label, redirectUri }, errorAt: withParams(redirectUri, { error: problem.error, error_description: problem.description, state, iss: issuer }) };
+    }
+    return { ok: true, request: { clientId, label: client.label, isSelfNamed: client.isSelfNamed, redirectUri, state, challenge: q.get('code_challenge') ?? '', issuer } };
   };
 
   /** One code for this one request, to its own redirect; the app is recorded as allowed once it collects it. */
@@ -492,9 +672,16 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
 
   const authorize = async (url: URL, base: string, res: ServerResponse): Promise<void> => {
     prune();
-    const parsed = parseAuthorize(url, base);
+    const parsed = await parseAuthorize(url, base);
     if (!parsed.ok) {
       logger.warn('mcp sign-in refused', { reason: parsed.reason });
+      if (parsed.errorAt !== undefined && parsed.errorTo !== undefined) {
+        const listener = await findListener(portOf(parsed.errorTo.redirectUri));
+        if (listener !== undefined && isItself({ label: parsed.errorTo.label, isSelfNamed: false }, listener)) {
+          res.writeHead(302, { location: parsed.errorAt, 'cache-control': 'no-store' }).end();
+          return;
+        }
+      }
       return page(res, 400, 'refused', '');
     }
     const { request } = parsed;
@@ -643,7 +830,7 @@ export function createLocalAuth(options: LocalAuthOptions): LocalAuth {
       return { ok: false, reason: 'not-a-url' };
     }
     if (url.origin !== serverOrigin || url.pathname !== '/authorize') return { ok: false, reason: 'not-this-server' };
-    const parsed = parseAuthorize(url, url.origin);
+    const parsed = await parseAuthorize(url, url.origin);
     if (!parsed.ok) return { ok: false, reason: parsed.reason };
     const location = approve(parsed.request);
     options.onAnswer?.({ clientId: parsed.request.clientId, outcome: 'approved', via: 'connect' });
