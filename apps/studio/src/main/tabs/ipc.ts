@@ -47,7 +47,7 @@ export function registerTabIpc(host: TabHost): void {
   handle(IPC_INVOKE.tabsCreateState, (event): ProjectCreateState | null => host.createStateFor(event.sender));
   handle(IPC_INVOKE.tabsAssignment, (event): TabAssignment | null => host.assignmentFrom(event.sender));
   handle(IPC_INVOKE.tabOnScreenState, (event) => host.onScreenFrom(event.sender));
-  handle(IPC_INVOKE.revealTab, (_event, req: TabLinkTarget): boolean => host.revealWorkspace(req));
+  handle(IPC_INVOKE.revealTab, (_event, req: TabLinkTarget): boolean => host.revealLink(req));
   on(IPC_SEND.settingsShown, (event, isOpen: boolean) => noteSettingsShown(event.sender.id, isOpen === true));
   on(IPC_SEND.tabsSelect, (_event, req: { tabId: string }) => {
     host.activate(req.tabId);

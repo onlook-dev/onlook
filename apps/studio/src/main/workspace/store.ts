@@ -8,6 +8,7 @@ import {
   type HarnessId,
   type HeldOrigin,
   type ProjectSummary,
+  type TabLinkTarget,
   type WorkspaceCreated,
   type WorkspaceOrigin,
   type WorkspaceSummary,
@@ -330,6 +331,13 @@ export function registeredProjectKey(workspacePath: string): string | undefined 
   return locate(domain.read().workspaces, workspacePath)?.key;
 }
 
+/** Each Project's path as the registry keys it, resolved when it was saved, so reading it never waits on a disk (ONL-3670). */
+export function projectRoots(): { root: string; workspacePath: string }[] {
+  return Object.entries(domain.read().workspaces)
+    .filter(([, record]) => record.internal !== 'artifacts')
+    .map(([root, { workspacePath }]) => ({ root, workspacePath }));
+}
+
 export function projectCount(): number {
   return Object.values(domain.read().workspaces).filter((record) => record.internal !== 'artifacts').length;
 }
@@ -584,6 +592,15 @@ export function projectAt(
   if (!record || record.internal === 'artifacts') return { ok: false, reason: 'unknown-project' };
   if (!existsSync(record.workspacePath)) return { ok: false, reason: 'workspace-missing' };
   return { ok: true, workspace: record };
+}
+
+/** The agent links only Projects Onlook made, so one at its own made path comes before a folder elsewhere with the same name (ONL-3670). */
+export function projectForLink(target: TabLinkTarget): string | undefined {
+  const named = byRecency(forRepo(target.repoIdentity)).filter((record) =>
+    record.workspaceName === target.workspaceName && record.internal !== 'artifacts');
+  const made = named.find((record) =>
+    normalizePath(record.workspacePath) === normalizePath(workspacePathFor(record.repoIdentity, record.workspaceName, record.sourcePath)));
+  return (made ?? named[0])?.workspacePath;
 }
 
 // Legacy resolution for locations stored before projects were addressable by path; `projectAt` is the current one.

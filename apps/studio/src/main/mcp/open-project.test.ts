@@ -37,6 +37,7 @@ function ports(hidden: boolean, held: string | null = null): { ports: OpenProjec
     steps,
     ports: {
       resolveProject: () => PROJECT,
+      noProjectText: () => '',
       ensureOpen: () => Promise.resolve({ ok: true }),
       reveal: () => {
         steps.push('reveal');

@@ -3,7 +3,7 @@ import { readOnboardingState } from '../onboarding/state.js';
 import { capture, resolveWorkspaceTelemetryProperties } from '../telemetry/index.js';
 import { projectCreations, type ProjectCreateRequest } from '../workspace/create-project.js';
 import { isRemovingProject } from '../workspace/remove-project.js';
-import { knownProject, listWorkspaces, projectAt } from '../workspace/store.js';
+import { projectAt, projectForLink } from '../workspace/store.js';
 import type { TabBook } from './book.js';
 import { birthFacts, loadTab } from './load.js';
 import type { TabPresentation } from './presentation.js';
@@ -94,32 +94,28 @@ export class TabOpener {
     this.open(undefined, 'projects_view');
   }
 
-  /** One worktree, named exactly: a repo identity alone cannot say which tab it means (ONL-2212). */
-  revealWorkspace(target: TabLinkTarget): boolean {
-    const matches = (path: string | undefined): boolean => {
-      if (path === undefined) return false;
-      const workspace = knownProject(path);
-      return (
-        workspace?.repoIdentity === target.repoIdentity &&
-        workspace.workspaceName === target.workspaceName
-      );
-    };
-    const open = this.book.tabIds.find((id) => matches(this.book.tabById(id)?.workspacePath));
+  /** By path alone: two worktrees of one repository can share a folder name (ONL-3670). */
+  revealWorkspace(workspacePath: string): boolean {
+    const open = this.book.tabForWorkspace(workspacePath);
     if (open !== undefined) {
       this.port.activate(open, 'agent');
       return true;
     }
-    const record = listWorkspaces()
-      .find((summary) => summary.repoIdentity === target.repoIdentity)
-      ?.projects.find((project) => !project.missing && matches(project.workspacePath));
-    if (record === undefined || this.opens.isAtProjectLimit()) return false;
+    const project = projectAt(workspacePath);
+    if (!project.ok || this.opens.isAtProjectLimit()) return false;
     // A link the agent printed can arrive mid-teardown, and the tab would land on a deleted path (ONL-2315).
-    if (isRemovingProject(record.workspacePath)) return false;
+    if (isRemovingProject(project.workspace.workspacePath)) return false;
     const id = this.book.nextTabId();
-    this.book.enter({ id, workspacePath: record.workspacePath, isWorking: false });
+    this.book.enter({ id, workspacePath: project.workspace.workspacePath, isWorking: false });
     this.port.activate(id, 'agent');
     this.book.persist();
     return true;
+  }
+
+  /** A link in a chat names no path; `projectForLink` picks the Project it means. */
+  revealLink(target: TabLinkTarget): boolean {
+    const path = projectForLink(target);
+    return path !== undefined && this.revealWorkspace(path);
   }
 
   restoreSaved(): void {

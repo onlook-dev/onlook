@@ -26,8 +26,9 @@ type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<{ cont
 
 export interface ProjectAccess {
   projectArg: z.ZodType;
-  /** The Project's path, or undefined when Onlook has none there. */
+  /** The Project's path, or undefined when Onlook has none there or its folder is gone. */
   resolve: (project: string) => string | undefined;
+  noProjectText: (project: string) => string;
   /** Its tab is open with its canvas loaded, so working there moves nothing on the person's screen. */
   isWarm: (cwd: string) => Promise<boolean>;
   /** Opens the Project's tab, which brings it to the front, or answers why it can't. */
@@ -366,7 +367,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
     access.counted('get_view', async (args) => {
       const project = args['project'] as string;
       const cwd = access.resolve(project);
-      if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+      if (cwd === undefined) return text(access.noProjectText(project), true);
       if (!(await access.isWarm(cwd))) return text("This Project's tab is not open in Onlook, so the person sees none of its canvas. open_project opens the tab, which brings it to the front.");
       return viewReport(desk, seat, cwd);
     }) as never,
