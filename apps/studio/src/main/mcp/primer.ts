@@ -56,7 +56,7 @@ const RUN_DETAILS =
   '- A folder shown in place has no setup: run its server yourself, tell Onlook its port with server_running, and show it with create_frame.\n' +
   '- Artifacts and renaming a Project are not offered to outside agents.';
 
-const WHERE_YOU_ARE: Record<ClientKind, string> = {
+const whereYouAre = (mac: string): Record<ClientKind, string> => ({
   'claude-code':
     "You are Claude Code, in a terminal, an editor or the Claude desktop app's Code tab, started in one folder or none. You reach folders outside it by absolute path. Before you work in one, tell the person its full path. A terminal or editor may ask them before each write there. " +
     "The Code tab asks them to pick the folder in a picker that doesn't say which, and can't open one inside ~/Library. For a Project Onlook already holds, Onlook's file tools reach its files, so use them when you have no folder, or in the Code tab for a Project inside ~/Library.",
@@ -67,27 +67,29 @@ const WHERE_YOU_ARE: Record<ClientKind, string> = {
     "You are Antigravity, as the agy CLI started in one folder or the desktop app, where reading a file outside the conversation's folder asks the person; or the Gemini CLI, started in one folder. " +
     "Antigravity asks the person before each Onlook call unless they allowed Onlook's tools in its settings. If the questions get in their way, tell them that; never change those settings yourself.",
   'claude-desktop':
-    "You are Claude Desktop, in a chat with no folder of your own. Your shell is a Linux VM that can't reach this Mac, so nothing you start or install there reaches Onlook. Use Onlook's file tools on the files of any Project Onlook holds, and create_project to make a new Project. " +
+    `You are Claude Desktop, in a chat with no folder of your own. Your shell is a Linux VM that can't reach ${mac}, so nothing you start or install there reaches Onlook. Use Onlook's file tools on the files of any Project Onlook holds, and create_project to make a new Project. ` +
     "In a Project Onlook doesn't serve as a plain page, such as a copy of the person's repository or a folder shown in place, a write shows in a Frame only while the Project's own server runs, and you can't start that server. " +
     'After a write, look with capture_frame or read_frame, and if no Frame shows the Project, ask the person to start it in Onlook.',
   'claude-desktop-folder':
-    "You are Claude Desktop, working in a folder on this Mac. Show it with open_folder and write its files with your own tools. Onlook's file tools reach the files of any other Project Onlook holds.",
+    `You are Claude Desktop, working in a folder on ${mac}. Show it with open_folder and write its files with your own tools. Onlook's file tools reach the files of any other Project Onlook holds.`,
   other: 'Your client was not recognised: before you choose between your own file tools and Onlook\'s, check which folders you can write to.',
-};
+});
 
 const ON_THIS_MAC =
   "Onlook keeps the Projects it makes in its projects folder: blank ones, and copies of a repository, each a git worktree on a branch of its own. A copy's files are in its own folder, not in the folder it came from; open_folder, open_project and list_projects say which folder each Project's files are in. " +
   "In a Project in Onlook's projects folder, Onlook can also run the app for you, as its Start does: get_project_setup, save_project_setup and run_project_setup, and server_running for a server you started.";
 
-const RELAYED_WHERE = "You may not run on the person's Mac, so your own tools may not reach its files or its localhost. Onlook Cloud's instructions for this connection say which.";
+const relayedWhere = (mac: string) => `You may not run on ${mac}, so your own tools may not reach its files or its localhost. Onlook Cloud's instructions for this connection say which.`;
 
 export function primerFor(kind: ClientKind): string {
-  const where = offersRunTools(kind, 'local') ? `${WHERE_YOU_ARE[kind]}\n${ON_THIS_MAC}` : WHERE_YOU_ARE[kind];
-  return `${primer(macFor('local'))}\n\nWhere you are:\n${where}`;
+  const mac = macFor('local');
+  const here = whereYouAre(mac)[kind];
+  const where = offersRunTools(kind, 'local') ? `${here}\n${ON_THIS_MAC}` : here;
+  return `${primer(mac)}\n\nWhere you are:\n${where}`;
 }
 
 export function guideText(kind: ClientKind, via: Via, projectsFolder: string): string {
-  if (via === 'cloud') return `${primer(macFor('cloud'))}\n\nWhere you are:\n${RELAYED_WHERE}\n\n${details(PAGE_FILE_TOOLS_LINE)}\n${NOT_OFFERED}`;
+  if (via === 'cloud') return `${primer(macFor('cloud'))}\n\nWhere you are:\n${relayedWhere(macFor('cloud'))}\n\n${details(PAGE_FILE_TOOLS_LINE)}\n${NOT_OFFERED}`;
   const tail = offersRunTools(kind, via) ? `${COPY_PERMISSION}\n${RUN_DETAILS}` : NOT_OFFERED;
   return `${primerFor(kind)}\n\n${details(PROJECT_FILE_TOOLS_LINE)}\n${COPIES(projectsFolder)}\n${tail}`;
 }

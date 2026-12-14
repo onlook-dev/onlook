@@ -7,7 +7,8 @@ export type ClientKind = OutsideAgentClientKind | 'claude-desktop-folder';
 export type Via = 'cloud' | 'local';
 
 export function macFor(via: Via): string {
-  return via === 'cloud' ? "the person's Mac" : 'this Mac';
+  const computer = process.platform === 'win32' ? 'PC' : 'Mac';
+  return via === 'cloud' ? `the person's ${computer}` : `this ${computer}`;
 }
 
 export function telemetryKind(kind: ClientKind): OutsideAgentClientKind {

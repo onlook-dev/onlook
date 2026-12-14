@@ -257,7 +257,7 @@
   "onboarding.agentApps.signInPage.asking.title": "Onlook は {app} について確認中です",
   "onboarding.agentApps.signInPage.asking.text": "Onlook で回答してください。{app} がまだ接続されていない場合は、{app} からもう一度サインインを始めてください。",
   "onboarding.agentApps.signInPage.failed.title": "{app} の接続を完了できませんでした",
-  "onboarding.agentApps.signInPage.failed.text": "Onlook でもう一度「接続」を押してください。",
+  "onboarding.agentApps.signInPage.failed.text": "Onlook に戻って、もう一度お試しください。",
   "onboarding.agentApps.other.localPrompt": "このメッセージは Onlook からのものです。あなたが手伝っている人が、あなたを Onlook に接続して一緒に Onlook で作業できるように、Onlook からこれをコピーしました。その人はあなたのアプリでサーバーを追加する方法を知らないかもしれないので、設定はあなたが代わりに行い、その人がする必要のあることだけを伝えてください。「onlook」という名前で、URL が {url} の MCP サーバーを追加してください。{guide} にある Onlook のセットアップガイドに、あなたのアプリで使うコマンド、その人が何を聞かれるか、各エラーの意味が書かれているので、まずそれを読んでください。Onlook に API キーはありません。サインインはその人が Onlook で承認するので、サーバーに認証やキーが必要かとあなたのアプリに聞かれたら、そのアプリのサインインを選んでください。あなたのアプリがサーバーにサインインできない場合や、コマンドでしかサーバーを起動できない場合は、{path} にある Onlook の接続ファイルを、セットアップガイドのその項目に書かれているとおりにだけ使ってください。接続できたら、あなたがそこにいることを Onlook 上でその人に見せてください。",
   "onboarding.agentApps.idle.codex": "ChatGPT Codex の設定に Onlook を追加",
   "onboarding.agentApps.section.local": "ローカルのエージェント",

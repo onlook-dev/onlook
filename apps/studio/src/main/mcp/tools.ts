@@ -53,7 +53,7 @@ import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { Front } from './first-connection.js';
 import { readOnboardingState } from '../onboarding/state.js';
-import type { ClientKind, Via } from './clients.js';
+import { macFor, type ClientKind, type Via } from './clients.js';
 import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type LocalRunToolName, type OfferedToolName, type ToolAnnotations } from './offered.js';
@@ -462,7 +462,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     'open_folder',
     {
       description:
-        'Show a folder on this Mac in Onlook, usually the folder you are working in, and open it in a tab. It returns the Project path the canvas tools take. ' +
+        `Show a folder on ${macFor('local')} in Onlook, usually the folder you are working in, and open it in a tab. It returns the Project path the canvas tools take. ` +
         'Onlook shows the folder itself: no copy and no new branch. It needs a git repository with a commit, so a repository with no commit gets one empty commit, ' +
         'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ' +
         'A folder with neither package.json nor server.mjs is served by Onlook, so its index.html shows in a Frame at once. ' +
