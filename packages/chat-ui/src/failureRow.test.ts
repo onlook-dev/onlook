@@ -93,9 +93,10 @@ describe('an account failure names its cause and offers only what can work (ONL-
     expect(view?.body).toBe(FAILURE.tooManyBody);
   });
 
-  test('an API spend cap does not point to subscription billing', () => {
-    const view = failureRow(row({ code: 'spend_limit_exceeded', retry: undefined }), ctx({ harness: 'codex' }), STRINGS);
+  test('an API spend cap does not point to subscription billing or show provider details', () => {
+    const view = failureRow(row({ code: 'spend_limit_exceeded', retry: undefined, message: 'Provider detail' }), ctx({ harness: 'codex' }), STRINGS);
     expect(view).toMatchObject({ title: 'API spending limit', actions: [] });
+    expect(view?.body).toBeUndefined();
   });
 
   test.each([

@@ -140,8 +140,10 @@ interface ThreadResponse {
 const APPSERVER_SANDBOX: PermissionMode = 'danger-full-access';
 const DIRECT_TOOL_NAMESPACES = 'features.code_mode.direct_only_tool_namespaces';
 
-function questionNamespaces(response: unknown): string[] {
-  const features = obj(obj(obj(response)?.['config'])?.['features']);
+function questionNamespaces(response: unknown): string[] | undefined {
+  const config = obj(obj(response)?.['config']);
+  if (config === undefined) return undefined;
+  const features = obj(config['features']);
   const namespaces = obj(features?.['code_mode'])?.['direct_only_tool_namespaces'];
   const configured = Array.isArray(namespaces) ? namespaces.filter((value): value is string => typeof value === 'string') : [];
   return [...new Set([...configured, 'message_user'])];
@@ -1161,7 +1163,7 @@ export class AppServerSession implements AgentBackend {
     void this.refreshPlanUsage(this.transport);
 
     const directNamespaces = this.transport.request('config/read', { cwd: wsl?.linuxPath ?? this.cwd }, 1_000)
-      .then(questionNamespaces, () => questionNamespaces(undefined));
+      .then(questionNamespaces, () => undefined);
     await this.publishModels();
     await this.publishSkills();
     if (this.abandoned()) return;
@@ -1183,7 +1185,7 @@ export class AppServerSession implements AgentBackend {
       approvalPolicy: 'on-request',
       // Unset, codex resolves `auto_review` and a subagent answers our approvals instead of the user (ONL-2190).
       approvalsReviewer: 'user',
-      config: { [DIRECT_TOOL_NAMESPACES]: namespaces },
+      ...(namespaces === undefined ? {} : { config: { [DIRECT_TOOL_NAMESPACES]: namespaces } }),
       ...(briefingText === undefined ? {} : { developerInstructions: briefingText }),
       // Thread-level only; a resume cannot change the set.
       ...(toolSpecs.length === 0 ? {} : { dynamicTools: toolSpecs }),

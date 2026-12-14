@@ -162,7 +162,7 @@ export function failureRow(item: ErrorItem, ctx: FailureContext, strings: RowStr
   return {
     cause: 'reason',
     title: reason ?? (retry ? strings.errorCutOffTitle : strings.errorTitle),
-    ...(item.message === '' ? {} : { body: item.message }),
+    ...(item.code === 'spend_limit_exceeded' || item.message === '' ? {} : { body: item.message }),
     actions: retryNow,
   };
 }

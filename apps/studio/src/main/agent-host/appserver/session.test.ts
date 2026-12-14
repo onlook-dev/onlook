@@ -168,6 +168,8 @@ const HANDSHAKE = (method: string): unknown => {
       return { account: { type: 'chatgpt', email: 'first@example.test', planType: 'plus' }, requiresOpenaiAuth: true };
     case 'model/list':
       return { data: [] };
+    case 'config/read':
+      return { config: {} };
     case 'thread/start':
       return { thread: { id: 'thread-1' }, model: 'gpt-5.5' };
     case 'turn/start':
@@ -1135,6 +1137,16 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     config.resolve({ config: { features: { code_mode: { direct_only_tool_namespaces: ['custom'] } } } });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(wire.sent.some((request) => request.method === 'thread/start')).toBe(false);
+  });
+
+  it('leaves Codex settings in effect when namespace discovery fails', async () => {
+    const { wire } = await openedSession((method) => {
+      if (method === 'config/read') throw new Error('read unavailable');
+      return HANDSHAKE(method);
+    });
+    const request = wire.sent.find((entry) => entry.method === 'thread/start');
+    expect(request).toBeDefined();
+    expect(request?.params).not.toHaveProperty('config');
   });
 
   it('offers approve and deny only, with no always-allow to remember', async () => {
