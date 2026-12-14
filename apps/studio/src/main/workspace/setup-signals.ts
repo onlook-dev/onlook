@@ -1,6 +1,6 @@
 // Declared apart from the agent host so the setup machine's import graph never reaches the SDK module (ONL-2179).
 
-import type { BrowserNode, StudioEvent } from '@studio/events';
+import type { BrowserNode, ProjectSetupResult, StudioEvent } from '@studio/events';
 import { canonicalPath } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
 import { t } from '@studio/i18n';
@@ -17,6 +17,7 @@ const logger = log('workspace');
 export type StartOutcome =
   | { kind: 'reported'; port: number; frame: FirstFrameAnswer }
   | { kind: 'turn-ended' }
+  | { kind: 'setup-failed'; result: Extract<ProjectSetupResult, { ok: false }> }
   | { kind: 'turn-failed' }
   | { kind: 'turn-stopped' }
   | { kind: 'canceled' };
@@ -29,6 +30,8 @@ export type FirstFramePlacer = (port: number, signal?: AbortSignal) => Promise<F
 interface StartWaiter {
   resolve(outcome: StartOutcome): void;
   place: FirstFramePlacer;
+  phase: { kind: 'waiting' } | { kind: 'placing'; controller: AbortController } | { kind: 'settled' };
+  failure?: Extract<ProjectSetupResult, { ok: false }>;
 }
 
 interface SetupRecord {
@@ -37,7 +40,7 @@ interface SetupRecord {
   isOpen: boolean;
   graceMs: number;
   grace?: ReturnType<typeof setTimeout>;
-  waiters: Set<StartWaiter>;
+  starts: Set<StartWaiter>;
   idle: Set<() => void>;
   opening: Set<() => void>;
 }
@@ -48,7 +51,7 @@ function recordFor(cwd: string): SetupRecord {
   const key = canonicalPath(cwd);
   let record = records.get(key);
   if (record === undefined) {
-    record = { parked: 0, streaming: false, isOpen: false, graceMs: START_VERDICT_GRACE_MS, waiters: new Set(), idle: new Set(), opening: new Set() };
+    record = { parked: 0, streaming: false, isOpen: false, graceMs: START_VERDICT_GRACE_MS, starts: new Set(), idle: new Set(), opening: new Set() };
     records.set(key, record);
   }
   return record;
@@ -61,43 +64,66 @@ function clearGrace(record: SetupRecord): void {
   record.grace = undefined;
 }
 
-function settle(record: SetupRecord, outcome: StartOutcome): void {
-  clearGrace(record);
-  const waiters = [...record.waiters];
-  record.waiters.clear();
-  for (const waiter of waiters) waiter.resolve(outcome);
+function settle(record: SetupRecord, waiter: StartWaiter, outcome: StartOutcome): void {
+  if (!record.starts.delete(waiter)) return;
+  if (record.starts.size === 0) clearGrace(record);
+  const phase = waiter.phase;
+  waiter.phase = { kind: 'settled' };
+  if (outcome.kind === 'canceled' && phase.kind === 'placing' && ![...record.starts].some((other) => other.phase === phase)) {
+    phase.controller.abort();
+  }
+  waiter.resolve(outcome);
 }
 
 function armGrace(record: SetupRecord): void {
   clearGrace(record);
-  if (record.waiters.size === 0) return;
+  const waiters = waitingStarts(record);
+  if (waiters.length === 0) return;
   record.grace = setTimeout(() => {
     record.grace = undefined;
     // A parked permission or question is not a turn end: the agent may still report once answered.
     if (record.streaming || record.parked > 0) return;
-    settle(record, { kind: 'turn-stopped' });
+    for (const waiter of waiters) settle(record, waiter, { kind: 'turn-stopped' });
   }, record.graceMs);
   record.grace.unref();
+}
+
+function waitingStarts(record: SetupRecord): StartWaiter[] {
+  return [...record.starts].filter((waiter) => waiter.phase.kind === 'waiting');
 }
 
 // Placed here, not by the machine after it wakes: the agent's tool result waits on this, and the machine may be waiting on that turn to end (ONL-2424).
 export async function noteSetupReport(cwd: string, port: number, signal?: AbortSignal): Promise<FirstFrameAnswer> {
   if (signal?.aborted) return { kind: 'not-placed', reason: t('projectSetup.failure.canceled') };
   const record = recordFor(cwd);
-  const waiters = [...record.waiters];
+  const waiters = waitingStarts(record);
   const first = waiters[0];
-  if (first === undefined) return { kind: 'no-setup' };
+  if (!first) return { kind: 'no-setup' };
   clearGrace(record);
-  record.waiters.clear();
+  const controller = new AbortController();
+  const phase = { kind: 'placing', controller } as const;
+  for (const waiter of waiters) waiter.phase = phase;
+  const placementSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
   let frame: FirstFrameAnswer;
   try {
-    frame = await first.place(port, signal);
+    frame = await first.place(port, placementSignal);
   } catch (err) {
     logger.warn('first frame not authored', { error: err });
     frame = { kind: 'not-placed', reason: 'Onlook hit an error placing it' };
   }
-  for (const waiter of waiters) waiter.resolve({ kind: 'reported', port, frame });
+  if (placementSignal.aborted) frame = { kind: 'not-placed', reason: t('projectSetup.failure.canceled') };
+  for (const waiter of waiters) settle(record, waiter, { kind: 'reported', port, frame });
   return frame;
+}
+
+export async function observeSetupCommand(cwd: string, run: () => Promise<ProjectSetupResult>): Promise<ProjectSetupResult> {
+  const record = records.get(canonicalPath(cwd));
+  const waiters = record === undefined ? [] : waitingStarts(record);
+  const result = await run();
+  if (!result.ok) {
+    for (const waiter of waiters) if (waiter.phase.kind === 'waiting') waiter.failure = result;
+  }
+  return result;
 }
 
 function goIdle(record: SetupRecord): void {
@@ -125,7 +151,7 @@ export function noteSetupTurnStopped(cwd: string): void {
   const record = records.get(canonicalPath(cwd));
   if (record === undefined) return;
   goIdle(record);
-  settle(record, { kind: 'turn-stopped' });
+  for (const waiter of waitingStarts(record)) settle(record, waiter, { kind: 'turn-stopped' });
 }
 
 export function noteSetupEvent(event: StudioEvent): void {
@@ -134,7 +160,9 @@ export function noteSetupEvent(event: StudioEvent): void {
   const record = recordFor(event.cwd);
   const failed = event.isError === true;
   if (!failed && record.parked > 0) return;
-  settle(record, { kind: failed ? 'turn-failed' : 'turn-ended' });
+  for (const waiter of waitingStarts(record)) {
+    settle(record, waiter, waiter.failure ? { kind: 'setup-failed', result: waiter.failure } : { kind: failed ? 'turn-failed' : 'turn-ended' });
+  }
 }
 
 export function noteSetupParked(cwd: string, delta: 1 | -1): void {
@@ -203,13 +231,9 @@ export function awaitStartOutcome(
   if (token.canceled) return Promise.resolve({ kind: 'canceled' });
   record.graceMs = graceMs;
   return new Promise((resolve) => {
-    const waiter: StartWaiter = { resolve, place };
-    record.waiters.add(waiter);
-    void token.whenCanceled.then(() => {
-      if (!record.waiters.delete(waiter)) return;
-      if (record.waiters.size === 0) clearGrace(record);
-      resolve({ kind: 'canceled' });
-    });
+    const waiter: StartWaiter = { resolve, place, phase: { kind: 'waiting' } };
+    record.starts.add(waiter);
+    void token.whenCanceled.then(() => settle(record, waiter, { kind: 'canceled' }));
   });
 }
 
@@ -217,7 +241,7 @@ export function awaitStartOutcome(
 export function noteSetupTabClosed(cwd: string): void {
   const key = canonicalPath(cwd);
   const record = records.get(key);
-  if (record === undefined || record.waiters.size > 0 || record.idle.size > 0 || record.opening.size > 0) return;
+  if (record === undefined || record.starts.size > 0 || record.idle.size > 0 || record.opening.size > 0) return;
   clearGrace(record);
   records.delete(key);
 }
@@ -227,6 +251,9 @@ export function hasSetupRecord(cwd: string): boolean {
 }
 
 export function resetSetupSignals(): void {
-  for (const record of records.values()) clearGrace(record);
+  for (const record of records.values()) {
+    for (const waiter of record.starts) settle(record, waiter, { kind: 'canceled' });
+    clearGrace(record);
+  }
   records.clear();
 }
