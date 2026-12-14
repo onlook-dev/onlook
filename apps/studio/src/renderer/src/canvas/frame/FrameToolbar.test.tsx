@@ -98,6 +98,18 @@ it('shows the page on screen without losing the saved Frame name', async () => {
   expect(pill.textContent?.trim()).toBe('Pricing · Home');
 });
 
+it('spends the URL reserve on the name once a narrow Frame keeps its controls', async () => {
+  const pill = await mount({ prefersFrameName: true, data: { ...DATA, title: 'Welcome' } });
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
+  expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-1)');
+});
+
+it('holds the reserve open while the toolbar still shows the whole label', async () => {
+  const pill = await mount({ data: { ...DATA, title: 'Welcome' } });
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
+  expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-5)');
+});
+
 it.each(['compact', 'prefersFrameName', 'below'] as const)('prioritizes the saved home-page name with %s', async (placement) => {
   const pill = await mount({ [placement]: true, data: { ...DATA, title: 'Welcome' } });
   expect(pill.querySelector('span[title="Welcome · Home"]')?.textContent).toBe('Home');

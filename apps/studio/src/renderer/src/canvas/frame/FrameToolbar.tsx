@@ -115,6 +115,8 @@ export const FrameToolbar = memo(function FrameToolbar({
   const fullLabel = restingLabel(data);
   const restingText = prefersFrameName || below ? restingLabel(data, true) : fullLabel;
   const wrapsName = wrapsNameWhenHeld ?? (compact && restingText !== '');
+  // A name needs no room held for a URL's front ellipsis, so a narrow Frame spends it on the name (ONL-3650).
+  const labelInset = prefersFrameName ? 'var(--spacing-1)' : URL_RESERVE;
   const isHovered = isPointerOver && !isEditing;
 
   function withWebview(fn: (view: WebviewTag) => void): boolean {
@@ -328,9 +330,9 @@ export const FrameToolbar = memo(function FrameToolbar({
                 // `maxLines` brings its own `break-word`, over the Japanese rule in `styles.css`: a name wider than the line is clipped, never broken (ONL-3650, ONL-3139).
                 ...(wrapsName ? { lineHeight: '16px', textAlign: 'center' as const, wordBreak: 'auto-phrase' as const, overflowWrap: 'normal' as const } : {}),
                 ...(isAccented ? { color: ACCENT_LABEL } : {}),
-                paddingLeft: compact ? 'var(--spacing-1)' : URL_RESERVE,
+                paddingLeft: labelInset,
                 // Physical, not logical: a URL's clipping box is `rtl`.
-                paddingRight: compact ? 'var(--spacing-1)' : centringRightInset(data),
+                paddingRight: compact ? labelInset : centringRightInset(data, labelInset),
                 ...(restingText === '' ? { direction: 'rtl' as const, textAlign: 'left' as const } : {}),
               }}
             >
@@ -486,7 +488,7 @@ const INPUT_STYLE: React.CSSProperties = {
 };
 
 // The address centres between unequal groups, so the name gives back the left's surplus to sit on the frame's centre.
-function centringRightInset(data: FrameNodeData): string {
+function centringRightInset(data: FrameNodeData, inset: string): string {
   const surplus = leadingControlSurplus(data);
-  return surplus === 0 ? URL_RESERVE : `calc(${URL_RESERVE} + ${String(surplus)} * ${NAV_CONTROL.width})`;
+  return surplus === 0 ? inset : `calc(${inset} + ${String(surplus)} * ${NAV_CONTROL.width})`;
 }
