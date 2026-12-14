@@ -38,14 +38,18 @@ export function packagedArchProblems(app: string, arch: MacArch): string[] {
     const found = fileArchs(path);
     if (!found.includes(arch)) problems.push(`${label} is ${found.join('+') || 'not Mach-O'}, not ${arch}: ${path}`);
   };
+  const expectExecutable = (path: string, label: string): void => {
+    expectArch(path, label);
+    if (existsSync(path) && (statSync(path).mode & 0o111) !== 0o111) problems.push(`${label} is not executable: ${path}`);
+  };
   const macos = join(app, 'Contents/MacOS');
   const executables = existsSync(macos) ? readdirSync(macos).filter((name) => statSync(join(macos, name)).isFile()) : [];
   if (executables.length === 0) problems.push(`no executable in ${macos}`);
-  for (const name of executables) expectArch(join(macos, name), 'app executable');
+  for (const name of executables) expectExecutable(join(macos, name), 'app executable');
   const modules = join(app, 'Contents/Resources/app.asar.unpacked/node_modules');
   const sdkScope = join(modules, '@anthropic-ai');
   const own = `claude-agent-sdk-darwin-${arch}`;
-  expectArch(join(sdkScope, own, 'claude'), 'Claude');
+  expectExecutable(join(sdkScope, own, 'claude'), 'Claude');
   for (const entry of existsSync(sdkScope) ? readdirSync(sdkScope) : []) {
     if (entry.startsWith('claude-agent-sdk-') && entry !== own) problems.push(`foreign Claude package: ${entry}`);
   }
@@ -54,7 +58,7 @@ export function packagedArchProblems(app: string, arch: MacArch): string[] {
   if (!loads) problems.push(`no terminal module under ${pty}`);
   else {
     expectArch(join(pty, loads, 'pty.node'), 'terminal module');
-    expectArch(join(pty, loads, 'spawn-helper'), 'terminal spawn-helper');
+    expectExecutable(join(pty, loads, 'spawn-helper'), 'terminal spawn-helper');
   }
   return problems;
 }
