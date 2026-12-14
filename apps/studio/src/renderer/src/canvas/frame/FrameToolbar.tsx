@@ -367,9 +367,10 @@ export const FrameToolbar = memo(function FrameToolbar({
         <Tooltip
           anchorRef={addressRef}
           focusTrigger="never"
+          placement={below ? 'below' : 'above'}
           content={(
-            <VStack gap={1}>
-              {fullLabel && <Text size="sm" color="inherit" maxLines={1}>{fullLabel}</Text>}
+            <VStack gap={1} className="frame-address-hint">
+              {fullLabel && <Text size="sm" color="inherit" style={{ overflowWrap: 'anywhere' }}>{fullLabel}</Text>}
               <Text size="sm" color="inherit">{t('frame.url.editHint')}</Text>
             </VStack>
           )}
