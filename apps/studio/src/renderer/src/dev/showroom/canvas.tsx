@@ -290,13 +290,50 @@ const TITLE_CENTRE_FRAMES = [
 ] as const;
 
 const NAME_WIDTH_BANDS = [
-  { id: 'wide', label: '390 wide at 0.9 zoom: the page title beside the Frame’s name', zoom: 0.9, name: 'Home mobile' },
-  { id: 'narrow', label: '390 wide at 0.5 zoom: selection keeps the controls, so the name takes the line alone', zoom: 0.5, name: 'Home mobile' },
-  { id: 'compact', label: '390 wide at 0.3 zoom: the name alone, wrapping between words', zoom: 0.3, name: 'Home mobile' },
-  { id: 'one-word', label: '390 wide at 0.19 zoom: a one-word name wider than the line is clipped, not broken', zoom: 0.19, name: 'Onboarding' },
+  { id: 'wide', label: '390 wide at 0.9 zoom: the page title beside the Frame’s name', zoom: 0.9, name: 'Home mobile', isWorking: false },
+  { id: 'narrow', label: '390 wide at 0.5 zoom: selection keeps the controls, so the name takes the line alone', zoom: 0.5, name: 'Home mobile', isWorking: false },
+  { id: 'compact', label: '390 wide at 0.3 zoom: the name alone, wrapping between words', zoom: 0.3, name: 'Home mobile', isWorking: false },
+  { id: 'one-word', label: '390 wide at 0.19 zoom: a one-word name wider than the line is clipped, not broken', zoom: 0.19, name: 'Onboarding', isWorking: false },
+] as const;
+
+const NAME_WORKING_BANDS = [
+  { id: 'one-word-working', label: '390 wide at 0.19 zoom while the Frame works: the shimmering label keeps the word whole too', zoom: 0.19, name: 'Onboarding', isWorking: true },
 ] as const;
 
 const NAME_WIDTH_TITLE = 'Garden centre opening hours';
+
+type NameWidthBand = (typeof NAME_WIDTH_BANDS)[number] | (typeof NAME_WORKING_BANDS)[number];
+
+function NameWidthBands({ bands }: { bands: readonly NameWidthBand[] }): React.JSX.Element {
+  return (
+    <VStack gap={6}>
+      {bands.map((band) => (
+        <VStack key={band.id} gap={2}>
+          <Text size="sm" color="secondary">{band.label}</Text>
+          <HStack gap={4}>
+            {[false, true].map((isSelected) => {
+              const frameId = `name-width-${band.id}-${isSelected ? 'selected' : 'resting'}`;
+              return (
+                <div key={frameId} data-testid={frameId} style={{ width: 380, height: 150 }}>
+                  <ReactFlowProvider>
+                    <ReactFlow
+                      nodes={[{ id: frameId, type: 'frame', position: { x: 0, y: 0 }, selected: isSelected, style: { width: 390, height: 844 }, data: { name: band.name, homeUrl: 'about:blank', currentUrl: 'about:blank', health: 'live', title: NAME_WIDTH_TITLE, canGoBack: false, canGoForward: false, working: band.isWorking } }]}
+                      nodeTypes={{ frame: FrameNode }}
+                      defaultViewport={{ x: 14, y: 56, zoom: band.zoom }}
+                      minZoom={0.1}
+                      maxZoom={4}
+                      proOptions={{ hideAttribution: true }}
+                    ><FrameZoomStyle frameId={frameId} /></ReactFlow>
+                  </ReactFlowProvider>
+                </div>
+              );
+            })}
+          </HStack>
+        </VStack>
+      ))}
+    </VStack>
+  );
+}
 
 const FRAME: Category = {
   id: 'frame',
@@ -351,32 +388,15 @@ const FRAME: Category = {
       title: 'A frame’s name as the frame narrows on screen, at rest and selected (ONL-3650)',
       note: 'one layout decides the whole bar: a selected frame too narrow for the page title shows its saved name on one line beside the controls, and a compact label breaks between words, never inside one',
       render: () => (
-        <VStack gap={6} data-testid="canvas-frame-name-widths">
-          {NAME_WIDTH_BANDS.map((band) => (
-            <VStack key={band.id} gap={2}>
-              <Text size="sm" color="secondary">{band.label}</Text>
-              <HStack gap={4}>
-                {[false, true].map((isSelected) => {
-                  const frameId = `name-width-${band.id}-${isSelected ? 'selected' : 'resting'}`;
-                  return (
-                    <div key={frameId} data-testid={frameId} style={{ width: 380, height: 150 }}>
-                      <ReactFlowProvider>
-                        <ReactFlow
-                          nodes={[{ id: frameId, type: 'frame', position: { x: 0, y: 0 }, selected: isSelected, style: { width: 390, height: 844 }, data: { name: band.name, homeUrl: 'about:blank', currentUrl: 'about:blank', health: 'live', title: NAME_WIDTH_TITLE, canGoBack: false, canGoForward: false } }]}
-                          nodeTypes={{ frame: FrameNode }}
-                          defaultViewport={{ x: 14, y: 56, zoom: band.zoom }}
-                          minZoom={0.1}
-                          maxZoom={4}
-                          proOptions={{ hideAttribution: true }}
-                        ><FrameZoomStyle frameId={frameId} /></ReactFlow>
-                      </ReactFlowProvider>
-                    </div>
-                  );
-                })}
-              </HStack>
-            </VStack>
-          ))}
-        </VStack>
+        <div data-testid="canvas-frame-name-widths"><NameWidthBands bands={NAME_WIDTH_BANDS} /></div>
+      ),
+    },
+    {
+      id: 'canvas-frame-name-working',
+      title: 'A frame’s name while the frame works, at the width that used to break it (ONL-3650)',
+      note: 'a shimmering label is drawn in two layers of its own, so it carries the break rule only if the layers are given it: the one-word name is clipped here too, never split',
+      render: () => (
+        <div data-testid="canvas-frame-name-working"><NameWidthBands bands={NAME_WORKING_BANDS} /></div>
       ),
     },
     {
