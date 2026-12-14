@@ -1016,7 +1016,7 @@ export class AppServerSession implements AgentBackend {
         }
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
-        if (frame.method === 'turn/started' || frame.method === 'turn/completed') {
+        if (this.threadId !== undefined && (frame.method === 'turn/started' || frame.method === 'turn/completed')) {
           const threadId = obj(frame.params)?.['threadId'];
           if (typeof threadId === 'string' && threadId !== this.threadId) return;
         }

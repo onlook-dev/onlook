@@ -1973,6 +1973,7 @@ describe('the live-turn fact the codex session publishes (ONL-2294)', () => {
     await until(() => startsSent(wire) === 1);
     wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
     wire.frame({ method: 'turn/started', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a' } } });
+    expect(ofType(emitted, 'turn.started')).toHaveLength(1);
 
     await session.interrupt();
     expect(wire.sent.find((frame) => frame.method === 'turn/interrupt')?.params).toEqual({ threadId: 'thread-1', turnId: 'turn-1' });
