@@ -109,15 +109,16 @@ export function FrameNode({
   // The toolbar owns the draft, so a keystroke never reaches this node; only the phase does.
   const [isAddressEditing, setIsAddressEditing] = useState(false);
   const planted = useCanvasStore((state) => plantedPositions(state.duplicateDrag, state.doc));
-  const isChromeCompactNow = useFlowStore((state) =>
-    isChromeCompact((width ?? 0) * state.transform[2], selected),
-  );
   const hasName = restingLabel(data) !== '';
-  const wrapsName = useFlowStore((state) => {
+  const chromeLayout = useFlowStore((state) => {
     const viewZoom = state.transform[2];
-    return hasName && isChromeCompact((width ?? 0) * viewZoom) &&
-      clearanceAbove(state.nodes, id, planted) * viewZoom >= BAR_CLEARANCE + chromeBarHeight(true) - chromeBarHeight(false);
+    const screenWidth = (width ?? 0) * viewZoom;
+    if (!isChromeCompact(screenWidth)) return 'full';
+    if (!isChromeCompact(screenWidth, selected)) return 'name-with-controls';
+    if (hasName && clearanceAbove(state.nodes, id, planted) * viewZoom >= BAR_CLEARANCE + chromeBarHeight(true) - chromeBarHeight(false)) return 'wrapped';
+    return 'compact';
   });
+  const wrapsName = chromeLayout === 'wrapped';
   const barHeight = chromeBarHeight(wrapsName);
   const chromeAbove = barHeight + CHROME_GAP;
   // One value, so a camera tick that does not change it ends at the store's equality check.
@@ -478,7 +479,8 @@ export function FrameNode({
             data={toolbarData}
             webviewRef={webviewRef}
             isAddressOccluded={isAddressOccluded}
-            compact={isChromeCompactNow}
+            compact={chromeLayout === 'compact' || wrapsName}
+            prefersFrameName={chromeLayout !== 'full'}
             below={barBelow}
             wrapsName={wrapsName}
             isAccented={selected || isHovered || isFocused}

@@ -31,9 +31,10 @@ afterEach(async () => {
   expect(takeComplaints()).toEqual([]);
 });
 
-async function mount({ data = DATA, compact = false, below = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
+async function mount({ data = DATA, compact = false, prefersFrameName = compact, below = false, hasControls = true, needsRecovery = false, onRefresh = () => {} }: {
   data?: FrameNodeData;
   compact?: boolean;
+  prefersFrameName?: boolean;
   below?: boolean;
   hasControls?: boolean;
   needsRecovery?: boolean;
@@ -50,6 +51,7 @@ async function mount({ data = DATA, compact = false, below = false, hasControls 
         webviewRef={{ current: null }}
         isAddressOccluded={false}
         compact={compact}
+        prefersFrameName={prefersFrameName}
         below={below}
         isAccented={false}
         hasControls={hasControls}
@@ -83,6 +85,7 @@ it('lets the name wrap in a narrow Frame without changing its address field', as
   const name = pill.querySelector('span[title="Pricing · Home"]');
   expect(name?.textContent).toBe('Pricing · Home');
   expect(name?.parentElement?.style.lineHeight).toBe('16px');
+  expect((name as HTMLElement).style.overflowWrap).not.toBe('anywhere');
   await act(async () => { pill.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); });
   expect(field()?.value).toBe(`${URL}pricing`);
 });
@@ -92,7 +95,7 @@ it('shows the page on screen without losing the saved Frame name', async () => {
   expect(pill.textContent?.trim()).toBe('Pricing · Home');
 });
 
-it.each(['compact', 'below'] as const)('prioritizes the saved home-page name when the toolbar is %s', async (placement) => {
+it.each(['compact', 'prefersFrameName', 'below'] as const)('prioritizes the saved home-page name with %s', async (placement) => {
   const pill = await mount({ [placement]: true, data: { ...DATA, title: 'Welcome' } });
   expect(pill.querySelector('span[title="Welcome · Home"]')?.textContent).toBe('Home');
 });

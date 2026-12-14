@@ -30,10 +30,10 @@ let resizeScale: number | undefined;
 mock.module('../NodeResizeHandles.jsx', () => ({ NodeResizeHandles: ({ scale }: { scale: number }) => { resizeScale = scale; return null; } }));
 mock.module('../InlineElementChat.jsx', () => ({ InlineElementChat: () => null }));
 let toolbarRenders = 0;
-mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data, needsRecovery }: { onRefresh: (bypassCache: boolean) => void; onAddressEditChange: (isEditing: boolean) => void; data: { canGoBack: boolean; canGoForward: boolean }; needsRecovery: boolean }) => {
+mock.module('./FrameToolbar.jsx', () => ({ FrameToolbar: ({ onRefresh, onAddressEditChange, data, needsRecovery, compact, prefersFrameName, wrapsName }: React.ComponentProps<typeof import('./FrameToolbar.js').FrameToolbar>) => {
   toolbarRenders += 1;
   return <>
-    <button data-needs-recovery={String(needsRecovery)} onClick={() => onRefresh(false)}>Refresh fixture</button>
+    <button data-needs-recovery={String(needsRecovery)} data-compact={compact} data-prefers-frame-name={prefersFrameName} data-wraps-name={wrapsName} onClick={() => onRefresh(false)}>Refresh fixture</button>
     <button data-testid="frame-edit-fixture" onClick={() => onAddressEditChange(true)}>Edit fixture</button>
     {data.canGoBack && <button data-testid="frame-back-fixture">Back fixture</button>}
     {data.canGoForward && <button data-testid="frame-forward-fixture">Forward fixture</button>}
@@ -212,6 +212,24 @@ async function show(nodes: FlowNode[], zoom: number) {
     flowStore.setState({ transform: [0, 0, zoom] });
   });
 }
+
+it('keeps the narrow Frame name on one line when selection reveals the controls', async () => {
+  await loaded(await mount());
+  const [, frame] = stacked();
+  const layout = () => {
+    const toolbar = container.querySelector<HTMLElement>('[data-compact]')!;
+    return [toolbar.dataset.compact, toolbar.dataset.prefersFrameName, toolbar.dataset.wrapsName];
+  };
+  await show([frame!], 0.35);
+  expect(layout()).toEqual(['true', 'true', 'true']);
+  const selected = { ...frame!, selected: true };
+  await show([selected], 0.35);
+  expect(layout()).toEqual(['false', 'true', 'false']);
+  await show([selected], 0.2);
+  expect(layout()).toEqual(['true', 'true', 'true']);
+  await show([selected], 0.5);
+  expect(layout()).toEqual(['false', 'false', 'false']);
+});
 
 it('keeps a Frame bar off the Frame above it until the gap fits', async () => {
   await loaded(await mount());

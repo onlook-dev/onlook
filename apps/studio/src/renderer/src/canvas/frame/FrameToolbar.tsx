@@ -38,6 +38,7 @@ interface FrameToolbarProps {
   webviewRef: RefObject<WebviewTag | null>;
   isAddressOccluded: boolean;
   compact: boolean;
+  prefersFrameName?: boolean;
   below?: boolean;
   wrapsName?: boolean;
   /** The ring's own emphasis, so the URL takes the accent whenever the border does. */
@@ -86,6 +87,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   webviewRef,
   isAddressOccluded,
   compact,
+  prefersFrameName = compact,
   below,
   wrapsName: wrapsNameWhenHeld,
   isAccented,
@@ -111,7 +113,7 @@ export const FrameToolbar = memo(function FrameToolbar({
   // The bar unmounts under the Frame it would cover, which abandons an edit nobody ended.
   useEffect(() => () => { onAddressEditChange(false); }, [onAddressEditChange]);
   const fullLabel = restingLabel(data);
-  const restingText = compact || below ? restingLabel(data, true) : fullLabel;
+  const restingText = prefersFrameName || below ? restingLabel(data, true) : fullLabel;
   const wrapsName = wrapsNameWhenHeld ?? (compact && restingText !== '');
   const isHovered = isPointerOver && !isEditing;
 
@@ -163,7 +165,8 @@ export const FrameToolbar = memo(function FrameToolbar({
 
   function openPreview(): void {
     withWebview(view => {
-      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: restingText || data.title || labelAddress(data.currentUrl) })
+      const previewName = restingLabel(data, compact || below === true);
+      void studio().openPreview({ webContentsId: view.getWebContentsId(), name: previewName || data.title || labelAddress(data.currentUrl) })
         .catch(ignoreRefusal('frame', 'openPreview'));
     });
   }
@@ -331,7 +334,7 @@ export const FrameToolbar = memo(function FrameToolbar({
                 ...(restingText === '' ? { direction: 'rtl' as const, textAlign: 'left' as const } : {}),
               }}
             >
-              <span title={fullLabel || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate', ...(wrapsName ? { overflowWrap: 'anywhere' } : {}) }}>
+              <span title={fullLabel || undefined} style={{ direction: 'ltr', unicodeBidi: 'isolate' }}>
                 {restingText === '' ? labelAddress(data.currentUrl) : restingText}
               </span>
             </ShimmerText>
