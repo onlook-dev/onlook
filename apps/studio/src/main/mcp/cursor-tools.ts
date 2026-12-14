@@ -1,7 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, resolveNodePageId, type CanvasDoc, type CanvasPageId, type EvaluateResult, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
+import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, resolveNodePageId, type CanvasDoc, type CanvasPageId, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
 import { canvasPagedSnapshotFor } from '../canvas/index.js';
+import { frameRefusal, type FrameEvaluation } from '../canvas/frame-failure.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { flagOn } from '../flags/index.js';
 import { on } from '../ipc/bridge.js';
@@ -11,7 +12,7 @@ import { settingsShownIn } from '../tabs/settings-shown.js';
 import { observeAgentBringingTab, observePersonSwitchingTab } from '../tabs/signals.js';
 import { views } from '../tabs/views.js';
 import { createActivity } from './activity.js';
-import { text, type ToolResult } from './blank-projects.js';
+import { refusal, text, type Answer, type ToolResult, type WhyNot } from './blank-projects.js';
 import { IDLE_PARK_MS, LEAVE_MS, LINE_MS } from './presence.js';
 import { createSeats, type Seats } from './seats.js';
 import { withoutCursor } from './gestures.js';
@@ -22,20 +23,20 @@ import { readPersonView, tabPlaceOf } from './view.js';
 
 const logger = log('mcp');
 
-type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<{ content: unknown[]; isError?: boolean }>;
+type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<Answer<unknown>>;
 
 export interface ProjectAccess {
   projectArg: z.ZodType;
   /** The Project's path, or undefined when Onlook has none there or its folder is gone. */
   resolve: (project: string) => string | undefined;
-  noProjectText: (project: string) => string;
+  whyNoProject: (project: string) => WhyNot;
   /** Its tab is open with its canvas loaded, so working there moves nothing on the person's screen. */
   isWarm: (cwd: string) => Promise<boolean>;
   /** Opens the Project's tab, which brings it to the front, or answers why it can't. */
   open: (project: string) => Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }>;
-  counted: (name: OfferedToolName, handler: Handler) => Handler;
+  counted: (name: OfferedToolName, handler: Handler) => (...call: Parameters<Handler>) => Promise<{ content: unknown[]; isError?: boolean }>;
   /** Runs a script in a Frame's page, as evaluate_in_frame does. */
-  evaluate: (cwd: string, frameId: string, script: string) => Promise<EvaluateResult>;
+  evaluate: (cwd: string, frameId: string, script: string) => Promise<FrameEvaluation>;
   /** The canvas as main holds it, with the page its tab shows. */
   canvas: (cwd: string) => Promise<{ doc: CanvasDoc | null; currentPageId: CanvasPageId | undefined }>;
 }
@@ -185,7 +186,7 @@ const round = (value: number): number => Math.round(value);
 async function viewReport(desk: Seats, seat: string, cwd: string): Promise<ToolResult> {
   const place = tabPlaceOf(cwd);
   const view = await readPersonView(cwd, false);
-  if (view === null) return text("Onlook could not read the person's view of this Project.", true);
+  if (view === null) return refusal("Onlook could not read the person's view of this Project.", 'onlook_failed');
   const { doc } = await canvasPagedSnapshotFor(cwd);
   const nameOf = (id: string): string => {
     const node = doc?.nodes[id];
@@ -239,11 +240,11 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
   const follow = desk.follow;
   const place = (cwd: string, change: Parameters<Seats['place']>[3]): OutsideAgentPresence | null => desk.place(seat, cwd, agent, change);
   /** Looks for the element. After a page turn this call caused, the view may still be reaching the Frame's page, or the page still loading, so it waits for both, within a bound. */
-  const probe = async (cwd: string, nodeId: string, selector: string, pageId: CanvasPageId | undefined): Promise<EvaluateResult> => {
+  const probe = async (cwd: string, nodeId: string, selector: string, pageId: CanvasPageId | undefined): Promise<FrameEvaluation> => {
     const script = elementProbeScript(selector);
     if (pageId === undefined || !follow.isFollowing(seat, cwd)) return access.evaluate(cwd, nodeId, script);
     const until = Date.now() + PAGE_TURN_LIMIT_MS;
-    let result: EvaluateResult = { ok: false, reason: "the person's view did not reach that page in time" };
+    let result: FrameEvaluation = frameRefusal('frame_not_loaded', "the person's view did not reach that page in time");
     while (Date.now() < until) {
       if ((await access.canvas(cwd)).currentPageId === pageId) {
         result = await access.evaluate(cwd, nodeId, script);
@@ -288,7 +289,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       const nodeId = args['frame_id'] as string;
       const { doc, currentPageId } = await access.canvas(cwd);
       const name = objectName(doc, nodeId);
-      if (doc === null || name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
+      if (doc === null || name === undefined) return refusal(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, 'not_found');
       const selector = args['selector'] as string | undefined;
       const line = {
         ...(args['say'] === undefined ? {} : { say: args['say'] as string | null }),
@@ -296,15 +297,15 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       };
       const away = selector === undefined ? null : otherPage(doc, currentPageId, nodeId);
       if (away !== null && !follow.isFollowing(seat, cwd)) {
-        return text(
+        return refusal(
           `${name} is on the page "${away.name}", and the person is looking at ${away.current} without following you, so Onlook cannot look inside it to find the element. point_at it without a selector; if they follow you, their view goes to that page and a selector works.`,
-          true,
+          'frame_on_other_page',
         );
       }
       if (desk.heldByOther(seat, cwd)) return text(ANOTHER_FOLLOWED);
       if (away !== null) place(cwd, { nodeId, ...line });
       const element = selector === undefined ? undefined : elementFound(await probe(cwd, nodeId, selector, away?.pageId));
-      if (element !== undefined && !element.found) return text(`${element.why} ${away === null ? 'Onlook did not move your cursor.' : `Your cursor is on ${name}, with nothing outlined.`}`, true);
+      if (element !== undefined && !element.found) return refusal(`${element.reason} ${away === null ? 'Onlook did not move your cursor.' : `Your cursor is on ${name}, with nothing outlined.`}`, element.errorReason);
       const presence = away === null ? place(cwd, { nodeId, ...(selector === undefined ? {} : { selector }), ...line }) : place(cwd, { selector: selector! });
       if (presence === null) return text(ANOTHER_FOLLOWED);
       const outlined = element === undefined ? '' : ` Onlook outlines ${element.label} for the person.`;
@@ -350,7 +351,7 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
       const { cwd } = opened;
       const nodeId = args['frame_id'] as string;
       const name = objectName((await access.canvas(cwd)).doc, nodeId);
-      if (name === undefined) return text(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, true);
+      if (name === undefined) return refusal(`This Project's canvas has no object ${nodeId}. list_frames lists them.`, 'not_found');
       if (place(cwd, { nodeId, fit: true }) === null) return text(ANOTHER_FOLLOWED);
       return text(await whatThePersonSees(desk, seat, cwd, nodeId, name));
     }) as never,
@@ -367,7 +368,10 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
     access.counted('get_view', async (args) => {
       const project = args['project'] as string;
       const cwd = access.resolve(project);
-      if (cwd === undefined) return text(access.noProjectText(project), true);
+      if (cwd === undefined) {
+        const { reason, errorReason } = access.whyNoProject(project);
+        return refusal(reason, errorReason);
+      }
       if (!(await access.isWarm(cwd))) return text("This Project's tab is not open in Onlook, so the person sees none of its canvas. open_project opens the tab, which brings it to the front.");
       return viewReport(desk, seat, cwd);
     }) as never,

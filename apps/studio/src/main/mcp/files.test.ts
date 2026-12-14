@@ -319,7 +319,7 @@ describe("a local agent's file tools reach the whole Project", () => {
     const { project: cwd, outside } = layout();
     symlinkSync(join(cwd, 'missing'), join(cwd, 'gone'));
     for (const [asked, reach] of [['gone/page.tsx', project], ['gone/deeper/page.tsx', project], ['index.html/page.tsx', project], ['gone/page.html', PAGE_FILES]] as const) {
-      expect({ asked, write: writeFile(cwd, asked, 'x', reach) }).toEqual({ asked, write: { ok: false, text: expect.any(String) } });
+      expect({ asked, write: writeFile(cwd, asked, 'x', reach) }).toEqual({ asked, write: { ok: false, errorReason: 'not_found', text: expect.any(String) } });
     }
     expect([existsSync(join(cwd, 'missing')), existsSync(join(outside, 'page.tsx'))]).toEqual([false, false]);
   });

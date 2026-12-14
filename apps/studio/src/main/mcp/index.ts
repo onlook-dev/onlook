@@ -55,9 +55,9 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
     server,
     clientKind,
     {
-      called: (tool, outcome, durationMs) => {
+      called: (tool, ended, durationMs) => {
         const from = via === 'local' ? { ...appField(appOfSession(seat)), ...sessionField(seat) } : appField(appOf(appName));
-        capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), ...from, tool, outcome, via, duration_ms: durationMs });
+        capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), ...from, tool, ...ended, via, duration_ms: durationMs });
         reportAgentAppActivity(clientKind, 'called', via);
       },
       firstReply: firstReplyIn(seat, via),

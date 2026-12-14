@@ -172,6 +172,52 @@ export type OutsideAgentTool =
   | 'run_project_setup'
   | 'server_running';
 
+/** Why Onlook did not do what an outside agent's call asked. Each value is set where the refusal is written; none is read back from its text. */
+export type OutsideAgentErrorReason =
+  | 'unknown_project'
+  | 'path_missing'
+  | 'invalid_input'
+  | 'no_window'
+  | 'tab_limit'
+  | 'person_busy'
+  | 'tab_failed'
+  | 'canvas_timeout'
+  | 'busy'
+  | 'forbidden_folder'
+  | 'needs_git_init'
+  | 'needs_first_commit'
+  | 'name_the_folder'
+  | 'unsupported_repository'
+  | 'git_missing'
+  | 'git_not_trusted'
+  | 'git_failed'
+  | 'project_list_unreadable'
+  | 'project_gone'
+  | 'nested_not_opened'
+  | 'project_not_open'
+  | 'not_found'
+  | 'not_allowed'
+  | 'files_out_of_reach'
+  | 'text_not_matched'
+  | 'not_set_up'
+  | 'signed_out'
+  | 'create_failed'
+  | 'setup_failed'
+  | 'server_stopped'
+  | 'frame_not_loaded'
+  /** The Frame is on a canvas page the person isn't viewing. */
+  | 'frame_on_other_page'
+  /** The script the agent sent threw or couldn't return its result. */
+  | 'script_error'
+  | 'page_not_responding'
+  | 'onlook_failed'
+  /** A canvas tool other than evaluate, read and capture declined the change. */
+  | 'canvas_refused'
+  /** Onlook's own code threw; every other value is a refusal it wrote. */
+  | 'threw';
+
+export type OutsideAgentCallEnd = { outcome: 'ok'; error_reason?: never } | { outcome: 'error'; error_reason: OutsideAgentErrorReason };
+
 export interface WorkspaceTelemetryProperties {
   project_id: string;
   workspace_instance_id: string;
@@ -1185,13 +1231,12 @@ export interface TelemetryEventMap {
     client_kind: OutsideAgentClientKind;
     client_app?: OutsideAgentClientApp;
     tool: OutsideAgentTool;
-    outcome: 'ok' | 'error';
     duration_ms: number;
     /** Local calls only: a hosted agent sends no connection to join. */
     mcp_session_id?: string;
     /** `cloud`: relayed from Onlook's hosted MCP server (ONL-2765). */
     via: 'cloud' | 'local';
-  };
+  } & OutsideAgentCallEnd;
 
   /** The person cut an agent app off from their Onlook account in Settings; `error` left it signed in (ONL-3564). */
   outside_agent_access_revoked: {

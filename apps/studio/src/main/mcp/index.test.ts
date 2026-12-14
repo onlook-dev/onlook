@@ -106,6 +106,18 @@ test("a call carries its session's app and id and how long it took, so it joins 
   expect(Number.isInteger(called?.['duration_ms'])).toBe(true);
 });
 
+test('a refused call says why in the event, and nothing the agent sent goes with it (ONL-3612)', async () => {
+  const client = new Client({ name: 'opencode', version: '0' });
+  await client.connect(new StreamableHTTPClientTransport(new URL(connection.tokenUrl)) as never);
+  try {
+    expect(await client.callTool({ name: 'open_folder', arguments: { folder: '/srv/acme-rebrand' } })).toMatchObject({ isError: true });
+  } finally {
+    await client.close();
+  }
+  expect(sentAs('outside_agent_tool_called')).toEqual([expect.objectContaining({ tool: 'open_folder', outcome: 'error', error_reason: 'no_window' })]);
+  expect(JSON.stringify(sent)).not.toContain('acme');
+});
+
 test('an app that has just connected gets the first-connection paragraph at the start of its first reply, and only there', async () => {
   const client = new Client({ name: 'Hermes Agent', version: '0' });
   await client.connect(new StreamableHTTPClientTransport(new URL(connection.tokenUrl)) as never);

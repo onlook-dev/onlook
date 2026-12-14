@@ -6,6 +6,9 @@ import { canonicalPath } from '../lib/canonical-path.js';
 import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
 import { hidePanelsIn, openProject, type OpenProjectPorts } from './open-project.js';
 import { filesLine } from './where.js';
+import type { ToolResult } from './blank-projects.js';
+
+const said = (reply: ToolResult): string => reply.content.map((part) => part.text).join('\n');
 
 const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];
 
@@ -37,7 +40,7 @@ function ports(hidden: boolean, held: string | null = null): { ports: OpenProjec
     steps,
     ports: {
       resolveProject: () => PROJECT,
-      noProjectText: () => '',
+      whyNoProject: () => ({ reason: '', errorReason: 'unknown_project' }),
       ensureOpen: () => Promise.resolve({ ok: true }),
       reveal: () => {
         steps.push('reveal');
@@ -61,12 +64,12 @@ describe('open_project with hide_panels (ONL-3492)', () => {
     const rig = ports(true);
     const reply = await openProject(PROJECT, rig.ports, { hidePanels: true });
     expect(rig.steps).toEqual(['reveal', `hide ${PROJECT}`, 'page']);
-    expect(reply.text).toContain('side panels');
+    expect(said(reply)).toContain('side panels');
   });
 
   test('says nothing of the panels when the order did not reach the tab', async () => {
     const reply = await openProject(PROJECT, ports(false).ports, { hidePanels: true });
-    expect(reply.text).not.toContain('side panels');
+    expect(said(reply)).not.toContain('side panels');
   });
 
   test('leaves the panels alone when not asked', async () => {
@@ -77,8 +80,8 @@ describe('open_project with hide_panels (ONL-3492)', () => {
 
   test('when the person is opening another tab, says the Project is open but not in front, and why', async () => {
     const reply = await openProject(PROJECT, ports(false, 'The person is opening another tab.').ports);
-    expect(reply.text).toBe(`Project ${PROJECT} is open. The person is opening another tab.`);
-    expect((await openProject(PROJECT, ports(false).ports)).text).toBe(`Project ${PROJECT} is open in the front tab.`);
+    expect(said(reply)).toBe(`Project ${PROJECT} is open. The person is opening another tab.`);
+    expect(said(await openProject(PROJECT, ports(false).ports))).toBe(`Project ${PROJECT} is open in the front tab.`);
   });
 
   test('with no window, the order reports it reached nothing', async () => {
@@ -90,7 +93,7 @@ describe("open_project's reply says where the Project's files are", () => {
   test("names Onlook's copy and the folder it came from to an agent on this Mac, and not through the relay", async () => {
     const { checkout, copy } = seedCopyOfCheckout('open-project-files');
     const reply = (via: 'local' | 'cloud') => openProject(copy, { ...ports(false).ports, resolveProject: () => copy, filesLine: (cwd) => filesLine(cwd, via, () => false) });
-    expect((await reply('local')).text).toContain(`Its files are in ${canonicalPath(copy)}: Onlook's copy of ${canonicalPath(checkout)}, on branch onlook/site.`);
-    expect((await reply('cloud')).text).not.toContain(canonicalPath(checkout));
+    expect(said(await reply('local'))).toContain(`Its files are in ${canonicalPath(copy)}: Onlook's copy of ${canonicalPath(checkout)}, on branch onlook/site.`);
+    expect(said(await reply('cloud'))).not.toContain(canonicalPath(checkout));
   });
 });
