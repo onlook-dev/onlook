@@ -6,12 +6,12 @@ import { starterPortCandidates } from './port.js';
 const CHECK_PORTS = `import { createServer } from 'node:net';
 const occupied = [];
 for (const port of process.argv.slice(1).map(Number)) {
-  const bound = await new Promise((resolve) => {
+  const inUse = await new Promise((resolve) => {
     const server = createServer((socket) => socket.destroy());
-    server.once('error', () => resolve(false));
-    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
+    server.once('error', (error) => resolve(error.code === 'EADDRINUSE'));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(false)));
   });
-  if (!bound) occupied.push(port);
+  if (inUse) occupied.push(port);
 }
 process.stdout.write(JSON.stringify(occupied));`;
 
