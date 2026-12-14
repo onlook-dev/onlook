@@ -6630,6 +6630,11 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
   const pageOf = (): string | null => currentCanvasPageId(useCanvasStore.getState());
 
+  function addFirstAgentFrameToSecondPage(): void {
+    const node = { ...browserNode('poster', { pageId: 'pg_b' }), provenance: undefined };
+    fakeUpdate(entryOf(2, { type: 'create', node }, 'agent'));
+  }
+
   async function pushed(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, FRAME_FACTS_PUSH_MS + 30));
   }
@@ -6758,7 +6763,6 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
     expect(useCanvasStore.getState().viewportRequest?.camera).toEqual({ x: -400, y: 120, zoom: 0.6 });
     expect(useCanvasStore.getState().fitRequest).toBeNull();
-    expect(useCanvasStore.getState().mountFitDone).toBe(true);
   });
 
   it('records the settled camera against the page it belongs to', async () => {
@@ -6792,6 +6796,43 @@ describe('one page at a time reaches the canvas (ONL-2488)', () => {
 
     expect(useCanvasStore.getState().viewportRequest?.camera).toEqual({ x: 0, y: 0, zoom: 1 });
     expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it('fits the first agent frame on a fresh page after reopening on a saved page', async () => {
+    const saved = { x: -300, y: 180, zoom: 0.5 };
+    useCanvasStore.getState().seedCamera(saved, 'pg_a');
+    await connect(pagedDoc([browserNode('start', { pageId: 'pg_a' })]));
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
+    expect(useCanvasStore.getState().viewportRequest).toBeNull();
+    useCanvasStore.getState().setCurrentPage('pg_a', 'click');
+    expect(useCanvasStore.getState().viewportRequest?.camera).toEqual(saved);
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+  });
+
+  it('keeps the destination page’s own restored camera when its first frame arrives', async () => {
+    const saved = { x: 40, y: 60, zoom: 0.8 };
+    await connect(pagedDoc([]), { pg_b: saved });
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest).toBeNull();
+    expect(useCanvasStore.getState().viewportRequest?.camera).toEqual(saved);
+  });
+
+  it('fits the first frame after the fresh page’s default view has settled', async () => {
+    useCanvasStore.getState().seedCamera({ x: -300, y: 180, zoom: 0.5 }, 'pg_a');
+    await connect(pagedDoc([]));
+    useCanvasStore.getState().setCurrentPage('pg_b', 'click');
+    useCanvasStore.getState().noteViewportSet();
+    useCanvasStore.getState().noteCameraSettled({ x: 0, y: 0, zoom: 1 });
+    addFirstAgentFrameToSecondPage();
+
+    expect(useCanvasStore.getState().fitRequest?.seq).toBe(1);
   });
 
   it('takes one fit on a page that holds nodes and has no camera', async () => {
