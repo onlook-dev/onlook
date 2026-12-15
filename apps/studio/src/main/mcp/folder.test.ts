@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, gitOutput as sh, makeDirWithFiles } from '@studio/fixtures';
 import { resetUserEnvForTests } from '../env/shell-env.js';
@@ -124,15 +124,130 @@ describe('prepareFolder (ONL-3462)', () => {
     expect(sh(path, ['log', '--all', '--format=%H'])).toBe(before);
   });
 
-  test('a folder with files and no repository is refused and left alone', async () => {
+  test('a folder with files and no repository is refused and left alone when opening one without git is not allowed (ONL-3690)', async () => {
+    const path = folder('open-loose-relayed');
+    writeFileSync(join(path, 'notes.txt'), 'x');
+
+    expect(await checkFolder(path)).toMatchObject({ ok: false, errorReason: 'needs_git_init' });
+    expect(existsSync(join(path, '.git'))).toBe(false);
+  });
+
+  test('a folder with files and no repository opens as it is, and nothing in it changes (ONL-3690)', async () => {
     const path = folder('open-loose');
     writeFileSync(join(path, 'notes.txt'), 'x');
 
-    const prepared = await prepareFolder(path);
-
-    expect(prepared).toMatchObject({ ok: false, errorReason: 'needs_git_init' });
+    expect(await checkFolder(path, undefined, true)).toEqual({ ok: true, folder: path, history: 'none' });
+    expect(await checkFolder(join(path, 'notes.txt'), undefined, true)).toEqual({ ok: true, folder: path, history: 'none' });
     expect(holdsNoFiles(path)).toBe(false);
-    expect((await git(path, ['rev-parse', '--git-dir'])).ok).toBe(false);
+    expect(existsSync(join(path, '.git'))).toBe(false);
+  });
+
+  test("the home folder's Desktop, Documents and Downloads without a repository are refused, and a folder inside them opens (ONL-3690)", async () => {
+    const home = folder('open-standard-home');
+    for (const name of ['Desktop', 'Documents', 'Downloads']) {
+      mkdirSync(join(home, name, 'site'), { recursive: true });
+      writeFileSync(join(home, name, 'site', 'index.html'), '<h1>hi</h1>');
+
+      expect(await checkFolder(join(home, name), { home, onlookData: [] }, true)).toMatchObject({ ok: false, errorReason: 'forbidden_folder' });
+      expect(await checkFolder(join(home, name, 'site'), { home, onlookData: [] }, true)).toEqual({ ok: true, folder: join(home, name, 'site'), history: 'none' });
+    }
+  });
+
+  test('a hidden folder in the home folder, a folder inside one, and anything in its Library are refused without a repository (ONL-3690)', async () => {
+    const home = folder('open-hidden-home');
+    const roots = { home, onlookData: [] };
+    for (const path of ['.ssh', join('.aws', 'sso'), join('Library', 'Keychains'), join('code', '.private', 'site')]) {
+      mkdirSync(join(home, path), { recursive: true });
+      writeFileSync(join(home, path, 'id_ed25519'), 'key');
+
+      expect({ path, checked: await checkFolder(join(home, path), roots, true) }).toMatchObject({ path, checked: { ok: false, errorReason: 'forbidden_folder' } });
+      expect({ path, checked: await checkFolder(join(home, path, 'id_ed25519'), roots, true) }).toMatchObject({ path, checked: { ok: false, errorReason: 'forbidden_folder' } });
+    }
+    mkdirSync(join(home, 'code', 'site'), { recursive: true });
+    writeFileSync(join(home, 'code', 'site', 'index.html'), '<h1>hi</h1>');
+    expect(await checkFolder(join(home, 'code', 'site'), roots, true)).toEqual({ ok: true, folder: join(home, 'code', 'site'), history: 'none' });
+  });
+
+  test('a link to a hidden folder is refused as the folder it leads to (ONL-3690)', async () => {
+    const home = folder('open-hidden-link');
+    mkdirSync(join(home, '.ssh'));
+    writeFileSync(join(home, '.ssh', 'id_ed25519'), 'key');
+    symlinkSync(join(home, '.ssh'), join(home, 'keys'));
+
+    expect(await checkFolder(join(home, 'keys'), { home, onlookData: [] }, true)).toMatchObject({ ok: false, errorReason: 'forbidden_folder' });
+  });
+
+  test('a Desktop a cloud drive moved into the Library is refused where it really is, and a folder inside it still opens (ONL-3690)', async () => {
+    const home = folder('open-moved-desktop');
+    const moved = join(home, 'Library', 'CloudStorage', 'OneDrive', 'Desktop');
+    mkdirSync(join(moved, 'site'), { recursive: true });
+    writeFileSync(join(moved, 'notes.txt'), 'x');
+    writeFileSync(join(moved, 'site', 'index.html'), '<h1>hi</h1>');
+    symlinkSync(moved, join(home, 'Desktop'));
+    const roots = { home, onlookData: [] };
+
+    expect(await checkFolder(join(home, 'Desktop'), roots, true)).toMatchObject({ ok: false, errorReason: 'forbidden_folder' });
+    expect(await checkFolder(moved, roots, true)).toMatchObject({ ok: false, errorReason: 'forbidden_folder' });
+    expect(await checkFolder(join(home, 'Desktop', 'site'), roots, true)).toEqual({ ok: true, folder: join(moved, 'site'), history: 'none' });
+  });
+
+  test.skipIf(process.platform !== 'darwin')('the disk under the data volume\'s own names, which holds the home folder, is refused without a repository (ONL-3690)', async () => {
+    const home = folder('open-volume-home');
+    for (const path of ['/System/Volumes/Data', '/System/Volumes', '/System']) {
+      expect({ path, checked: await checkFolder(path, { home, onlookData: [] }, true) }).toMatchObject({ path, checked: { ok: false, errorReason: 'forbidden_folder' } });
+    }
+  });
+
+  test('a hidden folder inside Desktop, Documents or Downloads is refused too (ONL-3690)', async () => {
+    const home = folder('open-hidden-standard');
+    for (const name of ['Desktop', 'Documents', 'Downloads']) {
+      mkdirSync(join(home, name, '.config', 'gh'), { recursive: true });
+      writeFileSync(join(home, name, '.config', 'gh', 'hosts.yml'), 'token');
+
+      expect(await checkFolder(join(home, name, '.config', 'gh'), { home, onlookData: [] }, true)).toMatchObject({ ok: false, errorReason: 'forbidden_folder' });
+    }
+  });
+
+  test.skipIf(process.platform !== 'darwin')("the home folder, its Library and its hidden folders are refused under every spelling Electron's realpath gives them (ONL-3690)", async () => {
+    const home = folder('open-alias-home');
+    for (const path of ['.ssh', join('.config', 'gh'), join('Library', 'Keychains'), 'Desktop', 'site']) {
+      mkdirSync(join(home, path), { recursive: true });
+      writeFileSync(join(home, path, 'file.txt'), 'x');
+    }
+    writeFileSync(join(home, 'top.txt'), 'x');
+    const bunRealpath = fs.realpathSync.native;
+    const prefixes = ['/System/Volumes/Data', '/.nofollow'];
+    const keepsPrefix = (path: fs.PathLike, ...rest: unknown[]): string => {
+      const asked = String(path);
+      const prefix = prefixes.find((candidate) => asked.startsWith(`${candidate}/`));
+      const real = (bunRealpath as (path: string, ...rest: unknown[]) => string)(prefix === undefined ? asked : asked.slice(prefix.length), ...rest);
+      return prefix === undefined ? real : `${prefix}${real}`;
+    };
+    Object.assign(fs.realpathSync, { native: keepsPrefix });
+    try {
+      expect(fs.realpathSync.native(`/System/Volumes/Data${home}`)).toBe(`/System/Volumes/Data${home}`);
+      const roots = { home, onlookData: [] };
+      for (const prefix of ['', ...prefixes]) {
+        for (const path of ['', '.ssh', join('.config', 'gh'), join('Library', 'Keychains'), 'Desktop']) {
+          expect({ prefix, path, checked: await checkFolder(prefix + join(home, path), roots, true) }).toMatchObject({ prefix, path, checked: { ok: false, errorReason: 'forbidden_folder' } });
+        }
+        expect(await checkFolder(prefix + join(home, 'site'), roots, true)).toEqual({ ok: true, folder: join(home, 'site'), history: 'none' });
+      }
+    } finally {
+      Object.assign(fs.realpathSync, { native: bunRealpath });
+    }
+  });
+
+  test('a Desktop that is a repository opens as one (ONL-3690)', async () => {
+    const home = folder('open-standard-repo');
+    const desktop = join(home, 'Desktop');
+    mkdirSync(desktop);
+    sh(desktop, ['init', '--quiet', '-b', 'main']);
+    writeFileSync(join(desktop, 'index.html'), '<h1>hi</h1>');
+    sh(desktop, ['add', '-A']);
+    sh(desktop, ['-c', 'user.email=fixture@example.com', '-c', 'user.name=Fixture', 'commit', '--quiet', '-m', 'init']);
+
+    expect(await checkFolder(desktop, { home, onlookData: [] })).toEqual({ ok: true, folder: desktop });
   });
 
   test('a folder or a file inside a repository opens the repository (ONL-3671)', async () => {
@@ -333,6 +448,27 @@ describe('prepareFolder refuses what it cannot open, in words that lead on (ONL-
     expect(!prepared.ok && prepared.refusal).toContain('needs git');
     expect(prepared).toMatchObject({ errorReason: 'git_missing' });
     expect(!prepared.ok && prepared.refusal).not.toContain('git init');
+  });
+
+  test('with git missing, a folder with files and no repository still opens as it is, and an empty one is told git is missing (ONL-3690)', async () => {
+    const loose = folder('open-no-git-loose');
+    writeFileSync(join(loose, 'index.html'), '<h1>hi</h1>');
+    const empty = folder('open-no-git-empty');
+    const bin = folder('open-no-git-loose-bin');
+
+    expect(await withEnv({ PATH: bin }, () => checkFolder(loose, undefined, true))).toEqual({ ok: true, folder: loose, history: 'none' });
+    expect(await withEnv({ PATH: bin }, () => prepareFolder(empty))).toMatchObject({ errorReason: 'git_missing' });
+  });
+
+  test('with git missing, a folder inside a repository is told git is missing (ONL-3690)', async () => {
+    const top = folder('open-no-git-parent');
+    sh(top, ['init', '--quiet', '-b', 'main']);
+    mkdirSync(join(top, 'site'));
+    writeFileSync(join(top, 'site', 'index.html'), '<h1>hi</h1>');
+
+    const prepared = await withEnv({ PATH: folder('open-no-git-parent-bin') }, () => prepareFolder(join(top, 'site')));
+
+    expect(prepared).toMatchObject({ errorReason: 'git_missing' });
   });
 
   test('a repository git cannot read is told what git said, never to start one (ONL-3671)', async () => {

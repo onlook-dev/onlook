@@ -1,8 +1,8 @@
-import { readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, isAbsolute, join, parse } from 'node:path';
+import { dirname, isAbsolute, join, parse, relative, sep } from 'node:path';
 import type { ProjectImportRefusalReason } from '@studio/events';
-import { canonicalPath } from '../lib/canonical-path.js';
+import { canonicalPath, MAC_ALIAS_PREFIXES } from '../lib/canonical-path.js';
 import { isContainedIn } from '../server/owner.js';
 import { STUDIO_SYSTEM_AUTHOR, systemAuthorArgs } from '../starter/retire.js';
 import { stateRoot } from '../state/root.js';
@@ -15,9 +15,10 @@ export const START_COMMIT_MESSAGE = 'Start';
 type Refused = { ok: false; errorReason: OutsideAgentErrorReason; refusal: string };
 type FolderStarted = { ok: true; change: string } | Refused;
 
-/** `start` makes the repository or first commit the folder lacks; until it runs, nothing in the folder has changed. */
+/** `start` makes the repository or first commit the folder lacks; until it runs, nothing in the folder has changed. `history: 'none'` is a folder with files and no repository, opened as it is. */
 export type FolderChecked =
-  | { ok: true; folder: string; start?: () => Promise<FolderStarted> }
+  | { ok: true; folder: string; start?: () => Promise<FolderStarted>; history?: never }
+  | { ok: true; folder: string; start?: never; history: 'none' }
   | Refused;
 
 const IGNORED_ENTRIES = new Set(['.DS_Store']);
@@ -52,6 +53,41 @@ export function holdsNoFiles(folder: string): boolean {
 export interface ForbiddenRoots {
   home: string;
   onlookData: readonly string[];
+}
+
+const STANDARD_FOLDERS = ['Desktop', 'Documents', 'Downloads'] as const;
+
+/** Each standard folder where it really is: iCloud, OneDrive or Dropbox can move it and leave a link in the home folder. */
+function standardFolders(roots: ForbiddenRoots): { name: string; paths: string[] }[] {
+  return STANDARD_FOLDERS.map((name) => ({ name, paths: [...new Set([join(roots.home, name), canonicalPath(join(roots.home, name))])] }));
+}
+
+/** Without a repository, the standard folders themselves, anything hidden in the home folder and its Library hold the person's own data and other apps', never a project. */
+function personalFolder(folder: string, roots: ForbiddenRoots): string | undefined {
+  const standard = standardFolders(roots);
+  const named = standard.find(({ paths }) => paths.includes(folder));
+  if (named !== undefined) return `it is the person's ${named.name} folder, which has no git repository. Call open_folder with the project folder inside it that you are working in.`;
+  const hidden = 'it is a hidden folder, or inside one, and has no git repository. Call open_folder with the project folder you are working in.';
+  const inStandard = standard.flatMap(({ paths }) => paths).map((path) => stepsBelow(path, folder)).find((steps) => steps !== undefined);
+  if (inStandard !== undefined) return inStandard.some(isHidden) ? hidden : undefined;
+  const inHome = stepsBelow(roots.home, folder);
+  if (inHome === undefined) return undefined;
+  if (inHome[0] === 'Library') return "it is in the person's Library folder, which holds apps' own data, and has no git repository. Call open_folder with the project folder you are working in.";
+  return inHome.some(isHidden) ? hidden : undefined;
+}
+
+const isHidden = (part: string): boolean => part.startsWith('.');
+
+function stepsBelow(parent: string, child: string): string[] | undefined {
+  const step = relative(parent, child);
+  return step === '' || step.startsWith('..') || isAbsolute(step) ? undefined : step.split(sep);
+}
+
+function insideRepository(folder: string): boolean {
+  for (let dir = folder; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, '.git'))) return true;
+    if (dirname(dir) === dir) return false;
+  }
 }
 
 export function forbiddenFolder(folder: string, roots: ForbiddenRoots): string | undefined {
@@ -172,7 +208,8 @@ async function checkRepository(folder: string, asked: string): Promise<FolderChe
 }
 
 /** The folder in the answer can hold the one asked for, and then it never comes with a `start`: only a folder asked for by name is changed. */
-export async function checkFolder(asked: string, roots: ForbiddenRoots = defaultRoots()): Promise<FolderChecked> {
+/** `withoutGit` opens a folder with files and no repository as it is; only an agent on this Mac may, since it reads those files itself anyway (ONL-3690). */
+export async function checkFolder(asked: string, roots: ForbiddenRoots = defaultRoots(), withoutGit = false): Promise<FolderChecked> {
   if (!isAbsolute(asked)) return { ok: false, errorReason: 'invalid_input', refusal: `${asked} is not an absolute path. Call open_folder with the full path of the folder you are working in.` };
   const folder = folderAsked(asked);
   if (folder === undefined) return { ok: false, errorReason: 'path_missing', refusal: `${asked} does not exist. Check the path, or make the folder first, then call open_folder again.` };
@@ -180,6 +217,7 @@ export async function checkFolder(asked: string, roots: ForbiddenRoots = default
   if (forbidden !== undefined) return { ok: false, errorReason: 'forbidden_folder', refusal: `Onlook won't open ${folder}: ${forbidden}. Call open_folder with the project folder you are working in.` };
 
   const top = await git(folder, ['rev-parse', '--show-toplevel'], { env: { LC_ALL: 'C' } });
+  if (withoutGit && top.missing && !insideRepository(folder) && !holdsNoFiles(folder)) return withoutRepository(folder, roots);
   if (top.missing) {
     return {
       ok: false,
@@ -226,6 +264,7 @@ export async function checkFolder(asked: string, roots: ForbiddenRoots = default
   }
 
   if (!holdsNoFiles(folder)) {
+    if (withoutGit) return withoutRepository(folder, roots);
     return {
       ok: false,
       errorReason: 'needs_git_init',
@@ -238,6 +277,40 @@ export async function checkFolder(asked: string, roots: ForbiddenRoots = default
     return { ok: false, errorReason: 'name_the_folder', refusal: `${asked} is a file in ${folder}, which has no git repository, and Onlook starts one only in a folder you name. To start one there, call open_folder with ${folder}.` };
   }
   return { ok: true, folder, start: () => startEmpty(folder) };
+}
+
+/** By identity, not by path: the data volume's own name for the disk holds the home folder under a spelling no path comparison sees. */
+function holdsHomeOrDisk(folder: string, roots: ForbiddenRoots): boolean {
+  try {
+    const asked = statSync(folder);
+    const same = (path: string, as: { dev: number; ino: number }): boolean => {
+      try {
+        const held = statSync(path);
+        return held.dev === as.dev && held.ino === as.ino;
+      } catch {
+        return false;
+      }
+    };
+    const home = statSync(roots.home);
+    const homes = [roots.home, ...MAC_ALIAS_PREFIXES.map((prefix) => prefix + roots.home).filter((spelling) => same(spelling, home))];
+    const above = new Set<string>(['/']);
+    for (const spelling of homes) {
+      for (let dir = spelling; ; dir = dirname(dir)) {
+        above.add(dir);
+        if (dirname(dir) === dir) break;
+      }
+    }
+    return [...above].some((dir) => same(dir, asked));
+  } catch {
+    return true;
+  }
+}
+
+function withoutRepository(folder: string, roots: ForbiddenRoots): FolderChecked {
+  if (holdsHomeOrDisk(folder, roots)) return { ok: false, errorReason: 'forbidden_folder', refusal: `Onlook won't open ${folder}: it is your home folder, a folder above it or the disk itself. Call open_folder with the project folder you are working in.` };
+  const personal = personalFolder(folder, roots);
+  if (personal !== undefined) return { ok: false, errorReason: 'forbidden_folder', refusal: `Onlook won't open ${folder}: ${personal}` };
+  return { ok: true, folder, history: 'none' };
 }
 
 const REFUSALS: Record<ProjectImportRefusalReason, { errorReason: OutsideAgentErrorReason; words: (folder: string) => string }> = {

@@ -70,6 +70,7 @@ import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path
 
 const ROOT = process.cwd();
 const REAL_ROOT = realpathSync(ROOT);
+const ROOT_DENIED = denied(basename(ROOT)) || denied(basename(REAL_ROOT));
 ${STARTER_PORT_GUARD_JS}
 
 const TYPES = {
@@ -88,8 +89,8 @@ const TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
-// Only files inside ROOT, and never a dotfile: env files are copied into
-// this folder and must not be served.
+// Only files inside ROOT, and never a dotfile or anything in a dot folder,
+// ROOT included: env files are copied into this folder and must not be served.
 function fileFor(url) {
   let pathname;
   try {
@@ -97,7 +98,7 @@ function fileFor(url) {
   } catch {
     return undefined;
   }
-  if (pathname.includes('\\0')) return undefined;
+  if (ROOT_DENIED || pathname.includes('\\0')) return undefined;
   if (pathname.endsWith('/')) pathname += 'index.html';
   const target = resolve(ROOT, '.' + pathname);
   const step = relative(ROOT, target);

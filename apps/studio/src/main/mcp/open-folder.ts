@@ -13,9 +13,9 @@ export interface OpenFolderPorts {
   tabCapText(): string;
   inPlaceList(): 'ok' | 'unreadable' | 'newer';
   checkFolder(asked: string): Promise<FolderChecked>;
-  register(folder: string): Promise<{ ok: true; workspacePath: string } | { ok: false; reason: ProjectImportRefusalReason }>;
+  register(folder: string, history?: 'none'): Promise<{ ok: true; workspacePath: string } | { ok: false; reason: ProjectImportRefusalReason }>;
   ensureOpen(cwd: string): Promise<{ ok: true } | ({ ok: false } & WhyNot)>;
-  project(cwd: string): Pick<WorkspaceCreated, 'placement' | 'branchName'> | undefined;
+  project(cwd: string): Pick<WorkspaceCreated, 'placement' | 'branchName' | 'history'> | undefined;
   /** Null once the Project's tab is in front; otherwise the sentence saying why it is not. */
   reveal(cwd: string): string | null;
   hidePanels(cwd: string): Promise<boolean>;
@@ -33,15 +33,19 @@ const LIST_REFUSALS = {
   newer: "Onlook changed nothing: its list of folders shown in place was saved by a newer version of Onlook, which this one can't add to. Tell the person to update Onlook.",
 } as const;
 
+const NO_REPOSITORY =
+  'The folder has no git repository, and Onlook started none: your edits land in its files with no history to undo them from. ' +
+  "Onlook's publishing and pull requests need a repository; start one only if the person asks.";
+
 type CheckedFolder = Extract<FolderChecked, { ok: true }>;
 type Target = { kind: 'project'; cwd: string } | { kind: 'folder'; checked: CheckedFolder } | { kind: 'refused'; refusal: string; errorReason: OutsideAgentErrorReason };
 
-/** A worktree or repository inside a Project is one of its own; anything else there, such as a subfolder or a submodule, opens that Project. */
+/** A worktree or repository inside a Project is one of its own; anything else there, such as a subfolder, a submodule or a folder with no repository, opens that Project. */
 async function targetOf(asked: string, ports: OpenFolderPorts): Promise<Target> {
   const holder = ports.resolveProject(asked);
   if (holder !== undefined && canonicalPath(asked) === canonicalPath(holder)) return { kind: 'project', cwd: holder };
   const checked = await ports.checkFolder(asked);
-  if (holder !== undefined && (!checked.ok || checked.start !== undefined || checked.folder === canonicalPath(holder))) return { kind: 'project', cwd: holder };
+  if (holder !== undefined && (!checked.ok || checked.start !== undefined || checked.history === 'none' || checked.folder === canonicalPath(holder))) return { kind: 'project', cwd: holder };
   if (!checked.ok) return { kind: 'refused', refusal: checked.refusal, errorReason: checked.errorReason };
   return ports.project(checked.folder) === undefined ? { kind: 'folder', checked } : { kind: 'project', cwd: checked.folder };
 }
@@ -60,10 +64,10 @@ export async function openFolder(named: string, ports: OpenFolderPorts, options:
   const lines: string[] = [];
   let cwd: string;
   if (target.kind === 'folder') {
-    const { folder, start } = target.checked;
+    const { folder, start, history } = target.checked;
     const started = await start?.();
     if (started?.ok === false) return refuse(started.errorReason, started.refusal);
-    const registered = await ports.register(folder);
+    const registered = await ports.register(folder, history);
     if (!registered.ok) {
       const { refusal, errorReason } = importRefusal(registered.reason, folder);
       return refuse(errorReason, [...(started === undefined ? [] : [started.change]), refusal].join(' '));
@@ -72,6 +76,7 @@ export async function openFolder(named: string, ports: OpenFolderPorts, options:
     lines.push(`Onlook now shows ${cwd} as a Project, in place: no copy, no new branch.`);
     if (canonicalPath(asked) !== folder) lines.push(`${asked} is inside ${cwd}, so Onlook opened ${cwd}. Use ${cwd} as the project argument.`);
     lines.push(started === undefined ? 'Onlook changed nothing in the folder.' : `What Onlook changed in the folder: ${started.change}`);
+    if (history === 'none') lines.push(NO_REPOSITORY);
   } else {
     cwd = target.cwd;
     lines.push(
@@ -84,7 +89,7 @@ export async function openFolder(named: string, ports: OpenFolderPorts, options:
   if (!open.ok) return refuse(open.errorReason, [...lines, open.reason].join('\n'));
   const record = ports.project(cwd);
   if (record === undefined) return refuse('unknown_project', [...lines, 'Onlook has no Project at that path.'].join('\n'));
-  if (isInPlaceWorkspace(record) && record.branchName === '') {
+  if (isInPlaceWorkspace(record) && record.branchName === '' && record.history !== 'none') {
     const state = target.kind === 'folder' ? 'is not on a branch. A' : "was not on a branch when Onlook first opened it. If it still isn't, a";
     lines.push(`${cwd} ${state} commit made there belongs to no branch and can be lost if the folder is removed, so make a branch there before you commit work to keep.`);
   }

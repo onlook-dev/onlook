@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { isInPlaceWorkspace } from '@studio/events';
-import { rm } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { rm, rmdir } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { releaseAgentWorkspace } from '../agent-host/index.js';
 import { closeCanvas } from '../canvas/index.js';
 import { flushAllDomains } from '../state/store.js';
@@ -18,10 +18,12 @@ import { canForgetProjectState, forgetProjectState } from './project-state.js';
 import { forgetCreation } from '../github-import/telemetry.js';
 import {
   forgetProject,
+  isCopyWithoutHistory,
   projectsOfRepo,
   registeredProject,
   registeredProjectKey,
   workspaceHeldOrigin,
+  workspacePathFor,
 } from './store.js';
 
 const logger = log('workspace');
@@ -125,6 +127,9 @@ export async function teardownProject(
         if (!removed.ok) await pruneOnlyOurs(root, worktree, deps.git ?? git);
       }
       await erase(worktree);
+      if (isCopyWithoutHistory(record) && worktree === workspacePathFor(record.repoIdentity, record.workspaceName, record.sourceRepoRoot)) {
+        await rmdir(dirname(worktree)).catch(() => undefined);
+      }
     }
     // Disk and registry both: a sibling mid-creation is not registered yet, and a sibling whose
     // folder is already gone leaves the bucket looking empty. `forgetProject` has not run, so this counts itself.
