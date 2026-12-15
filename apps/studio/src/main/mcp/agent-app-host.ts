@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -8,10 +8,11 @@ import { spawn as spawnPty, type IPty } from 'node-pty';
 import { AGENT_APP_IDS, IPC_EMIT, IPC_INVOKE, isAgentAppId, type AgentAppId, type AgentAppSignInEndCause, type AgentSignIn } from '@studio/events';
 import { claudeConfigLocation } from '../claude/config-dir.js';
 import { scrubStudioSession } from '../claude/env.js';
-import { envWithout } from '../env/child.js';
+import { envWithout, signalGroup } from '../env/child.js';
 import { devSwitches } from '../env/dev-switches.js';
 import { pathExecutable } from '../env/executable.js';
 import { userEnv, type Env } from '../env/shell-env.js';
+import { windowsLaunch } from '../env/windows.js';
 import { flagOn, whenFlagOn } from '../flags/index.js';
 import { handle } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
@@ -113,9 +114,75 @@ export interface SignInChild {
   once(event: 'exit' | 'close', listener: (code: number | null) => void): unknown;
 }
 
+/** Through cmd.exe, killing the child would leave the CLI running, so the whole tree is ended. */
+function startAgentCli(path: string, args: readonly string[], options: { cwd: string; env: Env }): ChildProcessWithoutNullStreams {
+  const launch = windowsLaunch(path, [...args], options.env);
+  const child = spawn(launch.bin, launch.args, {
+    cwd: options.cwd,
+    env: options.env,
+    stdio: ['pipe', 'pipe', 'pipe'],
+    windowsHide: true,
+    ...(launch.windowsVerbatimArguments === undefined ? {} : { windowsVerbatimArguments: launch.windowsVerbatimArguments }),
+  });
+  if (!launch.isThroughCmd) return child;
+  const own = { pid: child.pid, kill: child.kill.bind(child) };
+  child.kill = (signal?: NodeJS.Signals | number): boolean => {
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    signalGroup(own, typeof signal === 'string' ? signal : 'SIGTERM', 'signal-child');
+    return true;
+  };
+  return child;
+}
+
 /** A sign-in that waits on the browser, with its input held open so it never reads an end of input. */
 export function spawnSignIn(path: string, args: readonly string[], options: { cwd: string; env: Env }): SignInChild {
-  return spawn(path, [...args], { cwd: options.cwd, env: options.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  return startAgentCli(path, args, options);
+}
+
+export interface AgentCliRun {
+  code: number;
+  out: string;
+  /** Why the CLI never started, when it didn't. */
+  error?: string;
+}
+
+/** A CLI that cannot start answers 127, as a shell would, instead of throwing. */
+export function runAgentCli(path: string, args: readonly string[], options: { cwd: string; env: Env; timeoutMs: number }): Promise<AgentCliRun> {
+  return new Promise((resolve) => {
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = startAgentCli(path, args, options);
+    } catch (error) {
+      resolve({ code: 127, out: '', error: startError(error) });
+      return;
+    }
+    let out = '';
+    let isTimedOut = false;
+    let isDone = false;
+    const finish = (result: AgentCliRun): void => {
+      if (isDone) return;
+      isDone = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      isTimedOut = true;
+      child.kill();
+    }, options.timeoutMs);
+    child.stdin.on('error', () => {});
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      out += chunk;
+    });
+    child.stderr.resume();
+    child.once('error', (error) => finish({ code: 127, out, error: startError(error) }));
+    child.once('close', (code) => finish({ code: isTimedOut || code === null ? 1 : code, out }));
+  });
+}
+
+function startError(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException).code;
+  return typeof code === 'string' ? code : 'unknown';
 }
 
 /** node-pty throws an error on its socket that nobody listens for, and a write can fail once the CLI has gone: neither may reach main uncaught. */
@@ -335,12 +402,9 @@ async function agentAppHost(): Promise<AgentAppHost> {
     if (path === undefined) return Promise.resolve({ code: 127, out: '' });
     const argv = cliArgs(bin, args, isScratch);
     if (argv === undefined) return Promise.resolve({ code: 0, out: '' });
-    return new Promise((resolve) => {
-      execFile(path, argv, { cwd: places.home, env: childEnv(env, places), timeout: CLI_TIMEOUT_MS }, (error, stdout) => {
-        const code = error === null ? 0 : typeof error.code === 'number' ? error.code : 1;
-        if (code !== 0) logger.warn('agent app cli failed', { bin, command: args.slice(0, 2).join(' '), code });
-        resolve({ code, out: String(stdout) });
-      });
+    return runAgentCli(path, argv, { cwd: places.home, env: childEnv(env, places), timeoutMs: CLI_TIMEOUT_MS }).then(({ code, out, error }) => {
+      if (code !== 0) logger.warn('agent app cli failed', { bin, command: args.slice(0, 2).join(' '), code, ...(error === undefined ? {} : { error }) });
+      return { code, out };
     });
   };
   return {
@@ -368,7 +432,7 @@ async function agentAppHost(): Promise<AgentAppHost> {
       try {
         child = answers ? spawnTerminalSignIn(path, cli, options) : spawnSignIn(path, cli, options);
       } catch (error) {
-        logger.warn('agent app sign-in did not start', { app: id, error: error instanceof Error ? error.message : 'unknown' });
+        logger.warn('agent app sign-in did not start', { app: id, error: error instanceof Error ? error.message : 'unknown', code: startError(error) });
         return { exited: Promise.resolve(127) };
       }
       const watch = answers && server !== undefined ? answerPrinted(id, server, child) : undefined;
