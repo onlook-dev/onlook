@@ -1,4 +1,4 @@
-import { type ClaudeSetupDetail, type ClaudeSetupStatus, claudeDetailNeedsSignIn, type CodexSetupStatus, type HarnessId } from '@studio/events';
+import { type ClaudeSetupDetail, type ClaudeSetupStatus, claudeDetailNeedsSignIn, type CodexSetupStatus, type HarnessId, type LaunchCheckQueue, NO_LAUNCH_CHECK_QUEUED } from '@studio/events';
 
 export type Readiness = 'ready' | 'not-installed' | 'not-signed-in' | 'sign-in-incomplete' | 'needs-attention' | 'checking';
 
@@ -68,8 +68,23 @@ export function readinessByHarness(
   claude: ClaudeSetupStatus,
   codex: CodexSetupStatus,
   claudeDetail?: ClaudeSetupDetail,
+  queued: LaunchCheckQueue = NO_LAUNCH_CHECK_QUEUED,
 ): Record<HarnessId, Readiness> {
-  return { claude: claudeReadiness(claude, claudeDetail), codex: codexReadiness(codex) };
+  // `idle` before the launch check reaches an agent is nothing looked at yet, not a verdict (ONL-3676).
+  return {
+    claude: claude === 'idle' && queued.claude ? 'checking' : claudeReadiness(claude, claudeDetail),
+    codex: codex === 'idle' && queued.codex ? 'checking' : codexReadiness(codex),
+  };
+}
+
+export interface AgentSetupFacts {
+  claude: { status: ClaudeSetupStatus; detail?: ClaudeSetupDetail };
+  codex: { status: CodexSetupStatus };
+  launchQueue: LaunchCheckQueue;
+}
+
+export function settingsReadiness({ claude, codex, launchQueue }: AgentSetupFacts): Record<HarnessId, Readiness> {
+  return readinessByHarness(claude.status, codex.status, claude.detail, launchQueue);
 }
 
 export function offersSetUp(readiness: Readiness): boolean {

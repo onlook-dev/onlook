@@ -10,9 +10,9 @@ import { registerProjectSetup } from './project-setup/index.js';
 import { disposeProjectSetup, beginProjectSetupQuit } from './project-setup/service.js';
 import { join } from 'node:path';
 import { app, autoUpdater, BrowserWindow, crashReporter, dialog, protocol, screen, session } from 'electron';
-import { off, on } from './ipc/bridge.js';
+import { handle, off, on } from './ipc/bridge.js';
 import { electronApp, is, optimizer } from '@electron-toolkit/utils';
-import { IPC_EMIT, IPC_SEND } from '@studio/events';
+import { IPC_EMIT, IPC_INVOKE, IPC_SEND, NO_LAUNCH_CHECK_QUEUED } from '@studio/events';
 import { disposeAgentHost, noteClaudeSetupChanged, noteCodexSetupChanged, registerAgentHost } from './agent-host/index.js';
 import { flushTranscripts, shutdownTranscripts, transcriptPersistenceStatus } from './agent-host/transcript.js';
 import { COMMIT_SHA } from './build-info.js';
@@ -516,7 +516,8 @@ void app.whenReady().then(() => {
     probe: () => agentHost.probe(),
     checkClaude: () => checkClaudeSetup({ fresh: true, cause: 'boot' }),
     checkCodex: () => checkCodexSetup(),
-  });
+  }, { onQueued: (queue) => broadcastToRenderers(IPC_EMIT.launchChecksState, queue) });
+  handle(IPC_INVOKE.launchChecksStatus, () => launchAgentChecks?.queued() ?? NO_LAUNCH_CHECK_QUEUED);
   noteLaunchChecks = (): void => {
     void launchAgentChecks?.note();
   };
