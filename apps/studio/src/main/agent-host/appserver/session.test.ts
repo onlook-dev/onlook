@@ -1948,6 +1948,45 @@ describe('the live-turn fact the codex session publishes (ONL-2294)', () => {
     expect(session.isTurnLive).toBe(false);
   });
 
+  it('keeps the main turn live when other threads complete first', async () => {
+    const { wire, session, emitted, states } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+
+    for (const threadId of ['worker-a', 'worker-b']) {
+      wire.frame({ method: 'turn/completed', params: { threadId, turn: { id: `turn-${threadId}`, status: 'completed' } } });
+      expect(session.isTurnLive).toBe(true);
+      expect(session.isStreaming).toBe(true);
+      expect(states.at(-1)?.isTurnLive).toBe(true);
+      expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+    }
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
+  });
+
+  it('interrupts the main turn even after another thread starts', async () => {
+    const { wire, session, emitted } = await openedSession();
+    expect(session.prompt('first')).toBe(true);
+    await until(() => startsSent(wire) === 1);
+    wire.frame({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1' } } });
+    wire.frame({ method: 'turn/started', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a' } } });
+    expect(ofType(emitted, 'turn.started')).toHaveLength(1);
+
+    await session.interrupt();
+    expect(wire.sent.find((frame) => frame.method === 'turn/interrupt')?.params).toEqual({ threadId: 'thread-1', turnId: 'turn-1' });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-a', turn: { id: 'turn-worker-a', status: 'interrupted' } } });
+    expect(session.isTurnLive).toBe(true);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(0);
+
+    wire.frame({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'interrupted' } } });
+    wire.frame({ method: 'turn/completed', params: { threadId: 'worker-b', turn: { id: 'turn-worker-b', status: 'completed' } } });
+    expect(session.isTurnLive).toBe(false);
+    expect(ofType(emitted, 'turn.ended')).toHaveLength(1);
+  });
+
   it('rises on the accept, before codex has named the turn, and falls at turn/completed', async () => {
     const { wire, session, states } = await openedSession();
     expect(session.isTurnLive).toBe(false);
