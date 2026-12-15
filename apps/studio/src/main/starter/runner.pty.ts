@@ -179,6 +179,19 @@ describe('starter runner against a real child', () => {
     assert.equal(runner.portFor(dir), undefined);
   });
 
+  it('serves nothing from a root that is itself a dot folder (ONL-3690)', async () => {
+    const dir = scaffoldDir('.ssh');
+    const secret = 'STARTER-KEY-VALUE';
+    writeFileSync(join(dir, 'id_ed25519'), secret);
+    writeFileSync(join(dir, 'index.html'), secret);
+    const runner = runnerWith(nodeFork(), freePort);
+    const port = await runner.spawn(dir);
+
+    for (const path of ['/id_ed25519', '/index.html']) assert.equal((await get(port, path)).status, 404, `${path} was served`);
+    for (const path of ['/id_ed25519', '/', '/index.html']) assert.doesNotMatch((await get(port, path)).body, new RegExp(secret), `${path} leaked the file`);
+    await runner.stop(dir);
+  });
+
   it('never serves a path outside the root or a dotfile', async () => {
     const dir = scaffoldDir('contained');
     const secret = 'STARTER-SECRET-VALUE';
