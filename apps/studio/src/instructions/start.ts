@@ -1,5 +1,5 @@
 import type { HarnessId } from '@studio/events';
-import { askMethod } from './harness.js';
+import { repairApprovalInstruction } from './harness.js';
 
 const SAY_FIRST =
   'Before your first tool call, tell me in one short line what you are about to do: look through ' +
@@ -21,7 +21,6 @@ const REPAIR_PROPOSED =
   'once I agree, save with the current expectedRevision and run again.';
 
 function generic(pendingFrame: boolean, harness: HarnessId | undefined, repair: boolean): string {
-  const tool = askMethod(harness).tool;
   return [
     SAY_FIRST,
     repair ? 'First call get_project_setup. Diagnose the saved setup using its retained failure before running any commands again.' :
@@ -30,7 +29,7 @@ function generic(pendingFrame: boolean, harness: HarnessId | undefined, repair: 
       'save_project_setup with repeatable preparation and foreground server commands, then ' +
       'run_project_setup.',
     REPAIR_PROPOSED,
-    ...(tool === undefined ? [] : [`Use the \`${tool}\` tool for that question and wait for my answer. Do not ask only in chat text.`]),
+    ...repairApprovalInstruction(harness),
     'A user Stop cancels this request and is not a failure to repair. Do not launch a ' +
       'session-owned background server. Get this project running so I can design against it on ' +
       'the canvas, live in a browser frame. Onlook measures readiness and places the app when ' +
