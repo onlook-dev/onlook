@@ -77,10 +77,10 @@ function project(at = join(makeDirWithFiles({ name: 'same-name' }), 'shop'), las
 let counted: OutsideAgentCallEnd | undefined;
 let sentKeys: string[] = [];
 
-async function call(name: string, args: Record<string, unknown>, via: 'local' | 'cloud' = 'local'): Promise<{ isError: boolean; text: string }> {
+async function call(name: string, args: Record<string, unknown>, via: 'local' | 'cloud' = 'local', kind: 'codex' | 'claude-desktop' = 'codex'): Promise<{ isError: boolean; text: string }> {
   counted = undefined;
   const server = new McpServer({ name: 'onlook', version: '0' });
-  registerTools(server, 'codex', { called: (_tool, ended) => { counted = ended; } }, 'codex', 'codex.test', via);
+  registerTools(server, kind, { called: (_tool, ended) => { counted = ended; } }, kind === 'codex' ? 'codex' : 'claude', `${kind}.test`, via);
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
   await server.connect(serverSide);
   const client = new Client({ name: 'test', version: '0' });
@@ -107,9 +107,41 @@ it.each(['open_folder', 'open_project'])('%s reaches the folder it names while i
   for (const folder of [a, b]) expect(await call('list_pages', { project: folder })).toMatchObject({ isError: false });
 });
 
+it("a relayed agent and Claude Desktop's chat are asked to start a repository in a folder with no git, and an agent on this Mac opens it (ONL-3690)", async () => {
+  const loose = canonicalPath(makeDirWithFiles({ name: 'no-git-relayed', files: { 'index.html': '<h1>hi</h1>' } }));
+
+  for (const [via, kind] of [['cloud', 'codex'], ['local', 'claude-desktop']] as const) {
+    const refused = await call('open_folder', { folder: loose }, via, kind);
+
+    expect({ via, kind, refused }).toMatchObject({ via, kind, refused: { isError: true, text: expect.stringContaining('git init') } });
+    expect(counted).toStrictEqual({ outcome: 'error', error_reason: 'needs_git_init' });
+    expect(workspaceStore.knownProject(loose)).toBeUndefined();
+  }
+  expect(await call('open_folder', { folder: loose }, 'local')).toMatchObject({ isError: false });
+  expect(workspaceStore.knownProject(loose)).toMatchObject({ history: 'none' });
+});
+
+it('open_folder shows a folder with no repository in place, starts none in it, and the canvas tools reach it (ONL-3690)', async () => {
+  const loose = canonicalPath(makeDirWithFiles({ name: 'no-git', files: { 'package.json': '{}', 'index.html': '<h1>hi</h1>' } }));
+  const { git } = await import('../workspace/git.js');
+
+  const opened = await call('open_folder', { folder: loose });
+
+  expect(opened).toMatchObject({ isError: false });
+  expect(opened.text).toContain('has no git repository');
+  expect(workspaceStore.knownProject(loose)).toMatchObject({ placement: 'in-place', history: 'none', branchName: '' });
+  expect(workspaceStore.projectHasNoHistory(loose)).toBe(true);
+  expect((await git(loose, ['status'])).missing).toBe(true);
+  expect(existsSync(join(loose, '.git'))).toBe(false);
+  expect(await call('list_pages', { project: loose })).toMatchObject({ isError: false });
+  mkdirSync(join(loose, 'src'));
+  const inner = await call('open_folder', { folder: join(loose, 'src') });
+  expect(inner.text).toContain(`is inside the Project at ${loose}`);
+});
+
 it('open_folder counts why it refused, apart from a throw, and the agent is sent only the reply (ONL-3612)', async () => {
   const loose = makeDirWithFiles({ name: 'loose', files: { 'notes.txt': 'x' } });
-  const refusals = [[loose, 'needs_git_init'], [join(loose, 'gone'), 'path_missing'], ['loose', 'invalid_input'], ['/', 'forbidden_folder']] as const;
+  const refusals = [[join(loose, 'gone'), 'path_missing'], ['loose', 'invalid_input'], ['/', 'forbidden_folder']] as const;
   for (const [folder, error_reason] of refusals) {
     expect(await call('open_folder', { folder })).toMatchObject({ isError: true });
     expect(counted).toStrictEqual({ outcome: 'error', error_reason });

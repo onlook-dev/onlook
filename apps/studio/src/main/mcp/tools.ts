@@ -45,7 +45,7 @@ import { starterHost } from '../starter/index.js';
 import { tabHost } from '../tabs/host.js';
 import type { OutsideAgentCallEnd, OutsideAgentErrorReason } from '../telemetry/events.js';
 import { createBlankInNewTab } from '../workspace/create-blank.js';
-import { importWorktreeAt } from '../workspace/import.js';
+import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, refusal, text, type Answer, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
 import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
@@ -458,9 +458,9 @@ async function openFolderTool(asked: string, hide: boolean, via: Via, kind: Clie
     isAtProjectLimit: () => tabHost()?.isAtProjectLimit() ?? false,
     tabCapText,
     inPlaceList: inPlaceProjectsState,
-    checkFolder: (folder) => checkFolder(folder),
-    register: async (folder) => {
-      const imported = await importWorktreeAt(folder, 'outside-agent', undefined, { placement: 'in-place' });
+    checkFolder: (folder) => checkFolder(folder, undefined, opensWithoutGit(kind, via)),
+    register: async (folder, history) => {
+      const imported = history === 'none' ? importFolderWithoutGit(folder, 'outside-agent') : await importWorktreeAt(folder, 'outside-agent', undefined, { placement: 'in-place' });
       return imported.ok ? { ok: true, workspacePath: imported.workspace.workspacePath } : imported;
     },
     ensureOpen,
@@ -521,11 +521,14 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     {
       description:
         `Show a folder on ${macFor('local')} in Onlook, usually the folder you are working in, and open it in a tab. It returns the Project path the canvas tools take. ` +
-        'Onlook shows the folder itself: no copy and no new branch. It needs a git repository with a commit, so a repository with no commit gets one empty commit, ' +
-        'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ' +
+        (opensWithoutGit(kind, via)
+          ? 'Onlook shows the folder itself: no copy and no new branch. A repository with no commit gets one empty commit, ' +
+            'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files and no repository opens as it is, without one, so in a new folder call open_folder before writing anything to have Onlook start one. '
+          : 'Onlook shows the folder itself: no copy and no new branch. It needs a git repository with a commit, so a repository with no commit gets one empty commit, ' +
+            'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ') +
         'A folder with neither package.json nor server.mjs is served by Onlook, so its index.html shows in a Frame at once. ' +
         'A folder already shown just opens.',
-      inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
+      inputSchema: { folder: z.string().min(1).describe(opensWithoutGit(kind, via) ? 'An absolute path to the folder: the top of a git repository or worktree, or any other folder you are working in.' : 'An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
     },
     counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true, via, kind, offersRunTools(kind, via))) as never,
@@ -623,6 +626,9 @@ const PROJECT_FILE_TOOLS_NOTE =
   "Onlook's file tools reach the files of any Project Onlook holds, except its git repository. Use your own file tools when they reach the Project's folder, and Onlook's when they don't.";
 
 const reachesEveryProject = (via: Via | undefined): boolean => via === 'local';
+
+/** An agent whose own tools read this Mac's files; Claude Desktop's chat runs its shell in a VM that can't. */
+const opensWithoutGit = (kind: ClientKind, via: Via | undefined): boolean => via === 'local' && kind !== 'claude-desktop';
 
 function fileToolsNote(via: Via | undefined): string {
   return reachesEveryProject(via) ? PROJECT_FILE_TOOLS_NOTE : PAGE_FILE_TOOLS_NOTE;

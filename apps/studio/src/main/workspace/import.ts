@@ -1,7 +1,11 @@
+import { basename } from 'node:path';
 import type { ProjectImportRefusalReason, ProjectImportTelemetryEntryPoint, WorkspaceCreated } from '@studio/events';
 import { capture } from '../telemetry/index.js';
 import { recoverWorktreeAt, type RecoveryOptions } from './discover.js';
 import { readQuarantinedProjects } from './quarantine.js';
+import { isCreationRunningFor } from './creation-probe.js';
+import { repoIdentityFromRemoteUrl } from './naming.js';
+import { isRemovingProject } from './remove-project.js';
 import { nameUnnamedWorkspace, registeredProject, rememberProject, workspaceRoot } from './store.js';
 import { recordProjectImported, type Capture } from './telemetry.js';
 import { broadcastWorkspacesChanged } from './workspaces-changed.js';
@@ -68,5 +72,37 @@ async function importWorktreeInRuntime(
   if (groupName !== undefined) nameUnnamedWorkspace(workspace.repoIdentity, groupName);
   deps.changed();
   recordProjectImported(entryPoint, { ok: true, record: workspace, completedBy }, deps.capture);
+  return { ok: true, workspace };
+}
+
+/** A folder with files and no repository, shown in place as it is: the record a git ladder would fill comes from the folder alone (ONL-3690). */
+export function importFolderWithoutGit(
+  folder: string,
+  entryPoint: ProjectImportTelemetryEntryPoint,
+  deps: ProjectImportDeps = defaultDeps,
+): ProjectImportResult {
+  const refused = (reason: ProjectImportRefusalReason): ProjectImportResult => {
+    recordProjectImported(entryPoint, { ok: false, refusal: reason }, deps.capture);
+    return { ok: false, reason };
+  };
+  if (registeredProject(folder) !== undefined) return refused('already-a-project');
+  if (isCreationRunningFor(folder) || isRemovingProject(folder)) return refused('busy');
+  const name = basename(folder);
+  const workspace: WorkspaceCreated = {
+    workspacePath: folder,
+    workspaceName: name,
+    branchName: '',
+    baseBranch: '',
+    sourceRepoName: name,
+    sourcePath: folder,
+    sourceRepoRoot: folder,
+    repoIdentity: repoIdentityFromRemoteUrl(folder),
+    placement: 'in-place',
+    history: 'none',
+    copiedEnvFiles: [],
+  };
+  if (!rememberProject(workspace, 'insert')) return refused('already-a-project');
+  deps.changed();
+  recordProjectImported(entryPoint, { ok: true, record: workspace, completedBy: 'git' }, deps.capture);
   return { ok: true, workspace };
 }

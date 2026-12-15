@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, afterEach, describe, expect, it } from 'bun:test';
-import { cleanupTempFixtures, gitOutput, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
+import { cleanupTempFixtures, gitOutput, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
 import type { CanvasDoc } from '@studio/events';
 import { resetUserEnvForTests } from '../env/shell-env.js';
 import { readCanvasCamera, resetCanvasCameraCache, writeCanvasCamera } from '../canvas/camera.js';
@@ -16,6 +16,10 @@ import { resetServerBookCache } from '../server/book.js';
 import { stateRoot } from '../state/root.js';
 import { blankWithoutHistory, claimBlankBucket, clearBlankMarker } from './blank.js';
 import { completeDuplicateRegistration, fabricateDuplicate, planDuplicate, rollbackDuplicate } from './duplicate.js';
+import { importFolderWithoutGit } from './import.js';
+import type { RemoveConfirm } from './remove-confirm.js';
+import { removeProjectByUser } from './remove-project.js';
+import { teardownProject } from './remove.js';
 import { knownProject, projectHasNoHistory, rememberProject, resetWorkspaceCache, workspaceHeldOrigin } from './store.js';
 
 const originalPath = process.env['PATH'];
@@ -88,6 +92,58 @@ function addImage(doc: CanvasDoc, id: string, imageId: string): void {
 }
 
 describe('folder-backed Project duplication', () => {
+  it('copies a folder shown in place through git once the person has started a repository there (ONL-3690)', async () => {
+    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: 'no-git-later-git' });
+    process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'no-git-later-git-state' });
+    resetWorkspaceCache();
+    resetCanvasRegistryCache();
+    const folder = makeDirWithFiles({ name: 'no-git-later-git', files: { 'index.html': '<h1>mine</h1>' } });
+    const imported = importFolderWithoutGit(folder, 'outside-agent', { capture: () => undefined, changed: () => undefined });
+    if (!imported.ok) throw new Error(imported.reason);
+    fixtureGit(folder, ['init', '--quiet', '-b', 'main']);
+    fixtureGit(folder, ['add', '.']);
+    fixtureGit(folder, ['commit', '--quiet', '-m', 'Start']);
+    const doc = emptyCanvasDoc(randomUUID());
+    await createFsDocumentStore().persist(doc);
+    rebindCanvasDoc(folder, doc.docId);
+
+    const copy = await duplicate(folder);
+
+    expect(copy.history).toBeUndefined();
+    expect(existsSync(join(copy.workspacePath, '.git'))).toBe(true);
+    expect(readFileSync(join(copy.workspacePath, 'index.html'), 'utf8')).toBe('<h1>mine</h1>');
+  });
+
+  it('copies the files of a folder shown in place with no repository, and leaves the folder as it was (ONL-3690)', async () => {
+    process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: 'no-git-in-place-duplicate' });
+    process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'no-git-in-place-duplicate-state' });
+    resetWorkspaceCache();
+    resetCanvasRegistryCache();
+    const folder = makeDirWithFiles({ name: 'no-git-in-place', files: { 'index.html': '<h1>mine</h1>' } });
+    const imported = importFolderWithoutGit(folder, 'outside-agent', { capture: () => undefined, changed: () => undefined });
+    if (!imported.ok) throw new Error(imported.reason);
+    const doc = emptyCanvasDoc(randomUUID());
+    await createFsDocumentStore().persist(doc);
+    rebindCanvasDoc(folder, doc.docId);
+
+    const copy = await duplicate(folder);
+
+    expect(copy).toMatchObject({ history: 'none', origin: 'duplicate' });
+    expect(copy.placement).toBeUndefined();
+    expect(projectHasNoHistory(copy.workspacePath)).toBe(true);
+    expect(readFileSync(join(copy.workspacePath, 'index.html'), 'utf8')).toBe('<h1>mine</h1>');
+    expect(existsSync(join(folder, '.git'))).toBe(false);
+    expect(readdirSync(folder)).toEqual(['index.html']);
+
+    const asked: RemoveConfirm[] = [];
+    await removeProjectByUser(copy.workspacePath, { confirm: async (_record, choice) => { asked.push(choice); return false; }, reportFailure: async () => {}, closeTabs: async () => true, remove: async () => ({ ok: true, lastInGroup: false }), changed: () => {}, hide: () => () => {}, capture: () => {} });
+    expect(asked.map((choice) => choice.variant)).toEqual(['held-sibling']);
+    const removal = { closeServer: async () => {}, stopStarter: async () => {}, releaseSession: async () => {}, closeCanvas: async () => {}, sweep: async () => {} };
+    expect(await teardownProject(copy.workspacePath, removal)).toMatchObject({ ok: true });
+    expect(existsSync(dirname(copy.workspacePath))).toBe(false);
+    expect(readdirSync(folder)).toEqual(['index.html']);
+  });
+
   it('preserves relative symlinks and isolates copies even after the original is removed', async () => {
     const { source, doc } = await sourceProject();
     mkdirSync(join(source.workspacePath, 'assets'));

@@ -113,6 +113,24 @@ describe('open_folder (ONL-3462)', () => {
     expect((await openFolder(FOLDER, ports().ports)).text).not.toContain('belongs to no branch');
   });
 
+  test('a folder with no repository is registered as one, and the reply says it has none, not that it is on no branch (ONL-3690)', async () => {
+    const registered: (string | undefined)[] = [];
+    let isKnown = false;
+    const { ports: loose } = ports({
+      checkFolder: (folder) => Promise.resolve({ ok: true, folder, history: 'none' }),
+      register: (folder, history) => { registered.push(history); isKnown = true; return Promise.resolve({ ok: true, workspacePath: folder }); },
+      project: () => (isKnown ? { placement: 'in-place', branchName: '', history: 'none' } : undefined),
+    });
+
+    const reply = await openFolder(FOLDER, loose);
+
+    expect(registered).toEqual(['none']);
+    expect(reply).toMatchObject({ isError: false });
+    expect(reply.text).toContain('Onlook changed nothing in the folder.');
+    expect(reply.text).toContain('has no git repository');
+    expect(reply.text).not.toContain('belongs to no branch');
+  });
+
   test('a plain site is served only when its own folder is asked for; a part of the repository is not, and the reply says how to show it (ONL-3671)', async () => {
     const top = canonicalPath(makeDirWithFiles({ name: 'open-part' }));
     for (const folder of ['apps/web', 'new-site']) mkdirSync(join(top, folder), { recursive: true });
@@ -163,6 +181,7 @@ describe('open_folder (ONL-3462)', () => {
       ['a plain folder', { ok: true, folder: FOLDER }],
       ['a submodule, or anything else that would be refused alone', { ok: false, errorReason: 'unsupported_repository', refusal: 'no' }],
       ['an empty folder or a repository with no commits', { ok: true, folder: inner, start: () => { throw new Error('started'); } }],
+      ['a folder with no repository (ONL-3690)', { ok: true, folder: inner, history: 'none' }],
     ] as const)('%s opens the checkout, and nothing is started in it (ONL-3671)', async (_what, checked) => {
       const rig = inside({ checkFolder: () => Promise.resolve(checked) });
 
