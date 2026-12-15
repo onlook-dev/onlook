@@ -1,3 +1,4 @@
+import { NO_LAUNCH_CHECK_QUEUED, type HarnessId, type LaunchCheckQueue } from '@studio/events';
 import { hasReachedProduct } from '../onboarding/reached.js';
 
 export interface LaunchCheckSteps {
@@ -11,6 +12,7 @@ export interface LaunchChecks {
   note(): Promise<void>;
   /** The quit. A launch still waiting never starts, and one part-way through stops where it is. */
   stop(): void;
+  queued(): LaunchCheckQueue;
 }
 
 /**
@@ -19,23 +21,42 @@ export interface LaunchChecks {
  */
 export function agentLaunchChecks(
   steps: LaunchCheckSteps,
-  reached: () => boolean = hasReachedProduct,
+  { reached = hasReachedProduct, onQueued = () => undefined }: { reached?: () => boolean; onQueued?: (queue: LaunchCheckQueue) => void } = {},
 ): LaunchChecks {
   let phase: 'waiting' | 'started' | 'stopped' = 'waiting';
+  let queue: LaunchCheckQueue = NO_LAUNCH_CHECK_QUEUED;
+  const setQueue = (next: LaunchCheckQueue): void => {
+    if (next.claude === queue.claude && next.codex === queue.codex) return;
+    queue = next;
+    onQueued(queue);
+  };
+  const release = (harness: HarnessId): void => setQueue({ ...queue, [harness]: false });
   // Probed before the pre-checks: they spawn the same binary, and the probe's grace aborts a cold extract (ONL-2186).
-  const ordered = [() => steps.probe(), () => steps.checkClaude(), () => steps.checkCodex()];
+  const ordered: { run: () => Promise<unknown>; answers?: HarnessId }[] = [
+    { run: () => steps.probe() },
+    { run: () => steps.checkClaude(), answers: 'claude' },
+    { run: () => steps.checkCodex(), answers: 'codex' },
+  ];
   return {
     note: async () => {
       if (phase !== 'waiting' || !reached()) return;
       phase = 'started';
-      for (const step of ordered) {
-        // Asked again per step: a sign-out part-way through must not start the step after it.
-        if (phase !== 'started' || !reached()) return;
-        await step().catch(() => undefined);
+      setQueue({ claude: true, codex: true });
+      try {
+        for (const step of ordered) {
+          // Asked again per step: a sign-out part-way through must not start the step after it.
+          if (phase !== 'started' || !reached()) return;
+          await step.run().catch(() => undefined);
+          if (step.answers !== undefined) release(step.answers);
+        }
+      } finally {
+        setQueue(NO_LAUNCH_CHECK_QUEUED);
       }
     },
     stop: () => {
       phase = 'stopped';
+      setQueue(NO_LAUNCH_CHECK_QUEUED);
     },
+    queued: () => queue,
   };
 }

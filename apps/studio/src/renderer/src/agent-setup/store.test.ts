@@ -1,12 +1,14 @@
-import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, jest } from 'bun:test';
 import {
   CLAUDE_LOGIN_COMMAND,
   type ClaudeSetupState,
   type ClaudeSetupVerdict,
   type ClaudeStatusRequest,
   type CodexSetupState,
+  type LaunchCheckQueue,
 } from '@studio/events';
 import {
+  LAUNCH_QUEUE_ANSWER_MS,
   primeAgentSetup,
   resetAgentSetupForTesting,
   subscribeToAgentSetup,
@@ -29,6 +31,9 @@ function fakeBridge(): {
   answerCodex: (state: CodexSetupState) => Promise<void>;
   answerSubmit: () => Promise<void>;
   answerSignIn: () => Promise<void>;
+  answerLaunch: (queue: LaunchCheckQueue) => Promise<void>;
+  refuseLaunch: () => Promise<void>;
+  emitLaunch: (queue: LaunchCheckQueue) => void;
   claudeRequests: ClaudeStatusRequest[];
   claudeSignInRequests: { entryPoint: string; browserId?: string }[];
   calls: string[];
@@ -46,6 +51,8 @@ function fakeBridge(): {
   const calls: string[] = [];
   const codexSignInEntryPoints: (string | undefined)[] = [];
   const codes: string[] = [];
+  const pendingLaunch: Array<{ resolve: (queue: LaunchCheckQueue) => void; reject: (error: Error) => void }> = [];
+  let launchListener: ((queue: LaunchCheckQueue) => void) | undefined;
 
   const bridge = {
     onClaudeState(listener: (state: ClaudeSetupState) => void): () => void {
@@ -96,6 +103,13 @@ function fakeBridge(): {
       calls.push('codexSignInCancel');
       return Promise.resolve();
     },
+    launchChecksStatus(): Promise<LaunchCheckQueue> {
+      return new Promise((resolve, reject) => pendingLaunch.push({ resolve, reject }));
+    },
+    onLaunchChecksState(listener: (queue: LaunchCheckQueue) => void): () => void {
+      launchListener = listener;
+      return () => {};
+    },
   };
 
   const settle = async (): Promise<void> => {
@@ -129,6 +143,17 @@ function fakeBridge(): {
       pendingSignIn.shift()?.();
       await settle();
     },
+    async answerLaunch(queue): Promise<void> {
+      pendingLaunch.shift()?.resolve(queue);
+      await settle();
+    },
+    async refuseLaunch(): Promise<void> {
+      pendingLaunch.shift()?.reject(new Error('refused'));
+      await settle();
+    },
+    emitLaunch(queue): void {
+      launchListener?.(queue);
+    },
     claudeRequests,
     claudeSignInRequests,
     calls,
@@ -159,6 +184,67 @@ it('sends only the selected browser id to main and preserves the default request
   await bridge.answerSignIn();
   await defaultBrowser;
   expect(bridge.claudeSignInRequests).toEqual([{ entryPoint: 'editor', browserId: 'chrome' }, { entryPoint: 'settings' }]);
+});
+
+describe('the launch check queue (ONL-3676)', () => {
+  it('reads both agents as queued until main answers, then takes main\'s answer', async () => {
+    expect(store().launchQueue).toEqual({ claude: true, codex: true });
+    void primeAgentSetup();
+    await bridge.answerLaunch({ claude: false, codex: true });
+    expect(store().launchQueue).toEqual({ claude: false, codex: true });
+  });
+
+  it('follows main as each agent is released', async () => {
+    subscribeToAgentSetup();
+    void primeAgentSetup();
+    await bridge.answerLaunch({ claude: true, codex: true });
+    bridge.emitLaunch({ claude: false, codex: true });
+    expect(store().launchQueue).toEqual({ claude: false, codex: true });
+  });
+
+  it('falls back to no agent queued when main refuses, so Set up stays offered (ONL-2496)', async () => {
+    void primeAgentSetup();
+    await bridge.refuseLaunch();
+    expect(store().launchQueue).toEqual({ claude: false, codex: false });
+  });
+
+  it('falls back to no agent queued when main never answers', () => {
+    jest.useFakeTimers();
+    try {
+      void primeAgentSetup();
+      jest.advanceTimersByTime(LAUNCH_QUEUE_ANSWER_MS - 1);
+      expect(store().launchQueue).toEqual({ claude: true, codex: true });
+      jest.advanceTimersByTime(1);
+      expect(store().launchQueue).toEqual({ claude: false, codex: false });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('keeps a broadcast heard before the fallback fires', () => {
+    jest.useFakeTimers();
+    try {
+      subscribeToAgentSetup();
+      void primeAgentSetup();
+      bridge.emitLaunch({ claude: true, codex: true });
+      jest.advanceTimersByTime(LAUNCH_QUEUE_ANSWER_MS);
+      expect(store().launchQueue).toEqual({ claude: true, codex: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('lets a late answer from main stand over the fallback', async () => {
+    jest.useFakeTimers();
+    try {
+      void primeAgentSetup();
+      jest.advanceTimersByTime(LAUNCH_QUEUE_ANSWER_MS);
+    } finally {
+      jest.useRealTimers();
+    }
+    await bridge.answerLaunch({ claude: true, codex: false });
+    expect(store().launchQueue).toEqual({ claude: true, codex: false });
+  });
 });
 
 describe('the boot prime', () => {
