@@ -191,7 +191,7 @@ describe('prepareFolder (ONL-3462)', () => {
     expect(await checkFolder(join(home, 'Desktop', 'site'), roots, true)).toEqual({ ok: true, folder: join(moved, 'site'), history: 'none' });
   });
 
-  test('the disk under the data volume\'s own names, which holds the home folder, is refused without a repository (ONL-3690)', async () => {
+  test.skipIf(process.platform !== 'darwin')('the disk under the data volume\'s own names, which holds the home folder, is refused without a repository (ONL-3690)', async () => {
     const home = folder('open-volume-home');
     for (const path of ['/System/Volumes/Data', '/System/Volumes', '/System']) {
       expect({ path, checked: await checkFolder(path, { home, onlookData: [] }, true) }).toMatchObject({ path, checked: { ok: false, errorReason: 'forbidden_folder' } });
@@ -208,7 +208,7 @@ describe('prepareFolder (ONL-3462)', () => {
     }
   });
 
-  test("the home folder, its Library and its hidden folders are refused under every spelling Electron's realpath gives them (ONL-3690)", async () => {
+  test.skipIf(process.platform !== 'darwin')("the home folder, its Library and its hidden folders are refused under every spelling Electron's realpath gives them (ONL-3690)", async () => {
     const home = folder('open-alias-home');
     for (const path of ['.ssh', join('.config', 'gh'), join('Library', 'Keychains'), 'Desktop', 'site']) {
       mkdirSync(join(home, path), { recursive: true });
