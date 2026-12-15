@@ -1186,7 +1186,7 @@ export class AppServerSession implements AgentBackend {
     let thread: ThreadResponse | undefined;
     if (resumeId !== undefined) {
       thread = (await this.transport
-        .request('thread/resume', { threadId: resumeId, ...params })
+        .request('thread/resume', { ...params, threadId: resumeId, excludeTurns: true })
         .catch((error: Error) => {
           logger.warn('thread/resume refused; starting fresh', { error });
           return undefined;

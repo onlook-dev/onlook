@@ -1111,6 +1111,21 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     expect(params?.approvalPolicy).toBe('on-request');
   });
 
+  it('resumes a saved thread without returning its turns', async () => {
+    const cwd = mkdtempSync(join(scratch, 'resume-cwd-'));
+    rememberAppServerThread(cwd, 'saved-thread');
+    const wire = fakeWire((method) => {
+      if (method === 'thread/resume') return { thread: { id: 'saved-thread', turns: [] } };
+      return HANDSHAKE(method);
+    });
+    const started = startingSession(wire, 'resume-without-turns', { cwd });
+    await started.ready;
+    expect(wire.sent.filter((request) => request.method === 'thread/resume')).toEqual([
+      expect.objectContaining({ params: expect.objectContaining({ threadId: 'saved-thread', excludeTurns: true }) }),
+    ]);
+    expect(wire.sent.some((request) => request.method === 'thread/start')).toBe(false);
+  });
+
   it('offers approve and deny only, with no always-allow to remember', async () => {
     const { wire, emitted } = await runningTurn(() => ({ turnId: 'turn-1' }));
     wire.ask('item/commandExecution/requestApproval', 'srv-1', {
