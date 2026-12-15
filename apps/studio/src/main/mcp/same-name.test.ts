@@ -1,16 +1,36 @@
 import { afterAll, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { cleanupTempFixtures, gitOutput as sh, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot, restoreWorkspaceRoot } from '@studio/fixtures';
+import * as realStarter from '../starter/index.js';
 import * as realHost from '../tabs/host.js';
 import { seatedTabs } from '../tabs/test-support.js';
 import type { OutsideAgentCallEnd, OutsideAgentErrorReason } from '../telemetry/events.js';
+import * as realInside from './inside.js';
 
 let host: ReturnType<typeof seatedTabs>;
 mock.module('../tabs/host.js', () => ({ ...realHost, tabHost: () => host }));
+
+const served = new Map<string, number>();
+const { servedAsPlainPage, fileToolsReach, whyNoFileTools } = realInside;
+const { starterHost } = realStarter;
+function servedPort(cwd: string): number | undefined {
+  try {
+    return served.get(realpathSync.native(cwd));
+  } catch {
+    return undefined;
+  }
+}
+mock.module('./inside.js', () => ({
+  ...realInside,
+  servedAsPlainPage: (cwd: string) => servedPort(cwd) !== undefined || servedAsPlainPage(cwd),
+  fileToolsReach: (cwd: string, via: 'local' | 'cloud' | undefined) => servedPort(cwd) !== undefined || fileToolsReach(cwd, via),
+  whyNoFileTools: (cwd: string, via: 'local' | 'cloud' | undefined) => (servedPort(cwd) !== undefined ? undefined : whyNoFileTools(cwd, via)),
+}));
+mock.module('../starter/index.js', () => ({ ...realStarter, starterHost: () => (served.size === 0 ? starterHost() : { portFor: servedPort }) }));
 const { registerTools } = await import('./tools.js');
 const { openCanvasForProject } = await import('../canvas/index.js');
 const { resetCanvasRegistryCache } = await import('../canvas/registry.js');
@@ -22,6 +42,7 @@ const workspaceStore = await import('../workspace/store.js');
 const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];
 
 beforeEach(() => {
+  served.clear();
   process.env['STUDIO_WORKSPACE_ROOT'] = makeWorkspaceRoot({ name: 'mcp-same-name' });
   process.env['STUDIO_STATE_ROOT'] = makeStateRoot({ name: 'mcp-same-name-state' });
   resetWorkspaceCache();
@@ -241,6 +262,141 @@ describe('a repository inside a checkout, one Onlook has not opened (ONL-3673)',
     expect([page(checkout), page(inner)]).toEqual(['checkout', 'inner']);
     expect(await call('open_folder', { folder: inner })).toMatchObject({ isError: false });
     expect(front()).toBe(checkout);
+  });
+
+  const hint = (inner: string): string => `The file is in ${inner}, a git worktree or repository of its own. If you are working there, open_folder with ${inner} opens it as a Project of its own.`;
+  const MARK = '(a git worktree or repository of its own; open_folder opens it as a Project of its own)';
+
+  it.each([
+    ['a worktree', worktree, (inner: string) => inner],
+    ['a worktree, by a path relative to the checkout', worktree, (inner: string, checkout: string) => inner.slice(checkout.length + 1)],
+    ['a worktree, deep inside it', worktree, (inner: string) => join(inner, 'src', 'new')],
+    ['a repository of its own', (checkout: string) => repository(join(checkout, 'packages', 'widget')), (inner: string) => inner],
+  ])('a file path into %s, given through the checkout, does what it asks and says where the file is (ONL-3677)', async (_kind, make, folderPath) => {
+    const checkout = await openCheckout();
+    const inner = make(checkout);
+    const folder = folderPath(inner, checkout);
+    const file = `${folder}/index.html`;
+    const onDisk = join(checkout, file.startsWith('/') ? file.slice(checkout.length) : file);
+    mkdirSync(dirname(onDisk), { recursive: true });
+    writeFileSync(onDisk, 'inner');
+    const calls: [string, Record<string, unknown>, string][] = [
+      ['list_project_files', { path: folder }, 'index.html'], ['read_project_file', { path: file }, 'inner'],
+      ['write_project_file', { path: file, content: 'stray' }, 'Wrote'], ['edit_project_file', { path: file, old_text: 'stray', new_text: 'edited' }, 'Edited'],
+      ['delete_project_file', { path: file }, 'Deleted'],
+    ];
+    const replies = [];
+    for (const [tool, rest] of calls) replies.push({ tool, ...(await call(tool, { project: checkout, ...rest })), counted });
+    expect(replies).toEqual(calls.map(([tool, , said]) => ({ tool, isError: false, text: expect.stringContaining(said), counted: { outcome: 'ok' } })));
+    for (const { text } of replies) expect(text).toEndWith(hint(inner));
+    expect([page(checkout), existsSync(onDisk)]).toEqual(['checkout', false]);
+  });
+
+  it('a file path that reaches a worktree through a link in the checkout says where the file is (ONL-3677)', async () => {
+    const checkout = await openCheckout();
+    const inner = worktree(checkout);
+    symlinkSync(inner, join(checkout, 'side'));
+    expect(await call('write_project_file', { project: checkout, path: 'side/index.html', content: 'stray' })).toEqual({ isError: false, text: `Wrote side/index.html (5 bytes). ${hint(inner)}` });
+    expect(page(inner)).toBe('stray');
+  });
+
+  it('a listing of the checkout walks into a worktree and marks it, and walks into a submodule unmarked (ONL-3677)', async () => {
+    const checkout = await openCheckout();
+    const inner = worktree(checkout);
+    writeFileSync(join(inner, 'inner.html'), 'inner');
+    writeFileSync(join(submodule(checkout), 'sub.html'), 'sub');
+    const lines = (await call('list_project_files', { project: checkout, depth: 4 })).text.split('\n');
+    expect(lines).toContain(`.claude/worktrees/feature/  ${MARK}`);
+    expect(lines).toContain('.claude/worktrees/feature/inner.html  5 B');
+    expect(lines).toContain('vendored/');
+    expect(lines).toContain('vendored/sub.html  3 B');
+  });
+
+  it('a file path into a worktree Onlook has opened is saved there, and the reply names that Project (ONL-3677)', async () => {
+    const checkout = await openCheckout();
+    const inner = worktree(checkout);
+    expect(await call('open_folder', { folder: inner })).toMatchObject({ isError: false });
+    for (const path of [join(inner, 'index.html'), `${inner.slice(checkout.length + 1)}/index.html`]) {
+      expect(await call('write_project_file', { project: checkout, path, content: 'stray' })).toEqual({
+        isError: false,
+        text: expect.stringContaining(`The file is in ${inner}, which Onlook holds as a Project of its own. Use that path as the project to work there.`),
+      });
+    }
+    expect(page(inner)).toBe('stray');
+  });
+
+  const gitmodules = (checkout: string, path: string): void => writeFileSync(join(checkout, '.gitmodules'), `[submodule "x"]\n\tpath = ${path}\n\turl = ../x\n`);
+
+  it.each([
+    ['a folder whose .git file points nowhere', (checkout: string) => {
+      const at = join(checkout, 'stale');
+      mkdirSync(at);
+      writeFileSync(join(at, '.git'), `gitdir: ${join(checkout, 'gone', 'worktrees', 'stale')}\n`);
+      return at;
+    }],
+    ['a submodule the checkout lists, with a git folder of its own', (checkout: string) => {
+      const at = repository(join(checkout, 'themes', 'x'));
+      gitmodules(checkout, 'themes/x');
+      return at;
+    }],
+    ['a submodule the checkout lists with a trailing slash', (checkout: string) => {
+      const at = repository(join(checkout, 'themes', 'x'));
+      gitmodules(checkout, 'themes/x/');
+      return at;
+    }],
+  ])('%s is part of the checkout: the usual reply, an unmarked listing, and as the project it sends the agent to the checkout (ONL-3677)', async (_kind, make) => {
+    const checkout = await openCheckout();
+    const inner = make(checkout);
+    const relativePath = inner.slice(checkout.length + 1);
+    expect(await call('write_project_file', { project: checkout, path: `${relativePath}/index.html`, content: 'inner' })).toEqual({ isError: false, text: `Wrote ${relativePath}/index.html (5 bytes).` });
+    expect((await call('list_project_files', { project: checkout, path: relativePath })).text.split('\n')).toContain(`${relativePath}/index.html  5 B`);
+    expect((await call('list_project_files', { project: checkout, depth: 1 })).text.split('\n')).toContain(`${relativePath.split('/')[0]}/`);
+    expect(page(inner)).toBe('inner');
+    expect((await call('write_project_file', { project: inner, path: 'index.html', content: 'stray' })).text).toContain(`Use ${checkout} as the project`);
+    expect([page(checkout), page(inner)]).toEqual(['checkout', 'inner']);
+  });
+
+  async function servedCheckout(port: number): Promise<{ checkout: string; frameId: string }> {
+    const checkout = await openCheckout();
+    served.set(checkout, port);
+    const made = await call('create_frame', { project: checkout, url: `http://localhost:${String(port)}`, name: 'Home' });
+    return { checkout, frameId: /"id":"([^"]+)"/.exec(made.text)![1]! };
+  }
+
+  it("a save in a nested worktree never claims the served checkout's Frame shows it, as a save in the checkout does (ONL-3677)", async () => {
+    const { checkout, frameId } = await servedCheckout(4703);
+    expect((await call('write_project_file', { project: checkout, path: 'about.html', content: 'about' })).text).toContain(`Frame ${frameId} shows it`);
+    const inner = worktree(checkout);
+    const reply = await call('write_project_file', { project: checkout, path: join(inner, 'index.html'), content: 'stray' });
+    expect(reply).toEqual({ isError: false, text: `Wrote .claude/worktrees/feature/index.html (5 bytes). ${hint(inner)}` });
+  });
+
+  it('a relayed agent is told where the file is, without open_folder, and its listing has no mark (ONL-3677)', async () => {
+    const { checkout, frameId } = await servedCheckout(4704);
+    const inner = repository(join(checkout, 'side'));
+    const reply = await call('write_project_file', { project: checkout, path: 'side/index.html', content: 'inner' }, 'cloud');
+    expect(reply).toEqual({ isError: false, text: `Wrote side/index.html (5 bytes). The file is in ${inner}, a git worktree or repository of its own.` });
+    expect(reply.text).not.toContain(frameId);
+    expect((await call('list_project_files', { project: checkout }, 'cloud')).text.split('\n')).toContain('side/');
+  });
+
+  it("a save in a nested Project Onlook serves names the Frame that shows that Project's page (ONL-3677)", async () => {
+    const checkout = await openCheckout();
+    const inner = worktree(checkout);
+    expect(await call('open_folder', { folder: inner })).toMatchObject({ isError: false });
+    served.set(inner, 4705);
+    const made = await call('create_frame', { project: inner, url: 'http://localhost:4705', name: 'Feature' });
+    const frameId = /"id":"([^"]+)"/.exec(made.text)![1]!;
+    expect((await call('write_project_file', { project: checkout, path: join(inner, 'index.html'), content: 'stray' })).text).toContain(
+      `The file is in ${inner}, which Onlook holds as a Project of its own, where Frame ${frameId} shows its page.`,
+    );
+  });
+
+  it('a file named where a folder is expected is answered, not thrown (ONL-3677)', async () => {
+    const checkout = await openCheckout();
+    expect(await call('list_project_files', { project: checkout, path: 'index.html' })).toEqual({ isError: true, text: 'index.html is not a folder in the Project.' });
+    expect(counted).toEqual({ outcome: 'error', error_reason: 'not_found' });
+    expect(await call('read_project_file', { project: join(checkout, 'index.html'), path: 'index.html' })).toMatchObject({ isError: false });
   });
 
   it('a submodule of an unopened worktree names the worktree, not the checkout', async () => {

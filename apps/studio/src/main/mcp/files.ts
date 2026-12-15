@@ -4,6 +4,7 @@ import { writeAtomicFile } from '../fs-atomic.js';
 import { STARTER_SERVER_FILE } from '../starter/scaffold.js';
 import type { OutsideAgentErrorReason } from '../telemetry/events.js';
 import { macFor } from './clients.js';
+import { opensAsItsOwnProject } from './nested.js';
 import type { WhyNot } from './blank-projects.js';
 import { isWindowsDeviceName } from '../workspace/naming.js';
 
@@ -119,7 +120,7 @@ export function checkFirstPage(files: Readonly<Record<string, string>>, mac = ma
   return { ok: true, files: checkedFiles };
 }
 
-type ProjectPath = { ok: true; path: string; relative: string; resolved: string } | Refused;
+type ProjectPath = { ok: true; path: string; relative: string; resolved: string; onDisk: string } | Refused;
 
 function inside(outer: string, inner: string): boolean {
   return inner === outer || inner.startsWith(outer.endsWith(sep) ? outer : outer + sep);
@@ -180,7 +181,13 @@ function projectFilePath(project: string, asked: string, file: boolean, reach: F
   const onDiskParts = partsOf(join(relative(root, real), relative(existing, target)));
   const onDisk = checkParts(onDiskParts, file, reach) ?? (keepsOnlookServer(onDiskParts.join('/'), reach) ? `${STARTER_SERVER_FILE} is the server Onlook serves this Project with.` : undefined);
   if (onDisk !== undefined) return { ok: false, errorReason: 'not_allowed', reason: `${asked} leads through a link to a name Onlook's file tools leave alone. ${onDisk}` };
-  return { ok: true, path: target, relative: checked.relative === '' ? '.' : checked.relative, resolved: existing === target ? real : target };
+  return { ok: true, path: target, relative: checked.relative === '' ? '.' : checked.relative, resolved: existing === target ? real : target, onDisk: join(real, relative(existing, target)) };
+}
+
+/** Where `asked` lands once every link on the way is followed, or undefined when the file tools would refuse it anyway. */
+export function projectFileOnDisk(project: string, asked: string, file: boolean, reach: FileReach): string | undefined {
+  const found = projectFilePath(project, asked, file, reach);
+  return found.ok ? found.onDisk : undefined;
 }
 
 /** `changed` is the whole path of the file a save or a delete changed. */
@@ -194,6 +201,8 @@ function listedEntry(name: string, rel: string, reach: FileReach): boolean {
   if (reach.kind === 'page') return nameRefusal(name, 'file') === undefined && rel !== STARTER_SERVER_FILE;
   return !namesGitRepository(name) && !keepsOnlookServer(rel.split(sep).join('/'), reach);
 }
+
+const OWN_PROJECT_MARK = '(a git worktree or repository of its own; open_folder opens it as a Project of its own)';
 
 const opensFolder = (name: string, reach: FileReach): boolean => reach.kind === 'page' || name.toLowerCase() !== 'node_modules';
 
@@ -216,7 +225,7 @@ export function listFiles(project: string, asked: string, depth: number, reach: 
       if (!listedEntry(entry.name, rel, reach)) continue;
       if (entry.isSymbolicLink()) lines.push(`${rel} -> link`);
       else if (entry.isDirectory()) {
-        lines.push(`${rel}/`);
+        lines.push(reach.kind === 'project' && opensAsItsOwnProject(full, root) ? `${rel}/  ${OWN_PROJECT_MARK}` : `${rel}/`);
         if (level < depth && opensFolder(entry.name, reach)) walk(full, level + 1);
       } else if (entry.isFile()) lines.push(`${rel}  ${String(lstatSync(full).size)} B`);
     }
