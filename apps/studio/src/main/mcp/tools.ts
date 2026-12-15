@@ -33,6 +33,8 @@ import {
   readAgentFrame,
 } from '../canvas/index.js';
 import type { FrameFailure, FrameRefusal } from '../canvas/frame-failure.js';
+import { knownCanvasDocId } from '../canvas/registry.js';
+import { mapElementSource } from '../code/index.js';
 import { canonicalPath, canonicalPathOfGone } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
 import { setupState } from '../onboarding/reached.js';
@@ -73,6 +75,7 @@ import {
   SAVE_SETUP_OUTSIDE_TAIL,
 } from './run-tools.js';
 import { elsewhere, filesLine, placeOf, NO_BRANCH } from './where.js';
+import { readPersonView, screenNow, tabPlaceOf, tabWakeOf } from './view.js';
 
 const logger = log('mcp');
 
@@ -873,5 +876,15 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
     open: openForCursor,
     counted: (name, handler) => counted(name, hooks, handler),
     evaluate: evaluateInAgentFrame,
+    tabWake: tabWakeOf,
+    place: tabPlaceOf,
+    readView: (cwd) => readPersonView(cwd, false),
+    front: frontNow,
+    screen: screenNow,
+    mapSource: (cwd, frameId, evidence) => {
+      const docId = knownCanvasDocId(cwd);
+      if (docId === undefined) return Promise.resolve({ ok: false, decline: 'unaddressable' });
+      return mapElementSource(cwd, { docId, frameId, domPath: evidence.domPath, evidenceId: evidence.id });
+    },
   });
 }

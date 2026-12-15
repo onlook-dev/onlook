@@ -116,10 +116,11 @@ export function AgentCursor(): React.JSX.Element | null {
     const offView = studio().onOutsideAgentView((request) => {
       if (request.docId !== useCanvasStore.getState().doc?.docId) return;
       void (request.settle ? settled(made) : Promise.resolve()).then(() => {
-        const { doc } = useCanvasStore.getState();
+        const { doc, selectedNodeIds, elementSelections } = useCanvasStore.getState();
         const { presence, landedMove } = useAgentCursorStore.getState();
+        const selected = { nodeIds: [...selectedNodeIds], elements: elementSelections.map(({ frameNodeId, evidence, stale }) => ({ frameId: frameNodeId, evidence, stale })) };
         studio().outsideAgentViewed(
-          readView(request.requestId, { camera: getViewport(), view: visibleView(panelCoverNow(), paneSize()), doc, pageId: pageNow(), presence, landedMove, tip: made.tip(), windowShown: windowShown() }),
+          readView(request.requestId, { camera: getViewport(), view: visibleView(panelCoverNow(), paneSize()), doc, pageId: pageNow(), presence, landedMove, tip: made.tip(), windowShown: windowShown(), selected }),
         );
       });
     });

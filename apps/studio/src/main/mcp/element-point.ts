@@ -1,7 +1,8 @@
+import { EVIDENCE_DOM_PATH_MAX } from '@studio/events';
 import type { FrameEvaluation } from '../canvas/frame-failure.js';
 import type { WhyNot } from './blank-projects.js';
 
-export const SELECTOR_LIMIT = 500;
+export const SELECTOR_LIMIT = EVIDENCE_DOM_PATH_MAX;
 
 export type ElementFound = { found: true; label: string } | ({ found: false } & WhyNot);
 

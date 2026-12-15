@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, resolveNodePageId, type CanvasDoc, type CanvasPageId, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
+import { IPC_EMIT, IPC_SEND, OUTSIDE_AGENT_LINE_LIMIT, resolveNodePageId, type CanvasDoc, type CodeMapResult, type ElementEvidence, type CanvasPageId, type OutsideAgentFollowChange, type OutsideAgentGesture, type OutsideAgentName, type OutsideAgentPresence, type OutsideAgentViewAnswer } from '@studio/events';
 import { canvasPagedSnapshotFor } from '../canvas/index.js';
 import { frameRefusal, type FrameEvaluation } from '../canvas/frame-failure.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
@@ -19,7 +19,9 @@ import { withoutCursor } from './gestures.js';
 import { frontProjectPath } from './follow.js';
 import { elementFound, elementProbeScript, SELECTOR_LIMIT } from './element-point.js';
 import { outsideAnnotations, type OfferedToolName } from './offered.js';
-import { readPersonView, tabPlaceOf } from './view.js';
+import { readPersonView, tabPlaceOf, type ScreenNow, type TabPlace, type TabWake } from './view.js';
+import { describeSelection, SOURCE_BUDGET_MS } from './selection.js';
+import type { Front } from './first-connection.js';
 
 const logger = log('mcp');
 
@@ -39,6 +41,14 @@ export interface ProjectAccess {
   evaluate: (cwd: string, frameId: string, script: string) => Promise<FrameEvaluation>;
   /** The canvas as main holds it, with the page its tab shows. */
   canvas: (cwd: string) => Promise<{ doc: CanvasDoc | null; currentPageId: CanvasPageId | undefined }>;
+  tabWake: (cwd: string) => TabWake;
+  place: (cwd: string) => TabPlace;
+  /** The person's view and selection, read from the tab; null when it did not answer in time. */
+  readView: (cwd: string) => Promise<OutsideAgentViewAnswer | null>;
+  front: () => Front;
+  screen: () => ScreenNow;
+  /** Where a picked element is written in the Project's files. */
+  mapSource: (cwd: string, frameId: string, evidence: ElementEvidence) => Promise<CodeMapResult>;
 }
 
 let revealTab: ((cwd: string) => void) | undefined;
@@ -183,44 +193,80 @@ const OFF_SCREEN = "Onlook's window is not on the person's screen right now (hid
 
 const round = (value: number): number => Math.round(value);
 
-async function viewReport(desk: Seats, seat: string, cwd: string): Promise<ToolResult> {
-  const place = tabPlaceOf(cwd);
-  const view = await readPersonView(cwd, false);
-  if (view === null) return refusal("Onlook could not read the person's view of this Project.", 'onlook_failed');
-  const { doc } = await canvasPagedSnapshotFor(cwd);
+const NOT_OPEN_VIEW =
+  "This Project's tab is not open in Onlook, so the person sees none of its canvas and has nothing selected in it. open_project opens the tab, which brings it to the front.";
+const ASLEEP_VIEW = "This Project's tab is open in Onlook but asleep in the background, so Onlook can't read its view or selection.";
+const LOADING_VIEW = "This Project's tab is in front, but Onlook is still loading it, so there is no view or selection to read yet.";
+const FAILED_VIEW = "This Project's tab failed to load in Onlook, so there is no view or selection to read.";
+const STILL_OPENING = "This Project's tab is still opening in Onlook, so its canvas isn't there to read yet.";
+const UNREAD = "Onlook could not read the person's view of this Project.";
+
+type ProjectView = { ok: true; fields: Record<string, unknown>; screen: ScreenNow } | { ok: false; result: ToolResult; line: string };
+
+const unread = (line: string): ProjectView => ({ ok: false, result: text(line), line });
+
+function tabLine(place: TabPlace, settingsOpen: boolean): string {
+  if (place !== 'front') return 'open behind another tab: the person does not see this canvas';
+  if (settingsOpen) return "Onlook's front tab, with Settings open over it: the person sees Settings, not this canvas";
+  return "Onlook's front tab: the person sees this canvas when Onlook is on their screen";
+}
+
+async function projectView(desk: Seats, seat: string, access: ProjectAccess, cwd: string, withSource: boolean): Promise<ProjectView> {
+  const wake = access.tabWake(cwd);
+  if (wake === 'closed') return unread(NOT_OPEN_VIEW);
+  if (wake === 'failed') return unread(FAILED_VIEW);
+  if (wake === 'asleep') return unread(access.place(cwd) === 'front' ? LOADING_VIEW : ASLEEP_VIEW);
+  if (!(await access.isWarm(cwd))) return unread(STILL_OPENING);
+  const view = await access.readView(cwd);
+  if (view === null) return { ok: false, result: refusal(UNREAD, 'onlook_failed'), line: UNREAD };
+  const place = access.place(cwd);
+  const screen = access.screen();
+  const { doc } = await access.canvas(cwd);
   const nameOf = (id: string): string => {
     const node = doc?.nodes[id];
     return node === undefined || node.name.trim() === '' ? id : node.name;
   };
   const presence = desk.heldByOther(seat, cwd) ? undefined : desk.cursors.presenceOf(cwd);
   const target = presence?.target?.nodeId ?? null;
-  return text(
-    JSON.stringify(
-      {
-        tab: place === 'front' ? "Onlook's front tab: the person sees this canvas when Onlook is on their screen" : 'open behind another tab: the person does not see this canvas',
-        window_on_screen: view.windowShown,
-        following: desk.follow.isFollowing(seat, cwd),
-        following_another_agent: desk.heldByOther(seat, cwd),
-        page: view.pageId === null ? null : { page_id: view.pageId, name: doc?.pages[view.pageId]?.name ?? view.pageId },
-        zoom: Math.round(view.zoom * 100) / 100,
-        visible: { x: round(view.visible.x), y: round(view.visible.y), width: round(view.visible.width), height: round(view.visible.height) },
-        in_view: view.inView.map((entry) => ({ frame_id: entry.id, name: nameOf(entry.id), whole: entry.whole })),
-        cursor:
-          presence === undefined
-            ? null
-            : {
-                on: target === null ? null : { frame_id: target, name: nameOf(target) },
-                line: presence.say,
-                working: presence.working,
-                parked: presence.parked,
-                arrived: view.cursor?.arrived ?? false,
-                on_screen: view.cursor?.onScreen ?? false,
-              },
-      },
-      null,
-      2,
-    ),
-  );
+  const fields = {
+    tab: tabLine(place, screen.settingsOpen),
+    window_on_screen: view.windowShown,
+    following: desk.follow.isFollowing(seat, cwd),
+    following_another_agent: desk.heldByOther(seat, cwd),
+    page: view.pageId === null ? null : { page_id: view.pageId, name: doc?.pages[view.pageId]?.name ?? view.pageId },
+    zoom: Math.round(view.zoom * 100) / 100,
+    visible: { x: round(view.visible.x), y: round(view.visible.y), width: round(view.visible.width), height: round(view.visible.height) },
+    in_view: view.inView.map((entry) => ({ frame_id: entry.id, name: nameOf(entry.id), whole: entry.whole })),
+    selected: await describeSelection(doc, view.selected, withSource ? { map: (frameId, evidence) => access.mapSource(cwd, frameId, evidence), totalMs: SOURCE_BUDGET_MS } : undefined),
+    cursor:
+      presence === undefined
+        ? null
+        : {
+            on: target === null ? null : { frame_id: target, name: nameOf(target) },
+            line: presence.say,
+            working: presence.working,
+            parked: presence.parked,
+            arrived: view.cursor?.arrived ?? false,
+            on_screen: view.cursor?.onScreen ?? false,
+          },
+  };
+  return { ok: true, fields, screen };
+}
+
+const json = (value: unknown): ToolResult => text(JSON.stringify(value, null, 2));
+
+async function whereThePersonIs(desk: Seats, seat: string, access: ProjectAccess, withSource: boolean): Promise<ToolResult> {
+  const front = access.front();
+  if (front.kind === 'no-window') return refusal('Onlook has no window.', 'no_window');
+  if (front.kind !== 'project') {
+    const screen = access.screen();
+    return json({ front: front.kind === 'onboarding' ? 'onboarding' : 'projects_page', settings_open: screen.settingsOpen, window_on_screen: screen.windowOnScreen });
+  }
+  const named = { project: front.project, name: front.name };
+  const seen = await projectView(desk, seat, access, access.resolve(front.project) ?? front.project, withSource);
+  if (seen.ok) return json({ front: named, settings_open: seen.screen.settingsOpen, ...seen.fields });
+  const screen = access.screen();
+  return json({ front: named, settings_open: screen.settingsOpen, window_on_screen: screen.windowOnScreen, canvas: seen.line });
 }
 
 const SAY = z
@@ -361,19 +407,28 @@ export function registerCursorTools(server: McpServer, agent: OutsideAgentName |
     'get_view',
     {
       description:
-        "See what the person sees of a Project's canvas in Onlook: whether its tab is in front, whether they follow your cursor, the page, the zoom, the canvas area in view (in the x/y list_frames uses), which objects are in view, and your cursor: where it is, its line, and whether it has arrived and shows on screen.",
-      inputSchema: { project: access.projectArg },
+        'See where the person is in Onlook and what they see. With no project: which tab is in front (a Project or the Projects page), whether Settings is open over it, and, for a Project in front, its view as below. ' +
+        "With a project: whether its tab is in front, whether they follow your cursor, the page, the zoom, the canvas area in view (in the x/y list_frames uses), which objects are in view, what they have selected (objects on the canvas, and elements picked inside Frames with a selector point_at takes), and your cursor: where it is, its line, and whether it has arrived and shows on screen.",
+      inputSchema: {
+        project: access.projectArg.optional(),
+        source: z
+          .boolean()
+          .optional()
+          .describe("true adds the file and line each picked element most likely comes from, and how sure Onlook is, when it can place the element in the Project's files. It takes a moment for each element."),
+      },
       annotations: outsideAnnotations('get_view', { title: "Read the person's view", readOnlyHint: true }),
     },
     access.counted('get_view', async (args) => {
-      const project = args['project'] as string;
+      const withSource = args['source'] === true;
+      const project = args['project'] as string | undefined;
+      if (project === undefined) return whereThePersonIs(desk, seat, access, withSource);
       const cwd = access.resolve(project);
       if (cwd === undefined) {
         const { reason, errorReason } = access.whyNoProject(project);
         return refusal(reason, errorReason);
       }
-      if (!(await access.isWarm(cwd))) return text("This Project's tab is not open in Onlook, so the person sees none of its canvas. open_project opens the tab, which brings it to the front.");
-      return viewReport(desk, seat, cwd);
+      const seen = await projectView(desk, seat, access, cwd, withSource);
+      return seen.ok ? json(seen.fields) : seen.result;
     }) as never,
   );
 }
