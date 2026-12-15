@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { AGENT_FEELINGS, isInPlaceWorkspace, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
@@ -47,11 +48,11 @@ import { createBlankInNewTab } from '../workspace/create-blank.js';
 import { importWorktreeAt } from '../workspace/import.js';
 import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
 import { blankProjects, refusal, text, type Answer, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
-import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReach, type FileReply } from './files.js';
+import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
 import { checkFolder } from './folder.js';
 import { hidePanelsIn, openProject } from './open-project.js';
-import { nestedRepository, type NestedRepository } from './nested.js';
+import { nestedRepository, ownProjectHolding, type NestedRepository } from './nested.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
 import { openFolder } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
@@ -132,7 +133,7 @@ function whyNoProject(path: string): WhyNot {
   const { folder, opensAlone } = held.nested;
   const reason = opensAlone
     ? `${folder} is a git worktree or repository of its own inside the Project at ${held.workspacePath}, and Onlook hasn't opened it, so Onlook did nothing. Call open_folder with ${folder}, then use the path it answers with as the project.`
-    : `${folder} is a submodule, or a repository that keeps its git folder somewhere else, inside the Project at ${held.workspacePath}. Onlook doesn't open it as a Project of its own, so it did nothing. Use ${held.workspacePath} as the project, and give the paths of files in it from there.`;
+    : `${folder} is a submodule, or a repository whose git folder is kept somewhere else or is gone, inside the Project at ${held.workspacePath}. Onlook doesn't open it as a Project of its own, so it did nothing. Use ${held.workspacePath} as the project, and give the paths of files in it from there.`;
   return { errorReason: 'nested_not_opened', reason };
 }
 
@@ -621,23 +622,48 @@ function fileToolsNote(via: Via | undefined): string {
 
 const PROJECT_FILE_ARG = z.string().min(1).describe('A path relative to the Project (an absolute path inside it also works).');
 
-type FileHandler<A> = (cwd: string, args: A, reach: FileReach) => Promise<ToolResult>;
+type FileOp<A> = (cwd: string, args: A, reach: FileReach) => FileReply;
 
-function inReachedProject<A extends Record<string, unknown>>(kind: ClientKind, via: Via, run: FileHandler<A>): Handler {
+function filesProject(asked: string, via: Via): string | undefined {
+  const nested = via === 'cloud' ? projectHolding(asked)?.nested : undefined;
+  // Opening it would show it in place, where a relayed agent's file tools don't reach: `withFiles` refuses it and says what does.
+  return nested?.opensAlone === true ? nested.folder : resolveProject(asked);
+}
+
+async function whereFileIs(cwd: string, folder: string, via: Via): Promise<string | undefined> {
+  const held = projectHolding(folder);
+  if (held !== undefined && !held.isGone && canonicalPath(held.workspacePath) !== canonicalPath(cwd)) {
+    const frameId = await blank.frameShowing(held.workspacePath);
+    const shown = frameId === undefined ? '' : `, where Frame ${frameId} shows its page`;
+    return `The file is in ${held.workspacePath}, which Onlook holds as a Project of its own${shown}. Use that path as the project to work there.`;
+  }
+  const own = ownProjectHolding(folder, canonicalPath(cwd));
+  if (own === undefined) return undefined;
+  const opens = via === 'local' ? ` If you are working there, open_folder with ${own} opens it as a Project of its own.` : '';
+  return `The file is in ${own}, a git worktree or repository of its own.${opens}`;
+}
+
+function inReachedProject<A extends Record<string, unknown>>(kind: ClientKind, via: Via, op: FileOp<A>, names: 'file' | 'folder', saves = false): Handler {
   return (args) => {
     const asked = args['project'] as string;
-    const nested = via === 'cloud' ? projectHolding(asked)?.nested : undefined;
-    // Opening it would show it in place, where a relayed agent's file tools don't reach: `withFiles` refuses it and says what does.
-    const cwd = nested?.opensAlone === true ? nested.folder : resolveProject(asked);
+    const cwd = filesProject(asked, via);
     if (cwd === undefined) return Promise.resolve(noProject(asked));
-    return blank.withFiles(cwd, kind, () => run(cwd, args as A, fileReachFor(cwd, via)), via);
+    return blank.withFiles(cwd, kind, async () => {
+      const reach = fileReachFor(cwd, via);
+      const onDisk = projectFileOnDisk(cwd, (args['path'] as string | undefined) ?? '.', names === 'file', reach);
+      const where = onDisk === undefined ? undefined : await whereFileIs(cwd, names === 'file' ? dirname(onDisk) : onDisk, via).catch(() => undefined);
+      const result = op(cwd, args as A, reach);
+      if (saves) return afterSave(cwd, asked, result, where);
+      return reply(result.ok && where !== undefined ? { ...result, text: `${result.text}\n${where}` } : result);
+    }, via);
   };
 }
 
 const reply = (result: FileReply): ToolResult => (result.ok ? text(result.text) : refusal(result.text, result.errorReason));
 
 /** A Project named by a path inside it: the file's path still starts at the Project's own folder, so the reply says which file changed (ONL-3673). */
-function afterSave(cwd: string, asked: string, result: FileReply): Promise<ToolResult> {
+function afterSave(cwd: string, asked: string, result: FileReply, where: string | undefined): Promise<ToolResult> {
+  if (result.ok && where !== undefined) return Promise.resolve(text(`${result.text} ${where}`));
   const isNamedItself = !result.ok || result.changed === undefined || canonicalPath(asked) === canonicalPath(cwd);
   return blank.afterSave(cwd, isNamedItself ? result : { ...result, text: `${result.text} The file is ${result.changed}.` });
 }
@@ -659,7 +685,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       annotations: outsideAnnotations('list_project_files', { title: 'List files', readOnlyHint: true }),
     },
     counted('list_project_files', hooks, inReachedProject<{ path?: string; depth?: number }>(kind, via, (cwd, args, reach) =>
-      Promise.resolve(reply(listFiles(cwd, args.path ?? '.', args.depth ?? 2, reach))))) as never,
+      listFiles(cwd, args.path ?? '.', args.depth ?? 2, reach), 'folder')) as never,
   );
 
   server.registerTool(
@@ -675,7 +701,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       annotations: outsideAnnotations('read_project_file', { title: 'Read a file', readOnlyHint: true }),
     },
     counted('read_project_file', hooks, inReachedProject<{ path: string; offset?: number; limit?: number }>(kind, via, (cwd, args, reach) =>
-      Promise.resolve(reply(readFile(cwd, args.path, args.offset, args.limit, reach))))) as never,
+      readFile(cwd, args.path, args.offset, args.limit, reach), 'file')) as never,
   );
 
   server.registerTool(
@@ -691,8 +717,8 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       },
       annotations: outsideAnnotations('write_project_file', { title: 'Write a file', destructiveHint: true }),
     },
-    counted('write_project_file', hooks, inReachedProject<{ project: string; path: string; content: string }>(kind, via, (cwd, args, reach) =>
-      afterSave(cwd, args.project, writeFile(cwd, args.path, args.content, reach)))) as never,
+    counted('write_project_file', hooks, inReachedProject<{ path: string; content: string }>(kind, via, (cwd, args, reach) =>
+      writeFile(cwd, args.path, args.content, reach), 'file', true)) as never,
   );
 
   server.registerTool(
@@ -708,8 +734,8 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       },
       annotations: outsideAnnotations('edit_project_file', { title: 'Edit a file', destructiveHint: true }),
     },
-    counted('edit_project_file', hooks, inReachedProject<{ project: string; path: string; old_text: string; new_text: string; replace_all?: boolean }>(kind, via, (cwd, args, reach) =>
-      afterSave(cwd, args.project, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true, reach)))) as never,
+    counted('edit_project_file', hooks, inReachedProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>(kind, via, (cwd, args, reach) =>
+      editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true, reach), 'file', true)) as never,
   );
 
   server.registerTool(
@@ -721,7 +747,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       inputSchema: { project: PROJECT_ARG, path: PROJECT_FILE_ARG },
       annotations: outsideAnnotations('delete_project_file', { title: 'Delete a file', destructiveHint: true }),
     },
-    counted('delete_project_file', hooks, inReachedProject<{ project: string; path: string }>(kind, via, (cwd, args, reach) => afterSave(cwd, args.project, deleteFile(cwd, args.path, reach)))) as never,
+    counted('delete_project_file', hooks, inReachedProject<{ path: string }>(kind, via, (cwd, args, reach) => deleteFile(cwd, args.path, reach), 'file', true)) as never,
   );
 }
 

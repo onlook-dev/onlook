@@ -206,6 +206,13 @@ export function blankProjects(deps: BlankProjectDeps) {
       return inTurn(cwd, () => servePlain(cwd));
     },
 
+    /** The Frame that shows the page Onlook serves for this Project, without starting a server or adding a Frame. */
+    async frameShowing(cwd: string): Promise<string | undefined> {
+      const port = deps.servedAsPlainPage(cwd) || deps.servesPlainFolder(cwd) ? deps.starter()?.portFor(cwd) : undefined;
+      if (port === undefined) return undefined;
+      return (await deps.frames(cwd, deps.project(cwd)?.repoIdentity ?? '')).find((frame) => servesPort(frame.homeUrl, port))?.id;
+    },
+
     afterSave(cwd: string, result: FileReply): Promise<ToolResult> {
       if (!result.ok) return Promise.resolve(refusal(result.text, result.errorReason));
       if (!deps.servedAsPlainPage(cwd)) return Promise.resolve(text(result.text));
