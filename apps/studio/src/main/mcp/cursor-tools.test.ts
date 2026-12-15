@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { CanvasDoc } from '@studio/events';
+import type { CanvasDoc, ElementEvidence, OutsideAgentViewAnswer } from '@studio/events';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { OutsideAgentPresenceEvent } from '@studio/events';
@@ -28,6 +28,12 @@ function rig(over: Partial<ProjectAccess> = {}, desk?: Seats, seat = 'session-1'
       return Promise.resolve({ ok: false, reason: 'no frame', failure: 'frame_not_loaded' });
     },
     canvas: () => Promise.resolve({ doc: null, currentPageId: undefined }),
+    tabWake: () => 'closed',
+    place: () => 'front',
+    readView: () => Promise.resolve(null),
+    front: () => ({ kind: 'projects', count: 0 }),
+    screen: () => ({ settingsOpen: false, windowOnScreen: true }),
+    mapSource: () => Promise.resolve({ ok: false, decline: 'no-react' }),
     ...over,
   };
   registerCursorTools(server, 'codex', seat, access, desk);
@@ -156,5 +162,83 @@ describe('an element pointed at while followed', () => {
     await first.call('point_at', { project: '/p/a', frame_id: 'f2', selector: '#buy' });
     expect(Date.now() - startedAt).toBeLessThan(500);
     expect(looks).toBe(1);
+  });
+});
+
+describe('reading where the person is, with no Project named', () => {
+  it('names the Projects page and Settings without reading any canvas', async () => {
+    const { call } = rig({ screen: () => ({ settingsOpen: true, windowOnScreen: false }), canvas: () => Promise.reject(new Error('read a canvas')) });
+    expect(JSON.parse(await call('get_view', {}))).toEqual({ front: 'projects_page', settings_open: true, window_on_screen: false });
+  });
+
+  it('names the Project in front, and says so when its canvas cannot be read yet', async () => {
+    const { call } = rig({ front: () => ({ kind: 'project', name: 'Landing', project: '/p/landing' }), tabWake: () => 'awake', isWarm: () => Promise.resolve(false) });
+    const where = JSON.parse(await call('get_view', {})) as Record<string, unknown>;
+    expect(where['front']).toEqual({ project: '/p/landing', name: 'Landing' });
+    expect(where['canvas']).toContain('still opening');
+  });
+
+  it('refuses when Onlook has no window', async () => {
+    const { call } = rig({ front: () => ({ kind: 'no-window' }) });
+    expect(await call('get_view', {})).toBe('Onlook has no window.');
+  });
+});
+
+const oneFrame = {
+  schemaVersion: 1,
+  docId: 'd',
+  revision: 1,
+  pages: { home: { id: 'home', name: 'Home', order: 0 } },
+  nodes: { f1: { id: 'f1', pageId: 'home', name: 'Hero', x: 0, y: 0, width: 400, height: 300, order: 0, kind: 'browser', content: { homeUrl: 'http://localhost:3000/' } } },
+} as unknown as CanvasDoc;
+
+const picked: ElementEvidence = { kind: 'element', id: 'e1', tag: 'h1', domPath: 'html > body:nth-of-type(1) > h1:nth-of-type(1)', outerHtmlSnippet: '<h1>Hi</h1>', textContent: 'Hi', classes: [], frameUrl: 'http://localhost:3000/' };
+
+function viewWith(selected: OutsideAgentViewAnswer['selected']): OutsideAgentViewAnswer {
+  return { requestId: 1, pageId: 'home', zoom: 1, visible: { x: 0, y: 0, width: 800, height: 600 }, inView: [{ id: 'f1', whole: true }], cursor: null, windowShown: true, selected };
+}
+
+const warm = (selected: OutsideAgentViewAnswer['selected'], over: Partial<ProjectAccess> = {}) =>
+  rig({ tabWake: () => 'awake', isWarm: () => Promise.resolve(true), canvas: () => Promise.resolve({ doc: oneFrame, currentPageId: 'home' }), readView: () => Promise.resolve(viewWith(selected)), ...over });
+
+describe("reading a Project's selection", () => {
+  it('a warm tab with nothing picked reads two empty lists, where a closed one reads as not open', async () => {
+    const empty = JSON.parse(await warm({ nodeIds: [], elements: [] }).call('get_view', { project: '/p/a' })) as { selected: unknown };
+    expect(empty.selected).toEqual({ objects: [], elements: [] });
+    expect(await rig().call('get_view', { project: '/p/a' })).toContain('not open in Onlook');
+  });
+
+  it("passes the tab's selection through, and places elements in files only when asked", async () => {
+    const asked: string[] = [];
+    const mapSource: ProjectAccess['mapSource'] = (_cwd, _frameId, evidence) => {
+      asked.push(evidence.id);
+      return Promise.resolve({ ok: false, decline: 'unmapped' });
+    };
+    const selected = { nodeIds: ['f1'], elements: [{ frameId: 'f1', evidence: picked, stale: false }] };
+    const plain = JSON.parse(await warm(selected, { mapSource }).call('get_view', { project: '/p/a' })) as { selected: { objects: unknown[]; elements: Record<string, unknown>[] } };
+    expect(plain.selected.objects).toEqual([{ frame_id: 'f1', name: 'Hero' }]);
+    expect(plain.selected.elements[0]).toMatchObject({ frame_id: 'f1', selector: picked.domPath, tag: 'h1' });
+    expect(plain.selected.elements[0]).not.toHaveProperty('source');
+    expect(asked).toEqual([]);
+    const placed = JSON.parse(await warm(selected, { mapSource }).call('get_view', { project: '/p/a', source: true })) as { selected: { elements: Record<string, unknown>[] } };
+    expect(placed.selected.elements[0]).toMatchObject({ source: null });
+    expect(asked).toEqual(['e1']);
+  });
+
+  it('says Settings covers the canvas when it is open over the front tab', async () => {
+    const view = JSON.parse(await warm({ nodeIds: [], elements: [] }, { screen: () => ({ settingsOpen: true, windowOnScreen: true }) }).call('get_view', { project: '/p/a' })) as { tab: string };
+    expect(view.tab).toContain('Settings');
+    expect(view.tab).not.toContain('sees this canvas');
+  });
+
+  it('tells a tab asleep behind, one still loading in front and one that failed apart, without asking the tab', async () => {
+    const read = () => Promise.reject(new Error('asked a tab that cannot answer'));
+    const asleep = await rig({ tabWake: () => 'asleep', place: () => 'behind', readView: read }).call('get_view', { project: '/p/a' });
+    const loading = await rig({ tabWake: () => 'asleep', place: () => 'front', readView: read }).call('get_view', { project: '/p/a' });
+    const failed = await rig({ tabWake: () => 'failed', readView: read }).call('get_view', { project: '/p/a' });
+    expect(asleep).toContain('asleep');
+    expect(loading).toContain('still loading');
+    expect(failed).toContain('failed to load');
+    expect(new Set([asleep, loading, failed]).size).toBe(3);
   });
 });

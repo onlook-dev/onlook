@@ -22,7 +22,9 @@ test("reads which objects the person sees, whole or in part, beside the panels t
     landedMove: 3,
     tip: { x: 150, y: 130 },
     windowShown: true,
+    selected: { nodeIds: ['whole'], elements: [] },
   });
+  expect(answer.selected).toEqual({ nodeIds: ['whole'], elements: [] });
   expect(answer.inView).toEqual([
     { id: 'whole', whole: true },
     { id: 'part', whole: false },
@@ -40,6 +42,7 @@ test('a cursor still travelling, or under a panel, is not reported as seen', () 
     landedMove: 3,
     tip: { x: 150, y: 130 },
     windowShown: true,
+    selected: { nodeIds: [], elements: [] },
   });
   expect(answer.cursor).toEqual({ nodeId: 'whole', arrived: false, onScreen: false });
   expect(answer.inView.find((entry) => entry.id === 'whole')).toBeUndefined();

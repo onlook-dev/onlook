@@ -119,7 +119,7 @@ describe('telling the renderers', () => {
 
   it('an agent reaching a Project is activity and wakes a sleeping Tab, and only a changed flag is broadcast', () => {
     const { strip, log, sent, enter } = rig();
-    const idle = { wake: async () => undefined, sleep: async () => undefined };
+    const idle = { wake: async () => undefined, sleep: async () => undefined, isFrozen: () => false };
     const tab = enter({ id: 'a', workspacePath: '/p/a', isWorking: false, idle });
     enter({ id: 'b', workspacePath: '/p/b', isWorking: false });
     strip.noteWorking('/p/a', true);
