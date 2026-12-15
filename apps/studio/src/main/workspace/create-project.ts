@@ -216,7 +216,7 @@ export async function createProject(
     const cached = await deps.runSavedSetup(cwd, controller.signal);
     if (token.canceled) return settle({ kind: 'canceled' });
     if (cached !== null) {
-      if (!cached.ok) return fail('starting', cached.reason, context, setupErrorClass(cached), false);
+      if (!cached.ok) return fail('starting', cached.reason, context, setupErrorClass(cached));
       return settle({ kind: 'live', workspace });
     }
   }
@@ -302,9 +302,8 @@ export async function createProject(
   }
   if (started.kind === 'turn-ended') {
     recordProjectPreviewDiagnostics(cwd, { cause: 'start_turn_no_report' });
-    return fail('starting', t('project.create.detail.noServer'), context, 'dev_server_failed', false);
+    return fail('starting', t('project.create.detail.noServer'), context);
   }
-  if (started.frame.kind === 'not-placed') return fail('starting', t('projectSetup.failure.frameNotPlaced', { reason: started.frame.reason }), context);
 
   recordProjectPreviewDiagnostics(cwd, { expected_port: started.port, reported_port: started.port });
   const running = await Promise.race([
@@ -650,7 +649,8 @@ export function appProjectCreateDeps(
     hasSavedSetup: (cwd) => projectSetupService().read(cwd).saved !== null,
     hasFailedSavedSetup: (cwd) => {
       const { saved, failure, state } = projectSetupService().read(cwd);
-      return state === 'failed' && failure !== null && failure.revision === saved?.revision;
+      return state === 'failed' && failure !== null && failure.revision === saved?.revision &&
+        (failure.stage === 'prepare' || failure.stage === 'install' || failure.stage === 'start');
     },
     runSavedSetup: async (cwd, signal) => {
       const setup = projectSetupService();

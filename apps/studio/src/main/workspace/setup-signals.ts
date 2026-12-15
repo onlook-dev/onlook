@@ -161,7 +161,7 @@ export function noteSetupEvent(event: StudioEvent): void {
   const failed = event.isError === true;
   if (!failed && record.parked > 0) return;
   for (const waiter of waitingStarts(record)) {
-    settle(record, waiter, waiter.failure ? { kind: 'setup-failed', result: waiter.failure } : { kind: failed ? 'turn-failed' : 'turn-ended' });
+    settle(record, waiter, failed ? { kind: 'turn-failed' } : waiter.failure ? { kind: 'setup-failed', result: waiter.failure } : { kind: 'turn-ended' });
   }
 }
 

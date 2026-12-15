@@ -236,7 +236,7 @@ function makeRecorder(overrides: Partial<ProjectCreateDeps> = {}, script: Script
     authorFrame: async (cwd, port) => {
       calls.push('authorFrame');
       framed.push({ cwd, port });
-      return { kind: 'no-setup' };
+      return { kind: 'not-placed', reason: 'the recorder places nothing' };
     },
     awaitRunning: async () => {
       calls.push('awaitRunning');

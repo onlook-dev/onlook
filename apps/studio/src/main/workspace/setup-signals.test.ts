@@ -63,6 +63,13 @@ describe('awaitStartOutcome', () => {
     expect(await outcome).toEqual({ kind: 'setup-failed', result: setupFailure });
   });
 
+  it('keeps an explicit turn error ahead of earlier setup failures', async () => {
+    const outcome = awaitStartOutcome(A, createCancelToken(), place);
+    await observeSetupCommand(A, async () => setupFailure);
+    endTurn('failed', A, true);
+    expect(await outcome).toEqual({ kind: 'turn-failed' });
+  });
+
   it('does not let a canceled setup command attribute its result to a new start', async () => {
     const token = createCancelToken();
     const first = awaitStartOutcome(A, token, place);
