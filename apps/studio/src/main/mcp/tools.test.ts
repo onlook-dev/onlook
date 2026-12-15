@@ -12,7 +12,7 @@ import { macFor, type ClientKind, type Via } from './clients.js';
 import { guideText, primerFor } from './primer.js';
 import { NOT_IN_PLACE } from './run-tools.js';
 import { setupGuide } from './setup-guide.js';
-import { registerTools } from './tools.js';
+import { callEnd, registerTools, tabLimitText } from './tools.js';
 
 type Listed = { name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean } };
 
@@ -252,5 +252,27 @@ describe("a person's checkout and Onlook's Projects of it", () => {
     expect(await call('claude-code', 'local', 'read_project_file', { project: copy, path: '.git' })).toMatchObject({ isError: true, text: expect.stringContaining('git repository') });
     expect(await call('claude-code', 'local', 'write_project_file', { project: copy, path: '.git', content: 'gitdir: /planted' })).toMatchObject({ isError: true });
     expect(readFileSync(join(copy, '.git'), 'utf8')).toBe('gitdir: /repo/.git/worktrees/site-a1');
+  });
+});
+
+describe('what a call counts as (ONL-3689)', () => {
+  it('a reply at the tab limit is no error to the agent, and still counts as tab_limit', () => {
+    expect(callEnd({ errorReason: 'tab_limit' })).toEqual({ outcome: 'error', error_reason: 'tab_limit' });
+    expect(callEnd({})).toEqual({ outcome: 'ok' });
+  });
+});
+
+describe('the words at the tab limit (ONL-3689)', () => {
+  const tab = (n: number) => ({ name: `Site ${String(n)}`, project: `/srv/site-${String(n)}`, front: n === 0 });
+
+  it('lists the open tabs, and counts the rest as still opening when fewer than the limit have a path', () => {
+    const words = tabLimitText([0, 1, 2, 3, 4, 5, 6].map(tab));
+    expect(words).toContain('- Site 0: /srv/site-0 (front)');
+    expect(words).toContain('2 more are still opening.');
+
+  });
+
+  it('says nothing is still opening when every tab is listed', () => {
+    expect(tabLimitText([0, 1, 2, 3, 4, 5, 6, 7, 8].map(tab))).not.toContain('still opening');
   });
 });

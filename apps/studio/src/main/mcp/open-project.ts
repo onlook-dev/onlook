@@ -1,4 +1,4 @@
-import { refusal, text, type ToolResult, type WhyNot } from './blank-projects.js';
+import { atTabLimit, refusal, text, type ToolResult, type WhyNot } from './blank-projects.js';
 import { PANELS_HIDDEN } from './folder.js';
 
 export interface OpenProjectPorts {
@@ -20,7 +20,7 @@ export async function openProject(asked: string, ports: OpenProjectPorts, option
     return refusal(reason, errorReason);
   }
   const open = await ports.ensureOpen(cwd);
-  if (!open.ok) return refusal(open.reason, open.errorReason);
+  if (!open.ok) return open.errorReason === 'tab_limit' ? atTabLimit(`Onlook opened nothing: ${open.reason}`) : refusal(open.reason, open.errorReason);
   const held = ports.reveal(cwd);
   const panels = options.hidePanels === true && (await ports.hidePanels(cwd)) ? ` ${PANELS_HIDDEN}` : '';
   const page = await ports.onOpen(cwd);

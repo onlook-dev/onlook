@@ -2,7 +2,7 @@ import { isInPlaceWorkspace, type ProjectImportRefusalReason, type WorkspaceCrea
 import { flagOn } from '../flags/index.js';
 import { canonicalPath } from '../lib/canonical-path.js';
 import type { OutsideAgentErrorReason } from '../telemetry/events.js';
-import type { WhyNot } from './blank-projects.js';
+import { atTabLimit, refusal, text, type ToolResult, type WhyNot } from './blank-projects.js';
 import { expandHome, folderAsked, importRefusal, PANELS_HIDDEN, servingWords, type FolderChecked, type Served } from './folder.js';
 
 export interface OpenFolderPorts {
@@ -26,7 +26,7 @@ export interface OpenFolderPorts {
   elsewhere(cwd: string): string | undefined;
 }
 
-export type OpenFolderReply = { text: string; isError: false } | { text: string; isError: true; errorReason: OutsideAgentErrorReason };
+export type OpenFolderReply = { text: string; isError: false; errorReason?: 'tab_limit' } | { text: string; isError: true; errorReason: OutsideAgentErrorReason };
 
 const LIST_REFUSALS = {
   unreadable: "Onlook changed nothing: it could not read its list of folders shown in place, so it can't add this one. Tell the person; restarting Onlook may help.",
@@ -55,7 +55,7 @@ export async function openFolder(named: string, ports: OpenFolderPorts, options:
   const list = target.kind === 'folder' ? ports.inPlaceList() : 'ok';
   if (list !== 'ok') return refuse('project_list_unreadable', LIST_REFUSALS[list]);
   if ((target.kind === 'folder' || !ports.hasTab(target.cwd)) && ports.isAtProjectLimit()) {
-    return refuse('tab_limit', `Onlook changed nothing: the folder opens in a tab of its own. ${ports.tabCapText()}`);
+    return { text: `Onlook changed nothing: the folder opens in a tab of its own. ${ports.tabCapText()}`, isError: false, errorReason: 'tab_limit' };
   }
   const lines: string[] = [];
   let cwd: string;
@@ -102,4 +102,9 @@ export async function openFolder(named: string, ports: OpenFolderPorts, options:
   const elsewhere = ports.elsewhere(cwd);
   if (elsewhere !== undefined) lines.push(elsewhere);
   return { text: lines.join('\n'), isError: false };
+}
+
+export function openFolderAnswer(reply: OpenFolderReply): ToolResult {
+  if (reply.isError) return refusal(reply.text, reply.errorReason);
+  return reply.errorReason === 'tab_limit' ? atTabLimit(reply.text) : text(reply.text);
 }

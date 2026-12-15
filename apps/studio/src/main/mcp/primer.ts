@@ -24,7 +24,7 @@ How to work, because the person is watching:
 - Leave the person's own Frames and pages as they were unless they asked you to change them.`;
 
 const details = (fileToolsLine: string) => `More on how Onlook works:
-- Each open Project has a tab, at most ${String(MAX_PROJECT_TABS)} at once. A canvas tool opens its Project's tab when it isn't open, and says so in its reply. At the limit it refuses and lists the open tabs; close_tabs closes tabs, leaving the Project, its folder and its canvas as they were, and open_project opens one again.
+- Each open Project has a tab, at most ${String(MAX_PROJECT_TABS)} at once. A canvas tool opens its Project's tab when it isn't open, and says so in its reply. At the limit, open_project, open_folder and create_project open nothing and say so, listing the open tabs: ask the person which tab they're done with, and once they say, close it with close_tabs. Closing a tab leaves the Project, its folder and its canvas as they were, and open_project opens it again.
 - close_tabs leaves a tab open when closing it would lose something the person can see, such as code they have not saved or a running Onlook Agent turn, and says which.
 - Onlook's own agent, the Onlook Agent, works in some of these Projects through Project Chat. Your calls and its calls land on the same canvas.
 - A canvas has pages. list_pages lists them; list_frames lists the objects on every page, or on one page given its page_id, and says where each sits. Frames are placed in canvas coordinates: x grows right and y grows down.

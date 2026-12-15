@@ -54,7 +54,7 @@ import { checkFolder } from './folder.js';
 import { hidePanelsIn, openProject } from './open-project.js';
 import { nestedRepository, ownProjectHolding, type NestedRepository } from './nested.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
-import { openFolder } from './open-folder.js';
+import { openFolder, openFolderAnswer } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { Front } from './first-connection.js';
 import { readOnboardingState } from '../onboarding/state.js';
@@ -164,15 +164,19 @@ function projectTabs(): { name: string; project: string; front: boolean }[] {
     .map((tab) => ({ name: tab.name, project: tab.workspacePath!, front: tab.id === tabs.activeId }));
 }
 
-function tabCapText(): string {
-  const open = projectTabs()
-    .map((tab) => `- ${tab.name}: ${tab.project}${tab.front ? ' (front)' : ''}`)
-    .join('\n');
+/** The limit also counts a draft being made and tabs still opening, which have no Project path yet to list. */
+export function tabLimitText(tabs: readonly { name: string; project: string; front: boolean }[]): string {
+  const open = tabs.map((tab) => `- ${tab.name}: ${tab.project}${tab.front ? ' (front)' : ''}`).join('\n');
+  const opening = MAX_PROJECT_TABS - tabs.length;
   return (
-    `Onlook keeps at most ${String(MAX_PROJECT_TABS)} Project tabs open, and ${String(MAX_PROJECT_TABS)} are open:\n${open}\n` +
-    `close_tabs closes tabs by Project path. ${CLOSING_KEEPS}`
+    `Onlook keeps at most ${String(MAX_PROJECT_TABS)} Project tabs open, and has no room for another.\n` +
+    (tabs.length === 0 ? '' : `Project tabs open now:\n${open}\n`) +
+    (opening > 0 ? `${String(opening)} more ${opening === 1 ? 'is' : 'are'} still opening.\n` : '') +
+    `To make room, ask the person which tab they're done with, and once they say, close it with close_tabs, which takes Project paths. ${CLOSING_KEEPS}`
   );
 }
+
+const tabCapText = (): string => tabLimitText(projectTabs());
 
 /** Its tab is open with its canvas loaded: working there changes nothing on the person's screen. */
 async function isWarm(cwd: string): Promise<boolean> {
@@ -296,6 +300,10 @@ function firstReplyOf(hooks: ToolHooks): string | undefined {
   }
 }
 
+export function callEnd(answer: Pick<AnyResult, 'errorReason'>): OutsideAgentCallEnd {
+  return answer.errorReason === undefined ? { outcome: 'ok' } : { outcome: 'error', error_reason: answer.errorReason };
+}
+
 function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): WireHandler {
   return async (args, extra) => {
     let end: OutsideAgentCallEnd = { outcome: 'error', error_reason: 'threw' };
@@ -308,7 +316,7 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Wir
       const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
       const answer = await handler(args, extra);
       await fronted();
-      end = answer.isError === true ? { outcome: 'error', error_reason: answer.errorReason } : { outcome: 'ok' };
+      end = callEnd(answer);
       const { errorReason: _errorReason, ...result } = answer;
       const first = firstReplyOf(hooks);
       return first === undefined ? result : { ...result, content: [{ type: 'text', text: first }, ...result.content] };
@@ -468,7 +476,7 @@ async function openFolderTool(asked: string, hide: boolean, via: Via, kind: Clie
     isStarterServed: isStarterServedProject,
     elsewhere: (cwd) => elsewhere(cwd, via, isOpen, kind),
   }, { hidePanels: hide, runTools });
-  return reply.isError ? refusal(reply.text, reply.errorReason) : text(reply.text);
+  return openFolderAnswer(reply);
 }
 
 const LOSS_WORDS = {
