@@ -11,8 +11,8 @@ import { checkFirstPage, FIRST_PAGE_ENTRY, type FileReply } from './files.js';
 import { PANELS_HIDDEN, servingWords, type Served } from './folder.js';
 import type { FileToolsRefusal } from './inside.js';
 
-/** `errorReason` is for telemetry: `counted` takes it off before the reply leaves. */
-export type Answer<Content> = { content: Content[]; isError?: false; errorReason?: never } | { content: Content[]; isError: true; errorReason: OutsideAgentErrorReason };
+/** `errorReason` is for telemetry: `counted` takes it off before the reply leaves. At the tab limit the agent gets no error, so it can sort it out with the person. */
+export type Answer<Content> = { content: Content[]; isError?: false; errorReason?: 'tab_limit' } | { content: Content[]; isError: true; errorReason: OutsideAgentErrorReason };
 
 export type ToolResult = Answer<{ type: 'text'; text: string }>;
 
@@ -28,6 +28,10 @@ export function text(value: string): ToolResult {
 
 export function refusal(value: string, errorReason: OutsideAgentErrorReason): ToolResult {
   return { content: [{ type: 'text', text: value }], isError: true, errorReason };
+}
+
+export function atTabLimit(value: string): ToolResult {
+  return { content: [{ type: 'text', text: value }], errorReason: 'tab_limit' };
 }
 
 export interface BlankFrame {
@@ -236,7 +240,7 @@ export function blankProjects(deps: BlankProjectDeps) {
         return refusal(`${MADE_NOTHING} Onlook is not set up yet: the person finishes setting it up in its window, which includes choosing where new Projects go. After that, create_project works.`, 'not_set_up');
       }
       if (setup !== 'ready') return refusal(`${MADE_NOTHING} Onlook is not signed in. Ask the person to sign in, in Onlook's window, then call create_project again.`, 'signed_out');
-      if (deps.atProjectLimit() === true) return refusal(`${MADE_NOTHING} A new Project opens in a tab of its own. ${deps.tabCapText()}`, 'tab_limit');
+      if (deps.atProjectLimit() === true) return atTabLimit(`${MADE_NOTHING} A new Project opens in a tab of its own. ${deps.tabCapText()}`);
       const created = await deps.create({ workspaceName: slugify(displayName), displayName }, page.files);
       if ('busy' in created) return refusal(`${MADE_NOTHING} Onlook is already making a Project; call create_project again once it is done.`, 'busy');
       if (!created.ok) {

@@ -240,7 +240,6 @@ describe('create_project', () => {
 
   for (const [why, overrides] of [
     ['Onlook is not set up yet', { setup: () => 'not-set-up' as const }],
-    ['every Project tab is taken', { atProjectLimit: () => true }],
     ['Onlook has no window', { atProjectLimit: () => undefined }],
   ] as const) {
     it(`makes nothing when ${why}`, async () => {
@@ -249,6 +248,13 @@ describe('create_project', () => {
       expect(calls.creates).toHaveLength(0);
     });
   }
+
+  it('at the tab limit makes nothing, and the agent hears no error while telemetry counts the limit (ONL-3689)', async () => {
+    const { tools, calls } = fakeApp({ atProjectLimit: () => true, tabCapText: () => 'ask the person to close a tab' });
+    const reply = await tools.createProject('Page', page, 'claude-code');
+    expect(reply).toStrictEqual({ content: [{ type: 'text', text: expect.stringContaining('ask the person to close a tab') }], errorReason: 'tab_limit' });
+    expect(calls.creates).toHaveLength(0);
+  });
 
   it('waits for the account to be read at launch instead of telling someone already set up that they are not (ONL-3671)', async () => {
     let isRead = false;

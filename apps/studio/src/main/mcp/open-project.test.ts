@@ -89,6 +89,20 @@ describe('open_project with hide_panels (ONL-3492)', () => {
   });
 });
 
+describe('open_project at the tab limit (ONL-3689)', () => {
+  test('opens nothing and answers without an error, while telemetry counts the limit', async () => {
+    const rig = ports(false);
+    const reply = await openProject(PROJECT, { ...rig.ports, ensureOpen: () => Promise.resolve({ ok: false, reason: 'ask the person to close a tab', errorReason: 'tab_limit' }) });
+    expect(reply).toStrictEqual({ content: [{ type: 'text', text: 'Onlook opened nothing: ask the person to close a tab' }], errorReason: 'tab_limit' });
+    expect(rig.steps).toEqual([]);
+  });
+
+  test('any other reason the tab did not open is still an error', async () => {
+    const reply = await openProject(PROJECT, { ...ports(false).ports, ensureOpen: () => Promise.resolve({ ok: false, reason: 'no', errorReason: 'canvas_timeout' }) });
+    expect(reply).toMatchObject({ isError: true, errorReason: 'canvas_timeout' });
+  });
+});
+
 describe("open_project's reply says where the Project's files are", () => {
   test("names Onlook's copy and the folder it came from to an agent on this Mac, and not through the relay", async () => {
     const { checkout, copy } = seedCopyOfCheckout('open-project-files');

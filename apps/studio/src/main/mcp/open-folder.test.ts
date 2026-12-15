@@ -6,7 +6,7 @@ import { cleanupTempFixtures, makeDirWithFiles, makeStateRoot, makeWorkspaceRoot
 import { canonicalPath } from '../lib/canonical-path.js';
 import type { OutsideAgentErrorReason } from '../telemetry/events.js';
 import { rememberProject, resetWorkspaceCache, workspaceRoot } from '../workspace/store.js';
-import { openFolder, type OpenFolderPorts } from './open-folder.js';
+import { openFolder, openFolderAnswer, type OpenFolderPorts } from './open-folder.js';
 import { elsewhere } from './where.js';
 
 const enteringStateRoot = process.env['STUDIO_STATE_ROOT'];
@@ -179,7 +179,7 @@ describe('open_folder (ONL-3462)', () => {
     expect(await openFolder(FOLDER, rig.ports)).toEqual({ text: 'no repository there', isError: true, errorReason: 'needs_git_init' });
   });
 
-  test('at the tab limit, a folder that could open is left unchanged and unregistered (ONL-3671)', async () => {
+  test('at the tab limit, a folder that could open is left unchanged and unregistered, and the agent hears no error (ONL-3671, ONL-3689)', async () => {
     const rig = ports({
       isAtProjectLimit: () => true,
       tabCapText: () => 'close a tab',
@@ -188,8 +188,7 @@ describe('open_folder (ONL-3462)', () => {
 
     const reply = await openFolder(FOLDER, rig.ports);
 
-    expect(reply.isError).toBe(true);
-    expect(reply.text).toContain('close a tab');
+    expect(reply).toEqual({ text: expect.stringContaining('close a tab'), isError: false, errorReason: 'tab_limit' });
     expect(rig.asked).toEqual([]);
   });
 
@@ -203,7 +202,6 @@ describe('open_folder (ONL-3462)', () => {
   test.each([
     ['no_window', { hasWindow: () => false }],
     ['project_list_unreadable', { inPlaceList: () => 'newer' }],
-    ['tab_limit', { isAtProjectLimit: () => true }],
     ['git_failed', { checkFolder: (folder) => Promise.resolve({ ok: true, folder, start: () => Promise.resolve({ ok: false, errorReason: 'git_failed', refusal: 'no' }) }) }],
     ['busy', { register: () => Promise.resolve({ ok: false, reason: 'busy' }) }],
     ['canvas_timeout', { ensureOpen: () => Promise.resolve({ ok: false, reason: 'no', errorReason: 'canvas_timeout' }) }],
@@ -267,5 +265,16 @@ describe("open_folder names Onlook's other Projects of the same repository", () 
     expect(local.isError).toBe(false);
     expect(local.text).toContain(`${canonicalPath(copy)}, Onlook's copy of ${canonicalPath(checkout)}, on branch onlook/site`);
     expect((await reply('cloud')).text).not.toContain(canonicalPath(copy));
+  });
+});
+
+describe('what open_folder answers the agent (ONL-3689)', () => {
+  test('at the tab limit there is no error, and telemetry still counts tab_limit', () => {
+    expect(openFolderAnswer({ text: 'no room', isError: false, errorReason: 'tab_limit' })).toStrictEqual({ content: [{ type: 'text', text: 'no room' }], errorReason: 'tab_limit' });
+  });
+
+  test('a refusal stays an error, and an opened folder carries no reason', () => {
+    expect(openFolderAnswer({ text: 'no', isError: true, errorReason: 'busy' })).toMatchObject({ isError: true, errorReason: 'busy' });
+    expect(openFolderAnswer({ text: 'opened', isError: false })).toStrictEqual({ content: [{ type: 'text', text: 'opened' }] });
   });
 });
