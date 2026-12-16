@@ -1,6 +1,6 @@
 /** In-process CDP: a debug port is attachable by any local process (ONL-1995). A script runs only on a local origin; a capture runs on any page a Frame shows (ONL-2658). */
 
-import { session, webContents, type NativeImage, type WebContents } from 'electron';
+import electron, { session, webContents, type NativeImage, type WebContents } from 'electron';
 import {
   ARTIFACT_SCHEME,
   ARTIFACTS_PARTITION,
@@ -18,6 +18,7 @@ import { everyWebContents } from '../frames/guests.js';
 import { rendererSharing } from '../frames/sharing.js';
 import { measureSpan } from '../perf/probe.js';
 import { transitionPageLifecycle } from './lifecycle.js';
+import { captureFramePage } from './frame-page.js';
 import {
   captureViewPort,
   captureQueuedView,
@@ -479,6 +480,19 @@ async function captureRevealedGuest(deps: GuestCommandDeps, retryResize = true, 
 
 /** Not the preload's world and not the page's: a read the page's own scripts cannot see or shadow. */
 const PAGE_READ_WORLD_ID = 2297;
+
+export function captureBoundFramePage(guest: WebContents, current: () => boolean | Promise<boolean>, staticNote: string, signal: AbortSignal) {
+  return withFrameAwake(guest, () => withGuest(guest, (send) => captureFramePage({
+    current,
+    send,
+    evaluate: (code) => guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code }]),
+    rasterToPng(bytes) {
+      const image = electron.nativeImage.createFromBuffer(bytes);
+      const { width, height } = image.getSize();
+      return image.isEmpty() || width * height > 16_000_000 ? undefined : image.toPNG();
+    },
+  }, { staticNote, signal })));
+}
 
 /** No `debugger.attach`: this runs on every `list_frames`, and an open DevTools refuses a second attachment (ONL-2297). */
 export async function readGuestPageError(deps: GuestCommandDeps): Promise<GuestReadOutcome> {

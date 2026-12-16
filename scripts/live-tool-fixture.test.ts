@@ -5,12 +5,12 @@ import { recordingSinks, toolsPrompt } from '../tests/live/tool-fixture.js';
 import { checkScratch } from './check-scratch.js';
 
 const ARTIFACT_CASES: [Parameters<StudioToolSinks['onArtifact']>[0], string][] = [
-  ['create', 'create_artifact'],
-  ['read', 'read_artifact'],
-  ['set', 'set_artifact'],
-  ['import', 'import_artifact'],
-  ['place', 'place_artifact'],
-  ['fork', 'fork_artifact'],
+  ['create', 'create_sample'],
+  ['read', 'read_sample'],
+  ['set', 'set_sample'],
+  ['import', 'import_sample'],
+  ['place', 'place_sample'],
+  ['fork', 'fork_sample'],
 ];
 
 function argumentsFor(name: string): Record<string, unknown> {

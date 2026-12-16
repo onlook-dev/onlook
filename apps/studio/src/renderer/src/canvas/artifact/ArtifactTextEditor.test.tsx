@@ -111,7 +111,7 @@ it('shows the read-only refusal without replacing it with a stale-content messag
     await React.act(async () => { root.render(<ArtifactTextEditor target={target} stale={false} onSave={async () => ({ outcome: 'readOnly' })} onDone={() => {}} onCancel={() => {}} />); });
     const field = container.querySelector('textarea')!;
     await React.act(async () => { field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
-    expect(container.querySelector('[data-testid="artifact-text-error"]')?.textContent).toBe('This artifact is read-only.');
+    expect(container.querySelector('[data-testid="artifact-text-error"]')?.textContent).toBe('This sample is read-only.');
     expect(field.readOnly).toBe(true);
   } finally {
     await React.act(async () => { root.unmount(); });

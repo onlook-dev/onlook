@@ -3,7 +3,7 @@
   "agentStatus.change": "{verb} {subject} {what}",
   "agentStatus.created": "{verb} {subject}",
   "agentStatus.created.browser": "{verb} the {subject} frame",
-  "agentStatus.created.artifact": "{verb} the {subject} artifact",
+  "agentStatus.created.artifact": "{verb} the {subject} sample",
   "agentStatus.created.image": "{verb} the {subject} image",
   "agentStatus.created.section": "{verb} the {subject} section",
   "agentStatus.created.text": "{verb} the text “{subject}”",

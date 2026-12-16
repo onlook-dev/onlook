@@ -87,6 +87,9 @@ import {
 } from '../canvas/index.js';
 import { inspirationOpeningFor } from './inspiration.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
+import { canvasSharing } from '../cloud/share.js';
+import { createCanvasShare } from '../canvas/share.js';
+import { createShareTool } from './share-tool.js';
 import { projectKey, type ProjectKey } from '../project/key.js';
 import { projectMap, projectSet } from '../project/state.js';
 import { deleteProjectFiles } from './delete-project-file.js';
@@ -1772,6 +1775,11 @@ export class AgentHost {
 
     const sessionId: { current?: string } = {};
     const own: { current?: AgentBackend } = {};
+    if (canvasSharing()) {
+      const prepare = createCanvasShare({ available: canvasSharing, snapshot: canvasSnapshotFor });
+      studioSinks.shareCanvasItem = createShareTool((nodeId, signal) => prepare(cwd, nodeId, signal, () =>
+        own.current !== undefined && this.sessions.get(cwd) === own.current && !this.superseded.has(own.current)));
+    }
     const publishState = this.makeEmitState(cwd, sessionId, sessionWorkingFrames);
     const emitState = (state: BackendState): void => {
       if (own.current !== undefined && this.superseded.has(own.current)) return;

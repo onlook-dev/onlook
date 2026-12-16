@@ -1,17 +1,106 @@
-/** Separate from `store.ts` so the protocol handler composes a path without closing a cycle back through it (ONL-2568). */
+/** Shared with the protocol handler without a cycle through `store.ts` (ONL-2568). */
+import { lstatSync, mkdirSync, realpathSync, renameSync, statSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { type ArtifactId, isArtifactId } from '@studio/events';
 import { stateRoot } from '../state/root.js';
 
 /** Under `stateRoot()`, never `workspaceRoot()`: project teardown erases that root (ONL-2568). */
-export function artifactsDir(): string {
-  return join(stateRoot(), 'artifacts');
+function sampleRoots(): { legacy: string; canonical: string } {
+  const root = stateRoot();
+  return { legacy: join(root, 'artifacts'), canonical: join(root, 'samples') };
+}
+
+function statIfPresent(path: string): Stats | undefined {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+    throw error;
+  }
+}
+
+/** Move everything in one rename. A failed move leaves the old root available for the next attempt. */
+export function migrateSamplesDirectory(): void {
+  const { legacy, canonical } = sampleRoots();
+  try {
+    if (statIfPresent(legacy)?.isDirectory() && statIfPresent(canonical) === undefined) {
+      renameSync(legacy, canonical);
+    }
+  } catch { return; }
+}
+
+export function sampleDirectories(): string[] {
+  const { legacy, canonical } = sampleRoots();
+  const roots: string[] = [];
+  try {
+    if (legacyDirectory(legacy, canonical) !== undefined) roots.push(legacy);
+  } catch { }
+  try {
+    if (statIfPresent(canonical)?.isDirectory()) roots.push(canonical);
+  } catch { }
+  return roots;
+}
+
+/** Older builds accepted a linked root. Use it in place, unless it already aliases the canonical root. */
+function legacyDirectory(legacy: string, canonical: string): string | undefined {
+  const stat = statIfPresent(legacy);
+  if (stat === undefined) return undefined;
+  if (stat.isDirectory()) return legacy;
+  if (!stat.isSymbolicLink() || !statSync(legacy).isDirectory()) throw new Error('legacy sample root is not a directory');
+  if (statIfPresent(canonical)?.isDirectory() && realpathSync(legacy) === realpathSync(canonical)) return undefined;
+  return legacy;
+}
+
+function occupied(root: string, id: ArtifactId): boolean {
+  const directory = join(root, id);
+  return statIfPresent(directory) !== undefined || statIfPresent(`${directory}.previous`) !== undefined;
+}
+
+function canonicalDirectory(root: string): Stats | undefined {
+  const stat = statIfPresent(root);
+  if (stat !== undefined && !stat.isDirectory()) throw new Error('sample root is not a directory');
+  return stat;
+}
+
+/** New Samples never go into the legacy root or mask an existing record or its recovery copy. */
+export function newSampleDirectory(id: ArtifactId): string {
+  const { legacy, canonical } = sampleRoots();
+  if (!isArtifactId(id)) throw new Error('sample id is unavailable');
+  const oldRoot = legacyDirectory(legacy, canonical);
+  const target = canonicalDirectory(canonical);
+  if ((oldRoot !== undefined && occupied(oldRoot, id)) || (target !== undefined && occupied(canonical, id))) {
+    throw new Error('sample id is unavailable');
+  }
+  if (target === undefined && statIfPresent(legacy)?.isDirectory()) {
+    throw new Error('sample directory migration is pending');
+  }
+  mkdirSync(canonical, { recursive: true });
+  return join(canonical, id);
+}
+
+export function hasSampleConflict(id: ArtifactId): boolean {
+  if (!isArtifactId(id)) return false;
+  const { legacy, canonical } = sampleRoots();
+  const oldRoot = legacyDirectory(legacy, canonical);
+  if (oldRoot === undefined || !occupied(oldRoot, id)) return false;
+  try {
+    return statIfPresent(canonical)?.isDirectory() === true && occupied(canonical, id);
+  } catch {
+    return true;
+  }
 }
 
 /** The grammar gate stands before every path join, so renderer or agent text never reaches one. */
 export function artifactDir(id: ArtifactId): string {
   if (!isArtifactId(id)) throw new Error('refusing to compose an artifact path from a malformed id');
-  return join(artifactsDir(), id);
+  const { legacy, canonical } = sampleRoots();
+  const oldRoot = legacyDirectory(legacy, canonical);
+  const root = oldRoot !== undefined && occupied(oldRoot, id) ? oldRoot : canonical;
+  if (root === canonical) canonicalDirectory(canonical);
+  const directory = join(root, id);
+  const stat = statIfPresent(directory);
+  if (stat !== undefined && !stat.isDirectory()) throw new Error('sample is not a directory');
+  return directory;
 }
 
 export function artifactManifestPath(id: ArtifactId): string {
@@ -22,6 +111,3 @@ export function artifactManifestPath(id: ArtifactId): string {
 export function artifactFilePath(id: ArtifactId, relativePath: string): string {
   return join(artifactDir(id), relativePath);
 }
-
-/** The index sits beside `artifacts/`: quarantine writes a sibling, which inside the store would land among real entries (ONL-2568). */
-export const ARTIFACT_INDEX_DOMAIN = 'artifacts-index';

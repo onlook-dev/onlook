@@ -310,7 +310,7 @@ export function listFramesTool(onListFrames: CanvasToolSinks['onListFrames']): L
   return tool(
     LIST_FRAMES_TOOL_NAME,
     'List every object on the Onlook canvas: its `kind` — "browser" for a frame, "text" for ' +
-      'words written on the canvas, "image" for a picture beside them, "artifact" for an Artifact, ' +
+      'words written on the canvas, "image" for a picture beside them, "artifact" for a Sample, ' +
       '"section" for a named area that groups the objects inside it — with id, name, position ' +
       'and size, the canvas page it is on, and its stack rank within that canvas page (0 is the ' +
       'back-most object on it; higher paints on top). A frame also reports the address it is ' +
@@ -657,7 +657,7 @@ const createSectionSchema = {
 
 export function createSectionTool(onCreateFrame: CanvasToolSinks['onCreateFrame']): SdkMcpToolDefinition<typeof createSectionSchema> {
   return tool(CREATE_SECTION_TOOL_NAME,
-    'Add a named section behind objects on the canvas. Enclose frames and artifacts to group them. Moving a section with move_frame or move_frames also moves its enclosed objects. Resizing or removing a section leaves its objects unchanged.',
+    'Add a named section behind objects on the canvas. Enclose frames and Samples to group them. Moving a section with move_frame or move_frames also moves its enclosed objects. Resizing or removing a section leaves its objects unchanged.',
     createSectionSchema,
     async (args) => reported(await onCreateFrame({ kind: 'section', name: args.name, x: args.x, y: args.y, width: args.width, height: args.height, pageId: args.page_id }), 'Onlook added a section', 'section'),
     { alwaysLoad: true, annotations: { title: 'Add a section', readOnlyHint: false, destructiveHint: false } },
@@ -744,9 +744,9 @@ export type ClearFrameQuoteTool = SdkMcpToolDefinition<typeof clearFrameQuoteSch
 export function clearFrameQuoteTool(onClearFrameQuote: CanvasToolSinks['onClearFrameQuote']): ClearFrameQuoteTool {
   return tool(
     CLEAR_FRAME_QUOTE_TOOL_NAME,
-    'Take down the quote a frame or an artifact shows, when what it describes will not be built ' +
+    'Take down the quote a frame or a Sample shows, when what it describes will not be built ' +
       `there after all. Onlook takes a quote down by itself ${quoteLiftWords(true, 'either')}. ` +
-      'frame_id is the canvas id of either, as list_frames reports it: for an artifact, the `id` of ' +
+      'frame_id is the canvas id of either, as list_frames reports it: for a Sample, the `id` of ' +
       'its placement, not its `artifactId`.',
     clearFrameQuoteSchema,
     async (args) => {
@@ -755,7 +755,7 @@ export function clearFrameQuoteTool(onClearFrameQuote: CanvasToolSinks['onClearF
     },
     {
       alwaysLoad: true,
-      annotations: { title: 'Take down a frame’s or an artifact’s quote', readOnlyHint: false, destructiveHint: false },
+      annotations: { title: 'Take down a frame’s or a Sample’s quote', readOnlyHint: false, destructiveHint: false },
     },
   );
 }
@@ -785,7 +785,7 @@ const existingFrameQuoteArg = (liftsAtTurnEnd: boolean) => z
   .optional()
   .describe(
     `${quoteBriefWords('page', FRAME_QUOTE_MAX_LENGTH)} Give it when you are about to build a page into this ` +
-      'frame or artifact: the user then sees the brief over it, not the page half-built, ' +
+      'frame or Sample: the user then sees the brief over it, not the page half-built, ' +
       `and Onlook takes it down ${quoteLiftWords(liftsAtTurnEnd)}. ` +
       'Give the size the page needs in the same call. Pointing the frame at another address with ' +
       'set_frame_url takes the quote down, so do that first.',
@@ -824,7 +824,7 @@ export function moveFrameTool(onMoveFrame: CanvasToolSinks['onMoveFrame'], quote
       return text(
         outcome.quoted === true
           ? `${said} It shows your quote, and Onlook takes it down ${quoteLiftWords(true)}. Build that page in this frame.`
-          : `${said} Onlook put no quote on it: only a frame or an artifact shows one.`,
+          : `${said} Onlook put no quote on it: only a frame or a Sample shows one.`,
       );
     },
     {
@@ -1317,7 +1317,7 @@ export function evaluateInFrameTool(
     'Run JavaScript inside a frame’s page and get the result back, so you can CHECK what ' +
       'actually rendered instead of assuming an edit worked — computed styles, element text, ' +
       'how many rows a list has. Runs in any web page a frame shows, your dev server or another ' +
-      'site, and in Artifacts on the Canvas. list_frames shows you where each frame ' +
+      'site, and in Samples on the Canvas. list_frames shows you where each frame ' +
       'currently is. To put the page in a state and then see it — a moment mid-animation, an ' +
       'open menu, a scrolled position — ' +
       (inProjectChat

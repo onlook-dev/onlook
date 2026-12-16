@@ -234,6 +234,12 @@ export interface CanvasUndoRequest {
   docId: CanvasDocId;
 }
 
+export interface CapturedFramePage {
+  html: string;
+  findings: readonly string[];
+  omissions: readonly string[];
+}
+
 export interface CanvasSnapshot {
   /** `null`, never a minted empty document: its id would be one the registry never issued. */
   doc: CanvasDoc | null;

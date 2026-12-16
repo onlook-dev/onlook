@@ -3,7 +3,9 @@ import { defineDomain } from '../state/store.js';
 import { join } from 'node:path';
 import { canWriteStateFile, writeStateFile } from '../state/file.js';
 import { stateRoot } from '../state/root.js';
-import { ARTIFACT_INDEX_DOMAIN } from './dir.js';
+
+/** Kept beside both roots under its original name; moving the content does not require an index write. */
+const ARTIFACT_INDEX_DOMAIN = 'artifacts-index';
 
 /** Every field here is also in the artifact's manifest, so the index is rebuildable from disk (ONL-2568). */
 export interface ArtifactIndexRow {

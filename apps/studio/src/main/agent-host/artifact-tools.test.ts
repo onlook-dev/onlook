@@ -8,16 +8,16 @@ function placeTool(quotes: boolean, seen: ArtifactToolInput[] = []) {
   const tool = artifactTools(async (_verb, input) => {
     seen.push(input);
     return { ok: true, value: { node: { id: 'a1' } } };
-  }, quotes).find((definition) => definition.name === 'place_artifact');
-  if (tool === undefined) throw new Error('place_artifact is not offered');
+  }, quotes).find((definition) => definition.name === 'place_sample');
+  if (tool === undefined) throw new Error('place_sample is not offered');
   return tool as unknown as {
     inputSchema: Record<string, { safeParse: (value: unknown) => { success: boolean; data?: unknown } }>;
     handler: (args: unknown, extra: unknown) => Promise<{ content: { text: string }[] }>;
   };
 }
 
-describe('a quote on a placed artifact (ONL-2960)', () => {
-  it('passes the trimmed quote through and says the artifact shows it', async () => {
+describe('a quote on a placed Sample (ONL-2960)', () => {
+  it('passes the trimmed quote through and says the Sample shows it', async () => {
     const seen: ArtifactToolInput[] = [];
     const tool = placeTool(true, seen);
     const quote = tool.inputSchema['quote']!.safeParse('  A pricing card  ').data;

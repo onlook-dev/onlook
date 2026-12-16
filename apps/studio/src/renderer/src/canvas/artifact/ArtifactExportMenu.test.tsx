@@ -15,10 +15,10 @@ it('mounts all menu actions on first opening and retains them while the menu clo
       state.mockRestore();
     }
     const markup = renderToStaticMarkup(menu);
-    expect(markup).toContain('Rename artifact');
+    expect(markup).toContain('Rename sample');
     expect(markup).toContain('Export HTML');
     expect(markup).toContain('Export PDF');
-    expect(markup).toContain('Delete artifact');
+    expect(markup).toContain('Delete sample');
     expect(markup).toContain('Export PNG 1x');
     expect(markup).toContain('Export PNG 2x');
     expect(markup).toContain('Export JPEG');

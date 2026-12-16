@@ -29,7 +29,7 @@ beforeEach(() => {
   resetArtifactIndexCache();
 });
 
-const dirOf = (id: string): string => join(stateRoot, 'artifacts', id);
+const dirOf = (id: string): string => join(stateRoot, 'samples', id);
 
 async function make(id: string, html = '<h1>page</h1>'): Promise<void> {
   await createArtifactStore({ mintId: () => id }).create({ title: 'Fixture', html });

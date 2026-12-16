@@ -69,27 +69,27 @@ function sinks(overrides: Partial<StudioToolSinks> = {}): StudioToolSinks {
 }
 
 describe('the declaration codex receives', () => {
-  it('exposes bounded targeted artifact edits to Claude and Codex through the same schema', async () => {
+  it('exposes bounded targeted Sample edits to Claude and Codex through the same schema', async () => {
     const calls: unknown[] = [];
     const configured = sinks({ onArtifact: async (verb, input) => {
       calls.push({ verb, input });
       return { ok: true, value: { updated: true } };
     } });
     const input = { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', edits: [{ path: 'pages/hero.css', oldText: 'red', newText: 'blue' }] };
-    const claude = artifactTools(configured.onArtifact).find((definition) => definition.name === 'set_artifact');
+    const claude = artifactTools(configured.onArtifact).find((definition) => definition.name === 'set_sample');
     expect(claude).toBeDefined();
     const shape = claude?.inputSchema as unknown as Record<string, import('zod').z.ZodTypeAny>;
     expect(shape['edits']?.safeParse(input.edits).success).toBe(true);
     expect(shape['edits']?.safeParse([]).success).toBe(false);
     expect(shape['edits']?.safeParse([{ path: 'pages/hero.css', oldText: '', newText: 'blue' }]).success).toBe(false);
     expect(shape['edits']?.safeParse(Array.from({ length: 129 }, () => input.edits[0])).success).toBe(false);
-    const codex = appServerToolSpecs(configured).find((spec) => spec.name === 'set_artifact');
+    const codex = appServerToolSpecs(configured).find((spec) => spec.name === 'set_sample');
     const properties = codex?.inputSchema['properties'] as Record<string, Record<string, unknown>>;
     expect(properties['edits']).toMatchObject({ type: 'array', minItems: 1, maxItems: 128 });
     expect(codex?.description).toBe(claude?.description);
-    expect(artifactTools(configured.onArtifact).find((definition) => definition.name === 'create_artifact')?.inputSchema).not.toHaveProperty('edits');
+    expect(artifactTools(configured.onArtifact).find((definition) => definition.name === 'create_sample')?.inputSchema).not.toHaveProperty('edits');
     await claude?.handler(input as never, {} as never);
-    await appServerToolRunner(configured)('set_artifact', input);
+    await appServerToolRunner(configured)('set_sample', input);
     expect(calls).toEqual([{ verb: 'set', input }, { verb: 'set', input }]);
   });
 
@@ -102,13 +102,13 @@ describe('the declaration codex receives', () => {
     expect(seen).toEqual([turn.signal, undefined]);
   });
 
-  it('runs all six artifact verbs through the same scoped reporter as Claude', async () => {
+  it('runs all six Sample verbs through the same scoped reporter as Claude', async () => {
     const calls: string[] = [];
     const configured = sinks({ onArtifact: async (verb) => {
       calls.push(verb);
       return { ok: true, value: { received: verb } };
     } });
-    const names = ['create_artifact', 'read_artifact', 'set_artifact', 'import_artifact', 'place_artifact', 'fork_artifact'];
+    const names = ['create_sample', 'read_sample', 'set_sample', 'import_sample', 'place_sample', 'fork_sample'];
     const runner = appServerToolRunner(configured);
     for (const name of names) {
       const result = await runner(name, { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Idea', path: 'idea.html' });
@@ -180,6 +180,7 @@ describe('the approval gate', () => {
       UNDO_CANVAS_TOOL_NAME,
       REDO_CANVAS_TOOL_NAME,
       DELETE_PAGE_TOOL_NAME,
+      'share_canvas_item',
     ]);
   });
 });

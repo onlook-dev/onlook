@@ -100,7 +100,7 @@ export function createArtifactAccess(deps: ArtifactAccessDeps): ArtifactToolRepo
     }
     if (verb === 'place') {
       const pagePath = manifestPagePath(read.manifest, input.pagePath);
-      if (pagePath === undefined) return refusal('Choose a page listed by read_artifact.');
+      if (pagePath === undefined) return refusal('Choose a page listed by read_sample.');
       if (input.quote !== undefined && !(madeEmpty.has(id) && (await isStillEmpty(id)))) {
         return refusal('A quote goes only on an artifact you created in this session without content and have not written yet. Place this one without a quote.');
       }

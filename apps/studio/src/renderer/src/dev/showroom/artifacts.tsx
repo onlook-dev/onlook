@@ -54,7 +54,7 @@ function LiveViewer(): React.JSX.Element {
   const [artifact, setArtifact] = useState<ArtifactSummary | null>(null);
   useEffect(() => {
     let active = true;
-    void studio().artifactCreate({title: 'Live artifact'}).then((created) => { if (active && 'ok' in created) setArtifact(created.artifact); });
+    void studio().artifactCreate({title: 'Live Sample'}).then((created) => { if (active && 'ok' in created) setArtifact(created.artifact); });
     return () => { active = false; };
   }, []);
   return artifact ? <ArtifactPageViewer artifact={artifact} pagePath={artifact.pagePath} onNavigate={noop} onClose={noop} /> : <div />;

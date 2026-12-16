@@ -17,6 +17,10 @@ import { useLatestRef } from '../../useLatestRef.js';
 import { isCodePanelVisible, noteCodeOpened, useSelectionMappingRequest } from '../../code/selectionMapping.js';
 import { useCodeStore } from '../../code/store.js';
 import { useSettingsStore } from '../../settings/store.js';
+import { useOnlookState } from '../../app/onlookState.js';
+import { capable } from '../../capabilities.js';
+import { studio } from '../../bridge.js';
+import { ignoreRefusal } from '../../refusal.js';
 import { useCanvasStore } from '../store.js';
 import { correctedAnchorPoint } from './anchorPoint.js';
 import { CanvasMenuDismissal } from './CanvasMenuDismissal.jsx';
@@ -108,6 +112,15 @@ function moveToPage(selection: CanvasMenuSelection, pageId: CanvasPageId): void 
   );
 }
 
+function ShareMenuItem({ nodeId }: { nodeId: CanvasNodeId }): React.JSX.Element | null {
+  const { state } = useOnlookState();
+  if (state?.shareEnabled !== true) return null;
+  return <DropdownMenuItem
+    label={t('canvas.menu.share')}
+    onClick={() => { void studio().canvasShare({ nodeId }).catch(ignoreRefusal('canvas', 'share')); }}
+  />;
+}
+
 function CanvasNodeMenuItems({
   nodeId,
   isMenuOpen,
@@ -142,8 +155,11 @@ function CanvasNodeMenuItems({
     [selection, mapping, codeEnabled, isInPlace],
   );
   if (items.length === 0) return null;
+  const target = selection.targets.length === 1 ? selection.targets[0] : undefined;
+  const share = capable('account') && (target?.kind === 'browser' || target?.kind === 'artifact') ? target : undefined;
   return (
     <>
+      {share && <ShareMenuItem nodeId={share.id} />}
       {items.map((item) => (
         <Fragment key={item.verb}>
           {item.isGroupStart ? <Divider isFullBleed /> : null}

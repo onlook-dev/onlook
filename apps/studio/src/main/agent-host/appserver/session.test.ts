@@ -1081,7 +1081,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     wire.frame({ method: 'account/updated', params: {} });
     expect(readCaptureFile(capturePath(captureRoot, 'thread-1')!).header).toBeUndefined();
   });
-  it('declares all artifact tools and the single-document schema on a fresh conversation', async () => {
+  it('declares all Sample tools and the single-document schema on a fresh conversation', async () => {
     const wire = fakeWire(HANDSHAKE);
     const session = new AppServerSession({
       cwd: mkdtempSync(join(scratch, 'fresh-artifact-tools-')),
@@ -1096,8 +1096,8 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     await until(() => wire.sent.some((request) => request.method === 'thread/start'));
     const params = wire.sent.find((request) => request.method === 'thread/start')?.params as {dynamicTools: {name: string; inputSchema: {properties: {pages?: {minItems: number; maxItems: number}}}}[]};
     const names = params.dynamicTools.map((tool) => tool.name);
-    for (const name of ['create_artifact', 'read_artifact', 'set_artifact', 'import_artifact', 'place_artifact', 'fork_artifact']) expect(names).toContain(name);
-    for (const name of ['create_artifact', 'set_artifact']) {
+    for (const name of ['create_sample', 'read_sample', 'set_sample', 'import_sample', 'place_sample', 'fork_sample']) expect(names).toContain(name);
+    for (const name of ['create_sample', 'set_sample']) {
       expect(params.dynamicTools.find((tool) => tool.name === name)?.inputSchema.properties.pages).toMatchObject({minItems: 1, maxItems: 1});
     }
   });

@@ -40,7 +40,9 @@ import { artifactTools, type ArtifactToolReport } from './artifact-tools.js';
 import { projectSetupTools, type ProjectSetupToolSinks } from './project-setup-tools.js';
 import type { FrameChangeWords } from './working-frames.js';
 import { deleteProjectFileTool, type DeleteProjectFileReport } from './delete-project-file.js';
+import type { ShareTool } from './share-tool.js';
 import {
+  SHARE_CANVAS_ITEM_TOOL_NAME,
   ARTIFACT_TOOL_NAMES,
   CAPTURE_FRAME_TOOL_NAME,
   CLEAR_FRAME_QUOTE_TOOL_NAME,
@@ -657,6 +659,7 @@ export function suggestNextTasksWithSketchesTool(onSuggestNextTasks: NextTasksRe
 }
 
 export interface StudioToolSinks extends CanvasToolSinks {
+  shareCanvasItem?: ShareTool;
   placement?: 'in-place';
   onDeleteProjectFile?: DeleteProjectFileReport;
   projectSetup?: ProjectSetupToolSinks;
@@ -684,7 +687,18 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
   const setup = sinks.projectSetup ? projectSetupTools(sinks.projectSetup) : [];
   const artifacts = artifactTools(sinks.onArtifact, covers, true);
   const inPlace = sinks.placement === 'in-place';
+  const share = sinks.shareCanvasItem;
   return {
+    [SHARE_CANVAS_ITEM_TOOL_NAME]: share ? (tool(
+      SHARE_CANVAS_ITEM_TOOL_NAME,
+      'Share one Frame or Sample on the canvas. The maker must approve this specific request.',
+      { nodeId: z.string().min(1).max(128), approval: z.string().optional() },
+      async ({ approval }) => {
+        const ok = await share.invoke(approval);
+        return { content: [{ type: 'text', text: ok ? 'Shared.' : 'Share is unavailable or was not approved.' }], ...(ok ? {} : { isError: true }) };
+      },
+      { annotations: { title: 'Share' } },
+    ) as never) : undefined,
     [DELETE_PROJECT_FILE_TOOL_NAME]: sinks.onDeleteProjectFile ? (deleteProjectFileTool(sinks.onDeleteProjectFile) as never) : undefined,
     [PROJECT_SETUP_TOOL_NAMES.read]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.read),
     [PROJECT_SETUP_TOOL_NAMES.save]: toolNamed(setup, PROJECT_SETUP_TOOL_NAMES.save),

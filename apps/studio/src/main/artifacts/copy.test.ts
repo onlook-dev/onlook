@@ -99,7 +99,7 @@ it('duplicates and pastes share the source identity, so one edit shows in every 
     expect(op.node.content.title).toBe('Renamed idea');
   }
   expect((await store.list()).map((record) => record.id)).toEqual([original.id]);
-  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'artifacts'))).toEqual([original.id]);
+  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'samples'))).toEqual([original.id]);
   await store.writePage(original.id, '<h1>Changed</h1>');
   expect(await store.readPage(duplicatedIds(prepared.ops)[0]!, 'pages/index.html')).toBe('<h1>Changed</h1>');
 });
@@ -112,7 +112,7 @@ it('refuses the whole group, placing and minting nothing, when one member is mis
   if ('code' in second) throw new Error(second.reason);
   expect(await prepareArtifactPlacements(store, [duplicate(original.id), duplicate(second.id), duplicate('aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa')])).toMatchObject({ ok: false });
   expect((await store.list()).map((record) => record.id).sort()).toEqual([original.id, second.id].sort());
-  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'artifacts')).sort()).toEqual([original.id, second.id].sort());
+  expect(readdirSync(join(process.env['STUDIO_STATE_ROOT']!, 'samples')).sort()).toEqual([original.id, second.id].sort());
 });
 
 it('refuses to duplicate a newer-reader record or an unlisted page, leaving the record unchanged', async () => {
@@ -120,7 +120,7 @@ it('refuses to duplicate a newer-reader record or an unlisted page, leaving the 
   const created = await store.create({ title: 'Idea', html: '<h1>Idea</h1>' });
   if ('code' in created) throw new Error(created.reason);
   expect(await prepareArtifactPlacements(store, [duplicate(created.id, 'pages/unlisted.html')])).toMatchObject({ ok: false });
-  const path = join(process.env['STUDIO_STATE_ROOT']!, 'artifacts', created.id, 'manifest.json');
+  const path = join(process.env['STUDIO_STATE_ROOT']!, 'samples', created.id, 'manifest.json');
   const manifest = JSON.parse(readFileSync(path, 'utf8'));
   manifest.minReaderVersion = 99;
   const bytes = JSON.stringify(manifest);

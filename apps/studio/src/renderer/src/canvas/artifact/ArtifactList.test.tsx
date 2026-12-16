@@ -55,7 +55,7 @@ it('preserves every legacy document in order as explicit readonly cards, never l
   expect(markup).not.toContain('<webview');
   expect(markup).not.toContain('<iframe');
   expect(markup).toContain('disabled');
-  expect(markup).toContain('Legacy artifact');
+  expect(markup).toContain('This older sample is read-only and keeps its original references.');
 });
 
 it('renders single-document home cards as a responsive grid and project cards as a list without page counts', () => {
@@ -70,7 +70,7 @@ it('renders single-document home cards as a responsive grid and project cards as
   expect(home).not.toContain('1 page');
   expect(home).not.toContain('<figcaption');
   expect(sidebar).toContain('Add to canvas');
-  expect(home).toContain('Rename artifact');
+  expect(home).toContain('Rename sample');
   expect(home).not.toContain('Shop ·');
   expect(home).not.toContain('title="aaaaaaaa');
   expect(sidebar).not.toContain('Shop ·');

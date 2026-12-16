@@ -26,6 +26,7 @@ import { createLaunchSessionCheck } from './launch-session.js';
 import { trackLaunchActivity } from './launch-activity.js';
 import { launchSessionProofProvider } from './launch-session-proof.js';
 import { createSessionLifecycle } from './session-lifecycle.js';
+import { setCanvasSharing } from './share.js';
 
 let proof: ReturnType<typeof launchSessionProofProvider>;
 let proofRead = false;
@@ -69,6 +70,12 @@ export function agentRelay(): OnlookClient['agentRelay'] {
 export function reportSubmission(): OnlookClient['submitReport'] {
   return client.submitReport?.bind(client);
 }
+
+setCanvasSharing(() => {
+  const share = client.shareCanvasItem;
+  if (!share || accountState?.shareEnabled !== true || providerState().session !== 'signed-in') return undefined;
+  return { epoch: accountState.sessionEpoch ?? -1, share: share.bind(client) };
+});
 let initialized = false;
 let picture: KeptPicture | null = null;
 let unsubscribeTokens: (() => void) | undefined;
@@ -134,11 +141,12 @@ function accountSnapshot(): OnlookState {
   const epoch = sessionEpoch(state.session, identity);
   const providerChanged = state !== previousProviderState;
   const teamsEnabled = flagOn('teams') && capabilities().teams;
+  const shareEnabled = state.session === 'signed-in' && identity !== null && typeof client.shareCanvasItem === 'function';
   const step = providerIdentity().signInStep();
   const sessionEnded = session.ended();
-  if (accountState === undefined || providerChanged || epoch !== accountState.sessionEpoch || teamsEnabled !== accountState.teamsEnabled || step !== accountState.signInStep || sessionEnded !== accountState.sessionEnded) {
+  if (accountState === undefined || providerChanged || epoch !== accountState.sessionEpoch || teamsEnabled !== accountState.teamsEnabled || shareEnabled !== (accountState.shareEnabled === true) || step !== accountState.signInStep || sessionEnded !== accountState.sessionEnded) {
     const previous = accountState;
-    accountState = { ...state, revision: (previous?.revision ?? -1) + 1, sessionEpoch: epoch, teamsEnabled, signInStep: step, sessionEnded };
+    accountState = { ...state, revision: (previous?.revision ?? -1) + 1, sessionEpoch: epoch, teamsEnabled, ...(shareEnabled ? { shareEnabled } : {}), signInStep: step, sessionEnded };
     previousProviderState = state;
     if (previous?.sessionEpoch !== epoch) {
       for (const listener of sessionListeners) listener();
