@@ -51,7 +51,7 @@ const rigs = new Map<string, Rig>();
 const APP: Listener = { pid: 4242, name: 'claude', executable: '/srv/agent/.local/share/claude/versions/2.1.337', address: '127.0.0.1' };
 const CODEX_APP: Listener = { pid: 4343, name: 'codex', executable: '/opt/homebrew/bin/codex', address: '127.0.0.1' };
 
-async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; isOn?: () => boolean; listener?: (port: number) => Listener | undefined; documents?: Record<string, unknown> } = {}): Promise<Rig> {
+async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>; root?: string; clock?: { now: number }; decideTimeoutMs?: number; callback?: (url: string) => Promise<number>; listener?: (port: number) => Listener | undefined; documents?: Record<string, unknown> } = {}): Promise<Rig> {
   const root = options.root ?? mkdtempSync(join(tmpdir(), 'local-auth-'));
   if (options.root === undefined) roots.push(root);
   const store = join(root, 'mcp-sign-ins.json');
@@ -86,7 +86,7 @@ async function rig(options: { answer?: (signal: AbortSignal) => Promise<boolean>
     ...(options.decideTimeoutMs === undefined ? {} : { decideTimeoutMs: options.decideTimeoutMs }),
   };
   const auth = createLocalAuth(authOptions);
-  const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: () => (options.isOn?.() ?? true ? auth : undefined) });
+  const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: auth });
   if (server === undefined) throw new Error('the server did not listen');
   running.push(server);
   const made = { base: `http://127.0.0.1:${String(server.port)}`, store, auth, asked, answers, called, addresses, clock, lookups, read };
@@ -458,19 +458,6 @@ describe('a web page', () => {
   });
 });
 
-describe('with agent app setup off', () => {
-  test('there is no sign-in: an app without the token is not pointed anywhere, and the token address still works', async () => {
-    const r = await rig({ isOn: () => false });
-    expect((await callMcp(r.base)).status).toBe(404);
-    expect((await fetch(authorizeUrl(r.base), { redirect: 'manual' })).status).toBe(404);
-    expect((await fetch(`${r.base}/.well-known/oauth-authorization-server`)).status).toBe(404);
-    const { token: stored } = JSON.parse(readFileSync(join(r.store, '..', 'mcp.json'), 'utf8')) as { token: string };
-    const reply = await fetch(`${r.base}/mcp/${stored}`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' }, body: JSON.stringify(initialize) });
-    expect(reply.status).toBe(200);
-    expect(r.asked).toEqual([]);
-  });
-});
-
 describe('what Onlook keeps, when it goes wrong', () => {
   test('a refresh token ends after thirty days', async () => {
     const r = await rig();
@@ -632,7 +619,7 @@ describe.if(process.platform === 'darwin')('on this Mac, with no stand-ins', () 
     const port = (app.address() as { port: number }).port;
     const asked: string[] = [];
     const auth = createLocalAuth({ store: join(root, 's.json'), ask: (request) => { asked.push(request.process); return Promise.resolve(true); } });
-    const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: () => auth });
+    const server = await startMcpServer({ port: 0, connectionFile: join(root, 'mcp.json'), build, localAuth: auth });
     running.push(server!);
     const base = `http://127.0.0.1:${String(server!.port)}`;
     try {

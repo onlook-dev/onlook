@@ -49,8 +49,8 @@ export interface McpServerOptions {
   /** False when what the session's client was shown has changed since: a 404 sends it back to initialize. */
   isCurrentSession?: (sessionId: string) => boolean | Promise<boolean>;
   onSessionEnd?: (sessionId: string) => void;
-  /** Signs in an app that came without the token: `/mcp` alone answers 401 and points it here. Asked per request; undefined leaves only the token address. */
-  localAuth?: () => LocalAuth | undefined;
+  /** Signs in an app that came without the token: `/mcp` alone answers 401 and points it here; undefined leaves only the token address. */
+  localAuth?: LocalAuth;
   /** The setup guide, in Markdown, served without the token at `SETUP_GUIDE_PATH`; undefined serves none. */
   guide?: (connection: McpConnectionFile) => string | undefined;
 }
@@ -219,7 +219,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, token: string, 
     serveGuide(req, res, port, guide, noteRefused);
     return;
   }
-  if ((await signInGate(req, res, token, port, options.localAuth?.(), noteRefused)) === 'served') return;
+  if ((await signInGate(req, res, token, port, options.localAuth, noteRefused)) === 'served') return;
   if (req.method === 'DELETE') {
     const sessionId = req.headers['mcp-session-id'];
     if (typeof sessionId !== 'string' || sessionId === '') {
