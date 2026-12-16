@@ -239,12 +239,23 @@ export function holdTerminal(terminal: IPty): (data: string) => void {
   };
 }
 
+/** On Windows node-pty 1.1.0 keeps a terminal's console until kill() and its output thread until output after that, so a finished sign-in would hold both for good. */
+export function releaseWindowsTerminal(terminal: IPty, isKilled: boolean): void {
+  try {
+    if (!isKilled) terminal.kill();
+  } catch {}
+  try {
+    void Promise.resolve((terminal as IPty & { _agent?: { _conoutSocketWorker?: { dispose?: () => unknown } } })._agent?._conoutSocketWorker?.dispose?.()).catch(() => undefined);
+  } catch {}
+}
+
 /** `--no-browser` sign-ins refuse without a terminal and read the pasted answer from it, so Onlook gives them one nobody types into. */
 export function spawnTerminalSignIn(path: string, args: readonly string[], options: { cwd: string; env: Env }, platform: NodeJS.Platform = process.platform): SignInChild {
   const launch = windowsLaunch(path, [...args], options.env, platform);
   const [bin, argv] = launch.isThroughCmd ? [path, [...args]] : [launch.bin, launch.args];
   const terminal = spawnPty(bin, argv, { name: 'xterm-color', cols: 1000, rows: 40, cwd: options.cwd, env: options.env, ...(platform === 'win32' ? { useConptyDll: true } : {}) });
   const write = holdTerminal(terminal);
+  let isKilled = false;
   const stdout = new EventEmitter();
   const child = Object.assign(new EventEmitter(), {
     stdout,
@@ -253,6 +264,7 @@ export function spawnTerminalSignIn(path: string, args: readonly string[], optio
     signalCode: null as NodeJS.Signals | null,
     kill: (signal?: NodeJS.Signals): boolean => {
       try {
+        isKilled = true;
         if (platform === 'win32') terminal.kill();
         else terminal.kill(signal);
         return true;
@@ -271,6 +283,7 @@ export function spawnTerminalSignIn(path: string, args: readonly string[], optio
     stdout.emit('data', chunk);
   });
   terminal.onExit(({ exitCode }) => {
+    if (platform === 'win32') releaseWindowsTerminal(terminal, isKilled);
     child.exitCode = exitCode;
     child.emit('exit', exitCode);
     child.emit('close', exitCode);

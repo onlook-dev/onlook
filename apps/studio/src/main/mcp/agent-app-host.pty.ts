@@ -4,12 +4,20 @@ import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { spawn as spawnPty } from 'node-pty';
-import { authorizeUrlIn, holdTerminal, runAgentCli, signInBook, spawnSignIn, spawnTerminalSignIn } from './agent-app-host.js';
+import { authorizeUrlIn, holdTerminal, releaseWindowsTerminal, runAgentCli, signInBook, spawnSignIn, spawnTerminalSignIn } from './agent-app-host.js';
 
 const ORIGIN = 'http://127.0.0.1:47820';
 const URL_PRINTED = `${ORIGIN}/authorize?response_type=code&state=s1`;
 
 const isWindows = process.platform === 'win32';
+
+after(() => {
+  setTimeout(() => {
+    process.stderr.write(`agent-app-host.pty.ts left ${process.getActiveResourcesInfo().join(', ')} open after its tests\n`);
+    process.exit(1);
+  }, 10_000).unref();
+});
+
 const TERMINAL_ENV: Record<string, string> = { HOME: homedir(), PATH: process.env['PATH'] ?? '', ...(process.env['SystemRoot'] === undefined ? {} : { SystemRoot: process.env['SystemRoot'] }) };
 
 describe('a sign-in Onlook answers in a terminal of its own', () => {
@@ -86,9 +94,10 @@ describe('an answer typed into that terminal', () => {
 
 describe('a terminal Onlook holds', () => {
   it('keeps an error on its socket, and a write after the CLI has gone, out of main’s uncaught errors', async () => {
-    const terminal = spawnPty(process.execPath, ['-e', ''], { cols: 80, rows: 10, cwd: tmpdir(), env: TERMINAL_ENV });
+    const terminal = spawnPty(process.execPath, ['-e', ''], { cols: 80, rows: 10, cwd: tmpdir(), env: TERMINAL_ENV, ...(isWindows ? { useConptyDll: true } : {}) });
     const write = holdTerminal(terminal);
     await new Promise<void>((resolve) => terminal.onExit(() => resolve()));
+    if (isWindows) releaseWindowsTerminal(terminal, false);
     write('late\r');
     assert.doesNotThrow(() => (terminal as unknown as { emit: (event: string, error: Error) => void }).emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })));
   });
