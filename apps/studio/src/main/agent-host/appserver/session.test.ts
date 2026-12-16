@@ -30,38 +30,6 @@ import { createSetupState, emptyRecord, versionDefinition } from '../../project-
 import { canClearProjectCaptures, capturePath, clearProjectCaptures, readCaptureFile } from './capture.js';
 import { deleteProjectFiles } from '../delete-project-file.js';
 
-function interceptConnectorPolls() {
-  const scheduled: (() => void)[] = [];
-  const nativeTimeout = globalThis.setTimeout;
-  const schedule = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
-    const timer = nativeTimeout(callback, delay, ...args);
-    if (delay === 5000) {
-      const unref = timer.unref.bind(timer);
-      let captured = false;
-      timer.unref = () => {
-        if (!captured) {
-          captured = true;
-          clearTimeout(timer);
-          scheduled.push(() => callback(...args));
-        }
-        return unref();
-      };
-    }
-    return timer;
-  }) as typeof setTimeout);
-  return {
-    async next(): Promise<() => void> {
-      for (let attempt = 0; attempt < 50 && scheduled.length === 0; attempt += 1) {
-        await new Promise<void>((resolve) => nativeTimeout(resolve, 0));
-      }
-      const poll = scheduled.shift();
-      if (poll === undefined) throw new Error('Connector inventory did not schedule its next poll');
-      return poll;
-    },
-    restore(): void { schedule.mockRestore(); },
-  };
-}
-
 const savedStateRoot = process.env['STUDIO_STATE_ROOT'];
 const savedFlags = process.env['STUDIO_FLAGS'];
 beforeEach(() => { process.env['STUDIO_FLAGS'] = 'connectors'; });
@@ -263,7 +231,6 @@ describe("where ChatGPT saves this chat (ONL-2903)", () => {
 describe('warm connector inventory', () => {
   it.each(['figma', 'mobbin'] as const)('sends current %s status on start and steer after external sign-in and an authentication failure', async (provider) => {
     const label = provider === 'figma' ? 'Figma' : 'Mobbin';
-    const polls = interceptConnectorPolls();
     let activeSession: AppServerSession | undefined;
     try {
       let connected = false;
@@ -275,7 +242,6 @@ describe('warm connector inventory', () => {
       });
       activeSession = session;
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'needs-sign-in');
-      const refresh = await polls.next();
       expect(inventoryReads).toBe(1);
       expect(session.prompt(`Use ${label} for the header`)).toBe(true);
       await until(() => startsSent(wire) === 1);
@@ -284,9 +250,8 @@ describe('warm connector inventory', () => {
       wire.frame({ method: 'turn/started', params: { turn: { id: 'turn-1' } } });
 
       connected = true;
-      refresh();
+      session.refreshConnectors();
       await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
-      await polls.next();
       expect(inventoryReads).toBe(2);
       expect(session.prompt(`Try ${label} again`)).toBe(true);
       await until(() => wire.sent.some((item) => item.method === 'turn/steer'));
@@ -308,7 +273,6 @@ describe('warm connector inventory', () => {
       expect(startsSent(wire)).toBe(1);
       expect(wire.sent.some((entry) => entry.method === 'mcpServer/oauth/login' || entry.method === 'config/batchWrite')).toBe(false);
     } finally {
-      polls.restore();
       await activeSession?.close();
     }
   });
@@ -349,6 +313,57 @@ describe('warm connector inventory', () => {
     expect(wire.sent.some((item) => item.method === 'config/batchWrite' || item.method === 'mcpServer/oauth/login')).toBe(false);
     expect(wire.sent.filter((item) => item.method === 'thread/start')).toHaveLength(1);
   });
+  it('reads one server by name when its own thread reports its startup, and ignores other threads', async () => {
+    const cwd = mkdtempSync(join(scratch, 'startup-cwd-'));
+    let starting = true;
+    const wire = fakeWire((method, params) => {
+      if (method !== 'mcpServerStatus/list') return HANDSHAKE(method);
+      const named = (params as { serverName?: string }).serverName;
+      const design = { name: 'design', authStatus: 'oAuth', runtimeStatus: starting ? 'starting' : 'connected', httpOrigin: 'https://mcp.figma.com' };
+      return named === undefined ? { data: [design, { name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : { data: named === 'design' ? [design] : [] };
+    });
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'startup-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    session.open();
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'starting');
+    starting = false;
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'another-thread', name: 'design', status: 'ready' } });
+    wire.frame({ method: 'mcpServer/startupStatus/updated', params: { threadId: 'thread-1', name: 'design', status: 'ready' } });
+    await until(() => foldSessionState(emitted).connectors?.servers[0]?.state === 'connected');
+    const reads = wire.sent.filter((item) => item.method === 'mcpServerStatus/list').map((item) => item.params);
+    expect(reads).toEqual([{ threadId: 'thread-1', detail: 'toolsAndAuthOnly' }, { threadId: 'thread-1', detail: 'toolsAndAuthOnly', serverName: 'design' }]);
+    expect(foldSessionState(emitted).connectors?.servers.map((server) => [server.id, server.state])).toEqual([['design', 'connected'], ['search', 'connected']]);
+  });
+
+  it('reads the whole inventory once when the thread starts and again only when asked', async () => {
+    const cwd = mkdtempSync(join(scratch, 'asked-cwd-'));
+    const wire = fakeWire((method) => method === 'mcpServerStatus/list' ? { data: [{ name: 'search', authStatus: 'unsupported', runtimeStatus: 'connected' }] } : HANDSHAKE(method));
+    const emitted: StudioEvent[] = [];
+    const session = new AppServerSession({ cwd, codexRoot, captureRoot: mkdtempSync(join(scratch, 'asked-capture-')), connect: wire.connect, onEvent: (event) => emitted.push(event), onState: () => undefined, onConnection: () => undefined });
+    cleanups.push(() => session.close());
+    const fullReads = () => wire.sent.filter((item) => item.method === 'mcpServerStatus/list').length;
+    const settle = async (): Promise<void> => { for (let i = 0; i < 40; i += 1) await new Promise<void>((resolve) => setImmediate(resolve)); };
+    jest.useFakeTimers();
+    try {
+      session.open();
+      for (let i = 0; i < 20 && foldSessionState(emitted).connectors === undefined; i += 1) await settle();
+      expect(foldSessionState(emitted).connectors?.servers).toHaveLength(1);
+      jest.advanceTimersByTime(10 * 60_000);
+      await settle();
+      expect(fullReads()).toBe(1);
+      session.refreshConnectors();
+      await settle();
+      expect(fullReads()).toBe(2);
+    } finally {
+      jest.useRealTimers();
+    }
+    await session.close();
+    session.refreshConnectors();
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(fullReads()).toBe(2);
+  });
+
   it('rejects repeated pagination cursors without publishing a partial inventory', async () => {
     const cwd = mkdtempSync(join(scratch, 'cursor-cwd-'));
     let reads = 0;
