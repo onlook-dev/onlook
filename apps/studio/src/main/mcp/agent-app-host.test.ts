@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, installedOffPath, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn } from './agent-app-host.js';
+import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, findAgentCli, hasAgentApp, hostEnvironment, installedOffPath, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn } from './agent-app-host.js';
 import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval } from './local-auth.js';
 
 describe('a sign-in that waits on the browser', () => {
@@ -322,5 +322,63 @@ describe('agent apps installed outside the PATH on Windows', () => {
     } finally {
       if (before !== undefined) process.env['STUDIO_AGENT_APPS_HOME'] = before;
     }
+  });
+});
+
+describe('agent apps a Windows host finds through the registry', () => {
+  const homes: string[] = [];
+  afterEach(() => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  });
+
+  function exe(path: string): string {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, '');
+    chmodSync(path, 0o755);
+    return path;
+  }
+
+  test('Codex from the Store app is used only when neither the PATH nor its own installer has one', () => {
+    const home = mkdtempSync(join(tmpdir(), 'windows-host-'));
+    homes.push(home);
+    const places = { home, appData: join(home, 'Roaming'), localAppData: join(home, 'Local') };
+    const installs = { codex: 'C:\\Program Files\\WindowsApps\\OpenAI.Codex_1.0.0.0_x64__2p2nqsd0c76g0\\app\\resources\\codex.exe' };
+    expect(findAgentCli('codex', { PATH: '' }, places, [], installs, 'win32')).toBe(installs.codex);
+    const vendor = exe(join(places.localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
+    expect(findAgentCli('codex', { PATH: '' }, places, [], installs, 'win32')).toBe(vendor);
+    const onPath = exe(join(home, 'npm', 'codex.exe'));
+    expect(findAgentCli('codex', { PATH: join(home, 'npm') }, places, [], installs, 'win32')).toBe(onPath);
+    expect(findAgentCli('claude', { PATH: '' }, places, [], installs, 'win32')).toBeUndefined();
+  });
+
+  test('the Antigravity app counts as installed when the registry names it, and Applications folders count elsewhere', () => {
+    const home = mkdtempSync(join(tmpdir(), 'windows-host-'));
+    homes.push(home);
+    mkdirSync(join(home, 'Antigravity.app'));
+    expect(hasAgentApp('Antigravity.app', [home], { antigravity: 'C:\\Programs\\antigravity\\Antigravity.exe' })).toBe(true);
+    expect(hasAgentApp('Antigravity.app', [home], {})).toBe(false);
+    expect(hasAgentApp('Antigravity.app', [home], undefined)).toBe(true);
+  });
+
+  test('the Path and the installed apps are read side by side, and not at all off Windows', async () => {
+    const started: string[] = [];
+    const held = Promise.withResolvers<void>();
+    const reads = {
+      userEnv: () => Promise.resolve({ PATH: 'C:\\launch' }),
+      withCurrentPath: async (env: Record<string, string>) => { started.push('path'); await held.promise; return { ...env, PATH: 'C:\\launch;C:\\fresh' }; },
+      installs: async () => { started.push('installs'); await held.promise; return { antigravity: 'C:\\a\\Antigravity.exe' }; },
+    };
+    const reading = hostEnvironment('win32', false, reads);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started.sort()).toEqual(['installs', 'path']);
+    held.resolve();
+    expect(await reading).toEqual({ env: { PATH: 'C:\\launch;C:\\fresh' }, installs: { antigravity: 'C:\\a\\Antigravity.exe' } });
+    started.length = 0;
+    expect(await hostEnvironment('win32', true, reads)).toEqual({ env: { PATH: 'C:\\launch;C:\\fresh' }, installs: undefined });
+    expect(started).toEqual(['path']);
+    started.length = 0;
+    for (const platform of ['darwin', 'linux'] as const) expect(await hostEnvironment(platform, false, reads)).toEqual({ env: { PATH: 'C:\\launch' }, installs: undefined });
+    expect(started).toEqual([]);
   });
 });
