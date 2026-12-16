@@ -8,7 +8,7 @@ import { ClaudeTurnLifecycle } from './turn-lifecycle.js';
 import { ClaudePlanUsage } from './plan-usage.js';
 import { obj } from './coerce.js';
 import { t } from '@studio/i18n';
-import { claudeConnectors, ConnectorMonitor } from './connectors.js';
+import { CLAUDE_STARTING_RECHECK, claudeConnectors, ConnectorMonitor } from './connectors.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
 import { recordConnectorActivity } from './connector-telemetry.js';
 import { claudeConnectorSignIn } from './claude-connector-sign-in.js';
@@ -529,8 +529,13 @@ export class AgentSession {
     this.connectors = new ConnectorMonitor(async () => {
       if (connectorQuery === undefined) throw new Error('Session not ready');
       return claudeConnectors(await connectorQuery.mcpServerStatus());
-    }, (connectors) => this.connectorSignIn?.update(connectors));
+    }, (connectors) => this.connectorSignIn?.update(connectors), { startingRecheck: CLAUDE_STARTING_RECHECK });
+    this.connectorSignIn?.whenSettled((server) => this.connectors?.settle(server));
     void this.connectors.refresh();
+  }
+
+  refreshConnectors(): void {
+    if (flagOn('connectors') && !this.closed) void this.connectors?.revalidate();
   }
 
   addConnector(provider: import('@studio/events').FeaturedConnector): boolean {
