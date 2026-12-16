@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isOutsideAgentName, outsideAgentNameOf, type OutsideAgentName } from '@studio/events';
-import type { OutsideAgentClientApp, OutsideAgentClientKind } from '../telemetry/events.js';
+import type { OutsideAgentClientApp, OutsideAgentClientKind, OutsideAgentGuideReader } from '../telemetry/events.js';
 
 export type ClientKind = OutsideAgentClientKind | 'claude-desktop-folder';
 
@@ -25,13 +25,46 @@ export function kindOf(name: string | undefined): ClientKind {
   return 'other';
 }
 
-const APP_NAMES: Readonly<Record<string, OutsideAgentClientApp>> = { Zed: 'zed', opencode: 'opencode', 'hermes-agent': 'hermes-agent', joycode: 'joycode' };
+const APP_NAMES: Readonly<Record<string, OutsideAgentClientApp>> = {
+  Zed: 'zed',
+  opencode: 'opencode',
+  'hermes-agent': 'hermes-agent',
+  joycode: 'joycode',
+  'Roo Code': 'roo-code',
+  kilo: 'kilo-code',
+  'continue-client': 'continue',
+  Cline: 'cline',
+  '@cline/core': 'cline',
+  'gemini-cli-mcp-client': 'gemini-cli',
+};
 
 /** Telemetry only: these stay kind `other`, with one primer section (ONL-3465). An agent's own script can name itself after a project, so only the app it matches is ever sent, never the name. */
 export function appOf(name: string | undefined): OutsideAgentClientApp | undefined {
   if (name === undefined || kindOf(name) !== 'other') return undefined;
   if (name.startsWith('Visual Studio Code')) return 'vscode';
   return Object.hasOwn(APP_NAMES, name) ? APP_NAMES[name] : undefined;
+}
+
+const READERS: readonly [RegExp, OutsideAgentGuideReader][] = [
+  [/claude-code\//i, 'claude-code'],
+  [/^Claude-User\b/i, 'claude'],
+  [/codex/i, 'codex'],
+  [/opencode/i, 'opencode'],
+  [/gemini|antigravity/i, 'gemini'],
+  [/PowerShell\//i, 'powershell'],
+  [/^curl\//i, 'curl'],
+  [/^Wget\//i, 'wget'],
+  [/python|aiohttp|httpx/i, 'python'],
+  [/^node\b|undici|axios|node-fetch/i, 'node'],
+  [/^Bun\//i, 'bun'],
+  [/Go-http-client/i, 'go'],
+  [/^Mozilla\//i, 'browser'],
+];
+
+/** Telemetry only: what fetched the setup guide, from its User-Agent, which is never sent itself. */
+export function guideReaderOf(userAgent: string | undefined): OutsideAgentGuideReader {
+  if (userAgent === undefined || userAgent.trim() === '') return 'none';
+  return READERS.find(([pattern]) => pattern.test(userAgent))?.[1] ?? 'other';
 }
 
 /** Claude Code puts `CLAUDE_AGENT_SDK_CLIENT_APP` in its User-Agent, so a connection its CLI makes for Onlook says so. */

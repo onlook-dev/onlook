@@ -53,6 +53,7 @@ export interface McpServerOptions {
   localAuth?: LocalAuth;
   /** The setup guide, in Markdown, served without the token at `SETUP_GUIDE_PATH`; undefined serves none. */
   guide?: (connection: McpConnectionFile) => string | undefined;
+  onGuideRead?: (userAgent: string | undefined) => void;
 }
 
 export interface RunningMcpServer {
@@ -194,7 +195,7 @@ function refusalLog(): Refused {
   };
 }
 
-function serveGuide(req: IncomingMessage, res: ServerResponse, port: number, guide: string, noteRefused: Refused): void {
+function serveGuide(req: IncomingMessage, res: ServerResponse, port: number, guide: string, noteRefused: Refused, onRead: McpServerOptions['onGuideRead']): void {
   if (!isOurHost(req, port)) {
     noteRefused('host', 404);
     res.writeHead(404).end();
@@ -210,13 +211,14 @@ function serveGuide(req: IncomingMessage, res: ServerResponse, port: number, gui
     return;
   }
   res.writeHead(200, { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }).end(req.method === 'HEAD' ? undefined : guide);
+  if (req.method === 'GET') onRead?.(req.headers['user-agent']);
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, token: string, port: number, options: McpServerOptions, noteRefused: Refused, connection: () => McpConnectionFile | undefined): Promise<void> {
   const current = connection();
   const guide = current !== undefined && new URL(req.url ?? '/', 'http://localhost').pathname === SETUP_GUIDE_PATH ? options.guide?.(current) : undefined;
   if (guide !== undefined) {
-    serveGuide(req, res, port, guide, noteRefused);
+    serveGuide(req, res, port, guide, noteRefused, options.onGuideRead);
     return;
   }
   if ((await signInGate(req, res, token, port, options.localAuth, noteRefused)) === 'served') return;

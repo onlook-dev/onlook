@@ -14,9 +14,11 @@ You can run the Claude Code and Codex commands yourself. The person runs the Her
 - Codex: \`codex mcp add onlook --url ${url}\`. It signs in right away.
 - Hermes Agent: \`hermes mcp add onlook --url ${url} --auth oauth\`. The person runs this in their own terminal, because Hermes needs a terminal to sign in. After they choose Allow in Onlook, Hermes asks in that terminal whether to enable all the tools. They press Enter, and press it again if nothing happens. Hermes saves Onlook only after that answer, even though the browser already says connected. Tell them this before they start. \`hermes mcp list\` shows whether Onlook was saved. Without a terminal, the command stops before the sign-in and saves nothing, but still exits 0. Without \`--auth oauth\`, Hermes asks for an API key, which Onlook doesn't have.
 
+On Windows, in Windows PowerShell 5.1, \`curl\` is another name for \`Invoke-WebRequest\`, so type \`curl.exe\` to fetch with real curl. The person's home folder is \`%USERPROFILE%\` in cmd, \`$env:USERPROFILE\` in PowerShell and \`~\` in Git Bash.
+
 For any other app, add an HTTP (streamable HTTP) MCP server named \`onlook\` at ${url}, with OAuth sign-in. Onlook accepts an app that identifies itself with a client metadata document or registers itself. Its redirect must be on this computer (127.0.0.1 or localhost).
 
-For Claude Code and Codex, the person can instead press Connect under Local agents in Onlook's Settings, which adds Onlook and signs the app in. On Windows, Connect can't sign Claude Code in, so the person then types /mcp in Claude Code and signs in to onlook.
+For Claude Code and Codex, the person can instead press Connect under Local agents in Onlook's Settings, which adds Onlook and signs the app in. If Claude Code's sign-in doesn't start within 30 seconds, Connect's row tells the person to type /mcp in Claude Code and sign in to onlook.
 
 What the person sees when your app signs in:
 
@@ -35,6 +37,10 @@ export function setupGuide(facts: SetupFacts): string {
 Onlook is a desktop app on this computer. A person uses it to see their running app live, in Frames on a canvas, and to watch an agent work on it, its cursor moving on the canvas. While Onlook is open, it runs an MCP server at ${url}, which answers only on this computer.
 
 The address isn't a secret. An app gets access in one of two ways: the person allows it in Onlook, or it holds the token in Onlook's connection file.
+
+## Before you start
+
+This setup works only from an app running on this computer that can add an MCP server or run a command. If you fetched this guide, you can reach Onlook, so you are on this computer. If the person asks you to set up an app that runs somewhere else (a chat website, a phone, another computer), tell them it can't reach Onlook and name an app on this computer that can.
 
 ${signInSection(url)}
 ## Connect with the connection file

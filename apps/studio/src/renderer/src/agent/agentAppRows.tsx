@@ -357,7 +357,7 @@ export function useOtherAgentRows(): AgentAppRowProps[] {
 }
 
 export function otherAgentsPrompt(where: { localUrl: string; connectionFile: string | undefined }): string {
-  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json', guide: setupGuideUrl(where.localUrl) });
+  return t('onboarding.agentApps.other.localPrompt', { url: where.localUrl, path: where.connectionFile ?? 'mcp.json', guide: setupGuideUrl(where.localUrl), docs: AGENT_APPS_HELP, docsGuide: `${AGENT_APPS_HELP}.md` });
 }
 
 export const COPIED_FOR_MS = 2_000;
