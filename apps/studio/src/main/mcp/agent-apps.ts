@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { basename, join, sep } from 'node:path';
 import type { AgentAppConnectPlan, AgentAppConnectRequest, AgentAppEntry, AgentAppFailure, AgentAppId, AgentAppResult, AgentAppRow, AgentAppSignIn } from '@studio/events';
 import { child, editList, isJsonObject, readJsonObject, writeJsonObject, writeText, type JsonObject } from './agent-app-files.js';
+import { hostPlatform, isWindows } from '../env/platform.js';
 import { BRIDGE_FILE } from './stdio.js';
 
 const SERVER_NAME = 'onlook';
@@ -16,6 +17,10 @@ export interface AgentAppPlaces {
   home: string;
   claudeConfigDir?: string;
   codexHome?: string;
+  /** Windows' %APPDATA%, where it isn't `home\AppData\Roaming`. */
+  appData?: string;
+  /** Windows' %LOCALAPPDATA%, where it isn't `home\AppData\Local`. */
+  localAppData?: string;
 }
 
 interface SignInRun {
@@ -54,7 +59,11 @@ export interface AgentAppHost {
   records: string;
 }
 
-export function agentAppPaths(places: AgentAppPlaces) {
+export function windowsAppData(places: AgentAppPlaces): { roaming: string; local: string } {
+  return { roaming: places.appData ?? join(places.home, 'AppData', 'Roaming'), local: places.localAppData ?? join(places.home, 'AppData', 'Local') };
+}
+
+export function agentAppPaths(places: AgentAppPlaces, platform: NodeJS.Platform = hostPlatform()) {
   const claudeDir = places.claudeConfigDir ?? join(places.home, '.claude');
   const legacyClaudeJson = join(claudeDir, '.config.json');
   const gemini = join(places.home, '.gemini');
@@ -62,7 +71,9 @@ export function agentAppPaths(places: AgentAppPlaces) {
     claudeJson: existsSync(legacyClaudeJson) ? legacyClaudeJson : places.claudeConfigDir === undefined ? join(places.home, '.claude.json') : join(places.claudeConfigDir, '.claude.json'),
     claudeSettings: join(claudeDir, 'settings.json'),
     codexConfig: join(places.codexHome ?? join(places.home, '.codex'), 'config.toml'),
-    desktopConfig: join(places.home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
+    desktopConfig: isWindows(platform)
+      ? join(windowsAppData(places).roaming, 'Claude', 'claude_desktop_config.json')
+      : join(places.home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
     antigravityServers: join(gemini, 'config', 'mcp_config.json'),
     antigravityApp: join(gemini, 'config', 'config.json'),
     antigravityCli: join(gemini, 'antigravity-cli', 'settings.json'),

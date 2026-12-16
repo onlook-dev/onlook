@@ -6,6 +6,7 @@ import { canonicalPath, setCanonicalPathMapper, workspaceHash } from '../lib/can
 import { startChild } from './child.js';
 import { runGit, USER_GIT_CONFIG } from './git.js';
 import { checkWslTools } from './wsl-tools.js';
+import { expandWindowsVariables, parseRegistryPath, readRegistryPathOutput } from './windows-path.js';
 import { rememberWslEnvironment, WSL_EXEC_SCRIPT, wslEnvironment, wslLaunch, wslProject, wslStop, wslWorktreePath } from './wsl.js';
 
 const folder = '\\\\wsl$\\Ubuntu-24.04\\projects\\example\\my project';
@@ -122,3 +123,11 @@ async function output(child: ChildProcess): Promise<string> {
   assert.equal(code, 0);
   return text;
 }
+
+test('the registry Path is read in UTF-8 through cmd, and the machine Path holds system32', { skip: process.platform !== 'win32' }, async () => {
+  const output = await readRegistryPathOutput();
+  assert.ok(output !== undefined, 'reg.exe answered nothing');
+  const registry = parseRegistryPath(output);
+  assert.ok(registry !== undefined, `the console never switched to UTF-8: ${output.slice(0, 200)}`);
+  assert.match(expandWindowsVariables(registry.machine ?? '', { ...process.env } as Record<string, string>), /\\system32(?:\\)?(?:;|$)/i);
+});
