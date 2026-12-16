@@ -10,11 +10,12 @@ const ORIGIN = 'http://127.0.0.1:47820';
 const URL_PRINTED = `${ORIGIN}/authorize?response_type=code&state=s1`;
 
 const isWindows = process.platform === 'win32';
+const TERMINAL_ENV: Record<string, string> = { HOME: homedir(), PATH: process.env['PATH'] ?? '', ...(process.env['SystemRoot'] === undefined ? {} : { SystemRoot: process.env['SystemRoot'] }) };
 
-describe('a sign-in Onlook answers in a terminal of its own', { skip: isWindows }, () => {
+describe('a sign-in Onlook answers in a terminal of its own', () => {
   it('gets a terminal, prints where to sign in, and keeps waiting for the answer instead of reading an end of input', async () => {
     const waiting = `process.stdout.write('tty:' + process.stdin.isTTY + '\\n${URL_PRINTED}\\nPaste the URL: '); process.stdin.on('end', () => process.exit(3)); process.stdin.resume();`;
-    const child = spawnTerminalSignIn(process.execPath, ['-e', waiting], { cwd: tmpdir(), env: { HOME: homedir(), PATH: process.env['PATH'] ?? '' } });
+    const child = spawnTerminalSignIn(process.execPath, ['-e', waiting], { cwd: tmpdir(), env: TERMINAL_ENV });
     let output = '';
     child.stdout?.on('data', (chunk) => {
       output += String(chunk);
@@ -29,12 +30,32 @@ describe('a sign-in Onlook answers in a terminal of its own', { skip: isWindows 
     assert.equal(child.kill(), true);
     assert.notEqual(await exited, 3);
   });
+
+  it('is read whole when the CLI prints a long address in two writes, as a link and as text', async () => {
+    const url = `${ORIGIN}/authorize?response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fclaude-code-client-metadata&code_challenge=${'A'.repeat(43)}&code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A41463%2Fcallback&state=${'s'.repeat(43)}&scope=mcp%3Atools%20offline_access&resource=${encodeURIComponent(`${ORIGIN}/mcp`)}&prompt=${'p'.repeat(200)}`;
+    for (const [first, second] of [
+      [`Visit:\r\n  \u001b]8;;${url}\u001b\\${url.slice(0, 300)}`, `${url.slice(300)}\u001b]8;;\u001b\\\r\nPaste the URL: `],
+      [`Visit:\r\n  ${url.slice(0, 300)}`, `${url.slice(300)}\r\nPaste the URL: `],
+    ]) {
+      const printing = `process.stdout.write(${JSON.stringify(first)}); setTimeout(() => process.stdout.write(${JSON.stringify(second)}), 400); setTimeout(() => {}, 20_000);`;
+      const child = spawnTerminalSignIn(process.execPath, ['-e', printing], { cwd: tmpdir(), env: TERMINAL_ENV });
+      let output = '';
+      child.stdout?.on('data', (chunk) => {
+        output += String(chunk);
+      });
+      const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+      await until('the address to be printed', () => authorizeUrlIn(output, ORIGIN) !== undefined);
+      assert.equal(authorizeUrlIn(output, ORIGIN), url);
+      child.kill();
+      await exited;
+    }
+  });
 });
 
-describe('an answer typed into that terminal', { skip: isWindows }, () => {
+describe('an answer typed into that terminal', () => {
   it('reaches the CLI as the line it reads at its prompt', async () => {
     const reading = `process.stdout.write('Paste the URL: '); let line = ''; process.stdin.on('data', (d) => { line += d; if (line.includes('\\r') || line.includes('\\n')) { process.stdout.write('\\ngot:' + line.trim() + '\\n'); process.exit(0); } }); process.stdin.resume();`;
-    const child = spawnTerminalSignIn(process.execPath, ['-e', reading], { cwd: tmpdir(), env: { HOME: homedir(), PATH: process.env['PATH'] ?? '' } });
+    const child = spawnTerminalSignIn(process.execPath, ['-e', reading], { cwd: tmpdir(), env: TERMINAL_ENV });
     let output = '';
     child.stdout?.on('data', (chunk) => {
       output += String(chunk);
@@ -46,15 +67,38 @@ describe('an answer typed into that terminal', { skip: isWindows }, () => {
     assert.equal(await exited, 0);
     assert.match(output, /got:http:\/\/127\.0\.0\.1:5555\/callback\?code=c&state=s1/);
   });
+
+  it('is every byte the CLI reads, with nothing Onlook said to the terminal itself before it', async () => {
+    const answer = 'http://127.0.0.1:5555/callback?code=c&state=s1';
+    const reading = `process.stdin.setRawMode(true); let read = ''; process.stdin.on('data', (d) => { read += d; if (read.includes('\\r')) { process.stdout.write('\\nread:' + JSON.stringify(read) + '\\n'); process.exit(0); } }); process.stdin.resume(); process.stdout.write('Paste the URL: ');`;
+    const child = spawnTerminalSignIn(process.execPath, ['-e', reading], { cwd: tmpdir(), env: TERMINAL_ENV });
+    let output = '';
+    child.stdout?.on('data', (chunk) => {
+      output += String(chunk);
+    });
+    const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+    await until('the CLI’s prompt', () => output.includes('Paste the URL:'));
+    child.write?.(`${answer}\r`);
+    assert.equal(await exited, 0);
+    assert.equal(JSON.parse(/read:(".*")/.exec(output)?.[1] ?? 'null'), `${answer}\r`);
+  });
 });
 
-describe('a terminal Onlook holds', { skip: isWindows }, () => {
+describe('a terminal Onlook holds', () => {
   it('keeps an error on its socket, and a write after the CLI has gone, out of main’s uncaught errors', async () => {
-    const terminal = spawnPty(process.execPath, ['-e', ''], { cols: 80, rows: 10, cwd: tmpdir(), env: { HOME: homedir(), PATH: process.env['PATH'] ?? '' } });
+    const terminal = spawnPty(process.execPath, ['-e', ''], { cols: 80, rows: 10, cwd: tmpdir(), env: TERMINAL_ENV });
     const write = holdTerminal(terminal);
     await new Promise<void>((resolve) => terminal.onExit(() => resolve()));
     write('late\r');
     assert.doesNotThrow(() => (terminal as unknown as { emit: (event: string, error: Error) => void }).emit('error', Object.assign(new Error('write EPIPE'), { code: 'EPIPE' })));
+  });
+
+  it('ends the CLI when its sign-in is stopped with a signal, on Windows too, where the terminal takes none', async () => {
+    const child = spawnTerminalSignIn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { cwd: tmpdir(), env: TERMINAL_ENV });
+    const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+    assert.equal(child.kill('SIGKILL'), true);
+    await exited;
+    assert.notEqual(child.exitCode, null);
   });
 });
 
@@ -148,6 +192,20 @@ describe('an agent app installed through npm on Windows', { skip: !isWindows }, 
     assert.equal(native.code, 0, native.error);
     assert.deepEqual(JSON.parse(native.out), ['mcp', 'add-json', 'onlook', json]);
   });
+
+  for (const [shape, cli] of [['its npm shim', scriptCli], ['a batch file npm did not write', ownCli]] as const) {
+    it(`signs in through ${shape} in a terminal of its own, hearing every argument as written`, async () => {
+      const child = spawnTerminalSignIn(cli, ['mcp', 'login', 'onlook', '--no-browser'], { cwd: root, env });
+      let out = '';
+      child.stdout?.on('data', (chunk) => {
+        out += String(chunk);
+      });
+      const exited = new Promise<number | null>((resolve) => child.once('exit', resolve));
+      await until('the CLI to print what it heard', () => out.includes('"--no-browser"]'));
+      assert.match(out, /\["mcp","login","onlook","--no-browser"\]/);
+      assert.equal(await exited, 0);
+    });
+  }
 
   for (const [shape, cli] of [['an npm shim', scriptCli], ['a batch file npm did not write', ownCli]] as const) {
     it(`ends everything ${shape} started when its sign-in is stopped`, async () => {
