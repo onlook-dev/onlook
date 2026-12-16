@@ -38,11 +38,11 @@ export function featuredConnector(endpoint: unknown, name: string): FeaturedConn
   return canonical === 'figma' || canonical === 'mobbin' ? canonical : undefined;
 }
 
-export function claudeConnectors(servers: readonly ClaudeServer[]): AgentConnector[] {
+export function claudeConnectors(servers: readonly ClaudeServer[], isOnlook: (url: unknown) => boolean = () => false): AgentConnector[] {
   const states: Record<ClaudeServer['status'], ConnectorState> = {
     connected: 'connected', failed: 'failed', 'needs-auth': 'needs-sign-in', pending: 'starting', disabled: 'off',
   };
-  return servers.filter((server) => server.source !== 'sdk' && !(server.source === undefined && server.name === 'studio')).map((server) => {
+  return servers.filter((server) => server.source !== 'sdk' && !(server.source === undefined && server.name === 'studio') && !isOnlook((server.config as { url?: unknown } | undefined)?.url)).map((server) => {
     const config = server.config as { url?: unknown } | undefined;
     const featured = featuredConnector(config?.url, server.name);
     const error = server.status === 'failed' ? server.error?.split('\n')[0]?.slice(0, 240) : undefined;

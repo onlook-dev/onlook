@@ -139,6 +139,15 @@ function readEntry(path: string, target: string | undefined, hostedUrl: string |
   return { entry: isJsonObject(value) ? judgeOf(jsonFields(value), target, hostedUrl) : 'foreign', root, value };
 }
 
+/** The command line of an `onlook` entry that starts Onlook's old stdio bridge; another server under that name gives none. */
+export function claudeCodeBridgeCommand(claudeJson: string): [string, ...string[]] | undefined {
+  const { entry, value } = readEntry(claudeJson, undefined, undefined);
+  if (entry !== 'stale' || !isJsonObject(value)) return undefined;
+  const { command, args } = value;
+  if (typeof command !== 'string' || !Array.isArray(args) || !args.every((arg): arg is string => typeof arg === 'string')) return undefined;
+  return [command, ...args];
+}
+
 interface CodexTable {
   lines: string[];
   start: number;

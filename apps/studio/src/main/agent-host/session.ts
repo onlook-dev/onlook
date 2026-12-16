@@ -9,6 +9,7 @@ import { ClaudePlanUsage } from './plan-usage.js';
 import { obj } from './coerce.js';
 import { t } from '@studio/i18n';
 import { CLAUDE_STARTING_RECHECK, claudeConnectors, ConnectorMonitor } from './connectors.js';
+import { isOnlookMcpAddress, onlookBridgeCommands, onlookMcpAddresses, onlookMcpDenials } from '../mcp/own-addresses.js';
 import { ConnectorSignIn } from './connector-sign-in.js';
 import { recordConnectorActivity } from './connector-telemetry.js';
 import { claudeConnectorSignIn } from './claude-connector-sign-in.js';
@@ -528,7 +529,8 @@ export class AgentSession {
     if (connectorQuery !== undefined) this.connectorSignIn = new ConnectorSignIn(claudeConnectorSignIn(connectorQuery, this.cwd, { refreshInventory: async () => { await this.connectors?.revalidate(); } }), (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('claude', activity));
     this.connectors = new ConnectorMonitor(async () => {
       if (connectorQuery === undefined) throw new Error('Session not ready');
-      return claudeConnectors(await connectorQuery.mcpServerStatus());
+      const own = onlookMcpAddresses();
+      return claudeConnectors(await connectorQuery.mcpServerStatus(), (url) => isOnlookMcpAddress(url, own));
     }, (connectors) => this.connectorSignIn?.update(connectors), { startingRecheck: CLAUDE_STARTING_RECHECK });
     this.connectorSignIn?.whenSettled((server) => this.connectors?.settle(server));
     void this.connectors.refresh();
@@ -1232,6 +1234,7 @@ export class AgentSession {
         ...(Object.keys(project.agents).length === 0 ? {} : { agents: project.agents }),
         // A `Read` deny also blocks `cat`/`head`/`grep` on the path, and nothing more: `sh -c "cat .env"` still reads it; a boundary needs `sandbox.enabled` (ONL-1921).
         settings: {
+          deniedMcpServers: onlookMcpDenials(onlookMcpAddresses(), onlookBridgeCommands(env)),
           permissions: {
             deny: ['Read(./.env)', 'Read(./.env.*)', 'Read(**/.env)', 'Read(**/.env.*)', ...shellPermissions.deny],
             ask: [...windowsShellRules([...EXTERNALLY_VISIBLE_GIT_RULES, ...DESTRUCTIVE_GIT_RULES, 'mcp__studio__save_attachment']), ...shellPermissions.ask],

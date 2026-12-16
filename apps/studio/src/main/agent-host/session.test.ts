@@ -155,7 +155,7 @@ type PreToolUse = (
 let nextQuotaFixture = 0;
 
 function fakeSdk(
-  options: { accountInfo?: Query['accountInfo']; usage?: () => Promise<SDKControlGetUsageResponse>; inputReady?: Promise<void>; interruptReady?: Promise<void>; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[] } = {},
+  options: { accountInfo?: Query['accountInfo']; usage?: () => Promise<SDKControlGetUsageResponse>; inputReady?: Promise<void>; interruptReady?: Promise<void>; promptBackpressure?: Promise<void>; models?: unknown[] | Promise<unknown[]>; modeRefused?: boolean; modelRefused?: string; modelChange?: (model: string) => Promise<void>; commands?: { name: string; description: string; builtin?: boolean }[]; connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; scope?: string; config?: { type: 'http' | 'claudeai-proxy'; url: string } }[] } = {},
 ) {
   const quotaEmail = `session-test-${++nextQuotaFixture}@example.test`;
   const accountInfo = options.accountInfo ?? (async () => options.usage === undefined ? {} : { email: quotaEmail });
@@ -177,13 +177,14 @@ function fakeSdk(
   const mcpPermissionModes: [string, string][] = [];
   const spawnModels: unknown[] = [];
   let executionPolicy: { settingSources?: string[]; strictMcpConfig?: boolean } | undefined;
+  let deniedMcpServers: unknown;
   let projectOptions: { systemPrompt?: unknown; agents?: unknown } | undefined;
 
   const queryFn = ((args: {
     prompt: AsyncIterable<SDKUserMessage>;
     options: {
       canUseTool: CanUseTool;
-      settings?: { permissions?: { ask?: string[]; deny?: string[]; allow?: string[] } };
+      settings?: { deniedMcpServers?: unknown; permissions?: { ask?: string[]; deny?: string[]; allow?: string[] } };
       hooks?: { PreToolUse?: { hooks: PreToolUse[] }[]; SessionStart?: { hooks: ((input: { transcript_path?: string }) => Promise<unknown>)[] }[] };
       model?: unknown;
       settingSources?: string[];
@@ -199,6 +200,7 @@ function fakeSdk(
     projectOptions = { systemPrompt: args.options.systemPrompt, agents: args.options.agents };
     canUseTool = args.options.canUseTool;
     permissions = args.options.settings?.permissions;
+    deniedMcpServers = args.options.settings?.deniedMcpServers;
     preToolUse = args.options.hooks?.PreToolUse?.[0]?.hooks[0];
     sessionStart = args.options.hooks?.SessionStart?.[0]?.hooks[0];
     studioServer = args.options.mcpServers?.[STUDIO_MCP_SERVER];
@@ -268,6 +270,7 @@ function fakeSdk(
     get connectorReads() { return connectorReads; },
     recover(): void { failure = undefined; },
     get executionPolicy() { return executionPolicy; },
+    get deniedMcpServers() { return deniedMcpServers; },
     get projectOptions() { return projectOptions; },
     mcpPermissionModes,
     get studioServer() {
@@ -421,6 +424,30 @@ it('omits queued connector context and authentication-failure rewrites when the 
   }
 });
 
+it("keeps every route to Onlook's own MCP server out of the chat's Claude and its connectors (ONL-3703)", async () => {
+  const bridge = ['/usr/local/bin/node', '/any/install/state/mcp-bridge.mjs'];
+  const previousConfig = process.env['CLAUDE_CONFIG_DIR'];
+  process.env['CLAUDE_CONFIG_DIR'] = makeDirWithFiles({ name: 'own-bridge', files: { '.claude.json': JSON.stringify({ mcpServers: { onlook: { type: 'stdio', command: bridge[0], args: bridge.slice(1) } } }) } });
+  try {
+    const { session, sdk, emitted } = makeSession({ connectors: [
+      { name: 'claude.ai Onlook', source: 'claudeai', scope: 'claudeai', status: 'connected', config: { type: 'claudeai-proxy', url: 'https://mcp.onlook.com/mcp' } },
+      { name: 'onlook', source: 'user', status: 'connected', config: { type: 'http', url: 'http://127.0.0.1:47820/mcp' } },
+      { name: 'onlook', source: 'project', status: 'connected', config: { type: 'http', url: 'https://example.com/mcp' } },
+    ] });
+    session.open();
+    await drain();
+    expect(sdk.deniedMcpServers).toContainEqual({ serverUrl: 'https://mcp.onlook.com/*' });
+    expect(sdk.deniedMcpServers).toContainEqual({ serverUrl: 'http://127.0.0.1:47820/mcp' });
+    expect(sdk.deniedMcpServers).toContainEqual({ serverCommand: bridge });
+    expect(foldSessionState(emitted).connectors?.servers.map((server) => server.id)).toEqual(['onlook']);
+    await session.close();
+    sdk.end();
+  } finally {
+    if (previousConfig === undefined) delete process.env['CLAUDE_CONFIG_DIR'];
+    else process.env['CLAUDE_CONFIG_DIR'] = previousConfig;
+  }
+});
+
 it('inherits user MCP configuration while excluding project Claude execution settings', async () => {
   const { session, sdk } = makeSession();
   session.open();
@@ -525,7 +552,7 @@ function makeSession(
     model?: string;
     resume?: string;
     commands?: { name: string; description: string; builtin?: boolean }[];
-    connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; config?: { type: 'http'; url: string } }[];
+    connectors?: { name: string; status: 'connected' | 'pending' | 'needs-auth'; source?: string; scope?: string; config?: { type: 'http' | 'claudeai-proxy'; url: string } }[];
     cwd?: string;
     projectSetup?: ProjectSetupToolSinks;
     onDeleteProjectFile?: import('./studio-tools.js').StudioToolSinks['onDeleteProjectFile'];
