@@ -1,5 +1,5 @@
 import {
-  artifactPageUrl,
+  samplePageUrl,
   type CanvasTool,
   isArtifactNode,
   isBrowserNode,
@@ -103,7 +103,7 @@ function artifactPictures(pageNodes: readonly CanvasNode[]): { nodes: number; co
     if (artifact === null || artifact === undefined) continue;
     if (!servesPage(artifact, pagePath)) continue;
     if (artifactPreviewDemand.poster(previewRequestFor(artifactId, pagePath, artifact)) !== undefined) covers += 1;
-    const url = artifactPageUrl(artifactId, pagePath ?? artifact.pagePath);
+    const url = samplePageUrl(artifactId, pagePath ?? artifact.pagePath);
     if (artifactSnapshots.has(`${node.id}:${url}:${artifact.updatedAt}`)) snapshots += 1;
   }
   return { nodes, covers, snapshots };

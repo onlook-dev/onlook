@@ -37,8 +37,8 @@ it('prepares a one-shot action on a Frame or Sample without invoking it', async 
   expect(await frame?.()).toBe(false);
   expect(await sample?.()).toBe(true);
   expect(test.invocations).toEqual([
-    { kind: 'frame', project: '/project', nodeId: 'frame' },
-    { kind: 'sample', project: '/project', nodeId: 'sample' },
+    { kind: 'frame', docId: 'doc', nodeId: 'frame' },
+    { kind: 'sample', docId: 'doc', nodeId: 'sample' },
   ]);
 });
 

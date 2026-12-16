@@ -9,7 +9,7 @@ import {
   toContentItems,
 } from './tools.js';
 import { studioToolDefinitions, type StudioToolSinks } from '../studio-tools.js';
-import { artifactTools } from '../artifact-tools.js';
+import { sampleTools } from '../sample-tools.js';
 import {
   CAPTURE_FRAME_TOOL_NAME,
   DELETE_PROJECT_FILE_TOOL_NAME,
@@ -76,7 +76,7 @@ describe('the declaration codex receives', () => {
       return { ok: true, value: { updated: true } };
     } });
     const input = { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', edits: [{ path: 'pages/hero.css', oldText: 'red', newText: 'blue' }] };
-    const claude = artifactTools(configured.onArtifact).find((definition) => definition.name === 'set_sample');
+    const claude = sampleTools(configured.onArtifact).find((definition) => definition.name === 'set_sample');
     expect(claude).toBeDefined();
     const shape = claude?.inputSchema as unknown as Record<string, import('zod').z.ZodTypeAny>;
     expect(shape['edits']?.safeParse(input.edits).success).toBe(true);
@@ -87,7 +87,7 @@ describe('the declaration codex receives', () => {
     const properties = codex?.inputSchema['properties'] as Record<string, Record<string, unknown>>;
     expect(properties['edits']).toMatchObject({ type: 'array', minItems: 1, maxItems: 128 });
     expect(codex?.description).toBe(claude?.description);
-    expect(artifactTools(configured.onArtifact).find((definition) => definition.name === 'create_sample')?.inputSchema).not.toHaveProperty('edits');
+    expect(sampleTools(configured.onArtifact).find((definition) => definition.name === 'create_sample')?.inputSchema).not.toHaveProperty('edits');
     await claude?.handler(input as never, {} as never);
     await appServerToolRunner(configured)('set_sample', input);
     expect(calls).toEqual([{ verb: 'set', input }, { verb: 'set', input }]);

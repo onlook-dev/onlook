@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
-import { artifactPageUrl, type ArtifactNode, type ArtifactTextPrepareRequest, type ArtifactTextPrepareResult, type ArtifactTextSaveRequest, type ArtifactTextSaveResult, type ArtifactTextTarget } from '@studio/events';
+import { samplePageUrl, type ArtifactNode, type ArtifactTextPrepareRequest, type ArtifactTextPrepareResult, type ArtifactTextSaveRequest, type ArtifactTextSaveResult, type ArtifactTextTarget } from '@studio/events';
 import { withDeadline } from '../../lib/with-deadline.js';
 import type { ArtifactFileBundle, ArtifactStore } from './adapter.js';
 import { validArtifactBundle } from './files.js';
@@ -91,7 +91,7 @@ export function createArtifactTextHandlers(deps: {
         const guest = deps.guest(request.guestId);
         if (!guest || !event.senderFrame) return {outcome: 'unavailable'};
         const token = randomUUID();
-        const target: Prepared = {token, sender: event.sender, frame: event.senderFrame, scope, node, guest, url: new URL(artifactPageUrl(node.node.content.artifactId, node.pagePath)).href, revision: deps.revision(node.node.content.artifactId), saving: false};
+        const target: Prepared = {token, sender: event.sender, frame: event.senderFrame, scope, node, guest, url: new URL(samplePageUrl(node.node.content.artifactId, node.pagePath)).href, revision: deps.revision(node.node.content.artifactId), saving: false};
         if (!await current(event, target) || !wanted(event, target)) return {outcome: 'stale'};
         const read = await bounded(deps.store.read(node.node.content.artifactId));
         if (!await current(event, target) || !wanted(event, target) || read.outcome !== 'resolved' || read.manifest.updatedAt !== node.updatedAt) return {outcome: 'stale'};

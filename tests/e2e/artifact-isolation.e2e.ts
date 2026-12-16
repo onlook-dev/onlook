@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { ARTIFACT_SCHEME, ARTIFACTS_PARTITION } from '@studio/events';
+import { SAMPLE_SCHEME as ARTIFACT_SCHEME, ARTIFACTS_PARTITION } from '@studio/events';
 import { cleanupTempFixtures, freePort, makeCopySourceDir, makeWorkspaceRoot } from '@studio/fixtures';
 import { createArtifactStore } from '../../apps/studio/src/main/artifacts/store.js';
 import { resetArtifactIndexCache } from '../../apps/studio/src/main/artifacts/state.js';

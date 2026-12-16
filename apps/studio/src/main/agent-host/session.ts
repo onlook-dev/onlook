@@ -81,7 +81,7 @@ import {
 } from './reduce.js';
 import type { SessionEndSummary, TurnSummary } from './event-log.js';
 import { canvasSinksFrom, DETACHED_CANVAS_SINKS, noCanvas, type CanvasToolSinks } from './canvas-tools.js';
-import type { ArtifactToolReport } from './artifact-tools.js';
+import type { SampleToolReport } from './sample-tools.js';
 import type { ProjectSetupToolSinks } from './project-setup-tools.js';
 import { briefing, type StarterBriefing } from '../../instructions/context.js';
 import { sessionBriefingContext } from './briefing-context.js';
@@ -148,7 +148,7 @@ export interface AgentSessionOptions extends Partial<CanvasToolSinks> {
   onCreateProjectTab?: CreateProjectTabReport;
   onSuggestNextTasks?: NextTasksReport;
   onClipNextTaskPictures?: import('./studio-tools.js').StudioToolSinks['onClipNextTaskPictures'];
-  onArtifact?: ArtifactToolReport;
+  onArtifact?: SampleToolReport;
   shareCanvasItem?: import('./share-tool.js').ShareTool;
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: import('./studio-tools.js').StudioToolSinks['onSaveAttachment'];

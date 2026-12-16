@@ -1,5 +1,5 @@
 import { ARTIFACT_FIRST_PAGE_PATH, ARTIFACT_REFUSALS, isArtifactId } from '@studio/events';
-import type { ArtifactToolInput, ArtifactToolReport, ArtifactToolResult } from '../agent-host/artifact-tools.js';
+import type { ArtifactToolInput, ArtifactToolResult, SampleToolReport } from '../agent-host/sample-tools.js';
 import type { ArtifactCreate, ArtifactFileBundle, ArtifactStore } from './adapter.js';
 import type { ArtifactImportResult } from './import.js';
 import { artifactPrivacyIssues } from './privacy.js';
@@ -41,7 +41,7 @@ const untrusted = (body: string): string =>
   '<artifact-reference>\n' + body.replace(/<\/?artifact-reference>/gi, '')
     .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '') + '\n</artifact-reference>';
 
-export function createArtifactAccess(deps: ArtifactAccessDeps): ArtifactToolReport {
+export function createArtifactAccess(deps: ArtifactAccessDeps): SampleToolReport {
   const made = new Set<string>();
   const madeEmpty = new Set<string>();
   const register = (id: string): void => {
@@ -62,7 +62,7 @@ export function createArtifactAccess(deps: ArtifactAccessDeps): ArtifactToolRepo
     const bundle = await deps.store.readFiles(id);
     return !('code' in bundle) && showsOnlyStarter(bundle);
   };
-  const report: ArtifactToolReport = async (verb, input) => {
+  const report: SampleToolReport = async (verb, input) => {
     if (verb === 'create') {
       const created = await create({ title: input.title, html: input.html ?? starterPage(), bundle: bundleFrom(input) });
       if (created.ok && input.html === undefined && input.files === undefined) madeEmpty.add((created.value as { id: string }).id);

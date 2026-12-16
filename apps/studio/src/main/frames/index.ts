@@ -2,7 +2,7 @@ import { basename, join } from 'node:path';
 import electron from 'electron';
 import { handle } from '../ipc/bridge.js';
 import {
-  ARTIFACT_SCHEME,
+  isSampleUrl,
   ARTIFACTS_PARTITION,
   IPC_INVOKE,
   parseHttpUrl,
@@ -191,7 +191,7 @@ export function watchArtifactGuest(
   contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
 
   // Subframes included here: an artifact's own iframes stay on the scheme, which its CSP already requires.
-  confineNavigation(contents, (url) => url.startsWith(`${ARTIFACT_SCHEME}://`), {
+  confineNavigation(contents, isSampleUrl, {
     subframes: true,
   });
 }

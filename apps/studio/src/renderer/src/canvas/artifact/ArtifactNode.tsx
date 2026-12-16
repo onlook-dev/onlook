@@ -6,7 +6,7 @@ import { Button } from '@astryxdesign/core/Button';
 import { Center } from '@astryxdesign/core/Center';
 import { Text } from '@astryxdesign/core/Text';
 import {
-  artifactPageUrl,
+  samplePageUrl,
   CANVAS_ARTIFACT_DEFAULT_BOX,
   shownOverArtifact,
   type AnchorRect,
@@ -266,7 +266,7 @@ export function artifactReadState(
   if (read === null || read.id !== artifactId) return { state: 'reading' };
   if (read.summary === null) return { state: 'missing' };
   if (!servesPage(read.summary, pagePath)) return { state: 'missing' };
-  return { state: 'resolved', url: artifactPageUrl(artifactId, pagePath ?? read.summary.pagePath) };
+  return { state: 'resolved', url: samplePageUrl(artifactId, pagePath ?? read.summary.pagePath) };
 }
 
 function useArtifactRead(artifactId: ArtifactId, pagePath?: string): {

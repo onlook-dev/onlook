@@ -36,7 +36,7 @@ import {
   undoCanvasTool,
   type CanvasToolSinks,
 } from './canvas-tools.js';
-import { artifactTools, type ArtifactToolReport } from './artifact-tools.js';
+import { sampleTools, type SampleToolReport } from './sample-tools.js';
 import { projectSetupTools, type ProjectSetupToolSinks } from './project-setup-tools.js';
 import type { FrameChangeWords } from './working-frames.js';
 import { deleteProjectFileTool, type DeleteProjectFileReport } from './delete-project-file.js';
@@ -664,7 +664,7 @@ export interface StudioToolSinks extends CanvasToolSinks {
   onDeleteProjectFile?: DeleteProjectFileReport;
   projectSetup?: ProjectSetupToolSinks;
   onSaveAttachment?: (id: string, path: string) => { ok: boolean; path?: string; reason?: string };
-  onArtifact: ArtifactToolReport;
+  onArtifact: SampleToolReport;
   onServerRunning?: ServerRunningReport;
   onFrameUrl: FrameUrlReport;
   onFrameWorking: FrameWorkingReport;
@@ -685,7 +685,7 @@ function offeredTools(sinks: StudioToolSinks, inProjectChat: boolean): Record<St
   const covers = flagOn('frame-covers');
   const quotes = covers && inProjectChat;
   const setup = sinks.projectSetup ? projectSetupTools(sinks.projectSetup) : [];
-  const artifacts = artifactTools(sinks.onArtifact, covers, true);
+  const artifacts = sampleTools(sinks.onArtifact, covers, true);
   const inPlace = sinks.placement === 'in-place';
   const share = sinks.shareCanvasItem;
   return {

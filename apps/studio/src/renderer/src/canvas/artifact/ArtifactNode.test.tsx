@@ -54,7 +54,7 @@ describe('which state a node whose artifact is being read shows', () => {
   it('builds the page URL from the id and the path the manifest named', () => {
     const resolved = artifactReadState(A, { id: A, summary: summary() });
     expect(resolved.state).toBe('resolved');
-    expect(resolved.url).toBe(`studio-artifact://${A}/pages/index.html`);
+    expect(resolved.url).toBe(`studio-sample://${A}/pages/index.html`);
   });
 });
 
@@ -186,8 +186,8 @@ describe('what each state draws', () => {
     const one = artifactReadState(A, { id: A, summary: summary({ title: 'Pricing' }) });
     const two = artifactReadState(B, { id: B, summary: summary({ id: B, title: 'Pricing' }) });
 
-    expect(one.url).toBe(`studio-artifact://${A}/pages/index.html`);
-    expect(two.url).toBe(`studio-artifact://${B}/pages/index.html`);
+    expect(one.url).toBe(`studio-sample://${A}/pages/index.html`);
+    expect(two.url).toBe(`studio-sample://${B}/pages/index.html`);
     expect(one.url).not.toBe(two.url);
   });
 });
@@ -482,7 +482,7 @@ describe('the picture a node brings to a page it is reopening', () => {
     records.set(A, summary());
     const cover = await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
     await resolveArtifact(A);
-    await artifactSnapshots.capture(`artifact:studio-artifact://${A}/pages/index.html:2026-01-01T00:00:00.000Z`, () => true, async () => ({ image: 'data:image/png;base64,own-box', width: 480, height: 640 }));
+    await artifactSnapshots.capture(`artifact:studio-sample://${A}/pages/index.html:2026-01-01T00:00:00.000Z`, () => true, async () => ({ image: 'data:image/png;base64,own-box', width: 480, height: 640 }));
 
     const host = await mount(A);
     expect(covered(host)).toBe(cover);
@@ -521,7 +521,7 @@ describe('the picture a node brings to a page it is reopening', () => {
     records.set(A, summary());
     await remember({ artifactId: A, pagePath: 'pages/index.html', updatedAt: '2026-01-01T00:00:00.000Z' }, PICTURE);
     await resolveArtifact(A);
-    await artifactSnapshots.capture(`artifact:studio-artifact://${A}/pages/index.html:2026-01-01T00:00:00.000Z`, () => true, async () => ({ image: 'data:image/png;base64,own-box', width: 480, height: 640 }));
+    await artifactSnapshots.capture(`artifact:studio-sample://${A}/pages/index.html:2026-01-01T00:00:00.000Z`, () => true, async () => ({ image: 'data:image/png;base64,own-box', width: 480, height: 640 }));
 
     const host = await mount(A);
     await act(async () => { host.querySelector('webview')!.dispatchEvent(fail(-105)); });

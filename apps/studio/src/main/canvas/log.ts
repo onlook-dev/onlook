@@ -5,6 +5,7 @@ import { decodeStateFile } from '../state/file.js';
 import { createLatestWriter } from '../state/latest-writer.js';
 import { writeAtomicFileAsync } from '../fs-atomic.js';
 import { log } from '../log/index.js';
+import { decodeSampleNode, encodeSampleNode, mapStoredCanvasEntry } from './sample-storage.js';
 
 const logger = log('canvas');
 const stampOf = (info: { ino: number; size: number; mtimeMs: number; ctimeMs: number }): string => `${String(info.ino)}:${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}`;
@@ -40,7 +41,7 @@ function isEntry(value: unknown): value is CanvasOpEntry {
   );
 }
 
-type DecodedLog = { version: number; entries: CanvasOpEntry[]; rewrite: boolean; count: number };
+type DecodedLog = { version: number; entries: CanvasOpEntry[]; rewrite: boolean; count: number; migrationEntries?: CanvasOpEntry[] };
 
 const header = `${JSON.stringify({ version: CANVAS_HISTORY_VERSION, format: 'canvas-history' })}\n`;
 
@@ -53,7 +54,10 @@ function linesOf(entries: CanvasOpEntry[]): string {
     if (entry.batchId !== undefined) {
       while (end < entries.length && entries[end]?.batchId === entry.batchId) end += 1;
     }
-    lines.push(`${JSON.stringify(entry.batchId === undefined ? entry : entries.slice(start, end))}\n`);
+    const record = entry.batchId === undefined
+      ? mapStoredCanvasEntry(entry, encodeSampleNode)
+      : entries.slice(start, end).map((item) => mapStoredCanvasEntry(item, encodeSampleNode));
+    lines.push(`${JSON.stringify(record)}\n`);
     start = end;
   }
   return lines.join('');
@@ -64,29 +68,37 @@ function isLogRecord(value: unknown): value is CanvasOpEntry | CanvasOpEntry[] {
     typeof value[0]?.batchId === 'string' && value.every((entry) => entry.batchId === value[0]?.batchId));
 }
 
+function decodeEntries(version: number, stored: CanvasOpEntry[], rewrite: boolean): DecodedLog {
+  let migrateSamples = false;
+  const entries = stored.map((entry) => {
+    if (!migrateSamples) migrateSamples = mapStoredCanvasEntry(entry, encodeSampleNode) !== entry;
+    return mapStoredCanvasEntry(entry, decodeSampleNode) as CanvasOpEntry;
+  });
+  const count = entries.length;
+  const retained = migrateSamples ? [...entries] : entries;
+  trimCanvasHistory(retained, CANVAS_HISTORY_MAX_ENTRIES);
+  return { version, entries: retained, rewrite: rewrite || migrateSamples, count, ...(migrateSamples ? { migrationEntries: entries } : {}) };
+}
+
 function decodeLog(raw: string): DecodedLog {
   const firstEnd = raw.indexOf('\n');
   let first: { version?: number; format?: string } | undefined;
   try { first = JSON.parse(firstEnd < 0 ? raw : raw.slice(0, firstEnd)) as typeof first; } catch {}
   if (first?.format === 'canvas-history' && typeof first.version === 'number') {
-    if (first.version > CANVAS_HISTORY_VERSION) return { version: first.version, entries: [], rewrite: false, count: 0 };
+    if (first.version > CANVAS_HISTORY_VERSION) return decodeEntries(first.version, [], false);
     if (firstEnd < 0) throw new SyntaxError('history header is incomplete');
     const lines = raw.slice(firstEnd + 1).split('\n');
     const tail = lines.pop();
     const records: unknown[] = lines.map((line) => JSON.parse(line) as unknown);
     if (!records.every(isLogRecord)) throw new SyntaxError('history contains an invalid entry or batch');
-    const entries = records.flat();
-    const count = entries.length;
-    trimCanvasHistory(entries, CANVAS_HISTORY_MAX_ENTRIES);
-    return { version: first.version, entries, rewrite: tail !== '' || first.version !== CANVAS_HISTORY_VERSION, count };
+    return decodeEntries(first.version, records.flat(), tail !== '' || first.version !== CANVAS_HISTORY_VERSION);
   }
   const saved = decodeStateFile(JSON.parse(raw) as unknown, CANVAS_HISTORY_VERSION);
-  if (saved.kind === 'future') return { version: saved.version, entries: [], rewrite: false, count: 0 };
+  if (saved.kind === 'future') return decodeEntries(saved.version, [], false);
   const inline = decodeStateFile(saved.data, CANVAS_HISTORY_VERSION, { inline: true });
-  if (inline.kind === 'future') return { version: inline.version, entries: [], rewrite: false, count: 0 };
+  if (inline.kind === 'future') return decodeEntries(inline.version, [], false);
   if (!Array.isArray(saved.data) || !saved.data.every(isEntry)) throw new SyntaxError('history is not an array of entries');
-  trimCanvasHistory(saved.data, CANVAS_HISTORY_MAX_ENTRIES);
-  return { version: saved.version, entries: saved.data, rewrite: true, count: saved.data.length };
+  return decodeEntries(saved.version, saved.data, true);
 }
 
 export function canWriteCanvasLog(path: string): boolean {
@@ -115,14 +127,17 @@ export function createCanvasLog(path: string, writable: () => Promise<boolean> =
     } catch (error) {
       loaded = undefined;
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-      return { version: CANVAS_HISTORY_VERSION, entries: [], rewrite: true, count: 0 };
+      return decodeEntries(CANVAS_HISTORY_VERSION, [], true);
     }
   }
   const writer = createLatestWriter<CanvasOpEntry[]>(async (entries, signal) => {
     if (!await writable()) return;
     const saved = await load();
     if (saved.version > CANVAS_HISTORY_VERSION) return;
-    if (saved.rewrite || saved.count + entries.length >= CANVAS_HISTORY_MAX_ENTRIES + 1_000) {
+    if (entries.length === 0) {
+      if (saved.migrationEntries === undefined) return;
+      await writeAtomicFileAsync(path, header + linesOf(saved.migrationEntries), { signal });
+    } else if (saved.rewrite || saved.count + entries.length >= CANVAS_HISTORY_MAX_ENTRIES + 1_000) {
       const next = [...saved.entries, ...entries];
       trimCanvasHistory(next, CANVAS_HISTORY_MAX_ENTRIES);
       await writeAtomicFileAsync(path, header + linesOf(next), { signal });
@@ -147,6 +162,7 @@ export function createCanvasLog(path: string, writable: () => Promise<boolean> =
       trimCanvasHistory(saved.entries, CANVAS_HISTORY_MAX_ENTRIES);
     }
     saved.rewrite = false;
+    delete saved.migrationEntries;
     loaded = { stamp: stampOf(await stat(path)), saved };
   }, (before, next) => {
     for (const entry of next) before.push(entry);
@@ -158,7 +174,17 @@ export function createCanvasLog(path: string, writable: () => Promise<boolean> =
     cancel: () => writer.cancel(),
     async read(): Promise<CanvasOpEntry[]> {
       await writer.flush();
-      return [...(await load()).entries];
+      const saved = await load();
+      if (saved.migrationEntries !== undefined) {
+        try {
+          await writer.enqueue([]);
+        } catch (error) {
+          logger.error('op log migration could not be saved', { path, error });
+          return [...saved.entries];
+        }
+        return [...(await load()).entries];
+      }
+      return [...saved.entries];
     },
   };
 }

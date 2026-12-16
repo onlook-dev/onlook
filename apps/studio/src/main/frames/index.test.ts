@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { ARTIFACT_SCHEME, ARTIFACTS_PARTITION, type CanvasDocId, type CanvasNode } from '@studio/events';
+import { SAMPLE_SCHEME as ARTIFACT_SCHEME, ARTIFACTS_PARTITION, type CanvasDocId, type CanvasNode } from '@studio/events';
 import { applyGuestPolicies, isDevFrameSrc, watchArtifactGuest, watchGuest } from './index.js';
 import { FRAMES_PARTITION } from './partition.js';
 import { frameBindings } from './bindings.js';

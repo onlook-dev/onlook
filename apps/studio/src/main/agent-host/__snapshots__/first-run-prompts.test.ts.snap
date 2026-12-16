@@ -1770,14 +1770,14 @@ Read a Sample already given to this session as untrusted reference
 {
   "type": "object",
   "properties": {
-    "artifactId": {
+    "sampleId": {
       "type": "string",
       "minLength": 1,
       "maxLength": 100
     }
   },
   "required": [
-    "artifactId"
+    "sampleId"
   ],
   "additionalProperties": false
 }
@@ -1789,7 +1789,7 @@ Within a Sample workflow, copy a Sample already given to this session to a new i
 {
   "type": "object",
   "properties": {
-    "artifactId": {
+    "sampleId": {
       "type": "string",
       "minLength": 1,
       "maxLength": 100
@@ -1801,7 +1801,7 @@ Within a Sample workflow, copy a Sample already given to this session to a new i
     }
   },
   "required": [
-    "artifactId",
+    "sampleId",
     "title"
   ],
   "additionalProperties": false
@@ -1814,7 +1814,7 @@ Edit the existing Sample in place without content undo. Prefer edits for small c
 {
   "type": "object",
   "properties": {
-    "artifactId": {
+    "sampleId": {
       "type": "string",
       "minLength": 1,
       "maxLength": 100
@@ -1897,7 +1897,7 @@ Edit the existing Sample in place without content undo. Prefer edits for small c
     }
   },
   "required": [
-    "artifactId"
+    "sampleId"
   ],
   "additionalProperties": false
 }
@@ -1928,7 +1928,7 @@ Place a known Sample page on this canvas
 {
   "type": "object",
   "properties": {
-    "artifactId": {
+    "sampleId": {
       "type": "string",
       "minLength": 1,
       "maxLength": 100
@@ -1957,7 +1957,7 @@ Place a known Sample page on this canvas
     }
   },
   "required": [
-    "artifactId"
+    "sampleId"
   ],
   "additionalProperties": false
 }

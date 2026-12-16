@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
-import { ARTIFACT_FIRST_PAGE_PATH, ARTIFACT_SCHEME, artifactPageUrl } from '@studio/events';
+import { ARTIFACT_FIRST_PAGE_PATH, SAMPLE_SCHEME as ARTIFACT_SCHEME, LEGACY_SAMPLE_SCHEME, artifactPageUrl } from '@studio/events';
 
 const { ARTIFACT_CSP, ARTIFACT_SCHEME_PRIVILEGES, createArtifactRequestHandler } = await import(
   './protocol.js'
@@ -60,11 +60,11 @@ describe('the policy it serves', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-security-policy')).toBe(
       "default-src 'none'; " +
-        "script-src 'unsafe-inline' studio-artifact:; " +
-        "style-src 'unsafe-inline' studio-artifact:; " +
-        'img-src studio-artifact: data:; ' +
-        'font-src studio-artifact:; ' +
-        'frame-src studio-artifact:; ' +
+        "script-src 'unsafe-inline' studio-sample: studio-artifact:; " +
+        "style-src 'unsafe-inline' studio-sample: studio-artifact:; " +
+        'img-src studio-sample: studio-artifact: data:; ' +
+        'font-src studio-sample: studio-artifact:; ' +
+        'frame-src studio-sample: studio-artifact:; ' +
         "connect-src 'none'; " +
         "object-src 'none'; " +
         "form-action 'none'; " +
@@ -74,6 +74,14 @@ describe('the policy it serves', () => {
     );
     expect(res.headers.get('cache-control')).toBe('no-store');
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
+  });
+
+  it('still serves a saved legacy Sample URL', async () => {
+    await make(A);
+    const current = await ask(artifactPageUrl(A, ARTIFACT_FIRST_PAGE_PATH));
+    const legacy = await ask(`${LEGACY_SAMPLE_SCHEME}://${A}/${ARTIFACT_FIRST_PAGE_PATH}`);
+    expect(legacy.status).toBe(200);
+    expect(await legacy.text()).toBe(await current.text());
   });
 
   it('grants the artifact its own script, style, image and font, and denies every network destination', () => {

@@ -86,7 +86,7 @@ export interface OnlookClient {
   github?: import('../github-import/backend.js').GithubBackend;
   agentRelay?: AgentRelay;
   submitReport?(request: ReportProviderRequest): Promise<ReportFiled>;
-  shareCanvasItem?(target: { kind: 'frame' | 'sample'; project: string; nodeId: string }, signal: AbortSignal): Promise<void>;
+  shareCanvasItem?(target: { kind: 'frame' | 'sample'; docId: string; nodeId: string }, signal: AbortSignal): Promise<void>;
   start(): void;
   setSession(signedIn: boolean): void;
   setProfile(profile: OnlookProfile | null): void;

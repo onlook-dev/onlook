@@ -1,5 +1,5 @@
 import { BrowserWindow } from 'electron';
-import { ARTIFACT_SCHEME, artifactPageUrl, type CanvasNode } from '@studio/events';
+import { isSampleUrl, samplePageUrl, type CanvasNode } from '@studio/events';
 import { artifactStore } from '../artifacts/instance.js';
 import { artifactsSession } from '../artifacts/session.js';
 import { manifestPagePath } from '../artifacts/manifest.js';
@@ -61,7 +61,7 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
         contents.setWindowOpenHandler(() => ({ action: 'deny' }));
         contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
         contents.on('will-navigate', (event, destination) => { if (!allowed(destination)) event.preventDefault(); });
-        const blocked = (destination: string, isMainFrame: boolean): boolean => isMainFrame ? !allowed(destination) : node.kind === 'artifact' && !destination.startsWith(`${ARTIFACT_SCHEME}://`);
+        const blocked = (destination: string, isMainFrame: boolean): boolean => isMainFrame ? !allowed(destination) : node.kind === 'artifact' && !isSampleUrl(destination);
         contents.on('will-redirect', (event, destination, _inPlace, isMainFrame) => { if (blocked(destination, isMainFrame)) event.preventDefault(); });
         contents.on('will-frame-navigate', event => { if (blocked(event.url, event.isMainFrame)) event.preventDefault(); });
         if (node.kind === 'artifact') {
@@ -69,7 +69,7 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
           const pagePath = manifest === undefined ? undefined : manifestPagePath(manifest, node.content.pagePath);
           if (!pagePath) throw new OffPageCaptureFailure('frame_not_loaded', 'The Artifact’s saved page is unavailable, so there was nothing to screenshot.');
           if (signal.aborted || contents.isDestroyed()) throw new OffPageCaptureFailure('frame_not_loaded', 'The fresh screenshot stopped before the Artifact’s page loaded.');
-          url = new URL(artifactPageUrl(node.content.artifactId, pagePath)).href;
+          url = new URL(samplePageUrl(node.content.artifactId, pagePath)).href;
         }
         if (!allowed(url)) throw new OffPageCaptureFailure('frame_not_loaded', 'Onlook would not load the Frame’s saved URL for a fresh screenshot: another project holds that port, or the address is not HTTP or HTTPS.');
         await contents.loadURL(url);
@@ -93,4 +93,3 @@ export function captureOffPageFrame(node: CanvasNode, worktreePath: string, sign
     };
   });
 }
-

@@ -25,6 +25,44 @@ function rows(count: number): StudioEvent[] {
   return Array.from({ length: count }, (_, index) => ({ type: 'message.user', seq: index + 1, text: `prompt ${String(index)}` } as StudioEvent));
 }
 
+it('migrates Sample attachments in a legacy checkpoint and its journal without changing the restored chat', () => {
+  const path = transcriptFilePath(root, project);
+  const loadFixture = (name: string): string => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')
+    .replace('"PROJECT_PATH"', () => JSON.stringify(project));
+  const checkpoint = loadFixture('legacy-sample-checkpoint.json');
+  const journal = loadFixture('legacy-sample-checkpoint.jsonl');
+  mkdirSync(join(root, 'transcripts'), { recursive: true });
+  writeFileSync(path, checkpoint);
+  writeFileSync(`${path}l`, journal);
+  const original = (JSON.parse(checkpoint) as { data: { byHarness: Record<'claude' | 'appserver', StudioEvent[]> } }).data.byHarness;
+  const tail = (JSON.parse(journal) as { events: StudioEvent[] }).events;
+  const expected = [...original.claude, ...tail];
+
+  const storage = new TranscriptStorage(root);
+  expect(storage.read(project, 'claude')).toEqual(expected);
+  expect(storage.read(project, 'appserver')).toEqual(original.appserver);
+  expect(storage.roots()).toEqual(['aaaaaaaaaaaa-1']);
+  expect(existsSync(`${path}l`)).toBe(false);
+  const migrated = readFileSync(path, 'utf8');
+  expect(migrated).not.toContain('"artifactId"');
+  const saved = JSON.parse(migrated) as { version: number; data: { journalId: string; byHarness: unknown } };
+  expect(saved.version).toBe(1);
+  expect(saved.data.byHarness).toMatchObject({ claude: [
+    { attachments: [{ kind: 'sample', sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', pagePath: 'pages/cart.html' }, { id: 'aaaaaaaaaaaa-1' }] },
+    { attachments: [{ kind: 'sample', sampleId: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb' }] },
+  ], appserver: original.appserver });
+  const inode = statSync(path).ino;
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual(expected);
+  expect(statSync(path).ino).toBe(inode);
+
+  const appended = { ...tail[0]!, eventId: 'next', seq: 3 };
+  journalFiles.appendJournal(`${path}l`, 0, { cwd: project, journalId: saved.data.journalId, harness: 'claude', start: 2, events: [appended] });
+  const freshJournal = readFileSync(`${path}l`, 'utf8');
+  expect(JSON.parse(freshJournal)).toMatchObject({ events: [{ attachments: [{ kind: 'sample', sampleId: 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb' }] }] });
+  expect(freshJournal).not.toContain('"artifactId"');
+  expect(new TranscriptStorage(root).read(project, 'claude')).toEqual([...expected, appended]);
+});
+
 it('keeps the saved chat one copy however many times it is reopened', () => {
   const journal = `${transcriptFilePath(root, project)}l`;
   const saved = rows(200);

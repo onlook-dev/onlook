@@ -1,4 +1,4 @@
-import { artifactPageUrl, type CanvasNode, type CanvasSnapshot, type ImageExportFormat } from '@studio/events';
+import { samplePageUrl, type CanvasNode, type CanvasSnapshot, type ImageExportFormat } from '@studio/events';
 import type { ImageExportTarget } from './image-export.js';
 
 type Event = { sender: Electron.WebContents };
@@ -24,7 +24,7 @@ export function createImageTargetResolver<ExportEvent extends Event>(deps: {
     if (!node || (node.kind !== 'browser' && node.kind !== 'artifact') || !snapshot.doc) return undefined;
     const docId = snapshot.doc.docId;
     const artifact = node.kind === 'artifact' ? await deps.artifact(node.content.artifactId, node.content.pagePath) : undefined;
-    const pageUrl = node.kind === 'artifact' && artifact ? artifactPageUrl(node.content.artifactId, artifact.pagePath) : undefined;
+    const pageUrl = node.kind === 'artifact' && artifact ? samplePageUrl(node.content.artifactId, artifact.pagePath) : undefined;
     if (node.kind === 'artifact' && pageUrl === undefined) return undefined;
     const guest = deps.boundGuest(event.sender, docId, node, pageUrl);
     if (!guest || guest.isDestroyed()) return undefined;

@@ -2,7 +2,7 @@
 
 import electron, { session, webContents, type NativeImage, type WebContents } from 'electron';
 import {
-  ARTIFACT_SCHEME,
+  isSampleProtocol,
   ARTIFACTS_PARTITION,
   localPort,
   PERF_SPAN,
@@ -136,7 +136,7 @@ export function webOnlyRefusal(url: string): string {
 export function isArtifactPage(url: string, artifactId: string): boolean {
   try {
     const parsed = new URL(url);
-    return parsed.protocol === `${ARTIFACT_SCHEME}:` && parsed.host === artifactId && parsed.username === '' && parsed.password === '';
+    return isSampleProtocol(parsed.protocol) && parsed.host === artifactId && parsed.username === '' && parsed.password === '';
   } catch { return false; }
 }
 

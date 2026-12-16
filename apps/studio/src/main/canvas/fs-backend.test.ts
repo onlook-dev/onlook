@@ -12,7 +12,10 @@ import {
   createFsDocumentStore,
   canDeleteCanvasDocFiles,
   deleteCanvasDocFiles,
+  readExistingCanvasDoc,
+  readSmallExistingCanvasDoc,
 } from './fs-backend.js';
+import { readCanvasLog } from './log.js';
 import { thumbnailMtime, thumbnailPath, writeThumbnail } from './thumbnail/store.js';
 
 afterAll(() => {
@@ -360,6 +363,70 @@ describe('deleteCanvasDocFiles — the blank rollback’s removal (ONL-2152)', (
 });
 
 describe('fs document store — migration', () => {
+  it('migrates a Sample placement and its undo references from shipped v1 file shapes only once', async () => {
+    useOwnWorkspaceRoot('legacy-sample');
+    const docId = 'doc_legacy_sample';
+    const originalDoc = readFileSync(fixturePath('legacy-sample-canvas.json'), 'utf8');
+    const originalLog = readFileSync(fixturePath('legacy-sample-canvas.log.json'), 'utf8');
+    const legacyDoc = (JSON.parse(originalDoc) as { data: CanvasDoc }).data;
+    const [header, createLine, batchLine] = originalLog.trimEnd().split('\n');
+    const created = JSON.parse(createLine!) as CanvasOpEntry;
+    const batch = JSON.parse(batchLine!) as CanvasOpEntry[];
+    const docPath = canvasDocPath(docId);
+    const logPath = canvasLogPath(docId);
+    mkdirSync(canvasDir(), { recursive: true });
+    writeFileSync(docPath, originalDoc);
+    writeFileSync(logPath, originalLog);
+
+    expect(readExistingCanvasDoc(docId)).toEqual(legacyDoc);
+    expect(await readSmallExistingCanvasDoc(docId)).toEqual(legacyDoc);
+    expect(readCanvasLog(logPath)).toEqual([created, ...batch]);
+    expect(readFileSync(docPath, 'utf8')).toBe(originalDoc);
+    expect(readFileSync(logPath, 'utf8')).toBe(originalLog);
+
+    const store = createFsDocumentStore();
+    expect(await store.load(docId)).toEqual({ outcome: 'existing', doc: legacyDoc });
+    expect(await store.readHistory(docId)).toEqual([created, ...batch]);
+
+    const migratedDoc = readFileSync(docPath, 'utf8');
+    const migratedLog = readFileSync(logPath, 'utf8');
+    expect(JSON.parse(migratedDoc)).toMatchObject({ version: 1, data: {
+      schemaVersion: 1, revision: 3, nodes: { placement_copy: { kind: 'sample', content: {
+        sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa',
+        title: 'Artifact: alternate layout',
+        pagePath: 'pages/alternate.html',
+      } } },
+    } });
+    expect(migratedDoc).not.toContain('"artifactId"');
+    expect(migratedLog).not.toContain('"artifactId"');
+    const [newHeader, newCreateLine, newBatchLine] = migratedLog.trimEnd().split('\n');
+    expect(newHeader).toBe(header!);
+    expect(JSON.parse(newCreateLine!)).toMatchObject({ op: { type: 'create', node: { kind: 'sample' } } });
+    expect(JSON.parse(newBatchLine!)).toMatchObject([
+      { batchId: 'batch_replace', op: { type: 'duplicate', node: { kind: 'sample' } } },
+      { batchId: 'batch_replace', prior: { kind: 'node', node: { kind: 'sample' } } },
+    ]);
+
+    const snapshotInode = statSync(docPath).ino;
+    const historyInode = statSync(logPath).ino;
+    const reopened = createFsDocumentStore();
+    expect((await reopened.load(docId)).doc).toEqual(legacyDoc);
+    expect(await reopened.readHistory(docId)).toEqual([created, ...batch]);
+    expect(readExistingCanvasDoc(docId)).toEqual(legacyDoc);
+    expect(await readSmallExistingCanvasDoc(docId)).toEqual(legacyDoc);
+    expect(readCanvasLog(logPath)).toEqual([created, ...batch]);
+    expect(statSync(docPath).ino).toBe(snapshotInode);
+    expect(statSync(logPath).ino).toBe(historyInode);
+
+    await reopened.persist(legacyDoc);
+    expect(readFileSync(docPath, 'utf8')).toBe(migratedDoc);
+    await reopened.appendHistory(docId, [{ ...created, revision: 4 }]);
+    expect(statSync(logPath).ino).toBe(historyInode);
+    const appended = readFileSync(logPath, 'utf8').slice(migratedLog.length);
+    expect(JSON.parse(appended)).toMatchObject({ revision: 4, op: { node: { kind: 'sample' } } });
+    expect(appended).not.toContain('"artifactId"');
+  });
+
   it('a v0 (envelope-less) document loads migrated, and the migration is written back', async () => {
     useOwnWorkspaceRoot('migration');
     const doc = fixtureDoc();

@@ -229,10 +229,10 @@ const STUDIO_LINES: Readonly<Record<string, Rule>> = {
     return file === undefined ? line(id) : { kind: 'line', id, target: file };
   },
   create_sample: (call) => line('artifactCreate', { name: field(call, 'title') ?? '' }),
-  read_sample: (call, nameOf) => named('artifactRead', 'artifactReadNamed', nameOfField(call, nameOf, 'artifactId')),
-  set_sample: (call, nameOf) => named('artifactEdit', 'artifactEditNamed', nameOfField(call, nameOf, 'artifactId')),
+  read_sample: (call, nameOf) => named('artifactRead', 'artifactReadNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
+  set_sample: (call, nameOf) => named('artifactEdit', 'artifactEditNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
   import_sample: (call) => line('artifactImport', { file: fileName(field(call, 'path')) ?? '' }),
-  place_sample: (call, nameOf) => named('artifactPlace', 'artifactPlaceNamed', nameOfField(call, nameOf, 'artifactId')),
+  place_sample: (call, nameOf) => named('artifactPlace', 'artifactPlaceNamed', nameOfField(call, nameOf, 'sampleId') ?? nameOfField(call, nameOf, 'artifactId')),
   fork_sample: (call) => line('artifactFork', { name: field(call, 'title') ?? '' }),
   share_canvas_item: () => line('other'),
 };

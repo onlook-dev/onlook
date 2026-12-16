@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'bun:test';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
 import type { ImageRef } from '@studio/events';
@@ -45,12 +45,47 @@ it('forgets and seals only the removed Project, including queued and late compos
   expect(readComposerDraft(WS_B).text).toBe('kept');
 });
 
-it('persists an artifact reference without its page bytes or a display-name lookup', async () => {
+it('persists a Sample reference without its page bytes or a display-name lookup', async () => {
   const artifact = { kind: 'artifact' as const, artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Idea', pagePath: 'pages/cart.html' };
   writeComposerDraft(WS_A, { text: '', images: [], artifacts: [artifact] });
   await resetComposerDraftsCache();
+  const stored = readFileSync(join(stateRoot, 'composer-drafts.json'), 'utf8');
+  expect(JSON.parse(stored)).toMatchObject({ version: 1, data: { byWorkspace: { [workspaceHash(WS_A)]: {
+    samples: [{ kind: 'sample', sampleId: artifact.artifactId, title: artifact.title, pagePath: artifact.pagePath }],
+  } } } });
+  expect(stored).not.toContain('"artifactId"');
+  expect(stored).not.toContain('"artifacts"');
   expect(readComposerDraft(WS_A).artifacts).toEqual([artifact]);
   expect(readComposerDraft(WS_B).artifacts).toBeUndefined();
+});
+
+it('migrates a Sample reference in a legacy v1 draft on read only once', async () => {
+  const key = workspaceHash(WS_A);
+  const otherKey = workspaceHash(WS_B);
+  const path = join(stateRoot, 'composer-drafts.json');
+  const legacy = readFileSync(new URL('./fixtures/legacy-sample-draft.json', import.meta.url), 'utf8')
+    .replace('OTHER_WORKSPACE_HASH', otherKey).replace('WORKSPACE_HASH', key);
+  writeFileSync(path, legacy);
+
+  const original = (JSON.parse(legacy) as { data: { byWorkspace: Record<string, ReturnType<typeof readComposerDraft>> } }).data.byWorkspace;
+  const draft = readComposerDraft(WS_A);
+  expect(draft).toEqual(original[key]!);
+  await resetComposerDraftsCache();
+
+  const stored = readFileSync(path, 'utf8');
+  expect(JSON.parse(stored)).toEqual({ version: 1, data: { byWorkspace: {
+    [key]: { text: draft.text, images: draft.images, samples: [{
+      kind: 'sample', sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Cart study', pagePath: 'pages/cart.html',
+    }] },
+    [otherKey]: original[otherKey],
+  } } });
+  const inode = statSync(path).ino;
+  expect(readComposerDraft(WS_A)).toEqual(draft);
+  expect(readComposerDraft(WS_B)).toEqual(original[otherKey]!);
+  expect([...draftImageIds()]).toEqual(['aaaaaaaaaaaa-1']);
+  await resetComposerDraftsCache();
+  expect(statSync(path).ino).toBe(inode);
+  expect(readFileSync(path, 'utf8')).toBe(stored);
 });
 
 const ref = (id: string): ImageRef => ({ id, mediaType: 'image/png', width: 16, height: 9 });

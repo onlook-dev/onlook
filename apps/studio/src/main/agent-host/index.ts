@@ -7,7 +7,7 @@ import { artifactStore } from '../artifacts/instance.js';
 import { importArtifactFromProject } from '../artifacts/import.js';
 import { MAX_ARTIFACT_RASTER_PIXELS } from '../artifacts/assets.js';
 import { artifactGrantSessionId, artifactSessionGrants, rememberArtifactSessionGrant } from '../artifacts/grants.js';
-import type { ArtifactToolReport } from './artifact-tools.js';
+import type { SampleToolReport } from './sample-tools.js';
 import { ARTIFACT_TOOL_NAMES } from './tool-names.js';
 import type { ArtifactToolResult, DebugArtifactToolRequest } from '@studio/events';
 import { electronImageOps } from '../canvas/thumbnail/compose.js';
@@ -328,7 +328,7 @@ export class AgentHost {
   private readonly lifecycle = createKeyedQueue<string>();
   private readonly idleProcesses: IdleProcesses<AgentBackend>;
   private readonly workingFrames = projectMap<WorkingFrames>('agent.working-frames');
-  private readonly artifactReporters = projectMap<ArtifactToolReport>('agent.artifact-reporter');
+  private readonly artifactReporters = projectMap<SampleToolReport>('agent.sample-reporter');
   /** A prompt waiting in main; it becomes a `message.user` row only once it is sent (ONL-2294). */
   private readonly pens = projectMap<PenSlot>('agent.pen');
   private readonly inspirationsOpened = new Set<string>();
@@ -1400,7 +1400,7 @@ export class AgentHost {
   }
 
   async diagnosticArtifactTool(request: DebugArtifactToolRequest): Promise<ArtifactToolResult> {
-    if (!this.isDev || typeof request !== 'object' || request === null || typeof request.worktreePath !== 'string') return { ok: false, reason: 'No artifact session is available.' };
+    if (!this.isDev || typeof request !== 'object' || request === null || typeof request.worktreePath !== 'string') return { ok: false, reason: 'No Sample session is available.' };
     const session = this.sessions.get(request.worktreePath);
     const reporter = this.artifactReporters.get(projectKey(request.worktreePath));
     if (session === undefined || reporter === undefined || !this.isWanted(request.worktreePath) || !Object.keys(ARTIFACT_TOOL_NAMES).includes(request.verb)) return { ok: false, reason: 'Choose an open registered project first.' };
@@ -2146,7 +2146,7 @@ export function disposeAgentHost(): Promise<void> {
 }
 
 export function diagnosticArtifactTool(request: DebugArtifactToolRequest): Promise<ArtifactToolResult> {
-  return host?.diagnosticArtifactTool(request) ?? Promise.resolve({ ok: false, reason: 'No artifact session is available.' });
+  return host?.diagnosticArtifactTool(request) ?? Promise.resolve({ ok: false, reason: 'No Sample session is available.' });
 }
 
 /** A fresh start clears the stored transcript (ONL-1913), so cooling asks this before it frees anything (ONL-2210). */

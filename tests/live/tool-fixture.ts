@@ -89,11 +89,11 @@ const TOOL_ARGUMENTS: Readonly<Record<string, Record<string, unknown>>> = {
   undo_canvas: {},
   redo_canvas: {},
   create_sample: { title: 'Harness Sample', html: '<!doctype html><title>Harness Check</title>' },
-  read_sample: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa' },
-  fork_sample: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Harness Variant' },
-  set_sample: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', html: '<!doctype html><title>Updated Harness Check</title>' },
+  read_sample: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa' },
+  fork_sample: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', title: 'Harness Variant' },
+  set_sample: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa', html: '<!doctype html><title>Updated Harness Check</title>' },
   import_sample: { path: 'fixture.html' },
-  place_sample: { artifactId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa' },
+  place_sample: { sampleId: 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa' },
 };
 
 export function toolsPrompt(names: readonly string[]): string {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import { FRAME_QUOTE_MAX_LENGTH, type ArtifactToolInput } from '@studio/events';
-import { artifactTools } from './artifact-tools.js';
+import { sampleTools } from './sample-tools.js';
 
 const ID = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa';
 
 function placeTool(quotes: boolean, seen: ArtifactToolInput[] = []) {
-  const tool = artifactTools(async (_verb, input) => {
+  const tool = sampleTools(async (_verb, input) => {
     seen.push(input);
     return { ok: true, value: { node: { id: 'a1' } } };
   }, quotes).find((definition) => definition.name === 'place_sample');
@@ -21,13 +21,16 @@ describe('a quote on a placed Sample (ONL-2960)', () => {
     const seen: ArtifactToolInput[] = [];
     const tool = placeTool(true, seen);
     const quote = tool.inputSchema['quote']!.safeParse('  A pricing card  ').data;
-    const reply = await tool.handler({ artifactId: ID, quote }, {});
+    const reply = await tool.handler({ sampleId: ID, quote }, {});
+    expect(tool.inputSchema['sampleId']!.safeParse(ID).success).toBe(true);
+    expect(tool.inputSchema['artifactId']).toBeUndefined();
+    expect(seen[0]?.artifactId).toBe(ID);
     expect(seen[0]?.quote).toBe('A pricing card');
     expect(reply.content[0]?.text).toContain('shows your quote');
   });
 
   it('says nothing about a quote when none was given', async () => {
-    const reply = await placeTool(true).handler({ artifactId: ID }, {});
+    const reply = await placeTool(true).handler({ sampleId: ID }, {});
     expect(reply.content[0]?.text).not.toContain('quote');
   });
 

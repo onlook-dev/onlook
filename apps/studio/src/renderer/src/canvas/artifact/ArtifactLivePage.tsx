@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { WebviewTag } from 'electron';
 import { Button } from '@astryxdesign/core/Button';
 import { Text } from '@astryxdesign/core/Text';
-import { ARTIFACT_SCHEME, ARTIFACTS_PARTITION, artifactSummaryPages, type ArtifactPageState, type ArtifactSummary } from '@studio/events';
+import { isSampleProtocol, ARTIFACTS_PARTITION, artifactSummaryPages, type ArtifactPageState, type ArtifactSummary } from '@studio/events';
 import { t } from '@studio/i18n';
 import { subscribeArtifact } from './artifactCache.js';
 import { requestLivePageState } from './livePageState.js';
@@ -31,7 +31,7 @@ export function ArtifactLivePage({ artifact, pagePath, onNavigate }: { artifact:
       const destination = new URL(destinationUrl);
       const path = decodeURIComponent(destination.pathname.slice(1));
       const known = artifactSummaryPages(artifact).some((page) => page.path === path);
-      if (destination.protocol !== `${ARTIFACT_SCHEME}:` || destination.host !== artifact.id || !known) setState({outcome: 'unavailable'});
+      if (!isSampleProtocol(destination.protocol) || destination.host !== artifact.id || !known) setState({outcome: 'unavailable'});
       else if (path !== pagePath) onNavigate(path);
     } catch { setState({outcome: 'unavailable'}); }
   });

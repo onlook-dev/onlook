@@ -63,10 +63,12 @@ describe('the live tool fixture without a live session', () => {
     const input = argumentsFor(name);
     const result = await appServerToolRunner(ledger.sinks)(name, input);
     expect(result.success).toBe(false);
-    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(input)})`]);
+    const { sampleId, ...rest } = input as typeof input & { sampleId?: string };
+    const normalized = sampleId === undefined ? rest : { ...rest, artifactId: sampleId };
+    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(normalized)})`]);
     ledger.calls.length = 0;
-    await ledger.sinks.onArtifact(verb, input);
-    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(input)})`]);
+    await ledger.sinks.onArtifact(verb, normalized);
+    expect(ledger.calls).toEqual([`${name}(${JSON.stringify(normalized)})`]);
   });
 
   it('rejects unknown tools instead of silently supplying empty arguments', () => {

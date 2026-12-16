@@ -8,6 +8,7 @@ import type { CanvasDocumentStore } from './adapter.js';
 import { canvasDir, canvasDocPath, canvasLogPath } from './dir.js';
 import { CANVAS_SCHEMA_VERSION, emptyCanvasDoc } from './document.js';
 import { canWriteCanvasLog, createCanvasLog } from './log.js';
+import { decodeSampleNode, encodeSampleNode, mapStoredCanvasNodes } from './sample-storage.js';
 import { removeThumbnail } from './thumbnail/store.js';
 import { log } from '../log/index.js';
 
@@ -51,8 +52,10 @@ export function deleteCanvasDocFiles(docId: CanvasDocId): boolean {
   return true;
 }
 
-function checkDoc(value: unknown, docId: CanvasDocId): CanvasDoc {
-  const doc = value as Partial<CanvasDoc> | null;
+type StoredCanvasDoc = Omit<CanvasDoc, 'nodes'> & { nodes: Record<string, unknown> };
+
+function checkDoc(value: unknown, docId: CanvasDocId): StoredCanvasDoc {
+  const doc = value as Partial<StoredCanvasDoc> | null;
   if (typeof doc !== 'object' || doc === null) throw new Error('document must be a record');
   if (doc.schemaVersion !== CANVAS_SCHEMA_VERSION) {
     throw new Error(`document carries schema ${JSON.stringify(doc.schemaVersion)}`);
@@ -64,11 +67,11 @@ function checkDoc(value: unknown, docId: CanvasDocId): CanvasDoc {
   if (typeof doc.nodes !== 'object' || doc.nodes === null || Array.isArray(doc.nodes)) {
     throw new Error('document nodes must be an id-keyed record');
   }
-  return doc as CanvasDoc;
+  return doc as StoredCanvasDoc;
 }
 
 /** No v0 file ever shipped; the arm keeps migrate-on-read and its write-back exercised. */
-function migrateDoc(data: unknown, fromVersion: number, docId: CanvasDocId): CanvasDoc {
+function migrateDoc(data: unknown, fromVersion: number, docId: CanvasDocId): StoredCanvasDoc {
   if (fromVersion !== 0) throw new Error(`no migration from version ${String(fromVersion)}`);
   if (typeof data !== 'object' || data === null) throw new Error('v0 document must be a record');
   return checkDoc({ ...data, schemaVersion: CANVAS_SCHEMA_VERSION }, docId);
@@ -76,12 +79,17 @@ function migrateDoc(data: unknown, fromVersion: number, docId: CanvasDocId): Can
 
 export function readExistingCanvasDoc(docId: CanvasDocId): CanvasDoc {
   const saved = readDocumentFile(docId);
-  return existingCanvasDoc(saved, docId);
+  return decodeCanvasDoc(existingCanvasDoc(saved, docId));
 }
 
-function existingCanvasDoc(saved: ReturnType<typeof readStateFile>, docId: CanvasDocId): CanvasDoc {
+function existingCanvasDoc(saved: ReturnType<typeof readStateFile>, docId: CanvasDocId): StoredCanvasDoc {
   if (saved.kind !== 'data') throw new Error('document is absent or belongs to a newer build');
   return saved.version === CANVAS_SCHEMA_VERSION ? checkDoc(saved.data, docId) : migrateDoc(saved.data, saved.version, docId);
+}
+
+function decodeCanvasDoc(stored: StoredCanvasDoc): CanvasDoc {
+  const nodes = mapStoredCanvasNodes(stored.nodes, decodeSampleNode);
+  return (nodes === stored.nodes ? stored : { ...stored, nodes }) as CanvasDoc;
 }
 
 export async function readSmallExistingCanvasDoc(docId: CanvasDocId): Promise<CanvasDoc> {
@@ -90,11 +98,8 @@ export async function readSmallExistingCanvasDoc(docId: CanvasDocId): Promise<Ca
     const buffer = Buffer.alloc(65_537);
     const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
     if (bytesRead > 65_536) throw new Error('canvas is too large to prepare in the background');
-    const saved = decodeStateFile(JSON.parse(buffer.toString('utf8', 0, bytesRead)) as unknown, CANVAS_SCHEMA_VERSION);
-    if (saved.kind === 'data' && decodeStateFile(saved.data, CANVAS_SCHEMA_VERSION, { inline: true, versionKey: 'schemaVersion' }).kind === 'future') {
-      throw new Error('document belongs to a newer build');
-    }
-    return existingCanvasDoc(saved, docId);
+    const saved = checkInlineVersion(decodeStateFile(JSON.parse(buffer.toString('utf8', 0, bytesRead)) as unknown, CANVAS_SCHEMA_VERSION));
+    return decodeCanvasDoc(existingCanvasDoc(saved, docId));
   } finally {
     await file.close();
   }
@@ -152,12 +157,15 @@ export function createFsDocumentStore(): CanvasDocumentStore {
       throw error;
     }
   }
-  async function persist(doc: CanvasDoc, signal?: AbortSignal): Promise<void> {
+  async function writeDocument(doc: StoredCanvasDoc, signal?: AbortSignal): Promise<void> {
     if (!await writable(doc.docId)) throw new Error('document belongs to a newer build; refusing to persist');
     signal?.throwIfAborted();
     const path = canvasDocPath(doc.docId);
     await writeAtomicFileAsync(path, encodeStateFile(CANVAS_SCHEMA_VERSION, doc), { signal });
     guards.set(path, { stamp: stampOf(await stat(path)), writable: true });
+  }
+  function persist(doc: CanvasDoc, signal?: AbortSignal): Promise<void> {
+    return writeDocument({ ...doc, nodes: mapStoredCanvasNodes(doc.nodes, encodeSampleNode) }, signal);
   }
   return {
     async load(docId) {
@@ -184,17 +192,16 @@ export function createFsDocumentStore(): CanvasDocumentStore {
       if (saved.kind === 'future') return { outcome: 'existing', doc: emptyCanvasDoc(docId) };
 
       try {
-        const migrated = saved.version !== CANVAS_SCHEMA_VERSION;
-        const doc = migrated ? migrateDoc(saved.data, saved.version, docId) : checkDoc(saved.data, docId);
-        if (migrated) {
+        const stored = existingCanvasDoc(saved, docId);
+        const nodes = mapStoredCanvasNodes(stored.nodes, encodeSampleNode);
+        if (saved.version !== CANVAS_SCHEMA_VERSION || nodes !== stored.nodes) {
           try {
-            // Written back, or the migration reruns every launch.
-            await persist(doc);
+            await writeDocument({ ...stored, nodes });
           } catch (err) {
             logger.error('migration could not be saved', { path, error: err });
           }
         }
-        return { outcome: 'existing', doc };
+        return { outcome: 'existing', doc: decodeCanvasDoc(stored) };
       } catch (err) {
         await quarantine(path, `could not be read (${String(err)})`);
         return { outcome: 'recovered', doc: emptyCanvasDoc(randomUUID()) };

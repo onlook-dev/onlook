@@ -18,7 +18,7 @@ function setup(artifact = false) {
     b: { ...second, kind: 'artifact', content: { artifactId, title: 'Artifact', pagePath: 'pages/b.html' } },
   } : { a: first, b: second };
   const makeGuest = (node: CanvasNode, id: number) => {
-    const url = node.kind === 'artifact' ? `studio-artifact://${artifactId}/${node.content.pagePath}` : 'https://same.test/';
+    const url = node.kind === 'artifact' ? `studio-sample://${artifactId}/${node.content.pagePath}` : 'https://same.test/';
     const preferences: Electron.WebPreferences = {};
     const params = { src: bindings.issue(sender, 'doc', node, url)! };
     expect(bindings.prepare(sender, preferences, params)).toBe(true);

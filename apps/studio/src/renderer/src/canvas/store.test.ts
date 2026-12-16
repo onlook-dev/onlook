@@ -3927,7 +3927,7 @@ describe('what the canvas tells main about its frames', () => {
     noteGuestAttached('art', 19);
     jest.advanceTimersByTime(FRAME_FACTS_PUSH_MS);
     expect(wire.sentFrames.at(-1)?.frames.find((frame) => frame.id === 'art')).toMatchObject({
-      currentUrl: 'studio-artifact://artifact-a/pages/index.html', webContentsId: 19,
+      currentUrl: 'studio-sample://artifact-a/pages/index.html', webContentsId: 19,
     });
     noteGuestGone('art');
     jest.advanceTimersByTime(FRAME_FACTS_PUSH_MS);
@@ -7858,7 +7858,7 @@ describe('what the panel reports about its pages (ONL-2488)', () => {
     it('counts a session snapshot as its own layer, never as a durable cover', async () => {
       await seedRecord(BARE);
       await artifactSnapshots.capture(
-        `artS:studio-artifact://${BARE}/${PAGE_PATH}:${UPDATED_AT}`,
+        `artS:studio-sample://${BARE}/${PAGE_PATH}:${UPDATED_AT}`,
         () => true,
         async () => ({ image: PICTURE, width: 480, height: 640 }),
       );

@@ -34,7 +34,7 @@ export function createCanvasShare(deps: {
         const availability = current();
         if (!availability || latest?.docId !== doc.docId || item?.kind !== node.kind || JSON.stringify(item.content) !== expected) return false;
         phase = 'invoking';
-        await availability.share({ kind, project, nodeId }, signal);
+        await availability.share({ kind, docId: doc.docId, nodeId }, signal);
         return current() !== undefined;
       } catch {
         return false;

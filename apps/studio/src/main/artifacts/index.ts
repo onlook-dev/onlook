@@ -12,7 +12,7 @@ import { t } from '@studio/i18n';
 import {
   IPC_INVOKE,
   IPC_EMIT,
-  artifactPageUrl,
+  samplePageUrl,
   type ArtifactCreated,
   type ArtifactId,
   type ArtifactSummary,
@@ -76,7 +76,7 @@ export function installArtifacts(): void {
     artifactUrl: async node => {
       const read = await artifactStore().read(node.content.artifactId);
       const path = read.outcome === 'resolved' ? manifestPagePath(read.manifest, node.content.pagePath) : undefined;
-      return path === undefined ? undefined : artifactPageUrl(node.content.artifactId, path);
+      return path === undefined ? undefined : samplePageUrl(node.content.artifactId, path);
     },
     issue: (sender, docId, node, url) => frameBindings.issue(sender, docId, node, url),
   });

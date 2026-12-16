@@ -1,7 +1,7 @@
 import {
   FRAME_CONSOLE_CAPACITY,
   FRAME_FACTS_PUSH_MS,
-  artifactPageUrl,
+  samplePageUrl,
   ARTIFACT_FIRST_PAGE_PATH,
   truncateConsoleLine,
   type FrameConsoleLine,
@@ -80,7 +80,7 @@ function pushFrameFacts(): void {
   for (const node of Object.values(doc.nodes)) {
     const overlay = node.kind === 'artifact' ? undefined : state.overlay[node.id];
     const facts: Pick<FrameFacts, 'currentUrl' | 'health' | 'title'> & { loadFailed: boolean; crashed: boolean } | undefined = node.kind === 'artifact'
-      ? { currentUrl: artifactPageUrl(node.content.artifactId, node.content.pagePath ?? ARTIFACT_FIRST_PAGE_PATH), health: guestIds.has(node.id) ? 'live' as const : 'loading' as const, title: node.content.title, loadFailed: false, crashed: false }
+      ? { currentUrl: samplePageUrl(node.content.artifactId, node.content.pagePath ?? ARTIFACT_FIRST_PAGE_PATH), health: guestIds.has(node.id) ? 'live' as const : 'loading' as const, title: node.content.title, loadFailed: false, crashed: false }
       : overlay === undefined
         ? undefined
         : { currentUrl: overlay.currentUrl, health: frameHealthOf(overlay.load), title: overlay.title, loadFailed: frameLoadFailureOf(overlay.load) !== undefined, crashed: overlay.load.phase === 'gone' };
