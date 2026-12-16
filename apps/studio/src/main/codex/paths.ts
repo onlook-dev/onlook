@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { hostPlatform, isMac, isWindows, windowsLocalAppData } from '../env/platform.js';
 import { devSwitches } from '../env/dev-switches.js';
 
-/** Also pins the committed protocol snapshot; the app-server has no version negotiation, so a bump is `bun run codex:drift` plus a read. */
+/** Also pins the committed protocol snapshot; the app-server has no version negotiation, so a bump is `bun run codex:drift` plus a read, and `tests/live/codex-config.live.ts`, which spends no tokens. */
 export const CODEX_VERSION = '0.171.0';
 
 /** A version suffix of `@openai/codex`, not a separate package name. */

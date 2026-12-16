@@ -22,6 +22,7 @@ import { QUESTION_TOOL } from '../reduce.js';
 import { TurnNotifications } from '../turn-notifications.js';
 import { AppServerSession, type AppServerSessionOptions, type SessionTransport } from './session.js';
 import { inertToolSinks } from './tools.js';
+import { ONLOOK_ENTRY_OFF } from './onlook-entry.js';
 import type { TransportHandlers } from './transport.js';
 import { CAPTURE_FRAME_TOOL_NAME, DELETE_PROJECT_FILE_TOOL_NAME, PROJECT_SETUP_TOOL_NAMES, UNDO_CANVAS_TOOL_NAME } from '../tool-names.js';
 import { initializeProjectSetup, resetProjectSetupForTesting } from '../../project-setup/service.js';
@@ -1045,8 +1046,10 @@ async function runningTurn(steerAnswer: (params: unknown) => unknown, connection
 }
 
 describe('the posture the codex thread opens with (ONL-2190)', () => {
-  it('security marks the Codex project untrusted before the server starts', async () => {
-    resetUserEnvForTests(async () => ({}));
+  it('security marks the Codex project untrusted and turns off Onlook’s own entry before the server starts', async () => {
+    const codexHome = mkdtempSync(join(scratch, 'codex-home-'));
+    writeFileSync(join(codexHome, 'config.toml'), '[mcp_servers.onlook]\nurl = "http://127.0.0.1:52000/mcp"\n');
+    resetUserEnvForTests(async () => ({ CODEX_HOME: codexHome }));
     cleanups.push(async () => resetUserEnvForTests());
     const wire = fakeWire(HANDSHAKE);
     const cwd = mkdtempSync(join(scratch, 'untrusted-project-'));
@@ -1063,6 +1066,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     session.open();
     await until(() => wire.sent.some((entry) => entry.method === 'thread/start'));
     expect(config?.[`projects.${JSON.stringify(cwd)}.trust_level`]).toBe('"untrusted"');
+    expect(config?.['mcp_servers.onlook']).toBe(ONLOOK_ENTRY_OFF);
   });
   it('gives captures Project ownership so cleanup finds them without a legacy thread id', async () => {
     const wire = fakeWire(HANDSHAKE);

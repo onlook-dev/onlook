@@ -70,6 +70,14 @@ describe('connector inventory', () => {
     expect(result.some((server) => ['pencil', 'codex_apps', 'codex_app', 'cua_repl', 'node_repl'].includes(server.name))).toBe(false);
   });
 
+  it('leaves Onlook’s own server out of the Codex connectors, whatever state it reads', () => {
+    expect(codexConnectors([
+      { name: 'onlook', authStatus: 'unsupported', runtimeStatus: 'disabled', httpOrigin: 'http://127.0.0.1:9' },
+      { name: 'onlook', authStatus: 'oAuth', runtimeStatus: null, httpOrigin: 'http://127.0.0.1:52000' },
+      { name: 'notion', authStatus: 'oAuth', runtimeStatus: 'connected' },
+    ]).map((server) => server.name)).toEqual(['notion']);
+  });
+
   it('does not claim an unavailable or changed Codex runtime is connected', () => {
     expect(codexConnectors([
       { name: 'changed', authStatus: 'oAuth', runtimeStatus: null },

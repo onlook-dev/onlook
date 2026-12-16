@@ -189,6 +189,43 @@ function codexEntry(text: string, target: string | undefined, hostedUrl: string 
   return judge(url !== undefined ? { url } : { args: tomlStrings(tomlValue(body, 'args')) }, target, hostedUrl);
 }
 
+const ONLOOK_KEY = /(?:^|[[.{,\s])\s*(?:onlook|"onlook"|'onlook')\s*[\].=]/;
+const ONLOOK_HTTP_HEADER = /^\s*\[\s*mcp_servers\s*\.\s*(?:onlook|"onlook")\s*(?:\]|\.\s*(?:http_headers|env_http_headers|oauth|tools)\b)/;
+const STDIO_KEY = /^\s*(["']?)(?:command|args|env|env_vars|cwd)\1\s*[=.]/;
+const URL_KEY = /^\s*(["']?)url\1\s*=/;
+
+/** Drops a comment, and the text of every quoted string but `onlook` itself, so a key is all that can match. */
+function keyText(line: string): string {
+  let out = '';
+  for (let at = 0; at < line.length;) {
+    const char = line[at]!;
+    if (char === '#') break;
+    if (char !== '"' && char !== "'") {
+      out += char;
+      at += 1;
+      continue;
+    }
+    let end = at + 1;
+    while (end < line.length && line[end] !== char) end += char === '"' && line[end] === '\\' ? 2 : 1;
+    out += line.slice(at + 1, end) === 'onlook' ? `${char}onlook${char}` : char + char;
+    at = end + 1;
+  }
+  return out;
+}
+
+/** Sure only of the table `codex mcp add` writes: any other form of an `onlook` key reads `unknown`. */
+export function codexOnlookTransport(text: string): 'none' | 'http' | 'stdio' | 'unknown' {
+  const lines = text.replace(/^\uFEFF/, '').split('\n');
+  const mentions = lines.map(keyText).filter((line) => ONLOOK_KEY.test(line));
+  if (mentions.length === 0) return 'none';
+  const table = codexTable(lines.join('\n'));
+  if (table === undefined) return 'unknown';
+  const body = table.lines.slice(table.start + 1, table.end);
+  if (body.some((line) => STDIO_KEY.test(line))) return 'stdio';
+  if (mentions.some((line) => !ONLOOK_HTTP_HEADER.test(line))) return 'unknown';
+  return body.some((line) => URL_KEY.test(line)) ? 'http' : 'unknown';
+}
+
 function codexBlock(text: string): string | undefined {
   const table = codexTable(text);
   return table === undefined ? undefined : table.lines.slice(table.start, table.blockEnd).join('\n');
