@@ -182,7 +182,7 @@ describe('a press on a Tab', () => {
 });
 
 describe('a press on a sleeping Tab', () => {
-  const idle = () => ({ wake: async () => undefined, sleep: async () => undefined });
+  const idle = () => ({ wake: async () => undefined, sleep: async () => undefined, isFrozen: () => false });
 
   it('wakes it first and is named as waking until it is awake, then goes through as a press', async () => {
     const { book, activation, log, enter, view, resumed } = rig();

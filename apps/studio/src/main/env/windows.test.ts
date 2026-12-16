@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test';
-import { executableCommand } from './windows.js';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { executableCommand, npmShim, windowsLaunch } from './windows.js';
 import { windowsJobCommand } from './windows-job.js';
 import { requiresShellApproval } from '../agent-host/shell-approval.js';
 import { parseWindowsProcesses } from '../server/windows.js';
@@ -61,4 +64,98 @@ test('unreadable or fabricated process identities never become owned processes',
   expect(codexPlatformTag('win32', 'x64')).toBe('win32-x64');
   expect(codexPlatformTag('win32', 'arm64')).toBeUndefined();
   expect(codexPlatformTag('darwin', 'arm64')).toBe('darwin-arm64');
+});
+
+const SHIM_HEAD = '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n';
+
+function scriptShim(target: string, { variables = '', args = '' } = {}): string {
+  return `${SHIM_HEAD}${variables}\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%" ${args} "%dp0%\\${target}" %*\r\n`;
+}
+
+const nativeShim = (target: string): string => `${SHIM_HEAD}"%dp0%\\${target}"   %*\r\n`;
+
+const CODEX = 'node_modules\\@openai\\codex\\bin\\codex.js';
+const CLAUDE = 'node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe';
+
+test('an npm shim names the program it runs, and any other batch file names none', () => {
+  const shim = join('npm', 'codex.cmd');
+  expect(npmShim(scriptShim(CODEX), shim)).toEqual({ kind: 'script', script: join('npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js') });
+  expect(npmShim(nativeShim(CLAUDE), shim)).toEqual({ kind: 'native', exe: join('npm', 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe') });
+  expect(npmShim(scriptShim(CODEX).replaceAll('\r\n', '\n'), shim)?.kind).toBe('script');
+  expect(npmShim(scriptShim(CODEX, { variables: '@SET NODE_OPTIONS=--inspect\r\n' }), shim)).toBeUndefined();
+  expect(npmShim(scriptShim(CODEX, { args: '--experimental-vm-modules' }), shim)).toBeUndefined();
+  expect(npmShim('@ECHO off\r\n"%~dp0node_modules\\tool\\bin\\tool.exe" %*\r\n', shim)).toBeUndefined();
+  expect(npmShim(`${nativeShim(CLAUDE)}echo more\r\n`, shim)).toBeUndefined();
+  expect(npmShim('@echo off\r\nnode "%~dp0cli.js" %*\r\n', shim)).toBeUndefined();
+});
+
+function shimFolder(): string {
+  return mkdtempSync(join(tmpdir(), 'npm-shims-'));
+}
+
+function place(path: string, text = ''): string {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, text);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+test('an npm shim on Windows runs its program directly, with every argument as written', () => {
+  const root = shimFolder();
+  try {
+    const npm = join(root, 'npm');
+    const json = JSON.stringify({ type: 'stdio', command: 'npx', args: ['a b', '%PATH%'], env: { K: 'v&w' } });
+    const script = place(join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+    const codex = place(join(npm, 'codex.cmd'), scriptShim(CODEX));
+    const onPath = place(join(root, 'nodejs', 'node.exe'));
+    expect(windowsLaunch(codex, ['mcp', 'add-json', 'onlook', json], { PATH: join(root, 'nodejs') }, 'win32')).toEqual({ bin: onPath, args: [script, 'mcp', 'add-json', 'onlook', json], isThroughCmd: false });
+    const beside = place(join(npm, 'node.exe'));
+    expect(windowsLaunch(codex, ['mcp', 'list'], { PATH: join(root, 'nodejs') }, 'win32').bin).toBe(beside);
+    const exe = place(join(npm, 'node_modules', '@anthropic-ai', 'claude-code', 'bin', 'claude.exe'));
+    const claude = place(join(npm, 'claude.cmd'), nativeShim(CLAUDE));
+    expect(windowsLaunch(claude, ['mcp', 'add-json', 'onlook', json], {}, 'win32')).toEqual({ bin: exe, args: ['mcp', 'add-json', 'onlook', json], isThroughCmd: false });
+    expect(windowsLaunch(claude, ['mcp', 'list'], {}, 'darwin')).toEqual({ bin: claude, args: ['mcp', 'list'], isThroughCmd: false });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a batch file npm did not write, or whose program is gone, goes through cmd.exe and keeps its refusals', () => {
+  const root = shimFolder();
+  try {
+    const npm = join(root, 'npm');
+    const own = place(join(npm, 'tool.cmd'), '@echo off\r\nnode "%~dp0cli.js" %*\r\n');
+    const gone = place(join(npm, 'codex.cmd'), scriptShim(CODEX));
+    for (const bin of [own, gone]) {
+      const launch = windowsLaunch(bin, ['mcp', 'list'], { PATH: '' }, 'win32');
+      expect(launch.isThroughCmd).toBe(true);
+      expect(launch).toMatchObject(executableCommand(bin, ['mcp', 'list'], 'win32'));
+      expect(() => windowsLaunch(bin, ['{"type":"http"}'], { PATH: '' }, 'win32')).toThrow();
+    }
+    place(join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+    expect(windowsLaunch(gone, ['mcp', 'list'], { PATH: '' }, 'win32').isThroughCmd).toBe(true);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an npm shim runs directly only when what it runs is an .exe', () => {
+  const root = shimFolder();
+  try {
+    const npm = join(root, 'npm');
+    for (const target of ['node_modules\\tool\\bin\\tool.cmd', 'node_modules\\tool\\bin\\tool.bat', 'node_modules\\tool\\bin\\tool.js']) {
+      place(join(npm, ...target.split('\\')));
+      const shim = place(join(npm, 'tool.cmd'), nativeShim(target));
+      expect(windowsLaunch(shim, ['mcp', 'list'], {}, 'win32')).toMatchObject({ ...executableCommand(shim, ['mcp', 'list'], 'win32'), isThroughCmd: true });
+    }
+    place(join(npm, 'node_modules', '@openai', 'codex', 'bin', 'codex.js'));
+    const codex = place(join(npm, 'codex.cmd'), scriptShim(CODEX));
+    for (const name of ['node.cmd', 'node.bat']) {
+      const manager = join(root, name.replace('.', '-'));
+      place(join(manager, name));
+      expect(windowsLaunch(codex, ['mcp', 'list'], { PATH: manager }, 'win32')).toMatchObject({ ...executableCommand(codex, ['mcp', 'list'], 'win32'), isThroughCmd: true });
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

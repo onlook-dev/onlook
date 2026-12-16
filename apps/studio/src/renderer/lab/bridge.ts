@@ -19,6 +19,7 @@ import {
   IDLE_CLAUDE_SETUP_STATE,
   IDLE_CODEX_SETUP_STATE,
   IDLE_UPDATE_STATE,
+  NO_LAUNCH_CHECK_QUEUED,
   PANEL_DEFAULTS,
   type ImageBytes,
   type PenView,
@@ -270,6 +271,7 @@ const answers: Omit<StudioBridge, Inert> & Partial<Pick<StudioBridge, Inert>> = 
   codexSignIn: async () => ({ accepted: false }),
   codexSignInCancel: async () => {},
 
+  launchChecksStatus: async () => NO_LAUNCH_CHECK_QUEUED,
   claudeStatus: async () => IDLE_CLAUDE_SETUP_STATE,
   claudeSignIn: async () => ({ accepted: false }),
   claudeOpenPageAgain: async () => ({ accepted: false }),

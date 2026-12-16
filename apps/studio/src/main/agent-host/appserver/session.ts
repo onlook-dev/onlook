@@ -1026,6 +1026,10 @@ export class AppServerSession implements AgentBackend {
         }
         const bag = frame as unknown as Record<string, unknown>;
         this.registry.observe(bag);
+        if (this.threadId !== undefined && (frame.method === 'turn/started' || frame.method === 'turn/completed')) {
+          const threadId = obj(frame.params)?.['threadId'];
+          if (typeof threadId === 'string' && threadId !== this.threadId) return;
+        }
         const retries = frame.method === 'turn/completed' ? retryTelemetry(this.log.events, HARNESSES.codex.countsRetryAttempts) : undefined;
         if (frame.method === 'thread/status/changed') {
           const params = frame.params as { threadId?: string; status?: { type?: string } } | undefined;
@@ -1197,7 +1201,7 @@ export class AppServerSession implements AgentBackend {
     let thread: ThreadResponse | undefined;
     if (resumeId !== undefined) {
       thread = (await this.transport
-        .request('thread/resume', { threadId: resumeId, ...params })
+        .request('thread/resume', { ...params, threadId: resumeId, excludeTurns: true })
         .catch((error: Error) => {
           logger.warn('thread/resume refused; starting fresh', { error });
           return undefined;

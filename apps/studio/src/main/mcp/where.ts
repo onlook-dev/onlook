@@ -50,12 +50,18 @@ export function otherProjectsOf(folder: ProjectPlace, all: readonly ProjectPlace
   return all.filter((place) => place.project !== folder.project && (place.repoIdentity === folder.repoIdentity || place.source === folder.project));
 }
 
+export const NO_BRANCH = 'not on a branch';
+
+function branchWords(branch: string): string {
+  return branch === '' ? NO_BRANCH : `on branch ${branch}`;
+}
+
 function describe(place: ProjectPlace): string {
   const open = place.openInTab ? ', open in a tab' : '';
-  if (place.kind === 'in-place') return `- ${place.name}: ${place.project}, a folder shown in place, on branch ${place.branch}${open}`;
+  if (place.kind === 'in-place') return `- ${place.name}: ${place.project}, a folder shown in place, ${branchWords(place.branch)}${open}`;
   if (place.kind === 'made-in-onlook') return `- ${place.name}: ${place.project}, made in Onlook's projects folder${open}`;
-  if (place.kind === 'worktree') return `- ${place.name}: ${place.project}, a git worktree of ${place.source} outside Onlook's projects folder, on branch ${place.branch}${open}`;
-  return `- ${place.name}: ${place.project}, Onlook's copy of ${place.source}, on branch ${place.branch}${open}`;
+  if (place.kind === 'worktree') return `- ${place.name}: ${place.project}, a git worktree of ${place.source} outside Onlook's projects folder, ${branchWords(place.branch)}${open}`;
+  return `- ${place.name}: ${place.project}, Onlook's copy of ${place.source}, ${branchWords(place.branch)}${open}`;
 }
 
 export function insideLibrary(path: string): boolean {
@@ -88,9 +94,9 @@ export function filesLine(cwd: string, via: Via, isOpen: (path: string) => boole
   if (place === undefined) return undefined;
   const where =
     place.kind === 'copy'
-      ? `Its files are in ${place.project}: Onlook's copy of ${place.source}, on branch ${place.branch}.`
+      ? `Its files are in ${place.project}: Onlook's copy of ${place.source}, ${branchWords(place.branch)}.`
       : place.kind === 'worktree'
-        ? `Its files are in ${place.project}: a git worktree of ${place.source} outside Onlook's projects folder, on branch ${place.branch}.`
+        ? `Its files are in ${place.project}: a git worktree of ${place.source} outside Onlook's projects folder, ${branchWords(place.branch)}.`
         : place.kind === 'in-place'
           ? `Its files are in ${place.project}, shown in place.`
           : `Its files are in ${place.project}, a folder Onlook made in its projects folder.`;

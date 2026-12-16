@@ -9,8 +9,9 @@ import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
+import type { OutsideAgentClientApp } from '../telemetry/events.js';
 import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryKind, type ClientKind, type Via } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, kindOf, kindOfSession, macFor, sessionPolicy, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -39,6 +40,13 @@ function firstReplyIn(seat: string | undefined, via: Via): (() => string | undef
 
 const IS_FIRST_ON_MAC: Record<Arrival, { is_first_on_mac?: boolean }> = { new: { is_first_on_mac: true }, returning: { is_first_on_mac: false }, unrecorded: {} };
 
+const appField = (app: OutsideAgentClientApp | undefined): { client_app?: OutsideAgentClientApp } => (app === undefined ? {} : { client_app: app });
+
+function sessionField(sessionId: string | undefined): { mcp_session_id?: string } {
+  const id = telemetrySessionId(sessionId);
+  return id === undefined ? {} : { mcp_session_id: id };
+}
+
 /** @parked ONL-2765 */
 export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: Via, seat?: string, appName?: string): McpServer {
   if (via === 'cloud' && seat !== undefined) firstReplies?.seated(seat, { key: appKeyOf(clientKind, appName), label: outsideAgentDisplayName(from) ?? undefined });
@@ -47,8 +55,9 @@ export function serverFor(clientKind: ClientKind, from: OutsideAgentName, via: V
     server,
     clientKind,
     {
-      called: (tool, outcome) => {
-        capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), tool, outcome, via });
+      called: (tool, ended, durationMs) => {
+        const from = via === 'local' ? { ...appField(appOfSession(seat)), ...sessionField(seat) } : appField(appOf(appName));
+        capture('outside_agent_tool_called', { client_kind: telemetryKind(clientKind), ...from, tool, ...ended, via, duration_ms: durationMs });
         reportAgentAppActivity(clientKind, 'called', via);
       },
       firstReply: firstReplyIn(seat, via),
@@ -140,11 +149,12 @@ export async function startOutsideAgentServer(): Promise<void> {
     },
     onConnect: (client, sessionId, authorization) => {
       const approval = localAuth.approvalFor(authorization);
-      logger.info('mcp client connected', { client: client.name, version: client.version ?? 'none' });
+      const kind = kindOf(client.name);
       const clientApp = appOf(client.name);
+      logger.info('mcp client connected', { client: clientApp ?? telemetryKind(kind), version: /^\d[\d.]{0,20}(?:-(?:alpha|beta|rc|canary|dev|next|nightly|preview)(?:\.\d{1,12}){0,3})?$/.exec(client.version ?? '')?.[0] ?? 'none' });
       const arrival = firstReplies?.connected(sessionId, { key: approval === undefined ? appKeyOfClient(client.name) : appKeyOfApproval(approval), label: approval?.label ?? outsideAgentDisplayName(agentNameOfSession(sessionId)) ?? undefined }) ?? 'returning';
-      capture('outside_agent_connected', { client_kind: telemetryKind(kindOf(client.name)), ...IS_FIRST_ON_MAC[arrival], ...(clientApp === undefined ? {} : { client_app: clientApp }) });
-      reportAgentAppActivity(kindOf(client.name), 'connected', 'local');
+      capture('outside_agent_connected', { client_kind: telemetryKind(kind), ...IS_FIRST_ON_MAC[arrival], ...appField(clientApp), auth: approval === undefined ? 'connection_file' : 'sign_in', ...sessionField(sessionId) });
+      reportAgentAppActivity(kind, 'connected', 'local');
     },
   });
   if (running === undefined) return;

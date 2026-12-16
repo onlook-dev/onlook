@@ -123,6 +123,11 @@ export type HarnessId = 'claude' | 'codex';
 
 export const HARNESS_IDS = ['claude', 'codex'] as const satisfies readonly HarnessId[];
 
+/** Per Harness: true while main's launch check has yet to answer for it. */
+export type LaunchCheckQueue = Readonly<Record<HarnessId, boolean>>;
+
+export const NO_LAUNCH_CHECK_QUEUED: LaunchCheckQueue = { claude: false, codex: false };
+
 export function isHarnessId(value: unknown): value is HarnessId {
   return HARNESS_IDS.some((id) => id === value);
 }

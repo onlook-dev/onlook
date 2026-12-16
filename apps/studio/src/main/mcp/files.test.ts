@@ -224,7 +224,7 @@ describe('delete_project_file (ONL-3463)', () => {
   it('deletes one file in the Project, under the same names the other tools take', () => {
     const { project } = layout();
     writeFileSync(join(project, 'old.css'), 'body{}');
-    expect(deleteFile(project, 'old.css')).toEqual({ ok: true, text: 'Deleted old.css.' });
+    expect(deleteFile(project, 'old.css')).toMatchObject({ ok: true, text: 'Deleted old.css.' });
     expect(existsSync(join(project, 'old.css'))).toBe(false);
   });
 
@@ -319,7 +319,7 @@ describe("a local agent's file tools reach the whole Project", () => {
     const { project: cwd, outside } = layout();
     symlinkSync(join(cwd, 'missing'), join(cwd, 'gone'));
     for (const [asked, reach] of [['gone/page.tsx', project], ['gone/deeper/page.tsx', project], ['index.html/page.tsx', project], ['gone/page.html', PAGE_FILES]] as const) {
-      expect({ asked, write: writeFile(cwd, asked, 'x', reach) }).toEqual({ asked, write: { ok: false, text: expect.any(String) } });
+      expect({ asked, write: writeFile(cwd, asked, 'x', reach) }).toEqual({ asked, write: { ok: false, errorReason: 'not_found', text: expect.any(String) } });
     }
     expect([existsSync(join(cwd, 'missing')), existsSync(join(outside, 'page.tsx'))]).toEqual([false, false]);
   });

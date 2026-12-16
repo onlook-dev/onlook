@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useStore as useFlowStore, type NodeProps } from '@xyflow/react';
 import { t } from '@studio/i18n';
 import { RenameField } from '../sidebar/RenameField.jsx';
@@ -9,6 +9,8 @@ import { CanvasNodeMenu } from './menu/CanvasNodeMenu.jsx';
 import { canvasNodeLabelText } from '../nodeLabel.js';
 import type { SectionFlowNode } from './model.js';
 import { frameRingScale } from './frame/geometry.js';
+import { plantedPositions } from './frame/bar.js';
+import { SECTION_TITLE_GAP, sectionDesignInsets, sectionTitleLift } from './sectionTitle.js';
 import { isLoneSelectedNode, useCanvasStore } from './store.js';
 import './canvas.css';
 
@@ -30,6 +32,16 @@ function SectionSurface({ name, isSelected, zoom = 1 }: {
 
 export function SectionNode({ id, data, selected }: NodeProps<SectionFlowNode>): React.JSX.Element {
   const zoom = useFlowStore((state) => state.transform[2]);
+  const nodes = useFlowStore((state) => state.nodes);
+  const planted = useCanvasStore((state) => plantedPositions(state.duplicateDrag, state.doc));
+  const hoveredId = useCanvasStore((state) => state.hoveredNodeId);
+  const settledDuringMove = useCanvasStore((state) => {
+    const held = state.gesture[id];
+    return held?.x !== undefined && !held.isSettling ? state.doc : null;
+  });
+  const designInsets = useMemo(() => sectionDesignInsets(nodes, id, planted, hoveredId, settledDuringMove), [nodes, id, planted, hoveredId, settledDuringMove]);
+  const scale = frameRingScale(zoom);
+  const titleLift = sectionTitleLift(designInsets, zoom) * scale;
   const isArmed = useCanvasStore((state) => isLoneSelectedNode(state, id));
   const drawnWidth = useCanvasStore((state) => state.gesture[id]?.width ?? state.doc?.nodes[id]?.width);
   const drawnHeight = useCanvasStore((state) => state.gesture[id]?.height ?? state.doc?.nodes[id]?.height);
@@ -41,9 +53,9 @@ export function SectionNode({ id, data, selected }: NodeProps<SectionFlowNode>):
       <div data-testid="canvas-section" style={{ position: 'relative', width: drawnWidth, height: drawnHeight, pointerEvents: 'none' }}>
         <SectionSurface name={name} isSelected={selected} zoom={zoom} />
         <div className="canvas-section-title" style={{
-          position: 'absolute', bottom: '100%', left: 0,
-          transform: `scale(${String(frameRingScale(zoom))})`, transformOrigin: 'bottom left',
-          width: `calc(100% / ${String(frameRingScale(zoom))})`, paddingBottom: 6, pointerEvents: 'auto', cursor: 'grab',
+          position: 'absolute', bottom: `calc(100% + ${String(titleLift)}px)`, left: 0,
+          transform: `scale(${String(scale)})`, transformOrigin: 'bottom left',
+          width: `calc(100% / ${String(scale)})`, paddingBottom: SECTION_TITLE_GAP, pointerEvents: 'auto', cursor: 'grab',
           color: selected ? 'var(--color-accent)' : 'var(--color-text-secondary)',
           fontSize: 'var(--font-size-sm)', fontWeight: 500, lineHeight: DESIGN_LEADING_12,
         }}>

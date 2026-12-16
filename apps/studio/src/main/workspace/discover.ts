@@ -17,6 +17,7 @@ import {
   defaultRemote,
   gitCommonDir,
   gitDir,
+  isOnNoBranch,
   latestOwnCommitSubject,
   listsWorktree,
   remoteUrl,
@@ -204,10 +205,12 @@ async function complete(
   placement: ProjectPlacement | undefined,
 ): Promise<RecoveryOutcome> {
   const record = lookup.projects.get(candidate.path);
-  const branchName = await currentBranch(candidate.path);
+  const inPlace = placement === 'in-place';
+  // An empty name is a folder on no branch, as Codex's worktrees are; only in place can a Project do without one (ONL-3671).
+  const branchName = (await currentBranch(candidate.path)) ?? (inPlace && (await isOnNoBranch(candidate.path)) ? '' : undefined);
   // The cut is `--no-track`, so nothing on disk records where a branch came from; the record answers first.
   // A person's own checkout often has no remote and no `main`; in place, the branch they are on is the base.
-  const baseBranch = record?.baseBranch ?? (await resolveRecoveredBase(candidate.sourceRepoRoot, remote)) ?? (placement === 'in-place' ? branchName : undefined);
+  const baseBranch = record?.baseBranch ?? (await resolveRecoveredBase(candidate.sourceRepoRoot, remote)) ?? (inPlace ? branchName || (await currentBranch(candidate.sourceRepoRoot)) || branchName : undefined);
   if (branchName === undefined || baseBranch === undefined) return { ok: false, reason: 'fields-incomplete' };
 
   // The stored values win: the Workspace's name is keyed by `repoIdentity`, so a re-derived one loses the user's own name.

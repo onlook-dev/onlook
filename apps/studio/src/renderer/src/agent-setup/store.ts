@@ -6,6 +6,8 @@ import {
   type ClaudeStatusRequest,
   type CodexSetupState,
   type HarnessId,
+  type LaunchCheckQueue,
+  NO_LAUNCH_CHECK_QUEUED,
   type SetupEntryPoint,
   CODE_MAX_LENGTH,
   sanitizeCode,
@@ -41,11 +43,14 @@ export interface AgentSetupState {
   lastConnected: HarnessId | null;
   requests: Record<HarnessId, HarnessRequests>;
   inFlight: Record<HarnessId, HarnessFlight>;
+  launchQueue: LaunchCheckQueue;
+  launchQueueHeard: boolean;
 }
 
 interface AgentSetupStore extends AgentSetupState {
   applyClaude: (next: ClaudeSetupState, viaTap?: boolean) => void;
   applyCodex: (next: CodexSetupState, viaTap?: boolean) => void;
+  applyLaunchQueue: (queue: LaunchCheckQueue) => void;
   tapClaude: (entryPoint: SetupEntryPoint) => Promise<void>;
   signInClaude: (entryPoint: SetupEntryPoint, browserId?: string) => Promise<void>;
   openPageAgain: () => Promise<void>;
@@ -85,7 +90,12 @@ const INITIAL: AgentSetupState = {
   lastConnected: null,
   requests: { claude: IDLE_REQUESTS, codex: IDLE_REQUESTS },
   inFlight: { claude: IDLE_FLIGHT, codex: IDLE_FLIGHT },
+  launchQueue: { claude: true, codex: true },
+  launchQueueHeard: false,
 };
+
+export const LAUNCH_QUEUE_ANSWER_MS = 2_000;
+let launchQueueFallback: ReturnType<typeof setTimeout> | undefined;
 
 function nextLastConnected(
   state: AgentSetupState,
@@ -171,6 +181,22 @@ export const useAgentSetupStore = create<AgentSetupStore>()((set, get) => {
       return;
     } finally {
       finish('codex', request);
+    }
+  };
+
+  // Unanswered or refused, nothing is queued, so idle falls back to offering Set up (ONL-2496).
+  const readLaunchQueue = async (): Promise<void> => {
+    const unheard = (): void => {
+      if (!get().launchQueueHeard) set({ launchQueue: NO_LAUNCH_CHECK_QUEUED });
+    };
+    clearTimeout(launchQueueFallback);
+    launchQueueFallback = setTimeout(unheard, LAUNCH_QUEUE_ANSWER_MS);
+    try {
+      get().applyLaunchQueue(await studio().launchChecksStatus());
+    } catch {
+      unheard();
+    } finally {
+      clearTimeout(launchQueueFallback);
     }
   };
 
@@ -284,7 +310,12 @@ export const useAgentSetupStore = create<AgentSetupStore>()((set, get) => {
       set({ touched: { claude: false, codex: false }, lastConnected: null, code: '', codexSignInAttempted: false });
     },
 
+    applyLaunchQueue: (queue) => {
+      set({ launchQueue: queue, launchQueueHeard: true });
+    },
+
     prime: async () => {
+      void readLaunchQueue();
       await Promise.all([detectClaude({}, undefined, false), detectCodex(undefined, false)]);
     },
   };
@@ -305,17 +336,22 @@ export function subscribeToAgentSetup(): () => void {
   const offCodex = studio().onCodexState((state) => {
     applyCodex(state);
   });
+  const offLaunchQueue = studio().onLaunchChecksState((queue) => {
+    useAgentSetupStore.getState().applyLaunchQueue(queue);
+  });
   return () => {
     offClaude();
     offCodex();
+    offLaunchQueue();
   };
 }
 
 export function seedAgentSetupForShowroom(facts: Partial<AgentSetupState>): void {
-  useAgentSetupStore.setState({ ...INITIAL, ...facts });
+  useAgentSetupStore.setState({ ...INITIAL, launchQueue: NO_LAUNCH_CHECK_QUEUED, launchQueueHeard: true, ...facts });
 }
 
 export function resetAgentSetupForTesting(): void {
   priming = undefined;
+  clearTimeout(launchQueueFallback);
   useAgentSetupStore.setState(INITIAL);
 }

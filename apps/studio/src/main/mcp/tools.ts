@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { dirname } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { AGENT_FEELINGS, isInPlaceWorkspace, MAX_PROJECT_TABS, workspaceDisplayName, type AgentFeeling, type OutsideAgentName } from '@studio/events';
@@ -30,9 +32,12 @@ import {
   listAgentPages,
   readAgentFrame,
 } from '../canvas/index.js';
-import { canonicalPath } from '../lib/canonical-path.js';
+import type { FrameFailure, FrameRefusal } from '../canvas/frame-failure.js';
+import { knownCanvasDocId } from '../canvas/registry.js';
+import { mapElementSource } from '../code/index.js';
+import { canonicalPath, canonicalPathOfGone } from '../lib/canonical-path.js';
 import { log } from '../log/index.js';
-import { hasReachedProduct } from '../onboarding/reached.js';
+import { setupState } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost, studioStarterEntry } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
 import { reportRunningServer } from '../server/report-running.js';
@@ -40,20 +45,22 @@ import { withPageFiles } from '../starter/adapter.js';
 import { STATIC_ADAPTER } from '../starter/adapters/static.js';
 import { starterHost } from '../starter/index.js';
 import { tabHost } from '../tabs/host.js';
+import type { OutsideAgentCallEnd, OutsideAgentErrorReason } from '../telemetry/events.js';
 import { createBlankInNewTab } from '../workspace/create-blank.js';
-import { importWorktreeAt } from '../workspace/import.js';
-import { inPlaceProjectsState, knownProject, listWorkspaces, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
-import { blankProjects, text, type ToolResult } from './blank-projects.js';
-import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, readFile, writeFile, type FileReach, type FileReply } from './files.js';
+import { importFolderWithoutGit, importWorktreeAt } from '../workspace/import.js';
+import { inPlaceProjectsState, knownProject, listWorkspaces, projectRoots, servesPlainFolder, workspaceRoot } from '../workspace/store.js';
+import { blankProjects, refusal, text, type Answer, type Opened, type ToolResult, type WhyNot } from './blank-projects.js';
+import { deleteFile, editFile, FILE_LIMIT_BYTES, FIRST_PAGE_ENTRY, FIRST_PAGE_FILE_LIMIT, listFiles, projectFileOnDisk, readFile, writeFile, type FileReach, type FileReply } from './files.js';
 import { playEmote } from './emote.js';
-import { prepareFolder } from './folder.js';
+import { checkFolder } from './folder.js';
 import { hidePanelsIn, openProject } from './open-project.js';
+import { nestedRepository, ownProjectHolding, type NestedRepository } from './nested.js';
 import { fileReachFor, fileToolsReach, imageInsideProject, servedAsPlainPage, whyNoFileTools } from './inside.js';
-import { openFolder } from './open-folder.js';
+import { openFolder, openFolderAnswer } from './open-folder.js';
 import { guideText, reachFor } from './primer.js';
 import type { Front } from './first-connection.js';
 import { readOnboardingState } from '../onboarding/state.js';
-import type { ClientKind, Via } from './clients.js';
+import { macFor, type ClientKind, type Via } from './clients.js';
 import { agentMayFront, gesturesFor, NOT_OPEN, noteAgentCall, objectNamedIn, registerCursorTools, touchObject, watchAgentFronting } from './cursor-tools.js';
 import { withGesture } from './gestures.js';
 import { isOfferedTool, OFFERED_CANVAS_TOOLS, outsideAnnotations, type LocalRunToolName, type OfferedToolName, type ToolAnnotations } from './offered.js';
@@ -67,25 +74,26 @@ import {
   RUN_SETUP_OUTSIDE_TAIL,
   SAVE_SETUP_OUTSIDE_TAIL,
 } from './run-tools.js';
-import { elsewhere, filesLine, placeOf } from './where.js';
+import { elsewhere, filesLine, placeOf, NO_BRANCH } from './where.js';
+import { readPersonView, screenNow, tabPlaceOf, tabWakeOf } from './view.js';
 
 const logger = log('mcp');
 
-type AnyResult = { content: unknown[]; isError?: boolean };
+type AnyResult = Answer<unknown>;
 type Handler = (args: Record<string, unknown>, extra: unknown) => Promise<AnyResult>;
+/** As the agent receives it, with no reason on it. */
+type WireHandler = (args: Record<string, unknown>, extra: unknown) => Promise<{ content: unknown[]; isError?: boolean }>;
 
 interface Definition {
   name: string;
   description: string;
   inputSchema: Record<string, z.ZodType>;
   annotations?: ToolAnnotations;
-  handler: Handler;
+  handler: WireHandler;
 }
 
-type ToolOutcome = 'ok' | 'error';
-
 export interface ToolHooks {
-  called: (tool: OfferedToolName, outcome: ToolOutcome) => void;
+  called: (tool: OfferedToolName, ended: OutsideAgentCallEnd, durationMs: number) => void;
   /** Who is calling, for the band. */
   agent: OutsideAgentName | null;
   /** The calling session's cursor. */
@@ -94,15 +102,47 @@ export interface ToolHooks {
   firstReply?: () => string | undefined;
 }
 
-function resolveProject(path: string): string | undefined {
-  const asked = canonicalPath(path);
-  for (const workspace of listWorkspaces()) {
-    for (const project of workspace.projects) {
-      if (project.missing) continue;
-      if (isContainedIn(asked, canonicalPath(project.workspacePath))) return project.workspacePath;
-    }
+/** The innermost Project holding the path, its folder there or not: skipping a gone one would hand its path to the Project around it (ONL-3670). */
+function projectHolding(path: string): { workspacePath: string; isGone: boolean; isPathGone?: boolean; nested?: NestedRepository } | undefined {
+  const asked = canonicalPathOfGone(path);
+  let found: { root: string; workspacePath: string } | undefined;
+  for (const { root, workspacePath } of projectRoots()) {
+    if (isContainedIn(asked, root) && root.length > (found?.root.length ?? -1)) found = { root, workspacePath };
   }
-  return undefined;
+  if (found === undefined) return undefined;
+  const { root, workspacePath } = found;
+  if (!existsSync(workspacePath)) return { workspacePath, isGone: true };
+  const nested = nestedRepository(asked, root);
+  return { workspacePath, isGone: false, ...(nested === undefined ? { isPathGone: !existsSync(asked) } : { nested }) };
+}
+
+function resolveProject(path: string): string | undefined {
+  const held = projectHolding(path);
+  return held === undefined || held.isGone || held.isPathGone === true || held.nested !== undefined ? undefined : held.workspacePath;
+}
+
+/** The Project `open_folder` opens for a path: a submodule opens the one around it, and a repository of its own opens as itself. */
+function projectToOpen(path: string): string | undefined {
+  const held = projectHolding(path);
+  return held === undefined || held.isGone || held.nested?.opensAlone === true ? undefined : held.workspacePath;
+}
+
+/** Why `resolveProject` answered nothing. */
+function whyNoProject(path: string): WhyNot {
+  const held = projectHolding(path);
+  if (held?.isGone === true) return { errorReason: 'project_gone', reason: `Onlook holds the Project at ${held.workspacePath}, but its folder is gone, so Onlook did nothing. Put the folder back, or pick another Project from list_projects.` };
+  if (held?.isPathGone === true) return { errorReason: 'path_missing', reason: `${path} doesn't exist, so Onlook did nothing. The Project around it is ${held.workspacePath}: use that as the project if it is the one you mean.` };
+  if (held?.nested === undefined) return { errorReason: 'unknown_project', reason: `Onlook has no Project at ${path}. list_projects lists the Projects it has.` };
+  const { folder, opensAlone } = held.nested;
+  const reason = opensAlone
+    ? `${folder} is a git worktree or repository of its own inside the Project at ${held.workspacePath}, and Onlook hasn't opened it, so Onlook did nothing. Call open_folder with ${folder}, then use the path it answers with as the project.`
+    : `${folder} is a submodule, or a repository whose git folder is kept somewhere else or is gone, inside the Project at ${held.workspacePath}. Onlook doesn't open it as a Project of its own, so it did nothing. Use ${held.workspacePath} as the project, and give the paths of files in it from there.`;
+  return { errorReason: 'nested_not_opened', reason };
+}
+
+function noProject(path: string): ToolResult {
+  const { reason, errorReason } = whyNoProject(path);
+  return refusal(reason, errorReason);
 }
 
 const openTabFor = (cwd: string): string | undefined => tabHost()?.tabForWorkspace(cwd);
@@ -127,15 +167,19 @@ function projectTabs(): { name: string; project: string; front: boolean }[] {
     .map((tab) => ({ name: tab.name, project: tab.workspacePath!, front: tab.id === tabs.activeId }));
 }
 
-function tabCapText(): string {
-  const open = projectTabs()
-    .map((tab) => `- ${tab.name}: ${tab.project}${tab.front ? ' (front)' : ''}`)
-    .join('\n');
+/** The limit also counts a draft being made and tabs still opening, which have no Project path yet to list. */
+export function tabLimitText(tabs: readonly { name: string; project: string; front: boolean }[]): string {
+  const open = tabs.map((tab) => `- ${tab.name}: ${tab.project}${tab.front ? ' (front)' : ''}`).join('\n');
+  const opening = MAX_PROJECT_TABS - tabs.length;
   return (
-    `Onlook keeps at most ${String(MAX_PROJECT_TABS)} Project tabs open, and ${String(MAX_PROJECT_TABS)} are open:\n${open}\n` +
-    `close_tabs closes tabs by Project path. ${CLOSING_KEEPS}`
+    `Onlook keeps at most ${String(MAX_PROJECT_TABS)} Project tabs open, and has no room for another.\n` +
+    (tabs.length === 0 ? '' : `Project tabs open now:\n${open}\n`) +
+    (opening > 0 ? `${String(opening)} more ${opening === 1 ? 'is' : 'are'} still opening.\n` : '') +
+    `To make room, ask the person which tab they're done with, and once they say, close it with close_tabs, which takes Project paths. ${CLOSING_KEEPS}`
   );
 }
+
+const tabCapText = (): string => tabLimitText(projectTabs());
 
 /** Its tab is open with its canvas loaded: working there changes nothing on the person's screen. */
 async function isWarm(cwd: string): Promise<boolean> {
@@ -144,18 +188,17 @@ async function isWarm(cwd: string): Promise<boolean> {
 
 const PERSON_OPENING = "The person is opening another tab in Onlook, so Onlook did not bring this Project's tab to the front. Try again once their tab has opened.";
 
-async function ensureOpen(cwd: string): Promise<{ ok: true; opened: boolean } | { ok: false; reason: string }> {
+async function ensureOpen(cwd: string): Promise<Opened> {
   if (await isWarm(cwd)) return { ok: true, opened: false };
-  const record = knownProject(cwd);
-  if (record === undefined) return { ok: false, reason: 'Onlook has no Project at that path.' };
+  if (knownProject(cwd) === undefined) return { ok: false, reason: 'Onlook has no Project at that path.', errorReason: 'unknown_project' };
   const host = tabHost();
-  if (host === undefined) return { ok: false, reason: 'Onlook has no window.' };
-  if (host.tabForWorkspace(cwd) === undefined && host.isAtProjectLimit()) return { ok: false, reason: tabCapText() };
-  if (host.holdsAgentReveals()) return { ok: false, reason: PERSON_OPENING };
-  if (!host.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName })) {
-    return { ok: false, reason: 'Onlook could not open a tab for that Project; it may be being removed.' };
+  if (host === undefined) return { ok: false, reason: 'Onlook has no window.', errorReason: 'no_window' };
+  if (host.tabForWorkspace(cwd) === undefined && host.isAtProjectLimit()) return { ok: false, reason: tabCapText(), errorReason: 'tab_limit' };
+  if (host.holdsAgentReveals()) return { ok: false, reason: PERSON_OPENING, errorReason: 'person_busy' };
+  if (!host.revealWorkspace(cwd)) {
+    return { ok: false, reason: 'Onlook could not open a tab for that Project; it may be being removed.', errorReason: 'tab_failed' };
   }
-  if (!(await waitForCanvas(cwd))) return { ok: false, reason: "The Project's tab opened but its canvas did not load within 20 seconds." };
+  if (!(await waitForCanvas(cwd))) return { ok: false, reason: "The Project's tab opened but its canvas did not load within 20 seconds.", errorReason: 'canvas_timeout' };
   return { ok: true, opened: true };
 }
 
@@ -171,7 +214,7 @@ function forOutsideAgent<T extends FrameReading>(frames: T[]): T[] {
 
 const refused = (what: string) => () => Promise.resolve({ ok: false as const, reason: `${what} is not offered to outside agents.` });
 
-function sinksFor(cwd: string, made: (nodeId: string) => void): StudioToolSinks {
+function sinksFor(cwd: string, made: (nodeId: string) => void, failed: (failure: FrameFailure) => void): StudioToolSinks {
   const repoIdentity = knownProject(cwd)?.repoIdentity ?? '';
   const framesNow = async (): Promise<FrameReading[]> => forOutsideAgent(await listAgentFrames(cwd, repoIdentity));
   return {
@@ -223,9 +266,9 @@ function sinksFor(cwd: string, made: (nodeId: string) => void): StudioToolSinks 
       const outcome = await applyAgentRemoveFrames(cwd, request);
       return outcome.ok ? { ...outcome, frames: await framesNow() } : outcome;
     },
-    onEvaluateInFrame: ({ frameId, script }) => evaluateInAgentFrame(cwd, frameId, script),
-    onCaptureFrame: ({ frameId }) => captureAgentFrame(cwd, frameId),
-    onReadFrame: ({ frameId, scope }) => readAgentFrame(cwd, frameId, scope),
+    onEvaluateInFrame: ({ frameId, script }) => evaluateInAgentFrame(cwd, frameId, script).then(noting(failed)),
+    onCaptureFrame: ({ frameId }) => captureAgentFrame(cwd, frameId).then(noting(failed)),
+    onReadFrame: ({ frameId, scope }) => readAgentFrame(cwd, frameId, scope).then(noting(failed)),
     ...canvasHistorySinks(cwd),
   };
 }
@@ -237,9 +280,16 @@ function madeOne<T extends { ok: true; node: { id: string } } | { ok: false }>(m
   };
 }
 
-function canvasToolsFor(cwd: string, made: (nodeId: string) => void = () => undefined): Definition[] {
+function noting<T extends { ok: true } | FrameRefusal>(failed: (failure: FrameFailure) => void): (outcome: T) => T {
+  return (outcome) => {
+    if (!outcome.ok) failed(outcome.failure);
+    return outcome;
+  };
+}
+
+function canvasToolsFor(cwd: string, made: (nodeId: string) => void = () => undefined, failed: (failure: FrameFailure) => void = () => undefined): Definition[] {
   const offered = new Set<string>(OFFERED_CANVAS_TOOLS);
-  return (studioToolDefinitions(sinksFor(cwd, made), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
+  return (studioToolDefinitions(sinksFor(cwd, made, failed), false) as unknown as Definition[]).filter((tool) => offered.has(tool.name));
 }
 
 const PROJECT_ARG = z.string().min(1).describe("The Project's path, as list_projects gives it (a path inside it also works).");
@@ -253,23 +303,30 @@ function firstReplyOf(hooks: ToolHooks): string | undefined {
   }
 }
 
-function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Handler {
+export function callEnd(answer: Pick<AnyResult, 'errorReason'>): OutsideAgentCallEnd {
+  return answer.errorReason === undefined ? { outcome: 'ok' } : { outcome: 'error', error_reason: answer.errorReason };
+}
+
+function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): WireHandler {
   return async (args, extra) => {
-    let outcome: ToolOutcome = 'error';
-    const asked = args['project'] ?? args['folder'];
-    const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
-    const ended = noteAgentCall(hooks.seat, named);
-    const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
+    let end: OutsideAgentCallEnd = { outcome: 'error', error_reason: 'threw' };
+    const startedAt = performance.now();
+    let ended: (() => void) | undefined;
     try {
-      const result = await handler(args, extra);
+      const asked = args['project'] ?? args['folder'];
+      const named = typeof asked === 'string' ? resolveProject(asked) : undefined;
+      ended = noteAgentCall(hooks.seat, named);
+      const fronted = watchAgentFronting(hooks.seat, hooks.agent, named);
+      const answer = await handler(args, extra);
       await fronted();
-      outcome = result.isError === true ? 'error' : 'ok';
+      end = callEnd(answer);
+      const { errorReason: _errorReason, ...result } = answer;
       const first = firstReplyOf(hooks);
       return first === undefined ? result : { ...result, content: [{ type: 'text', text: first }, ...result.content] };
     } finally {
-      ended();
-      logger.info('mcp tool called', { tool: name, outcome });
-      hooks.called(name, outcome);
+      ended?.();
+      logger.info('mcp tool called', { tool: name, ...end });
+      hooks.called(name, end, Math.round(performance.now() - startedAt));
     }
   };
 }
@@ -278,20 +335,24 @@ function counted(name: OfferedToolName, hooks: ToolHooks, handler: Handler): Han
 async function runCanvasTool(name: string, args: Record<string, unknown>, extra: unknown, agent: OutsideAgentName | null, seat: string, calledAs: string = name): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
-  if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
-  if (!(await isWarm(cwd)) && !agentMayFront(seat)) return text(NOT_OPEN, true);
+  if (cwd === undefined) return noProject(project);
+  if (!(await isWarm(cwd)) && !agentMayFront(seat)) return refusal(NOT_OPEN, 'project_not_open');
   const open = await ensureOpen(cwd);
-  if (!open.ok) return text(open.reason, true);
+  if (!open.ok) return refusal(open.reason, open.errorReason);
   const named = objectNamedIn(rest);
   touchObject(seat, cwd, agent, named);
   let made: string | undefined;
+  let errorReason: OutsideAgentErrorReason = 'canvas_refused';
   const tool = canvasToolsFor(cwd, (nodeId) => {
     made = nodeId;
     touchObject(seat, cwd, agent, nodeId);
+  }, (failure) => {
+    errorReason = failure;
   }).find((candidate) => candidate.name === name);
-  if (tool === undefined) return text(`${name} is not available in this Project.`, true);
-  const result = await withGesture(calledAs, named, gesturesFor(cwd, seat), () => tool.handler(rest, extra), () => made);
-  return open.opened ? { ...result, content: [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...result.content] } : result;
+  if (tool === undefined) return refusal(`${name} is not available in this Project.`, 'canvas_refused');
+  const { content, isError } = await withGesture(calledAs, named, gesturesFor(cwd, seat), () => tool.handler(rest, extra), () => made);
+  const shown = open.opened ? [{ type: 'text', text: "(Onlook opened this Project's tab first.)" }, ...content] : content;
+  return isError === true ? { content: shown, isError, errorReason } : { content: shown };
 }
 
 function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: OutsideAgentName | null, seat: string): void {
@@ -323,7 +384,7 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks, agent: Outside
     },
     counted('resize_frame', hooks, (args, extra) => {
       const { project, frame_id, width, height } = args as { project: string; frame_id: string; width?: number; height?: number };
-      if (width === undefined && height === undefined) return Promise.resolve(text('Give a width, a height or both.', true));
+      if (width === undefined && height === undefined) return Promise.resolve(refusal('Give a width, a height or both.', 'invalid_input'));
       return runCanvasTool('move_frame', { project, frame_id, ...(width === undefined ? {} : { width }), ...(height === undefined ? {} : { height }) }, extra, agent, seat, 'resize_frame');
     }) as never,
   );
@@ -346,7 +407,7 @@ const blank = blankProjects({
   ensureOpen,
   fileToolsReach,
   servedAsPlainPage,
-  reachedProduct: hasReachedProduct,
+  setup: () => setupState(),
   atProjectLimit: () => tabHost()?.isAtProjectLimit(),
   tabCapText,
   create: (request, files) => createBlankInNewTab({ entryPoint: 'outside-agent', ...request }, withPageFiles(STATIC_ADAPTER, files)),
@@ -367,7 +428,7 @@ function projectList(via: Via): unknown {
       return {
         project: project.workspacePath,
         name: project.name,
-        branch: project.branchName,
+        branch: project.branchName || NO_BRANCH,
         ...(place === undefined ? {} : { kind: place.kind }),
         ...(place === undefined || via !== 'local' ? {} : place.kind === 'copy' ? { copyOf: place.source } : place.kind === 'worktree' ? { worktreeOf: place.source } : {}),
         missing: project.missing,
@@ -394,15 +455,15 @@ const HIDE_PANELS = z
 
 async function openFolderTool(asked: string, hide: boolean, via: Via, kind: ClientKind, runTools: boolean): Promise<ToolResult> {
   const reply = await openFolder(asked, {
-    resolveProject,
+    resolveProject: projectToOpen,
     hasWindow: () => tabHost() !== undefined,
     hasTab: (cwd) => openTabFor(cwd) !== undefined,
     isAtProjectLimit: () => tabHost()?.isAtProjectLimit() ?? false,
     tabCapText,
     inPlaceList: inPlaceProjectsState,
-    prepareFolder: (folder) => prepareFolder(folder),
-    register: async (folder) => {
-      const imported = await importWorktreeAt(folder, 'outside-agent', undefined, { placement: 'in-place' });
+    checkFolder: (folder) => checkFolder(folder, undefined, opensWithoutGit(kind, via)),
+    register: async (folder, history) => {
+      const imported = history === 'none' ? importFolderWithoutGit(folder, 'outside-agent') : await importWorktreeAt(folder, 'outside-agent', undefined, { placement: 'in-place' });
       return imported.ok ? { ok: true, workspacePath: imported.workspace.workspacePath } : imported;
     },
     ensureOpen,
@@ -418,7 +479,7 @@ async function openFolderTool(asked: string, hide: boolean, via: Via, kind: Clie
     isStarterServed: isStarterServedProject,
     elsewhere: (cwd) => elsewhere(cwd, via, isOpen, kind),
   }, { hidePanels: hide, runTools });
-  return text(reply.text, reply.isError);
+  return openFolderAnswer(reply);
 }
 
 const LOSS_WORDS = {
@@ -462,12 +523,15 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     'open_folder',
     {
       description:
-        'Show a folder on this Mac in Onlook, usually the folder you are working in, and open it in a tab. It returns the Project path the canvas tools take. ' +
-        'Onlook shows the folder itself: no copy and no new branch. It needs a git repository with a commit, so a repository with no commit gets one empty commit, ' +
-        'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ' +
+        `Show a folder on ${macFor('local')} in Onlook, usually the folder you are working in, and open it in a tab. It returns the Project path the canvas tools take. ` +
+        (opensWithoutGit(kind, via)
+          ? 'Onlook shows the folder itself: no copy and no new branch. A repository with no commit gets one empty commit, ' +
+            'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files and no repository opens as it is, without one, so in a new folder call open_folder before writing anything to have Onlook start one. '
+          : 'Onlook shows the folder itself: no copy and no new branch. It needs a git repository with a commit, so a repository with no commit gets one empty commit, ' +
+            'and an empty folder gets `git init` and that commit; the reply names every change. A folder with files that is not a repository is refused, so in a new folder call open_folder before writing anything. ') +
         'A folder with neither package.json nor server.mjs is served by Onlook, so its index.html shows in a Frame at once. ' +
         'A folder already shown just opens.',
-      inputSchema: { folder: z.string().min(1).describe('An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
+      inputSchema: { folder: z.string().min(1).describe(opensWithoutGit(kind, via) ? 'An absolute path to the folder: the top of a git repository or worktree, or any other folder you are working in.' : 'An absolute path to the folder: the top of a git repository or worktree, or an empty folder.'), hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_folder', { title: 'Open a folder in Onlook' }),
     },
     counted('open_folder', hooks, (args) => openFolderTool(args['folder'] as string, args['hide_panels'] === true, via, kind, offersRunTools(kind, via))) as never,
@@ -490,21 +554,20 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
       inputSchema: { project: PROJECT_ARG, hide_panels: HIDE_PANELS },
       annotations: outsideAnnotations('open_project', { title: 'Open a Project' }),
     },
-    counted('open_project', hooks, async (args) => {
-      const reply = await openProject(args['project'] as string, {
+    counted('open_project', hooks, (args) => {
+      return openProject(args['project'] as string, {
         resolveProject,
+        whyNoProject,
         ensureOpen,
         reveal: (cwd) => {
           if (tabHost()?.holdsAgentReveals() === true) return PERSON_OPENING;
-          const record = knownProject(cwd)!;
-          tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+          revealProject(cwd);
           return null;
         },
         hidePanels,
         onOpen: (cwd) => blank.onOpen(cwd),
         filesLine: (cwd) => filesLine(cwd, via, isOpen, kind),
       }, { hidePanels: args['hide_panels'] === true });
-      return text(reply.text, reply.isError);
     }) as never,
   );
 
@@ -516,7 +579,7 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     },
     counted('list_tabs', hooks, () => {
       const tabs = tabHost()?.state();
-      if (tabs === undefined) return Promise.resolve(text('Onlook has no window.', true));
+      if (tabs === undefined) return Promise.resolve(refusal('Onlook has no window.', 'no_window'));
       const listed = tabs.tabs.map((tab) => ({
         ...(tab.purpose === 'projects' ? { screen: 'projects' } : { project: tab.workspacePath, name: tab.name }),
         front: tab.id === tabs.activeId,
@@ -536,10 +599,11 @@ function registerOnlookTools(server: McpServer, kind: ClientKind, via: Via, hook
     },
     counted('close_tabs', hooks, async (args) => {
       const host = tabHost();
-      if (host === undefined) return text('Onlook has no window.', true);
+      if (host === undefined) return refusal('Onlook has no window.', 'no_window');
       const lines: string[] = [];
       for (const asked of args['projects'] as string[]) {
-        const cwd = resolveProject(asked);
+        const held = projectHolding(asked);
+        const cwd = held?.nested === undefined ? held?.workspacePath : undefined;
         const tabId = cwd === undefined ? undefined : host.tabForWorkspace(cwd);
         if (cwd === undefined) lines.push(`${asked}: Onlook has no Project there.`);
         else if (tabId === undefined) lines.push(`${cwd}: had no open tab.`);
@@ -566,24 +630,60 @@ const PROJECT_FILE_TOOLS_NOTE =
 
 const reachesEveryProject = (via: Via | undefined): boolean => via === 'local';
 
+/** An agent whose own tools read this Mac's files; Claude Desktop's chat runs its shell in a VM that can't. */
+const opensWithoutGit = (kind: ClientKind, via: Via | undefined): boolean => via === 'local' && kind !== 'claude-desktop';
+
 function fileToolsNote(via: Via | undefined): string {
   return reachesEveryProject(via) ? PROJECT_FILE_TOOLS_NOTE : PAGE_FILE_TOOLS_NOTE;
 }
 
 const PROJECT_FILE_ARG = z.string().min(1).describe('A path relative to the Project (an absolute path inside it also works).');
 
-type FileHandler<A> = (cwd: string, args: A, reach: FileReach) => Promise<ToolResult>;
+type FileOp<A> = (cwd: string, args: A, reach: FileReach) => FileReply;
 
-function inReachedProject<A extends Record<string, unknown>>(kind: ClientKind, via: Via, run: FileHandler<A>): Handler {
+function filesProject(asked: string, via: Via): string | undefined {
+  const nested = via === 'cloud' ? projectHolding(asked)?.nested : undefined;
+  // Opening it would show it in place, where a relayed agent's file tools don't reach: `withFiles` refuses it and says what does.
+  return nested?.opensAlone === true ? nested.folder : resolveProject(asked);
+}
+
+async function whereFileIs(cwd: string, folder: string, via: Via): Promise<string | undefined> {
+  const held = projectHolding(folder);
+  if (held !== undefined && !held.isGone && canonicalPath(held.workspacePath) !== canonicalPath(cwd)) {
+    const frameId = await blank.frameShowing(held.workspacePath);
+    const shown = frameId === undefined ? '' : `, where Frame ${frameId} shows its page`;
+    return `The file is in ${held.workspacePath}, which Onlook holds as a Project of its own${shown}. Use that path as the project to work there.`;
+  }
+  const own = ownProjectHolding(folder, canonicalPath(cwd));
+  if (own === undefined) return undefined;
+  const opens = via === 'local' ? ` If you are working there, open_folder with ${own} opens it as a Project of its own.` : '';
+  return `The file is in ${own}, a git worktree or repository of its own.${opens}`;
+}
+
+function inReachedProject<A extends Record<string, unknown>>(kind: ClientKind, via: Via, op: FileOp<A>, names: 'file' | 'folder', saves = false): Handler {
   return (args) => {
     const asked = args['project'] as string;
-    const cwd = resolveProject(asked);
-    if (cwd === undefined) return Promise.resolve(text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true));
-    return blank.withFiles(cwd, kind, () => run(cwd, args as A, fileReachFor(cwd, via)), via);
+    const cwd = filesProject(asked, via);
+    if (cwd === undefined) return Promise.resolve(noProject(asked));
+    return blank.withFiles(cwd, kind, async () => {
+      const reach = fileReachFor(cwd, via);
+      const onDisk = projectFileOnDisk(cwd, (args['path'] as string | undefined) ?? '.', names === 'file', reach);
+      const where = onDisk === undefined ? undefined : await whereFileIs(cwd, names === 'file' ? dirname(onDisk) : onDisk, via).catch(() => undefined);
+      const result = op(cwd, args as A, reach);
+      if (saves) return afterSave(cwd, asked, result, where);
+      return reply(result.ok && where !== undefined ? { ...result, text: `${result.text}\n${where}` } : result);
+    }, via);
   };
 }
 
-const reply = (result: FileReply): ToolResult => text(result.text, !result.ok);
+const reply = (result: FileReply): ToolResult => (result.ok ? text(result.text) : refusal(result.text, result.errorReason));
+
+/** A Project named by a path inside it: the file's path still starts at the Project's own folder, so the reply says which file changed (ONL-3673). */
+function afterSave(cwd: string, asked: string, result: FileReply, where: string | undefined): Promise<ToolResult> {
+  if (result.ok && where !== undefined) return Promise.resolve(text(`${result.text} ${where}`));
+  const isNamedItself = !result.ok || result.changed === undefined || canonicalPath(asked) === canonicalPath(cwd);
+  return blank.afterSave(cwd, isNamedItself ? result : { ...result, text: `${result.text} The file is ${result.changed}.` });
+}
 
 function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks: ToolHooks): void {
   const note = fileToolsNote(via);
@@ -602,7 +702,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       annotations: outsideAnnotations('list_project_files', { title: 'List files', readOnlyHint: true }),
     },
     counted('list_project_files', hooks, inReachedProject<{ path?: string; depth?: number }>(kind, via, (cwd, args, reach) =>
-      Promise.resolve(reply(listFiles(cwd, args.path ?? '.', args.depth ?? 2, reach))))) as never,
+      listFiles(cwd, args.path ?? '.', args.depth ?? 2, reach), 'folder')) as never,
   );
 
   server.registerTool(
@@ -618,7 +718,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       annotations: outsideAnnotations('read_project_file', { title: 'Read a file', readOnlyHint: true }),
     },
     counted('read_project_file', hooks, inReachedProject<{ path: string; offset?: number; limit?: number }>(kind, via, (cwd, args, reach) =>
-      Promise.resolve(reply(readFile(cwd, args.path, args.offset, args.limit, reach))))) as never,
+      readFile(cwd, args.path, args.offset, args.limit, reach), 'file')) as never,
   );
 
   server.registerTool(
@@ -635,7 +735,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       annotations: outsideAnnotations('write_project_file', { title: 'Write a file', destructiveHint: true }),
     },
     counted('write_project_file', hooks, inReachedProject<{ path: string; content: string }>(kind, via, (cwd, args, reach) =>
-      blank.afterSave(cwd, writeFile(cwd, args.path, args.content, reach)))) as never,
+      writeFile(cwd, args.path, args.content, reach), 'file', true)) as never,
   );
 
   server.registerTool(
@@ -652,7 +752,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       annotations: outsideAnnotations('edit_project_file', { title: 'Edit a file', destructiveHint: true }),
     },
     counted('edit_project_file', hooks, inReachedProject<{ path: string; old_text: string; new_text: string; replace_all?: boolean }>(kind, via, (cwd, args, reach) =>
-      blank.afterSave(cwd, editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true, reach)))) as never,
+      editFile(cwd, args.path, args.old_text, args.new_text, args.replace_all === true, reach), 'file', true)) as never,
   );
 
   server.registerTool(
@@ -664,7 +764,7 @@ function registerFileTools(server: McpServer, kind: ClientKind, via: Via, hooks:
       inputSchema: { project: PROJECT_ARG, path: PROJECT_FILE_ARG },
       annotations: outsideAnnotations('delete_project_file', { title: 'Delete a file', destructiveHint: true }),
     },
-    counted('delete_project_file', hooks, inReachedProject<{ path: string }>(kind, via, (cwd, args, reach) => blank.afterSave(cwd, deleteFile(cwd, args.path, reach)))) as never,
+    counted('delete_project_file', hooks, inReachedProject<{ path: string }>(kind, via, (cwd, args, reach) => deleteFile(cwd, args.path, reach), 'file', true)) as never,
   );
 }
 
@@ -687,7 +787,7 @@ function registerEmoteTool(server: McpServer, from: OutsideAgentName, hooks: Too
     counted('emote', hooks, async (args) => {
       const asked = args['project'] as string;
       const cwd = resolveProject(asked);
-      if (cwd === undefined) return text(`Onlook has no Project at ${asked}. list_projects lists the Projects it has.`, true);
+      if (cwd === undefined) return noProject(asked);
       return text(await playEmote(cwd, { feeling: args['feeling'] as AgentFeeling, from, ...(typeof args['frameId'] === 'string' ? { frameId: args['frameId'] } : {}) }));
     }) as never,
   );
@@ -706,10 +806,10 @@ const runTools = createRunTools({
 async function inRunProject(name: LocalRunToolName, args: Record<string, unknown>, seat: string): Promise<AnyResult> {
   const { project, ...rest } = args as { project: string } & Record<string, unknown>;
   const cwd = resolveProject(project);
-  if (cwd === undefined) return text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true);
+  if (cwd === undefined) return noProject(project);
   const record = knownProject(cwd);
-  if (record !== undefined && isInPlaceWorkspace(record) && !RUN_IN_PLACE.has(name)) return text(NOT_IN_PLACE, true);
-  if (name !== 'get_project_setup' && !(await isWarm(cwd)) && !agentMayFront(seat)) return text(NOT_OPEN, true);
+  if (record !== undefined && isInPlaceWorkspace(record) && !RUN_IN_PLACE.has(name)) return refusal(NOT_IN_PLACE, 'not_allowed');
+  if (name !== 'get_project_setup' && !(await isWarm(cwd)) && !agentMayFront(seat)) return refusal(NOT_OPEN, 'project_not_open');
   return runTools[name](cwd, rest);
 }
 
@@ -751,15 +851,14 @@ function registerRunTools(server: McpServer, hooks: ToolHooks, seat: string): vo
 
 async function openForCursor(project: string): Promise<{ ok: true; cwd: string } | { ok: false; result: ToolResult }> {
   const cwd = resolveProject(project);
-  if (cwd === undefined) return { ok: false, result: text(`Onlook has no Project at ${project}. list_projects lists the Projects it has.`, true) };
+  if (cwd === undefined) return { ok: false, result: noProject(project) };
   const open = await ensureOpen(cwd);
-  return open.ok ? { ok: true, cwd } : { ok: false, result: text(open.reason, true) };
+  return open.ok ? { ok: true, cwd } : { ok: false, result: refusal(open.reason, open.errorReason) };
 }
 
 /** Brings a Project's tab to the front inside Onlook; the window stays where it is. */
 export function revealProject(cwd: string): void {
-  const record = knownProject(cwd);
-  if (record !== undefined) tabHost()?.revealWorkspace({ repoIdentity: record.repoIdentity, workspaceName: record.workspaceName });
+  tabHost()?.revealWorkspace(cwd);
 }
 
 /** What the person has in front in Onlook, for the first-connection paragraph. */
@@ -785,10 +884,21 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
   registerCursorTools(server, agent, seat, {
     projectArg: PROJECT_ARG,
     resolve: resolveProject,
+    whyNoProject,
     isWarm,
     canvas: canvasPagedSnapshotFor,
     open: openForCursor,
     counted: (name, handler) => counted(name, hooks, handler),
     evaluate: evaluateInAgentFrame,
+    tabWake: tabWakeOf,
+    place: tabPlaceOf,
+    readView: (cwd) => readPersonView(cwd, false),
+    front: frontNow,
+    screen: screenNow,
+    mapSource: (cwd, frameId, evidence) => {
+      const docId = knownCanvasDocId(cwd);
+      if (docId === undefined) return Promise.resolve({ ok: false, decline: 'unaddressable' });
+      return mapElementSource(cwd, { docId, frameId, domPath: evidence.domPath, evidenceId: evidence.id });
+    },
   });
 }

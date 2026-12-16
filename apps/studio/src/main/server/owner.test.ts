@@ -175,6 +175,18 @@ describe('verifiesFor — does the listener verify the claim (ONL-1994)', () => 
     expect(verifiesFor({ pid: 1, cwd: '/workspaces/app-legacy' }, '/workspaces/app')).toBe('foreign');
   });
 
+  it('calls a listener between the Project root and the claimed folder ours (ONL-3674)', () => {
+    expect(verifiesFor({ pid: 1, cwd: '/repos/app' }, '/repos/app/apps/web', '/repos/app')).toBe('ours');
+    expect(verifiesFor({ pid: 1, cwd: '/repos/app/apps' }, '/repos/app/apps/web', '/repos/app')).toBe('ours');
+  });
+
+  it('calls a sibling of the claimed folder, or a folder above the Project, foreign (ONL-3674)', () => {
+    expect(verifiesFor({ pid: 1, cwd: '/repos/app/apps/docs' }, '/repos/app/apps/web', '/repos/app')).toBe('foreign');
+    expect(verifiesFor({ pid: 1, cwd: '/repos/app/.claude/worktrees/feat' }, '/repos/app/apps/web', '/repos/app')).toBe('foreign');
+    expect(verifiesFor({ pid: 1, cwd: '/repos' }, '/repos/app/apps/web', '/repos/app')).toBe('foreign');
+    expect(verifiesFor({ pid: 1, cwd: '/repos/app' }, '/repos/app/apps/web')).toBe('foreign');
+  });
+
   it('calls everything it could not see unknown', () => {
     expect(verifiesFor(undefined, '/repos/app')).toBe('unknown');
     expect(verifiesFor({ pid: 1 }, '/repos/app')).toBe('unknown');

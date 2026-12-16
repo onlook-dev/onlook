@@ -40,6 +40,7 @@ export interface TranscriptFollow {
   isVisible: boolean;
   hasNewMessages: boolean;
   scrollToBottom: () => void;
+  followOnSend: () => void;
   /** Keeps the end in view for `ms` while a row animates its height, if the view is at the end now. */
   holdEnd: (ms: number) => void;
 }
@@ -56,6 +57,8 @@ function observeTranscriptSize(element: HTMLElement, observer: ResizeObserver): 
   return () => { children.disconnect(); observer.disconnect(); };
 }
 
+type EndPin = { phase: 'opening' | 'released' } | { phase: 'holding'; until: number };
+
 export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [isAway, setIsAway] = useState(false);
@@ -65,10 +68,15 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   const lastHeightsRef = useRef<{ scrollHeight: number; offsetHeight: number } | null>(null);
   const measureRef = useRef<() => void>(() => {});
 
-  /** Entry is a MODE, not a one-shot pin: the transcript arrives a beat after mount and keeps growing, and a single pin leaves the library to animate every later growth. */
-  const isEnteringRef = useRef(true);
-  const holdUntilRef = useRef(0);
-  const holdsEnd = useCallback(() => isEnteringRef.current || performance.now() < holdUntilRef.current, []);
+  const endPin = useRef<EndPin>({ phase: 'opening' });
+  const holdsEnd = useCallback(() => {
+    const pin = endPin.current;
+    if (pin.phase === 'holding' && performance.now() >= pin.until) {
+      endPin.current = { phase: 'released' };
+      return false;
+    }
+    return pin.phase !== 'released';
+  }, []);
 
   const pinToEnd = useCallback(() => {
     const el = scrollerRef.current;
@@ -84,7 +92,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
   }, []);
 
   useLayoutEffect(() => {
-    if (isEnteringRef.current) pinToEnd();
+    if (endPin.current.phase === 'opening') pinToEnd();
   }, [messageCount, pinToEnd]);
 
   useEffect(() => {
@@ -92,8 +100,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     if (!el) return;
 
     const release = (): void => {
-      isEnteringRef.current = false;
-      holdUntilRef.current = 0;
+      endPin.current = { phase: 'released' };
     };
     /* `pointerdown` covers a scrollbar drag, which emits no wheel and would otherwise be fought by the re-pin below. */
     el.addEventListener('wheel', release, { passive: true });
@@ -137,7 +144,7 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
 
   /* An emptied conversation is a new one about to arrive; it opens at its own end, however far the last one was scrolled. */
   useEffect(() => {
-    if (messageCount === 0) isEnteringRef.current = true;
+    if (messageCount === 0) endPin.current = { phase: 'opening' };
   }, [messageCount]);
 
   const measure = useCallback(() => {
@@ -190,10 +197,15 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     measure();
   }, [measure]);
 
+  const followOnSend = useCallback(() => {
+    const el = scrollerRef.current;
+    if (el && !shouldRearmFollow(el)) scrollToBottom();
+  }, [scrollToBottom]);
+
   const holdEnd = useCallback((ms: number) => {
     const el = scrollerRef.current;
     if (!el || !shouldRearmFollow(el)) return;
-    holdUntilRef.current = performance.now() + ms;
+    if (endPin.current.phase !== 'opening') endPin.current = { phase: 'holding', until: performance.now() + ms };
   }, []);
 
   return {
@@ -202,5 +214,6 @@ export function useTranscriptFollow(messageCount: number): TranscriptFollow {
     isVisible: isAway || hasNewMessages,
     hasNewMessages,
     scrollToBottom,
+    followOnSend,
   };
 }

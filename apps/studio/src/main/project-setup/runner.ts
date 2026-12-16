@@ -33,6 +33,7 @@ interface RuntimeEndpoint {
 interface ReconnectedEndpoint extends RuntimeEndpoint {
   server: Server;
   folder: string;
+  root: string;
   pid: number;
   listenerFolder: string;
   creationTime?: string;
@@ -123,14 +124,14 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       if (signal.aborted) throw new Error(t('projectSetup.failure.canceled'));
     }
   };
-  const ownershipOf = async (port: number, folder: string, signal: AbortSignal): Promise<ServerOwnership> => verifiesFor(await identityOf(port, folder, signal), folder);
+  const ownershipOf = async (port: number, folder: string, root: string, signal: AbortSignal): Promise<ServerOwnership> => verifiesFor(await identityOf(port, folder, signal), folder, root);
   const handles = new Map<string, Set<ProcessHandle>>();
   const exitListeners = new Set<(cwd: string, port: number) => void>();
   const phases = new Map<string, RunPhase>();
   const reconnected = new Map<string, Set<ReconnectedEndpoint>>();
   const portMoves = new Map<string, NonNullable<ProjectSetupSnapshot['portMoves']>>();
   const sameListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity | undefined): boolean =>
-    identity?.pid === endpoint.pid && (endpoint.creationTime === undefined || identity.creationTime === endpoint.creationTime) && identity.cwd !== undefined && canonicalPath(identity.cwd) === endpoint.listenerFolder && verifiesFor(identity, endpoint.folder) === 'ours';
+    identity?.pid === endpoint.pid && (endpoint.creationTime === undefined || identity.creationTime === endpoint.creationTime) && identity.cwd !== undefined && canonicalPath(identity.cwd) === endpoint.listenerFolder && verifiesFor(identity, endpoint.folder, endpoint.root) === 'ours';
   const replacedListener = (endpoint: ReconnectedEndpoint, identity: ListenerIdentity): boolean =>
     identity.pid !== endpoint.pid || (endpoint.creationTime !== undefined && identity.creationTime !== undefined && identity.creationTime !== endpoint.creationTime);
   const cancellations = new Map<string, number>();
@@ -353,7 +354,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       for (const server of requested) {
         if (!server.start.includes('{{port}}') || [...live].some((handle) => handle.server?.id === server.id && !handle.exit && !handle.error)) continue;
         const folder = containedPath(cwd, server.cwd);
-        if (!await probe(server.port) || await ownershipOf(server.port, folder, controller.signal) !== 'foreign') continue;
+        if (!await probe(server.port) || await ownershipOf(server.port, folder, cwd, controller.signal) !== 'foreign') continue;
         check();
         const port = await pickStarterPort(undefined, async (candidate) => {
           check();
@@ -386,7 +387,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (existing.version.revision !== originalVersion.revision) throw new Error(t('projectSetup.failure.changedSetup'));
           if (existing.server?.port !== server.port || existing.server.start !== server.start || existing.server.cwd !== server.cwd) throw new Error(t('projectSetup.failure.changedServer'));
           if (!await probe(server.port)) throw new Error(t('projectSetup.failure.unverifiedListener'));
-          const ownership = await ownershipOf(server.port, folder, controller.signal);
+          const ownership = await ownershipOf(server.port, folder, cwd, controller.signal);
           check();
           if (ownership === 'unknown') { failureReason = 'listener_unseen'; throw new Error(t('projectSetup.failure.listenerUnseen', { port: server.port })); }
           if (ownership !== 'ours') { failureReason = 'listener_foreign'; throw new Error(t('projectSetup.failure.unverifiedListener')); }
@@ -413,13 +414,13 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
         }
         if (await probe(server.port)) {
           const identity = await identityOf(server.port, folder, controller.signal);
-          const ownership = verifiesFor(identity, folder);
+          const ownership = verifiesFor(identity, folder, cwd);
           measure({ port_occupied: true, port_owner: ownership === 'ours' ? 'project' : ownership === 'foreign' ? 'other' : 'unknown' });
           check();
           if (ownership === 'unknown') fail('ready', command, t('projectSetup.failure.listenerUnseen', { port: server.port }), undefined, 'listener_unseen');
           if (ownership !== 'ours') fail('ready', command, t('projectSetup.failure.occupiedPort', { port: server.port }), undefined, 'port_occupied');
           const endpoint: ReconnectedEndpoint = {
-            server, folder: canonicalPath(folder), version: originalVersion, safeCommand: redactSetupOutput(server.start, env), pid: identity!.pid, listenerFolder: canonicalPath(identity!.cwd!), ...(wslProject(folder) === undefined ? {} : { creationTime: identity!.creationTime }),
+            server, folder: canonicalPath(folder), root: cwd, version: originalVersion, safeCommand: redactSetupOutput(server.start, env), pid: identity!.pid, listenerFolder: canonicalPath(identity!.cwd!), ...(wslProject(folder) === undefined ? {} : { creationTime: identity!.creationTime }),
           };
           if (remembered) endpoints.delete(remembered);
           endpoints.add(endpoint);
@@ -443,7 +444,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (handle.exit || handle.error) fail('start', command, handle.error ?? t('projectSetup.failure.earlyExit'), handle);
           if (await probe(server.port)) {
             check();
-            const ownership = await ownershipOf(server.port, folder, controller.signal);
+            const ownership = await ownershipOf(server.port, folder, cwd, controller.signal);
             check();
             if (ownership === 'unknown') fail('ready', command, t('projectSetup.failure.listenerUnseen', { port: server.port }), handle, 'listener_unseen');
             if (ownership !== 'ours') fail('ready', command, t('projectSetup.failure.listenerFolder'), handle, 'listener_foreign');
@@ -470,7 +471,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           if (!endpoints.has(endpoint) || !await probe(endpoint.server.port)) fail('ready', command, t('projectSetup.failure.earlyExit'));
           const identity = await identityOf(endpoint.server.port, endpoint.folder, controller.signal);
           check();
-          const ownership = verifiesFor(identity, endpoint.folder);
+          const ownership = verifiesFor(identity, endpoint.folder, endpoint.root);
           if (ownership === 'unknown') fail('ready', command, t('projectSetup.failure.listenerUnseen', { port: endpoint.server.port }), undefined, 'listener_unseen');
           if (!sameListener(endpoint, identity)) fail('ready', command, t('projectSetup.failure.unverifiedListener'), undefined, ownership === 'foreign' ? 'listener_foreign' : undefined);
           if (!await probe(endpoint.server.port)) fail('ready', command, t('projectSetup.failure.earlyExit'));
@@ -512,7 +513,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
           check();
           const endpoint = requestedEndpoints.get(server.id);
           const identity = await identityOf(server.port, folder, controller.signal);
-          if (verifiesFor(identity, folder) !== 'ours' || (endpoint && !sameListener(endpoint, identity))) fail('ready', server.start, t('projectSetup.failure.unverifiedListener'));
+          if (verifiesFor(identity, folder, cwd) !== 'ours' || (endpoint && !sameListener(endpoint, identity))) fail('ready', server.start, t('projectSetup.failure.unverifiedListener'));
           const handle = requestedHandles.get(server.id);
           if (handle?.exit || handle?.error) fail('start', handle.safeCommand, handle.error ?? t('projectSetup.failure.earlyExit'), handle);
         }
@@ -556,7 +557,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
       if (!controller.signal.aborted && currentServer && reported !== null && reported !== currentServer.port) {
         try {
           const folder = containedPath(cwd, currentServer.cwd);
-          if (await probe(reported) && verifiesFor(await identityOf(reported, folder, controller.signal), folder) === 'ours') {
+          if (await probe(reported) && verifiesFor(await identityOf(reported, folder, controller.signal), folder, cwd) === 'ours') {
             measure({ actual_port: reported, ...(failureReason === 'readiness_timeout' ? { cause: 'reported_port_mismatch' as const } : {}) });
           }
         } catch { }
@@ -585,7 +586,7 @@ export function createProjectSetupService(deps: ProjectSetupDeps) {
     const signalListener = async (name: NodeJS.Signals): Promise<void> => {
       if (!await probe(port)) return;
       const identity = await identityOf(port, endpoint.folder, signal);
-      const ownership = verifiesFor(identity, endpoint.folder);
+      const ownership = verifiesFor(identity, endpoint.folder, endpoint.root);
       if (name === 'SIGKILL' && identity && ownership !== 'unknown' && replacedListener(endpoint, identity)) return;
       if (ownership === 'unknown' || !sameListener(endpoint, identity) || !Number.isInteger(endpoint.pid) || endpoint.pid <= 1 || (wslProject(endpoint.folder) === undefined && endpoint.pid === process.pid)) {
         if (!await probe(port)) return;

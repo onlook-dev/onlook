@@ -337,7 +337,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
     const answered = await probe(port);
     if (!answered) return { measured: 'dead', verified: false, current };
     const identity = await identify(port, { workspacePath: worktreePath }).catch((): undefined => undefined);
-    const ownership = verifiesFor(identity, folder);
+    const ownership = verifiesFor(identity, folder, worktreePath);
     if (ownership !== 'foreign') return { measured: 'live', verified: ownership === 'ours', current, ...(identity === undefined ? {} : { identity }) };
     if (isContainerRuntime(identity?.command)) return { measured: 'stranger', listener: 'container', verified: false, current };
     return {
@@ -373,7 +373,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
       },
       identify,
       adjudicate: (identity: ListenerIdentity | undefined) => {
-        const answer = verifiesFor(identity, entry.folder);
+        const answer = verifiesFor(identity, entry.folder, worktreePath);
         lastAnswer = answer;
         lastIdentity = identity;
         if (answer === 'ours' && isStarterEntry(entry.folder)) {
@@ -686,7 +686,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
           if (runtimePorts.has(port.port)) continue;
           void (async () => {
             const identity = await identify(port.port, { workspacePath: worktree });
-            if (identity === undefined || verifiesFor(identity, entry.folder) !== 'ours' || identity.pid <= 1 || (wslProject(worktree) === undefined && identity.pid === process.pid)) return;
+            if (identity === undefined || verifiesFor(identity, entry.folder, worktree) !== 'ours' || identity.pid <= 1 || (wslProject(worktree) === undefined && identity.pid === process.pid)) return;
             const send = (signal: NodeJS.Signals): void | Promise<void> => wslProject(worktree) === undefined ? signalProcess(identity.pid, signal) : signalWslListener(worktree, identity.pid, signal, identity.creationTime, identity.cwd);
             try { await send('SIGTERM'); } catch { return; }
             const escalationKey = `${worktree}\0${identity.pid}`;
@@ -694,7 +694,7 @@ export function createServerHost(deps: ServerHostDeps): ServerHost {
             try {
               await delay(2000);
               const still = await identify(port.port, { workspacePath: worktree });
-              if (still?.pid === identity.pid && verifiesFor(still, entry.folder) === 'ours' && (wslProject(worktree) === undefined || identity.creationTime === still.creationTime)) {
+              if (still?.pid === identity.pid && verifiesFor(still, entry.folder, worktree) === 'ours' && (wslProject(worktree) === undefined || identity.creationTime === still.creationTime)) {
                 try { await send('SIGKILL'); } catch { return; }
               }
             } finally { awaitingEscalation.delete(escalationKey); }

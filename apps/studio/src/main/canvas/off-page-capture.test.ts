@@ -185,8 +185,8 @@ describe('fresh off-page capture ownership', () => {
 
   it('passes a named failure through in its own words', async () => {
     const test = fixture();
-    test.surface.capture = async () => { throw new OffPageCaptureFailure('The fresh page rendered at a different size.'); };
-    expect(await test.run()).toEqual({ ok: false, reason: 'The fresh page rendered at a different size.' });
+    test.surface.capture = async () => { throw new OffPageCaptureFailure('onlook_failed', 'The fresh page rendered at a different size.'); };
+    expect(await test.run()).toEqual({ ok: false, failure: 'onlook_failed', reason: 'The fresh page rendered at a different size.' });
   });
 
   it('says a window could not be opened rather than blaming the page', async () => {

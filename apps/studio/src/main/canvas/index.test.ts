@@ -2308,7 +2308,7 @@ describe('capture_frame failures reach the main-process log (ONL-2304)', () => {
     const worktree = join(root, 'repo', 'a');
     const detail = 'synthetic page-only exception';
     const capture = spyOn(captureGate, 'captureFrame').mockResolvedValue({
-      ok: false, reason: 'the setup script could not run', setup: { ok: false, reason: detail },
+      ok: false, failure: 'script_error', reason: 'the setup script could not run', setup: { ok: false, reason: detail },
     });
     try {
       await openCanvasForProject(worktree);
@@ -2393,7 +2393,7 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   }
 
   it('gets a fresh screenshot of its saved URL, and the result says why', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('minimized') });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'onlook_failed', reason: notDrawingReason('minimized') });
     const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-fresh');
@@ -2412,7 +2412,7 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   });
 
   it('is refused with a setup script, which only the live Frame can run, and names the fresh load as what is left', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('background-tab') });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'onlook_failed', reason: notDrawingReason('background-tab') });
     const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-live-only');
@@ -2429,8 +2429,8 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   });
 
   it('gives both reasons when the fresh load fails too', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: notDrawingReason('off-screen') });
-    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: false, reason: 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading.' });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'onlook_failed', reason: notDrawingReason('off-screen') });
+    const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: false, failure: 'page_not_responding', reason: 'FRAME_CAPTURE_TIMEOUT: the fresh page did not finish loading.' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-both-fail');
       const revealed: RevealFacts = { viewMoved: false, revealMs: 0, geometry: null, stalledStep: 'capture' };
@@ -2447,7 +2447,7 @@ describe('a Frame Chromium is not drawing (ONL-3479)', () => {
   });
 
   it('is never stood in for when the live capture fails for any other reason', async () => {
-    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, reason: 'FRAME_VIEW_BUSY: the person is moving the canvas' });
+    const live = spyOn(captureGate, 'captureFrame').mockResolvedValue({ ok: false, failure: 'person_busy', reason: 'FRAME_VIEW_BUSY: the person is moving the canvas' });
     const fresh = spyOn(offPageCapture, 'captureOffPageFrame').mockResolvedValue({ ok: true, pngBase64: 'fresh pixels', source: 'fresh-page' });
     try {
       const { worktree, frameId } = await liveFrame('not-drawing-other');

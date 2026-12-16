@@ -19,7 +19,7 @@ import {
 import { noteArtifactRead } from '../../diagnostics/registry.js';
 import { t } from '@studio/i18n';
 import { ARTIFACT_ACCENT_ATTRS } from '../artifactAccent.js';
-import { frameRingScale, isChromeVisible } from '../frame/geometry.js';
+import { ARTIFACT_LABEL_ABOVE, ARTIFACT_LABEL_GAP, frameRingScale, isChromeVisible } from '../frame/geometry.js';
 import { FrameRing } from '../frame/FrameRing.js';
 import { FrameQuote } from '../frame/FrameQuote.js';
 import { useFlag } from '../../flags/store.js';
@@ -54,10 +54,6 @@ import { ArtifactTextEditor, ArtifactTextRefusal } from './ArtifactTextEditor.js
 import { useArtifactTextEditing } from './useArtifactTextEditing.js';
 import { studio } from '../../bridge.js';
 import '../canvas.css';
-
-const LABEL_GAP = 2;
-/** Screen px: the gap plus `LABEL_ROW`'s `--spacing-6` floor. */
-const LABEL_ABOVE = LABEL_GAP + 24;
 
 const MUTED_BOX = {
   backgroundColor: 'var(--color-background-muted)',
@@ -151,7 +147,7 @@ export function ArtifactNodeSurface({
           style={{
             position: 'absolute',
             left: 0,
-            bottom: `calc(100% + ${String(LABEL_GAP * scale)}px)`,
+            bottom: `calc(100% + ${String(ARTIFACT_LABEL_GAP * scale)}px)`,
             transform: `scale(${String(scale)})`,
             transformOrigin: 'bottom left',
             pointerEvents: 'auto',
@@ -353,7 +349,7 @@ export function ArtifactNode({
     return record === null ? null : { ...record, draft: '' };
   }));
   const isNodeChat = inline?.anchor === 'node';
-  const nodeRect = useMemo(() => isNodeChat ? nodeAnchorRect({ width: width ?? 0, height: height ?? 0 }, LABEL_ABOVE, zoom) : undefined, [isNodeChat, width, height, zoom]);
+  const nodeRect = useMemo(() => isNodeChat ? nodeAnchorRect({ width: width ?? 0, height: height ?? 0 }, ARTIFACT_LABEL_ABOVE, zoom) : undefined, [isNodeChat, width, height, zoom]);
   const anchor = inline === null ? undefined : nodeRect ?? rects[inline.anchorId];
   const presence = useInlineChatPresence(inline, anchor);
   // Behind the diagnostics gate, inert without it: a read settles between two polls (ONL-2568).

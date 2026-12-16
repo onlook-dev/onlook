@@ -80,7 +80,7 @@ export function stripInheritedCredentials(env: NodeJS.ProcessEnv): NodeJS.Proces
 export class AppServerTransport {
   private readonly child: ChildProcessWithoutNullStreams;
   private readonly pending = new Map<string, Pending>();
-  private buffer = '';
+  private readonly lineParts: string[] = [];
   private exited = false;
   /** Sends guard on this, not `exited`: `close()` sets it while the child is still alive. */
   private dead = false;
@@ -112,10 +112,7 @@ export class AppServerTransport {
     })) as ChildProcessWithoutNullStreams;
 
     this.child.stdout.setEncoding('utf8');
-    this.child.stdout.on('data', (chunk: string) => {
-      this.buffer += chunk;
-      this.drain();
-    });
+    this.child.stdout.on('data', (chunk: string) => this.drain(chunk));
     this.child.stderr.setEncoding('utf8');
     this.child.stderr.on('data', (chunk: string) => this.handlers.onStderr?.(chunk));
     this.child.on('exit', (code, signal) => {
@@ -144,14 +141,23 @@ export class AppServerTransport {
     });
   }
 
-  private drain(): void {
-    let newline = this.buffer.indexOf('\n');
+  private drain(chunk: string): void {
+    let offset = 0;
+    let newline = chunk.indexOf('\n', offset);
     while (newline !== -1) {
-      const raw = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
+      const part = chunk.slice(offset, newline);
+      let line = part;
+      if (this.lineParts.length > 0) {
+        this.lineParts.push(part);
+        line = this.lineParts.join('');
+        this.lineParts.length = 0;
+      }
+      const raw = line.trim();
       if (raw.length > 0) this.handleLine(raw);
-      newline = this.buffer.indexOf('\n');
+      offset = newline + 1;
+      newline = chunk.indexOf('\n', offset);
     }
+    if (offset < chunk.length) this.lineParts.push(chunk.slice(offset));
   }
 
   private handleLine(raw: string): void {
