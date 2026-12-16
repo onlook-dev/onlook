@@ -13,7 +13,6 @@
   "frame.nav.forward": "前进",
   "frame.nav.reload": "重新载入",
   "frame.url.label": "画框地址",
-  "frame.url.editHint": "双击编辑地址",
   "frame.health.unreachable.tooltip": "{url} 没有响应。",
   "frame.recovery.ask": "让智能体修复",
   "frame.recovery.restart": "重新启动",

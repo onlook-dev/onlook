@@ -69,7 +69,6 @@ async function mount({ data = DATA, compact = false, prefersFrameName = compact,
 }
 
 const field = () => container?.querySelector<HTMLInputElement>('[data-testid="frame-url-input"]') ?? null;
-const label = (pill: HTMLElement) => pill.querySelector<HTMLElement>('[data-testid="frame-url-label"]')!;
 
 it('keeps Preview absent by default and shows it only when enabled', async () => {
   seedFlags();
@@ -83,8 +82,8 @@ it('keeps Preview absent by default and shows it only when enabled', async () =>
 
 it('lets the name wrap in a narrow Frame without changing its address field', async () => {
   const pill = await mount({ compact: true, data: { ...DATA, currentUrl: `${URL}pricing`, title: 'Pricing' } });
-  const name = label(pill);
-  expect(name.textContent).toBe('Pricing · Home');
+  const name = pill.querySelector('span[title="Pricing · Home"]');
+  expect(name?.textContent).toBe('Pricing · Home');
   expect(name?.parentElement?.style.lineHeight).toBe('16px');
   // Breaking anywhere split the name mid-word; `auto-phrase` is what keeps Japanese off a word's middle too (ONL-3650, ONL-3139).
   expect((name as HTMLElement).style.overflowWrap).not.toBe('anywhere');
@@ -101,19 +100,19 @@ it('shows the page on screen without losing the saved Frame name', async () => {
 
 it('spends the URL reserve on the name once a narrow Frame keeps its controls', async () => {
   const pill = await mount({ prefersFrameName: true, data: { ...DATA, title: 'Welcome' } });
-  const name = label(pill);
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
   expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-1)');
 });
 
 it('holds the reserve open while the toolbar still shows the whole label', async () => {
   const pill = await mount({ data: { ...DATA, title: 'Welcome' } });
-  const name = label(pill);
+  const name = pill.querySelector<HTMLElement>('span[title="Welcome · Home"]')!;
   expect(name.parentElement?.style.paddingLeft).toBe('var(--spacing-5)');
 });
 
 it.each(['compact', 'prefersFrameName', 'below'] as const)('prioritizes the saved home-page name with %s', async (placement) => {
   const pill = await mount({ [placement]: true, data: { ...DATA, title: 'Welcome' } });
-  expect(label(pill).textContent).toBe('Home');
+  expect(pill.querySelector('span[title="Welcome · Home"]')?.textContent).toBe('Home');
 });
 
 it('shows the current address when the destination has no useful title', async () => {

@@ -177,10 +177,6 @@
   .frame-chrome {
     cursor: grab;
   }
-
-  [role='tooltip']:has(.frame-address-hint) {
-    pointer-events: none;
-  }
 }
 
 @keyframes empty-enter { from { opacity: 0; transform: translateY(4px) } }

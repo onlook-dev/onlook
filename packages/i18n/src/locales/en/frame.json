@@ -13,7 +13,6 @@
   "frame.nav.forward": "Forward",
   "frame.nav.reload": "Reload",
   "frame.url.label": "Frame address",
-  "frame.url.editHint": "Double-click to edit the address",
   "frame.health.unreachable.tooltip": "Nothing answered at {url}.",
   "frame.recovery.ask": "Ask the agent to fix it",
   "frame.recovery.restart": "Restart",

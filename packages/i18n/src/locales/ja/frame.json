@@ -13,7 +13,6 @@
   "frame.nav.forward": "進む",
   "frame.nav.reload": "再読み込み",
   "frame.url.label": "フレームのアドレス",
-  "frame.url.editHint": "ダブルクリックしてアドレスを編集",
   "frame.health.unreachable.tooltip": "{url} から応答がありません。",
   "frame.recovery.ask": "エージェントに修正を依頼",
   "frame.recovery.restart": "再起動",
