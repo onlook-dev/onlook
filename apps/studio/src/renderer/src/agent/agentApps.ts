@@ -21,7 +21,7 @@ import { useSettingsStore } from '../settings/store.js';
 import { agentAccessAnswered, agentAppOf, loadAgentAccess, revokeAgentAccess, useAgentAccessStore, type AgentAccessState } from './agentAccess.js';
 
 /** `unchecked`: nothing has said yet whether the app is signed in, so its row carries its name alone. */
-export type AgentAppStatus = 'installed' | 'checking' | 'unchecked' | 'connected' | 'working' | 'signed-out' | 'signing-in' | 'sign-in-failed' | 'stale' | 'not-installed' | 'leftover' | 'no-server' | 'failed' | 'taken' | 'access-kept';
+export type AgentAppStatus = 'installed' | 'checking' | 'unchecked' | 'connected' | 'working' | 'signed-out' | 'signing-in' | 'sign-in-failed' | 'stale' | 'not-installed' | 'leftover' | 'no-server' | 'failed' | 'taken' | 'access-kept' | 'scope-conflict';
 export type AgentAppAction = 'connect' | 'remove' | 'reconnect' | 'retry' | 'replace' | 'sign-in' | 'sign-in-again' | 'get' | 'copy-prompt' | 'help';
 type AgentAppMarkTone = 'live' | 'done' | 'attention';
 
@@ -143,6 +143,7 @@ function viewOf(row: AgentAppRow, state: Pick<AgentAppsState, 'busy' | 'failures
   const signedIn = isSignedIn(row, state);
   const signIn = signInOf(row, state);
   if (!row.isInstalled) return (row.entry === 'current' || row.entry === 'stale') && row.canRemove !== false ? { ...base, status: 'leftover', action: 'remove' } : { ...base, status: 'not-installed', action: 'get' };
+  if (failure === 'scope-conflict') return { ...base, status: 'scope-conflict', tone: 'attention', action: row.entry === 'foreign' ? 'replace' : 'retry', ...(row.entry === 'current' || row.entry === 'stale' ? { secondary: 'remove' as const } : {}) };
   if (failure === 'foreign' || row.entry === 'foreign') return { ...base, status: 'taken', tone: 'attention', action: 'replace' };
   if (isAccountGranted(row, state) && state.isClaudeChatRevokeFailed === true) return { ...base, status: 'access-kept', tone: 'attention', action: 'remove' };
   if (isAccountGranted(row, state)) return { ...base, status: state.reached.includes(row.id) ? 'working' : 'connected', tone: state.arrived.includes(row.id) ? 'live' : 'done', action: 'remove' };
@@ -220,6 +221,7 @@ const SHOWN_AS: Record<AgentAppStatus, OutsideAgentAppShown> = {
   failed: 'needs_attention',
   taken: 'needs_attention',
   'access-kept': 'needs_attention',
+  'scope-conflict': 'needs_attention',
 };
 
 function agentAppShown(id: AgentAppId, state: AgentAppsState, isCloudOn: boolean): OutsideAgentAppShown {
@@ -349,7 +351,12 @@ async function listAgentApps(): Promise<boolean> {
     if (startedAt < lastRefresh) return false;
     lastRefresh = startedAt;
     useAgentAppsStore.setState((state) => {
-      const rows = snapshot.rows.map((row) => ((settledAt.get(row.id) ?? 0) > startedAt ? state.rows.find((item) => item.id === row.id) ?? row : row));
+      const rows = snapshot.rows.map((row) => {
+        const previous = state.rows.find((item) => item.id === row.id);
+        if ((settledAt.get(row.id) ?? 0) > startedAt) return previous ?? row;
+        const folder = previous?.scopeConflictFolder;
+        return folder !== undefined && previous?.entry === row.entry ? { ...row, scopeConflictFolder: folder } : row;
+      });
       const current = rows.filter((row) => row.entry === 'current').map((row) => row.id);
       const signIns = Object.fromEntries(Object.entries(state.signIns).filter(([id]) => current.includes(id as AgentAppId)));
       return { rows, connectionFile: snapshot.connectionFile, hostedUrl: snapshot.hostedUrl, localUrl: snapshot.localUrl, isPrimed: true, signIns, failures: failuresStillTrue(state.failures, state.rows, rows) };

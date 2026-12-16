@@ -29,6 +29,16 @@ const app = (over: Partial<AgentAppRow> = {}): AgentAppRow => ({ id: 'claude-cod
 const props = (row: AgentAppRow, state: Partial<typeof QUIET> & Partial<Pick<AgentAppsState, 'connecting'>> = {}) => agentAppRowProps(row, agentAppView(row, { ...QUIET, ...state }));
 
 describe('what a row says and offers', () => {
+  test('a scope conflict names the folder and offers a retry without claiming Claude Code is connected', () => {
+    const state = { failures: { 'claude-code': 'scope-conflict' as const }, signIns: { 'claude-code': 'signed-in' as const } };
+    const row = app({ entry: 'current', scopeConflictFolder: '~/sample-project' });
+    const warning = props(row, state);
+    expect(warning.status).toBe(t('onboarding.agentApps.status.scopeConflict', { folder: '~/sample-project' }));
+    expect(warning.action?.label).toBe(t('onboarding.action.retry'));
+    expect(warning.isLive).toBe(false);
+    expect(props({ ...row, entry: 'foreign' }, state).action?.label).toBe(t('onboarding.agentApps.replace'));
+  });
+
   test('a connected app carries the dot with one button; a row that needs the person carries no dot', () => {
     const connected = props(app({ entry: 'current' }), { signIns: { 'claude-code': 'signed-in' } });
     expect(connected.isLive).toBe(true);

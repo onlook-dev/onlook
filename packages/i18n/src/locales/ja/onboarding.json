@@ -208,6 +208,7 @@
   "onboarding.agentApps.status.signedOut.claude-code": "Claude Code で /mcp と入力し、onlook にサインイン",
   "onboarding.agentApps.help": "セットアップのヘルプ",
   "onboarding.agentApps.status.failed": "設定を読み込めませんでした",
+  "onboarding.agentApps.status.scopeConflict": "Claude Code で {folder} の古い Onlook の設定を削除してから、もう一度お試しください。",
   "onboarding.agentApps.status.accessKept": "アクセスを削除できませんでした",
   "onboarding.agentApps.status.taken": "別の「onlook」サーバーがあります",
   "onboarding.agentApps.status.leftover": "残っている設定から Onlook を削除",

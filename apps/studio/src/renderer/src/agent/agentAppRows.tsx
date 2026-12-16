@@ -53,7 +53,7 @@ export function agentAppName(id: AgentAppId): string {
   return t(NAME[id]);
 }
 
-const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'unchecked' | 'no-server' | 'signed-out' | 'signing-in' | 'sign-in-failed'>, StringKey> = {
+const STATUS: Record<Exclude<AgentAppStatus, 'installed' | 'unchecked' | 'no-server' | 'signed-out' | 'signing-in' | 'sign-in-failed' | 'scope-conflict'>, StringKey> = {
   checking: 'settings.readiness.checking',
   connected: 'onboarding.tile.connected',
   working: 'onboarding.agentApps.status.working',
@@ -185,10 +185,11 @@ function busyLine(id: AgentAppId, running: AgentAppAction): string | undefined {
 }
 
 /** With no server the list says so once, above it; a row keeps only what is its own, so an old entry still reads out of date beside its Remove (not "Updates its old Onlook address": Reconnect can't run). */
-function statusLine(row: Pick<AgentAppRow, 'id' | 'canSignIn'>, view: AgentAppView): string {
+function statusLine(row: Pick<AgentAppRow, 'id' | 'canSignIn' | 'scopeConflictFolder'>, view: AgentAppView): string {
   if (view.status === 'no-server') return view.action === 'remove' ? t('onboarding.tile.outdated') : '';
   if (view.isCopied === true) return t('onboarding.agentApps.status.copied', { app: agentAppName(row.id) });
   const { status } = view;
+  if (status === 'scope-conflict') return t('onboarding.agentApps.status.scopeConflict', { folder: row.scopeConflictFolder ?? '' });
   if (status === 'unchecked') return '';
   const line = status === 'installed' ? IDLE[row.id] : status === 'signed-out' || status === 'signing-in' || status === 'sign-in-failed' ? signInLine(row, status) : STATUS[status];
   return t(line, { app: agentAppName(row.id) });
@@ -209,7 +210,7 @@ function connectHover(id: AgentAppId, plan: AgentAppConnectPlan): AgentAppAction
   };
 }
 
-export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn' | 'connects'>, view: AgentAppView, pressed?: 'secondary'): AgentAppRowProps {
+export function agentAppRowProps(row: Pick<AgentAppRow, 'id' | 'canSignIn' | 'connects' | 'scopeConflictFolder'>, view: AgentAppView, pressed?: 'secondary'): AgentAppRowProps {
   const { action, secondary } = view;
   const hover = action === 'connect' && row.connects?.command !== undefined ? connectHover(row.id, row.connects) : undefined;
   const isConnected = view.status === 'connected' || view.status === 'working';

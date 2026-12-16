@@ -155,6 +155,42 @@ function fake(options: { hostedUrl?: string | undefined; localUrl?: string | und
 }
 
 describe('Claude Code', () => {
+  test.each(['project', 'local'])('an older %s entry stops Connect before it changes settings or starts sign-in', async (scope) => {
+    const app = fake();
+    const project = join(app.host.places.home, 'sample-project');
+    const older = { mcpServers: { onlook: { type: 'http', url: LOCAL_URL } } };
+    const config = scope === 'local' ? { projects: { [project]: older } } : { projects: { [project]: {} } };
+    const shared = join(project, '.mcp.json');
+    mkdirSync(project);
+    write(app.paths.claudeJson, config);
+    if (scope === 'project') write(shared, older);
+
+    expect(await connectAgentApp(app.host, { id: 'claude-code' })).toMatchObject({ ok: false, failure: 'scope-conflict', row: { scopeConflictFolder: '~/sample-project' } });
+    expect(json(app.paths.claudeJson)).toEqual(config);
+    if (scope === 'project') expect(json(shared)).toEqual(older);
+    expect(existsSync(app.paths.claudeSettings)).toBe(false);
+    expect([...app.calls, ...app.signIns]).toEqual([]);
+
+    if (scope === 'project') rmSync(shared);
+    else write(app.paths.claudeJson, { projects: { [project]: {} } });
+    expect(await connectAgentApp(app.host, { id: 'claude-code' })).toMatchObject({ ok: true, row: { entry: 'current' } });
+  });
+
+  test('a current local entry takes precedence over an older project entry', async () => {
+    const app = fake();
+    const project = join(app.host.places.home, 'sample-project');
+    write(app.paths.claudeJson, { projects: { [project]: { mcpServers: { onlook: { type: 'http', url: LOCAL } } } } });
+    write(join(project, '.mcp.json'), { mcpServers: { onlook: { type: 'http', url: LOCAL_URL } } });
+    expect(await connectAgentApp(app.host, { id: 'claude-code' })).toMatchObject({ ok: true });
+  });
+
+  test('an older local entry for a deleted project does not stop Connect', async () => {
+    const app = fake();
+    const project = join(app.host.places.home, 'deleted-project');
+    write(app.paths.claudeJson, { projects: { [project]: { mcpServers: { onlook: { type: 'http', url: LOCAL_URL } } } } });
+    expect(await connectAgentApp(app.host, { id: 'claude-code' })).toMatchObject({ ok: true });
+  });
+
   test('connect adds the local server’s plain address through the CLI and its allow rule, keeping the person’s other rules, then starts a sign-in Onlook answers', async () => {
     const app = fake();
     write(app.paths.claudeSettings, { permissions: { allow: ['Bash(ls:*)'] }, theme: 'dark' });
