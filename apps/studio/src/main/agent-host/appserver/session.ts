@@ -4,6 +4,7 @@ import { codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServe
 import { ConnectorSignIn } from '../connector-sign-in.js';
 import { recordConnectorActivity } from '../connector-telemetry.js';
 import { CodexConnectorSignIn } from './connector-sign-in.js';
+import { onlookEntryOverride, readCodexConfig } from './onlook-entry.js';
 import { flagOn } from '../../flags/index.js';
 
 import type {
@@ -1141,7 +1142,12 @@ export class AppServerSession implements AgentBackend {
       },
     };
     // No `codexHome`: a scratch one strips the user's auth, config.toml, MCP servers and skills.
-    const spawn = async (): Promise<SpawnOptions> => ({ bin: resolved.bin, cwd: this.cwd, config, env: await userEnv() });
+    // Inside WSL codex reads its own Linux config, which this side cannot see (ONL-3701).
+    const spawn = async (): Promise<SpawnOptions> => {
+      const env = await userEnv();
+      const onlookEntry = onlookEntryOverride(wsl === undefined ? readCodexConfig(env) : undefined, wsl !== undefined);
+      return { bin: resolved.bin, cwd: this.cwd, config: { ...config, ...onlookEntry }, env };
+    };
     this.transport =
       this.opts.connect === undefined
         ? new AppServerTransport(await spawn(), handlers)

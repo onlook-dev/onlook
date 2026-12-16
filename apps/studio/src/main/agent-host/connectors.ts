@@ -51,7 +51,7 @@ export function claudeConnectors(servers: readonly ClaudeServer[]): AgentConnect
   });
 }
 
-const CODEX_INTERNAL_SERVERS = new Set(['studio', 'codex_app', 'codex_apps', 'cua_repl', 'node_repl']);
+const CODEX_INTERNAL_SERVERS = new Set(['studio', 'onlook', 'codex_app', 'codex_apps', 'cua_repl', 'node_repl']);
 
 export function codexInternalServer(name: string, pluginId?: string | null): boolean {
   return CODEX_INTERNAL_SERVERS.has(name) || pluginId === 'openai-bundled' || pluginId?.startsWith('openai-bundled/') === true || pluginId?.endsWith('@openai-bundled') === true;
