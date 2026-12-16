@@ -11,13 +11,15 @@ import { scrubStudioSession } from '../claude/env.js';
 import { envWithout, signalGroup } from '../env/child.js';
 import { devSwitches } from '../env/dev-switches.js';
 import { pathExecutable } from '../env/executable.js';
+import { hostPlatform, isMac, isWindows } from '../env/platform.js';
 import { userEnv, type Env } from '../env/shell-env.js';
 import { windowsLaunch } from '../env/windows.js';
+import { withCurrentWindowsPath } from '../env/windows-path.js';
 import { handle } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
-import { agentAppRow, checkAgentApp, connectAgentApp, noteClaudeConnectorHeard, removeAgentApp, signInAgentApp, type AgentAppHost, type AgentAppPlaces, type LocalAppId, type LocalSignIns } from './agent-apps.js';
+import { agentAppRow, checkAgentApp, connectAgentApp, noteClaudeConnectorHeard, removeAgentApp, signInAgentApp, windowsAppData, type AgentAppHost, type AgentAppPlaces, type LocalAppId, type LocalSignIns } from './agent-apps.js';
 import { provideOnlookAddresses } from './own-addresses.js';
 import { appOfClient, CLAUDE_CODE_CLIENT, CODEX_CLIENT, type LocalAuth } from './local-auth.js';
 import { SETUP_CLIENT_APP, type ClientKind } from './clients.js';
@@ -33,15 +35,21 @@ function scratchHome(): string | undefined {
   return home === undefined || home === '' ? undefined : home;
 }
 
-export function placesFor(env: Env): AgentAppPlaces {
+const isSet = (value: string | undefined): value is string => value !== undefined && value !== '';
+
+export function placesFor(env: Env, platform: NodeJS.Platform = hostPlatform()): AgentAppPlaces {
   const scratch = scratchHome();
   if (scratch !== undefined) return { home: scratch };
   const claude = claudeConfigLocation(env);
   const codexHome = env['CODEX_HOME'];
+  const appData = isWindows(platform) ? env['APPDATA'] : undefined;
+  const localAppData = isWindows(platform) ? env['LOCALAPPDATA'] : undefined;
   return {
     home: homedir(),
     ...(claude.place === 'override' ? { claudeConfigDir: claude.dir } : {}),
-    ...(codexHome !== undefined && codexHome !== '' && !codexHome.startsWith(stateRoot()) ? { codexHome } : {}),
+    ...(isSet(codexHome) && !codexHome.startsWith(stateRoot()) ? { codexHome } : {}),
+    ...(isSet(appData) ? { appData } : {}),
+    ...(isSet(localAppData) ? { localAppData } : {}),
   };
 }
 
@@ -87,6 +95,32 @@ export function desktopClaude(home: string): string | undefined {
     if (copy !== undefined) return join(root, version, copy, DESKTOP_CLAUDE_BIN);
   }
   return undefined;
+}
+
+/** Windows keeps no version copy folder or app bundle: `claude-code\<version>\claude.exe`, with `.verified` beside it once complete. */
+function windowsDesktopClaude(places: AgentAppPlaces): string | undefined {
+  const root = join(windowsAppData(places).roaming, 'Claude', 'claude-code');
+  const versions = folderNames(root).filter((name) => /^\d+(?:\.\d+)+$/.test(name)).sort(newerFirst);
+  const version = versions.find((name) => existsSync(join(root, name, '.verified')) && existsSync(join(root, name, 'claude.exe')));
+  return version === undefined ? undefined : join(root, version, 'claude.exe');
+}
+
+/** Where each vendor's own Windows installer puts its CLI: Codex's links `Programs\OpenAI\Codex\bin` to its copy under the Codex home, and Antigravity's may leave `agy\bin` off the Path. */
+function windowsInstalls(bin: 'codex' | 'agy', places: AgentAppPlaces): string[] {
+  const { local } = windowsAppData(places);
+  if (bin === 'agy') return [join(local, 'agy', 'bin', 'agy.exe')];
+  return [
+    join(local, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'),
+    join(places.codexHome ?? join(places.home, '.codex'), 'packages', 'standalone', 'current', 'bin', 'codex.exe'),
+  ];
+}
+
+/** Off the PATH: the copy a desktop app keeps, or where the vendor's installer puts it. macOS looks in Claude Desktop and the ChatGPT app; Windows' ChatGPT app carries no Codex. */
+export function installedOffPath(bin: 'claude' | 'codex' | 'agy', places: AgentAppPlaces, folders: readonly string[], platform: NodeJS.Platform = hostPlatform()): string | undefined {
+  if (isWindows(platform)) return bin === 'claude' ? windowsDesktopClaude(places) : windowsInstalls(bin, places).find((path) => existsSync(path));
+  if (bin === 'agy') return undefined;
+  if (bin === 'claude') return isMac(platform) ? desktopClaude(places.home) : undefined;
+  return folders.map((folder) => join(folder, CHATGPT_CODEX)).find((path) => existsSync(path));
 }
 
 export function appFolders(home: string): string[] {
@@ -386,16 +420,13 @@ export function answerPrinted(id: AgentAppId, server: Pick<LocalServer, 'url'> &
 }
 
 async function agentAppHost(): Promise<AgentAppHost> {
-  const env = await userEnv();
+  const env = isWindows() ? await withCurrentWindowsPath(await userEnv()) : await userEnv();
   const places = placesFor(env);
   const folders = appFolders(places.home);
   const isScratch = scratchHome() !== undefined;
   const find = (bin: 'claude' | 'codex' | 'agy'): string | undefined => {
     if (bin === 'claude' && isScratch) return scratchClaude();
-    const onPath = pathExecutable(bin, env);
-    if (onPath !== undefined || bin === 'agy') return onPath;
-    if (bin === 'claude') return process.platform === 'darwin' ? desktopClaude(places.home) : undefined;
-    return folders.map((folder) => join(folder, CHATGPT_CODEX)).find((path) => existsSync(path));
+    return pathExecutable(bin, env) ?? installedOffPath(bin, places, folders);
   };
   const run = (bin: 'claude' | 'codex', args: readonly string[]): Promise<{ code: number; out: string }> => {
     const path = find(bin);

@@ -22,6 +22,7 @@ const FIXTURE_USERS: Record<string, readonly string[]> = {
   'apps/studio/src/main/code/scope.test.ts': ['someone'],
   'apps/studio/src/main/codex/model.test.ts': ['o'],
   'apps/studio/src/main/env/shell-env.test.ts': ['someone'],
+  'apps/studio/src/main/env/windows-path.test.ts': ['Zoë'],
   'apps/studio/src/main/errors/crash-marker.test.ts': ['wren'],
   'apps/studio/src/main/errors/index.test.ts': ['wren'],
   'apps/studio/src/main/log/index.test.ts': ['wren'],
