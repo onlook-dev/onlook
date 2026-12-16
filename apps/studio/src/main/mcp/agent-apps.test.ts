@@ -678,6 +678,12 @@ describe('rows', () => {
     const paths = agentAppPaths({ home: '/h', claudeConfigDir: '/c', codexHome: '/x' });
     expect([paths.claudeJson, paths.claudeSettings, paths.codexConfig]).toEqual(['/c/.claude.json', '/c/settings.json', '/x/config.toml']);
   });
+
+  test('Claude Desktop’s settings are in its own folder on each system', () => {
+    expect(agentAppPaths({ home: '/h' }, 'darwin').desktopConfig).toBe('/h/Library/Application Support/Claude/claude_desktop_config.json');
+    expect(agentAppPaths({ home: '/h', appData: '/roaming' }, 'win32').desktopConfig).toBe(join('/roaming', 'Claude', 'claude_desktop_config.json'));
+    expect(agentAppPaths({ home: '/h' }, 'win32').desktopConfig).toBe(join('/h', 'AppData', 'Roaming', 'Claude', 'claude_desktop_config.json'));
+  });
 });
 
 describe('whose entry it is', () => {

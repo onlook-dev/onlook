@@ -1219,6 +1219,7 @@ export class AgentHost {
       case 'connectors.open': {
         if (!flagOn('connectors') || session === undefined || (command.source !== 'plug' && command.source !== 'add-menu' && command.source !== 'notice')) return { accepted: false };
         capture('connector_menu_opened', connectorMenuProperties(harness, command.source, this.connectorInventories.get(session)));
+        session.refreshConnectors?.();
         return { accepted: true };
       }
       case 'connectors.act':

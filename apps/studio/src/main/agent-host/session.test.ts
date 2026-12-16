@@ -29,15 +29,16 @@ import { AgentHost } from './index.js';
 import { SessionMap } from './session-map.js';
 import { readStateFile } from '../state/file.js';
 import { claudeAccountKey } from './claude-quota.js';
+import { CLAUDE_STARTING_RECHECK } from './connectors.js';
 
 const CLOSE_TICK_ALLOWANCE_MS = 50;
 
-function interceptConnectorPolls() {
+function interceptConnectorTimers(captured: number) {
   const scheduled: (() => void)[] = [];
   const nativeTimeout = globalThis.setTimeout;
   const schedule = jest.spyOn(globalThis, 'setTimeout').mockImplementation(((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
     const timer = nativeTimeout(callback, delay, ...args);
-    if (delay === 5000) {
+    if (delay === captured) {
       const unref = timer.unref.bind(timer);
       let captured = false;
       timer.unref = () => {
@@ -57,7 +58,7 @@ function interceptConnectorPolls() {
         await new Promise<void>((resolve) => nativeTimeout(resolve, 0));
       }
       const poll = scheduled.shift();
-      if (poll === undefined) throw new Error('Connector inventory did not schedule its next poll');
+      if (poll === undefined) throw new Error('Connector inventory did not schedule its next read');
       return poll;
     },
     restore(): void { schedule.mockRestore(); },
@@ -429,37 +430,48 @@ it('inherits user MCP configuration while excluding project Claude execution set
   sdk.end();
 });
 
-it('retires Claude connector monitors across query failures, retries and close', async () => {
-  const polls = interceptConnectorPolls();
-  const retired: (() => void)[] = [];
+it('reads Claude connectors when the query opens and again only when asked', async () => {
+  const settle = async (): Promise<void> => { for (let i = 0; i < 20; i += 1) await new Promise<void>((resolve) => setImmediate(resolve)); };
+  jest.useFakeTimers();
+  const { session, sdk } = makeSession({ connectors: [{ name: 'search', source: 'user', status: 'connected' }] });
+  try {
+    session.open();
+    await settle();
+    expect(sdk.connectorReads).toBe(1);
+    jest.advanceTimersByTime(10 * 60_000);
+    await settle();
+    expect(sdk.connectorReads).toBe(1);
+    session.refreshConnectors();
+    await settle();
+    expect(sdk.connectorReads).toBe(2);
+  } finally {
+    jest.useRealTimers();
+    await session.close();
+    sdk.end();
+  }
+});
+
+it('rechecks a starting Claude connector, and a recheck that fires after close reads nothing', async () => {
+  const timers = interceptConnectorTimers(CLAUDE_STARTING_RECHECK.everyMs);
   let made: ReturnType<typeof makeSession> | undefined;
   try {
-    made = makeSession();
+    made = makeSession({ connectors: [{ name: 'search', source: 'user', status: 'pending' }] });
     const { session, sdk, emitted } = made;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      session.open();
-      await drain();
-      retired.push(await polls.next());
-      expect(sdk.connectorReads).toBe(attempt + 1);
-      sdk.fail('Claude Code process exited with code 1');
-      await drain();
-      expect(foldSessionState(emitted).connectors).toEqual({ servers: [], unavailable: true });
-      for (const callback of retired) callback();
-      await drain();
-      expect(sdk.connectorReads).toBe(attempt + 1);
-      sdk.recover();
-    }
     session.open();
     await drain();
-    retired.push(await polls.next());
+    expect(foldSessionState(emitted).connectors?.servers[0]?.state).toBe('starting');
+    (await timers.next())();
+    await drain();
+    expect(sdk.connectorReads).toBe(2);
+    const late = await timers.next();
     await session.close();
     const publications = emitted.length;
-    for (const callback of retired) callback();
+    late();
     await drain();
-    expect(sdk.connectorReads).toBe(3);
+    expect(sdk.connectorReads).toBe(2);
     expect(emitted).toHaveLength(publications);
   } finally {
-    polls.restore();
+    timers.restore();
     if (made !== undefined) {
       try {
         await made.session.close();

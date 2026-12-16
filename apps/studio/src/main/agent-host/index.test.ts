@@ -223,6 +223,8 @@ test('connector commands respect the flag, provider allowlist and asking project
   first.session.addConnector = (provider) => { calls.push(`first:${provider}`); return true; };
   second.session.addConnector = (provider) => { calls.push(`second:${provider}`); return true; };
   second.session.actOnConnector = (id) => { calls.push(`second-row:${id}`); return true; };
+  first.session.refreshConnectors = () => { calls.push('first:refresh'); };
+  second.session.refreshConnectors = () => { calls.push('second:refresh'); };
   map.set(first.session); map.set(second.session);
   const host = new AgentHost(false, map);
   try {
@@ -238,7 +240,7 @@ test('connector commands respect the flag, provider allowlist and asking project
     expect(await host.command({ type: 'connectors.act', id: 'private' }, second.session.cwd)).toEqual({ accepted: true });
     expect(await host.command({ type: 'connectors.act', id: 'private' }, undefined)).toEqual({ accepted: false });
     expect(await host.command({ type: 'connectors.open', source: 'notice' }, second.session.cwd)).toEqual({ accepted: true });
-    expect(calls).toEqual(['second:mobbin', 'second-row:private']);
+    expect(calls).toEqual(['second:mobbin', 'second-row:private', 'second:refresh']);
   } finally { if (saved === undefined) delete process.env['STUDIO_FLAGS']; else process.env['STUDIO_FLAGS'] = saved; }
 });
 

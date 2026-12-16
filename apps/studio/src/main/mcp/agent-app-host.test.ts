@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
+import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, installedOffPath, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
 import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval } from './local-auth.js';
 
 describe('a sign-in that waits on the browser', () => {
@@ -304,5 +304,79 @@ describe('Claude Code inside Claude Desktop', () => {
     install(home, '2.1.11', 'c3', { verified: false });
     install(home, '2.1.12', 'd4', { verified: true, bin: false });
     expect(desktopClaude(home)).toBe(newest);
+  });
+});
+
+describe('agent apps installed outside the PATH on Windows', () => {
+  const homes: string[] = [];
+  afterEach(() => {
+    for (const home of homes.splice(0)) rmSync(home, { recursive: true, force: true });
+  });
+
+  function windowsHome() {
+    const home = mkdtempSync(join(tmpdir(), 'windows-agent-apps-'));
+    homes.push(home);
+    return { home, appData: join(home, 'Roaming'), localAppData: join(home, 'Local') };
+  }
+
+  function file(path: string): string {
+    mkdirSync(join(path, '..'), { recursive: true });
+    writeFileSync(path, '');
+    return path;
+  }
+
+  test('Claude Code is the newest copy Claude Desktop finished installing, kept straight in its version folder', () => {
+    const places = windowsHome();
+    const root = join(places.appData, 'Claude', 'claude-code');
+    expect(installedOffPath('claude', places, [], 'win32')).toBeUndefined();
+    file(join(root, '2.1.5', 'claude.exe'));
+    file(join(root, '2.1.5', '.verified'));
+    file(join(root, '2.1.10', 'claude.exe'));
+    file(join(root, '2.1.10', '.verified'));
+    file(join(root, '2.1.11', 'claude.exe'));
+    expect(installedOffPath('claude', places, [], 'win32')).toBe(join(root, '2.1.10', 'claude.exe'));
+  });
+
+  test('Codex is found where its own installer links it, or in its copy under the Codex home', () => {
+    const places = windowsHome();
+    expect(installedOffPath('codex', places, [], 'win32')).toBeUndefined();
+    const standalone = file(join(places.home, '.codex', 'packages', 'standalone', 'current', 'bin', 'codex.exe'));
+    expect(installedOffPath('codex', places, [], 'win32')).toBe(standalone);
+    const linked = file(join(places.localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
+    expect(installedOffPath('codex', places, [], 'win32')).toBe(linked);
+  });
+
+  test('Antigravity’s CLI is found in the folder its installer may leave off the Path', () => {
+    const places = windowsHome();
+    expect(installedOffPath('agy', places, [], 'win32')).toBeUndefined();
+    const agy = file(join(places.localAppData, 'agy', 'bin', 'agy.exe'));
+    expect(installedOffPath('agy', places, [], 'win32')).toBe(agy);
+    expect(installedOffPath('agy', places, [], 'darwin')).toBeUndefined();
+  });
+
+  test('macOS keeps looking only in Claude Desktop and the ChatGPT app, never in the Windows folders', () => {
+    const places = windowsHome();
+    file(join(places.appData, 'Claude', 'claude-code', '2.1.5', 'claude.exe'));
+    file(join(places.appData, 'Claude', 'claude-code', '2.1.5', '.verified'));
+    file(join(places.localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
+    expect(installedOffPath('claude', places, [], 'darwin')).toBeUndefined();
+    expect(installedOffPath('codex', places, [], 'darwin')).toBeUndefined();
+    const apps = join(places.home, 'Applications');
+    const chatgpt = file(join(apps, 'ChatGPT.app', 'Contents', 'Resources', 'codex-cli', 'bin', 'codex'));
+    expect(installedOffPath('codex', places, [apps], 'darwin')).toBe(chatgpt);
+    expect(installedOffPath('codex', places, [apps], 'win32')).toBe(join(places.localAppData, 'Programs', 'OpenAI', 'Codex', 'bin', 'codex.exe'));
+  });
+
+  test('Windows’ own app-data folders are read from the environment there, and nowhere else', () => {
+    const before = process.env['STUDIO_AGENT_APPS_HOME'];
+    delete process.env['STUDIO_AGENT_APPS_HOME'];
+    try {
+      const env = { APPDATA: 'D:\\Roaming', LOCALAPPDATA: 'D:\\Local', PATH: '' };
+      expect(placesFor(env, 'win32')).toMatchObject({ appData: 'D:\\Roaming', localAppData: 'D:\\Local' });
+      const mac = placesFor(env, 'darwin');
+      expect('appData' in mac || 'localAppData' in mac).toBe(false);
+    } finally {
+      if (before !== undefined) process.env['STUDIO_AGENT_APPS_HOME'] = before;
+    }
   });
 });
