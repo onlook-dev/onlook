@@ -20,6 +20,7 @@ import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import { broadcastToRenderers } from '../tabs/broadcast.js';
 import { agentAppRow, checkAgentApp, connectAgentApp, noteClaudeConnectorHeard, removeAgentApp, signInAgentApp, windowsAppData, type AgentAppHost, type AgentAppPlaces, type LocalAppId, type LocalSignIns } from './agent-apps.js';
+import { provideOnlookAddresses } from './own-addresses.js';
 import { appOfClient, CLAUDE_CODE_CLIENT, CODEX_CLIENT, type LocalAuth } from './local-auth.js';
 import { SETUP_CLIENT_APP, type ClientKind } from './clients.js';
 import type { AgentRelay } from '../cloud/client.js';
@@ -511,6 +512,7 @@ export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'ca
 
 export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUrl'> | undefined): void {
   relayOf = relay;
+  provideOnlookAddresses(() => [localServer?.url, relayOf()?.serverUrl()]);
   app.on('will-quit', () => {
     for (const id of AGENT_APP_IDS) stopSignIn(id);
   });
