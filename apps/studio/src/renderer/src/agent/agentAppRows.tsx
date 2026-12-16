@@ -264,6 +264,17 @@ export function useServerMissing(): boolean {
   return useAgentAppsStore((state) => isServerMissing(state.rows, state));
 }
 
+export function useLocalServerFailureNotice(): string | undefined {
+  const failure = useAgentAppsStore((state) => state.localServerFailure);
+  if (failure === undefined) return undefined;
+  const { port, reason } = failure;
+  switch (reason) {
+    case 'port-in-use': return t('onboarding.agentApps.portInUse', { port });
+    case 'port-blocked': return t('onboarding.agentApps.portBlocked', { port });
+    case 'other': return t('onboarding.agentApps.serverStartFailed', { port });
+  }
+}
+
 export function useAgentAppRows(place: AgentAppPlace): AgentAppRowProps[] {
   const rows = useAgentAppsStore((state) => state.rows);
   const busy = useAgentAppsStore((state) => state.busy);

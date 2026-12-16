@@ -5,7 +5,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { app, shell } from 'electron';
 import { spawn as spawnPty, type IPty } from 'node-pty';
-import { AGENT_APP_IDS, IPC_EMIT, IPC_INVOKE, isAgentAppId, type AgentAppId, type AgentAppSignInEndCause, type AgentSignIn } from '@studio/events';
+import { AGENT_APP_IDS, IPC_EMIT, IPC_INVOKE, isAgentAppId, type AgentAppId, type AgentAppSignInEndCause, type AgentSignIn, type LocalAgentServerFailure } from '@studio/events';
 import { claudeConfigLocation } from '../claude/config-dir.js';
 import { scrubStudioSession } from '../claude/env.js';
 import { envWithout, signalGroup } from '../env/child.js';
@@ -337,10 +337,17 @@ interface LocalServer {
   auth: LocalAuth;
 }
 
-let localServer: LocalServer | undefined;
+type LocalStartup = { phase: 'disabled' } | { phase: 'listening'; server: LocalServer } | { phase: 'failed'; failure: LocalAgentServerFailure };
 
-export function offerLocalServer(server: LocalServer): void {
-  localServer = server;
+let localStartup: Promise<LocalStartup> = Promise.resolve({ phase: 'disabled' });
+
+export function offerLocalStartup(startup: Promise<LocalStartup>): void {
+  localStartup = startup;
+}
+
+async function localServerAuth(): Promise<LocalAuth | undefined> {
+  const startup = await localStartup;
+  return startup.phase === 'listening' ? startup.server.auth : undefined;
 }
 
 const LOCAL_CLIENTS: Record<LocalAppId, string> = { 'claude-code': CLAUDE_CODE_CLIENT, codex: CODEX_CLIENT };
@@ -385,8 +392,10 @@ export function answerPrinted(id: AgentAppId, server: Pick<LocalServer, 'url'> &
   };
 }
 
-async function agentAppHost(): Promise<AgentAppHost> {
+async function agentAppHost(): Promise<AgentAppHost & { localServerFailure?: LocalAgentServerFailure }> {
   const env = await userEnv();
+  const startup = await localStartup;
+  const localServer = startup.phase === 'listening' ? startup.server : undefined;
   const places = placesFor(env);
   const folders = appFolders(places.home);
   const isScratch = scratchHome() !== undefined;
@@ -411,6 +420,7 @@ async function agentAppHost(): Promise<AgentAppHost> {
     places,
     hostedUrl: relayOf()?.serverUrl(),
     localUrl: localServer?.url,
+    ...(startup.phase === 'failed' ? { localServerFailure: startup.failure } : {}),
     signIns: localSignInsOf(localServer?.auth),
     hasTerminal: process.platform === 'darwin' && devSwitches.noPty !== '1',
     find,
@@ -493,12 +503,13 @@ export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUr
         connectionFile: join(stateRoot(), 'mcp.json'),
         ...(host.hostedUrl === undefined ? {} : { hostedUrl: host.hostedUrl }),
         ...(host.localUrl === undefined ? {} : { localUrl: host.localUrl }),
+        ...(host.localServerFailure === undefined ? {} : { localServerFailure: host.localServerFailure }),
       };
     });
-    handle(IPC_INVOKE.agentSignInsList, () => agentSignIns(localServer?.auth));
-    handle(IPC_INVOKE.agentSignInsRevoke, (_event, clientId) => {
+    handle(IPC_INVOKE.agentSignInsList, async () => agentSignIns(await localServerAuth()));
+    handle(IPC_INVOKE.agentSignInsRevoke, async (_event, clientId) => {
       if (typeof clientId !== 'string') throw new Error('unknown sign-in');
-      const isRevoked = localServer?.auth.revoke(clientId) ?? false;
+      const isRevoked = (await localServerAuth())?.revoke(clientId) ?? false;
       logger.info('agent app access removed', { app: appOfClient(clientId) ?? 'other', ok: isRevoked });
       return isRevoked;
     });

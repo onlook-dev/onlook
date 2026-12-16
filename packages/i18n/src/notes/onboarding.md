@@ -43,3 +43,6 @@
 - From `onboarding.agentApps.signInPage.waiting.title`: A small page Onlook shows in the person's web browser while its alert waits for an answer. Each `signInPage.*` pair is a title and one or two sentences under it; `{app}` is the app's name. "there" in `waiting.text` is Onlook.
 - From `onboarding.agentApps.signInPage.busy.title`: The browser page when Onlook is already waiting on several other apps' alerts and asks this one to start again later.
 - From `onboarding.agentApps.signInPage.asking.title`: The browser page when the same app started a second sign-in while Onlook's alert about it is still open; Onlook refused this one, so the person answers the open alert and, if needed, starts again from the app. `{app}` is the app's name.
+# Local agent connection failures
+
+- `onboarding.agentApps.portInUse`, `portBlocked` and `serverStartFailed` appear in both setup and Settings. `{port}` is the local port number. Only the first means the port is in use; the second means the system denied access to it.
