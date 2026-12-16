@@ -13,7 +13,6 @@ import { devSwitches } from '../env/dev-switches.js';
 import { pathExecutable } from '../env/executable.js';
 import { userEnv, type Env } from '../env/shell-env.js';
 import { windowsLaunch } from '../env/windows.js';
-import { flagOn, whenFlagOn } from '../flags/index.js';
 import { handle } from '../ipc/bridge.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
@@ -365,7 +364,7 @@ export function agentSignIns(auth: Pick<LocalAuth, 'approvals'> | undefined): Ag
 }
 
 export function noteLocalSignIns(): void {
-  if (flagOn('outside-agent-setup')) broadcastToRenderers(IPC_EMIT.agentSignInsChanged, undefined as void);
+  broadcastToRenderers(IPC_EMIT.agentSignInsChanged, undefined as void);
 }
 
 /** A sign-in the CLI prints is answered once, through the server that printed it: at the CLI's callback, or typed at its prompt when the callback doesn't answer. */
@@ -466,7 +465,6 @@ const called = new Set<AgentAppId | null>();
 let isConnectorHeard = false;
 
 export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'called', via: 'cloud' | 'local'): void {
-  if (!flagOn('outside-agent-setup')) return;
   const id = appForClient(kind) ?? null;
   if (what === 'called') {
     if (id === 'claude-desktop' && via === 'cloud' && !isConnectorHeard) {
@@ -481,50 +479,48 @@ export function reportAgentAppActivity(kind: ClientKind, what: 'connected' | 'ca
 }
 
 export function registerAgentAppHandlers(relay: () => Pick<AgentRelay, 'serverUrl'> | undefined): void {
-  whenFlagOn('outside-agent-setup', () => {
-    relayOf = relay;
-    app.on('will-quit', () => {
-      for (const id of AGENT_APP_IDS) stopSignIn(id);
-    });
-    handle(IPC_INVOKE.agentAppsList, async () => {
-      const host = await agentAppHost();
-      return {
-        rows: AGENT_APP_IDS.map((id) => agentAppRow(host, id)),
-        connectionFile: join(stateRoot(), 'mcp.json'),
-        ...(host.hostedUrl === undefined ? {} : { hostedUrl: host.hostedUrl }),
-        ...(host.localUrl === undefined ? {} : { localUrl: host.localUrl }),
-      };
-    });
-    handle(IPC_INVOKE.agentSignInsList, () => agentSignIns(localServer?.auth));
-    handle(IPC_INVOKE.agentSignInsRevoke, (_event, clientId) => {
-      if (typeof clientId !== 'string') throw new Error('unknown sign-in');
-      const isRevoked = localServer?.auth.revoke(clientId) ?? false;
-      logger.info('agent app access removed', { app: appOfClient(clientId) ?? 'other', ok: isRevoked });
-      return isRevoked;
-    });
-    handle(IPC_INVOKE.agentAppsConnect, async (_event, request) => {
-      if (!isAgentAppId(request.id)) throw new Error('unknown agent app');
-      const result = await connectAgentApp(await agentAppHost(), { id: request.id, ...(request.replace === true ? { replace: true } : {}) });
-      logger.info('agent app connect', { app: request.id, ok: result.ok, ...(result.ok ? {} : { failure: result.failure }) });
-      return result;
-    });
-    handle(IPC_INVOKE.agentAppsSignIn, async (_event, id) => {
-      if (!isAgentAppId(id)) throw new Error('unknown agent app');
-      const result = await signInAgentApp(await agentAppHost(), id);
-      logger.info('agent app sign-in', { app: id, ok: result.ok, ...(result.ok ? {} : { failure: result.failure }) });
-      return result;
-    });
-    handle(IPC_INVOKE.agentAppsCheck, async (_event, id) => {
-      if (!isAgentAppId(id)) throw new Error('unknown agent app');
-      return checkAgentApp(await agentAppHost(), id);
-    });
-    handle(IPC_INVOKE.agentAppsRemove, async (_event, request) => {
-      const { id } = request;
-      if (!isAgentAppId(id)) throw new Error('unknown agent app');
-      if (id === 'claude-desktop') isConnectorHeard = false;
-      const result = await removeAgentApp(await agentAppHost(), id, { wasRevoked: request.wasRevoked === true });
-      logger.info('agent app remove', { app: id, ok: result.ok, ...(result.ok ? {} : { failure: result.failure }) });
-      return result;
-    });
+  relayOf = relay;
+  app.on('will-quit', () => {
+    for (const id of AGENT_APP_IDS) stopSignIn(id);
+  });
+  handle(IPC_INVOKE.agentAppsList, async () => {
+    const host = await agentAppHost();
+    return {
+      rows: AGENT_APP_IDS.map((id) => agentAppRow(host, id)),
+      connectionFile: join(stateRoot(), 'mcp.json'),
+      ...(host.hostedUrl === undefined ? {} : { hostedUrl: host.hostedUrl }),
+      ...(host.localUrl === undefined ? {} : { localUrl: host.localUrl }),
+    };
+  });
+  handle(IPC_INVOKE.agentSignInsList, () => agentSignIns(localServer?.auth));
+  handle(IPC_INVOKE.agentSignInsRevoke, (_event, clientId) => {
+    if (typeof clientId !== 'string') throw new Error('unknown sign-in');
+    const isRevoked = localServer?.auth.revoke(clientId) ?? false;
+    logger.info('agent app access removed', { app: appOfClient(clientId) ?? 'other', ok: isRevoked });
+    return isRevoked;
+  });
+  handle(IPC_INVOKE.agentAppsConnect, async (_event, request) => {
+    if (!isAgentAppId(request.id)) throw new Error('unknown agent app');
+    const result = await connectAgentApp(await agentAppHost(), { id: request.id, ...(request.replace === true ? { replace: true } : {}) });
+    logger.info('agent app connect', { app: request.id, ok: result.ok, ...(result.ok ? {} : { failure: result.failure }) });
+    return result;
+  });
+  handle(IPC_INVOKE.agentAppsSignIn, async (_event, id) => {
+    if (!isAgentAppId(id)) throw new Error('unknown agent app');
+    const result = await signInAgentApp(await agentAppHost(), id);
+    logger.info('agent app sign-in', { app: id, ok: result.ok, ...(result.ok ? {} : { failure: result.failure }) });
+    return result;
+  });
+  handle(IPC_INVOKE.agentAppsCheck, async (_event, id) => {
+    if (!isAgentAppId(id)) throw new Error('unknown agent app');
+    return checkAgentApp(await agentAppHost(), id);
+  });
+  handle(IPC_INVOKE.agentAppsRemove, async (_event, request) => {
+    const { id } = request;
+    if (!isAgentAppId(id)) throw new Error('unknown agent app');
+    if (id === 'claude-desktop') isConnectorHeard = false;
+    const result = await removeAgentApp(await agentAppHost(), id, { wasRevoked: request.wasRevoked === true });
+    logger.info('agent app remove', { app: id, ok: result.ok, ...(result.ok ? {} : { failure: result.failure }) });
+    return result;
   });
 }

@@ -16,7 +16,7 @@ mock.module('../telemetry/index.js', () => ({ ...telemetry, capture: (event: str
 const sentAs = (event: string): Record<string, unknown>[] => sent.filter((item) => item.event === event).map((item) => item.properties);
 
 const root = mkdtempSync(join(tmpdir(), 'mcp-index-'));
-const given = { STUDIO_STATE_ROOT: root, STUDIO_MCP_PORT: '0', STUDIO_FLAGS: 'local-mcp-server,outside-agent-setup,-cloud-mcp' };
+const given = { STUDIO_STATE_ROOT: root, STUDIO_MCP_PORT: '0', STUDIO_FLAGS: 'local-mcp-server,-cloud-mcp' };
 const entering = Object.keys(given).map((key) => [key, process.env[key]] as const);
 
 afterAll(() => {

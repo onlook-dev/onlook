@@ -15,6 +15,7 @@ const noop = (): void => undefined;
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 const initialClaude = useAgentSetupStore.getState().claude;
+const signedOut = { onOnlookState: () => () => {}, onlookState: () => new Promise<never>(() => {}) };
 
 afterEach(async () => {
   await act(async () => { root?.unmount(); });
@@ -41,7 +42,7 @@ async function renderFirstProject(onCreateBlank = noop, onAgentAppReady = noop, 
 }
 
 test('a failed check stands between the agents screen and the first project only with machine-check on (ONL-3111)', async () => {
-  installBridge({ telemetryEvent: () => {}, machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause: 'developer_tools_missing' }], platform: 'mac', canChooseFolder: false }) });
+  installBridge({ ...signedOut, telemetryEvent: () => {}, machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause: 'developer_tools_missing' }], platform: 'mac', canChooseFolder: false }) });
   useMachineStore.setState({ snapshot: { checks: [{ id: 'git', status: 'failed', cause: 'developer_tools_missing' }], platform: 'mac', canChooseFolder: false } });
 
   const off = await renderFirstProject();
@@ -59,6 +60,7 @@ for (const cause of ['git_not_found', 'developer_tools_missing'] as const) {
     let drafts = 0;
     seedFlags({ 'machine-check': true });
     installBridge({
+      ...signedOut,
       telemetryEvent: () => {},
       machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause }], platform: 'mac', canChooseFolder: false }),
       workspacePlan: async () => { planned++; throw new Error('blocked import must not plan a codebase'); },
@@ -80,7 +82,7 @@ for (const cause of ['git_not_found', 'developer_tools_missing'] as const) {
 test('New Draft cannot bypass a non-Git machine failure', async () => {
   let drafts = 0;
   seedFlags({ 'machine-check': true });
-  installBridge({ telemetryEvent: () => {}, machineCheck: async () => ({ checks: [{ id: 'workspace', status: 'failed', cause: 'permission_denied' }], platform: 'mac', canChooseFolder: false }) });
+  installBridge({ ...signedOut, telemetryEvent: () => {}, machineCheck: async () => ({ checks: [{ id: 'workspace', status: 'failed', cause: 'permission_denied' }], platform: 'mac', canChooseFolder: false }) });
   const view = await renderFirstProject(() => { drafts++; });
   expect(view.querySelector('[data-testid="onboarding-import-blank"]')).toBeNull();
   expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
@@ -90,7 +92,7 @@ test('New Draft cannot bypass a non-Git machine failure', async () => {
 test('New Draft is disabled while a blank project is already being created', async () => {
   let drafts = 0;
   seedFlags({ 'machine-check': true });
-  installBridge({ telemetryEvent: () => {}, machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause: 'git_not_found' }], platform: 'mac', canChooseFolder: false }) });
+  installBridge({ ...signedOut, telemetryEvent: () => {}, machineCheck: async () => ({ checks: [{ id: 'git', status: 'failed', cause: 'git_not_found' }], platform: 'mac', canChooseFolder: false }) });
   useBlankCreateStore.setState({ status: { kind: 'creating', stage: 'setting-up' } });
   const view = await renderFirstProject(() => { drafts++; });
   const button = view.querySelector<HTMLButtonElement>('[data-testid="onboarding-import-blank"]');
@@ -103,7 +105,7 @@ function seedConnectedAgentApp(): void {
   const row = { id: 'codex' as const, isInstalled: true, entry: 'current' as const };
   installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [row], connectionFile: 'mcp.json' }), agentAppsCheck: async () => 'signed-in', onboardingProgress: async () => {} });
   useAgentAppsStore.setState({ rows: [row], signIns: { codex: 'signed-in' } });
-  seedFlags({ outsideAgentSetup: true, cloudMcp: true });
+  seedFlags({ cloudMcp: true });
 }
 
 async function connectSubscription(): Promise<void> {
@@ -167,7 +169,7 @@ const press = async (view: HTMLElement, testId: string): Promise<void> => {
 test('Connect on the agents screen moves onboarding to its agent apps step, and Back returns', async () => {
   const saved: string[] = [];
   installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
-  seedFlags({ outsideAgentSetup: true, cloudMcp: true });
+  seedFlags({ cloudMcp: true });
   const view = await renderAt('agent');
   await press(view, 'agent-apps-open');
   expect(shows(view, 'onboarding-agent-apps')).toBe(true);
@@ -180,7 +182,7 @@ test('Connect on the agents screen moves onboarding to its agent apps step, and 
 test('the agent apps step continues to the first project only once an app is connected', async () => {
   const saved: string[] = [];
   installBridge({ telemetryEvent: () => {}, onOnlookState: () => () => {}, onlookState: () => new Promise(() => {}), agentAppsList: async () => ({ rows: [], connectionFile: 'mcp.json' }), onboardingProgress: async ({ resumeAt }) => { saved.push(resumeAt); } });
-  seedFlags({ outsideAgentSetup: true, cloudMcp: true });
+  seedFlags({ cloudMcp: true });
   const view = await renderAt('agent-apps');
   expect(view.querySelector<HTMLButtonElement>('[data-testid="onboarding-continue"]')?.disabled).toBe(true);
   await act(async () => { useAgentAppsStore.setState({ hasAnyCalled: true }); });
@@ -188,11 +190,4 @@ test('the agent apps step continues to the first project only once an app is con
   expect(shows(view, 'onboarding-agent-apps')).toBe(false);
   expect(saved).toEqual(['import']);
   await act(async () => { useAgentAppsStore.setState({ hasAnyCalled: false, rows: [] }); });
-});
-
-test('a resume at the agent apps step with agent setup off lands on the agents screen', async () => {
-  installBridge({ telemetryEvent: () => {} });
-  const view = await renderAt('agent-apps');
-  expect(shows(view, 'onboarding-agents')).toBe(true);
-  expect(shows(view, 'onboarding-agent-apps')).toBe(false);
 });
