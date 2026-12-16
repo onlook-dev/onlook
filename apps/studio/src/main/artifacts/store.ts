@@ -219,7 +219,11 @@ function coexistingIndex(held: ArtifactIndex, roots: string[]): ArtifactIndex {
       const path = existsSync(directory) ? directory : `${directory}.previous`;
       if (!lstatSync(path).isDirectory()) continue;
       const file = readManifestFileAt(join(path, 'manifest.json'));
-      if ('unreadable' in file) continue;
+      if ('unreadable' in file) {
+        const row = held.artifacts[id];
+        if (row !== undefined) artifacts[id] = row;
+        continue;
+      }
       if ('parsed' in file) {
         const decoded = decodeManifest(file.parsed, id);
         if (!decoded.idConflict || decoded.readOnly) artifacts[id] = rowOf(decoded.manifest);

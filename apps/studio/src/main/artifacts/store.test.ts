@@ -27,7 +27,7 @@ beforeEach(() => {
   resetArtifactIndexCache();
 });
 
-const indexPath = (): string => join(stateRoot, 'artifacts-index.json');
+const indexPath = (): string => join(stateRoot, 'samples-index.json');
 const dirOf = (id: string): string => join(stateRoot, 'samples', id);
 
 function plantIndex(data: unknown, version = 1): void {
@@ -408,7 +408,7 @@ describe('an index this build does not recognise', () => {
     // The migration's return is written back in the same tick, so the re-read is the real test.
     resetArtifactIndexCache();
     expect((await store.list()).map((a) => a.id)).toEqual([A]);
-    expect(readdirSync(stateRoot).some((name) => name.startsWith('artifacts-index.json.corrupt-'))).toBe(
+    expect(readdirSync(stateRoot).some((name) => name.startsWith('samples-index.json.corrupt-'))).toBe(
       false,
     );
   });

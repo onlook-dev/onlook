@@ -67,7 +67,7 @@ function plantIndex(id: string, title: string): string {
 }
 
 describe('Samples directory migration', () => {
-  it('moves the whole legacy directory without rewriting the index or stored page reference', async () => {
+  it('moves the legacy directory and migrates the index once without changing the stored page reference', async () => {
     plant(legacy, FIRST, 'Original');
     plant(legacy, SECOND, 'Recoverable');
     renameSync(join(legacy, SECOND), join(legacy, `${SECOND}.previous`));
@@ -89,6 +89,14 @@ describe('Samples directory migration', () => {
     expect(await response.text()).toBe('<h1>Original</h1>');
     expect(readFileSync(join(canonical, FIRST, 'manifest.json'))).toEqual(originalManifest);
     expect(readFileSync(index, 'utf8')).toBe(originalIndex);
+    const canonicalIndex = join(root, 'samples-index.json');
+    expect(JSON.parse(readFileSync(canonicalIndex, 'utf8'))).toMatchObject({ version: 1, data: {
+      samples: { [FIRST]: { title: 'Original', unknownRowField: true } }, unknownIndexField: { keep: true },
+    } });
+    const inode = lstatSync(canonicalIndex).ino;
+    resetArtifactIndexCache();
+    expect(await createArtifactStore().list()).toMatchObject([{ id: FIRST, title: 'Original' }]);
+    expect(lstatSync(canonicalIndex).ino).toBe(inode);
     expect(await reopened.readPage(SECOND, PAGE)).toBe('<h1>Recoverable</h1>');
   });
 

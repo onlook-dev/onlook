@@ -34,7 +34,7 @@ describe('an artifact owns one HTML document and companion assets', () => {
   it('restores bytes and resets the index cache when the index write fails', async () => {
     const store = createArtifactStore({ mintId: () => ID });
     await store.create({ title: 'Keep', html: '<h1>Original</h1>' });
-    const indexPath = join(root, 'artifacts-index.json');
+    const indexPath = join(root, 'samples-index.json');
     renameSync(indexPath, `${indexPath}.saved`);
     mkdirSync(indexPath);
     expect(await store.writeFiles(ID, idea())).toMatchObject({ code: 'unavailable' });
