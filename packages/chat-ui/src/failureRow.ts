@@ -59,6 +59,7 @@ const PLAIN_REASON_CODES = [
   'rate_limited',
   'max_turns',
   'max_budget',
+  'spend_limit_exceeded',
   'tool_use_failed',
   'turn_setup_failed',
   'model_error',
@@ -161,7 +162,7 @@ export function failureRow(item: ErrorItem, ctx: FailureContext, strings: RowStr
   return {
     cause: 'reason',
     title: reason ?? (retry ? strings.errorCutOffTitle : strings.errorTitle),
-    ...(item.message === '' ? {} : { body: item.message }),
+    ...(item.code === 'spend_limit_exceeded' || item.message === '' ? {} : { body: item.message }),
     actions: retryNow,
   };
 }

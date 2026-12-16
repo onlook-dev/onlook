@@ -4,7 +4,7 @@ import { hostPlatform, isMac, isWindows, windowsLocalAppData } from '../env/plat
 import { devSwitches } from '../env/dev-switches.js';
 
 /** Also pins the committed protocol snapshot; the app-server has no version negotiation, so a bump is `bun run codex:drift` plus a read. */
-export const CODEX_VERSION = '0.171.0';
+export const CODEX_VERSION = '0.177.4';
 
 /** A version suffix of `@openai/codex`, not a separate package name. */
 export function codexPlatformTag(
@@ -18,7 +18,7 @@ export function codexPlatformTag(
   return undefined;
 }
 
-/** Outside the workspace root: a beta reset wipes projects and would re-download 111MB. `app.getPath('cache')` throws. */
+/** Outside the workspace root so a project reset does not download Codex again. `app.getPath('cache')` throws. */
 export function machineCodexCacheRoot(): string {
   if (isWindows()) return join(windowsLocalAppData() ?? join(homedir(), 'AppData', 'Local'), 'onlook-studio', 'Cache');
   return join(homedir(), 'Library', 'Caches', 'onlook-studio');

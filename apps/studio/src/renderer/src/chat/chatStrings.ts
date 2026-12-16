@@ -99,6 +99,7 @@ export function chatStrings(agent: string, harnessId: HarnessId | undefined, isS
       rate_limited: t('chat.error.reason.rateLimited'),
       max_turns: t('chat.error.reason.maxTurns'),
       max_budget: t('chat.error.reason.maxBudget'),
+      spend_limit_exceeded: t('chat.error.reason.spendLimitExceeded'),
       tool_use_failed: t('chat.error.reason.toolUseFailed'),
       turn_setup_failed: t('chat.error.reason.turnSetupFailed'),
       model_error: t('chat.error.reason.modelError'),

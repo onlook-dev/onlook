@@ -169,6 +169,9 @@ export const CODE_BY_CODEX_ERROR: Readonly<Record<string, SessionErrorCode | nul
   contextWindowExceeded: 'prompt_too_long',
   sessionBudgetExceeded: 'max_budget',
   usageLimitExceeded: 'usage_limit_exceeded',
+  apiKeySpendLimitExceeded: 'spend_limit_exceeded',
+  projectSpendLimitExceeded: 'spend_limit_exceeded',
+  organizationSpendLimitExceeded: 'spend_limit_exceeded',
   rateLimitExceeded: 'rate_limited',
   flexUnavailable: 'api_error',
   serverOverloaded: 'api_error',
@@ -220,7 +223,7 @@ function turnErrorCode(error: unknown): {
     return { code: 'unauthenticated', apiErrorStatus: object.apiErrorStatus };
   }
   const mapped = info === undefined ? object.code : CODE_BY_CODEX_ERROR[info];
-  return { code: mapped === 'rate_limited' || mapped === 'usage_limit_exceeded' ? mapped :
+  return { code: mapped === 'rate_limited' || mapped === 'usage_limit_exceeded' || mapped === 'spend_limit_exceeded' ? mapped :
     isBillingFailure(undefined, object.apiErrorStatus, str(record?.['message'])) ? 'billing_error' : mapped ?? 'unknown',
     apiErrorStatus: object.apiErrorStatus };
 }

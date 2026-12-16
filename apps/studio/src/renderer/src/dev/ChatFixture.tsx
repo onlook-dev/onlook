@@ -129,6 +129,7 @@ export const CHAT_FIXTURE_STRINGS: ChatStrings = {
     rate_limited: 'You have reached a usage limit. Try again later.',
     max_turns: 'The agent stopped at its turn limit for this message.',
     max_budget: 'The agent stopped at its spend limit for this message.',
+    spend_limit_exceeded: 'The API spending limit was reached.',
     tool_use_failed: 'The agent’s tool calls kept failing.',
     turn_setup_failed: 'This turn could not be started.',
     model_error: 'The model failed on this message.',

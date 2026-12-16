@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, jest, test } from 'bun:test';
 import { cleanupTempFixtures, makeStateRoot } from '@studio/fixtures';
-import { foldSessionState } from '@studio/events';
+import { foldSessionState, modelDisplayName } from '@studio/events';
 import type { AgentConnection, ElementEvidence, ModelSelection, PromptOrigin, StudioEvent } from '@studio/events';
 import { resetWrittenPathsSinkForTests, setWrittenPathsSink } from '../written-paths.js';
 import type { BackendState } from '../backend.js';
@@ -168,6 +168,8 @@ const HANDSHAKE = (method: string): unknown => {
       return { account: { type: 'chatgpt', email: 'first@example.test', planType: 'plus' }, requiresOpenaiAuth: true };
     case 'model/list':
       return { data: [] };
+    case 'config/read':
+      return { config: {} };
     case 'thread/start':
       return { thread: { id: 'thread-1' }, model: 'gpt-5.5' };
     case 'turn/start':
@@ -1063,6 +1065,7 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     session.open();
     await until(() => wire.sent.some((entry) => entry.method === 'thread/start'));
     expect(config?.[`projects.${JSON.stringify(cwd)}.trust_level`]).toBe('"untrusted"');
+    expect(config?.['features.default_mode_request_user_input']).toBe('true');
   });
   it('gives captures Project ownership so cleanup finds them without a legacy thread id', async () => {
     const wire = fakeWire(HANDSHAKE);
@@ -1109,6 +1112,41 @@ describe('the posture the codex thread opens with (ONL-2190)', () => {
     expect(params?.approvalsReviewer).toBe('user');
     // `never` would make codex refuse every host tool with no request at all.
     expect(params?.approvalPolicy).toBe('on-request');
+    expect(params?.config).toEqual({ 'features.code_mode.direct_only_tool_namespaces': ['message_user'] });
+  });
+
+  it('adds the question namespace without replacing configured direct namespaces on resume', async () => {
+    const first = await openedSession();
+    await first.session.close();
+    const resumed = await openedSession((method) => {
+      if (method === 'config/read') return { config: { features: { code_mode: { direct_only_tool_namespaces: ['custom', 'message_user'] } } } };
+      if (method === 'thread/resume') return { thread: { id: 'thread-1' } };
+      return HANDSHAKE(method);
+    }, { cwd: first.session.cwd });
+    expect(resumed.wire.sent.find((request) => request.method === 'thread/resume')?.params).toMatchObject({
+      config: { 'features.code_mode.direct_only_tool_namespaces': ['custom', 'message_user'] },
+    });
+  });
+
+  it('does not start a thread when closed during namespace discovery', async () => {
+    const config = Promise.withResolvers<unknown>();
+    const wire = fakeWire((method) => method === 'config/read' ? config.promise : HANDSHAKE(method));
+    const { session } = startingSession(wire, 'close-during-config');
+    await until(() => wire.sent.some((request) => request.method === 'skills/list'));
+    await session.close();
+    config.resolve({ config: { features: { code_mode: { direct_only_tool_namespaces: ['custom'] } } } });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(wire.sent.some((request) => request.method === 'thread/start')).toBe(false);
+  });
+
+  it('leaves Codex settings in effect when namespace discovery fails', async () => {
+    const { wire } = await openedSession((method) => {
+      if (method === 'config/read') throw new Error('read unavailable');
+      return HANDSHAKE(method);
+    });
+    const request = wire.sent.find((entry) => entry.method === 'thread/start');
+    expect(request).toBeDefined();
+    expect(request?.params).not.toHaveProperty('config');
   });
 
   it('resumes a saved thread without returning its turns', async () => {
@@ -3323,17 +3361,17 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(rememberedThread(next.session.cwd)).not.toHaveProperty('model');
   });
 
-  test.each(['astra', 'terra'])('requests the newest offered Sol instead of provider-default %s while displaying the runtime readback', async (provider) => {
+  test.each(['gpt-6.3-astra', 'gpt-6.2-terra'])('requests the newest offered Sol instead of provider-default %s while displaying the runtime readback', async (provider) => {
     const turn = Promise.withResolvers<void>();
     const wire = fakeWire((method) => {
       if (method === 'model/list') return {
         data: [
           { id: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol' },
-          { id: `gpt-6.2-${provider}`, displayName: `GPT-6.2 ${provider}`, isDefault: true },
+          { id: provider, isDefault: true },
           { id: 'current-sol-row', model: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
         ],
       };
-      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: `gpt-6.2-${provider}` };
+      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: provider };
       if (method === 'turn/start') turn.resolve();
       return HANDSHAKE(method);
     });
@@ -3341,10 +3379,10 @@ describe('a codex model pick (ONL-2542)', () => {
     await ready;
     expect(wire.sent.find(request => request.method === 'thread/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
     expect(foldSessionState(emitted)).toMatchObject({
-      modelSelection: { kind: 'default', resolved: `gpt-6.2-${provider}` },
+      modelSelection: { kind: 'default', resolved: provider },
       models: [
         { value: 'gpt-6.1-sol', displayName: 'GPT-6.1 Sol' },
-        { value: `gpt-6.2-${provider}`, displayName: `GPT-6.2 ${provider}` },
+        { value: provider, displayName: provider },
         { value: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
       ],
     });
@@ -3352,6 +3390,29 @@ describe('a codex model pick (ONL-2542)', () => {
     expect(session.prompt('Update the heading.')).toBe(true);
     await turn.promise;
     expect(wire.sent.find((request) => request.method === 'turn/start')?.params).toMatchObject({ model: 'gpt-6.2-sol' });
+  });
+
+  test('offers GPT-6.3 Astra with supported fixed efforts and sends the chosen model', async () => {
+    const astra = 'gpt-6.3-astra';
+    const turn = Promise.withResolvers<void>();
+    const { session, wire, emitted } = await openedSession((method, params) => {
+      if (method === 'model/list') return { data: [
+        { id: 'gpt-6.2-sol' },
+        { id: astra, displayName: 'GPT-6.3-Astra', isDefault: true,
+          supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'persistent' }] },
+      ] };
+      if (method === 'thread/start') return { thread: { id: 'thread-1' }, model: (params as { model: string }).model };
+      if (method === 'turn/start') turn.resolve();
+      return HANDSHAKE(method);
+    });
+    const choice = foldSessionState(emitted).models?.find((model) => model.value === astra);
+    expect(choice).toMatchObject({ supportedEffortLevels: ['low'] });
+    expect(modelDisplayName(choice!)).toBe('GPT 6.3 Astra');
+    expect(foldSessionState(emitted).modelSelection).toEqual({ kind: 'default', resolved: 'gpt-6.2-sol' });
+    expect(await session.setModel(astra)).toEqual({ accepted: true });
+    expect(session.prompt('Update the heading.')).toBe(true);
+    await turn.promise;
+    expect(wire.sent.find((request) => request.method === 'turn/start')?.params).toMatchObject({ model: astra });
   });
 
   test.each(['present', 'removed'])('keeps a saved pick through pending discovery and reopen when the picked row is %s', async (previous) => {

@@ -141,7 +141,7 @@
   "onboarding.setup.codex.notSetUp.title": "Set up the ChatGPT agent",
   "onboarding.setup.codex.notSetUp.body": "Onlook installs its own copy of the ChatGPT agent. Nothing else on your machine changes.",
   "onboarding.setup.codex.downloading.title": "Downloading the ChatGPT agent",
-  "onboarding.setup.codex.downloading.body": "About 111 MB. It only takes about 30 seconds.",
+  "onboarding.setup.codex.downloading.body": "Download time depends on your internet connection.",
   "onboarding.setup.codex.checking.title": "Checking it works",
   "onboarding.setup.codex.checking.body": "Onlook is checking the agent answers and that this computer is signed in.",
   "onboarding.setup.codex.notSignedIn.title": "Sign in to ChatGPT to finish",

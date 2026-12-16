@@ -21,7 +21,7 @@ const FAILURE: ChatFailureStrings = {
   },
 };
 const REASONS = {
-  api_error: 'a', api_error_status: '{status}', prompt_too_long: 'p', rate_limited: 'r', max_turns: 'm', max_budget: 'b',
+  api_error: 'a', api_error_status: '{status}', prompt_too_long: 'p', rate_limited: 'r', max_turns: 'm', max_budget: 'b', spend_limit_exceeded: 'API spending limit',
   tool_use_failed: 'tf', turn_setup_failed: 'ts', model_error: 'me', image_error: 'ie', hook_stopped: 'hs',
 };
 const STRINGS = { errorTitle: 'Something went wrong', errorCutOffTitle: 'Cut off. Retry sends it again.', errorReason: REASONS, failure: FAILURE };

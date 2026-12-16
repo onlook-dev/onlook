@@ -20,7 +20,7 @@ const FAILURE: ChatFailureStrings = {
   },
 };
 const REASONS = {
-  api_error: 'a', api_error_status: '{status}', prompt_too_long: 'p', rate_limited: 'r', max_turns: 'm', max_budget: 'b',
+  api_error: 'a', api_error_status: '{status}', prompt_too_long: 'p', rate_limited: 'r', max_turns: 'm', max_budget: 'b', spend_limit_exceeded: 'API spending limit',
   tool_use_failed: 'tf', turn_setup_failed: 'ts', model_error: 'me', image_error: 'ie', hook_stopped: 'hs',
 };
 const STRINGS = { errorTitle: 'e', errorCutOffTitle: 'c', errorReason: REASONS, failure: FAILURE };
@@ -91,6 +91,12 @@ describe('an account failure names its cause and offers only what can work (ONL-
     const view = failureRow(row({ code: 'rate_limited' }), ctx({ harness: 'codex' }), STRINGS);
     expect(view?.cause).toBe('too-many');
     expect(view?.body).toBe(FAILURE.tooManyBody);
+  });
+
+  test('an API spend cap does not point to subscription billing or show provider details', () => {
+    const view = failureRow(row({ code: 'spend_limit_exceeded', retry: undefined, message: 'Provider detail' }), ctx({ harness: 'codex' }), STRINGS);
+    expect(view).toMatchObject({ title: 'API spending limit', actions: [] });
+    expect(view?.body).toBeUndefined();
   });
 
   test.each([
