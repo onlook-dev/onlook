@@ -486,6 +486,23 @@ export function captureBoundFramePage(guest: WebContents, current: () => boolean
     current,
     send,
     evaluate: (code) => guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code }]),
+    paintedImage: (url) => guest.executeJavaScriptInIsolatedWorld(PAGE_READ_WORLD_ID, [{ code: `(() => {
+      const url = ${JSON.stringify(url)};
+      for (const image of document.images) {
+        if (!image.complete || !image.naturalWidth || !image.naturalHeight || image.naturalWidth * image.naturalHeight > 16000000) continue;
+        const source = new URL(image.currentSrc);
+        source.hash = '';
+        if (source.origin !== location.origin || source.href !== url) continue;
+        const canvas = document.createElement('canvas');
+        canvas.width = image.naturalWidth;
+        canvas.height = image.naturalHeight;
+        try {
+          canvas.getContext('2d').drawImage(image, 0, 0);
+          return canvas.toDataURL('image/png').split(',')[1];
+        } catch { return null; }
+      }
+      return null;
+    })()` }]),
     rasterToPng(bytes) {
       const image = electron.nativeImage.createFromBuffer(bytes);
       const { width, height } = image.getSize();

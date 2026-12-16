@@ -2,6 +2,7 @@ export interface FramePageBinding {
   current(): boolean | Promise<boolean>;
   evaluate(expression: string, frameId: string): Promise<unknown>;
   send(method: 'Page.getResourceTree' | 'Page.getResourceContent', params?: { frameId: string; url: string }): Promise<unknown>;
+  paintedImage?(url: string): Promise<unknown>;
   rasterToPng(bytes: Buffer): Buffer | undefined;
 }
 
@@ -489,22 +490,24 @@ export async function captureFramePage(binding: FramePageBinding, options: { sta
           const cacheKey = `${kind}:${key.href}`;
           if (attempted.has(cacheKey)) return attempted.get(cacheKey);
           const resource = resources[kind].get(key.href);
-          if (!resource) { omissions.add(`${kind}-unavailable`); return; }
           if (attempted.size >= MAX_ASSETS || bytesLeft <= 0) { omissions.add('capture-limit'); return; }
           attempted.set(cacheKey, undefined);
-          if (kind === 'image' && resource.mime && !['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/octet-stream'].includes(resource.mime)) {
+          if (kind === 'image' && resource?.mime && !['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'application/octet-stream'].includes(resource.mime)) {
             omissions.add('image-unsupported'); return;
           }
           let body: unknown;
           try {
-            body = await checked(() => binding.send('Page.getResourceContent', { frameId, url: resource.url }));
+            if (resource) body = await checked(() => binding.send('Page.getResourceContent', { frameId, url: resource.url }));
           } catch (error) {
             if (error instanceof FramePageCaptureError) throw error;
-            omissions.add(`${kind}-unavailable`);
-            return;
           }
           active();
-          const bytes = loadedBytes(body);
+          let bytes = loadedBytes(body);
+          const readPainted = binding.paintedImage;
+          if (!bytes && kind === 'image' && readPainted) {
+            const painted = await checked(() => readPainted(key.href));
+            bytes = loadedBytes({ content: painted, base64Encoded: true });
+          }
           if (!bytes) { omissions.add(`${kind}-unavailable`); return; }
           let data: string | undefined;
           if (kind === 'font') data = fontData(bytes);

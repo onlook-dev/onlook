@@ -266,6 +266,23 @@ describe('captureFramePage', () => {
     expect(test.requests).toEqual([]);
   });
 
+  it('uses painted pixels without a resource body and does not request cross-origin pixels', async () => {
+    const test = bench([], { url: PAGE, children: [
+      { tag: 'img', src: IMAGE }, { tag: 'img', src: 'http://localhost:4200/private.png' },
+    ] });
+    const requested: string[] = [];
+    test.binding.paintedImage = async (url) => {
+      requested.push(url);
+      return PNG.toString('base64');
+    };
+    const result = await test.capture();
+    expect(requested).toEqual([IMAGE]);
+    expect(test.requests).toEqual([]);
+    expect(result.html).toContain(`src="data:image/png;base64,${PNG.toString('base64')}"`);
+    expect(result.html).not.toContain('private.png');
+    expect(result.omissions).toEqual(['image-unsupported']);
+  });
+
   it('discards a resource body when its owner becomes stale and issues no subsequent reads', async () => {
     const test = bench([resource(IMAGE, 'Image', 'image/png'), resource(FONT, 'Font', 'font/woff')], {
       url: PAGE, children: [{ tag: 'img', src: IMAGE }], fonts: [{ family: 'Demo', urls: [FONT] }],
