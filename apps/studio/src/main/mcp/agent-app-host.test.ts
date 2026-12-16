@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { peekLinesForTesting, recordLinesForTesting, resetLogForTesting } from '../log/index.js';
-import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, installedOffPath, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn } from './agent-app-host.js';
+import { agentSignIns, answerPrinted, appFolders, desktopClaude, authorizeUrlIn, childEnv, cliArgs, installedOffPath, localSignInsOf, placesFor, scratchClaude, signInBook, signInOutputTail, spawnSignIn, failedSignIn, terminalSignIns } from './agent-app-host.js';
 import { CLAUDE_CODE_CLIENT, CODEX_CLIENT, type Approval } from './local-auth.js';
 
 describe('a sign-in that waits on the browser', () => {
@@ -27,6 +27,17 @@ describe('the sign-in address a CLI printed', () => {
   test('is not read while it is still arriving, or when it is another server’s', () => {
     expect(authorizeUrlIn(`Open this link:\r\n${url}`, origin)).toBeUndefined();
     expect(authorizeUrlIn(`${url.replace('47820', '47821')}\n`, origin)).toBeUndefined();
+    expect(authorizeUrlIn(`\u001b]8;;${url.slice(0, 60)}`, origin)).toBeUndefined();
+  });
+
+  test('is read whole when a terminal redraw puts codes that move nothing inside it', () => {
+    const [head, tail] = [url.slice(0, 60), url.slice(60)];
+    expect(authorizeUrlIn(`Visit:\r\n  ${head}\u001b[?25l\u001b[m${tail}\u001b[?25h\r\n`, origin)).toBe(url);
+  });
+
+  test('is read from a terminal link’s own copy even when its shown copy is cut by a cursor move', () => {
+    const [head, tail] = [url.slice(0, 60), url.slice(60)];
+    expect(authorizeUrlIn(`Visit:\r\n  \u001b]8;;${url}\u001b\\${head}\u001b[5;61H${tail}\u001b]8;;\u001b\\\r\n`, origin)).toBe(url);
   });
 });
 
@@ -158,6 +169,51 @@ describe('the sign-ins Onlook started', () => {
     await new Promise((resolve) => { setTimeout(resolve, 20); });
     await book.start('codex', child, 'mcp login');
     expect(ended).toEqual(['codex timed-out']);
+  });
+
+  test('one Onlook answers that never prints its address is stopped early and heard as timed out', async () => {
+    const ended: string[] = [];
+    const book = signInBook((id, code, cause) => ended.push(`${id} ${String(code)} ${cause}`), { addressTimeoutMs: 50 });
+    const child = spawn(process.execPath, ['-e', "process.stdout.write('Starting\\n'); setTimeout(() => {}, 10000)"], { stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(await book.start('claude-code', child, 'mcp login', undefined, (output) => output.includes('/authorize?'))).not.toBe(0);
+    expect(ended).toEqual(['claude-code 1 timed-out']);
+  });
+
+  test('one that prints its address in time is left to finish', async () => {
+    const ended: string[] = [];
+    const book = signInBook((id, code, cause) => ended.push(`${id} ${String(code)} ${cause}`), { addressTimeoutMs: 1_000 });
+    const child = spawn(process.execPath, ['-e', "process.stdout.write('/authorize?x\\n'); setTimeout(() => {}, 1_500)"], { stdio: ['ignore', 'pipe', 'pipe'] });
+    expect(await book.start('claude-code', child, 'mcp login', undefined, (output) => output.includes('/authorize?'))).toBe(0);
+    expect(ended).toEqual(['claude-code 0 exited']);
+  });
+
+  test('one that answers its stop by exiting cleanly is still not heard as signed in', async () => {
+    const ended: string[] = [];
+    const book = signInBook((id, code, cause) => ended.push(`${id} ${String(code)} ${cause}`), { timeoutMs: 50 });
+    const child = spawn(process.execPath, ['-e', "process.on('SIGTERM', () => process.exit(0)); process.stdout.write('ready'); setTimeout(() => {}, 10000);"], { stdio: ['ignore', 'pipe', 'ignore'] });
+    await new Promise((resolve) => child.stdout?.once('data', resolve));
+    expect(await book.start('claude-code', child, 'mcp login')).toBe(1);
+    expect(ended).toEqual(['claude-code 1 timed-out']);
+  });
+
+  test('one whose terminal could not start is heard as ended, so its row can offer another way to sign in', async () => {
+    const ended: string[] = [];
+    const book = signInBook((id, code, cause) => ended.push(`${id} ${String(code)} ${cause}`));
+    const run = book.start('claude-code', failedSignIn(new Error('conpty.dll not found')), 'mcp login', undefined, () => false);
+    expect(ended).toEqual([]);
+    expect(await run).toBe(127);
+    expect(book.has('claude-code')).toBe(false);
+    expect(ended).toEqual(['claude-code 127 exited']);
+  });
+});
+
+describe('the sign-ins Onlook runs in a terminal of its own', () => {
+  test('are both apps on macOS, only Claude Code on Windows, and none elsewhere or with the terminal switched off', () => {
+    expect(terminalSignIns('darwin', false)).toEqual(['claude-code', 'codex']);
+    expect(terminalSignIns('win32', false)).toEqual(['claude-code']);
+    expect(terminalSignIns('linux', false)).toEqual([]);
+    expect(terminalSignIns('darwin', true)).toEqual([]);
+    expect(terminalSignIns('win32', true)).toEqual([]);
   });
 });
 

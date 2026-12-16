@@ -43,8 +43,8 @@ export interface AgentAppHost {
   /** The local server's address with no token in it; undefined while it isn't listening. */
   localUrl: string | undefined;
   signIns: LocalSignIns;
-  /** Whether Onlook can run an app's sign-in in a terminal of its own and answer it there. */
-  hasTerminal: boolean;
+  /** Whether Onlook can run this app's sign-in in a terminal of its own and answer it there. */
+  hasTerminal: (id: LocalAppId) => boolean;
   find: (bin: 'claude' | 'codex' | 'agy') => string | undefined;
   /** How Connect names a CLI it runs: its bare name when the login shell's PATH finds it, else its full path. */
   shownCommand: (bin: 'claude' | 'codex', args: readonly string[]) => string[];
@@ -398,7 +398,7 @@ function isInstalled(host: AgentAppHost, id: AgentAppId): boolean {
 
 /** Antigravity signs in only from its own MCP servers list; Claude Code's sign-in needs a terminal Onlook answers. */
 function canSignIn(host: AgentAppHost, id: AgentAppId): boolean {
-  if (id === 'claude-code') return host.hasTerminal;
+  if (id === 'claude-code') return host.hasTerminal('claude-code');
   return id !== 'antigravity';
 }
 
@@ -423,7 +423,7 @@ function connectPlan(host: AgentAppHost, id: AgentAppId): AgentAppConnectPlan | 
   const command = (bin: 'claude' | 'codex', args: readonly string[]): string => host.shownCommand(bin, args).map(shellWord).join(' ');
   switch (id) {
     case 'claude-code':
-      return { command: command('claude', claudeAdd(url)), files: [shownPath(host.places, paths.claudeSettings)], ...(host.hasTerminal ? { after: 'signs-in' as const } : {}) };
+      return { command: command('claude', claudeAdd(url)), files: [shownPath(host.places, paths.claudeSettings)], ...(host.hasTerminal('claude-code') ? { after: 'signs-in' as const } : {}) };
     case 'codex':
       return { command: command('codex', codexAdd(url)), files: [shownPath(host.places, paths.codexConfig)], after: 'opens-browser' };
     case 'claude-desktop':
@@ -496,7 +496,7 @@ const ANSWERED_LOGIN = [...LOGIN, '--no-browser'] as const;
 /** Onlook answers the sign-in the CLI prints; without a terminal of its own, Codex's opens a browser tab, and its first sign-in is approved since the press was the consent. */
 function startLocalSignIn(host: AgentAppHost, id: LocalAppId): void {
   const bin = id === 'codex' ? 'codex' : 'claude';
-  if (host.hasTerminal) {
+  if (host.hasTerminal(id)) {
     host.startSignIn(id, bin, ANSWERED_LOGIN, { answers: true });
     return;
   }
@@ -538,7 +538,7 @@ async function connectClaudeCode(host: AgentAppHost, url: string, replace: boole
   }
   noteRules(host, 'claude-code', rules);
   const result = done(host, 'claude-code');
-  if (result.ok && (entry !== 'current' || !host.signIns.isApproved('claude-code')) && host.hasTerminal) startLocalSignIn(host, 'claude-code');
+  if (result.ok && (entry !== 'current' || !host.signIns.isApproved('claude-code')) && host.hasTerminal('claude-code')) startLocalSignIn(host, 'claude-code');
   return result;
 }
 
