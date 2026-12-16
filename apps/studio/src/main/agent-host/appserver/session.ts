@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { AppServerTurnLifecycle } from './turn-lifecycle.js';
-import { codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
+import { CODEX_STARTING_RECHECK, codexConnectors, codexInternalServer, ConnectorMonitor, type CodexServer } from '../connectors.js';
 import { ConnectorSignIn } from '../connector-sign-in.js';
 import { recordConnectorActivity } from '../connector-telemetry.js';
 import { CodexConnectorSignIn } from './connector-sign-in.js';
+import { onlookEntryOverride, readCodexConfig } from './onlook-entry.js';
 import { flagOn } from '../../flags/index.js';
 
 import type {
   AgentConnection,
+  AgentConnector,
   EffortLevel,
   ElementEvidence,
   MidTurnPolicy,
@@ -887,6 +889,17 @@ export class AppServerSession implements AgentBackend {
     return flagOn('connectors') && !this.closed && (this.connectorSignIn?.act(id) ?? false);
   }
 
+  refreshConnectors(): void {
+    if (flagOn('connectors') && !this.closed) void this.connectors?.revalidate();
+  }
+
+  /** Reads the one server by name, which reuses the thread's connection instead of opening a new one (ONL-3718). */
+  private onServerStartup(params: unknown): void {
+    const update = params as { threadId?: unknown; name?: unknown } | null;
+    if (update === null || typeof update !== 'object' || typeof update.name !== 'string' || update.threadId !== this.threadId) return;
+    void this.connectors?.refreshServer(update.name);
+  }
+
   private publishSkillCatalog(skills: AgentSkill[], unavailable: boolean): void {
     this.skills = skills;
     publishChangedSkills(this.log, this.publishedSkills, skills, unavailable);
@@ -1083,6 +1096,7 @@ export class AppServerSession implements AgentBackend {
             return;
           }
           if (frame.method === 'mcpServer/oauthLogin/completed') this.connectorAdapter?.completed(frame.params);
+          if (frame.method === 'mcpServer/startupStatus/updated') this.onServerStartup(frame.params);
           if (frame.method === 'skills/changed') void this.publishSkills();
           handleAppServerFrame(this.log, bag, this.turn, {
             connectors: flagOn('connectors'),
@@ -1147,7 +1161,12 @@ export class AppServerSession implements AgentBackend {
       },
     };
     // No `codexHome`: a scratch one strips the user's auth, config.toml, MCP servers and skills.
-    const spawn = async (): Promise<SpawnOptions> => ({ bin: resolved.bin, cwd: this.cwd, config, env: await userEnv() });
+    // Inside WSL codex reads its own Linux config, which this side cannot see (ONL-3701).
+    const spawn = async (): Promise<SpawnOptions> => {
+      const env = await userEnv();
+      const onlookEntry = onlookEntryOverride(wsl === undefined ? readCodexConfig(env) : undefined, wsl !== undefined);
+      return { bin: resolved.bin, cwd: this.cwd, config: { ...config, ...onlookEntry }, env };
+    };
     this.transport =
       this.opts.connect === undefined
         ? new AppServerTransport(await spawn(), handlers)
@@ -1257,7 +1276,14 @@ export class AppServerSession implements AgentBackend {
       };
       this.connectorAdapter = new CodexConnectorSignIn(this.transport, threadId, this.cwd, readServers);
       this.connectorSignIn = new ConnectorSignIn(this.connectorAdapter, (connectors) => this.log.push({ type: 'session.settings', connectors }), 120_000, (activity) => recordConnectorActivity('appserver', activity));
-      this.connectors = new ConnectorMonitor(async () => codexConnectors(await readServers()), (connectors) => this.connectorSignIn?.update(connectors));
+      const readServer = async (name: string): Promise<AgentConnector | undefined> => {
+        const result = await this.transport!.request('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly', serverName: name }, 15000) as { data: CodexServer[] };
+        const server = result.data.find((candidate) => candidate.name === name);
+        if (server !== undefined && codexInternalServer(server.name, server.pluginId)) this.internalMcpServers.add(server.name);
+        return server === undefined ? undefined : codexConnectors([server])[0];
+      };
+      this.connectors = new ConnectorMonitor(async () => codexConnectors(await readServers()), (connectors) => this.connectorSignIn?.update(connectors), { readOne: readServer, startingRecheck: CODEX_STARTING_RECHECK });
+      this.connectorSignIn.whenSettled((server) => this.connectors?.settle(server));
       void this.connectors.refresh();
     }
     if (this.threadId !== undefined) {

@@ -15,7 +15,7 @@ import { SetupDialogHost, setupStrings } from './SetupDialogHost.js';
 import { useAgentSetupStore, type AgentSetupState } from './store.js';
 import { useSettingsStore } from '../settings/store.js';
 import { useFlag } from '../flags/store.js';
-import { hasAgentApp, isLocalApp, refreshAgentApps, setUpAgentApps, useAgentAppsStore, useAgentSetupOn } from '../agent/agentApps.js';
+import { hasAgentApp, isLocalApp, refreshAgentApps, setUpAgentApps, useAgentAppsStore } from '../agent/agentApps.js';
 import { agentAppGlyph } from '../agent/agentAppRows.js';
 import type { AgentAppId } from '@studio/events';
 
@@ -132,7 +132,6 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
     if (first === undefined && firstConnected !== undefined) setFirst(firstConnected);
   }, [first, firstConnected]);
   const preferred = savedPreferred !== undefined && connected.includes(savedPreferred) ? savedPreferred : first !== undefined && connected.includes(first) ? first : firstConnected;
-  const isAgentSetupOn = useAgentSetupOn();
   const isCloudOn = useFlag('cloudMcp');
   const appRows = useAgentAppsStore((s) => s.rows);
   const signIns = useAgentAppsStore((s) => s.signIns);
@@ -140,10 +139,10 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
   const arrived = useAgentAppsStore((s) => s.arrived);
   const hasApp = useAgentAppsStore((s) => hasAgentApp({ ...s, isCloudOn }));
   useEffect(() => {
-    if (isAgentSetupOn) void refreshAgentApps();
-  }, [isAgentSetupOn]);
+    void refreshAgentApps();
+  }, []);
   const apps = setUpAgentApps({ rows: appRows, signIns, claudeChatGrant, isCloudOn });
-  const agentApps = isAgentSetupOn && onOpenAgentApps !== undefined
+  const agentApps = onOpenAgentApps !== undefined
     ? {
         marks: MARK_GROUPS.filter((group) => isCloudOn || isLocalApp(group[0])).map((group) => ({ glyph: agentAppGlyph(group[0]), isLive: group.some((id) => arrived.includes(id) || apps.includes(id)) })),
         isConnected: apps.length > 0,
@@ -154,7 +153,7 @@ export function ConnectStep({ entryPoint, onContinue, hasBack, onBack, onSkip, a
     <>
       <ConnectStepView
         facts={facts}
-        isContinueEnabled={canContinue(facts) || (isAgentSetupOn && hasApp)}
+        isContinueEnabled={canContinue(facts) || hasApp}
         onTap={tap}
         onContinue={() => onContinue(preferred)}
         aside={aside}

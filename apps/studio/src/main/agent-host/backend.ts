@@ -54,6 +54,7 @@ export interface AgentBackend {
   refreshSkills?(): Promise<void>;
   addConnector?(provider: import('@studio/events').FeaturedConnector): boolean;
   actOnConnector?(id: string): boolean;
+  refreshConnectors?(): void;
 
   /** Skipped on a restore. */
   welcome(workspace: WelcomeProject): void;

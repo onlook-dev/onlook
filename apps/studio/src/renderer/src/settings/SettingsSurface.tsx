@@ -11,7 +11,6 @@ import { carriesEffort, offersTipsReset, selectedDefaults, type SelectedDefaults
 import { settingsReadiness } from './readiness.js';
 import { SettingsSections } from './SettingsPane.js';
 import type { ResetTipsRowProps } from './rows.js';
-import { useAgentSetupOn } from '../agent/agentApps.js';
 import { AgentAppsSettings } from './AgentAppsSettings.js';
 import { useSettingsStore } from './store.js';
 import { ExperimentalPane, SettingsNavigation, type SettingsPaneId } from './ExperimentalPane.js';
@@ -77,8 +76,6 @@ export function SettingsSurface(): React.JSX.Element {
   }, []);
   const close = useCallback((): void => setOpen(null), []);
 
-  const isAgentSetupOn = useAgentSetupOn();
-
   const models = {
     value: selected.model,
     options: selected.options,
@@ -106,7 +103,7 @@ export function SettingsSurface(): React.JSX.Element {
         models={models}
         effort={effort}
         {...(isTipsResetOffered ? { tips: { state: tipsState, onReset: onResetTips } } : {})}
-        {...(isAgentSetupOn ? { agentApps: <AgentAppsSettings /> } : {})}
+        agentApps={<AgentAppsSettings />}
       />}
       {open === null ? null : (
         <SetupDialogHost

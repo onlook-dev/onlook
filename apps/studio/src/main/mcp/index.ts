@@ -9,9 +9,9 @@ import { capture } from '../telemetry/index.js';
 import { log } from '../log/index.js';
 import { stateRoot } from '../state/root.js';
 import type { OutsideAgentName } from '@studio/events';
-import type { OutsideAgentClientApp } from '../telemetry/events.js';
+import type { OutsideAgentClientApp, OutsideAgentGuideReader } from '../telemetry/events.js';
 import { noteLocalSignIns, offerLocalServer, reportAgentAppActivity } from './agent-app-host.js';
-import { agentNameOfSession, appOf, appOfSession, kindOf, kindOfSession, macFor, sessionPolicy, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
+import { agentNameOfSession, appOf, appOfSession, guideReaderOf, kindOf, kindOfSession, macFor, sessionPolicy, telemetryKind, telemetrySessionId, type ClientKind, type Via } from './clients.js';
 import { mcpPortFor, startMcpServer } from './server.js';
 import { primerFor } from './primer.js';
 import { shownFingerprint } from './shown.js';
@@ -105,6 +105,15 @@ function noteSignIn(answer: SignInAnswer): void {
   capture('outside_agent_local_sign_in', { client_kind: clientKindOf(answer.clientId), outcome: answer.outcome, via: answer.via });
 }
 
+const guideReaders = new Set<OutsideAgentGuideReader>();
+
+function noteGuideRead(userAgent: string | undefined): void {
+  const reader = guideReaderOf(userAgent);
+  if (guideReaders.has(reader) || !capture('outside_agent_setup_guide_read', { reader })) return;
+  guideReaders.add(reader);
+  logger.info('mcp setup guide read', { reader });
+}
+
 export async function startOutsideAgentServer(): Promise<void> {
   let isFollowHeard = false;
   const hearFollow = (): void => {
@@ -114,10 +123,7 @@ export async function startOutsideAgentServer(): Promise<void> {
   };
   const connectionFile = join(stateRoot(), 'mcp.json');
   const localAuth = createLocalAuth({ store: join(stateRoot(), 'mcp-sign-ins.json'), ask: askToConnect, onAnswer: noteSignIn, onChange: () => noteLocalSignIns() });
-  firstReplies = createFirstReplies(connectedAppsIn({ root: stateRoot(), connectionFile }, { approvals: () => localAuth.approvals(), hasOnboarded: () => readOnboardingState().hasOnboarded }), {
-    isOn: () => flagOn('outside-agent-setup'),
-    front: frontNow,
-  });
+  firstReplies = createFirstReplies(connectedAppsIn({ root: stateRoot(), connectionFile }, { approvals: () => localAuth.approvals(), hasOnboarded: () => readOnboardingState().hasOnboarded }), { front: frontNow });
   whenFlagOn('cloud-mcp', () => {
     hearFollow();
     offerAgentRelay(hostedExecutor((kind, from, seat, appName) => serverFor(kind, from, 'cloud', seat, appName)), { appVersion: app.getVersion() });
@@ -139,8 +145,9 @@ export async function startOutsideAgentServer(): Promise<void> {
   const running = await startMcpServer({
     port,
     connectionFile,
-    localAuth: () => (flagOn('outside-agent-setup') ? localAuth : undefined),
-    guide: (connection) => (flagOn('outside-agent-setup') ? setupGuide({ url: connection.url, connectionFile }) : undefined),
+    localAuth,
+    guide: (connection) => setupGuide({ url: connection.url, connectionFile }),
+    onGuideRead: noteGuideRead,
     build: (sessionId) => serverFor(kindOfSession(sessionId), agentNameOfSession(sessionId), 'local', sessionId),
     ...sessionPolicy(shownTo),
     onSessionEnd: (sessionId) => {

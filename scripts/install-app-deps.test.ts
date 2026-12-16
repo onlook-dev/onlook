@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readF
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import app from '../apps/studio/package.json';
-import { installAppDeps } from './install-app-deps.js';
+import { installAppDeps, placeConptyDll } from './install-app-deps.js';
 
 test('the app postinstall uses the progress runner without changing its working directory', () => {
   expect(app.scripts.postinstall).toBe('bun --no-env-file ../../scripts/install-app-deps.ts');
@@ -238,3 +238,29 @@ test.each(['SIGINT', 'SIGTERM'] as const)('the install CLI forwards %s to its ru
     await output;
   }
 }, 15_000);
+
+test('after the rebuild, node-pty’s conpty.dll is put back beside the rebuilt conpty.node, where its Windows terminal loads it', () => {
+  const pty = mkdtempSync(join(tmpdir(), 'node-pty-'));
+  const source = join(pty, 'third_party', 'conpty', '1.23.251008001', 'win10-x64');
+  mkdirSync(source, { recursive: true });
+  writeFileSync(join(source, 'conpty.dll'), 'dll');
+  writeFileSync(join(source, 'OpenConsole.exe'), 'exe');
+  expect(placeConptyDll(pty, 'x64')).toBeUndefined();
+  expect(existsSync(join(pty, 'build', 'Release', 'conpty'))).toBe(false);
+  mkdirSync(join(pty, 'build', 'Release'), { recursive: true });
+  writeFileSync(join(pty, 'build', 'Release', 'conpty.node'), 'node');
+  expect(placeConptyDll(pty, 'x64')).toBe(join(pty, 'build', 'Release', 'conpty'));
+  expect(readFileSync(join(pty, 'build', 'Release', 'conpty', 'conpty.dll'), 'utf8')).toBe('dll');
+  expect(readFileSync(join(pty, 'build', 'Release', 'conpty', 'OpenConsole.exe'), 'utf8')).toBe('exe');
+});
+
+test('the terminal library is placed only after both stages succeed, and a placement that fails warns without failing the install', async () => {
+  let placed = 0;
+  expect(await installAppDeps({ run: async () => 0, log: () => {}, placeTerminal: () => { placed++; return undefined; } })).toBe(0);
+  expect(placed).toBe(1);
+  expect(await installAppDeps({ run: async () => 9, log: () => {}, placeTerminal: () => { placed++; return undefined; } })).toBe(9);
+  expect(placed).toBe(1);
+  const output: string[] = [];
+  expect(await installAppDeps({ run: async () => 0, log: (message) => output.push(message), placeTerminal: () => { throw new Error('ENOENT conpty.dll'); } })).toBe(0);
+  expect(output.join('\n')).toContain('ENOENT conpty.dll');
+});

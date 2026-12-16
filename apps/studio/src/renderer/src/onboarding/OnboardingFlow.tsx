@@ -22,7 +22,7 @@ import { BlockedWindowBarContext } from '../topbar/slots.js';
 import { createOnboardingWalk } from './walk.js';
 import { TryItAside, TryItStep } from './TryItStep.js';
 import { AgentAppsStep } from './AgentAppsStep.js';
-import { refreshAgentApps, showsAskYourAgent, useAgentAppsStore, useAgentSetupOn } from '../agent/agentApps.js';
+import { refreshAgentApps, showsAskYourAgent, useAgentAppsStore } from '../agent/agentApps.js';
 import { watchAgentAccess } from '../agent/agentAccess.js';
 import { isConnected } from '../agents/mapping.js';
 import { HARNESSES } from '@studio/onboarding-ui';
@@ -61,11 +61,10 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   useEffect(() => {
     void refreshMachineChecks();
   }, [isMachineCheckOn]);
-  const isAgentSetupOn = useAgentSetupOn();
   useEffect(() => {
-    if (isAgentSetupOn) void refreshAgentApps();
-  }, [isAgentSetupOn]);
-  useEffect(() => (isAgentSetupOn ? watchAgentAccess() : undefined), [isAgentSetupOn]);
+    void refreshAgentApps();
+  }, []);
+  useEffect(() => watchAgentAccess(), []);
   const hasHarness = useAgentSetupStore((state) => HARNESSES.some((id) => isConnected(state, id)));
   const isCloudOn = useFlag('cloudMcp');
   const blocked = useMachineStore(machineBlocked);
@@ -74,9 +73,8 @@ export function OnboardingFlow({ onComplete, onCreateBlank, aside, startAt, resu
   // A last check recovering would otherwise replace the checklist before the person saw it turn ready (ONL-3111).
   const [machineShown, setMachineShown] = useState(false);
   const [machineTold, setMachineTold] = useState(false);
-  const [savedStep, setStep] = useState<Step>(first);
-  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ isOn: isAgentSetupOn, hasSubscription: savedStep !== 'try-it' && hasHarness, isCloudOn, ...state }));
-  const step: Step = savedStep === 'agent-apps' && !isAgentSetupOn ? 'agent' : savedStep;
+  const [step, setStep] = useState<Step>(first);
+  const asksAgent = useAgentAppsStore((state) => showsAskYourAgent({ hasSubscription: step !== 'try-it' && hasHarness, isCloudOn, ...state }));
   // Back can leave the import step while a plan is in flight; the late answer must not create.
   const stepRef = useRef<Step>(first);
   useEffect(() => {
