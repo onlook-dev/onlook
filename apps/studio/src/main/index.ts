@@ -3,6 +3,7 @@ import { release, tmpdir } from 'node:os';
 import * as cloudProvider from '@onlook/cloud-provider';
 import { flag } from '@onlook/cloud-provider';
 import { followFirstSignedInRead, primeFlags, type FirstSignedInRead } from './flags/index.js';
+import { createFlagRefresh, FLAG_REFRESH_CADENCE_MS } from './flags/refresh.js';
 import { setCanonicalPathMapper } from './lib/canonical-path.js';
 import { wslProject } from './env/wsl.js';
 import { applyChromiumLanguage, chooseLocale } from './locale/index.js';
@@ -29,7 +30,7 @@ import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
 import { runCli } from './env/cli.js';
 import { registerIdentityHandlers } from './identity/ipc.js';
-import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay } from './cloud/index.js';
+import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay, refreshTeamsAvailability } from './cloud/index.js';
 import { registerImageHandlers } from './images/index.js';
 import { identity as providerIdentity } from '@onlook/cloud-provider';
 import { capabilities } from './cloud/capabilities.js';
@@ -107,13 +108,17 @@ const processStartedAt = performance.timeOrigin;
 reportStateFaultsTo(log('state'));
 const bootLog = log('boot');
 
-function announceSignedInFlags({ flags, turnedOn, failed }: FirstSignedInRead): void {
+function announceFlags({ flags, turnedOn, failed }: FirstSignedInRead, source: 'first-sign-in' | 'refresh'): void {
   for (const { key, error } of failed) log('flags').warn('a flag stays off: a step waiting on it failed', { flag: key, error: error instanceof Error ? error.message : 'unknown' });
   if (turnedOn.length === 0) return;
-  log('flags').info('flags turned on at the first signed-in read', { flags: turnedOn.join(',') });
-  capture('flags_turned_on_after_sign_in', { flags: [...turnedOn] });
+  log('flags').info('flags turned on', { source, flags: turnedOn.join(',') });
+  if (source === 'first-sign-in') capture('flags_turned_on_after_sign_in', { flags: [...turnedOn] });
+  if (turnedOn.includes('teams')) refreshTeamsAvailability();
   broadcastToRenderers(IPC_EMIT.flagsChanged, flags);
 }
+
+let flagRefresh: ReturnType<typeof createFlagRefresh>;
+let stopFlagRefresh: (() => void) | undefined;
 
 const launchBoot = createBootRun();
 let bootMaintenance: { owner: BootRun; phase: 'waiting-for-content' | 'ready' | 'quitting' } = { owner: launchBoot, phase: 'waiting-for-content' };
@@ -303,6 +308,8 @@ function instrumentHash(): string | undefined {
 
 function createTabbedWindow(): TabHost {
   const host = createTabHost();
+  const refresh = flagRefresh;
+  if (refresh !== undefined) host.window.on('focus', () => { void refresh.request(); });
   host.open();
   // After home, so `order[0]` is home and the restored chips follow it (ONL-2208).
   host.restoreSaved();
@@ -391,7 +398,23 @@ void app.whenReady().then(() => {
   initLog({ mirror: !app.isPackaged });
   // Flags before telemetry: activation reads `web-attribution-link` to decide a retained handoff, and an unprimed read answers from the baked default whatever Cloud targets (ONL-3080).
   primeFlags(flag);
-  followFirstSignedInRead(cloudProvider, announceSignedInFlags);
+  followFirstSignedInRead(cloudProvider, (change) => announceFlags(change, 'first-sign-in'));
+  if (instrumentHash() === undefined && devSwitches.agentHeadless === undefined) {
+    const refresh = createFlagRefresh(cloudProvider, (change) => announceFlags(change, 'refresh'));
+    flagRefresh = refresh;
+    if (refresh !== undefined) {
+      const unsubscribe = onAccountSessionChanged(refresh.accountChanged);
+      const timer = setInterval(() => {
+        if (tabHost()?.window.isFocused()) void refresh.request();
+      }, FLAG_REFRESH_CADENCE_MS);
+      timer.unref();
+      stopFlagRefresh = () => {
+        clearInterval(timer);
+        refresh.stop();
+        unsubscribe();
+      };
+    }
+  }
   setCanonicalPathMapper((path) => wslProject(path)?.hostPath);
   chooseLocale();
   setPreviewDiagnosticsRestorer(restoreProjectPreviewDiagnostics);
@@ -566,7 +589,7 @@ const quitTeardown = createQuitTeardown({
   // Cadence before the hosts: a timer firing mid-teardown measures against hosts being torn down.
   // The marker clears here, not in the drain chain: the chain sits behind the cap, and a marker left behind is a false crash next launch.
   // The spare goes first and is never waited on: it holds no session, so quit must not pay for it (ONL-2318, ONL-2254).
-  synchronous: [stopBootBackground, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
+  synchronous: [() => stopFlagRefresh?.(), stopBootBackground, beginTelemetryQuit, beginTurnSeenQuit, () => checkSetupAbandoned(), beginProjectSetupQuit, () => tabHost()?.beginQuit(), () => gitStatusCadence()?.dispose(), () => runningLaunch?.clear(), disposeServerBook, disposeStarter, () => providerIdentity.dispose(), () => launchAgentChecks?.stop(), cancelClaudeLoginForQuit, cancelCodexSetupForQuit],
   // Canvas first: behind the agent host's close the cap starves it (ONL-1993). Telemetry after the agent host, whose close queues each session's final capture.
   // The second domain flush writes rows sessions push while closing (ONL-2254).
   // Setup's own stop goes behind every write that can lose work and ahead of the domain flush it feeds: `beginProjectSetupQuit` already killed its handles, so what is left is a per-handle port probe that outlasts this cap (ONL-2499).
