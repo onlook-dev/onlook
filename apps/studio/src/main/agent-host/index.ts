@@ -89,6 +89,10 @@ import { inspirationOpeningFor } from './inspiration.js';
 import { knownCanvasDocId } from '../canvas/registry.js';
 import { canvasSharing } from '../cloud/share.js';
 import { createCanvasShare } from '../canvas/share.js';
+import { canvasShareSource } from '../canvas/share-source.js';
+import { everyRenderer } from '../window/host.js';
+import { frameBindings } from '../frames/bindings.js';
+import { senderProject } from '../ipc/project-scope.js';
 import { createShareTool } from './share-tool.js';
 import { projectKey, type ProjectKey } from '../project/key.js';
 import { projectMap, projectSet } from '../project/state.js';
@@ -1789,7 +1793,11 @@ export class AgentHost {
     const sessionId: { current?: string } = {};
     const own: { current?: AgentBackend } = {};
     if (canvasSharing()) {
-      const prepare = createCanvasShare({ available: canvasSharing, snapshot: canvasSnapshotFor });
+      const prepare = createCanvasShare({ available: canvasSharing, snapshot: canvasSnapshotFor, source: (project, docId, node, signal) => {
+        const sender = everyRenderer().find(view => !view.isDestroyed() && senderProject(view.id)?.root === project &&
+          (node.kind !== 'browser' || frameBindings.guest(view, docId, node) !== undefined));
+        return sender ? canvasShareSource(sender, project, docId, node, signal) : undefined;
+      } });
       studioSinks.shareCanvasItem = createShareTool((nodeId, signal) => prepare(cwd, nodeId, signal, () =>
         own.current !== undefined && this.sessions.get(cwd) === own.current && !this.superseded.has(own.current)));
     }

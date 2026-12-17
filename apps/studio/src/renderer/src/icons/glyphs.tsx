@@ -98,6 +98,9 @@ import { IconMagnifyingGlass } from '@central-icons-react/round-outlined-radius-
 import { IconRuler } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconRuler';
 import { IconSettingsGear2 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconSettingsGear2';
 import { IconCode } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCode';
+import { IconBubbleText } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconBubbleText';
+import { IconChainLink1 } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconChainLink1';
+import { IconGlobe } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconGlobe';
 import { IconCodeBrackets } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconCodeBrackets';
 import { IconFiles } from '@central-icons-react/round-outlined-radius-1-stroke-1.5/IconFiles';
 
@@ -153,6 +156,9 @@ export const ForwardIcon = glyph(IconChevronRightMedium, 'ForwardIcon');
 export const MoreIcon = glyph(IconDotGrid1x3Horizontal, 'MoreIcon');
 /** The address bar's open-externally affordance, revealed on hover. Matched to the design by its path data, not by name. */
 export const OpenExternalIcon = glyph(IconArrowUpRight, 'OpenExternalIcon');
+export const ShareChatIcon = glyph(IconBubbleText, 'ShareChatIcon');
+export const ShareLinkIcon = glyph(IconChainLink1, 'ShareLinkIcon');
+export const ShareAudienceIcon = glyph(IconGlobe, 'ShareAudienceIcon');
 /** The top bar's folder: `IconFolder1`, the closed folder, not `IconFolderOpen`. */
 export const FolderIcon = glyph(IconFolder1, 'FolderIcon');
 

@@ -30,7 +30,7 @@ import { hostPlatform } from './env/platform.js';
 import { hostExecutable } from './env/executable.js';
 import { runCli } from './env/cli.js';
 import { registerIdentityHandlers } from './identity/ipc.js';
-import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay, refreshTeamsAvailability } from './cloud/index.js';
+import { registerOnlookHandlers, initializeOnlook, disposeOnlook, onAccountSessionChanged, agentRelay, refreshAccountCapabilities } from './cloud/index.js';
 import { registerImageHandlers } from './images/index.js';
 import { identity as providerIdentity } from '@onlook/cloud-provider';
 import { capabilities } from './cloud/capabilities.js';
@@ -117,7 +117,7 @@ function announceFlags({ flags, turnedOn, failed }: FirstSignedInRead, source: '
   if (turnedOn.length === 0) return;
   log('flags').info('flags turned on', { source, flags: turnedOn.join(',') });
   if (source === 'first-sign-in') capture('flags_turned_on_after_sign_in', { flags: [...turnedOn] });
-  if (turnedOn.includes('teams')) refreshTeamsAvailability();
+  if (turnedOn.includes('teams') || turnedOn.includes('samples-publish')) refreshAccountCapabilities();
   broadcastToRenderers(IPC_EMIT.flagsChanged, flags);
 }
 

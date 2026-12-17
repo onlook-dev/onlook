@@ -1,4 +1,5 @@
-import { useContext, useEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Button } from '@astryxdesign/core/Button';
 import { Dialog } from '../overlay/Dialog.js';
 import { t } from '@studio/i18n';
 import { oneLine } from '@studio/i18n/lines';
@@ -7,13 +8,26 @@ import { AccountPending, GettingStarted } from './GettingStarted.js';
 import { retryOnlookState, useOnlookState } from './store.js';
 import { LoginAside } from '../login/LoginAside.js';
 import { useAccountAction } from './useAccountAction.js';
+import { ShareSignIn, type ShareSignInAttempt } from '../app/shareSignIn.js';
 
-export default function AccessBoundary({ children, requiresSession = false }: { children: ReactNode; requiresSession?: boolean }): React.JSX.Element {
+export default function AccessBoundary({ children, requiresSession = false, editor = false }: { children: ReactNode; requiresSession?: boolean; editor?: boolean }): React.JSX.Element {
   const { state, failed, sessionRevision } = useOnlookState();
   const screenPhase = useContext(WindowBarPhaseContext);
-  const action = useAccountAction(state, sessionRevision);
   /** A required session gates an unknown or refused state too; a build that requires none has no session to wait for (ONL-2780). */
-  const blocked = requiresSession ? state?.session !== 'signed-in' : state?.session === 'signed-out';
+  const canRequestShare = editor && state?.session === 'signed-out' && state.shareEnabled === true && state.sessionEnded !== true;
+  const [shareRequest, setShareRequest] = useState<ShareSignInAttempt | null>(null);
+  const action = useAccountAction(state, sessionRevision, shareRequest?.signIn);
+  const blocked = !canRequestShare && (requiresSession ? state?.session !== 'signed-in' : state?.session === 'signed-out');
+  const signingInForShare = !blocked && shareRequest !== null;
+  const showSignIn = blocked || signingInForShare;
+  const cancelSignIn = () => {
+    if (signingInForShare) { shareRequest.cancel(); setShareRequest(null); }
+    else void action.run('sign-out');
+  };
+  const requestShareSignIn = useCallback((attempt: ShareSignInAttempt) => {
+    setShareRequest(attempt);
+    return () => setShareRequest(current => current === attempt ? null : current);
+  }, []);
   const content = useRef<HTMLDivElement>(null);
   const gate = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
@@ -81,18 +95,20 @@ export default function AccessBoundary({ children, requiresSession = false }: { 
     <BlockedWindowBarContext value={blocked}>
       <div ref={content} hidden={blocked} inert={blocked} data-account-blocked={blocked || undefined} style={{ display: blocked ? 'none' : 'contents' }}
         onFocusCapture={(event) => { if (!blocked && event.target instanceof HTMLElement) previousFocus.current = event.target; }}>
-        {children}
+        <ShareSignIn value={editor ? requestShareSignIn : null}>{children}</ShareSignIn>
       </div>
     </BlockedWindowBarContext>
     {blocked ? <BlendedWindowBar /> : null}
-    {blocked ? <Dialog modal="gate" isOpen purpose="required" variant="fullscreen" padding={0} onOpenChange={() => {}}
+    {showSignIn ? <Dialog modal="gate" isOpen purpose={blocked ? 'required' : undefined} variant="fullscreen" padding={0} onOpenChange={open => { if (!open && signingInForShare) cancelSignIn(); }}
       aria-label={oneLine(t('account.getStarted'))} style={{ background: 'var(--studio-ground)', animation: 'none', borderRadius: 0, boxShadow: 'none' }}>
       <div ref={gate} tabIndex={-1} data-testid="account-access-gate" style={{ width: '100%', height: '100%', outline: 'none' }}>
       <style>{`[data-account-blocked] dialog, [data-account-blocked] [popover] { display: none !important; }`}</style>
       {state !== null ? <GettingStarted sessionEnded={state.sessionEnded} busy={action.busy === 'delete' ? null : action.busy} step={state.signInStep}
-        error={action.error} errorMethod={action.errorMethod} onSignIn={(method) => { void action.run(method); }} onCancel={() => { void action.run('sign-out'); }}
+        error={action.error} errorMethod={action.errorMethod} onSignIn={(method) => { void action.run(method); }} onCancel={cancelSignIn}
         aside={<LoginAside />} />
         : <AccountPending failed={failed} onRetry={retryOnlookState} />}
+      {signingInForShare && action.busy === null && <Button label={t('account.cancelSignIn')} variant="secondary" size="sm"
+        style={{ position: 'absolute', insetBlockStart: 'var(--spacing-4)', insetInlineEnd: 'var(--spacing-4)' }} onClick={cancelSignIn} data-testid="account-cancel-sign-in" />}
       </div>
     </Dialog> : null}
   </WindowBarPhaseContext>;

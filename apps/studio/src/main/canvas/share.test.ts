@@ -1,5 +1,5 @@
 import { expect, it } from 'bun:test';
-import type { CanvasDoc } from '@studio/events';
+import type { CanvasDoc, ShareSnapshot } from '@studio/events';
 import { createCanvasShare } from './share.js';
 
 function fixture() {
@@ -13,8 +13,15 @@ function fixture() {
   let epoch: number | undefined = 1;
   let reads = 0;
   const prepare = createCanvasShare({
-    available: () => epoch === undefined ? undefined : { epoch, share: async (target) => { invocations.push(target); } },
+    available: () => epoch === undefined ? undefined : { epoch, share: async (target) => {
+      let state: ShareSnapshot = { phase: 'not-shared' };
+      return { snapshot: () => state, subscribe: () => () => {}, command: async () => {
+        invocations.push(target);
+        state = { phase: 'shared', url: 'https://example.test/s/example', publishedRevision: 'revision' };
+      } };
+    } },
     snapshot: async () => { reads++; return { doc }; },
+    source: () => ({ revision: async () => undefined, capture: async () => ({ ok: false, reason: 'unavailable' }) }),
   });
   const controller = new AbortController();
   return { doc, invocations, reads: () => reads, changeAccount: (value?: number) => { epoch = value; }, cancel: () => controller.abort(), prepare: (nodeId: string) => prepare('/project', nodeId, controller.signal, () => true) };
@@ -37,8 +44,8 @@ it('prepares a one-shot action on a Frame or Sample without invoking it', async 
   expect(await frame?.()).toBe(false);
   expect(await sample?.()).toBe(true);
   expect(test.invocations).toEqual([
-    { kind: 'frame', docId: 'doc', nodeId: 'frame' },
-    { kind: 'sample', docId: 'doc', nodeId: 'sample' },
+    { kind: 'frame', projectId: 'doc', docId: 'doc', nodeId: 'frame' },
+    { kind: 'sample', projectId: 'doc', docId: 'doc', nodeId: 'sample' },
   ]);
 });
 

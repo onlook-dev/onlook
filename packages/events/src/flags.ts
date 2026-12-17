@@ -8,6 +8,10 @@ interface FlagDef {
 }
 
 export const FLAGS = {
+  'samples-publish': {
+    default: false,
+    removeWhen: 'Sharing Samples is available to everyone',
+  },
   'preview-window': {
     default: false,
     removeWhen: 'Preview tabs and windows are available to everyone (ONL-2595)',

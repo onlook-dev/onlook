@@ -5,12 +5,14 @@
  */
 
 /** Raised on a change a provider has to follow: a name removed or renamed, or a signature it calls changed. */
-export const PROVIDER_API_VERSION = 1;
+export const PROVIDER_API_VERSION = 2;
 
 export type { FlagAnswers, RefreshFlags } from '../flags/refresh.js';
 
 // The contract a provider implements: the client main owns, the options main passes, the identity lifecycle.
 export type { CloudIdentity, OnlookClient, OnlookClientOptions } from './client.js';
+export type { CanvasShareSession, CanvasShareSource, CanvasShareTarget, ShareCanvasItem, ShareCapture } from './share-contract.js';
+export type { ShareCommand, ShareFinding, ShareIssue, ShareLink, ShareSnapshot } from '@studio/events';
 
 // What a provider's optional `capabilities` export may name; without the export, main derives the answers from the build.
 export type { ProviderCapabilities } from './client.js';
