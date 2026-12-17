@@ -1,6 +1,6 @@
-import type { WebContents } from 'electron';
+import electron, { type WebContents } from 'electron';
 import { withDeadline } from '../../lib/with-deadline.js';
-import { IPC_EMIT, type FrameIdleChanged, type FrameIdleResult } from '@studio/events';
+import { IPC_EMIT, parseHttpUrl, type FrameIdleChanged, type FrameIdleResult } from '@studio/events';
 import { log } from '../log/index.js';
 import { everyWebContents } from './guests.js';
 import { invalidateRendererSharing, rendererSharing, sharingSurveys, watchRendererSharing, type GuestList, type SharingSurvey, type SurveySource } from './sharing.js';
@@ -16,7 +16,13 @@ export interface ActivityGuest {
   /** Undefined when the guest cannot be pictured now, which keeps a Frame the user can see awake (ONL-3396). */
   thumbnail(): Promise<string | undefined>;
   transition(paused: boolean): Promise<void>;
+  /** Lets a woken page run what reached it while paused, and waits out a load that starts (ONL-3681). */
+  settle(reloadSent: boolean): Promise<void>;
 }
+
+const PAGE_DRAIN_MS = 500;
+const RELOAD_START_MS = 1_000;
+const RELOAD_LOAD_MS = 5_000;
 
 export function createFrameActivity(guest: ActivityGuest, changed: (state: FrameIdleResult, requestId: number) => void = () => {}) {
   let idle = false;
@@ -33,6 +39,10 @@ export function createFrameActivity(guest: ActivityGuest, changed: (state: Frame
   let pending = Promise.resolve();
   let requestId = 0;
   let published: FrameIdleResult = { paused: false };
+  let wakes = 0;
+  let settles = 0;
+  let stale = false;
+  let settling = Promise.resolve();
 
   const isPaused = (): boolean => phase === 'paused' || phase === 'waking';
   const wantsPause = (): boolean => idle && holds === 0 && !guest.isLoading();
@@ -61,13 +71,18 @@ export function createFrameActivity(guest: ActivityGuest, changed: (state: Frame
       if (revision !== freezeRevision) return;
       phase = guest.isDestroyed() ? 'disposed' : 'awake';
       thumbnail = undefined;
+      wakes += 1;
+      if (stale) {
+        stale = false;
+        startSettle();
+      }
     } catch (error) {
       if (revision === freezeRevision) phase = guest.isDestroyed() ? 'disposed' : previous;
       throw error;
     }
   };
   const mustWake = (): boolean => isPaused()
-    ? !wantsPause() || pausedGeneration !== generation || (seen && thumbnail === undefined)
+    ? !wantsPause() || pausedGeneration !== generation || (seen && (thumbnail === undefined || stale))
     : guest.isFrozen();
   const reconcile = async (): Promise<void> => {
     const revision = freezeRevision;
@@ -107,6 +122,15 @@ export function createFrameActivity(guest: ActivityGuest, changed: (state: Frame
       await wake();
     }
   };
+  const startSettle = (): void => {
+    holds += 1;
+    settles += 1;
+    const done = guest.settle(true).catch(() => {}).then(() => {
+      holds -= 1;
+      return schedule().catch(() => {});
+    });
+    settling = Promise.all([settling, done]).then(() => {});
+  };
   const schedule = (): Promise<void> => {
     const next = pending.then(async () => {
       try {
@@ -131,6 +155,12 @@ export function createFrameActivity(guest: ActivityGuest, changed: (state: Frame
       generation += 1;
       return schedule();
     },
+    async changed(): Promise<void> {
+      if (phase === 'disposed' || (phase === 'awake' && !wantsPause())) return;
+      stale = true;
+      await schedule();
+      await settling;
+    },
     async setIdle(value: boolean, cameraMoving = false, onScreen = true, knownPictureRevision?: number, owner = 0): Promise<FrameIdleResult> {
       requestId = owner;
       idle = value;
@@ -144,7 +174,11 @@ export function createFrameActivity(guest: ActivityGuest, changed: (state: Frame
       holds += 1;
       generation += 1;
       try {
+        const wakesBefore = wakes;
+        const settlesBefore = settles;
         await schedule();
+        await settling;
+        if (wakes !== wakesBefore && settles === settlesBefore) await guest.settle(false);
         return await run();
       } finally {
         holds -= 1;
@@ -253,6 +287,7 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
       return guest.debugger.isAttached() || !alone;
     },
     isFrozen: () => suspended(freeze),
+    settle: (reloadSent) => settlePage(guest, reloadSent),
     thumbnail: async () => {
       if (guest.isDestroyed()) return undefined;
       guest.sendInputEvent({ type: 'mouseLeave', x: 0, y: 0 });
@@ -354,6 +389,39 @@ export function activityFor(guest: WebContents, allGuests: GuestList = everyWebC
     activity.freezeLost();
   });
   return activity;
+}
+
+async function settlePage(guest: WebContents, reloadSent: boolean): Promise<void> {
+  if (guest.isDestroyed()) return;
+  let started = guest.isLoading();
+  let begun: () => void = () => {};
+  let stopped: () => void = () => {};
+  const navigating = new Promise<void>((resolve) => { begun = resolve; });
+  const loaded = new Promise<void>((resolve) => { stopped = resolve; });
+  const onStart = (): void => { started = true; begun(); };
+  guest.on('did-start-loading', onStart);
+  guest.on('did-stop-loading', stopped);
+  try {
+    const drained = guest.executeJavaScriptInIsolatedWorld(999, [{ code: 'new Promise((resolve) => setTimeout(resolve, 0))' }]);
+    await withDeadline(drained.then(() => {}, () => {}), PAGE_DRAIN_MS, () => {});
+    if (reloadSent && !started) await withDeadline(navigating, RELOAD_START_MS, () => {});
+    if (started && !guest.isDestroyed() && guest.isLoading()) await withDeadline(loaded, RELOAD_LOAD_MS, () => {});
+  } finally {
+    guest.removeListener('did-start-loading', onStart);
+    guest.removeListener('did-stop-loading', stopped);
+  }
+}
+
+export function wakeFramesServedOn(port: number, allGuests: () => readonly WebContents[] = () => electron.webContents.getAllWebContents()): Promise<void> {
+  const woken: Promise<void>[] = [];
+  for (const guest of allGuests()) {
+    if (guest.isDestroyed() || guest.getType() !== 'webview') continue;
+    const url = parseHttpUrl(guest.getURL());
+    if (url === undefined || url.port !== String(port) || (url.hostname !== 'localhost' && url.hostname !== '127.0.0.1')) continue;
+    const activity = activities.get(guest);
+    if (activity !== undefined) woken.push(activity.changed().catch(() => {}));
+  }
+  return Promise.all(woken).then(() => {});
 }
 
 export function withFrameAwake<T>(guest: WebContents, run: () => Promise<T>): Promise<T> {
