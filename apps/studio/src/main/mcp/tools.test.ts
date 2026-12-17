@@ -15,7 +15,7 @@ import { guideText, primerFor } from './primer.js';
 import { NOT_IN_PLACE } from './run-tools.js';
 import { setupGuide } from './setup-guide.js';
 import { noteServerStart, noteServerStop } from '../server/user-stop.js';
-import { blankProjectDeps, callEnd, registerTools, tabLimitText } from './tools.js';
+import { blankProjectDeps, callEnd, frameHintFacts, registerTools, tabLimitText } from './tools.js';
 
 type Listed = { name: string; description?: string; inputSchema: { properties?: Record<string, unknown>; required?: string[] }; annotations?: { destructiveHint?: boolean; readOnlyHint?: boolean } };
 
@@ -338,6 +338,16 @@ describe('the words at the tab limit (ONL-3689)', () => {
   it('says nothing is still opening when every tab is listed', () => {
     expect(tabLimitText([0, 1, 2, 3, 4, 5, 6, 7, 8].map(tab))).not.toContain('still opening');
   });
+});
+
+it('counts a blank Project Onlook serves as starter-served for the Frame hint, and a copy of a repository as not (ONL-3535)', () => {
+  const blank = unservedBlankProject();
+  expect(frameHintFacts(blank, true)).toMatchObject({ runTools: true, starterServed: true });
+  const copy = join(workspaceRoot(), 'github.com-a-hint', 'hint-a1');
+  mkdirSync(copy, { recursive: true });
+  rememberProject({ workspacePath: copy, workspaceName: 'hint-a1', branchName: 'onlook/hint', baseBranch: 'main', sourceRepoName: 'hint', sourcePath: copy, sourceRepoRoot: copy, repoIdentity: 'github.com/a/hint', copiedEnvFiles: [], origin: 'imported' });
+  expect(frameHintFacts(copy, false)).toMatchObject({ runTools: false, starterServed: false });
+  restoreWorkspaceRoot();
 });
 
 it("reads the person's Stop for open_project's reply (ONL-3682)", () => {

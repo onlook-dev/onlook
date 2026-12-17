@@ -40,6 +40,7 @@ import { log } from '../log/index.js';
 import { setupState } from '../onboarding/reached.js';
 import { isStarterServedProject, serverHost, studioStarterEntry } from '../server/index.js';
 import { isContainedIn } from '../server/owner.js';
+import { serverBookEntries } from '../server/book.js';
 import { reportRunningServer } from '../server/report-running.js';
 import { serverWasStopped } from '../server/user-stop.js';
 import { withPageFiles } from '../starter/adapter.js';
@@ -77,6 +78,8 @@ import {
   RUN_IN_PLACE,
   RUN_SETUP_OUTSIDE_TAIL,
   SAVE_SETUP_OUTSIDE_TAIL,
+  withUntrackedServerHint,
+  type FrameHintFacts,
 } from './run-tools.js';
 import { elsewhere, filesLine, placeOf, NO_BRANCH } from './where.js';
 import { readPersonView, screenNow, tabPlaceOf, tabWakeOf } from './view.js';
@@ -397,7 +400,13 @@ async function runCanvasTool(name: string, args: Record<string, unknown>, extra:
   return isError === true ? { content: shown, isError, errorReason } : { content: shown };
 }
 
-function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
+export function frameHintFacts(project: unknown, runTools: boolean): FrameHintFacts {
+  const cwd = typeof project === 'string' ? resolveProject(project) : undefined;
+  if (cwd === undefined) return { runTools, starterServed: false, tracked: new Set() };
+  return { runTools, starterServed: isStarterServedProject(cwd), tracked: new Set(serverBookEntries(cwd).flatMap((entry) => entry.ports.map(({ port }) => port))) };
+}
+
+function registerCanvasTools(server: McpServer, hooks: ToolHooks, runTools: boolean): void {
   for (const shape of canvasToolsFor('/')) {
     if (!isOfferedTool(shape.name)) continue;
     const name = shape.name;
@@ -408,7 +417,10 @@ function registerCanvasTools(server: McpServer, hooks: ToolHooks): void {
         inputSchema: { project: PROJECT_ARG, ...shape.inputSchema },
         annotations: outsideAnnotations(name, shape.annotations),
       },
-      counted(name, hooks, (args, extra) => runCanvasTool(name, args, extra, hooks)) as never,
+      counted(name, hooks, async (args, extra) => {
+        const result = await runCanvasTool(name, args, extra, hooks);
+        return withUntrackedServerHint(name, result, args['url'], frameHintFacts(args['project'], runTools));
+      }) as never,
     );
   }
 
@@ -941,7 +953,7 @@ export function registerTools(server: McpServer, kind: ClientKind, given: Omit<T
   const hooks: ToolHooks = { ...given, agent, seat, by };
   registerOnlookTools(server, kind, via, hooks);
   registerFileTools(server, kind, via, hooks);
-  registerCanvasTools(server, hooks);
+  registerCanvasTools(server, hooks, offersRunTools(kind, via));
   if (offersRunTools(kind, via)) registerRunTools(server, hooks, seat);
   registerEmoteTool(server, agent, hooks);
   registerCursorTools(server, agent, seat, {
