@@ -9,7 +9,7 @@ import { runChildOutput } from '../env/child.js';
 import { StarterFailure } from './failure.js';
 import { isPortHeld, starterPortCandidates } from './port.js';
 import { createStarterRunner, type StarterChildLike, type StarterRunnerDeps } from './runner.js';
-import { writeScaffold } from './scaffold.js';
+import { STARTER_RELOADED_LINE, writeScaffold } from './scaffold.js';
 import { occupiedWslStarterPorts } from './wsl.js';
 
 afterEach(cleanupTempFixtures);
@@ -293,6 +293,28 @@ it('two starts for one folder at once run one server and answer with its port', 
     for (const child of children) child.stdout.write('starter ready http://127.0.0.1:4000\n');
     expect(await Promise.all([first, second])).toEqual([4000, 4000]);
     expect(children).toHaveLength(1);
+  } finally {
+    runner.dispose();
+  }
+});
+
+it('tells its listeners each time a running starter says it reloaded its pages, however the line is split', async () => {
+  const root = makeStateRoot({ name: 'starter-reloaded' });
+  writeScaffold(root, { 'server.mjs': '' });
+  const child = Object.assign(deadChild(() => queueMicrotask(() => child.emit('exit', 0))), { stdout: new PassThrough() });
+  const runner = createStarterRunner({ fork: () => child, env: async () => ({}), pickPort: async () => 4000 });
+  const heard: [string, number][] = [];
+  runner.onReload((cwd, port) => { heard.push([cwd, port]); });
+  try {
+    const spawning = runner.spawn(root);
+    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    child.stdout.write(`starter ready http://127.0.0.1:4000\n${STARTER_RELOADED_LINE}`);
+    expect(await spawning).toBe(4000);
+    expect(heard).toEqual([]);
+    child.stdout.write(`\nsomething else\n${STARTER_RELOADED_LINE.slice(0, 5)}`);
+    child.stdout.write(`${STARTER_RELOADED_LINE.slice(5)}\n`);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(heard).toEqual([[realpathSync(root), 4000], [realpathSync(root), 4000]]);
   } finally {
     runner.dispose();
   }

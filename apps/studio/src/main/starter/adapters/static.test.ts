@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { freePort } from '../pty-harness.js';
-import { READY_LINE_PATTERN, STARTER_SERVER_FILE, writeScaffold } from '../scaffold.js';
+import { READY_LINE_PATTERN, STARTER_RELOADED_LINE, STARTER_SERVER_FILE, writeScaffold } from '../scaffold.js';
 import { RELOAD_PATH, STATIC_FILES } from './static.js';
 
 const READY_MS = 10_000;
@@ -121,6 +121,7 @@ type Watched = {
   quiet: () => Promise<string[]>;
   reloads: () => Promise<string[]>;
   alive: () => Promise<boolean>;
+  announced: () => number;
 };
 
 async function watchedServer(recursiveThrows = false): Promise<Watched> {
@@ -207,6 +208,7 @@ async function watchedServer(recursiveThrows = false): Promise<Watched> {
       while (!messages.includes('reload') && Date.now() < by) await sleep(5);
       return messages.includes('reload');
     },
+    announced: () => out.split('\n').filter((line) => line === STARTER_RELOADED_LINE).length,
   };
 }
 
@@ -256,6 +258,7 @@ describe('the generated static server watcher, on delivery it controls', () => {
       const server = await watchedServer();
       await server.deliver('.git/index', join('node_modules', 'pkg', 'index.js'), '.env');
       expect(await server.quiet()).toEqual([]);
+      expect(server.announced()).toBe(0);
       await server.deliver('main.js');
       expect(await server.alive()).toBe(true);
     },
@@ -263,11 +266,12 @@ describe('the generated static server watcher, on delivery it controls', () => {
   );
 
   test(
-    'sends one reload for a named page edit',
+    'sends one reload for a named page edit, and tells Onlook it did',
     async () => {
       const server = await watchedServer();
-      await server.deliver('main.js');
+      await server.deliver('main.js', 'style.css');
       expect(await server.reloads()).toEqual(['reload']);
+      expect(server.announced()).toBe(1);
     },
     CASE_MS,
   );
